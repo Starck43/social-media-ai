@@ -1882,7 +1882,9 @@ closed instead of launching the wrong job. Every route uses the business envelop
 | GET | `/api/v2/tasks/{id}` | read one task |
 | POST | `/api/v2/tasks` | create; body is the canonical create schema with `visibility` |
 | PATCH | `/api/v2/tasks/{id}` | edit with `expected_version` and `scope=occurrence\|series` |
-| POST | `/api/v2/tasks/{id}/plan/preview` | validate a plan; no publish, no run |
+| POST | `/api/v2/tasks/{id}/plan/preview` | inspect operations, bindings, payer requirements and runtime availability |
+| POST | `/api/v2/tasks/{id}/plan/publish` | publish `plan` against `expected_version`; returns revision and task version |
+| GET | `/api/v2/tasks/runs/{run_id}/results` | current-permission-filtered artifacts and source coverage |
 | POST | `/api/v2/tasks/{id}/complete` | complete work with `expected_version`; returns the successor |
 | POST | `/api/v2/tasks/{id}/delete/preview` | deletion effects and a signed token |
 | POST | `/api/v2/tasks/{id}/delete` | confirmed deletion with that token |
@@ -1892,6 +1894,12 @@ closed instead of launching the wrong job. Every route uses the business envelop
 | POST | `/api/v2/tasks/{id}/decisions/preview` | prepare a decision, returns its token |
 | POST | `/api/v2/tasks/{id}/decisions` | close it with the token |
 | GET | `/api/v2/tasks/legacy/{namespace}/{legacy_id}` | opaque legacy reference → canonical task |
+
+Publication saves an immutable plan revision without starting a run. A paid plan requires
+`pay_with_own_account=true`; the publisher's identity is stored as payer and checked at
+admission. Each new all-connected saved-correspondence read pins its current account set.
+Its coverage reports `stored_metadata` and `reader_required` until a live reader supplies
+refresh evidence. [Implementation scope](../tasks/p22-t24.md)
 
 Run-now binds the actor, the `Idempotency-Key` and the `(task, revision)`
 fingerprint: a replay returns the first receipt with `replayed: true`, and a

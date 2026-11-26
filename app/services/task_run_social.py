@@ -1,0 +1,256 @@
+"""Canonical social reads over the existing collection and raw-content services."""
+
+import json
+from contextlib import nullcontext
+
+from sqlalchemy import or_, select
+from sqlalchemy.orm import selectinload
+
+from app.models import CollectedItem, Source
+from app.services.task_run_operations import StepOutput
+
+
+async def _read_sources(session, context, step, inputs, resources):
+    from app.services.collection.context import build_collection_context, platform_name
+    from app.services.monitoring.collector import ContentCollector
+    from app.services.social.vk_task_access import vk_task_access_scope
+    from app.services.task_run_worker import TaskStepUnavailable
+
+    output = []
+    for resource in resources:
+        selection = resource.selection
+        source = await session.scalar(
+            select(Source)
+            .where(Source.id == selection.resource_id, Source.tenant_id == context.tenant_id)
+            .options(selectinload(Source.platform))
+        )
+        if source is None:
+            raise PermissionError("resource_unavailable")
+        if step.operation == "social.collect":
+            from app.services.task_plans import materialize_task_plan_window
+
+            payload = (
+                materialize_task_plan_window({"task_plan": context.plan.social_plan}, context.effective_at)
+                if context.plan.social_plan
+                else {}
+            )
+            payload["collection"] = dict(
+                payload.get("collection") or (payload.get("task_plan") or {}).get("collection") or {}
+            )
+            payload["collection"].setdefault("limit", step.max_items or 100)
+            if step.window is not None:
+                from app.services.task_run_operations import date_window
+
+                start, end = date_window(step.window, context.effective_at)
+                payload["collection"]["date_window"] = {"start": start.isoformat(), "end": end.isoformat()}
+            collection = build_collection_context(payload, platform=platform_name(source), source_id=source.id)
+            access = (
+                vk_task_access_scope(selection.vk_access, tenant_id=context.tenant_id, actor_id=context.principal_id)
+                if selection.vk_access is not None
+                else nullcontext()
+            )
+            original_params = source.params
+            params = dict(original_params or {})
+            start, end = collection.intent.date_window
+            if start is not None and end is not None:
+                params["cli_dates"] = {"start_date": start.isoformat(), "end_date": end.isoformat()}
+            source.params = params
+            try:
+                with access:
+                    result = await ContentCollector().collect_from_source(
+                        source,
+                        analyze=False,
+                        run_id=context.job_id,
+                        collection_context=collection,
+                        report_empty=True,
+                    )
+            finally:
+                source.params = original_params
+            if result is None or result.get("error"):
+                raise TaskStepUnavailable("social_collection_unavailable")
+        query = select(CollectedItem).where(
+            CollectedItem.tenant_id == context.tenant_id,
+            CollectedItem.source_id == source.id,
+            CollectedItem.analyze_attempts < CollectedItem.give_up_after_attempts,
+            or_(CollectedItem.selection_status.is_(None), CollectedItem.selection_status == "selected"),
+        )
+        if step.operation == "social.collect":
+            query = query.where(CollectedItem.content_hash.in_(result.get("content_hashes", [])))
+        if step.window is not None:
+            from datetime import datetime, time, timedelta, timezone
+
+            from app.services.task_run_operations import date_window
+
+            start, end = date_window(step.window, context.effective_at)
+            query = query.where(
+                CollectedItem.published_at >= datetime.combine(start, time.min, tzinfo=timezone.utc),
+                CollectedItem.published_at < datetime.combine(end + timedelta(days=1), time.min, tzinfo=timezone.utc),
+            )
+        query = query.order_by(CollectedItem.id)
+        if step.operation == "social.cached":
+            query = query.limit(step.max_items or 100)
+        rows = await session.scalars(query)
+        output.extend([[source.id, row.id] for row in rows])
+    return StepOutput(
+        output,
+        len(output),
+        references=tuple(
+            {"kind": "collected", "id": item_id, "source_ids": [source_id]} for source_id, item_id in output
+        ),
+    )
+
+
+def pinned_scenario(context, step):
+    from app.models import AgentScenario
+    from app.services.task_execution_plans import SCENARIO_FIELDS
+    from app.services.task_run_worker import TaskRunStopped
+    from app.types import LLMStrategyType
+
+    snapshot = context.methodology.get("scenarios", {}).get(str(step.scenario_id))
+    if not snapshot:
+        raise TaskRunStopped("scenario_unavailable")
+    values = {key: snapshot.get(key) for key in SCENARIO_FIELDS}
+    if values.get("llm_strategy"):
+        values["llm_strategy"] = LLMStrategyType(values["llm_strategy"])
+    return AgentScenario(
+        **values, tenant_id=context.tenant_id, is_active=True, output_schema=snapshot.get("output_schema")
+    )
+
+
+async def analyze_posts(session, context, step, inputs, resources):
+    from app.services.ai.analyzer import AIAnalyzer
+    from app.services.task_run_worker import TaskStepUnavailable
+
+    scenario = pinned_scenario(context, step)
+    grouped = {}
+    for upstream in inputs["posts"]:
+        for source_id, item_id in upstream:
+            grouped.setdefault(source_id, set()).add(item_id)
+    permitted = {resource.selection.resource_id for resource in resources}
+    output = []
+    for source_id, item_ids in grouped.items():
+        if source_id not in permitted:
+            raise PermissionError("resource_unavailable")
+        source = await session.scalar(
+            select(Source)
+            .where(Source.id == source_id, Source.tenant_id == context.tenant_id)
+            .options(selectinload(Source.platform))
+        )
+        rows = list(
+            await session.scalars(
+                select(CollectedItem).where(
+                    CollectedItem.tenant_id == context.tenant_id,
+                    CollectedItem.source_id == source_id,
+                    CollectedItem.id.in_(item_ids),
+                )
+            )
+        )
+        if len(rows) != len(item_ids):
+            raise TaskStepUnavailable("collected_content_unavailable")
+        analyzer = AIAnalyzer()
+        analytics = await analyzer.analyze_content(
+            [row.as_agent_item() for row in rows],
+            source,
+            agent_scenario=scenario,
+            billing_execution={"job_id": context.job_id, "initiated_by_user_id": context.principal_id},
+        )
+        if analyzer.reported_errors:
+            raise TaskStepUnavailable("analysis_unavailable")
+        output.extend([[source_id, row.id] for row in analytics])
+    return StepOutput(
+        output,
+        len(output),
+        references=tuple(
+            {"kind": "analysis", "id": item_id, "source_ids": [source_id]} for source_id, item_id in output
+        ),
+    )
+
+
+async def build_digest(session, context, step, inputs, resources):
+    from app.models import AIAnalytics, DigestRun
+    from app.services.ai.analyzer import AIAnalyzer
+    from app.services.ai.attempt_journal import PURPOSE_DIGEST, STAGE_DIGEST_SUMMARY, journal_scoped_attempts
+    from app.services.ai.llm_client import LLMClientFactory
+    from app.services.ai.output_contracts import DigestSummary, known_cost_usd, validate_output
+    from app.services.ai.prompt_sanitizer import frame_untrusted_text
+    from app.services.task_run_worker import TaskStepUnavailable
+    from app.types import MediaType
+
+    scenario = pinned_scenario(context, step)
+    permitted = {resource.selection.resource_id for resource in resources}
+    refs = {tuple(ref) for upstream in inputs["analysis"] for ref in upstream}
+    if any(source_id not in permitted for source_id, _ in refs):
+        raise PermissionError("resource_unavailable")
+    rows = list(
+        await session.scalars(
+            select(AIAnalytics).where(
+                AIAnalytics.tenant_id == context.tenant_id,
+                AIAnalytics.id.in_([item_id for _, item_id in refs]),
+                AIAnalytics.source_id.in_(permitted),
+            )
+        )
+    )
+    if {(row.source_id, row.id) for row in rows} != refs:
+        raise TaskStepUnavailable("analysis_unavailable")
+    if not rows:
+        return StepOutput([], 0)
+    model = await AIAnalyzer()._get_llm_model(MediaType.TEXT, scenario)
+    if model is None:
+        raise TaskStepUnavailable("model_unavailable")
+    prompt = scenario.summary_prompt or "Summarize the provided analysis. Return JSON with a summary string."
+    from app.services.tenancy.resolver import current_daily_cost_limit, daily_cost_today
+
+    limit = await current_daily_cost_limit()
+    if limit and await daily_cost_today() >= limit:
+        raise TaskStepUnavailable("daily_cost_limit")
+    encoded = json.dumps([row.summary_data for row in rows], ensure_ascii=False)
+    if len(encoded) > 24000:
+        raise TaskStepUnavailable("digest_context_limit")
+    content = frame_untrusted_text(encoded)
+    envelope = await LLMClientFactory.create(model).analyze(
+        prompt + "\n" + content,
+        pydantic_model=DigestSummary,
+        max_tokens=scenario.max_tokens or 500,
+        personal_billing_execution={"job_id": context.job_id, "initiated_by_user_id": context.principal_id},
+        personal_billing_stage=STAGE_DIGEST_SUMMARY,
+    )
+    await journal_scoped_attempts({STAGE_DIGEST_SUMMARY: envelope}, purpose=PURPOSE_DIGEST)
+    summary = validate_output(envelope.get("parsed"), DigestSummary)
+    digest = await DigestRun.objects.create(
+        session,
+        agent_task_id=None,
+        period="custom",
+        period_start=context.effective_at.date(),
+        period_end=context.effective_at.date(),
+        channel="web",
+        status="built",
+        content=summary.summary,
+        llm_cost=known_cost_usd(envelope),
+    )
+    return StepOutput(
+        [["digest", digest.id]], 1, references=({"kind": "digest", "id": digest.id, "source_ids": sorted(permitted)},)
+    )
+
+
+async def read_posts(session, context, step, inputs, resources):
+    from app.services.task_run_worker import TaskStepUnavailable
+
+    output, references, coverage = [], [], []
+    for resource in resources:
+        try:
+            result = await _read_sources(session, context, step, inputs, (resource,))
+        except TaskStepUnavailable:
+            if step.on_failure != "continue_partial":
+                raise
+            coverage.append({"source_id": resource.selection.resource_id, "status": "unavailable"})
+        else:
+            output.extend(result.output)
+            references.extend(result.references)
+            coverage.append(
+                {
+                    "source_id": resource.selection.resource_id,
+                    "status": "done",
+                    "count": result.count,
+                }
+            )
+    return StepOutput(output, len(output), references=tuple(references), coverage=tuple(coverage))

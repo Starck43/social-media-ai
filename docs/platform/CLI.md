@@ -173,7 +173,9 @@ python -m cli.main worktasks --tenant owner --user 3 list --limit 20
 python -m cli.main worktasks --tenant owner --user 3 show 42
 python -m cli.main worktasks --tenant owner --user 3 create -t "Позвонить поставщику" --visibility workspace
 python -m cli.main worktasks --tenant owner --user 3 edit 42 --version 2 --title "Позвонить в 15:00"
-python -m cli.main worktasks --tenant owner --user 3 preview 42 --plan plan.json   # no effects
+python -m cli.main worktasks --tenant owner --user 3 preview 42 --plan plan.json
+python -m cli.main worktasks --tenant owner --user 3 publish 42 --version 2 --plan plan.json
+python -m cli.main worktasks --tenant owner --user 3 results 17
 python -m cli.main worktasks --tenant owner --user 3 run 42 --request-key call-1    # repeat returns the same receipt
 python -m cli.main worktasks --tenant owner --user 3 runs 42
 python -m cli.main worktasks --tenant owner --user 3 actions 42

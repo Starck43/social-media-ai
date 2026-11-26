@@ -70,6 +70,7 @@ class Provider:
     capabilities: tuple[str, ...] = ()
     setup_hint: str = ""
     auth_protocol: str = ""
+    correspondence: bool = False
 
 
 _MAIL_FIELDS = (
@@ -270,6 +271,7 @@ VK = replace(
     VK,
     description="Сбор закрытых сообществ и личной стены, где токен сообщества бессилен",
     category="Социальная платформа",
+    correspondence=True,
     icon_asset="icons/providers/vk.svg",
     availability="personal",
     capabilities=("personal_access",),
@@ -280,6 +282,7 @@ TELEGRAM = replace(
     TELEGRAM,
     description="Чтение закрытых чатов и истории, куда бот не добавлен",
     category="Мессенджер / MTProto",
+    correspondence=True,
     icon_asset="icons/providers/telegram.svg",
     availability="personal",
     capabilities=("personal_access",),
@@ -290,6 +293,7 @@ MAILRU = replace(
     MAILRU,
     description="Настройка ящика и проверка входа по IMAP.",
     category="Почтовый коннектор",
+    correspondence=True,
     icon_asset="icons/providers/mailru-mail.svg",
     availability="mail_check",
     capabilities=("save_configuration", "imap_login_check"),
@@ -300,6 +304,7 @@ YANDEX_MAIL = replace(
     YANDEX_MAIL,
     description="Настройка ящика и проверка входа по IMAP.",
     category="Почтовый коннектор",
+    correspondence=True,
     icon_asset="icons/providers/yandex-mail.svg",
     availability="mail_check",
     capabilities=("save_configuration", "imap_login_check"),
@@ -310,6 +315,7 @@ GMAIL = replace(
     GMAIL,
     description="Настройка Gmail и проверка входа по IMAP.",
     category="Почтовый коннектор",
+    correspondence=True,
     icon_asset="icons/providers/gmail.svg",
     availability="mail_check",
     capabilities=("save_configuration", "imap_login_check"),
@@ -320,6 +326,7 @@ CUSTOM_MAIL = replace(
     CUSTOM_MAIL,
     description="Подключение почтового сервиса по IMAP через TLS; адрес сервера определяется по домену ящика.",
     category="Почтовый коннектор",
+    correspondence=True,
     icon_asset="icons/providers/custom-mail.svg",
     availability="mail_check",
     capabilities=("save_configuration", "imap_login_check"),

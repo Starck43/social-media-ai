@@ -20,7 +20,7 @@ MAX_BINDINGS = 500
 MAX_STEPS = 12
 Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 PositiveID = Annotated[int, Field(gt=0, le=2147483647)]
-Port = Literal["posts", "analysis", "mail", "groups"]
+Port = Literal["posts", "analysis", "mail", "groups", "messages"]
 
 
 class ExecutionPlanError(ValueError):
@@ -92,13 +92,14 @@ class Operation:
 
 OPERATIONS = MappingProxyType(
     {
-        "social.collect": Operation("posts", resource_kind=ResourceKind.SOCIAL_SOURCE),
-        "social.cached": Operation("posts", resource_kind=ResourceKind.SOCIAL_SOURCE),
+        "social.collect": Operation("posts", resource_kind=ResourceKind.SOCIAL_SOURCE, partial=True),
+        "social.cached": Operation("posts", resource_kind=ResourceKind.SOCIAL_SOURCE, partial=True),
         "social.analyze": Operation("analysis", "posts", llm=True),
         "social.digest": Operation(None, "analysis", llm=True),
         "mail.read_headers": Operation("mail", resource_kind=ResourceKind.MAIL_FOLDER, partial=True),
         "mail.group_by_sender": Operation("groups", "mail", partial=True),
         "messages.store_groups": Operation(None, "groups"),
+        "messages.read_connected": Operation("messages", partial=True),
     }
 )
 
@@ -116,6 +117,8 @@ class Step(Contract):
     parameters: dict[str, JsonValue] | None = None
     max_items: int | None = Field(default=None, gt=0, le=1000)
     window: ReadWindow | None = None
+    account_scope: Literal["all_connected", "selected"] = "all_connected"
+    connection_ids: tuple[PositiveID, ...] = ()
 
     @field_validator("parameters")
     @classmethod
@@ -131,6 +134,7 @@ class ExecutionPlan(Contract):
     bindings: tuple[Binding, ...] = Field(default=(), max_length=MAX_BINDINGS)
     trigger: Trigger = Field(default_factory=Trigger)
     dry_run: bool = False
+    pay_with_own_account: bool = False
     # Only the legacy adapter constructs this block. It is also used to
     # reconstruct the exact compatibility projection for a later backfill.
     social_plan: dict[str, JsonValue] | None = None
@@ -150,16 +154,23 @@ class ExecutionPlan(Contract):
             raise ExecutionPlanError("duplicate_binding")
         social = parse_task_plan(self.social_plan) if self.social_plan is not None else None
         if social is not None:
+            social_bindings = tuple(
+                binding
+                for binding in self.bindings
+                if CAPABILITIES.get(binding.capability) is not None
+                and CAPABILITIES[binding.capability].kind == ResourceKind.SOCIAL_SOURCE
+            )
+            social_steps = tuple(step for step in self.steps if step.operation.startswith("social."))
             stages = (
                 social.pipeline.stages
                 if social.pipeline
                 else (
                     ("collect", "analyze")
-                    if len(self.steps) == 2 and self.steps[0].operation == "social.collect"
-                    else ("analyze",) if len(self.steps) == 2 else ("collect",)
+                    if len(social_steps) == 2 and social_steps[0].operation == "social.collect"
+                    else ("analyze",) if len(social_steps) == 2 else ("collect",)
                 )
             )
-            for binding in self.bindings:
+            for binding in social_bindings:
                 selection = binding.selection()
                 if (
                     selection.kind != ResourceKind.SOCIAL_SOURCE
@@ -167,9 +178,9 @@ class ExecutionPlan(Contract):
                     or (binding.capability == "vk.posts.read" and selection.vk_access != social.vk_access)
                 ):
                     raise ExecutionPlanError("legacy_selection_mismatch")
-            if sorted(binding.resource_id for binding in self.bindings) != sorted(social.source_ids):
+            if sorted(binding.resource_id for binding in social_bindings) != sorted(social.source_ids):
                 raise ExecutionPlanError("legacy_selection_mismatch")
-            if self.steps != _social_steps(stages, self.bindings, social.scenario_id):
+            if social_steps != _social_steps(stages, social_bindings, social.scenario_id):
                 raise ExecutionPlanError("invalid_social_route")
             if (
                 self.trigger.type != social.trigger.type
@@ -187,8 +198,6 @@ class ExecutionPlan(Contract):
                 raise ExecutionPlanError("invalid_scenario_binding")
             if step.on_failure == "continue_partial" and not operation.partial:
                 raise ExecutionPlanError("invalid_failure_policy")
-            if step.operation.startswith("social.") != (social is not None):
-                raise ExecutionPlanError("invalid_social_route")
             expected = {operation.input_port} if operation.input_port else set()
             if step.inputs.keys() != expected:
                 raise ExecutionPlanError("invalid_step_ports")
@@ -197,11 +206,20 @@ class ExecutionPlan(Contract):
                     raise ExecutionPlanError("invalid_step_ports")
                 if any(producers.get(name) != port for name in upstream):
                     raise ExecutionPlanError("invalid_step_ports")
+            if step.operation == "messages.read_connected":
+                if (step.account_scope == "selected") != bool(step.connection_ids):
+                    raise ExecutionPlanError("invalid_account_scope")
+                if len(set(step.connection_ids)) != len(step.connection_ids):
+                    raise ExecutionPlanError("invalid_account_scope")
+            elif step.connection_ids or step.account_scope != "all_connected":
+                raise ExecutionPlanError("invalid_account_scope")
             if step.operation == "mail.read_headers":
                 has_limit = step.max_items is not None or bool((step.parameters or {}).get("max_items"))
                 if not has_limit or len(step.bindings) != 1:
                     raise ExecutionPlanError("invalid_mail_read")
-            elif step.max_items is not None or step.window is not None:
+            elif step.operation not in {"social.collect", "social.cached", "messages.read_connected"} and (
+                step.max_items is not None or step.window is not None
+            ):
                 raise ExecutionPlanError("invalid_step_parameters")
             if step.parameters is not None:
                 if step.max_items is not None or step.window is not None:

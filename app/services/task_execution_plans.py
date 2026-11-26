@@ -18,6 +18,7 @@ from app.integrations.task_resources import (
     ResourceSelection,
     ScopedResource,
     TelegramGrantPin,
+    WorkspaceAccountPin,
     resolve_task_resource,
 )
 from app.models import AgentScenario, Platform, Source, User
@@ -71,6 +72,7 @@ class AdmissionPlan:
     plan: ExecutionPlan = field(repr=False)
     methodology_json: str = field(repr=False)
     resources: tuple[ScopedResource, ...] = field(repr=False)
+    payer_user_id: int | None = None
 
 
 def _permits(identity, model, action):
@@ -125,6 +127,42 @@ def _revision_definition(plan, scenarios):
     data = plan.model_dump(mode="json")
     parse_execution_plan(_encode(data))
     return _encode({"plan": data, "methodology": _pin_methodology(scenarios)})
+
+
+async def validate_plan_payer(session, plan, principal_id):
+    """Resolve only the executing member's explicit personal-account consent."""
+    from app.core.config import settings
+    from app.models import PersonalBillingAccount
+
+    if not any(OPERATIONS[step.operation].llm for step in plan.steps) or plan.dry_run:
+        return None
+    if not plan.pay_with_own_account:
+        raise ExecutionPlanError("payer_consent_required")
+    if settings.PERSONAL_BILLING_ENABLED:
+        account = await session.scalar(
+            select(PersonalBillingAccount).where(
+                PersonalBillingAccount.user_id == principal_id,
+                PersonalBillingAccount.is_active.is_(True),
+                PersonalBillingAccount.configured_at.is_not(None),
+            )
+        )
+        if account is None:
+            raise ExecutionPlanError("payer_unavailable")
+    return principal_id
+
+
+def admitted_selection(raw):
+    """Restore a secret-free selection from the encrypted admission snapshot."""
+    from app.services.social.vk_access import parse_vk_selection
+
+    return ResourceSelection(
+        kind=ResourceKind(raw["kind"]),
+        resource_id=raw["resource_id"],
+        path=raw.get("path"),
+        vk_access=parse_vk_selection(raw["vk_access"]) if raw.get("vk_access") else None,
+        telegram_grant=TelegramGrantPin(**raw["telegram_grant"]) if raw.get("telegram_grant") else None,
+        workspace_account=WorkspaceAccountPin(**raw["workspace_account"]) if raw.get("workspace_account") else None,
+    )
 
 
 async def _resolve(session, identity, capability, selection):
@@ -190,7 +228,25 @@ async def _validate_resources(session, identity, plan):
         identity, "unifiedmessage", ActionType.CREATE
     ):
         raise ExecutionPlanError("sink_unavailable")
+    if any(step.operation == "social.digest" for step in plan.steps) and not _permits(
+        identity, "digestrun", ActionType.CREATE
+    ):
+        raise ExecutionPlanError("sink_unavailable")
+    for step in plan.steps:
+        if step.operation == "messages.read_connected":
+            from app.services.task_run_correspondence import account_scope
+
+            if not _permits(identity, "unifiedmessage", ActionType.VIEW):
+                raise ExecutionPlanError("resource_unavailable")
+            await account_scope(session, identity[0], identity[1], step)
     resolved = []
+    if any(step.operation.startswith("social.") for step in plan.steps):
+        if not _permits(identity, "source", ActionType.VIEW):
+            raise ExecutionPlanError("resource_unavailable")
+        if any(OPERATIONS[step.operation].llm for step in plan.steps) and not _permits(
+            identity, "source", ActionType.ANALYZE
+        ):
+            raise ExecutionPlanError("source_analysis_denied")
     if plan.social_plan is not None:
         if not _permits(identity, "source", ActionType.VIEW):
             raise ExecutionPlanError("resource_unavailable")
@@ -259,7 +315,25 @@ class ExecutionPlanService:
         rows = await _active_scenarios(session, identity, plan)
         await _validate_resources(session, identity, plan)
         _revision_definition(plan, rows)
+        from app.services.task_run_operations import OPERATIONS as runtime_operations
+
+        unavailable = sorted({step.operation for step in plan.steps} - runtime_operations.keys())
+        reasons = list(unavailable)
+        if plan.legacy_effects is not None:
+            reasons.append("unsupported_execution_effects")
+        try:
+            await validate_plan_payer(session, plan, identity[1])
+        except ExecutionPlanError as error:
+            reasons.append(str(error))
         return {
+            "runnable": not reasons,
+            "unavailable_reasons": reasons,
+            "unavailable_operations": unavailable,
+            "payer_required": any(OPERATIONS[step.operation].llm for step in plan.steps),
+            "bindings": [
+                {"name": binding.name, "capability": binding.capability, "resource_id": binding.resource_id}
+                for binding in plan.bindings
+            ],
             "task_id": task.id,
             "task_version": task.version,
             "operations": [step.operation for step in plan.steps],
@@ -273,14 +347,17 @@ class ExecutionPlanService:
         if not _permits(identity, "plannertask", ActionType.UPDATE):
             raise PermissionError("task_update_denied")
         task = await task_service._task(session, task_id, identity, lock=True)
+        if not await task_service._can_edit(session, task, identity):
+            raise PermissionError("task_update_denied")
         task_service._editable(task, expected_version)
         plan = parse_execution_plan(raw_json)
         rows = await _active_scenarios(session, identity, plan)
         await _validate_resources(session, identity, plan)
         previous = await self._revision(session, task)
         revision = 1 if previous is None else previous.revision + 1
-        definition = _revision_definition(plan, rows)
-        encrypted = encrypt_pii(definition)
+        definition = json.loads(_revision_definition(plan, rows))
+        definition["payer_user_id"] = await validate_plan_payer(session, plan, identity[1])
+        encrypted = encrypt_pii(_encode(definition))
         async with session.begin_nested():
             session.add(
                 TaskPlanRevision(
@@ -375,6 +452,9 @@ class ExecutionPlanService:
                 raise PermissionError("scheduled_principal_unavailable")
         definition = json.loads(decrypt_pii(stored.definition_encrypted))
         plan = parse_execution_plan(_encode(definition["plan"]))
+        payer = await validate_plan_payer(session, plan, identity[1])
+        if definition.get("payer_user_id") != payer:
+            raise ExecutionPlanError("payer_consent_required")
         if scheduled and plan.trigger.type != "schedule":
             raise ExecutionPlanError("schedule_unavailable")
         rows = await session.scalars(
@@ -395,7 +475,11 @@ class ExecutionPlanService:
         await _active_scenarios(session, identity, plan)
         resources = await _validate_resources(session, identity, plan)
         return AdmissionPlan(
-            PlanReference(task.id, stored.revision, task.version), plan, _encode(definition["methodology"]), resources
+            PlanReference(task.id, stored.revision, task.version),
+            plan,
+            _encode(definition["methodology"]),
+            resources,
+            await validate_plan_payer(session, plan, identity[1]),
         )
 
 

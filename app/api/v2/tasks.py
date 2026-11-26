@@ -30,6 +30,8 @@ from app.schemas.work_tasks import (
     LegacyTarget,
     PlanDraft,
     PlanPreview,
+    PlanPublication,
+    PublishedPlan,
     ReopenChoice,
     ReopenConfirmation,
     RunReceipt,
@@ -140,6 +142,20 @@ async def update_task(request: WorkTaskUpdate, task_id: int = Path(gt=0)):
 )
 async def preview_plan(request: PlanDraft, task_id: int = Path(gt=0)):
     return await invoke(execution_plan_service.preview(task_id, json.dumps(request.plan)))
+
+
+@router.post(
+    "/{task_id}/plan/publish",
+    response_model=PublishedPlan,
+    dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
+)
+async def publish_plan(request: PlanPublication, task_id: int = Path(gt=0)):
+    return await invoke(execution_plan_service.publish(task_id, request.expected_version, json.dumps(request.plan)))
+
+
+@router.get("/runs/{run_id}/results", response_model=dict)
+async def run_results(run_id: int = Path(gt=0)):
+    return await invoke(task_run_service.results(run_id))
 
 
 @router.post(

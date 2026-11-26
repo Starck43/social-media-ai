@@ -31,17 +31,25 @@ from app.utils.crypto import decrypt_secret
 class StepOutput:
     output: list
     count: int
+    links: tuple[dict, ...] = ()
+    references: tuple[dict, ...] = ()
+    coverage: tuple[dict, ...] = ()
 
 
 _UID = re.compile(rb"\bUID (\d+)\b", re.I)
 _HEADER = "(UID BODY.PEEK[HEADER.FIELDS (FROM)]<0.4096>)"
 
 
+def date_window(window, effective_at):
+    end = effective_at.date() if window.type == "rolling" else window.end
+    start = end - timedelta(days=window.days - 1) if window.type == "rolling" else window.start
+    return start, end
+
+
 def _criteria(window, effective_at):
     if window is None:
         return ("ALL",)
-    end = effective_at.date() if window.type == "rolling" else window.end
-    start = end - timedelta(days=window.days - 1) if window.type == "rolling" else window.start
+    start, end = date_window(window, effective_at)
 
     def imap_date(day):
         return f"{day.day:02d}-{imaplib.Months[day.month]}-{day.year:04d}"
@@ -170,4 +178,38 @@ async def group_by_sender(session, context, step, inputs, resources):
     return StepOutput(output, len(output))
 
 
-OPERATIONS = MappingProxyType({"mail.read_headers": read_headers, "mail.group_by_sender": group_by_sender})
+async def social_read(session, context, step, inputs, resources):
+    from app.services.task_run_social import read_posts
+
+    return await read_posts(session, context, step, inputs, resources)
+
+
+async def social_analyze(session, context, step, inputs, resources):
+    from app.services.task_run_social import analyze_posts
+
+    return await analyze_posts(session, context, step, inputs, resources)
+
+
+async def social_digest(session, context, step, inputs, resources):
+    from app.services.task_run_social import build_digest
+
+    return await build_digest(session, context, step, inputs, resources)
+
+
+async def read_connected(session, context, step, inputs, resources):
+    from app.services.task_run_correspondence import read_connected as read
+
+    return await read(session, context, step, inputs, resources)
+
+
+OPERATIONS = MappingProxyType(
+    {
+        "messages.read_connected": read_connected,
+        "social.collect": social_read,
+        "social.cached": social_read,
+        "social.analyze": social_analyze,
+        "social.digest": social_digest,
+        "mail.read_headers": read_headers,
+        "mail.group_by_sender": group_by_sender,
+    }
+)

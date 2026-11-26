@@ -179,6 +179,25 @@ def preview_cmd(
     _run(lambda: tool.work_task_preview(task_id, plan))
 
 
+@app.command("publish")
+def publish_cmd(
+    task_id: int = typer.Argument(..., min=1),
+    plan_file: str = typer.Option(..., "--plan", help="Path to a JSON execution plan"),
+    expected_version: int = typer.Option(..., "--version", min=1),
+):
+    """Publish a plan version without launching it."""
+    from pathlib import Path
+
+    from app.agent.toolset import work_tasks as tool
+
+    try:
+        plan = json.loads(Path(plan_file).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        console.print_json(json.dumps({"error": "Plan must be readable JSON", "code": "invalid_arguments"}))
+        raise typer.Exit(EXIT_USAGE) from None
+    _run(lambda: tool.work_task_publish(task_id, expected_version, plan))
+
+
 @app.command("complete")
 def complete_cmd(
     task_id: int = typer.Argument(..., min=1),
@@ -271,6 +290,14 @@ def runs_cmd(
     from app.agent.toolset import work_tasks as tool
 
     _run(lambda: tool.work_task_runs(task_id, limit=limit, before_id=before_id))
+
+
+@app.command("results")
+def results_cmd(run_id: int = typer.Argument(..., min=1)):
+    """Read permitted run artifacts and source coverage."""
+    from app.agent.toolset import work_tasks as tool
+
+    _run(lambda: tool.work_task_results(run_id))
 
 
 @app.command("actions")

@@ -431,7 +431,7 @@
                 </button>
             </div>
             <div class="chat-composer-bar">
-                {% if perms and perms.can('plannertask', 'create') %}<a class="ui-button" href="/app/task-hub/new">Создать дело</a>{% endif %}
+                {% if perms and perms.can('plannertask', 'create') %}<a class="ui-button" href="/app/task-hub/new">Создать задачу</a>{% endif %}
                 <button type="button" class="ui-button ui-button-quiet" x-show="attachmentEnabled()" x-cloak @click="openAttachmentLimits()" :disabled="pending" aria-label="Допустимые форматы и лимиты вложений">Форматы и лимиты</button>
             </div>
             <div class="chat-suggestions" data-chat-quick-actions role="group" aria-label="Быстрые команды">

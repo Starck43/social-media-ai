@@ -1,11 +1,69 @@
 {% extends "web/base.html" %}
-{% block title %}Новое дело — AI Assistant{% endblock %}
-{% block page_heading %}Подготовить задачу{% endblock %}
+{% block title %}Новая задача — AI Assistant{% endblock %}
+{% block page_heading %}Новая задача{% endblock %}
 {% block content %}
-<div class="max-w-2xl space-y-5">{% include "web/_task_tabs.html" %}
-<section class="ui-card space-y-4"><h2 class="text-lg font-semibold">Новое дело</h2><p class="ui-muted">Создайте дело в планировщике. Исходное сообщение или документ останется в своём разделе.</p>
-{% if context %}<a class="underline" href="{{ context.href }}">Открыть источник</a>{% endif %}
-<form method="post" action="/app/task-hub/new" class="space-y-4"><input type="hidden" name="_csrf" value="{{ csrf }}">
-{% if origin %}<input type="hidden" name="origin" value="{{ origin }}"><input type="hidden" name="origin_id" value="{{ origin_id }}">{% endif %}{% if boundary %}<input type="hidden" name="boundary" value="{{ boundary }}">{% endif %}{% if thread_id %}<input type="hidden" name="thread_id" value="{{ thread_id }}">{% endif %}
-<label class="block">Название<input class="ui-control mt-2 min-h-[44px] w-full" name="title" maxlength="500" required></label><label class="block">Описание<textarea class="ui-control mt-2 min-h-[44px] w-full" name="description" maxlength="20000" rows="4"></textarea></label><button class="ui-control min-h-[44px]" type="submit">Создать дело</button></form></section></div>
+<div class="max-w-2xl space-y-5" data-task-create="progressive">
+    {% include "web/_task_tabs.html" %}
+    <section class="ui-card space-y-4" aria-labelledby="task-create-title">
+        <div>
+            <h2 id="task-create-title" class="text-lg font-semibold">Что нужно сделать?</h2>
+            <p class="ui-muted mt-1 text-sm">Достаточно названия. Срок, исполнитель и автоматическое выполнение — по желанию. Сохранение само по себе ничего не запускает.</p>
+        </div>
+        {% if context %}<p class="text-sm">Источник: <a class="underline" href="{{ context.href }}">{{ 'сообщение' if context.kind == 'message' else 'документ' }}</a> останется в своём разделе.</p>{% endif %}
+
+        <form method="post" action="/app/task-hub/new" class="space-y-4" x-data="{ due: false, who: false, auto: false }">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            {% if origin %}<input type="hidden" name="origin" value="{{ origin }}"><input type="hidden" name="origin_id" value="{{ origin_id }}">{% endif %}
+            {% if boundary %}<input type="hidden" name="boundary" value="{{ boundary }}">{% endif %}
+            {% if thread_id %}<input type="hidden" name="thread_id" value="{{ thread_id }}">{% endif %}
+
+            <label class="block">Задача<input class="ui-control mt-1 min-h-[44px] w-full" name="title" maxlength="500" required autofocus></label>
+            <label class="block">Описание<textarea class="ui-control mt-1 min-h-[44px] w-full" name="description" maxlength="20000" rows="3"></textarea></label>
+
+            <div class="flex flex-wrap gap-2">
+                <button type="button" class="ui-control" :aria-expanded="due.toString()" @click="due = !due">Добавить срок</button>
+                <button type="button" class="ui-control" :aria-expanded="who.toString()" @click="who = !who">Назначить исполнителя</button>
+                <button type="button" class="ui-control" :aria-expanded="auto.toString()" @click="auto = !auto">Настроить выполнение</button>
+            </div>
+
+            <fieldset x-show="due" x-cloak class="space-y-2 rounded border border-slate-200 p-3 dark:border-slate-800">
+                <legend class="px-1 text-sm font-medium">Срок</legend>
+                <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <label class="block text-sm">Дата<input class="ui-control mt-1 w-full" type="date" name="due_date"></label>
+                    <label class="block text-sm">Время (необязательно)<input class="ui-control mt-1 w-full" type="time" name="due_time"></label>
+                </div>
+                <p class="ui-muted text-xs">Время указывается в часовом поясе пространства ({{ timezone_name | default('UTC') }}). Без времени задача будет без точного часа.</p>
+            </fieldset>
+
+            <fieldset x-show="who" x-cloak class="space-y-2 rounded border border-slate-200 p-3 dark:border-slate-800">
+                <legend class="px-1 text-sm font-medium">Исполнитель</legend>
+                <label class="block text-sm">Участник пространства
+                    <select class="ui-control mt-1 w-full" name="assignee_id">
+                        <option value="">Не назначать</option>
+                        {% for member in members | default([]) %}<option value="{{ member.id }}">{{ member.username }}</option>{% endfor %}
+                    </select>
+                </label>
+                <label class="block text-sm">Кому видно
+                    <select class="ui-control mt-1 w-full" name="visibility">
+                        <option value="private">Только мне</option>
+                        <option value="shared">Команде</option>
+                        <option value="workspace">Всем в пространстве</option>
+                    </select>
+                </label>
+                <p class="ui-muted text-xs">Исполнитель получает задачу в «Мои» и может её открыть; права проверяет сервис задач.</p>
+            </fieldset>
+
+            <fieldset x-show="auto" x-cloak class="space-y-2 rounded border border-slate-200 p-3 dark:border-slate-800">
+                <legend class="px-1 text-sm font-medium">Выполнение</legend>
+                <p class="text-sm">Задача сохраняется как работа для человека или агента. Автоматическое выполнение — источники, метод, сценарий, место результата и расписание — настраивается на карточке задачи отдельным шагом.</p>
+                <p class="ui-muted text-xs">Сохранение здесь не запускает работу и не включает расписание. «Поручить агенту» появится на карточке, когда для задачи это разрешено.</p>
+            </fieldset>
+
+            <div class="flex flex-wrap items-center gap-2">
+                <button class="ui-button ui-button-primary min-h-[44px]" type="submit">Создать задачу</button>
+                <button class="ui-control min-h-[44px]" type="submit" name="cancel" value="1">Отмена</button>
+            </div>
+        </form>
+    </section>
+</div>
 {% endblock %}

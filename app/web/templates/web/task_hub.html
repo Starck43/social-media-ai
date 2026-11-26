@@ -1,0 +1,129 @@
+{% extends "web/base.html" %}
+{% block title %}Задачи — AI Assistant{% endblock %}
+{% block page_heading %}Задачи{% endblock %}
+{% block page_actions %}{% if can_create %}<a class="ui-button ui-button-primary" href="/app/task-hub/new">Новая задача</a>{% endif %}{% endblock %}
+{% block content %}
+<div class="space-y-6" data-task-hub="unified-list">
+    {% include "web/_task_tabs.html" %}
+
+    <section class="ui-card space-y-4" aria-labelledby="task-hub-title">
+        <div class="flex flex-wrap items-end justify-between gap-3">
+            <div>
+                <h2 id="task-hub-title" class="text-lg font-semibold">Задачи</h2>
+                <p class="ui-muted mt-1 text-sm">Один список для своих и командных задач. «Срок» — когда задача нужна; «Запуск» — когда её выполнит агент.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <nav class="ui-segments" aria-label="Чьи задачи">
+                    <a class="ui-segment" href="/app/task-hub?scope=mine&source={{ page.source }}" {% if page.scope == 'mine' %}aria-current="page"{% endif %}>Мои</a>
+                    {% if page.can_team %}<a class="ui-segment" href="/app/task-hub?scope=team&source={{ page.source }}" {% if page.scope == 'team' %}aria-current="page"{% endif %}>Команда</a>{% endif %}
+                </nav>
+                <nav class="ui-segments" aria-label="Вид списка">
+                    <span class="ui-segment" aria-current="page">Список</span>
+                    <a class="ui-segment" href="/app/task-hub/calendar">Календарь</a>
+                </nav>
+                <form method="get" action="/app/task-hub" class="flex items-center gap-2">
+                    <input type="hidden" name="scope" value="{{ page.scope }}">
+                    <label class="text-xs ui-muted" for="task-source">Источник</label>
+                    <select id="task-source" name="source" class="ui-control" onchange="this.form.submit()">
+                        <option value="all" {% if page.source == 'all' %}selected{% endif %}>Все</option>
+                        <option value="local" {% if page.source == 'local' %}selected{% endif %}>Локальные задачи</option>
+                        <option value="services" {% if page.source == 'services' %}selected{% endif %}>Из сервисов</option>
+                    </select>
+                    <noscript><button class="ui-control" type="submit">Показать</button></noscript>
+                </form>
+            </div>
+        </div>
+    </section>
+
+    <section class="ui-card space-y-3" aria-labelledby="task-decisions-title">
+        <h2 id="task-decisions-title" class="text-sm font-semibold">Ждут моего решения</h2>
+        {% if decisions['total'] is none %}
+        <p class="ui-muted text-sm" role="status">Список решений сейчас недоступен. Одобрения открываются через <a class="underline" href="/app/commands">согласование</a>.</p>
+        {% elif decisions['items'] %}
+        <ul class="space-y-2">
+            {% for item in decisions['items'] %}
+            <li class="flex flex-wrap items-start justify-between gap-3 rounded border border-slate-200 p-3 dark:border-slate-800">
+                <div>
+                    <a class="underline" href="{{ item.get('authoritative_url') or '/app/commands/' ~ item.get('id') }}">{{ item.get('title') or item.get('type_label') or 'Решение' }}</a>
+                    {% if item.get('reason_for_review') %}<p class="ui-muted text-xs">{{ item.get('reason_for_review') }}</p>{% endif %}
+                </div>
+                <span class="text-xs ui-muted">{% if item.get('approval_expires_at') %}до {{ item['approval_expires_at'] }}{% else %}ждёт решения{% endif %}</span>
+            </li>
+            {% endfor %}
+        </ul>
+        <p class="ui-muted text-xs">Одобрение само по себе ничего не отправляет. Подтверждение и отправку выполняет владеющая команда.</p>
+        {% else %}
+        <p class="ui-muted text-sm">Сейчас решений нет.</p>
+        {% endif %}
+    </section>
+
+    <section class="ui-card space-y-3" aria-labelledby="task-list-title">
+        <h2 id="task-list-title" class="text-sm font-semibold">{% if page.scope == 'team' %}Задачи команды{% else %}Мои задачи{% endif %}</h2>
+        {% if page.show_services %}
+        <div class="space-y-3" data-task-source-view>
+            <h3 class="text-sm font-semibold">Из сервисов</h3>
+            {% if not projection %}
+            <p class="ui-muted text-sm" role="status">Нет доступа к задачам подключённых сервисов.</p>
+            {% elif projection.state == 'denied' %}
+            {% if page.source == 'services' %}<p class="ui-muted text-sm" role="status">Нет доступа к задачам подключённых сервисов.</p>{% endif %}
+            {% elif projection.state in ('reauth_required', 'reauth', 'task_scope_required') %}
+            <p class="rounded border p-3 text-sm" role="status">Нужно повторно подключить источник и разрешить чтение задач. <a class="underline" href="/app/settings?tab=connections">Настройки подключений</a></p>
+            {% elif projection.state in ('source_unavailable', 'unavailable', 'error') %}
+            <p class="rounded border p-3 text-sm" role="status">Источник задач временно недоступен; его записи не считаются пустыми.</p>
+            {% elif projection.state in ('not_configured', 'consent_required', 'not_enabled') %}
+            <p class="rounded border p-3 text-sm" role="status">Выберите подключение и отдельно разрешите чтение задач. <a class="underline" href="/app/task-hub/sources">Задачи из сервисов</a></p>
+            {% elif projection.get('items') %}
+            <ul class="space-y-2" aria-label="Задачи подключённых сервисов">
+                {% for item in projection['items'] %}
+                <li class="flex flex-wrap items-start justify-between gap-3 rounded border p-3">
+                    <div>
+                        <a class="underline" href="{{ item['url'] }}" target="_blank" rel="noopener noreferrer">{{ item['title'] }}</a>
+                        <p class="ui-muted text-xs">{{ item.get('status_label', '') }}{% if item.get('due_at') %} · срок {{ item['due_at'] }}{% endif %}{% if item.get('assigned') %} · назначена вам{% elif item.get('watched') %} · вы наблюдатель{% endif %}</p>
+                    </div>
+                    <span class="text-xs ui-muted">Сервис</span>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="ui-muted text-sm">В подключении нет доступных вам задач.</p>
+            {% endif %}
+            {% if projection and projection.get('next_cursor') %}
+            <a class="ui-control inline-flex min-h-[44px] items-center" href="/app/task-hub?scope={{ page.scope }}&source={{ page.source }}&source_cursor={{ projection['next_cursor']|urlencode }}">Показать ещё из сервиса</a>
+            {% endif %}
+            <p class="ui-muted text-xs">Задачи сервиса открываются в самом сервисе; локальные задачи остаются в «Все».</p>
+        </div>
+        {% endif %}
+
+        {% if page.show_local %}
+            {% if page['items'] %}
+            <ul class="divide-y divide-slate-200 dark:divide-slate-800" aria-label="Задачи">
+                {% for item in page['items'] %}
+                <li class="flex flex-wrap items-start justify-between gap-3 py-3" data-task-row="{{ item.id }}">
+                    <div class="min-w-0 space-y-1">
+                        <a class="font-medium hover:underline" href="{{ item.href }}">{{ item.title }}</a>
+                        <p class="text-xs ui-muted">
+                            <span class="rounded-full bg-slate-100 px-2 py-0.5 dark:bg-slate-800">{{ item.status_label }}</span>
+                            <span class="rounded-full bg-slate-100 px-2 py-0.5 dark:bg-slate-800">{{ item.visibility_label }}</span>
+                            {% if item.due_date %}<span class="ml-1">Срок: {{ item.due_date }}</span>{% elif item.due_at %}<span class="ml-1">Срок: {{ item.due_at|human_dt(tz=_tz) }}</span>{% endif %}
+                            {% if item.next_run_at %}<span class="ml-1">Запуск: {{ item.next_run_at|human_dt(tz=_tz) }}</span>{% endif %}
+                            {% if item.latest_run %}<span class="ml-1">Последний запуск: {{ item.latest_run.status_label }}</span>{% endif %}
+                        </p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        {% if item.delegable and can_delegate %}<a class="ui-control text-xs" href="/chat?conversation=task:{{ item.id }}">Поручить агенту</a>{% endif %}
+                        <a class="ui-control text-xs" href="{{ item.href }}">Открыть</a>
+                    </div>
+                </li>
+                {% endfor %}
+            </ul>
+            {% if page.next_before_id %}
+            <a class="ui-control inline-flex min-h-[44px] items-center" href="/app/task-hub?scope={{ page.scope }}&source={{ page.source }}&before_id={{ page.next_before_id }}">Показать более ранние</a>
+            {% endif %}
+            {% else %}
+            <p class="ui-muted text-sm">{% if page.scope == 'team' %}В команде пока нет общих задач.{% else %}Задач пока нет. Начните с названия — остальное можно добавить позже.{% endif %}</p>
+            {% if can_create %}<a class="ui-control inline-flex min-h-[44px] items-center" href="/app/task-hub/new">Создать задачу</a>{% endif %}
+            {% endif %}
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

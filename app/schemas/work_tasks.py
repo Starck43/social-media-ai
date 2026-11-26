@@ -80,6 +80,46 @@ class RunReceiptPage(BusinessSchema):
     next_before_id: StrictInt | None = Field(default=None, gt=0)
 
 
+class RunWindowItem(BusinessSchema):
+    """One durable receipt inside the rolling window; unknown values stay null."""
+
+    run_id: StrictInt = Field(gt=0)
+    task_id: StrictInt = Field(gt=0)
+    title: str = Field(min_length=1, max_length=500)
+    href: str = Field(min_length=1, max_length=500)
+    at: str = Field(min_length=10, max_length=64)
+    origin: Literal["manual", "schedule"]
+    origin_label: str = Field(min_length=1, max_length=32)
+    source: str = Field(min_length=1, max_length=100)
+    source_label: str = Field(min_length=1, max_length=100)
+    revision: StrictInt = Field(gt=0)
+    scenario: str | None = Field(default=None, max_length=500)
+    job_id: StrictInt | None = Field(default=None, gt=0)
+    status: str = Field(min_length=1, max_length=32)
+    outcome: str = Field(min_length=1, max_length=32)
+    outcome_label: str = Field(min_length=1, max_length=64)
+    coverage: str | None = Field(default=None, max_length=32)
+    code: str | None = Field(default=None, max_length=64)
+    observed: StrictInt | None = Field(default=None, ge=0)
+    counted_steps: StrictInt = Field(ge=0, le=64)
+    steps: dict | None = None
+    occurrence_at: str | None = Field(default=None, max_length=64)
+
+
+class RunWindowCursor(BusinessSchema):
+    before_at: str = Field(min_length=10, max_length=64)
+    before_id: StrictInt = Field(gt=0)
+
+
+class RunWindowPage(BusinessSchema):
+    items: list[RunWindowItem] = Field(max_length=100)
+    hours: StrictInt = Field(ge=1, le=168)
+    from_at: str = Field(alias="from", min_length=10, max_length=64)
+    to_at: str = Field(alias="to", min_length=10, max_length=64)
+    limit: StrictInt = Field(ge=1, le=100)
+    next_cursor: RunWindowCursor | None = None
+
+
 class PlanDraft(BusinessSchema):
     """Raw execution plan validated by the same parser the runtime uses."""
 

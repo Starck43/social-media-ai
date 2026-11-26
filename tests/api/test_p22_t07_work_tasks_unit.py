@@ -50,6 +50,7 @@ EXPECTED = {
     ("POST", "/tasks/{task_id}/decisions/preview"),
     ("POST", "/tasks/{task_id}/decisions"),
     ("GET", "/tasks/legacy/{namespace}/{legacy_id}"),
+    ("GET", "/tasks/run-window"),
 }
 
 

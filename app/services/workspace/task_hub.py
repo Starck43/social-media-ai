@@ -183,7 +183,7 @@ async def pending_decisions(*, perms=None, limit=5):
 
     try:
         page = await approval_inbox.list_items(limit=limit, status_filter="pending", perms=perms)
-    except Exception:
+    except (PermissionError, LookupError, ValueError):
         # The badge may still show a count from another projection; an
         # unavailable list says so instead of looking like "nothing waits".
         return {"items": [], "total": None}

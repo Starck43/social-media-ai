@@ -1,18 +1,20 @@
 {% extends "web/base.html" %}
 {% block title %}{{ heading }} — Задачи{% endblock %}
 {% block page_heading %}Подтверждение{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
+{% endblock %}
 {% block content %}
-<div class="max-w-2xl space-y-5">
-    {% include "web/_task_tabs.html" %}
-    <section class="ui-card space-y-4" aria-labelledby="confirm-title">
-        <h2 id="confirm-title" class="text-lg font-semibold">{{ heading }}</h2>
-        <p class="text-sm">{{ description }}</p>
-        <dl class="grid grid-cols-1 gap-2 text-sm md:grid-cols-2">
+<div class="task-editor">
+    <section class="ui-card task-editor--panel" aria-labelledby="confirm-title">
+        <h2 id="confirm-title" class="task-editor-question">{{ heading }}</h2>
+        <p>{{ description }}</p>
+        <dl class="task-editor-facts">
             {% for label, value in lines.items() %}
-            <div class="flex justify-between gap-2 border-b border-slate-200 py-1 dark:border-slate-800"><dt class="ui-muted">{{ label }}</dt><dd>{{ value }}</dd></div>
+            <div class="task-editor-item"><dt class="ui-muted">{{ label }}</dt><dd>{{ value }}</dd></div>
             {% endfor %}
         </dl>
-        <form method="post" action="{{ action }}" class="space-y-3">
+        <form method="post" action="{{ action }}" class="task-editor-step">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <input type="hidden" name="confirmation" value="{{ confirmation }}">
             <input type="hidden" name="confirm" value="yes">
@@ -20,17 +22,17 @@
             {% if kind == 'schedule' %}<input type="hidden" name="revision" value="{{ schedule_revision }}"><input type="hidden" name="enabled" value="{{ schedule_enabled }}"><input type="hidden" name="expected_version" value="{{ expected_version }}">{% endif %}
             {% if kind == 'reopen' %}<input type="hidden" name="reactivate_schedule" value="{{ 'yes' if reactivate else 'no' }}">{% endif %}
             {% if kind == 'decision' %}
-            <label class="block text-sm">Комментарий к решению<textarea class="ui-control mt-1 w-full" name="reason" rows="2" maxlength="2000">{{ reason_text or '' }}</textarea></label>
+            <label class="task-editor-label">Комментарий к решению<textarea class="ui-control task-editor-input" name="reason" rows="2" maxlength="2000">{{ reason_text or '' }}</textarea></label>
             {% endif %}
-            <div class="flex flex-wrap gap-2">
-                <button class="ui-button ui-button-primary" type="submit">{{ submit }}</button>
+            <div class="task-editor-footer">
+                <button class="ui-button {{ 'task-editor-danger' if kind == 'delete' else 'ui-button-primary' }}" type="submit">{{ submit }}</button>
                 <a class="ui-control" href="/app/task-hub/items/{{ task_id }}">Отмена</a>
             </div>
         </form>
         {% if kind == 'schedule' %}
-        <p class="ui-muted text-xs">Изменение привязано к текущей версии задачи; при параллельном изменении повторите действие. Само подтверждение не запускает задачу.</p>
+        <p class="task-editor-meta">Изменение привязано к текущей версии задачи; при параллельном изменении повторите действие. Само подтверждение не запускает задачу.</p>
         {% else %}
-        <p class="ui-muted text-xs">Подтверждение действует ограниченное время и привязано к текущей версии задачи. Если задача изменилась, повторите действие.</p>
+        <p class="task-editor-meta">Подтверждение действует ограниченное время и привязано к текущей версии задачи. Если задача изменилась, повторите действие.</p>
         {% endif %}
     </section>
 </div>

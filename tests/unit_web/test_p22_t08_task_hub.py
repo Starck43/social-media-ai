@@ -204,7 +204,7 @@ async def test_card_combines_summary_authorized_actions_and_receipts(monkeypatch
     session.results = [trigger, [(9, "anna", "collaborator")]]
     monkeypatch.setattr(hub, "async_session_maker", lambda: session)
     monkeypatch.setattr(hub.task_service, "action_actor", AsyncMock(return_value=(4, 8, "member")))
-    monkeypatch.setattr(hub.task_service, "_task", AsyncMock(return_value=NS(id=1, tenant_id=4)))
+    monkeypatch.setattr(hub.task_service, "_task", AsyncMock(return_value=NS(id=1, tenant_id=4, owner_user_id=8)))
     monkeypatch.setattr(
         hub.task_service, "project_for_actor", AsyncMock(return_value=[_task(1, due_date="2026-11-13")])
     )
@@ -218,22 +218,16 @@ async def test_card_combines_summary_authorized_actions_and_receipts(monkeypatch
     card = await hub.card(1)
 
     assert card["task"]["status_label"] == "К выполнению"
-    assert card["task"]["extended_href"] == "/app/planner/1/edit"
+    assert card["task"]["can_share"] is True
+    assert "extended_href" not in card["task"]
     assert card["task"]["trigger"]["cron"] == "0 9 * * *"
     assert card["task"]["participants"] == [{"user_id": 9, "username": "anna", "role": "collaborator"}]
     assert card["actions"] is actions
     assert card["receipts"][0]["run_id"] == 4
 
 
-def test_agent_card_link_prefers_the_canonical_task(monkeypatch):
-    monkeypatch.setattr(surface, "current_tenant_id", lambda: 4)
-    linked = NS(id=3, payload={"planner_reference": {"tenant_id": 4, "task_id": 12}})
-    foreign = NS(id=4, payload={"planner_reference": {"tenant_id": 5, "task_id": 12}})
-    legacy = NS(id=5, payload={})
-
-    assert surface._agent_card_href(linked) == "/app/task-hub/items/12"
-    assert surface._agent_card_href(foreign) == "/app/tasks/4"
-    assert surface._agent_card_href(legacy) == "/app/tasks/5"
+def test_agent_card_link_preserves_the_legacy_surface_without_a_visible_mapping():
+    assert surface._agent_card_href(5, {}) == "/app/tasks/5"
 
 
 @pytest.mark.asyncio
@@ -242,8 +236,22 @@ async def test_calendar_marks_deadline_run_and_event_items(monkeypatch):
 
     monkeypatch.setattr(surface, "has_permission", lambda *_a: True)
     monkeypatch.setattr(surface, "get_current_user", lambda: object())
-    monkeypatch.setattr(surface, "async_session_maker", FakeSession)
-    monkeypatch.setattr(surface, "current_tenant_id", lambda: 4)
+    mapping_queries = []
+
+    class CalendarSession(FakeSession):
+        def begin_nested(self):
+            return AsyncContext()
+
+        async def execute(self, query):
+            params = query.compile().params
+            namespace = params["legacy_namespace_1"]
+            mapping_queries.append((namespace, params["legacy_id_1"], params["tenant_id_1"]))
+            # Even when legacy planner and agent IDs coincide, the identities
+            # live in separate namespaces and can refer to different tasks.
+            return Rows([(1, 42 if namespace == "planner" else 108)])
+
+    monkeypatch.setattr(surface, "async_session_maker", CalendarSession)
+    monkeypatch.setattr(surface.task_service, "action_actor", AsyncMock(return_value=(4, 8, "member")))
     monkeypatch.setattr(
         surface,
         "planner_service",
@@ -279,14 +287,13 @@ async def test_calendar_marks_deadline_run_and_event_items(monkeypatch):
         ),
     )
     agent = NS(
-        id=5,
+        id=1,
         name="Сбор",
         job_type="collect",
         next_run_at=datetime(2026, 11, 3, 10, tzinfo=timezone.utc),
         payload={"planner_reference": {"tenant_id": 4, "task_id": 1}},
     )
     monkeypatch.setattr(surface, "_agent_page", AsyncMock(return_value=([agent], True)))
-    monkeypatch.setattr(surface, "_mapped_planner_ids", AsyncMock(return_value={}))
 
     result = await surface.calendar_view(timezone_name="UTC", year=2026, month=11)
 
@@ -294,7 +301,9 @@ async def test_calendar_marks_deadline_run_and_event_items(monkeypatch):
     assert kinds["planner"]["kind_label"] == "Срок"
     assert kinds["event"]["kind_label"] == "Событие"
     assert kinds["agent"]["kind_label"] == "Запуск"
-    assert kinds["agent"]["href"] == "/app/task-hub/items/1"
+    assert kinds["planner"]["href"] == "/app/task-hub/items/42"
+    assert kinds["agent"]["href"] == "/app/task-hub/items/108"
+    assert mapping_queries == [("planner", [1], 4), ("agent", [1], 4)]
 
 
 @pytest_asyncio.fixture
@@ -309,7 +318,13 @@ async def hub_client(monkeypatch):
     grants = {("plannertask", hub.ActionType.VIEW), ("plannertask", hub.ActionType.CREATE)}
     monkeypatch.setattr(routes, "get_current_user", lambda: NS(id=8))
     monkeypatch.setattr(routes, "has_permission", lambda _user, resource, action: (resource, action) in grants)
-    monkeypatch.setattr(routes, "render", lambda _request, _template, **_context: HTMLResponse("<main>ok</main>"))
+    monkeypatch.setattr(
+        routes,
+        "render",
+        lambda _request, _template, status_code=200, **context: HTMLResponse(
+            str(context.get("form_values", {}).get("title", "")), status_code=status_code
+        ),
+    )
     app = FastAPI()
     app.add_middleware(SessionMiddleware, secret_key="test-secret")
     app.include_router(routes.router)
@@ -365,6 +380,7 @@ async def test_hub_cancel_returns_to_the_origin_without_creating(hub_client, mon
 
 @pytest.mark.asyncio
 async def test_hub_time_without_a_date_is_rejected(hub_client, monkeypatch):
+    monkeypatch.setattr(hub, "members", AsyncMock(return_value=[]))
     create = AsyncMock()
     monkeypatch.setattr(hub, "create_task", create)
 
@@ -372,12 +388,14 @@ async def test_hub_time_without_a_date_is_rejected(hub_client, monkeypatch):
         "/task-hub/new", data={"_csrf": "valid", "title": "Call", "due_time": "09:00"}
     )
 
-    assert response.status_code == 422
+    assert response.status_code == 422 and response.text == "Call"
     create.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_deadline_route_rejects_a_time_without_a_date_before_the_write(hub_client, monkeypatch):
+    monkeypatch.setattr(hub.task_service, "get", AsyncMock(return_value=_task(7)))
+    monkeypatch.setattr(hub, "card", AsyncMock(return_value={"task": {"can_share": False}, "actions": {"actions": []}}))
     reschedule = AsyncMock()
     monkeypatch.setattr(hub, "reschedule", reschedule)
 
@@ -399,17 +417,33 @@ async def test_detail_route_maps_an_invisible_task_to_404(hub_client, monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_run_route_refuses_a_task_without_a_published_plan(hub_client, monkeypatch):
-    admit = AsyncMock()
-    monkeypatch.setattr(
-        "app.services.task_execution_plans.execution_plan_service.get_reference", AsyncMock(return_value=None)
-    )
+async def test_run_route_requires_the_intent_shown_on_the_card(hub_client, monkeypatch):
+    admit = AsyncMock(return_value=NS(run_id=17))
     monkeypatch.setattr("app.services.task_run_admission.task_run_service.admit_manual", admit)
+    data = {"_csrf": "valid", "request_key": "one-click", "expected_revision": "2"}
+    for _ in range(2):
+        response = await hub_client.client.post("/task-hub/items/7/run", data=data)
+        assert response.status_code == 303
+    assert admit.await_count == 2
+    for call in admit.await_args_list:
+        assert call.args == (7,)
+        assert call.kwargs == {"expected_revision": 2, "request_key": "one-click"}
+    missing = await hub_client.client.post("/task-hub/items/7/run", data={"_csrf": "valid"})
+    assert missing.status_code == 422
+    assert admit.await_count == 2
 
-    response = await hub_client.client.post("/task-hub/items/7/run", data={"_csrf": "valid"})
 
+@pytest.mark.asyncio
+async def test_run_route_refuses_a_task_without_a_published_plan(hub_client, monkeypatch):
+    from app.services.execution_plan_contracts import ExecutionPlanError
+
+    admit = AsyncMock(side_effect=ExecutionPlanError("plan_unavailable"))
+    monkeypatch.setattr("app.services.task_run_admission.task_run_service.admit_manual", admit)
+    response = await hub_client.client.post(
+        "/task-hub/items/7/run", data={"_csrf": "valid", "expected_revision": 1, "request_key": "one-click"}
+    )
     assert response.status_code == 409
-    admit.assert_not_awaited()
+    admit.assert_awaited_once_with(7, expected_revision=1, request_key="one-click")
 
 
 @pytest.mark.asyncio
@@ -538,7 +572,12 @@ def _templates():
     root = Path(__file__).resolve().parents[2] / "app/web/templates"
     env = Environment(
         loader=ChoiceLoader(
-            [DictLoader({"web/base.html": "{% block content %}{% endblock %}"}), FileSystemLoader(root)]
+            [
+                DictLoader(
+                    {"web/base.html": "{% block page_actions %}{% endblock %}{% block content %}{% endblock %}"}
+                ),
+                FileSystemLoader(root),
+            ]
         ),
         undefined=StrictUndefined,
         autoescape=True,

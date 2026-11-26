@@ -7,16 +7,19 @@ state, provider content, automatic completion, or additional persistence schema.
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
 from app.core.tenant_context import current_tenant_id, is_bypass
-from app.models import AgentTask, Job, Tenant, TenantUser, User, WorkspaceRole
+from app.models import AgentTask, Job, Task, Tenant, TenantUser, User, WorkspaceRole
+from app.models.planner.legacy import LegacyTaskId
 from app.services.calendar.service import calendar_service
+from app.services.planner.canonical_tasks import task_service
 from app.services.planner.contracts import TaskCreate, TaskUpdate
-from app.services.planner.legacy_migration import compatibility_writer
+from app.services.planner.legacy_migration import AGENT_NAMESPACE, PLANNER_NAMESPACE, compatibility_writer
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable, planner_service
 from app.services.task_creation import persist_task_create
 from app.types import ActionType
@@ -102,45 +105,33 @@ def event_schedule(row):
     return payload.get("summary") or "Событие", start.get("dateTime") or start["date"]
 
 
-async def _mapped_planner_ids(session, legacy_ids):
-    """Legacy planner ids already mapped to canonical tasks; empty on failure.
-
-    The calendar list must not become unavailable because an optional link
-    lookup failed, so the fallback is the untouched legacy URL.
-    """
-    if not legacy_ids:
+async def _mapped_task_ids(session, namespace, legacy_ids):
+    """Resolve calendar items only to currently visible, namespace-matched tasks."""
+    if not legacy_ids or not has_permission(get_current_user(), "plannertask", ActionType.VIEW):
         return {}
-    from app.models.planner.legacy import LegacyTaskId
-
     try:
+        identity = await task_service.action_actor(session, ActionType.VIEW)
         async with session.begin_nested():
             rows = await session.execute(
-                select(LegacyTaskId.legacy_id, LegacyTaskId.task_id).where(
-                    LegacyTaskId.tenant_id == current_tenant_id(),
-                    LegacyTaskId.legacy_namespace == "planner",
+                select(LegacyTaskId.legacy_id, Task.id)
+                .join(Task, and_(Task.tenant_id == LegacyTaskId.tenant_id, Task.id == LegacyTaskId.task_id))
+                .where(
+                    LegacyTaskId.tenant_id == identity[0],
+                    LegacyTaskId.legacy_namespace == namespace,
                     LegacyTaskId.resolution == "mapped",
                     LegacyTaskId.legacy_id.in_(legacy_ids),
+                    task_service.visibility(identity[1], identity[2]),
                 )
             )
             return dict(rows.all())
-    except Exception:
+    except (PermissionError, SQLAlchemyError):
+        # Keep the authorized source surface when the optional mapping cannot be read.
         return {}
 
 
-def _agent_card_href(task):
-    """A scheduled run opens its task card; the canonical one when it is linked."""
-    fallback = f"/app/tasks/{task.id}"
-    payload = getattr(task, "payload", None)
-    reference = payload.get(REFERENCE_KEY) if isinstance(payload, dict) else None
-    if not isinstance(reference, dict) or not _positive(reference.get("task_id")):
-        return fallback
-    try:
-        if reference.get("tenant_id") != current_tenant_id():
-            return fallback
-    except Exception:
-        # No tenant context is a read-only projection failure, never a link guess.
-        return fallback
-    return f"/app/task-hub/items/{reference['task_id']}"
+def _agent_card_href(task_id, mapped):
+    canonical = mapped.get(task_id)
+    return f"/app/task-hub/items/{canonical}" if canonical is not None else f"/app/tasks/{task_id}"
 
 
 async def _agent_page(session, start_utc, end_utc, after=None):
@@ -226,7 +217,7 @@ async def calendar_view(
                     provider["next_before_id"] = page["next_before_id"]
                     # The deadline opens the canonical card when the legacy row is
                     # already mapped; an unmapped rollout row keeps its own URL.
-                    mapped = await _mapped_planner_ids(session, [task.id for task in page["items"]])
+                    mapped = await _mapped_task_ids(session, PLANNER_NAMESPACE, [task.id for task in page["items"]])
                     for task in page["items"]:
                         # A calendar-owned planner occurrence is represented by its
                         # source event, never twice in the same calendar inventory.
@@ -302,6 +293,7 @@ async def calendar_view(
                     if not provider["range_complete"] and rows:
                         provider["next_agent_at"] = rows[-1].next_run_at.astimezone(timezone.utc).isoformat()
                         provider["next_agent_id"] = rows[-1].id
+                    mapped = await _mapped_task_ids(session, AGENT_NAMESPACE, [task.id for task in rows])
                     for task in rows:
                         if task.next_run_at is not None:
                             items.append(
@@ -309,7 +301,7 @@ async def calendar_view(
                                     "key": f"agent:{task.id}",
                                     "title": task.name,
                                     "kind_label": "Запуск",
-                                    "href": _agent_card_href(task),
+                                    "href": _agent_card_href(task.id, mapped),
                                     **calendar_schedule(task.next_run_at, zone),
                                 }
                             )

@@ -122,13 +122,16 @@ async def task_hub(
         projection=projection,
         decisions=decisions,
         can_create=has_permission(get_current_user(), "plannertask", ActionType.CREATE),
-        can_delegate=has_permission(get_current_user(), "agenttask", ActionType.CREATE),
     )
 
 
 @router.get("/task-hub/items/{task_id}")
 async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
-    """Canonical task card: readable summary, per-step links and authorized actions."""
+    return await _render_card(request, task_id)
+
+
+async def _render_card(request, task_id, *, form=None, error=None, step=None, status=200):
+    """Re-read task rights and current version before showing a submitted draft."""
     from app.services.workspace import task_hub as hub
 
     try:
@@ -143,6 +146,17 @@ async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
         section="tasks",
         tabs=hub_tabs(request),
         active_tab="hub",
+        status_code=status,
+        form_values=dict(form or {}),
+        form_error=error,
+        edit_step=step,
+        members=(
+            await hub.members()
+            if data["task"].get("can_share")
+            and any(action["reference"] == "edit" for action in data["actions"]["actions"])
+            else []
+        ),
+        run_key=uuid4().hex,
         can_manage=hub.can_manage_tasks(),
         **data,
     )
@@ -152,7 +166,7 @@ async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
 async def task_hub_edit(
     request: Request,
     task_id: int = Path(gt=0),
-    title: str = Form(...),
+    title: str = Form(""),
     description: str = Form(""),
     expected_version: int = Form(...),
     priority: str = Form("medium"),
@@ -165,23 +179,37 @@ async def task_hub_edit(
     from app.services.planner.canonical_tasks import task_service as canonical_tasks
 
     try:
-        assignee = int(assignee_id) if assignee_id.strip() else None
+        sharing = {}
+        if "visibility" in form:
+            sharing["visibility"] = visibility
+        if "assignee_id" in form:
+            sharing["assignee_id"] = int(assignee_id) if assignee_id.strip() else None
         change = UpdateTask(
             expected_version=expected_version,
             scope="occurrence",
             title=title,
             description=description,
             priority=priority,
-            visibility=visibility,
-            assignee_id=assignee,
+            **sharing,
         )
         await canonical_tasks.update(task_id, change)
     except PermissionError:
         raise HTTPException(403, "Task update denied") from None
-    except (PlannerUnavailable, ValueError):
+    except PlannerUnavailable:
         raise HTTPException(404, "Task unavailable") from None
     except PlannerConflict:
-        raise HTTPException(409, "Task changed; reload before editing") from None
+        return await _render_card(
+            request,
+            task_id,
+            form=form,
+            error="Задача изменилась. Сверьте данные перед повторным сохранением.",
+            step="main",
+            status=409,
+        )
+    except ValueError:
+        return await _render_card(
+            request, task_id, form=form, error="Проверьте название и параметры задачи.", step="main", status=422
+        )
     add_flash(request, "success", "Изменения сохранены. Запуск не начат.")
     return RedirectResponse(f"/app/task-hub/items/{task_id}", status_code=303)
 
@@ -196,42 +224,57 @@ async def task_hub_deadline(
 ):
     form = await request.form()
     _form_checked(request, form)
+    from app.services.planner.canonical_tasks import task_service
     from app.services.workspace import task_hub as hub
-    from app.tasks.cron import resolve_tz
 
-    timezone_name = resolve_tz(getattr(request.state, "tenant", None))
     try:
-        due_at, due_day = _deadline(due_date, due_time, timezone_name)
-    except ValueError:
-        raise HTTPException(422, "Укажите дату срока или уберите время") from None
-    try:
+        task = await task_service.get(task_id)
+        due_at, due_day = _deadline(due_date, due_time, task.timezone)
+        # A repeated local minute can identify the second DST occurrence. Keep
+        # the stored instant (including seconds) when its displayed value is unchanged.
+        if (
+            due_at
+            and task.due_at
+            and task.due_at.astimezone(due_at.tzinfo).strftime("%Y-%m-%d %H:%M") == f"{due_date} {due_time}"
+        ):
+            due_at = task.due_at
         await hub.reschedule(
-            task_id, expected_version=expected_version, due_at=due_at, due_date=due_day, timezone_name=timezone_name
+            task_id, expected_version=expected_version, due_at=due_at, due_date=due_day, timezone_name=task.timezone
         )
     except PermissionError:
         raise HTTPException(403, "Task update denied") from None
-    except (PlannerUnavailable, ValueError):
+    except PlannerUnavailable:
         raise HTTPException(404, "Task unavailable") from None
     except PlannerConflict:
-        raise HTTPException(409, "Task changed; reload before editing") from None
+        return await _render_card(
+            request,
+            task_id,
+            form=form,
+            error="Задача изменилась. Сверьте срок перед повторным сохранением.",
+            step="timing",
+            status=409,
+        )
+    except ValueError:
+        return await _render_card(
+            request, task_id, form=form, error="Проверьте дату и время срока.", step="timing", status=422
+        )
     add_flash(request, "success", "Срок обновлён. Запуск не начат.")
     return RedirectResponse(f"/app/task-hub/items/{task_id}", status_code=303)
 
 
 @router.post("/task-hub/items/{task_id}/run")
-async def task_hub_run(request: Request, task_id: int = Path(gt=0)):
+async def task_hub_run(
+    request: Request,
+    task_id: int = Path(gt=0),
+    expected_revision: int = Form(..., gt=0),
+    request_key: str = Form(..., min_length=1, max_length=128),
+):
     form = await request.form()
     _form_checked(request, form)
-    from app.services.task_execution_plans import execution_plan_service
     from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 
     try:
-        reference = await execution_plan_service.get_reference(task_id)
-        if reference is None:
-            raise HTTPException(409, "Сначала настройте выполнение задачи")
-        run = await task_run_service.admit_manual(
-            task_id, expected_revision=reference.revision, request_key=uuid4().hex
-        )
+        run = await task_run_service.admit_manual(task_id, expected_revision=expected_revision, request_key=request_key)
     except PermissionError:
         raise HTTPException(403, "Run denied") from None
     except (PlannerUnavailable, PlannerConflict, TaskRunAdmissionError, ValueError):
@@ -681,6 +724,10 @@ async def task_quick_create(
     boundary: str = "cloud",
     thread_id: int | None = Query(None, gt=0),
 ):
+    return await _render_create(request, origin, origin_id, boundary, thread_id)
+
+
+async def _render_create(request, origin, origin_id, boundary, thread_id, *, form=None, step="main", error=None):
     from app.services.workspace import task_hub as hub
     from app.services.workspace.task_surface import quick_origin
     from app.tasks.cron import resolve_tz
@@ -699,6 +746,10 @@ async def task_quick_create(
     return render(
         request,
         "web/task_quick_create.html",
+        status_code=422 if error else 200,
+        form_values=dict(form or {}),
+        form_error=error,
+        edit_step=step,
         section="tasks",
         tabs=hub_tabs(request),
         active_tab="hub",
@@ -715,7 +766,7 @@ async def task_quick_create(
 @router.post("/task-hub/new")
 async def task_quick_create_post(
     request: Request,
-    title: str = Form(...),
+    title: str = Form(""),
     description: str = Form(""),
     due_date: str = Form(""),
     due_time: str = Form(""),
@@ -743,6 +794,18 @@ async def task_quick_create_post(
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
     try:
         due_at, due_day = _deadline(due_date, due_time, timezone_name)
+    except ValueError:
+        return await _render_create(
+            request,
+            origin,
+            origin_id,
+            boundary,
+            thread_id,
+            form=form,
+            step="timing",
+            error="Проверьте дату и время срока.",
+        )
+    try:
         task = await hub.create_task(
             title=title,
             description=description,
@@ -762,7 +825,9 @@ async def task_quick_create_post(
     except (PlannerUnavailable, LookupError):
         raise HTTPException(404, "Task source unavailable") from None
     except (PlannerConflict, ValueError):
-        raise HTTPException(422, "Invalid task") from None
+        return await _render_create(
+            request, origin, origin_id, boundary, thread_id, form=form, error="Проверьте название и параметры задачи."
+        )
     add_flash(request, "success", "Задача создана. Запуск не начат.")
     return RedirectResponse(f"/app/task-hub/items/{task.id}", status_code=303)
 

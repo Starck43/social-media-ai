@@ -43,18 +43,15 @@ def can_manage_tasks() -> bool:
     return has_permission(get_current_user(), "plannertask", ActionType.UPDATE)
 
 
-def _due_input(row: TaskOut) -> str:
-    """The date input value, in the task's own zone, without a locale format."""
-    if row.due_date:
-        return getattr(row.due_date, "isoformat", lambda: str(row.due_date))()
-    if row.due_at:
-        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+def _deadline_fields(row: TaskOut) -> dict:
+    """Round-trip a timed deadline in the same zone as the edit form."""
+    from zoneinfo import ZoneInfo
 
-        try:
-            return row.due_at.astimezone(ZoneInfo(row.timezone or "UTC")).date().isoformat()
-        except (ZoneInfoNotFoundError, ValueError):
-            return row.due_at.date().isoformat()
-    return ""
+    local = row.due_at.astimezone(ZoneInfo(row.timezone)) if row.due_at else None
+    return {
+        "due_input": local.date().isoformat() if local else str(row.due_date or ""),
+        "due_time_input": local.strftime("%H:%M") if local else "",
+    }
 
 
 def _labels(row: TaskOut) -> dict:
@@ -69,12 +66,13 @@ async def _latest_runs(session, task_ids) -> dict[int, dict]:
     if not task_ids:
         return {}
     rows = await session.scalars(
-        select(TaskRun).where(TaskRun.task_id.in_(tuple(task_ids))).order_by(TaskRun.id.desc())
+        select(TaskRun)
+        .where(TaskRun.task_id.in_(tuple(task_ids)))
+        .distinct(TaskRun.task_id)
+        .order_by(TaskRun.task_id, TaskRun.id.desc())
     )
     latest: dict[int, dict] = {}
     for run in rows:
-        if run.task_id in latest:
-            continue
         latest[run.task_id] = {
             "run_id": run.id,
             "status": run.status,
@@ -92,17 +90,18 @@ async def _next_runs(session, task_ids) -> dict[int, object]:
     return {row.task_id: row.next_due_at for row in rows if row.next_due_at is not None}
 
 
-async def _delegable(task_ids) -> set[int]:
-    """Tasks whose T14 conversation currently offers «Поручить агенту»."""
-    if not task_ids:
-        return set()
-    try:
-        from app.services.task_chat import task_chat_service
+async def _delegable(session, task_ids) -> set[int]:
+    """Resolve T14 delegation for the cards on this page."""
+    from app.services.task_chat import task_chat_service
 
-        conversations = await task_chat_service.list_task_conversations(limit=PAGE_SIZE)
-    except (PermissionError, ValueError, LookupError):
-        return set()
-    return {item["task_id"] for item in conversations if item.get("delegation")}
+    eligible = set()
+    for task_id in task_ids:
+        action = await task_chat_service.open_task_chat(task_id, session=session)
+        if action.reason == "ai_chat_denied":
+            return set()
+        if action.available and action.delegation:
+            eligible.add(task_id)
+    return eligible
 
 
 async def task_list(*, scope="mine", source="all", before_id=None):
@@ -137,9 +136,7 @@ async def task_list(*, scope="mine", source="all", before_id=None):
         ids = [item.id for item in items]
         latest = await _latest_runs(session, ids)
         next_runs = await _next_runs(session, ids)
-        delegable = (
-            await _delegable(ids) if has_permission(get_current_user(), "agenttask", ActionType.CREATE) else set()
-        )
+        delegable = await _delegable(session, [item.id for item in items if item.status in OPEN_STATUSES])
         return {
             "items": [
                 {
@@ -276,9 +273,7 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             **item.model_dump(),
             **_labels(item),
             "href": f"/app/task-hub/items/{item.id}",
-            # The legacy planner form still reads the canonical id, so the
-            # compatibility link cannot open a different task.
-            "extended_href": f"/app/planner/{item.id}/edit",
+            "can_share": task_service._can_share(row, identity),
             "trigger": (
                 {
                     "enabled": trigger.enabled,
@@ -293,7 +288,7 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             "participants": [
                 {"user_id": user_id, "username": username, "role": role} for user_id, username, role in participants
             ],
-            "due_input": _due_input(item),
+            **_deadline_fields(item),
         }
     actions = await canonical_task_actions(task_id, perms=perms, boundary=boundary)
     receipts = await task_run_service.list_receipts(task_id, limit=10)

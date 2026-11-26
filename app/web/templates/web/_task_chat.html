@@ -1,53 +1,68 @@
-{#- Task chat drawer for a task-card surface (P22-T14).
-
-    The drawer is not a second chat: it hosts the same `/chat` page, embedded, so
-    the transcript, composer, streaming and confirmation rules stay in one place.
-    A surface passes `chat_conversation` from the task action
-    (`{"value": "task:<id>", "title": ..., "href": ..., "scenario": ..., "step": ...}`)
-    and renders a trigger with `data-task-chat-open`; this partial owns the dialog.
-    T08 includes it on every unified task card.
--#}
-{% if chat_conversation and chat_conversation.available %}
-{% set conversation_value = chat_conversation.value or ('task:' ~ chat_conversation.task_id) %}
-{% set full_href = chat_conversation.href or ('/chat?conversation=' ~ conversation_value) %}
-{% set embedded_href = chat_conversation.embedded_href or (full_href ~ ('&' if '?' in full_href else '?') ~ 'embedded=1') %}
-<dialog id="task-chat-drawer" class="shell-right-panel chat-task-drawer" data-task-chat data-task-chat-conversation="{{ conversation_value }}"
+{#- Shared task conversation. Cards can supply one authorized chat_conversation
+    or opt into task_chat_list and attach data-task-chat-title to each action link.
+    In list mode the iframe URL is set on selection only. -#}
+{% set single = chat_conversation|default(none) %}
+{% if (single and single.available) or task_chat_list|default(false) %}
+{% if single %}
+{% set conversation_value = single.value|default('') or ('task:' ~ single.task_id) %}
+{% set full_href = single.href|default('') or ('/chat?conversation=' ~ conversation_value) %}
+{% set embedded_href = single.embedded_href|default('') or (full_href ~ ('&' if '?' in full_href else '?') ~ 'embedded=1') %}
+{% endif %}
+<dialog id="task-chat-drawer" class="shell-right-panel chat-task-drawer" data-task-chat
+        {% if single %}data-task-chat-conversation="{{ conversation_value }}"{% endif %}
         aria-labelledby="task-chat-title">
     <header class="shell-dialog-heading">
         <div class="min-w-0">
             <h2 id="task-chat-title">Разговор по задаче</h2>
             <p class="chat-conversation-meta">
-                <span data-task-chat-task>{{ chat_conversation.title }}</span>
-                {% if chat_conversation.scenario %}<span> · {{ chat_conversation.scenario }}</span>{% endif %}
-                {% if chat_conversation.step %}<span> · шаг: {{ chat_conversation.step }}</span>{% endif %}
+                <span data-task-chat-task>{{ single.title if single else '' }}</span>
+                {% if single and single.scenario|default('') %}<span> · {{ single.scenario }}</span>{% endif %}
+                {% if single and single.step|default('') %}<span> · шаг: {{ single.step }}</span>{% endif %}
             </p>
         </div>
         <div class="flex items-center gap-2">
-            <a href="{{ full_href }}" class="text-xs font-semibold text-cyan-700 dark:text-cyan-400 hover:underline" data-task-chat-full>Открыть полностью →</a>
+            <a {% if single %}href="{{ full_href }}"{% endif %} class="text-xs font-semibold text-cyan-700 dark:text-cyan-400 hover:underline" data-task-chat-full>Открыть полностью →</a>
             <button type="button" class="shell-icon-button" data-task-chat-close aria-label="Закрыть разговор по задаче">×</button>
         </div>
     </header>
     <iframe class="chat-task-drawer-frame" title="Разговор по задаче" data-task-chat-frame
-            src="{{ embedded_href }}" loading="lazy"></iframe>
+            {% if single %}src="{{ embedded_href }}"{% endif %} loading="lazy"></iframe>
 </dialog>
 <script>
     (function () {
         const drawer = document.getElementById('task-chat-drawer');
-        if (!drawer) return;
+        if (!drawer || typeof drawer.showModal !== 'function') return;
+        const close = drawer.querySelector('[data-task-chat-close]');
+        const title = drawer.querySelector('[data-task-chat-task]');
+        const full = drawer.querySelector('[data-task-chat-full]');
+        const frame = drawer.querySelector('[data-task-chat-frame]');
+        let opener = null;
+
         function openDrawer(event) {
-            event.preventDefault();
-            if (!drawer.open) {
-                if (typeof drawer.showModal === 'function') drawer.showModal();
-                else drawer.setAttribute('open', '');
+            if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            if (drawer.open) return;
+
+            const trigger = event.currentTarget;
+            if (trigger.hasAttribute('data-task-chat-title')) {
+                const embedded = new URL(trigger.href);
+                embedded.searchParams.set('embedded', '1');
+                title.textContent = trigger.dataset.taskChatTitle;
+                full.href = trigger.href;
+                drawer.dataset.taskChatConversation = embedded.searchParams.get('conversation') || '';
+                if (frame.src !== embedded.href) frame.src = embedded.href;
             }
-            drawer.querySelector('[data-task-chat-close]')?.focus();
-        }
-        function closeDrawer(event) {
             event.preventDefault();
-            if (typeof drawer.close === 'function' && drawer.open) drawer.close();
-            else drawer.removeAttribute('open');
+            opener = trigger;
+            drawer.showModal();
+            close.focus();
         }
-        drawer.querySelector('[data-task-chat-close]')?.addEventListener('click', closeDrawer);
+
+        close.addEventListener('click', function () {
+            drawer.close();
+        });
+        drawer.addEventListener('close', function () {
+            opener?.focus();
+        });
         document.querySelectorAll('[data-task-chat-open]').forEach(function (trigger) {
             trigger.addEventListener('click', openDrawer);
         });

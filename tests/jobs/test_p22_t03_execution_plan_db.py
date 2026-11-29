@@ -382,7 +382,9 @@ async def test_p22_t23_catalog_only_social_provider_pins_the_account_and_source(
             task_capabilities.ResourceKind.SOCIAL_SOURCE,
             "synthetic_handler",
             "oauth2",
-            platform_type=PlatformType.BITRIX24,
+            # Use a platform already provisioned in the DB enum; the
+            # synthetic provider is independent of the VK credential route.
+            platform_type=PlatformType.VK,
         ),
     }
     monkeypatch.setattr(task_capabilities, "CAPABILITIES", catalog)
@@ -401,7 +403,7 @@ async def test_p22_t23_catalog_only_social_provider_pins_the_account_and_source(
     assert execution_plan_contracts.parse_execution_plan(json.dumps(raw)).bindings[0].capability == capability_id
 
     async with async_session_maker() as session, session.begin():
-        platform_id = await session.scalar(select(Platform.id).where(Platform.platform_type == PlatformType.BITRIX24))
+        platform_id = await session.scalar(select(Platform.id).where(Platform.platform_type == PlatformType.VK))
         tenant_id, actor_id = workspace.tenants[0].id, workspace.user.id
         sources = [
             Source(
@@ -419,7 +421,7 @@ async def test_p22_t23_catalog_only_social_provider_pins_the_account_and_source(
         connection = WorkspaceConnection(
             tenant_id=tenant_id,
             owner_user_id=actor_id,
-            platform="bitrix24",
+            platform="vk",
             provider_id=provider,
             auth_method="oauth2",
             schema_version=CATALOG_VERSION,

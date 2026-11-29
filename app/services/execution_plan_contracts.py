@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
 from types import MappingProxyType
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
-from app.integrations.catalog.task_capabilities import CAPABILITIES, Direction, ResourceKind
-from app.integrations.task_resources import ResourceSelection, TelegramGrantPin, WorkspaceAccountPin
-from app.services.social.vk_access import parse_vk_selection
+from app.integrations.catalog import task_capabilities
+from app.integrations.catalog.task_capabilities import Direction, PinKind, ResourceKind
+from app.integrations.task_resource_pins import parse_credential_pin, read_credential_pin
+from app.integrations.task_resources import ResourceSelection
 from app.services.task_parameters import ParameterError, ReadWindow, parse_step_parameters
 from app.services.task_plans import _parse_trigger, parse_task_plan, task_plan_block
 from app.tasks.cron import validate_cron
@@ -36,23 +38,29 @@ class Binding(Contract):
     capability: str = Field(max_length=80)
     resource_id: PositiveID
     path: str | None = Field(default=None, max_length=1024)
-    vk_access: dict[str, JsonValue] | None = None
-    telegram_grant: tuple[PositiveID, PositiveID] | None = None
-    workspace_account: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    credential_pin: dict[str, JsonValue] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_pin(cls, data):
+        if not isinstance(data, Mapping):
+            return data
+        pin = read_credential_pin(data)
+        fields = {"vk_access", "telegram_grant", "workspace_account", "credential_pin"}
+        return {
+            **{key: value for key, value in data.items() if key not in fields},
+            "credential_pin": asdict(pin) if pin is not None else None,
+        }
 
     def selection(self) -> ResourceSelection:
-        capability = CAPABILITIES.get(self.capability)
+        capability = task_capabilities.CAPABILITIES.get(self.capability)
         if capability is None or capability.kind not in {ResourceKind.SOCIAL_SOURCE, ResourceKind.MAIL_FOLDER}:
             raise ExecutionPlanError("unsupported_capability")
         return ResourceSelection(
             kind=capability.kind,
             resource_id=self.resource_id,
             path=self.path,
-            vk_access=parse_vk_selection(self.vk_access) if self.vk_access is not None else None,
-            telegram_grant=TelegramGrantPin(*self.telegram_grant) if self.telegram_grant is not None else None,
-            workspace_account=(
-                WorkspaceAccountPin(self.workspace_account) if self.workspace_account is not None else None
-            ),
+            credential_pin=parse_credential_pin(self.credential_pin),
         )
 
 
@@ -158,8 +166,8 @@ class ExecutionPlan(Contract):
             social_bindings = tuple(
                 binding
                 for binding in self.bindings
-                if CAPABILITIES.get(binding.capability) is not None
-                and CAPABILITIES[binding.capability].kind == ResourceKind.SOCIAL_SOURCE
+                if task_capabilities.CAPABILITIES.get(binding.capability) is not None
+                and task_capabilities.CAPABILITIES[binding.capability].kind == ResourceKind.SOCIAL_SOURCE
             )
             social_steps = tuple(step for step in self.steps if step.operation.startswith("social."))
             stages = (
@@ -175,8 +183,11 @@ class ExecutionPlan(Contract):
                 selection = binding.selection()
                 if (
                     selection.kind != ResourceKind.SOCIAL_SOURCE
-                    or CAPABILITIES[binding.capability].provider not in social.platforms
-                    or (binding.capability == "vk.posts.read" and selection.vk_access != social.vk_access)
+                    or task_capabilities.CAPABILITIES[binding.capability].provider not in social.platforms
+                    or (
+                        task_capabilities.CAPABILITIES[binding.capability].pin_kind == PinKind.VK_CREDENTIAL
+                        and selection.vk_access != social.vk_access
+                    )
                 ):
                     raise ExecutionPlanError("legacy_selection_mismatch")
             if sorted(binding.resource_id for binding in social_bindings) != sorted(social.source_ids):
@@ -245,7 +256,7 @@ class ExecutionPlan(Contract):
                 if binding is None:
                     raise ExecutionPlanError("invalid_step_bindings")
                 selection = binding.selection()
-                capability = CAPABILITIES[binding.capability]
+                capability = task_capabilities.CAPABILITIES[binding.capability]
                 if selection.kind != operation.resource_kind or capability.direction != Direction.READ:
                     raise ExecutionPlanError("invalid_resource_direction")
                 used.add(name)

@@ -222,6 +222,7 @@ PARAMETER_MODELS = MappingProxyType(
         "mail.group_by_sender": MailGroupParameters,
         "messages.store_groups": StoreGroupsParameters,
         "messages.read_connected": ConnectedMessageParameters,
+        "messages.group_by_sender": MailGroupParameters,
     }
 )
 

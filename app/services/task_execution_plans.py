@@ -148,16 +148,17 @@ async def validate_plan_payer(session, plan, principal_id):
         return None
     if not plan.pay_with_own_account:
         raise ExecutionPlanError("payer_consent_required")
-    if settings.PERSONAL_BILLING_ENABLED:
-        account = await session.scalar(
-            select(PersonalBillingAccount).where(
-                PersonalBillingAccount.user_id == principal_id,
-                PersonalBillingAccount.is_active.is_(True),
-                PersonalBillingAccount.configured_at.is_not(None),
-            )
+    if not settings.PERSONAL_BILLING_ENABLED:
+        raise ExecutionPlanError("payer_unavailable")
+    account = await session.scalar(
+        select(PersonalBillingAccount).where(
+            PersonalBillingAccount.user_id == principal_id,
+            PersonalBillingAccount.is_active.is_(True),
+            PersonalBillingAccount.configured_at.is_not(None),
         )
-        if account is None:
-            raise ExecutionPlanError("payer_unavailable")
+    )
+    if account is None:
+        raise ExecutionPlanError("payer_unavailable")
     return principal_id
 
 

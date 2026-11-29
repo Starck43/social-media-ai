@@ -1,5 +1,7 @@
 # Universal tasks
 
+The [task automation contract](TASK_AUTOMATION.md) defines the target model names, resource ownership, social search fields and connector-only execution.
+
 [Implementation sequence](../phases/p22-universal-tasks.md) · [Workspace journeys](WORKSPACE_UX.md#tasks-as-the-universal-tool)
 
 ## Product decision

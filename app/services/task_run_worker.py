@@ -289,11 +289,12 @@ async def _execute_step(claim, plan, methodology, step):
         steps[step.name] = outcome
         if output is not None and outcome["status"] == "done":
             current.checkpoint_encrypted = encrypt_pii(encoded)
-        artifacts = dict((current.result or {}).get("artifacts", {}))
-        if output is not None:
-            artifacts[step.name] = list(output.references)
+        result = {**(current.result or {}), "steps": steps}
+        if output is not None and output.references:
+            result["artifacts"] = {**result.get("artifacts", {}), step.name: list(output.references)}
+        if output is not None and output.coverage:
             outcome["sources"] = list(output.coverage)
-        current.result = {**(current.result or {}), "steps": steps, "artifacts": artifacts}
+        current.result = result
 
 
 async def handle_task_run(_payload):

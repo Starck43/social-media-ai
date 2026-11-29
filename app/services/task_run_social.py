@@ -7,7 +7,8 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import selectinload
 
 from app.models import CollectedItem, Source
-from app.services.task_run_operations import StepOutput
+from app.services.task_parameters import parse_step_parameters
+from app.services.task_run_operations import StepOutput, date_window
 
 
 async def _read_sources(session, context, step, inputs, resources):
@@ -16,6 +17,8 @@ async def _read_sources(session, context, step, inputs, resources):
     from app.services.social.vk_task_access import vk_task_access_scope
     from app.services.task_run_worker import TaskStepUnavailable
 
+    parameters = parse_step_parameters(step.operation, step.parameters) if step.parameters is not None else None
+    window = parameters.window if parameters is not None else step.window
     output = []
     for resource in resources:
         selection = resource.selection
@@ -37,11 +40,11 @@ async def _read_sources(session, context, step, inputs, resources):
             payload["collection"] = dict(
                 payload.get("collection") or (payload.get("task_plan") or {}).get("collection") or {}
             )
+            if parameters is not None:
+                payload["collection"] = parameters.collection.model_dump(exclude_none=True)
             payload["collection"].setdefault("limit", step.max_items or 100)
-            if step.window is not None:
-                from app.services.task_run_operations import date_window
-
-                start, end = date_window(step.window, context.effective_at)
+            if window is not None:
+                start, end = date_window(window, context.effective_at)
                 payload["collection"]["date_window"] = {"start": start.isoformat(), "end": end.isoformat()}
             collection = build_collection_context(payload, platform=platform_name(source), source_id=source.id)
             access = (
@@ -76,19 +79,17 @@ async def _read_sources(session, context, step, inputs, resources):
         )
         if step.operation == "social.collect":
             query = query.where(CollectedItem.content_hash.in_(result.get("content_hashes", [])))
-        if step.window is not None:
+        if window is not None:
             from datetime import datetime, time, timedelta, timezone
 
-            from app.services.task_run_operations import date_window
-
-            start, end = date_window(step.window, context.effective_at)
+            start, end = date_window(window, context.effective_at)
             query = query.where(
                 CollectedItem.published_at >= datetime.combine(start, time.min, tzinfo=timezone.utc),
                 CollectedItem.published_at < datetime.combine(end + timedelta(days=1), time.min, tzinfo=timezone.utc),
             )
         query = query.order_by(CollectedItem.id)
         if step.operation == "social.cached":
-            query = query.limit(step.max_items or 100)
+            query = query.limit(parameters.collection.limit if parameters is not None else step.max_items or 100)
         rows = await session.scalars(query)
         output.extend([[source.id, row.id] for row in rows])
     return StepOutput(
@@ -122,6 +123,7 @@ async def analyze_posts(session, context, step, inputs, resources):
     from app.services.task_run_worker import TaskStepUnavailable
 
     scenario = pinned_scenario(context, step)
+    parameters = parse_step_parameters(step.operation, step.parameters)
     grouped = {}
     for upstream in inputs["posts"]:
         for source_id, item_id in upstream:
@@ -152,6 +154,7 @@ async def analyze_posts(session, context, step, inputs, resources):
             [row.as_agent_item() for row in rows],
             source,
             agent_scenario=scenario,
+            task_payload=parameters.targets,
             billing_execution={"job_id": context.job_id, "initiated_by_user_id": context.principal_id},
         )
         if analyzer.reported_errors:

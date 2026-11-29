@@ -105,7 +105,9 @@ async def work_task_results(run_id: int) -> dict:
 async def work_task_publish(task_id: int, expected_version: int, plan: dict[str, Any]) -> dict:
     from app.services.task_execution_plans import execution_plan_service
 
-    result = await _call(execution_plan_service.publish(task_id, expected_version, json.dumps(plan)))
+    result = await _call(
+        execution_plan_service.publish(task_id, expected_version, json.dumps(plan), require_runnable=True)
+    )
     return _outcome(result)
 
 

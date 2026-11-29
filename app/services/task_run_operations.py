@@ -24,6 +24,7 @@ from app.integrations.email.imap_sync import (
 )
 from app.integrations.task_resources import WorkspaceAccountPin
 from app.models import WorkspaceConnection, WorkspaceConnectionSecret
+from app.services.task_parameters import parse_step_parameters
 from app.utils.crypto import decrypt_secret
 
 
@@ -143,6 +144,7 @@ async def read_headers(session, context, step, inputs, resources):
     login = str((connection.config or {}).get("account_login") or connection.account_key)
     from app.services.task_run_worker import TaskRunStopped, TaskStepUnavailable
 
+    parameters = parse_step_parameters(step.operation, step.parameters) if step.parameters is not None else step
     try:
         rows = await asyncio.to_thread(
             _read_folder,
@@ -150,8 +152,8 @@ async def read_headers(session, context, step, inputs, resources):
             login,
             password,
             folder,
-            step.max_items,
-            _criteria(step.window, context.effective_at),
+            parameters.max_items,
+            _criteria(parameters.window, context.effective_at),
         )
     except ImapSyncError as error:
         if error.code == "authentication_failed":

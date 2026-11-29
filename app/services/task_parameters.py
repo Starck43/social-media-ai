@@ -170,6 +170,13 @@ class MailReadParameters(ParameterBlock):
     max_items: Annotated[int, Field(ge=1, le=1000)]
 
 
+class ConnectedMessageParameters(ParameterBlock):
+    """Optional bounds for a connected correspondence read."""
+
+    window: ReadWindow | None = None
+    max_items: Annotated[int, Field(ge=1, le=1000)] | None = None
+
+
 class MailGroupParameters(ParameterBlock):
     """Grouping by sender takes no parameters; the block is accepted empty."""
 
@@ -214,6 +221,7 @@ PARAMETER_MODELS = MappingProxyType(
         "mail.read_headers": MailReadParameters,
         "mail.group_by_sender": MailGroupParameters,
         "messages.store_groups": StoreGroupsParameters,
+        "messages.read_connected": ConnectedMessageParameters,
     }
 )
 

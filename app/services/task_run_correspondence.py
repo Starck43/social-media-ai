@@ -13,6 +13,7 @@ from app.integrations.task_resources import WorkspaceAccountPin
 from app.models import WorkspaceConnection
 from app.models.communications.message import UnifiedMessage
 from app.services.execution_plan_contracts import ExecutionPlanError
+from app.services.task_parameters import parse_step_parameters
 from app.types import ActionType
 
 
@@ -56,6 +57,7 @@ async def read_connected(session, context, step, inputs, resources):
     accounts = json.loads(decrypt_pii(run.admitted_inputs_encrypted))["correspondence_accounts"][step.name]
     output = []
     coverage = []
+    parameters = parse_step_parameters(step.operation, step.parameters) if step.parameters is not None else step
     for saved in accounts:
         connection = await session.scalar(
             select(WorkspaceConnection)
@@ -76,10 +78,10 @@ async def read_connected(session, context, step, inputs, resources):
             UnifiedMessage.unavailable_at.is_(None),
             UnifiedMessage.sent_at <= context.effective_at,
         )
-        if step.window is not None:
+        if parameters.window is not None:
             from datetime import datetime, time, timedelta, timezone
 
-            start, end = date_window(step.window, context.effective_at)
+            start, end = date_window(parameters.window, context.effective_at)
             query = query.where(
                 UnifiedMessage.sent_at >= datetime.combine(start, time.min, tzinfo=timezone.utc),
                 UnifiedMessage.sent_at < datetime.combine(end + timedelta(days=1), time.min, tzinfo=timezone.utc),
@@ -91,7 +93,9 @@ async def read_connected(session, context, step, inputs, resources):
         while True:
             rows = list(
                 await session.scalars(
-                    query.where(UnifiedMessage.id > last_id).order_by(UnifiedMessage.id).limit(step.max_items or 100)
+                    query.where(UnifiedMessage.id > last_id)
+                    .order_by(UnifiedMessage.id)
+                    .limit(parameters.max_items or 100)
                 )
             )
             if not rows:

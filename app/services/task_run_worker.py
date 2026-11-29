@@ -61,6 +61,14 @@ def validate_runtime_plan(plan: ExecutionPlan) -> None:
         raise ExecutionPlanError("unsupported_execution_operation")
     if plan.legacy_effects is not None:
         raise ExecutionPlanError("unsupported_execution_effects")
+    for step in plan.steps:
+        parameters = step.parameters or {}
+        if (
+            (step.operation == "social.digest" and any(parameters.values()))
+            or (step.operation == "social.analyze" and parameters.get("result_hint"))
+            or (step.operation in {"social.collect", "social.cached"} and parameters.get("goal"))
+        ):
+            raise ExecutionPlanError("unsupported_execution_parameters")
 
 
 async def lock_run(session, tenant_id, run_id, job_id) -> TaskRun | None:

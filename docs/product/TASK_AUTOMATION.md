@@ -18,11 +18,11 @@ Define one social request page-size setting in [core configuration](../../app/co
 
 ## Implementation design and migration inventory
 
-[P22-T22 card](../tasks/p22-t22.md) · [Universal task model](UNIVERSAL_TASKS.md) ·
+[P22-T22 card](../audit/p22/p22-t22.md) · [Universal task model](UNIVERSAL_TASKS.md) ·
 [Phase P22](../phases/p22-universal-tasks.md) · [Editor prototype](prototypes/workspace.html)
 
 **Status: approved 2026-11-29; implementation round 1 landed.** The owner approved this note and all
-five recommendations below. [P22-T22](../tasks/p22-t22.md) records what was built, what was checked
+five recommendations below. [P22-T22](../audit/p22/p22-t22.md) records what was built, what was checked
 and what is still open.
 
 ## The decision in one paragraph

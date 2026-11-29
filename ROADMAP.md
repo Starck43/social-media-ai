@@ -47,7 +47,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 - [P6-T01](docs/tasks/p6-t01.md) Deploy-gated retention rollout — **BLOCKED** · product-owner · — · `P1` · `C3`
 
-- [P22-T22](docs/tasks/p22-t22.md) One task shape: unify AgentTask with canonical Task and the prototype editor — **TODO** · unassigned · — · `P1` · `C5`
+- [P22-T22](docs/tasks/p22-t22.md) One task shape: unify AgentTask with canonical Task and the prototype editor — **IN_PROGRESS** · free-pi executor · `free-pi resume 01a226b6-baa7-706e-839a-82d3d0ee05a6` · `P1` · `C5`
 - [P22-T23](docs/tasks/p22-t23.md) Generalize the resource binding so a new platform is data, not code — **TODO** · unassigned · — · `P1` · `C5`
 - [P22-T24](docs/tasks/p22-t24.md) Publish and run canonic/al task automation — **IN_PROGRESS** · Codex · owner chat 2026-11-26 · `P0` · `C5`
 - [P22-T25](docs/tasks/p22-t25.md) Make triage a plan step, and let a thread become a task — **TODO** · unassigned · — · `P1` · `C4`

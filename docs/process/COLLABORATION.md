@@ -322,11 +322,12 @@ Record the resolved SHA as evidence.
 
 Read [test-runner](../../.agents/skills/test-runner/SKILL.md) and
 [tests/AGENTS](../../tests/AGENTS.md) for test work. Route runs in delegation
-order: the `tester` child (`cent.ai/hy4-flash:free`, run-only), then the `free-pi`
-subagent (`free-pi/deepseek-v4.1-flash#medium`), then the executor's own model;
-fall to the next route only when the previous is unavailable or fails, and report
-which route ran — permission/HEAD/ownership failures are not bypass permissions.
-Perch is an external executor for a self-contained job, not a test runner.
+order: the `tester` child (`tokenrouter/deepseek/deepseek-v4.1-flash-1017-free`,
+run-only), then the `hy4` child (`cent.ai/hy4-flash:free`), then the `perch`
+external executor; fall to the next route only when the previous is unavailable
+or fails, and report which route ran — permission/HEAD/ownership failures are not
+bypass permissions. A Perch test run only executes the supplied command in a
+scratch directory and reports its JSON; it never edits the project.
 Collect affected paths after enum/import/layout changes. DB scopes use root
 conftest; disable it only for proven no-DB isolation. No broad suite without
 explicit owner request; auditor retests follow Acceptance above.

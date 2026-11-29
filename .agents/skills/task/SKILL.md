@@ -48,7 +48,7 @@ or fails, and record the route and model that actually ran.
 | Work | Route |
 | --- | --- |
 | Bounded research, call-site inventory | `explore` or `general` |
-| One exact test command | `tester` → `free-pi` → own model |
+| One exact test command | `tester` → `hy4` → `perch` |
 | Independent verdict | `perch` → `free-pi` → `auditor` |
 | DB/integration scenario on real PostgreSQL | local DB lane; `remote-agent-helper` when the task is remote |
 | Acceptance, merge, registry closeout | auditor only, never the implementer |

@@ -30,9 +30,10 @@ or add tests. Test authoring requires explicit assignment.
 ## Route
 
 Run one bounded test command through the `tester` child
-(`cent.ai/hy4-flash:free`), then `free-pi`, then the executor's own model. The
-tester is independent from the task executor and must receive the exact command,
-revision and scope. Never use the audit model as a test runner. Return the
+(`tokenrouter/deepseek/deepseek-v4.1-flash-1017-free`), then the `hy4` child
+(`cent.ai/hy4-flash:free`), then the `perch` external executor. The tester is
+independent from the task executor and must receive the exact command, revision
+and scope. Never use the audit model as a test runner. Return the
 route/model actually used. A permission/HEAD/ownership failure is a blocked
 route, not permission to bypass a guard.
 

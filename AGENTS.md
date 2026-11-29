@@ -93,9 +93,9 @@ carry only task-specific additions, not copies of these common rules.
   deployment, production mutation or publication of unrelated local commits.
 - Any configured lane may dispatch third-party agents when its adapter supports
   them; the role skill defines the order. A native `tester` runs one exact test
-  command (`free-pi` next), a native `explore`/`general` child handles bounded
-  research, Perch a self-contained agentic job, and audit follows `perch` →
-  `free-pi` → native `auditor`. Preserve
+  command (`hy4` next, then `perch`), a native `explore`/`general` child handles
+  bounded research, and audit follows `perch` → `free-pi` → native `auditor`.
+  Preserve
   handoff evidence in the task card/PR; `.agents/tmp` and `/tmp` are scratch,
   never portable evidence. Acceptance authorizes the merge it covers; any other
   merge or deferral asks the owner first and preserves the resume branch/PR.

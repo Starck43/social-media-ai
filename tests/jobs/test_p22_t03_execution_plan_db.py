@@ -2,6 +2,7 @@
 
 import json
 from contextlib import contextmanager
+from dataclasses import asdict
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -364,3 +365,138 @@ async def test_view_only_scheduled_vk_read_is_pinned_to_verified_principal(works
         member.is_active = False
     with pytest.raises(PermissionError, match="scheduled_principal_unavailable"):
         await scheduled_admission()
+
+
+async def test_p22_t23_catalog_only_social_provider_pins_the_account_and_source(workspace, monkeypatch):
+    from app.integrations import task_resources
+    from app.integrations.catalog import task_capabilities
+    from app.services import execution_plan_contracts
+    from app.services.task_execution_plans import admitted_selection
+
+    provider = "synthetic_social"
+    capability_id = f"{provider}.posts.read"
+    catalog = {
+        **task_capabilities.CAPABILITIES,
+        capability_id: task_capabilities.Capability(
+            provider,
+            task_capabilities.ResourceKind.SOCIAL_SOURCE,
+            "synthetic_handler",
+            "oauth2",
+            # Use a platform already provisioned in the DB enum; the
+            # synthetic provider is independent of the VK credential route.
+            platform_type=PlatformType.VK,
+        ),
+    }
+    monkeypatch.setattr(task_capabilities, "CAPABILITIES", catalog)
+
+    raw = {
+        "steps": [{"name": "read", "operation": "social.cached", "bindings": ["source"]}],
+        "bindings": [
+            {
+                "name": "source",
+                "capability": capability_id,
+                "resource_id": 1,
+                "credential_pin": {"kind": "account", "digest": "a" * 64, "connection_id": 1},
+            }
+        ],
+    }
+    assert execution_plan_contracts.parse_execution_plan(json.dumps(raw)).bindings[0].capability == capability_id
+
+    async with async_session_maker() as session, session.begin():
+        platform_id = await session.scalar(select(Platform.id).where(Platform.platform_type == PlatformType.VK))
+        tenant_id, actor_id = workspace.tenants[0].id, workspace.user.id
+        sources = [
+            Source(
+                tenant_id=tenant_id,
+                platform_id=platform_id,
+                owner_user_id=actor_id,
+                name="Synthetic social source",
+                external_id=f"p22-t23-{uuid4().hex}",
+                source_type=SourceType.GROUP,
+                params={},
+                is_active=True,
+            )
+            for _ in range(2)
+        ]
+        connection = WorkspaceConnection(
+            tenant_id=tenant_id,
+            owner_user_id=actor_id,
+            platform="vk",
+            provider_id=provider,
+            auth_method="oauth2",
+            schema_version=CATALOG_VERSION,
+            label="Synthetic social account",
+            account_key="account-a",
+            config={},
+            is_active=True,
+            state="verified",
+        )
+        session.add_all([*sources, connection])
+        await session.flush()
+        session.add(WorkspaceConnectionSecret(connection_id=connection.id, secret_encrypted="synthetic-fixture"))
+        source_id, other_source_id = (source.id for source in sources)
+        connection_id = connection.id
+        pin = WorkspaceAccountPin.from_connection(connection, source_id=source_id)
+
+    binding = raw["bindings"][0]
+    binding["resource_id"] = source_id
+    binding["credential_pin"] = {"kind": "account", "digest": pin.digest, "connection_id": connection_id}
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Synthetic provider"))
+        saved = await execution_plan_service.publish(task.id, task.version, json.dumps(raw))
+        admitted = await execution_plan_service.load_for_admission(task.id, saved.revision)
+        [resource] = admitted.resources
+        assert resource.capability_id == capability_id
+        assert resource.selection.credential_pin == pin
+        assert admitted_selection(json.loads(json.dumps(asdict(resource.selection)))) == resource.selection
+
+        binding["resource_id"] = other_source_id
+        with pytest.raises(ExecutionPlanError, match="reauth_required"):
+            await execution_plan_service.preview(task.id, json.dumps(raw))
+
+        binding["resource_id"] = source_id
+        binding["credential_pin"] = {"kind": "grant", "grant_id": 1, "authorization_revision": 1}
+        with pytest.raises(ExecutionPlanError, match="select_resource"):
+            await execution_plan_service.preview(task.id, json.dumps(raw))
+
+        binding["capability"] = "unknown.posts.read"
+        with pytest.raises(ExecutionPlanError, match="invalid_execution_plan"):
+            await execution_plan_service.preview(task.id, json.dumps(raw))
+        async with async_session_maker() as session, session.begin():
+            assert (
+                await task_resources.resolve_task_resource(
+                    session,
+                    tenant_id=tenant_id,
+                    actor_id=actor_id,
+                    capability_id=binding["capability"],
+                    direction=task_capabilities.Direction.READ,
+                    selection=resource.selection,
+                )
+                == task_resources.ResolutionIssue.UNSUPPORTED
+            )
+            (await session.get(WorkspaceConnection, connection_id)).account_key = "replacement"
+
+        with pytest.raises(ExecutionPlanError, match="reauth_required"):
+            await execution_plan_service.load_for_admission(task.id, saved.revision)
+
+
+async def test_p22_t23_loads_a_stored_revision_with_original_vk_pin(workspace, vk_sources):
+    from app.core.pii import encrypt_pii
+    from app.models.planner.execution_plan import TaskPlanRevision
+    from app.services.social.vk_access import VKSelection
+
+    own, _ = vk_sources
+    legacy = {
+        "steps": [{"name": "read", "operation": "social.cached", "bindings": ["vk"]}],
+        "bindings": [{"name": "vk", "capability": "vk.posts.read", "resource_id": own, "vk_access": {"mode": "api"}}],
+    }
+    definition = encrypt_pii(json.dumps({"plan": legacy, "methodology": {"scenarios": {}}}))
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Historical VK revision"))
+        async with async_session_maker() as session, session.begin():
+            key = {"tenant_id": workspace.tenants[0].id, "task_id": task.id, "revision": 1}
+            session.add(TaskPlanRevision(**key, definition_encrypted=definition))
+            await session.flush()
+            session.add(TaskPlanBinding(**key, name="vk", kind="social_source", source_id=own))
+        loaded = await execution_plan_service.load_for_admission(task.id, 1)
+        assert loaded.resources[0].selection.vk_access == VKSelection("api")

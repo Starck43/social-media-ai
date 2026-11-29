@@ -12,13 +12,18 @@ from app.core.database import with_db_session
 from app.core.permissions import get_current_user, has_permission, permission_scope
 from app.core.pii import decrypt_pii, encrypt_pii
 from app.core.tenant_context import current_tenant_id, is_bypass
-from app.integrations.catalog.task_capabilities import CAPABILITIES, Direction, ResourceKind
+from app.integrations.catalog import task_capabilities
+from app.integrations.catalog.task_capabilities import (
+    Direction,
+    PinKind,
+    ResourceKind,
+    dynamic_social_capabilities,
+)
+from app.integrations.task_resource_pins import TelegramGrantPin, VKCredentialPin, read_credential_pin
 from app.integrations.task_resources import (
     ResolutionIssue,
     ResourceSelection,
     ScopedResource,
-    TelegramGrantPin,
-    WorkspaceAccountPin,
     resolve_task_resource,
 )
 from app.models import AgentScenario, Platform, Source, User
@@ -38,7 +43,7 @@ from app.services.social.vk_connections import VKConnectionDenied, check_canonic
 from app.services.social.vk_task_access import plan_required_methods
 from app.services.task_parameters import ParameterError, social_read_parameters
 from app.services.task_plans import parse_task_plan
-from app.types import ActionType, PlatformType
+from app.types import ActionType
 
 SCENARIO_FIELDS = (
     "id",
@@ -164,15 +169,11 @@ async def validate_plan_payer(session, plan, principal_id):
 
 def admitted_selection(raw):
     """Restore a secret-free selection from the encrypted admission snapshot."""
-    from app.services.social.vk_access import parse_vk_selection
-
     return ResourceSelection(
         kind=ResourceKind(raw["kind"]),
         resource_id=raw["resource_id"],
         path=raw.get("path"),
-        vk_access=parse_vk_selection(raw["vk_access"]) if raw.get("vk_access") else None,
-        telegram_grant=TelegramGrantPin(**raw["telegram_grant"]) if raw.get("telegram_grant") else None,
-        workspace_account=WorkspaceAccountPin(**raw["workspace_account"]) if raw.get("workspace_account") else None,
+        credential_pin=read_credential_pin(raw, admission=True),
     )
 
 
@@ -192,7 +193,10 @@ async def _dynamic_sources(session, identity, social):
     """Resolve all-authorized scope before admitting work. Discovery never runs here."""
     if social.source_scope != "all":
         return ()
-    platforms = [PlatformType.VK if name == "vk" else PlatformType.TELEGRAM for name in social.platforms]
+    catalog = dynamic_social_capabilities()
+    if any(provider not in catalog for provider in social.platforms):
+        raise ExecutionPlanError("unsupported_capability")
+    platforms = {catalog[provider][1].platform_type: catalog[provider] for provider in social.platforms}
     candidates = await session.execute(
         select(Source, Platform.platform_type)
         .join(Platform)
@@ -213,10 +217,10 @@ async def _dynamic_sources(session, identity, social):
         raise ExecutionPlanError("dynamic_scope_too_large")
     resources = []
     for source, platform in candidates:
-        if platform == PlatformType.VK:
-            selection = ResourceSelection(ResourceKind.SOCIAL_SOURCE, source.id, vk_access=social.vk_access)
-            capability = "vk.posts.read"
-        else:
+        capability_id, capability = platforms[platform]
+        if capability.pin_kind == PinKind.VK_CREDENTIAL and social.vk_access is not None:
+            pin = VKCredentialPin(social.vk_access)
+        elif capability.pin_kind == PinKind.GRANT:
             try:
                 grant = source_grant_selection(source)
                 if grant.owner_user_id != identity[1]:
@@ -224,9 +228,10 @@ async def _dynamic_sources(session, identity, social):
                 pin = TelegramGrantPin(grant.grant_id, grant.authorization_revision)
             except (AuthorizationUnavailable, ValueError):
                 continue
-            selection = ResourceSelection(ResourceKind.SOCIAL_SOURCE, source.id, telegram_grant=pin)
-            capability = "telegram.session.read"
-        resource = await _resolve(session, identity, capability, selection)
+        else:
+            continue
+        selection = ResourceSelection(ResourceKind.SOCIAL_SOURCE, source.id, credential_pin=pin)
+        resource = await _resolve(session, identity, capability_id, selection)
         if isinstance(resource, ScopedResource):
             resources.append(resource)
     if not resources:
@@ -292,7 +297,7 @@ async def _validate_resources(session, identity, plan):
 
 
 def _binding_values(binding):
-    kind = CAPABILITIES[binding.capability].kind
+    kind = task_capabilities.CAPABILITIES[binding.capability].kind
     return {
         "kind": kind.value,
         "source_id": binding.resource_id if kind == ResourceKind.SOCIAL_SOURCE else None,

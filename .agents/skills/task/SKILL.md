@@ -16,6 +16,22 @@ Claim the row before editing and update status, owner and dialogue link through
 its custodian. Record source revision, documents actually read (path/section and
 purpose), checks and outcomes in the card or PR body.
 
+## Small changes
+
+A change is *small* when all of these hold:
+
+- docs text or links, or a bounded fix of roughly 20 changed lines in one area;
+- no schema/migration, public API, auth/permission, money/certificate or
+  subscriber-visible change;
+- no new test is needed to prove it (an existing focused test may still be run).
+
+A small change needs no ROADMAP row, card or claim commit
+([contract](../../../docs/process/COLLABORATION.md#tasks)). Commit it with a
+message that names the change and the check run (or `docs-only`), report the SHA,
+and keep it off `dev` unless the owner asked for `dev`. Everything else follows
+the full lifecycle. Small is not unaccepted: you still do not merge on your own
+authority.
+
 ## Role split
 
 You own implementation, the registry claim, evidence and the handoff. You do not

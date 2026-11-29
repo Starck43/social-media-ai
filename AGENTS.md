@@ -54,7 +54,8 @@ carry only task-specific additions, not copies of these common rules.
 ## Mandatory boundaries
 
 - Before task edits, claim/create its unique ID, status, owner, dialogue and card
-  link in ROADMAP. Publish scoped registry changes to `origin/dev` and reconcile
+  link in ROADMAP; a [small change](docs/process/COLLABORATION.md#tasks) skips the
+  row and card. Publish scoped registry changes to `origin/dev` and reconcile
   local `dev`; follow [claim synchronization](docs/process/COLLABORATION.md#tasks).
   Work on a dedicated task-ID branch/worktree; preserve other agents' work.
 - ROADMAP owns open status; `docs/tasks` owns active detail; `docs/phases` owns

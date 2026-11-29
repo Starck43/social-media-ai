@@ -31,6 +31,14 @@ registry copies, and never idle waiting for a custodian or owner. A designated
 custodian may instead apply PR-comment status requests, refreshing both
 directions before each transition.
 
+A **small change** skips the row, card and claim commit: docs text or links, or a
+bounded fix of roughly 20 changed lines, touching no schema/migration, public
+API, auth/permission, money/certificate or subscriber-visible behaviour, and
+needing no new test. Commit it with a message naming the change and the check run
+(or `docs-only`) and report the SHA; keep it off `dev` unless the owner asked for
+`dev`. It still gets no self-acceptance and no merge on the implementer's
+authority.
+
 Create `type/<task-id>-<topic>` from the agreed revision. Independent writers use
 exclusive paths and separate worktrees. Every task branch with active work gets its
 own worktree keyed by the task ID (`/private/tmp/social-<task-id>[-<suffix>]`, e.g.

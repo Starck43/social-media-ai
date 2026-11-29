@@ -207,7 +207,8 @@ def test_editor_fields_follow_the_graph_not_the_form():
     assert reminder == ()
     assert "max_items" in mailbox and "scenario" not in mailbox
     assert "scenario" in social and "targets" in social and "max_items" not in social
-    assert editor_fields(("social.collect", "social.analyze")) == (
+    assert "location" not in social
+    assert editor_fields(("social.collect", "social.analyze"), supports_location=True) == (
         "platform",
         "query",
         "match_mode",
@@ -218,11 +219,19 @@ def test_editor_fields_follow_the_graph_not_the_form():
     )
 
 
-def test_editor_draft_preserves_compatible_values_and_drops_previous_account_folder():
-    previous = {"account": 7, "folder": "inbox", "window": {"type": "rolling", "days": 5}, "query": "old"}
-    assert preserve_editor_draft(previous, {"account": 9}, ("mail.read_headers",)) == {
-        "account": 9,
-        "window": {"type": "rolling", "days": 5},
+def test_editor_draft_retains_mailbox_folder_pairs_across_steps():
+    folders = [{"account": 7, "folder": "inbox"}, {"account": 9, "folder": "work"}]
+    previous = {"mail_folders": folders, "query": "old"}
+    assert preserve_editor_draft(previous, {}, ("mail.read_headers", "mail.group_by_sender")) == {
+        "mail_folders": folders,
+    }
+
+
+def test_editor_draft_clears_location_on_platform_change():
+    previous = {"platform": "vk", "location": "Kirov", "query": "art"}
+    assert preserve_editor_draft(previous, {"platform": "telegram"}, ("social.collect",), supports_location=False) == {
+        "platform": "telegram",
+        "query": "art",
     }
 
 
@@ -232,10 +241,11 @@ def test_editor_draft_accepts_new_dependent_value_in_same_change():
     ) == {"scenario": 9, "targets": ["new"]}
 
 
-def test_editor_error_field_requires_known_code_and_active_field():
-    assert editor_error_field("invalid_read_window", ("social.collect",)) == "window"
-    assert editor_error_field("invalid_read_window", ("social.analyze",)) is None
-    assert editor_error_field("sensitive input", ("social.collect",)) is None
+def test_editor_error_field_uses_bounded_validation_location():
+    with pytest.raises(ParameterError, match="invalid_step_parameters") as invalid:
+        parse_step_parameters("mail.read_headers", {"max_items": 10, "window": {"type": "rolling", "days": 0}})
+    assert editor_error_field(invalid.value, ("mail.read_headers",)) == "window"
+    assert editor_error_field(invalid.value, ("social.analyze",)) is None
 
 
 def test_legacy_payload_reads_through_without_guessing():

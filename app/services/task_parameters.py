@@ -18,7 +18,7 @@ from datetime import date
 from types import MappingProxyType
 from typing import Annotated, Any, Literal, Mapping
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, field_validator, model_validator
 
 from app.integrations.catalog.task_capabilities import ResourceKind
 from app.services.ai.param_registry import ALL_PAYLOAD_PARAMS
@@ -40,8 +40,9 @@ Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 class ParameterError(ValueError):
     """A fixed code a preview or a route can show without inventing prose."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, field: str | None = None) -> None:
         self.code = code
+        self.field = field
         super().__init__(code)
 
 
@@ -225,7 +226,7 @@ _FIELDS = MappingProxyType(
         "social.cached": ("platform", "query", "match_mode", "window", "location"),
         "social.analyze": ("scenario", "targets"),
         "social.digest": ("digest_period", "digest_group", "digest_window"),
-        "mail.read_headers": ("account", "folder", "window", "max_items"),
+        "mail.read_headers": ("mail_folders", "window", "max_items"),
         "mail.group_by_sender": (),
         "messages.store_groups": ("destination",),
     }
@@ -252,8 +253,12 @@ def parse_step_parameters(operation: str, raw: Any) -> ParameterBlock:
         raise ParameterError("invalid_step_parameters")
     try:
         return model.model_validate(dict(raw or {}))
-    except ValueError:
-        raise ParameterError("invalid_step_parameters") from None
+    except ValidationError as error:
+        locations = error.errors(include_url=False, include_context=False, include_input=False)
+        top_level = {item["loc"][0] for item in locations if item["loc"]}
+        field = next(iter(top_level)) if len(top_level) == 1 else None
+        allowed = _FIELDS.get(operation, ())
+        raise ParameterError("invalid_step_parameters", field if field in allowed else None) from None
 
 
 def social_read_parameters(raw_plan: Mapping[str, Any]) -> SocialReadParameters:
@@ -272,7 +277,7 @@ def social_read_parameters(raw_plan: Mapping[str, Any]) -> SocialReadParameters:
         raise ParameterError("invalid_step_parameters") from None
 
 
-def editor_fields(operations: Any, kinds: Any = ()) -> tuple[str, ...]:
+def editor_fields(operations: Any, kinds: Any = (), *, supports_location: bool = False) -> tuple[str, ...]:
     """The fields a task needs, in rotation: bound kinds, then operations.
 
     Deterministic and de-duplicated, so the server-rendered fallback and the
@@ -284,7 +289,8 @@ def editor_fields(operations: Any, kinds: Any = ()) -> tuple[str, ...]:
             ordered.setdefault(name, None)
     for operation in operations:
         for name in _FIELDS.get(operation, ()):
-            ordered.setdefault(name, None)
+            if name != "location" or supports_location:
+                ordered.setdefault(name, None)
     return tuple(ordered)
 
 
@@ -293,15 +299,16 @@ def preserve_editor_draft(
     changes: Mapping[str, JsonValue],
     operations: tuple[str, ...],
     kinds: tuple[ResourceKind, ...] = (),
+    *,
+    supports_location: bool = False,
 ) -> dict[str, JsonValue]:
     """Keep active automation fields and discard values tied to a changed selection."""
     draft = {
         name: changes[name] if name in changes else previous[name]
-        for name in editor_fields(operations, kinds)
+        for name in editor_fields(operations, kinds, supports_location=supports_location)
         if name in changes or name in previous
     }
     for selector, dependents in (
-        ("account", ("folder",)),
         ("platform", ("source", "location")),
         ("scenario", ("targets",)),
     ):
@@ -313,18 +320,15 @@ def preserve_editor_draft(
 
 
 def editor_error_field(
-    code: str,
+    error: ParameterError,
     operations: tuple[str, ...],
     kinds: tuple[ResourceKind, ...] = (),
+    *,
+    supports_location: bool = False,
 ) -> str | None:
-    """Map a stable error code to an active editor field, or the form summary."""
-    field_name = {
-        "invalid_read_window": "window",
-        "invalid_mail_read": "max_items",
-        "unknown_collection_parameters": "query",
-        "invalid_collection_parameters": "query",
-    }.get(code)
-    return field_name if field_name in editor_fields(operations, kinds) else None
+    """Return a validated error's active field, or use the form summary."""
+    active = editor_fields(operations, kinds, supports_location=supports_location)
+    return error.field if error.field in active else None
 
 
 @dataclass(frozen=True)

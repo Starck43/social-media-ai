@@ -148,7 +148,7 @@ Rules that make the form short without losing universality:
 4. **Removing an answer invalidates only what it justified.** Switching a source clears its
    path/grant and nothing else; clearing a scenario clears its targets, not the window.
 5. **Discovery is a *selection mode*, not a field wall.** `source_scope` stays one of
-   `selected` / `all_authorized` / `discovery`; the extra inputs appear only for `discovery`.
+   `selected` / `all_authorized` / `discovery` in the plan. The editor derives it from the resource selection and search operation.
 
 ### Field budget (target)
 
@@ -156,9 +156,9 @@ Rules that make the form short without losing universality:
 | --- | --- | --- |
 | Note | 1 (`title`), optionally 2 (`due`, `priority`) | — |
 | Team task | 1 + assignee (+ visibility) | — |
-| Social collection | title, source, window (prefilled 7 days), phrases | access pin, match mode default, platform params |
+| Social collection | title, platform, query, phrase matching, optional period and supported location | authorized access, search coverage and request page size |
 | Social + analysis | + scenario | target inputs from the scenario (0–5), digest period only if a digest step |
-| Mailbox read | title, account, folder, `max_items` | match/group defaults |
+| Mailbox read | title, one or more account/folder pairs, optional period, `max_items` | grouping defaults |
 | Disk / portal / local root | title, account, path or filter | — |
 
 Against 67 `Form(...)` parameters in one signature today, every one of these journeys becomes a

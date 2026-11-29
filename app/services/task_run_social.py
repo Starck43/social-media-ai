@@ -220,7 +220,7 @@ async def build_digest(session, context, step, inputs, resources):
     await journal_scoped_attempts({STAGE_DIGEST_SUMMARY: envelope}, purpose=PURPOSE_DIGEST)
     summary = validate_output(envelope.get("parsed"), DigestSummary)
     digest = await DigestRun.objects.create(
-        session,
+        session=session,
         agent_task_id=None,
         period="custom",
         period_start=context.effective_at.date(),

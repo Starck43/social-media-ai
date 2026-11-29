@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
 
+from app.types import PlatformType
+
 
 class Direction(StrEnum):
     READ = "read"
@@ -18,6 +20,13 @@ class ResourceKind(StrEnum):
     SOCIAL_SOURCE = "social_source"
 
 
+class PinKind(StrEnum):
+    VK_CREDENTIAL = "vk_credential"
+    GRANT = "grant"
+    ACCOUNT = "account"
+    PATH_ONLY = "path_only"
+
+
 @dataclass(frozen=True)
 class Capability:
     provider: str
@@ -26,6 +35,9 @@ class Capability:
     method: str | None = None
     installation_keys: tuple[str, ...] = ()
     direction: Direction = Direction.READ
+    pin_kind: PinKind = PinKind.ACCOUNT
+    platform_type: PlatformType | None = None
+    dynamic_social_scope: bool = False
 
 
 CAPABILITIES = MappingProxyType(
@@ -41,13 +53,43 @@ CAPABILITIES = MappingProxyType(
             "mailru_cloud", ResourceKind.DISK_FOLDER, "list_owned_folder", "webdav_password"
         ),
         "bitrix24.tasks.list": Capability("bitrix24", ResourceKind.PORTAL, "bitrix24_task_projection"),
-        "local_gateway.search": Capability("local_gateway", ResourceKind.PAIRED_ROOT, "connector_gateway"),
-        "vk.posts.read": Capability(
-            "vk", ResourceKind.SOCIAL_SOURCE, "social_collection", installation_keys=("VK_SERVICE_KEY",)
+        "local_gateway.search": Capability(
+            "local_gateway", ResourceKind.PAIRED_ROOT, "connector_gateway", pin_kind=PinKind.PATH_ONLY
         ),
-        "telegram.session.read": Capability("telegram", ResourceKind.SOCIAL_SOURCE, "social_collection", "session"),
+        "vk.posts.read": Capability(
+            "vk",
+            ResourceKind.SOCIAL_SOURCE,
+            "social_collection",
+            installation_keys=("VK_SERVICE_KEY",),
+            pin_kind=PinKind.VK_CREDENTIAL,
+            platform_type=PlatformType.VK,
+            dynamic_social_scope=True,
+        ),
+        "telegram.session.read": Capability(
+            "telegram",
+            ResourceKind.SOCIAL_SOURCE,
+            "social_collection",
+            "session",
+            pin_kind=PinKind.GRANT,
+            platform_type=PlatformType.TELEGRAM,
+            dynamic_social_scope=True,
+        ),
         "telegram.bot.read": Capability(
             "telegram", ResourceKind.SOCIAL_SOURCE, None, installation_keys=("TELEGRAM_BOT_TOKEN",)
         ),
     }
 )
+
+
+def dynamic_social_capabilities():
+    """Capabilities supported by the legacy all-authorized social plan."""
+    return {
+        capability.provider: (capability_id, capability)
+        for capability_id, capability in CAPABILITIES.items()
+        if capability.dynamic_social_scope
+        and capability.pin_kind in {PinKind.VK_CREDENTIAL, PinKind.GRANT}
+        and capability.kind == ResourceKind.SOCIAL_SOURCE
+        and capability.platform_type is not None
+        and capability.handler is not None
+        and capability.direction == Direction.READ
+    }

@@ -285,7 +285,7 @@ Each example states the editor steps, the typed parameters, the plan steps and t
            "window":{"type":"rolling","days":7}},
           {"name":"group","operation":"mail.group_by_sender","inputs":{"mail":["read"]}}],
  "bindings":[{"name":"mail","capability":"yandex_mail.headers.read","resource_id":12,
-              "path":"INBOX","workspace_account":"<64 hex pin>"}],
+              "path":"INBOX","credential_pin":{"kind":"account","digest":"<64 hex pin>"}}],
  "trigger":{"type":"schedule","cron":"0 9 * * 1","timezone":"Europe/Moscow"}}
 ```
 

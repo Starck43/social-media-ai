@@ -163,61 +163,75 @@ async def _resolve_bindings(session, run, plan, step, outputs):
     return tuple(resources)
 
 
-async def _perform_step(session, run, plan, methodology, step, outputs):
+async def _authorize_step(session, run, plan, step, outputs):
+    from app.services.task_execution_plans import _active_scenarios, _permits, validate_plan_payer
     from app.services.task_run_admission import authorize_task_run
-    from app.services.task_run_operations import OPERATIONS as runtime_operations
 
     user = await session.scalar(select(User).where(User.id == run.principal_id, User.is_active.is_(True)))
     if user is None:
         raise TaskRunStopped("task_authorization_lost")
-    try:
-        with permission_scope(user):
-            identity = await task_service._actor(session, ActionType.VIEW, member_channel="web")
-        with permission_scope(user, member_grants=workspace_grants(identity[2])):
-            task = await authorize_task_run(session, run.task_id, member_channel="web")
-            if task.status in {"done", "cancelled"}:
-                raise TaskRunStopped("task_authorization_lost")
-            from app.services.task_execution_plans import _active_scenarios, validate_plan_payer
+    with permission_scope(user):
+        identity = await task_service._actor(session, ActionType.VIEW, member_channel="web")
+    with permission_scope(user, member_grants=workspace_grants(identity[2])):
+        task = await authorize_task_run(session, run.task_id, member_channel="web")
+        if task.status in {"done", "cancelled"}:
+            raise TaskRunStopped("task_authorization_lost")
+        await _active_scenarios(session, identity, plan)
+        if step.operation.startswith("social.") and not _permits(identity, "source", ActionType.VIEW):
+            raise TaskRunStopped("task_authorization_lost")
+        if (
+            step.operation.startswith("social.")
+            and OPERATIONS[step.operation].llm
+            and not _permits(identity, "source", ActionType.ANALYZE)
+        ):
+            raise TaskRunStopped("task_authorization_lost")
+        if step.operation == "social.digest" and not _permits(identity, "digestrun", ActionType.CREATE):
+            raise TaskRunStopped("task_authorization_lost")
+        payer = await validate_plan_payer(session, plan, run.principal_id)
+        if payer != run.payer_user_id:
+            raise TaskRunStopped("payer_unavailable")
+        resources = await _resolve_bindings(session, run, plan, step, outputs)
+        required = None
+        if step.operation.startswith("social.") and not plan.dry_run:
+            from sqlalchemy.orm import selectinload
 
-            await _active_scenarios(session, identity, plan)
-            from app.services.task_execution_plans import _permits
+            from app.models import Source
+            from app.services.collection.entitlement_policy import required_capabilities
 
-            if step.operation.startswith("social.") and not _permits(identity, "source", ActionType.VIEW):
-                raise TaskRunStopped("task_authorization_lost")
-            if (
-                step.operation.startswith("social.")
-                and OPERATIONS[step.operation].llm
-                and not _permits(identity, "source", ActionType.ANALYZE)
-            ):
-                raise TaskRunStopped("task_authorization_lost")
-            if step.operation == "social.digest" and not _permits(identity, "digestrun", ActionType.CREATE):
-                raise TaskRunStopped("task_authorization_lost")
-            payer = await validate_plan_payer(session, plan, run.principal_id)
-            if payer != run.payer_user_id:
-                raise TaskRunStopped("payer_unavailable")
-            resources = await _resolve_bindings(session, run, plan, step, outputs)
-            if step.operation.startswith("social."):
-                from sqlalchemy.orm import selectinload
-
-                from app.models import Source
-                from app.models.managers.entitlement_manager import EntitlementManager
-                from app.services.collection.entitlement_policy import required_capabilities
-
-                sources = list(
-                    await session.scalars(
-                        select(Source)
-                        .where(
-                            Source.tenant_id == run.tenant_id,
-                            Source.id.in_([r.selection.resource_id for r in resources]),
-                        )
-                        .options(selectinload(Source.platform))
+            sources = list(
+                await session.scalars(
+                    select(Source)
+                    .where(
+                        Source.tenant_id == run.tenant_id,
+                        Source.id.in_([r.selection.resource_id for r in resources]),
                     )
+                    .options(selectinload(Source.platform))
                 )
-                required = await required_capabilities(session, {}, sources=sources)
-                if not plan.dry_run:
-                    decision = await EntitlementManager().admit_execution(required, job_id=run.job_id)
-                    if not decision.allowed:
-                        raise TaskRunStopped("task_authorization_lost")
+            )
+            required = await required_capabilities(session, {}, sources=sources)
+    return user, identity, payer, resources, required
+
+
+async def _perform_step(session, run, plan, methodology, step, outputs):
+    from app.services.task_run_operations import OPERATIONS as runtime_operations
+
+    try:
+        # Authorization holds planner row locks. Release them before quota admission
+        # or provider billing opens its own transaction and acquires write locks.
+        if step.operation.startswith("social.") and not plan.dry_run:
+            async with async_session_maker() as authorization, authorization.begin():
+                user, identity, payer, resources, required = await _authorize_step(
+                    authorization, run, plan, step, outputs
+                )
+        else:
+            user, identity, payer, resources, required = await _authorize_step(session, run, plan, step, outputs)
+        if plan.dry_run:
+            return None
+        with permission_scope(user, member_grants=workspace_grants(identity[2])):
+            if required is not None:
+                from app.models.managers.entitlement_manager import EntitlementManager
+
+                await EntitlementManager().admit_execution(required, job_id=run.job_id)
             context = StepContext(
                 run.id,
                 run.tenant_id,
@@ -228,8 +242,6 @@ async def _perform_step(session, run, plan, methodology, step, outputs):
                 plan,
                 run.job_id,
             )
-            if plan.dry_run:
-                return None
             inputs = {
                 port: tuple(outputs[name] for name in names if name in outputs) for port, names in step.inputs.items()
             }

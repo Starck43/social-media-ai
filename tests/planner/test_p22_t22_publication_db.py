@@ -159,3 +159,19 @@ async def test_typed_mail_parameters_reach_connector_through_published_run(works
     with workspace.scope():
         results = await api.list_runs(task.id, 50, None)
         assert results["items"][0].result["steps"]["group"] == {"status": "done", "count": 1}
+
+
+async def test_publication_requires_executable_operations(workspace):
+    require_isolated_schema()
+    connection_id, pin = await _connection(workspace)
+    plan = mail_plan(connection_id, pin)
+    with workspace.scope():
+        task = await api.create_task(WorkTaskCreate(title="Synthetic task with unavailable sink"))
+        preview = await api.preview_plan(PlanDraft(plan=plan), task.id)
+        assert not preview["runnable"]
+        assert preview["unavailable_operations"] == ["messages.store_groups"]
+        state = await _task_state(task.id, workspace.tenants[0].id)
+        with pytest.raises(HTTPException) as refused:
+            await api.publish_plan(PlanPublication(plan=plan, expected_version=task.version), task.id)
+        assert refused.value.status_code == 422
+        assert await _task_state(task.id, workspace.tenants[0].id) == state

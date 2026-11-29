@@ -130,7 +130,7 @@ def validate_admissible_plan(plan):
         and not plan.dry_run
         and not plan.pay_with_own_account
     ):
-        raise TaskRunAdmissionError("payer_consent_required")
+        raise TaskRunAdmissionError("payer_unavailable")
     validate_runtime_plan(plan)
 
 

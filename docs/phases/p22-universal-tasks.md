@@ -1,5 +1,7 @@
 # P22 — Universal tasks
 
+The [task automation contract](../product/TASK_AUTOMATION.md) defines the target model names, resource ownership, social search fields and connector-only execution.
+
 [Product direction](../product/PRODUCT_PLAN.md#universal-tasks) · [Architecture and journeys](../product/UNIVERSAL_TASKS.md) · [Execution queue](../../ROADMAP.md#p22)
 
 ## Outcome

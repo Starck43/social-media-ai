@@ -7,7 +7,7 @@ and side-effect rules are exercised here for real.
 """
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from cryptography.fernet import Fernet
@@ -17,7 +17,10 @@ from sqlalchemy import func, select
 from app.api.v2 import tasks as api
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.models.planner.task_run import TaskRun
+from app.models.planner.execution_plan import TaskPlanRevision
+from app.models.planner.task_run import TaskRun, TaskTrigger
+from app.models.scheduling.agent_task import AgentTask
+from app.models.scheduling.job import Job
 from app.schemas.work_tasks import (
     DecisionConfirmation,
     DecisionRequest,
@@ -48,6 +51,30 @@ def value(payload, key):
 async def _run_count(task_id: int) -> int:
     async with async_session_maker() as session:
         return await session.scalar(select(func.count(TaskRun.id)).where(TaskRun.task_id == task_id))
+
+
+@pytest.mark.parametrize("team", [False, True], ids=["deadline", "team-assignment"])
+async def test_non_automation_task_create_writes_no_automation(workspace, team):
+    require_isolated_schema()
+    tenant_id = workspace.tenants[0].id
+
+    async def automation_counts():
+        async with async_session_maker() as session:
+            return [
+                await session.scalar(select(func.count()).select_from(model).where(model.tenant_id == tenant_id))
+                for model in (TaskPlanRevision, AgentTask, TaskTrigger, TaskRun, Job)
+            ]
+
+    inputs = (
+        {"visibility": "shared", "assignee_id": workspace.other_user.id} if team else {"due_date": date(2099, 1, 9)}
+    )
+    with workspace.scope():
+        before = await automation_counts()
+        task = await api.create_task(WorkTaskCreate(title="Synthetic non-automation task", **inputs))
+        saved = await api.get_task(value(task, "id"))
+        for field, expected in inputs.items():
+            assert value(saved, field) == expected
+        assert await automation_counts() == before
 
 
 async def test_preview_has_no_effects_and_run_replays_one_key(workspace):

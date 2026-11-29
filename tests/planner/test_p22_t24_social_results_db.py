@@ -51,3 +51,46 @@ async def test_social_coverage_requires_source_access_not_message_access(workspa
     with workspace.scope(1), pytest.raises(HTTPException) as refused:
         await api.run_results(receipt.run_id)
     assert refused.value.status_code == 404
+
+
+async def test_paid_social_publication_requires_enabled_personal_billing(workspace, vk_sources, monkeypatch):
+    from app.core.config import settings
+    from app.models import AgentScenario
+    from app.schemas.work_tasks import PlanDraft
+
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", False)
+    async with async_session_maker() as session, session.begin():
+        scenario = AgentScenario(tenant_id=workspace.tenants[0].id, name="Synthetic", base_prompt="Analyze")
+        session.add(scenario)
+        await session.flush()
+        scenario_id = scenario.id
+
+    plan = {
+        "bindings": [
+            {"name": "vk", "capability": "vk.posts.read", "resource_id": vk_sources[0], "vk_access": {"mode": "api"}}
+        ],
+        "steps": [
+            {"name": "cached", "operation": "social.cached", "bindings": ["vk"]},
+            {
+                "name": "analyze",
+                "operation": "social.analyze",
+                "inputs": {"posts": ["cached"]},
+                "scenario_id": scenario_id,
+            },
+        ],
+        "pay_with_own_account": True,
+    }
+    with workspace.scope():
+        task = await api.create_task(WorkTaskCreate(title="Analyze cached posts"))
+        preview = await api.preview_plan(PlanDraft(plan=plan), task.id)
+        assert preview["runnable"] is False
+        assert preview["unavailable_reasons"] == ["payer_unavailable"]
+        with pytest.raises(HTTPException) as refused:
+            await api.publish_plan(PlanPublication(plan=plan, expected_version=task.version), task.id)
+        assert refused.value.status_code == 422
+        assert (await api.get_task(task.id)).version == task.version
+
+        published = await api.publish_plan(
+            PlanPublication(plan={**plan, "dry_run": True}, expected_version=task.version), task.id
+        )
+        assert published.task_id == task.id

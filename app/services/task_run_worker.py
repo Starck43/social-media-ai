@@ -165,7 +165,7 @@ async def _resolve_bindings(session, run, plan, step, outputs):
 
 async def _perform_step(session, run, plan, methodology, step, outputs):
     from app.services.task_run_admission import authorize_task_run
-    from app.services.task_run_operations import OPERATIONS
+    from app.services.task_run_operations import OPERATIONS as runtime_operations
 
     user = await session.scalar(select(User).where(User.id == run.principal_id, User.is_active.is_(True)))
     if user is None:
@@ -239,7 +239,7 @@ async def _perform_step(session, run, plan, methodology, step, outputs):
 
             scope = catalog_execution_scope(payer) if payer is not None else without_catalog_access()
             with scope:
-                return await OPERATIONS[step.operation](session, context, step, inputs, resources)
+                return await runtime_operations[step.operation](session, context, step, inputs, resources)
     except (PermissionError, PlannerUnavailable):
         raise TaskRunStopped("task_authorization_lost") from None
 

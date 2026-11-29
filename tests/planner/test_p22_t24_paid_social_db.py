@@ -213,7 +213,12 @@ async def test_paid_social_uses_pinned_prompts_and_settles_once(workspace, vk_so
             200,
             json={
                 "choices": [{"message": {"content": json.dumps({"summary": summary})}, "finish_reason": "stop"}],
-                "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+                "usage": {
+                    "prompt_tokens": 20,
+                    "completion_tokens": 10,
+                    "total_tokens": 30,
+                    "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+                },
             },
         )
 
@@ -297,7 +302,7 @@ async def test_paid_social_uses_pinned_prompts_and_settles_once(workspace, vk_so
                 )
             )
         )
-        assert len(settlements) == 2 and all(row.settled_delta_usd > 0 for row in settlements)
+        assert len(settlements) == 2 and all(row.settled_delta_usd == Decimal("0.0004") for row in settlements)
         assert {item["kind"] for item in results["items"]} >= {"analysis", "digest"}
         (digest_item,) = [item for item in results["items"] if item["kind"] == "digest"]
         digest = await session.get(DigestRun, digest_item["id"])

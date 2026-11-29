@@ -46,6 +46,7 @@ async def read_connected(session, context, step, inputs, resources):
     from app.models.managers.unified_message_manager import require_message_permission
     from app.models.planner import TaskRun
     from app.services.task_run_operations import StepOutput, date_window
+    from app.services.task_run_worker import MAX_CHECKPOINT_BYTES, TaskRunStopped
 
     require_message_permission(ActionType.VIEW)
     run = await session.scalar(
@@ -54,7 +55,10 @@ async def read_connected(session, context, step, inputs, resources):
             TaskRun.tenant_id == context.tenant_id,
         )
     )
-    accounts = json.loads(decrypt_pii(run.admitted_inputs_encrypted))["correspondence_accounts"][step.name]
+    snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
+    accounts = snapshot.get("correspondence_accounts", {}).get(step.name)
+    if accounts is None:
+        raise TaskRunStopped("correspondence_scope_unavailable")
     output = []
     coverage = []
     parameters = parse_step_parameters(step.operation, step.parameters) if step.parameters is not None else step
@@ -69,7 +73,12 @@ async def read_connected(session, context, step, inputs, resources):
             )
             .execution_options(populate_existing=True)
         )
-        if connection is None or WorkspaceAccountPin.from_connection(connection).digest != saved["pin"]:
+        if (
+            connection is None
+            or connection.state != "verified"
+            or WorkspaceAccountPin.from_connection(connection).digest != saved["pin"]
+        ):
+            coverage.append({"connection_id": saved["id"], "count": 0, "status": "unavailable"})
             continue
         query = select(UnifiedMessage).where(
             UnifiedMessage.tenant_id == context.tenant_id,
@@ -101,8 +110,6 @@ async def read_connected(session, context, step, inputs, resources):
             if not rows:
                 break
             output.extend([[row.connection_id, row.id, row.thread_id] for row in rows])
-            from app.services.task_run_worker import MAX_CHECKPOINT_BYTES, TaskRunStopped
-
             if len(json.dumps(output).encode()) > MAX_CHECKPOINT_BYTES:
                 raise TaskRunStopped("task_checkpoint_limit")
             count += len(rows)

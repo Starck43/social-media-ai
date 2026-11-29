@@ -57,6 +57,7 @@ _RESULT_CODES = frozenset(
         "unsupported_execution_operation",
         "unsupported_execution_effects",
         "invalid_execution_plan",
+        "correspondence_scope_unavailable",
         "unsupported_capability",
         "read_only",
         "select_resource",

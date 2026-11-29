@@ -35,63 +35,41 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 ### Priority P0
 
-
-
-
-
+- [P22-T24](docs/tasks/p22-t24.md) Publish and run canonic/al task automation — **IN_PROGRESS** · Codex · owner chat 2026-11-26 · `P0` · `C5`
 
 ### Priority P1
 
-
 - [P4-T01](docs/tasks/p4-t01.md) staging operator-recovery evidence — **BLOCKED** · unassigned · — · `P1` · `C3`
-- [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 - [P6-T01](docs/tasks/p6-t01.md) Deploy-gated retention rollout — **BLOCKED** · product-owner · — · `P1` · `C3`
-
-- [P22-T22](docs/tasks/p22-t22.md) One task shape: unify AgentTask with canonical Task and the prototype editor — **TODO** · unassigned · — · `P1` · `C5`
-- [P22-T23](docs/tasks/p22-t23.md) Generalize the resource binding so a new platform is data, not code — **TODO** · unassigned · — · `P1` · `C5`
-- [P22-T24](docs/tasks/p22-t24.md) Publish and run canonical task automation — **IN_PROGRESS** · Codex · owner chat 2026-11-26 · `P0` · `C5`
-- [P22-T25](docs/tasks/p22-t25.md) Make triage a plan step, and let a thread become a task — **TODO** · unassigned · — · `P1` · `C4`
-- [P22-T26](docs/tasks/p22-t26.md) Priority rules: sender standing and deadline pressure — **TODO** · unassigned · — · `P2` · `C3`
-- [P22-T18](docs/tasks/p22-t18.md) Task filters, calendar and rolling run results — **IN_PROGRESS** · free-pi executor · `free-pi session 01a216c5-c4de-706e-839a-82cb1a676baf` · `P1` · `C4`
+- [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 - [P22-T08](docs/tasks/p22-t08.md) Unify task navigation, labels, creation and detail views — **BLOCKED** · free-pi executor · `free-pi session 01a216c5-c4de-706e-839a-82cb1a676baf` · `P1` · `C4`
 - [P22-T10](docs/tasks/p22-t10.md) Unify correspondence from all connected accounts by sender — **IN_PROGRESS** · free-pi executor · `free-pi session 01a216c5-c4de-706e-839a-82cb1a676baf` · `P1` · `C4`
+- [P22-T18](docs/tasks/p22-t18.md) Task filters, calendar and rolling run results — **IN_PROGRESS** · free-pi executor · `free-pi session 01a216c5-c4de-706e-839a-82cb1a676baf` · `P1` · `C4`
+- [P22-T23](docs/tasks/p22-t23.md) Generalize the resource binding so a new platform is data, not code — **TODO** · unassigned · — · `P1` · `C5`
+- [P22-T25](docs/tasks/p22-t25.md) Make triage a plan step, and let a thread become a task — **TODO** · unassigned · — · `P1` · `C4`
+- [P22-T28](docs/tasks/p22-t28.md) Make a disk folder a task source, not a settings-only listing — **IN_PROGRESS** · free-pi executor · `free-pi resume 01a226b6-baa7-706e-839a-82d3d0ee05a6` · `P1` · `C4`
 
 ### Priority P2
 
-
-
-
-
 - [P2-T09](docs/tasks/p2-t09.md) production billing verification — **TODO** (gate: production activation/cutover; not claimable before it) · unassigned · — · `P2` · `C4`
-
-
-
-- [P12-T12](docs/tasks/p12-t12.md) File workspace: residual slices S1 (lifecycle), S2 (typed actions), and S4 (measurement harness) delivered; remaining scope stays gated (S3 version freshness, P8-T34 byte authority, local-only execution with P18, activation, D21 mutations) — **TODO** (gate: owner activation / P8-T34 resume / consumer contract request; not claimable before it; S1/S2 delivered 2026-11-19, S4 delivered 2026-11-21, increment accepted 2026-11-03 `6433ae6a`/`48caea61`) · unassigned · — · [residual slices](docs/tasks/p12-t12.md#residual-slices-unblock-or-owner-prioritize-first) · [increment audit](docs/audit/p12/p12-t12-increment.md) · `P2` · `C5`
 - [P8-T34](docs/tasks/p8-t34.md) Yandex Disk read-only file pilot and Settings OAuth — **IN_PROGRESS** · Codex · `codex resume 01a1f7d1-8006-75a3-ac37-05c3d89df357` · [audit](docs/audit/p8/p8-t34.md) · `P2` · `C4`
-
+- [P12-T12](docs/tasks/p12-t12.md) File workspace: residual slices S1 (lifecycle), S2 (typed actions), and S4 (measurement harness) delivered; remaining scope stays gated (S3 version freshness, P8-T34 byte authority, local-only execution with P18, activation, D21 mutations) — **TODO** (gate: owner activation / P8-T34 resume / consumer contract request; not claimable before it; S1/S2 delivered 2026-11-19, S4 delivered 2026-11-21, increment accepted 2026-11-03 `6433ae6a`/`48caea61`) · unassigned · — · [residual slices](docs/tasks/p12-t12.md#residual-slices-unblock-or-owner-prioritize-first) · [increment audit](docs/audit/p12/p12-t12-increment.md) · `P2` · `C5`
 - [P20-T19](docs/tasks/p20-t19.md) Workspace prototype review and control consistency — **IN_PROGRESS** · OpenCode · `opencode --session ses_debebc801ffe763bmMf7W9xKfz` · `P2` · `C5`
 - [P20-T20](docs/tasks/p20-t20.md) Today dashboard, decision previews and quick replies — **IN_PROGRESS** · OpenCode · owner-directed direct `dev` · `P2` · `C3`
-
 - [P22-T09](docs/tasks/p22-t09.md) Admin connector setup and task operations — **TODO** · unassigned · `codex resume 01a1fb41-51c9-76a1-8771-93536f57a54b` · `P2` · `C3`
+- [P22-T11](docs/tasks/p22-t11.md) External tasks and team tracker commands — **TODO** · unassigned · `codex resume 01a1fb41-51c9-76a1-8771-93536f57a54b` · `P2` · `C4`
+- [P22-T12](docs/tasks/p22-t12.md) Workspace cutover, reconciliation and legacy retirement — **TODO** · unassigned · `codex resume 01a1fb41-51c9-76a1-8771-93536f57a54b` · `P2` · `C5`
 - [P22-T15](docs/tasks/p22-t15.md) Turn commitments into dated tasks with reminders — **TODO** · unassigned · — · `P2` · `C4`
 - [P22-T20](docs/tasks/p22-t20.md) Page older chat messages and saved task conversations — **TODO** · unassigned · `codex resume 01a21254-6a51-7bb1-a259-488699b97b91` · `P2` · `C4`
 - [P22-T21](docs/tasks/p22-t21.md) Budget and compact agent conversation context — **TODO** · unassigned · `codex resume 01a21254-6a51-7bb1-a259-488699b97b91` · `P2` · `C4`
-- [P22-T11](docs/tasks/p22-t11.md) External tasks and team tracker commands — **TODO** · unassigned · `codex resume 01a1fb41-51c9-76a1-8771-93536f57a54b` · `P2` · `C4`
-- [P22-T12](docs/tasks/p22-t12.md) Workspace cutover, reconciliation and legacy retirement — **TODO** · unassigned · `codex resume 01a1fb41-51c9-76a1-8771-93536f57a54b` · `P2` · `C5`
+- [P22-T26](docs/tasks/p22-t26.md) Priority rules: sender standing and deadline pressure — **TODO** · unassigned · — · `P2` · `C3`
+- [P22-T27](docs/tasks/p22-t27.md) Connector settings live in the catalog, not in `Platform.params` — **TODO** · unassigned · — · `P2` · `C4`
 
 Registered tooling follow-ups (not phase work; repo-level hygiene):
 
-
-
-Business modules P13–P19 ([adapted TZ and review](docs/product/BUSINESS_MODULES.md)); bands set by owner decision D1 ([Q-18](docs/audit/q/q-18-owner-decisions.md)):
-
-- [P14-T08](docs/tasks/p14-t08.md) Bitrix24 on-premise authorization form on top of the P14-T09 seam — **DEFERRED** (owner, 2026-11-04: no on-premise customer; resumes with P14-T09) · `P2` · `C3`
-
+Business modules P13–P19 ([adapted TZ and review](docs/product/BUSINESS_MODULES.md)); bands set by owner decision D1 ([Q-18](docs/audit/q/q-18-owner-decisions.md)). Their open rows take the band their own marker names; the deferred on-premise form is parked below.
 
 ### Priority P3
-
-- [P20-T05](docs/tasks/p20-t05.md) Review-gated isolated browser execution pilot — **DEFERRED** (owner, 2026-11-14: P20-T12 named no source where an official API and plain fetch fail, and disabled the unconfined Chromium fallback; resume only with an evidenced named source + a new owner decision on infrastructure and cost) · unassigned · [request](https://app.notion.com/chat?t=40fa7457748980d094a100a930619250) · `P3` · `C5`
-
 
 - [P22-T13](docs/tasks/p22-t13.md) Jira issue adapter and Slack task context — **TODO** · unassigned · `codex resume 01a1fb41-51c9-76a1-8771-93536f57a54b` · `P3` · `C4`
 
@@ -99,6 +77,8 @@ Business modules P13–P19 ([adapted TZ and review](docs/product/BUSINESS_MODULE
 
 - [P2-T08](docs/tasks/p2-t08.md) corporate/shared billing accounts — **DEFERRED** · product-owner · `codex resume 01a17835-5608-7112-9a99-af8b09ba405c` · `P3` · `C4`
 - [Q-12](docs/tasks/q-12.md) Self-service email password recovery for the public phase — **DEFERRED** · product-owner · pre-production: email confirmation first, then recovery · `P3` · `C4`
+- [P14-T08](docs/tasks/p14-t08.md) Bitrix24 on-premise authorization form on top of the P14-T09 seam — **DEFERRED** (owner, 2026-11-04: no on-premise customer; resumes with P14-T09) · `P2` · `C3`
+- [P20-T05](docs/tasks/p20-t05.md) Review-gated isolated browser execution pilot — **DEFERRED** (owner, 2026-11-14: P20-T12 named no source where an official API and plain fetch fail, and disabled the unconfined Chromium fallback; resume only with an evidenced named source + a new owner decision on infrastructure and cost) · unassigned · [request](https://app.notion.com/chat?t=40fa7457748980d094a100a930619250) · `P3` · `C5`
 
 ## Phase navigation
 

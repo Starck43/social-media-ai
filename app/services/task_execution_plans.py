@@ -36,6 +36,7 @@ from app.services.social.connector_authorizations import AuthorizationUnavailabl
 from app.services.social.telegram_grant_access import source_grant_selection
 from app.services.social.vk_connections import VKConnectionDenied, check_canonical_read_access
 from app.services.social.vk_task_access import plan_required_methods
+from app.services.task_parameters import ParameterError, social_read_parameters
 from app.services.task_plans import parse_task_plan
 from app.types import ActionType, PlatformType
 
@@ -127,6 +128,15 @@ def _revision_definition(plan, scenarios):
     data = plan.model_dump(mode="json")
     parse_execution_plan(_encode(data))
     return _encode({"plan": data, "methodology": _pin_methodology(scenarios)})
+
+
+def validate_authored_parameters(plan):
+    """Apply authoring validation without reinterpreting previously stored revisions."""
+    if plan.social_plan is not None:
+        try:
+            social_read_parameters(plan.social_plan)
+        except ParameterError as error:
+            raise ExecutionPlanError(error.code) from None
 
 
 async def validate_plan_payer(session, plan, principal_id):
@@ -312,6 +322,7 @@ class ExecutionPlanService:
         ):
             raise PermissionError("task_update_denied")
         plan = parse_execution_plan(raw_json)
+        validate_authored_parameters(plan)
         rows = await _active_scenarios(session, identity, plan)
         await _validate_resources(session, identity, plan)
         _revision_definition(plan, rows)
@@ -319,8 +330,13 @@ class ExecutionPlanService:
 
         unavailable = sorted({step.operation for step in plan.steps} - runtime_operations.keys())
         reasons = list(unavailable)
-        if plan.legacy_effects is not None:
-            reasons.append("unsupported_execution_effects")
+        from app.services.task_run_worker import validate_runtime_plan
+
+        if not unavailable:
+            try:
+                validate_runtime_plan(plan)
+            except ExecutionPlanError as error:
+                reasons.append(str(error))
         try:
             await validate_plan_payer(session, plan, identity[1])
         except ExecutionPlanError as error:
@@ -342,7 +358,9 @@ class ExecutionPlanService:
         }
 
     @with_db_session
-    async def publish(self, task_id: int, expected_version: int, raw_json: str, session=None) -> PlanReference:
+    async def publish(
+        self, task_id: int, expected_version: int, raw_json: str, session=None, *, require_runnable: bool = False
+    ) -> PlanReference:
         identity = await task_service._actor(session, ActionType.UPDATE)
         if not _permits(identity, "plannertask", ActionType.UPDATE):
             raise PermissionError("task_update_denied")
@@ -351,12 +369,18 @@ class ExecutionPlanService:
             raise PermissionError("task_update_denied")
         task_service._editable(task, expected_version)
         plan = parse_execution_plan(raw_json)
+        if require_runnable:
+            from app.services.task_run_worker import validate_runtime_plan
+
+            validate_authored_parameters(plan)
+            validate_runtime_plan(plan)
         rows = await _active_scenarios(session, identity, plan)
         await _validate_resources(session, identity, plan)
         previous = await self._revision(session, task)
         revision = 1 if previous is None else previous.revision + 1
         definition = json.loads(_revision_definition(plan, rows))
-        definition["payer_user_id"] = await validate_plan_payer(session, plan, identity[1])
+        if require_runnable or plan.pay_with_own_account:
+            definition["payer_user_id"] = await validate_plan_payer(session, plan, identity[1])
         encrypted = encrypt_pii(_encode(definition))
         async with session.begin_nested():
             session.add(
@@ -452,9 +476,11 @@ class ExecutionPlanService:
                 raise PermissionError("scheduled_principal_unavailable")
         definition = json.loads(decrypt_pii(stored.definition_encrypted))
         plan = parse_execution_plan(_encode(definition["plan"]))
-        payer = await validate_plan_payer(session, plan, identity[1])
-        if definition.get("payer_user_id") != payer:
-            raise ExecutionPlanError("payer_consent_required")
+        payer = None
+        if "payer_user_id" in definition:
+            payer = await validate_plan_payer(session, plan, identity[1])
+            if definition["payer_user_id"] != payer:
+                raise ExecutionPlanError("payer_consent_required")
         if scheduled and plan.trigger.type != "schedule":
             raise ExecutionPlanError("schedule_unavailable")
         rows = await session.scalars(
@@ -479,7 +505,7 @@ class ExecutionPlanService:
             plan,
             _encode(definition["methodology"]),
             resources,
-            await validate_plan_payer(session, plan, identity[1]),
+            payer,
         )
 
 

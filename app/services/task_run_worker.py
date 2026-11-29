@@ -61,6 +61,14 @@ def validate_runtime_plan(plan: ExecutionPlan) -> None:
         raise ExecutionPlanError("unsupported_execution_operation")
     if plan.legacy_effects is not None:
         raise ExecutionPlanError("unsupported_execution_effects")
+    for step in plan.steps:
+        parameters = step.parameters or {}
+        if (
+            (step.operation == "social.digest" and any(parameters.values()))
+            or (step.operation == "social.analyze" and parameters.get("result_hint"))
+            or (step.operation in {"social.collect", "social.cached"} and parameters.get("goal"))
+        ):
+            raise ExecutionPlanError("unsupported_execution_parameters")
 
 
 async def lock_run(session, tenant_id, run_id, job_id) -> TaskRun | None:
@@ -281,11 +289,12 @@ async def _execute_step(claim, plan, methodology, step):
         steps[step.name] = outcome
         if output is not None and outcome["status"] == "done":
             current.checkpoint_encrypted = encrypt_pii(encoded)
-        artifacts = dict((current.result or {}).get("artifacts", {}))
-        if output is not None:
-            artifacts[step.name] = list(output.references)
+        result = {**(current.result or {}), "steps": steps}
+        if output is not None and output.references:
+            result["artifacts"] = {**result.get("artifacts", {}), step.name: list(output.references)}
+        if output is not None and output.coverage:
             outcome["sources"] = list(output.coverage)
-        current.result = {**(current.result or {}), "steps": steps, "artifacts": artifacts}
+        current.result = result
 
 
 async def handle_task_run(_payload):

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
 from types import MappingProxyType
 from typing import Annotated, Literal
 
@@ -12,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, m
 from app.integrations.catalog.task_capabilities import CAPABILITIES, Direction, ResourceKind
 from app.integrations.task_resources import ResourceSelection, TelegramGrantPin, WorkspaceAccountPin
 from app.services.social.vk_access import parse_vk_selection
+from app.services.task_parameters import ParameterError, ReadWindow, parse_step_parameters
 from app.services.task_plans import _parse_trigger, parse_task_plan, task_plan_block
 from app.tasks.cron import validate_cron
 from app.types import AgentActionType, BotTriggerType
@@ -104,27 +104,6 @@ OPERATIONS = MappingProxyType(
 )
 
 
-class ReadWindow(Contract):
-    type: Literal["fixed", "rolling"]
-    start: date | None = None
-    end: date | None = None
-    days: int | None = Field(default=None, gt=0, le=365)
-
-    @model_validator(mode="after")
-    def check_window(self):
-        if self.type == "rolling":
-            if self.days is None or self.start is not None or self.end is not None:
-                raise ValueError("invalid_read_window")
-        elif (
-            self.days is not None
-            or self.start is None
-            or self.end is None
-            or not 0 <= (self.end - self.start).days < 365
-        ):
-            raise ValueError("invalid_read_window")
-        return self
-
-
 class Step(Contract):
     name: Name
     operation: str = Field(max_length=64)
@@ -132,10 +111,21 @@ class Step(Contract):
     bindings: tuple[Name, ...] = Field(default=(), max_length=MAX_BINDINGS)
     scenario_id: PositiveID | None = None
     on_failure: Literal["stop", "continue_partial"] = "stop"
+    # Typed operation parameters, validated by `task_parameters`. The flat
+    # `max_items`/`window` below remain readable for revisions written before
+    # parameters existed; a step may use one form, never both.
+    parameters: dict[str, JsonValue] | None = None
     max_items: int | None = Field(default=None, gt=0, le=1000)
     window: ReadWindow | None = None
     account_scope: Literal["all_connected", "selected"] = "all_connected"
     connection_ids: tuple[PositiveID, ...] = ()
+
+    @field_validator("parameters")
+    @classmethod
+    def check_parameter_size(cls, parameters: dict[str, JsonValue] | None):
+        if parameters is not None and len(parameters) > 32:
+            raise ValueError("invalid_step_parameters")
+        return parameters
 
 
 class ExecutionPlan(Contract):
@@ -224,12 +214,20 @@ class ExecutionPlan(Contract):
             elif step.connection_ids or step.account_scope != "all_connected":
                 raise ExecutionPlanError("invalid_account_scope")
             if step.operation == "mail.read_headers":
-                if step.max_items is None or len(step.bindings) != 1:
+                has_limit = step.max_items is not None or bool((step.parameters or {}).get("max_items"))
+                if not has_limit or len(step.bindings) != 1:
                     raise ExecutionPlanError("invalid_mail_read")
             elif step.operation not in {"social.collect", "social.cached", "messages.read_connected"} and (
                 step.max_items is not None or step.window is not None
             ):
                 raise ExecutionPlanError("invalid_step_parameters")
+            if step.parameters is not None:
+                if step.max_items is not None or step.window is not None:
+                    raise ExecutionPlanError("ambiguous_step_parameters")
+                try:
+                    parse_step_parameters(step.operation, step.parameters)
+                except ParameterError as error:
+                    raise ExecutionPlanError(error.code) from None
             allows_dynamic = (
                 operation.resource_kind == ResourceKind.SOCIAL_SOURCE
                 and social is not None

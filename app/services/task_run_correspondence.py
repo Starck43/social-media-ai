@@ -13,6 +13,7 @@ from app.integrations.task_resources import WorkspaceAccountPin
 from app.models import WorkspaceConnection
 from app.models.communications.message import UnifiedMessage
 from app.services.execution_plan_contracts import ExecutionPlanError
+from app.services.task_parameters import parse_step_parameters
 from app.types import ActionType
 
 
@@ -45,6 +46,7 @@ async def read_connected(session, context, step, inputs, resources):
     from app.models.managers.unified_message_manager import require_message_permission
     from app.models.planner import TaskRun
     from app.services.task_run_operations import StepOutput, date_window
+    from app.services.task_run_worker import MAX_CHECKPOINT_BYTES, TaskRunStopped
 
     require_message_permission(ActionType.VIEW)
     run = await session.scalar(
@@ -53,9 +55,13 @@ async def read_connected(session, context, step, inputs, resources):
             TaskRun.tenant_id == context.tenant_id,
         )
     )
-    accounts = json.loads(decrypt_pii(run.admitted_inputs_encrypted))["correspondence_accounts"][step.name]
+    snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
+    accounts = snapshot.get("correspondence_accounts", {}).get(step.name)
+    if accounts is None:
+        raise TaskRunStopped("correspondence_scope_unavailable")
     output = []
     coverage = []
+    parameters = parse_step_parameters(step.operation, step.parameters) if step.parameters is not None else step
     for saved in accounts:
         connection = await session.scalar(
             select(WorkspaceConnection)
@@ -67,7 +73,12 @@ async def read_connected(session, context, step, inputs, resources):
             )
             .execution_options(populate_existing=True)
         )
-        if connection is None or WorkspaceAccountPin.from_connection(connection).digest != saved["pin"]:
+        if (
+            connection is None
+            or connection.state != "verified"
+            or WorkspaceAccountPin.from_connection(connection).digest != saved["pin"]
+        ):
+            coverage.append({"connection_id": saved["id"], "count": 0, "status": "unavailable"})
             continue
         query = select(UnifiedMessage).where(
             UnifiedMessage.tenant_id == context.tenant_id,
@@ -76,10 +87,10 @@ async def read_connected(session, context, step, inputs, resources):
             UnifiedMessage.unavailable_at.is_(None),
             UnifiedMessage.sent_at <= context.effective_at,
         )
-        if step.window is not None:
+        if parameters.window is not None:
             from datetime import datetime, time, timedelta, timezone
 
-            start, end = date_window(step.window, context.effective_at)
+            start, end = date_window(parameters.window, context.effective_at)
             query = query.where(
                 UnifiedMessage.sent_at >= datetime.combine(start, time.min, tzinfo=timezone.utc),
                 UnifiedMessage.sent_at < datetime.combine(end + timedelta(days=1), time.min, tzinfo=timezone.utc),
@@ -91,14 +102,14 @@ async def read_connected(session, context, step, inputs, resources):
         while True:
             rows = list(
                 await session.scalars(
-                    query.where(UnifiedMessage.id > last_id).order_by(UnifiedMessage.id).limit(step.max_items or 100)
+                    query.where(UnifiedMessage.id > last_id)
+                    .order_by(UnifiedMessage.id)
+                    .limit(parameters.max_items or 100)
                 )
             )
             if not rows:
                 break
             output.extend([[row.connection_id, row.id, row.thread_id] for row in rows])
-            from app.services.task_run_worker import MAX_CHECKPOINT_BYTES, TaskRunStopped
-
             if len(json.dumps(output).encode()) > MAX_CHECKPOINT_BYTES:
                 raise TaskRunStopped("task_checkpoint_limit")
             count += len(rows)

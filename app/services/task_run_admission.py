@@ -57,6 +57,7 @@ _RESULT_CODES = frozenset(
         "unsupported_execution_operation",
         "unsupported_execution_effects",
         "invalid_execution_plan",
+        "correspondence_scope_unavailable",
         "unsupported_capability",
         "read_only",
         "select_resource",
@@ -130,7 +131,7 @@ def validate_admissible_plan(plan):
         and not plan.dry_run
         and not plan.pay_with_own_account
     ):
-        raise TaskRunAdmissionError("payer_consent_required")
+        raise TaskRunAdmissionError("payer_unavailable")
     validate_runtime_plan(plan)
 
 

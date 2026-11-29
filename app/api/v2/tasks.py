@@ -150,7 +150,11 @@ async def preview_plan(request: PlanDraft, task_id: int = Path(gt=0)):
     dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
 )
 async def publish_plan(request: PlanPublication, task_id: int = Path(gt=0)):
-    return await invoke(execution_plan_service.publish(task_id, request.expected_version, json.dumps(request.plan)))
+    return await invoke(
+        execution_plan_service.publish(
+            task_id, request.expected_version, json.dumps(request.plan), require_runnable=True
+        )
+    )
 
 
 @router.get("/runs/{run_id}/results", response_model=dict)

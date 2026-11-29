@@ -18,9 +18,11 @@ from app.services.task_parameters import (
     PARAMETER_MODELS,
     ParameterError,
     derive_from_legacy_payload,
+    editor_error_field,
     editor_fields,
     parse_collection_parameters,
     parse_step_parameters,
+    preserve_editor_draft,
     social_read_parameters,
 )
 
@@ -206,15 +208,34 @@ def test_editor_fields_follow_the_graph_not_the_form():
     assert "max_items" in mailbox and "scenario" not in mailbox
     assert "scenario" in social and "targets" in social and "max_items" not in social
     assert editor_fields(("social.collect", "social.analyze")) == (
-        "scope",
+        "platform",
+        "query",
+        "match_mode",
         "window",
-        "content",
-        "phrases",
-        "authors",
-        "comments",
+        "location",
         "scenario",
         "targets",
     )
+
+
+def test_editor_draft_preserves_compatible_values_and_drops_previous_account_folder():
+    previous = {"account": 7, "folder": "inbox", "window": {"type": "rolling", "days": 5}, "query": "old"}
+    assert preserve_editor_draft(previous, {"account": 9}, ("mail.read_headers",)) == {
+        "account": 9,
+        "window": {"type": "rolling", "days": 5},
+    }
+
+
+def test_editor_draft_accepts_new_dependent_value_in_same_change():
+    assert preserve_editor_draft(
+        {"scenario": 7, "targets": ["old"]}, {"scenario": 9, "targets": ["new"]}, ("social.analyze",)
+    ) == {"scenario": 9, "targets": ["new"]}
+
+
+def test_editor_error_field_requires_known_code_and_active_field():
+    assert editor_error_field("invalid_read_window", ("social.collect",)) == "window"
+    assert editor_error_field("invalid_read_window", ("social.analyze",)) is None
+    assert editor_error_field("sensitive input", ("social.collect",)) is None
 
 
 def test_legacy_payload_reads_through_without_guessing():

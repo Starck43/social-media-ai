@@ -221,8 +221,8 @@ PARAMETER_MODELS = MappingProxyType(
 # will read.
 _FIELDS = MappingProxyType(
     {
-        "social.collect": ("scope", "window", "content", "phrases", "authors", "comments"),
-        "social.cached": ("scope", "window", "content", "phrases", "authors", "comments"),
+        "social.collect": ("platform", "query", "match_mode", "window", "location"),
+        "social.cached": ("platform", "query", "match_mode", "window", "location"),
         "social.analyze": ("scenario", "targets"),
         "social.digest": ("digest_period", "digest_group", "digest_window"),
         "mail.read_headers": ("account", "folder", "window", "max_items"),
@@ -234,7 +234,7 @@ _FIELDS = MappingProxyType(
 # Editor selectors the bound resource kind decides, independent of operations.
 _KIND_FIELDS = MappingProxyType(
     {
-        ResourceKind.SOCIAL_SOURCE: ("source", "access"),
+        ResourceKind.SOCIAL_SOURCE: ("source",),
         ResourceKind.MAIL_FOLDER: (),
         ResourceKind.DISK_FOLDER: ("folder_path",),
         ResourceKind.PORTAL: ("portal_filter",),
@@ -286,6 +286,45 @@ def editor_fields(operations: Any, kinds: Any = ()) -> tuple[str, ...]:
         for name in _FIELDS.get(operation, ()):
             ordered.setdefault(name, None)
     return tuple(ordered)
+
+
+def preserve_editor_draft(
+    previous: Mapping[str, JsonValue],
+    changes: Mapping[str, JsonValue],
+    operations: tuple[str, ...],
+    kinds: tuple[ResourceKind, ...] = (),
+) -> dict[str, JsonValue]:
+    """Keep active automation fields and discard values tied to a changed selection."""
+    draft = {
+        name: changes[name] if name in changes else previous[name]
+        for name in editor_fields(operations, kinds)
+        if name in changes or name in previous
+    }
+    for selector, dependents in (
+        ("account", ("folder",)),
+        ("platform", ("source", "location")),
+        ("scenario", ("targets",)),
+    ):
+        if selector in changes and draft.get(selector) != previous.get(selector):
+            for dependent in dependents:
+                if dependent not in changes:
+                    draft.pop(dependent, None)
+    return draft
+
+
+def editor_error_field(
+    code: str,
+    operations: tuple[str, ...],
+    kinds: tuple[ResourceKind, ...] = (),
+) -> str | None:
+    """Map a stable error code to an active editor field, or the form summary."""
+    field_name = {
+        "invalid_read_window": "window",
+        "invalid_mail_read": "max_items",
+        "unknown_collection_parameters": "query",
+        "invalid_collection_parameters": "query",
+    }.get(code)
+    return field_name if field_name in editor_fields(operations, kinds) else None
 
 
 @dataclass(frozen=True)

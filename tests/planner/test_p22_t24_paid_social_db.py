@@ -21,6 +21,8 @@ from app.models import (
     LLMModel,
     LLMProvider,
     PersonalBillingAccount,
+    PlatformRole,
+    User,
 )
 from app.models.billing.dispatch import PersonalLLMDispatch
 from app.models.billing.ledger import (
@@ -48,6 +50,8 @@ async def _prepare_paid_social(workspace, source_id):
     user_id = workspace.user.id
     tenant_id = workspace.tenants[0].id
     async with async_session_maker() as session, session.begin():
+        admin = select(PlatformRole.id).where(PlatformRole.codename == "admin").scalar_subquery()
+        await session.execute(update(User).where(User.id == user_id).values(role_id=admin))
         account = PersonalBillingAccount(
             user_id=user_id,
             daily_limit_usd=Decimal("1"),

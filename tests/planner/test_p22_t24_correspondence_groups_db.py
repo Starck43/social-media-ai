@@ -70,8 +70,8 @@ async def _ingest_fixture(workspace, provider, channel, sender, contact_id=None)
         }
 
 
-async def _dispatch(job_id):
-    job = await JobManager.claim_job(job_id)
+async def _dispatch(job_id, *, now=None):
+    job = await JobManager.claim_job(job_id, now=now)
     assert job is not None
     assert (await _execute_claimed(job))["status"] == "done"
 
@@ -122,7 +122,7 @@ async def test_connected_sender_groups_are_pinned_and_filtered(workspace, select
     async with async_session_maker() as session:
         scheduled = await session.scalar(select(TaskRun).where(TaskRun.task_id == task.id, TaskRun.id != manual.run_id))
         assert scheduled is not None
-    await _dispatch(scheduled.job_id)
+    await _dispatch(scheduled.job_id, now=trigger.next_due_at)
 
     async with async_session_maker() as session, session.begin():
         connection = await session.get(WorkspaceConnection, tg)

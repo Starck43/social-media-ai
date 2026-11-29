@@ -1,8 +1,12 @@
 """Canonical paid social analysis and digest through real worker and ledger transactions."""
 
 import json
+import os
+from contextlib import contextmanager
 from datetime import datetime, time, timezone
 from decimal import Decimal
+from types import SimpleNamespace
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -10,8 +14,11 @@ from cryptography.fernet import Fernet
 from sqlalchemy import select, update
 
 from app.api.v2 import tasks as api
+from app.core.access_catalog import workspace_grants
 from app.core.config import settings
 from app.core.database import async_session_maker
+from app.core.permissions import permission_scope
+from app.core.tenant_context import tenant_scope
 from app.jobs.dispatcher import _execute_claimed
 from app.models import (
     AgentScenario,
@@ -22,7 +29,10 @@ from app.models import (
     LLMProvider,
     PersonalBillingAccount,
     PlatformRole,
+    Tenant,
+    TenantUser,
     User,
+    WorkspaceRole,
 )
 from app.models.billing.dispatch import PersonalLLMDispatch
 from app.models.billing.ledger import (
@@ -34,6 +44,7 @@ from app.models.managers.job_manager import JobManager
 from app.schemas.work_tasks import PlanDraft, PlanPublication, WorkTaskCreate
 from app.services.ai import llm_client
 from app.utils.crypto import encrypt_secret
+from tests.support.schema_guard import require_isolated_schema
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -45,13 +56,44 @@ ANALYSIS_SUMMARY = "A new bus route connects the station and university."
 DIGEST_SUMMARY = "The new bus route connects two major destinations."
 
 
+@pytest.fixture
+async def workspace(monkeypatch):
+    # Billing evidence is append-only. Run on an owned disposable cluster so
+    # neither fixture teardown nor normal application code can delete receipts.
+    if os.environ.get("T24_DISPOSABLE_POSTGRES") != "1":
+        pytest.skip("requires the T24 disposable PostgreSQL cluster")
+    assert require_isolated_schema() == "test_p22_t24_candidate"
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
+    tag = f"t24-paid-{uuid4().hex}"
+    async with async_session_maker() as session, session.begin():
+        admin = await session.scalar(select(PlatformRole.id).where(PlatformRole.codename == "admin"))
+        owner = await session.scalar(select(WorkspaceRole.id).where(WorkspaceRole.codename == "owner"))
+        user = User(username=tag, email=f"{tag}@example.invalid", hashed_password="synthetic", role_id=admin)
+        session.add(user)
+        await session.flush()
+        tenants = [Tenant(name=f"{tag}-{i}", slug=f"{tag}-{i}", plan_holder_user_id=user.id) for i in range(2)]
+        session.add_all(tenants)
+        await session.flush()
+        session.add_all(
+            TenantUser(
+                tenant_id=tenant.id, user_id=user.id, role_id=owner, channel="web", external_user_id=str(user.id)
+            )
+            for tenant in tenants
+        )
+
+    @contextmanager
+    def scope():
+        with tenant_scope(tenants[0].id), permission_scope(user, member_grants=workspace_grants("owner")):
+            yield
+
+    return SimpleNamespace(tenants=tenants, user=user, scope=scope)
+
+
 async def _prepare_paid_social(workspace, source_id):
     now = datetime.now(timezone.utc)
     user_id = workspace.user.id
     tenant_id = workspace.tenants[0].id
     async with async_session_maker() as session, session.begin():
-        admin = select(PlatformRole.id).where(PlatformRole.codename == "admin").scalar_subquery()
-        await session.execute(update(User).where(User.id == user_id).values(role_id=admin))
         account = PersonalBillingAccount(
             user_id=user_id,
             daily_limit_usd=Decimal("1"),
@@ -81,8 +123,8 @@ async def _prepare_paid_social(workspace, source_id):
             name="T24 synthetic model",
             model_id="t24-social",
             model_type="text",
-            input_cost_per_1k=Decimal("0.1"),
-            output_cost_per_1k=Decimal("0.2"),
+            input_cost_per_1k=Decimal("0.01"),
+            output_cost_per_1k=Decimal("0.02"),
             cache_read_cost_per_1m=0,
             cache_write_5m_cost_per_1m=0,
             cache_write_1h_cost_per_1m=0,

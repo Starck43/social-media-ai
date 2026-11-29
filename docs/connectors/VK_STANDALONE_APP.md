@@ -1,5 +1,8 @@
 # VK: a Standalone application for the search family
 
+The implemented methods, their parameters and token modes are listed in
+[VK methods](VK_METHODS.md).
+
 Status: answered 2026-11-17 — the 2026-10-21 refusal below is historical. A
 freshly authorized personal VK ID token on the same Web application profile now
 calls `newsfeed.search`, `groups.search` and `users.search`; no Standalone

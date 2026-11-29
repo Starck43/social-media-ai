@@ -16,7 +16,7 @@ for the operation, not all parents/related/history links.
 | Claim, READY, audit, synchronization, cleanup | [COLLABORATION](process/COLLABORATION.md), selected section |
 | Chat tools / sessions / memory | [AGENT](agent/AGENT.md) |
 | Jobs / schedules / typed task plans | [AGENT_TASKS_PLAN](agent/AGENT_TASKS_PLAN.md) |
-| Collection / selection / VK authorization | [COLLECTION](connectors/COLLECTION.md), [VK application](connectors/VK_STANDALONE_APP.md) |
+| Collection / selection / VK authorization | [COLLECTION](connectors/COLLECTION.md), [VK application](connectors/VK_STANDALONE_APP.md), [VK methods](connectors/VK_METHODS.md) |
 | Structured analysis / LLM contracts | [AI pipeline](agent/AI_PIPELINE_AND_PROMPTS.md) |
 | Analytics / reports / delivery | [Analytics](business/ANALYTICS_AGGREGATION_SYSTEM.md), [DIGEST](business/DIGEST.md), [CHANNELS](connectors/CHANNELS.md), [NOTIFICATIONS](business/NOTIFICATIONS.md) |
 | Identity / ownership / permissions / cutover | [TENANCY](platform/TENANCY.md), [ACCESS_MIGRATION](platform/ACCESS_MIGRATION.md) |

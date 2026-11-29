@@ -96,6 +96,21 @@ async def work_task_preview(task_id: int, plan: dict[str, Any]) -> dict:
     return await _call(execution_plan_service.preview(task_id, json.dumps(plan)))
 
 
+async def work_task_results(run_id: int) -> dict:
+    from app.services.task_run_admission import task_run_service
+
+    return await _call(task_run_service.results(run_id))
+
+
+async def work_task_publish(task_id: int, expected_version: int, plan: dict[str, Any]) -> dict:
+    from app.services.task_execution_plans import execution_plan_service
+
+    result = await _call(
+        execution_plan_service.publish(task_id, expected_version, json.dumps(plan), require_runnable=True)
+    )
+    return _outcome(result)
+
+
 async def work_task_complete(task_id: int, expected_version: int) -> dict:
     result = await _call(task_service.complete(task_id, expected_version))
     if _failed(result):
@@ -321,6 +336,24 @@ def register_work_task_tools() -> None:
             False,
             {"task_id": integer, "plan": {"type": "object"}},
             ["task_id", "plan"],
+        ),
+        (
+            "work_task_results",
+            work_task_results,
+            "Получить разрешённые результаты запуска и состояние источников.",
+            READ,
+            False,
+            {"run_id": integer},
+            ["run_id"],
+        ),
+        (
+            "work_task_publish",
+            work_task_publish,
+            "Сохранить версию плана задачи. Оплата со своего аккаунта требует явного подтверждения пользователя.",
+            WRITE,
+            True,
+            {"task_id": integer, "expected_version": integer, "plan": {"type": "object"}},
+            ["task_id", "expected_version", "plan"],
         ),
         (
             "work_task_complete",

@@ -328,6 +328,7 @@ class TaskRunService:
 
     @with_db_session
     async def results(self, run_id: int, *, session=None):
+        from app.services.task_run_correspondence import visible_message_groups
         from app.services.task_run_results import visible_artifacts, visible_coverage
 
         identity = await task_service._actor(session, ActionType.VIEW)
@@ -337,7 +338,8 @@ class TaskRunService:
         await task_service._task(session, run.task_id, identity)
         return {
             "run_id": run.id,
-            "items": await visible_artifacts(session, run, identity),
+            "items": await visible_artifacts(session, run, identity)
+            + await visible_message_groups(session, run, identity),
             "sources": await visible_coverage(session, run, identity),
         }
 

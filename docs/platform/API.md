@@ -1899,7 +1899,7 @@ Publication saves an immutable plan revision without starting a run. A paid plan
 `pay_with_own_account=true`; the publisher's identity is stored as payer and checked at
 admission. Each new all-connected saved-correspondence read pins its current account set.
 Its coverage reports `stored_metadata` and `reader_required` until a live reader supplies
-refresh evidence. [Implementation scope](../tasks/p22-t24.md)
+refresh evidence. [Implementation scope](../audit/p22/p22-t24.md)
 
 Run-now binds the actor, the `Idempotency-Key` and the `(task, revision)`
 fingerprint: a replay returns the first receipt with `replayed: true`, and a

@@ -204,9 +204,16 @@ async def read_connected(session, context, step, inputs, resources):
     return await read(session, context, step, inputs, resources)
 
 
+async def group_connected_messages(session, context, step, inputs, resources):
+    from app.services.task_run_correspondence import group_connected_messages as group
+
+    return await group(session, context, step, inputs, resources)
+
+
 OPERATIONS = MappingProxyType(
     {
         "messages.read_connected": read_connected,
+        "messages.group_by_sender": group_connected_messages,
         "social.collect": social_read,
         "social.cached": social_read,
         "social.analyze": social_analyze,

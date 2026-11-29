@@ -35,7 +35,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 ### Priority P0
 
-- [P22-T24](docs/tasks/p22-t24.md) Publish and run canonic/al task automation — **IN_PROGRESS** · Codex · owner chat 2026-11-26 · `P0` · `C5`
 
 ### Priority P1
 

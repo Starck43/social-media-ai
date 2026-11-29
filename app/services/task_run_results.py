@@ -35,7 +35,7 @@ async def visible_artifacts(session, run, identity):
     result = []
     for references in (run.result or {}).get("artifacts", {}).values():
         for ref in references:
-            if not set(ref["source_ids"]).issubset(allowed):
+            if ref["kind"] == "message_group" or not set(ref["source_ids"]).issubset(allowed):
                 continue
             kind = ref["kind"]
             if kind == "digest":
@@ -63,26 +63,12 @@ async def visible_artifacts(session, run, identity):
 
 
 async def visible_coverage(session, run, identity):
-    from app.integrations.task_resources import WorkspaceAccountPin
-    from app.models import WorkspaceConnection
+    from app.services.task_run_correspondence import permitted_accounts
 
-    if not _permits(identity, "unifiedmessage", ActionType.VIEW):
-        return []
     snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
-    saved = {
-        item["id"]: item["pin"] for values in snapshot.get("correspondence_accounts", {}).values() for item in values
-    }
-    rows = list(
-        await session.scalars(
-            select(WorkspaceConnection).where(
-                WorkspaceConnection.tenant_id == identity[0],
-                WorkspaceConnection.owner_user_id == identity[1],
-                WorkspaceConnection.is_active.is_(True),
-                WorkspaceConnection.id.in_(saved),
-            )
-        )
-    )
-    allowed = {row.id for row in rows if WorkspaceAccountPin.from_connection(row).digest == saved[row.id]}
+    allowed = set()
+    if _permits(identity, "unifiedmessage", ActionType.VIEW):
+        allowed = await permitted_accounts(session, snapshot, identity[0], identity[1])
     source_ids = set()
     if _permits(identity, "source", ActionType.VIEW):
         for item in snapshot.get("resources", []):

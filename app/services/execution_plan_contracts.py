@@ -100,6 +100,7 @@ OPERATIONS = MappingProxyType(
         "mail.group_by_sender": Operation("groups", "mail", partial=True),
         "messages.store_groups": Operation(None, "groups"),
         "messages.read_connected": Operation("messages", partial=True),
+        "messages.group_by_sender": Operation(None, "messages"),
     }
 )
 

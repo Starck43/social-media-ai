@@ -208,9 +208,17 @@ app = create_application()
 async def legacy_app_prefix(request: Request, call_next):
     """301 the old /app/... web prefix onto the root-level routes."""
     path = request.url.path
+    prefix = ""
     if path.startswith("/app/") and not path.startswith("/app/static/"):
-        stripped = path[4:]
-        target = f"/web{stripped}" if stripped else "/web/"
+        prefix, path = "/web", path[4:]
+    elif path not in ("", "/") and not path.startswith(("/web/", "/api/", "/static/", "/health", "/docs", "/redoc", "/openapi")):
+        # Sidebar and template links written before the /web move keep working:
+        # a bare path that exists under /web is redirected there.
+        known = {getattr(route, "path", "") for route in request.app.router.routes}
+        if path not in known and f"/web{path}" in known:
+            prefix = "/web"
+    if prefix:
+        target = f"{prefix}{path}" if path else f"{prefix}/"
         if request.url.query:
             target = f"{target}?{request.url.query}"
         return RedirectResponse(target, status_code=301)

@@ -83,10 +83,10 @@ def test_p12_sections_are_live_and_gated() -> None:
     permission. Routes themselves are checked in `tests/web/test_p12_routes.py`.
     """
     p12 = {
-        "knowledge": "/knowledge",
-        "documents": "/documents",
-        "communications": "/communications",
-        "cases": "/cases",
+        "knowledge": "/web/knowledge",
+        "documents": "/web/documents",
+        "communications": "/web/communications",
+        "cases": "/web/cases",
     }
     for key, href in p12.items():
         item = next(item for item in NAV_ITEMS if item.key == key)
@@ -99,18 +99,18 @@ def test_p12_sections_are_live_and_gated() -> None:
 def test_ready_routes_remain_and_mobile_bar_is_daily_loop() -> None:
     ready = {item.key: item.href for item in NAV_ITEMS if item.ready}
     assert ready == {
-        "dashboard": "/",
-        "chat": "/chat",
-        "scenarios": "/scenarios",
-        "tasks": "/tasks",
-        "analytics": "/analytics",
-        "digests": "/digests",
-        "knowledge": "/knowledge",
-        "documents": "/documents",
-        "communications": "/communications",
-        "cases": "/cases",
-        "contacts": "/contacts",
-        "files": "/knowledge/files",
+        "dashboard": "/web/",
+        "chat": "/web/chat",
+        "scenarios": "/web/scenarios",
+        "tasks": "/web/tasks",
+        "analytics": "/web/analytics",
+        "digests": "/web/digests",
+        "knowledge": "/web/knowledge",
+        "documents": "/web/documents",
+        "communications": "/web/communications",
+        "cases": "/web/cases",
+        "contacts": "/web/contacts",
+        "files": "/web/knowledge/files",
     }
     assert [item.key for item in MOBILE_NAV_ITEMS] == ["dashboard", "chat", "communications", "tasks"]
     tasks = next(item for item in NAV_ITEMS if item.key == "tasks")

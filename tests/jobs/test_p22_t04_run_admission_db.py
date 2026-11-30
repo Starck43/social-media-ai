@@ -250,7 +250,12 @@ async def test_supported_worker_completes_with_mocked_mail(workspace, monkeypatc
         receipt = await task_run_service.admit_manual(
             task.id, expected_revision=reference.revision, request_key="mock-mail"
         )
-    provider = MagicMock(return_value=[(42, 1, "a@example.invalid"), (42, 2, "a@example.invalid")])
+    provider = MagicMock(
+        return_value=[
+            (42, 1, "a@example.invalid", "S", None, None, None),
+            (42, 2, "a@example.invalid", "S", None, None, None),
+        ]
+    )
     monkeypatch.setattr(task_run_operations, "_read_folder", provider)
     monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
     assert not await JobManager.start_running(receipt.job_id)
@@ -337,7 +342,7 @@ async def test_mid_run_revocation_stops_the_next_step(workspace, monkeypatch, re
     task, reference, connection_id = await _publish(workspace)
     with workspace.scope():
         receipt = await task_run_service.admit_manual(task.id, expected_revision=reference.revision, request_key="loss")
-    provider = MagicMock(return_value=[(42, 1, "a@example.invalid")])
+    provider = MagicMock(return_value=[(42, 1, "a@example.invalid", "S", None, None, None)])
     group = AsyncMock(side_effect=AssertionError("revoked actor must not execute the next step"))
     monkeypatch.setattr(task_run_operations, "_read_folder", provider)
     monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
@@ -392,7 +397,7 @@ async def test_real_serialization_rollback_retries_without_replaying_committed_r
         receipt = await task_run_service.admit_manual(
             task.id, expected_revision=reference.revision, request_key="rollback"
         )
-    provider = MagicMock(return_value=[(42, 1, "a@example.invalid")])
+    provider = MagicMock(return_value=[(42, 1, "a@example.invalid", "S", None, None, None)])
     monkeypatch.setattr(task_run_operations, "_read_folder", provider)
     monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
     group = task_run_operations.group_by_sender
@@ -450,7 +455,7 @@ async def test_receipt_and_idempotency_survive_actual_job_history_pruning(worksp
         receipt = await task_run_service.admit_manual(
             task.id, expected_revision=reference.revision, request_key="prune-replay"
         )
-    provider = MagicMock(return_value=[(42, 1, "a@example.invalid")])
+    provider = MagicMock(return_value=[(42, 1, "a@example.invalid", "S", None, None, None)])
     monkeypatch.setattr(task_run_operations, "_read_folder", provider)
     monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
     job = await JobManager.claim_job(receipt.job_id)
@@ -526,19 +531,21 @@ async def test_scheduler_manual_race_keeps_one_active_job_when_scheduler_wins(wo
         assert next(run for run in runs if run.job_id).trigger_id == trigger.trigger_id
 
 
-async def test_effectful_plan_fails_admission_without_creating_run_or_job(workspace):
+async def test_sink_without_create_grant_fails_publication_without_creating_run_or_job(workspace):
+    """P22-T10 wires ``messages.store_groups``; the sink is gated by the Messages CREATE grant."""
+    from app.core.access_catalog import workspace_grants
     from app.models.scheduling.job import Job
     from app.services.execution_plan_contracts import ExecutionPlanError
+    from app.types import ActionType
 
     require_isolated_schema()
     connection_id, pin = await _connection(workspace)
     with workspace.scope():
-        task = await task_service.create(CreateTask(title="Synthetic unsupported write"))
-        reference = await execution_plan_service.publish(
-            task.id, task.version, json.dumps(mail_plan(connection_id, pin))
-        )
-        with pytest.raises(ExecutionPlanError, match="unsupported_execution_operation"):
-            await task_run_service.admit_manual(task.id, expected_revision=reference.revision, request_key="write")
+        task = await task_service.create(CreateTask(title="Synthetic sink without grant"))
+    grants = workspace_grants("owner") - {("unifiedmessage", ActionType.CREATE)}
+    with workspace.scope(grants=grants):
+        with pytest.raises(ExecutionPlanError, match="sink_unavailable"):
+            await execution_plan_service.publish(task.id, task.version, json.dumps(mail_plan(connection_id, pin)))
     async with async_session_maker() as session:
         assert (await session.scalars(select(TaskRun).where(TaskRun.task_id == task.id))).all() == []
         assert (await session.scalars(select(Job).where(Job.tenant_id == workspace.tenants[0].id))).all() == []
@@ -616,7 +623,9 @@ async def test_imap_partial_read_only_skips_operational_failure(
         receipt = await task_run_service.admit_manual(
             task.id, expected_revision=reference.revision, request_key="partial"
         )
-    provider = MagicMock(side_effect=[ImapSyncError(provider_error), [(42, 1, "sender@example.invalid")]])
+    provider = MagicMock(
+        side_effect=[ImapSyncError(provider_error), [(42, 1, "sender@example.invalid", "S", None, None, None)]]
+    )
     monkeypatch.setattr(task_run_operations, "_read_folder", provider)
     monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
 
@@ -641,16 +650,20 @@ async def test_imap_partial_read_only_skips_operational_failure(
         provider.assert_called_once()
 
 
-async def test_unsupported_scheduled_plan_cannot_arm_trigger(workspace):
+async def test_schedule_cannot_arm_a_sink_the_actor_may_no_longer_write(workspace):
+    from app.core.access_catalog import workspace_grants
     from app.services.execution_plan_contracts import ExecutionPlanError
+    from app.types import ActionType
 
     connection_id, pin = await _connection(workspace)
     plan = mail_plan(connection_id, pin)
     plan["trigger"] = {"type": "schedule", "cron": "* * * * *", "timezone": "UTC"}
+    grants = workspace_grants("owner") - {("unifiedmessage", ActionType.CREATE)}
     with workspace.scope():
-        task = await task_service.create(CreateTask(title="Unsupported scheduled sink"))
+        task = await task_service.create(CreateTask(title="Scheduled sink with a revoked grant"))
         reference = await execution_plan_service.publish(task.id, task.version, json.dumps(plan))
-        with pytest.raises(ExecutionPlanError, match="unsupported_execution_operation"):
+    with workspace.scope(grants=grants):
+        with pytest.raises(ExecutionPlanError, match="sink_unavailable"):
             await task_trigger_service.configure(
                 task.id, revision=reference.revision, expected_version=reference.task_version, enabled=True
             )

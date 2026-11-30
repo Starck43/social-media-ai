@@ -170,7 +170,7 @@ async def test_paid_operation_is_rejected_before_run_or_job_creation():
     session.flush.assert_not_awaited()
 
 
-@pytest.mark.parametrize("operation", ["messages.store_groups", "social.collect", "social.cached"])
+@pytest.mark.parametrize("operation", ["messages.store_groups_legacy", "messages.send_reply"])
 def test_unsupported_provider_effects_fail_closed(operation):
     from app.services.execution_plan_contracts import ExecutionPlanError
     from app.services.task_run_worker import validate_runtime_plan
@@ -188,18 +188,56 @@ def test_mail_adapter_uses_read_only_select_and_peek(monkeypatch):
     client = MagicMock()
     client.select.return_value = ("OK", [])
     client.untagged_responses = {"UIDVALIDITY": [b"42"]}
+    header = (
+        b"From: User <user@example.invalid>\r\nSubject: Quarterly report\r\n"
+        b"Date: Mon, 23 Nov 2026 10:00:00 +0300\r\nMessage-ID: <m1@example.invalid>\r\n"
+    )
     client.uid.side_effect = [
         ("OK", [b"1"]),
-        ("OK", [(b"1 (UID 1 BODY[HEADER] {25}", b"From: user@example.invalid\r\n")]),
+        ("OK", [(f"1 (UID 1 BODY[HEADER] {{{len(header)}}}".encode(), header)]),
     ]
     monkeypatch.setattr(task_run_operations, "_open_pinned_imap_client", lambda *_: client)
     close = MagicMock()
     monkeypatch.setattr(task_run_operations, "_close_imap_client", close)
     rows = task_run_operations._read_folder("fake", "login", "password", "INBOX", 5, ("ALL",))
-    assert rows == [(42, 1, "user@example.invalid")]
+    assert rows == [
+        (
+            42,
+            1,
+            "User <user@example.invalid>",
+            "Quarterly report",
+            datetime(2026, 11, 23, 7, 0, tzinfo=timezone.utc),
+            "<m1@example.invalid>",
+            None,
+        )
+    ]
     client.select.assert_called_once_with('"INBOX"', readonly=True)
     assert client.uid.call_args_list == [
         call("SEARCH", None, "ALL"),
-        call("FETCH", "1", "(UID BODY.PEEK[HEADER.FIELDS (FROM)]<0.4096>)"),
+        call("FETCH", "1", "(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID IN-REPLY-TO)]<0.8192>)"),
     ]
     close.assert_called_once_with(client)
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ((b"From: a@example.invalid, b@example.invalid\r\nSubject: Two\r\n", ("", "Two", None, None, None))),
+        (
+            b"From: List <list@example.invalid>\r\nDate: Mon, 23 Nov 2026 10:00:00\r\n",
+            ("List <list@example.invalid>", "", datetime(2026, 11, 23, 10, 0, tzinfo=timezone.utc), None, None),
+        ),
+        (
+            b"From: " + b"N" * 600 + b" <long@example.invalid>\r\nSubject: " + b"S" * 600 + b"\r\n",
+            ("N" * 512, "S" * 512, None, None, None),
+        ),
+        (
+            b"From: r@example.invalid\r\nMessage-ID: <R2@Example.INVALID>\r\nIn-Reply-To: <r1@example.invalid>\r\n",
+            ("r@example.invalid", "", None, "<R2@Example.INVALID>", "r1@example.invalid"),
+        ),
+    ],
+)
+def test_envelope_keeps_ambiguous_senders_apart_and_bounds_fields(header, expected):
+    from app.services.task_run_operations import _envelope
+
+    assert _envelope(header) == expected

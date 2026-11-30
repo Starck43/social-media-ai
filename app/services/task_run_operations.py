@@ -7,9 +7,9 @@ import imaplib
 import json
 import re
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from email import message_from_bytes
-from email.utils import getaddresses
+from email.utils import getaddresses, parsedate_to_datetime
 from types import MappingProxyType
 
 from sqlalchemy import select
@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.integrations.email.imap_sync import (
     ImapSyncError,
     _close_imap_client,
+    _decode_mime_header,
     _open_pinned_imap_client,
     get_imap_folders,
     validate_folder_list,
@@ -25,6 +26,7 @@ from app.integrations.email.imap_sync import (
 from app.integrations.task_resources import WorkspaceAccountPin
 from app.models import WorkspaceConnection, WorkspaceConnectionSecret
 from app.services.task_parameters import parse_step_parameters
+from app.types import ActionType
 from app.utils.crypto import decrypt_secret
 
 
@@ -38,7 +40,10 @@ class StepOutput:
 
 
 _UID = re.compile(rb"\bUID (\d+)\b", re.I)
-_HEADER = "(UID BODY.PEEK[HEADER.FIELDS (FROM)]<0.4096>)"
+# Envelope fields only: the sender, subject, date and Message-ID / In-Reply-To
+# that the Messages sink needs. Bodies and attachments are never fetched here.
+_HEADER = "(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID IN-REPLY-TO)]<0.8192>)"
+_MAX_HEADER_BYTES = 8192
 
 
 def date_window(window, effective_at):
@@ -88,17 +93,48 @@ def _read_folder(provider, login, password, folder, limit, criteria):
                 descriptor, header = item
                 match = _UID.search(descriptor)
                 uid = int(match.group(1)) if match else None
-                if uid not in batch or uid in fetched or not isinstance(header, bytes) or len(header) > 4096:
+                if (
+                    uid not in batch
+                    or uid in fetched
+                    or not isinstance(header, bytes)
+                    or len(header) > _MAX_HEADER_BYTES
+                ):
                     raise ImapSyncError("invalid_header_response")
                 fetched.add(uid)
-                addresses = getaddresses(message_from_bytes(header).get_all("From", []))
-                address = addresses[0][1] if len(addresses) == 1 else ""
-                rows.append((int(validity), uid, address))
+                rows.append((int(validity), uid, *_envelope(header)))
             if fetched != set(batch):
                 raise ImapSyncError("incomplete_header_read")
         return rows
     finally:
         _close_imap_client(client)
+
+
+def _envelope(header):
+    """Return the bounded metadata of one fetched header.
+
+    A sender key is meaningful only when exactly one address is present. Multiple
+    or missing addresses keep the message apart per upstream identifier, so a
+    display name never becomes identity evidence.
+    """
+    parsed = message_from_bytes(header)
+    addresses = getaddresses(parsed.get_all("From", []))
+    if len(addresses) == 1:
+        name, address = addresses[0]
+        sender = f"{name.strip()} <{address}>" if name.strip() else address.strip()
+    else:
+        sender = ""
+    subject = (_decode_mime_header(parsed.get("Subject")) or "").strip()[:512]
+    try:
+        sent_at = parsedate_to_datetime(parsed.get("Date"))
+    except (TypeError, ValueError):
+        sent_at = None
+    if sent_at is not None and sent_at.tzinfo is None:
+        sent_at = sent_at.replace(tzinfo=timezone.utc)
+    from app.services.communications.ingest import normalize_message_id
+
+    external = (parsed.get("Message-ID") or "").strip()[:255] or None
+    in_reply_to = normalize_message_id(parsed.get("In-Reply-To")) or None
+    return sender[:512], subject, sent_at, external, in_reply_to
 
 
 async def read_headers(session, context, step, inputs, resources):
@@ -162,22 +198,98 @@ async def read_headers(session, context, step, inputs, resources):
     except (imaplib.IMAP4.error, OSError):
         raise TaskStepUnavailable("header_read_unavailable") from None
     output = []
-    for validity, uid, address in rows:
+    for validity, uid, sender, subject, sent_at, external, in_reply_to in rows:
         # A sender key is meaningful only inside its original account. An
         # anonymous or ambiguous sender stays separate for each message.
-        key = [context.tenant_id, connection.id, address or [folder, validity, uid]]
+        key = [context.tenant_id, connection.id, sender or [folder, validity, uid]]
         digest = hmac.new(settings.SECRET_KEY.encode(), json.dumps(key).encode(), hashlib.sha256).hexdigest()
-        output.append([connection.id, folder, validity, uid, digest])
+        output.append(
+            [
+                connection.id,
+                folder,
+                validity,
+                uid,
+                digest,
+                sender,
+                subject,
+                sent_at.astimezone(timezone.utc).isoformat() if sent_at is not None else None,
+                external,
+                in_reply_to,
+            ]
+        )
     return StepOutput(output, len(output))
 
 
 async def group_by_sender(session, context, step, inputs, resources):
     groups = {}
     for source in inputs["mail"]:
-        for connection, folder, validity, uid, sender in source:
-            groups.setdefault(sender, set()).add((connection, folder, validity, uid))
-    output = [[sender, sorted(messages)] for sender, messages in sorted(groups.items())]
+        for row in source:
+            groups.setdefault(row[4], []).append(row)
+    output = [[sender, rows] for sender, rows in sorted(groups.items())]
     return StepOutput(output, len(output))
+
+
+async def store_groups(session, context, step, inputs, resources):
+    """Persist grouped header envelopes into Messages; the receipt carries IDs only.
+
+    Each envelope is upserted through the shared ``ingest()`` path under its
+    source account, so a repeated run or a replayed checkpoint creates nothing
+    new. A verified contact identity unifies one sender across accounts exactly
+    as the saved-metadata grouping does; every other group stays scoped to the
+    account-scoped sender key produced upstream. Run artifacts hold message IDs
+    only: Messages links are projected at read time under current account rights.
+    """
+    from app.models.contacts.core import ContactIdentity
+    from app.models.managers.unified_message_manager import require_message_permission
+    from app.services.communications.ingest import IngestMessageInput, ingest
+    from app.services.task_run_worker import MAX_CHECKPOINT_BYTES, TaskRunStopped
+
+    require_message_permission(ActionType.CREATE)
+    stored = []  # (account-scoped key, contact_id, message_id)
+    for upstream in inputs["groups"]:
+        for sender_key, rows in upstream:
+            for row in rows:
+                connection_id, folder, validity, uid, _digest, sender, subject, sent_at, external, in_reply_to = row
+                if not sender:
+                    continue
+                result = await ingest(
+                    session,
+                    IngestMessageInput(
+                        connection_id=int(connection_id),
+                        channel="email",
+                        original_id=f"{folder}:{validity}:{uid}",
+                        direction="inbound",
+                        sent_at=datetime.fromisoformat(sent_at) if sent_at else context.effective_at,
+                        subject=subject or None,
+                        sender=sender,
+                        external_message_id=external,
+                        in_reply_to=in_reply_to,
+                        dedupe_by_external_message_id_hash=True,
+                    ),
+                )
+                stored.append(((int(connection_id), sender_key), result.contact_id, result.message.id))
+    contacts = {contact_id for _, contact_id, _ in stored if contact_id is not None}
+    verified = set()
+    if contacts:
+        verified = set(
+            (
+                await session.scalars(
+                    select(ContactIdentity.contact_id).where(
+                        ContactIdentity.tenant_id == context.tenant_id,
+                        ContactIdentity.contact_id.in_(contacts),
+                        ContactIdentity.verified.is_(True),
+                    )
+                )
+            ).all()
+        )
+    groups = {}
+    for account_key, contact_id, message_id in stored:
+        key = ("contact", contact_id) if contact_id in verified else account_key
+        groups.setdefault(key, []).append(message_id)
+    references = tuple({"kind": "message_group", "message_ids": ids} for ids in groups.values())
+    if len(json.dumps(references).encode()) > MAX_CHECKPOINT_BYTES:
+        raise TaskRunStopped("task_checkpoint_limit")
+    return StepOutput([], len(groups), references=references)
 
 
 async def social_read(session, context, step, inputs, resources):
@@ -220,5 +332,6 @@ OPERATIONS = MappingProxyType(
         "social.digest": social_digest,
         "mail.read_headers": read_headers,
         "mail.group_by_sender": group_by_sender,
+        "messages.store_groups": store_groups,
     }
 )

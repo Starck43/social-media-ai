@@ -270,6 +270,8 @@ async def prepare_plan(session, task, form, *, confirmation=None):
         "confirmation": _serializer().dumps(claims),
         "sources": [source["name"] for source in sources],
         "scheduled": preview["scheduled"],
+        "queries": plan["steps"][0]["parameters"]["collection"]["queries"],
+        "window": plan["steps"][0]["parameters"].get("window"),
         "schedule_label": schedule_label,
         "timezone": trigger.get("timezone"),
         "analyze": len(plan["steps"]) > 1,

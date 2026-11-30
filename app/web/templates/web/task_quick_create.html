@@ -1,4 +1,8 @@
 {% extends "web/base.html" %}
+{% set editing_task = editing_task | default(none) %}
+{% set embedded_editor = embedded_editor | default(false) %}
+{% set plan_preview = plan_preview | default(none) %}
+{% set automation = automation | default({'platforms': {}}) %}
 {% block title %}{{ 'Выполнение задачи' if editing_task else 'Новая задача' }} — AI Assistant{% endblock %}
 {% block page_heading %}{{ 'Выполнение задачи' if editing_task else 'Новая задача' }}{% endblock %}
 {% block extra_head %}
@@ -22,7 +26,7 @@
     <p class="task-editor-origin">Из <a href="{{ context.href }}">{{ 'переписки' if context.kind == 'message' else 'документа' }}</a></p>
     {% endif %}
     {% if form_error | default(false) %}<p class="task-editor-error" role="alert">{{ form_error }}</p>{% endif %}
-    {% if form_notice %}<p class="task-editor-meta" role="status">{{ form_notice }}</p>{% endif %}
+    {% if form_notice | default(false) %}<p class="task-editor-meta" role="status">{{ form_notice }}</p>{% endif %}
     <form method="post" action="{{ (return_href ~ '/automation' if editing_task else '/app/task-hub/new') ~ ('?embedded=1' if embedded_editor else '') }}" data-task-editor data-initial-step="{{ edit_step | default('main', true) }}">
         {% if editing_task %}<input type="hidden" name="expected_version" value="{{ editing_task.version }}">{% endif %}
         {% if plan_preview %}<input type="hidden" name="confirmation" value="{{ plan_preview.confirmation }}">{% endif %}
@@ -107,7 +111,7 @@
         {% include "web/_task_editor_automation.html" %}
         {% endif %}
         <footer class="task-editor-footer" data-task-step="main">
-            {% if not editing_task %}<button class="ui-button ui-button-primary" type="submit" name="intent" value="save">Сохранить</button>{% endif %}
+            {% if not editing_task %}<button class="ui-button ui-button-primary" type="submit" name="intent" value="save" aria-label="Сохранить · Создать задачу">Сохранить</button>{% endif %}
             <a class="ui-control" href="{{ return_href }}"{% if embedded_editor %} target="_top"{% endif %}>Отмена</a>
         </footer>
         <footer class="task-editor-footer" data-task-step="options" hidden>

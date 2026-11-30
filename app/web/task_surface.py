@@ -537,6 +537,74 @@ async def task_hub_decision_confirm(
     return RedirectResponse(f"/app/task-hub/items/{task_id}", status_code=303)
 
 
+@router.get("/task-hub/items/{task_id}/automation")
+async def task_automation_editor(request: Request, task_id: int = Path(gt=0)):
+    from app.web.task_editor import load_editor_task
+
+    task, values = await _editor_target(load_editor_task(task_id))
+    return await _render_create(request, None, None, "cloud", None, task=task, form=values)
+
+
+async def _editor_target(operation):
+    try:
+        return await operation
+    except PermissionError:
+        raise HTTPException(403, "Task update denied") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Task unavailable") from None
+    except ValueError:
+        raise HTTPException(409, "This execution plan requires its original editor") from None
+
+
+@router.post("/task-hub/items/{task_id}/automation")
+async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
+    from app.core.database import async_session_maker
+    from app.web.task_editor import load_editor_task, prepare_plan
+
+    form = await request.form()
+    _form_checked(request, form, repeated=("source_ids",))
+    task, _ = await _editor_target(load_editor_task(task_id))
+    intent = form.get("intent")
+    if intent == "scenario":
+        return await _save_editor_scenario(request, form, task=task)
+    if intent not in {"preview", "publish"}:
+        raise HTTPException(422, "Invalid editor command")
+    try:
+        if form.get("expected_version") != str(task.version):
+            raise PlannerConflict("stale_task")
+        async with async_session_maker() as session, session.begin():
+            preview = await prepare_plan(
+                session, task, form, confirmation=form.get("confirmation", "") if intent == "publish" else None
+            )
+    except PermissionError:
+        raise HTTPException(403, "Task update denied") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Task unavailable") from None
+    except (PlannerConflict, ValueError) as error:
+        return await _render_create(
+            request,
+            None,
+            None,
+            "cloud",
+            None,
+            form=form,
+            task=task,
+            step="main",
+            error=(
+                "Задача изменилась. Сверьте настройки и повторите проверку."
+                if isinstance(error, PlannerConflict)
+                else _editor_error(error)
+            ),
+            status=409 if isinstance(error, PlannerConflict) else 422,
+        )
+    if preview is not None:
+        return await _render_create(
+            request, None, None, "cloud", None, form=form, task=task, preview=preview, step="review"
+        )
+    add_flash(request, "success", "Настройки выполнения сохранены.")
+    return RedirectResponse(f"/app/task-hub/items/{task_id}", status_code=303)
+
+
 @router.post("/task-hub/items/{task_id}/{operation}/preview")
 async def task_hub_closure_preview(
     request: Request,
@@ -712,7 +780,7 @@ async def task_source_configure(request: Request, connection_id: int):
     if (
         not ensure_csrf(request, form.get("_csrf", ""))
         or set(form.keys()) != {"_csrf", "enabled"}
-        or any(len(form.getlist(key)) != 1 for key in form if key not in repeated)
+        or len(list(form.keys())) != len(list(form.multi_items()))
     ):
         raise HTTPException(403, "Invalid form")
     enabled_value = form.get("enabled")
@@ -964,74 +1032,6 @@ async def _save_editor_scenario(
     )
 
 
-@router.get("/task-hub/items/{task_id}/automation")
-async def task_automation_editor(request: Request, task_id: int = Path(gt=0)):
-    from app.web.task_editor import load_editor_task
-
-    task, values = await _editor_target(load_editor_task(task_id))
-    return await _render_create(request, None, None, "cloud", None, task=task, form=values)
-
-
-async def _editor_target(operation):
-    try:
-        return await operation
-    except PermissionError:
-        raise HTTPException(403, "Task update denied") from None
-    except PlannerUnavailable:
-        raise HTTPException(404, "Task unavailable") from None
-    except ValueError:
-        raise HTTPException(409, "This execution plan requires its original editor") from None
-
-
-@router.post("/task-hub/items/{task_id}/automation")
-async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
-    from app.core.database import async_session_maker
-    from app.web.task_editor import load_editor_task, prepare_plan
-
-    form = await request.form()
-    _form_checked(request, form, repeated=("source_ids",))
-    task, _ = await _editor_target(load_editor_task(task_id))
-    intent = form.get("intent")
-    if intent == "scenario":
-        return await _save_editor_scenario(request, form, task=task)
-    if intent not in {"preview", "publish"}:
-        raise HTTPException(422, "Invalid editor command")
-    try:
-        if form.get("expected_version") != str(task.version):
-            raise PlannerConflict("stale_task")
-        async with async_session_maker() as session, session.begin():
-            preview = await prepare_plan(
-                session, task, form, confirmation=form.get("confirmation", "") if intent == "publish" else None
-            )
-    except PermissionError:
-        raise HTTPException(403, "Task update denied") from None
-    except PlannerUnavailable:
-        raise HTTPException(404, "Task unavailable") from None
-    except (PlannerConflict, ValueError) as error:
-        return await _render_create(
-            request,
-            None,
-            None,
-            "cloud",
-            None,
-            form=form,
-            task=task,
-            step="main",
-            error=(
-                "Задача изменилась. Сверьте настройки и повторите проверку."
-                if isinstance(error, PlannerConflict)
-                else _editor_error(error)
-            ),
-            status=409 if isinstance(error, PlannerConflict) else 422,
-        )
-    if preview is not None:
-        return await _render_create(
-            request, None, None, "cloud", None, form=form, task=task, preview=preview, step="review"
-        )
-    add_flash(request, "success", "Настройки выполнения сохранены.")
-    return RedirectResponse(f"/app/task-hub/items/{task_id}", status_code=303)
-
-
 @router.get("/task-hub/assignments/{agent_id}/result")
 async def assignment_result(request: Request, agent_id: int, job_id: int = Query(..., gt=0)):
     from app.services.workspace.task_surface import result_preview
@@ -1056,9 +1056,7 @@ async def assignment_result_apply(
     confirm: str = Form(""),
 ):
     form = await request.form()
-    if not ensure_csrf(request, form.get("_csrf", "")) or any(
-        len(form.getlist(key)) != 1 for key in form if key not in repeated
-    ):
+    if not ensure_csrf(request, form.get("_csrf", "")) or len(list(form.keys())) != len(list(form.multi_items())):
         raise HTTPException(403, "Invalid form")
     if confirm != "yes" or operation not in {"annotate", "complete"}:
         raise HTTPException(422, "Confirm the task update")

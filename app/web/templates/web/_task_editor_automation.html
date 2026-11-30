@@ -145,9 +145,14 @@
     {{ step_header("Перед включением", "platform") }}
     <dl class="task-editor-facts">
         <div><dt>Источники</dt><dd>{{ plan_preview.sources | join(', ') }}</dd></div>
+        {% if plan_preview.queries %}<div><dt>Что искать</dt><dd>{{ plan_preview.queries | join(', ') }}</dd></div>{% endif %}
+        {% if plan_preview.window %}
+        <div><dt>Период сбора</dt><dd>{% if plan_preview.window.type == 'fixed' %}{{ plan_preview.window.start }} — {{ plan_preview.window.end }}{% else %}Последние {{ plan_preview.window.days }} дней{% endif %}</dd></div>
+        {% endif %}
         <div><dt>Результат</dt><dd>{{ 'Публикации и анализ' if plan_preview.analyze else 'Публикации' }}{{ ', со сводкой в разделе «Рассылки»' if plan_preview.digest else '' }}</dd></div>
         <div><dt>Запуск</dt><dd>{% if plan_preview.scheduled %}{{ plan_preview.schedule_label }} · {{ plan_preview.timezone }}{% else %}Только вручную{% endif %}</dd></div>
     </dl>
+    {% if plan_preview.analyze %}<p class="task-editor-meta">Анализ оплачивается из вашего аккаунта в пределах установленного лимита.</p>{% endif %}
     <p class="task-editor-meta">{{ 'Автоматические запуски начнутся по расписанию.' if plan_preview.scheduled else 'Первый запуск можно сделать из карточки задачи.' }}</p>
     <footer class="task-editor-footer">
         <button class="ui-button ui-button-primary" type="submit" name="intent" value="publish">{{ 'Включить расписание' if plan_preview.scheduled else 'Сохранить выполнение' }}</button>

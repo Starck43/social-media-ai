@@ -1,7 +1,7 @@
 {% extends "web/base.html" %}
 {% block title %}Задачи — AI Assistant{% endblock %}
 {% block page_heading %}Задачи{% endblock %}
-{% block page_actions %}{% if can_create %}<a class="ui-button ui-button-primary" href="/app/task-hub/new" data-unified-task-editor>Новая задача</a>{% endif %}{% endblock %}
+{% block page_actions %}{% if can_create | default(false) %}<a class="ui-button ui-button-primary" href="/app/task-hub/new" data-unified-task-editor>Новая задача</a>{% endif %}{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
@@ -32,7 +32,9 @@
         {% endif %}
     </nav>
 
-    {% if decisions['total'] != 0 %}
+    {% if decisions['total'] == 0 %}
+    <p class="task-hub-note">Ждут моего решения · нет</p>
+    {% else %}
     <section class="ui-card task-hub-panel" aria-labelledby="task-decisions-title">
         <h2 id="task-decisions-title">
             Ждут моего решения
@@ -133,5 +135,5 @@
 {% set task_chat_list = true %}
 {% include "web/_task_chat.html" %}
 {% endif %}
-{% if can_create %}{% include "web/_task_editor_dialog.html" %}{% endif %}
+{% if can_create | default(false) %}{% include "web/_task_editor_dialog.html" %}{% endif %}
 {% endblock %}

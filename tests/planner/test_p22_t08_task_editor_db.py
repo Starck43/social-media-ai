@@ -115,11 +115,11 @@ async def test_create_preview_rolls_back_invalid_task_and_keeps_draft(workspace,
         refused = await editor_client.post("/app/task-hub/new", data=_preview_form(foreign, title=title))
         assert refused.status_code == 422 and f'value="{title}"' in refused.text
         async with async_session_maker() as session:
-            assert not await session.scalar(select(Task.id).where(Task.title == title))
+            assert not await session.scalar(select(Task.id).where(Task.tenant_id == workspace.tenants[0].id))
         saved = await editor_client.post("/app/task-hub/new", data=_preview_form(own, title=title))
         assert saved.status_code == 200
         async with async_session_maker() as session:
-            task_id = await session.scalar(select(Task.id).where(Task.title == title))
+            task_id = await session.scalar(select(Task.id).where(Task.tenant_id == workspace.tenants[0].id))
         assert task_id is not None
         assert f'action="/app/task-hub/items/{task_id}/automation"' in saved.text
         assert await _state(task_id) == (0, 0, None)
@@ -138,7 +138,7 @@ async def test_editor_back_keyboard_and_layout(workspace, vk_sources, editor_cli
 
     with workspace.scope():
         async with playwright.async_playwright() as runtime:
-            browser = await runtime.chromium.launch()
+            browser = await runtime.chromium.launch(channel="chromium")
             for width, theme in [(1360, "light"), (1360, "dark"), (390, "light"), (390, "dark")]:
                 page = await browser.new_page(viewport={"width": width, "height": 780}, color_scheme=theme)
                 await page.route("**/*", render)
@@ -172,3 +172,73 @@ async def test_editor_back_keyboard_and_layout(workspace, vk_sources, editor_cli
                 print(f"{width}px {theme}: editor x={box['x']:.0f}, width={box['width']:.0f}")
                 await page.close()
             await browser.close()
+
+
+async def test_editor_creates_an_optional_scenario_and_previews_the_digest(
+    workspace, vk_sources, editor_client, monkeypatch
+):
+    from datetime import datetime, timezone
+    from decimal import Decimal
+
+    from sqlalchemy import delete
+
+    from app.core.config import settings
+    from app.models import PersonalBillingAccount
+    from app.services.task_execution_plans import execution_plan_service
+
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", True)
+    account = PersonalBillingAccount(
+        user_id=workspace.user.id,
+        is_active=True,
+        daily_limit_usd=Decimal("1"),
+        configured_at=datetime.now(timezone.utc),
+        policy_version="personal-daily-cap-v1",
+    )
+    async with async_session_maker() as session, session.begin():
+        session.add(account)
+    try:
+        own, _ = vk_sources
+        with workspace.scope():
+            data = _preview_form(own, title="Synthetic digest")
+            created = await editor_client.post(
+                "/app/task-hub/new",
+                data={
+                    **data,
+                    "intent": "scenario",
+                    "scenario_name": "Transit summary",
+                    "scenario_prompt": "Summarize changes in routes.",
+                },
+            )
+            assert created.status_code == 200
+            scenario_id = re.search(r'<option value="(\d+)" selected>Transit summary</option>', created.text).group(1)
+            preview_data = {
+                **data,
+                "scenario_id": scenario_id,
+                "digest": "yes",
+                "pay_with_own_account": "yes",
+            }
+            preview = await editor_client.post("/app/task-hub/new", data=preview_data)
+            assert preview.status_code == 200 and "со сводкой в разделе" in preview.text
+            editor = re.search(
+                r'<form method="post" action="(/app/task-hub/items/\d+/automation)"', preview.text
+            ).group(1)
+            token = re.search(r'name="confirmation" value="([^"]+)"', preview.text).group(1)
+            saved = await editor_client.post(
+                editor,
+                data={**preview_data, "intent": "publish", "expected_version": "1", "confirmation": token},
+            )
+            assert saved.status_code == 303
+            task_id = int(saved.headers["location"].rsplit("/", 1)[1])
+            admitted = await execution_plan_service.load_for_admission(task_id, 1)
+            assert [step.operation for step in admitted.plan.steps] == [
+                "social.collect",
+                "social.analyze",
+                "social.digest",
+            ]
+            assert "Summarize changes in routes." in admitted.methodology_json
+            assert (await _state(task_id))[1] == 0
+    finally:
+        async with async_session_maker() as session, session.begin():
+            await session.execute(
+                delete(PersonalBillingAccount).where(PersonalBillingAccount.user_id == workspace.user.id)
+            )

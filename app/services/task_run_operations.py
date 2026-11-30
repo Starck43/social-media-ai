@@ -257,12 +257,15 @@ async def group_by_sender(session, context, step, inputs, resources):
 
 
 def _upstream_mailboxes(plan, step, snapshot):
-    """Admitted mailboxes feeding this sink, so a successful empty read still has coverage.
+    """(read step name, admitted mailbox) pairs feeding this sink, in walk order.
 
     Coverage rows are seeded from the run snapshot rather than from the stored rows:
     a mailbox that answered with zero envelopes contributes no row to the upstream
-    output, and only the admitted pins know that this plan read it at all. Walking
-    the step inputs keeps the seeds to the mailboxes this sink actually consumes.
+    output, and only the admitted pins know that this plan read it at all. The
+    step name is returned so the sink can ask the run which reads actually
+    completed: a failed read under ``continue_partial`` is not a successful empty
+    source. Walking the step inputs keeps the seeds to the mailboxes this sink
+    actually consumes.
     """
     steps = {item.name: item for item in plan.steps}
     pending = [step]
@@ -278,7 +281,9 @@ def _upstream_mailboxes(plan, step, snapshot):
                 seen.add(name)
                 pending.append(upstream)
                 if upstream.operation == "mail.read_headers":
-                    mailboxes.extend((snapshot.get("correspondence_accounts") or {}).get(name, ()))
+                    mailboxes.extend(
+                        (name, saved) for saved in (snapshot.get("correspondence_accounts") or {}).get(name, ())
+                    )
     return mailboxes
 
 
@@ -314,11 +319,18 @@ async def store_groups(session, context, step, inputs, resources):
     )
     snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
     stored = []  # (account-scoped key, contact_id, sent_at, message_id)
+    outcomes = (run.result or {}).get("steps", {})
+    seeds = _upstream_mailboxes(context.plan, step, snapshot)
+    completed = {int(saved["id"]) for name, saved in seeds if (outcomes.get(name) or {}).get("status") == "done"}
     accounts = {}  # connection_id -> per-account coverage of this sink
-    for saved in _upstream_mailboxes(context.plan, step, snapshot):
-        accounts.setdefault(
-            int(saved["id"]),
-            {"connection_id": int(saved["id"]), "status": "stored", "count": 0, "created": 0, "ambiguous": 0},
+    for _, saved in seeds:
+        connection_id = int(saved["id"])
+        if connection_id in accounts:
+            continue
+        accounts[connection_id] = (
+            {"connection_id": connection_id, "status": "stored", "count": 0, "created": 0, "ambiguous": 0}
+            if connection_id in completed
+            else {"connection_id": connection_id, "count": 0, "status": "unavailable"}
         )
     for upstream in inputs["groups"]:
         for sender_key, rows in upstream:
@@ -341,6 +353,10 @@ async def store_groups(session, context, step, inputs, resources):
                     int(connection_id),
                     {"connection_id": int(connection_id), "status": "stored", "count": 0, "created": 0, "ambiguous": 0},
                 )
+                if account["status"] != "stored":
+                    # A stored row proves its read completed; never keep a failed-read
+                    # seed for a mailbox whose envelopes the sink actually consumed.
+                    account.update({"status": "stored", "count": 0, "created": 0, "ambiguous": 0})
                 result = await ingest(
                     session,
                     IngestMessageInput(

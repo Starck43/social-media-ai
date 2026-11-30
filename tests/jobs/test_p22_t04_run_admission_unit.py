@@ -277,3 +277,21 @@ def test_envelope_keeps_ambiguous_senders_apart_and_bounds_fields(header, expect
     from app.services.task_run_operations import _envelope
 
     assert _envelope(header) == expected
+
+
+@pytest.mark.parametrize(
+    ("folder", "sender", "expected"),
+    [
+        ("INBOX", "Boris <boris@example.invalid>", "inbound"),
+        ("Sent", "Boris <boris@example.invalid>", "outbound"),
+        ("Отправленные", "Boris <boris@example.invalid>", "outbound"),
+        ("INBOX", "Owner <owner@example.invalid>", "outbound"),
+        ("INBOX", "", "inbound"),
+        ("Sent", "", "outbound"),
+    ],
+)
+def test_infer_direction_follows_the_sync_rule(folder, sender, expected):
+    """Folder and owner-authored detection are separate branches of one rule."""
+    from app.integrations.email.imap_sync import infer_direction
+
+    assert infer_direction(folder=folder, account_email="owner@example.invalid", sender=sender) == expected

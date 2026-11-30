@@ -234,6 +234,7 @@ async def test_live_envelopes_are_stored_once_in_sent_order_grouped_and_linked(w
     with workspace.scope():
         hidden = await api.run_results(replay.run_id)
         assert hidden["items"] == []
+        assert hidden["sources"] == []
 
 
 def _by_connection(sources):
@@ -323,6 +324,40 @@ async def test_successful_empty_mailbox_reports_zero_coverage(workspace, monkeyp
                 "save": {"status": "done", "count": 0},
             },
         }
+
+
+async def test_failed_read_is_unavailable_not_an_empty_source(workspace, monkeypatch):
+    """A read that failed under ``continue_partial`` must not look like a successful empty read."""
+    require_isolated_schema()
+    first_id, first_pin = await _connection(workspace)
+    second_id, second_pin = await _second_mailbox(workspace)
+
+    def read(provider, login, password, folder, limit, criteria):
+        if login == "synthetic@example.invalid":
+            raise OSError("synthetic mailbox failure")
+        return [_envelope_row(1, ANNA, "Still readable", "<f1@example.invalid>")]
+
+    monkeypatch.setattr(task_run_operations, "_read_folder", read)
+    monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
+    plan = _two_mailbox_plan(first_id, first_pin, second_id, second_pin)
+    plan["steps"][0]["on_failure"] = "continue_partial"
+
+    receipt = await _publish_and_run(workspace, plan, "synthetic-partial-coverage")
+    await _dispatch(receipt.job_id)
+
+    messages, _ = await _stored(workspace)
+    assert [message.original_id for message in messages] == ["INBOX:4301:1"]
+    with workspace.scope():
+        result = await api.run_results(receipt.run_id)
+        assert _by_connection(result["sources"]) == [
+            {"connection_id": first_id, "count": 0, "status": "unavailable"},
+            _coverage(second_id, count=1, created=1),
+        ]
+        current = await task_run_service.get_receipt(receipt.run_id)
+        assert current.status == "done"
+        assert current.result["coverage"] == "partial"
+        assert current.result["steps"]["read1"] == {"status": "unavailable"}
+        assert current.result["steps"]["save"] == {"status": "done", "count": 1}
 
 
 async def test_unresolved_senders_are_kept_apart_and_counted(workspace, monkeypatch):

@@ -428,23 +428,6 @@ async def _restricted(role: Role, keep) -> AsyncIterator[Role]:
             await Role.objects.set_permissions(role.id, original)
 
 
-async def test_the_dashboard_outside_the_console_asks_the_same_question():
-    """`/dashboard` is a plain route in `app.admin.endpoints`, so nothing would
-    have stopped it from showing analytics to a role without the right."""
-    role = await _role("OPERATOR")
-
-    def sources_only(permission) -> bool:
-        return permission.model_type is not None and permission.model_type.resource_key == "collection.source"
-
-    async with _restricted(role, sources_only):
-        async with _signed_in(await _operator(role)) as client:
-            analytics = await client.get("/admin/ai-analytics/list", follow_redirects=False)
-            dashboard = await client.get("/dashboard", follow_redirects=False)
-
-    assert analytics.status_code == 403
-    assert dashboard.status_code == 403
-
-
 @pytest.mark.tenancy
 async def test_workspace_membership_caps_platform_admin_console_actions():
     """A platform ADMIN who is a workspace viewer cannot edit its rows.

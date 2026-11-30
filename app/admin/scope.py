@@ -4,7 +4,7 @@
 prefixes, and `/admin` used to sit in that list. That let every signed-in
 operator read every workspace's rows.
 
-This middleware replaces that bypass for `/admin/*` and `/dashboard/*`:
+This middleware replaces that bypass for `/admin/*`:
 
 - the platform owner (`user.is_superuser`) keeps global workspace inspection,
   with their own personal catalogue bound (`catalog_execution_scope(user.id)`);
@@ -44,7 +44,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 ADMIN_PREFIX = "/admin"
-DASHBOARD_PREFIX = "/dashboard"
 
 # Endpoints that must never touch data: the sign-in form, its handler, and the
 # sign-out redirect. They still run scoped (fail-closed) but need no actor.
@@ -96,7 +95,7 @@ class AdminScopeMiddleware:
             return
 
         path = scope.get("path", "")
-        if not any(path == prefix or path.startswith(f"{prefix}/") for prefix in (ADMIN_PREFIX, DASHBOARD_PREFIX)):
+        if not self._is_console_path(path):
             await self.app(scope, receive, send)
             return
 
@@ -185,6 +184,11 @@ class AdminScopeMiddleware:
         return path.rstrip("/") in {value.rstrip("/") for value in PUBLIC_ADMIN_PATHS}
 
     @staticmethod
+    def _is_console_path(path: str) -> bool:
+        """Whether the request belongs to the console tree this middleware guards."""
+        return path == ADMIN_PREFIX or path.startswith(f"{ADMIN_PREFIX}/")
+
+    @staticmethod
     @functools.lru_cache(maxsize=256)
     def _reads_workspace_data(path: str) -> bool:
         """Whether the page behind `path` lists or edits a workspace-scoped model.
@@ -199,8 +203,6 @@ class AdminScopeMiddleware:
         non-workspace page is treated as workspace-bound (fail closed), including
         the base views that read every table.
         """
-        if path == DASHBOARD_PREFIX or path.startswith(f"{DASHBOARD_PREFIX}/"):
-            return True
         # This page reads only the actor's own accounts. Its optional workspace
         # section rechecks active membership through the connection managers.
         if path.rstrip("/") == "/admin/personal-connectors":

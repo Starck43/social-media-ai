@@ -151,12 +151,14 @@ async def test_pending_scalar_relationship_assignment_checks_target_grants():
             await session.rollback()
 
 
-def test_dashboard_paths_are_workspace_bound_by_console_scope():
-    assert AdminScopeMiddleware._reads_workspace_data("/dashboard")
-    assert AdminScopeMiddleware._reads_workspace_data("/dashboard/topic-chains")
+def test_the_removed_dashboard_paths_are_no_longer_console_scoped():
+    """P22-T31 deleted the pages; the console middleware only guards `/admin`."""
+    assert not AdminScopeMiddleware._is_console_path("/dashboard")
+    assert not AdminScopeMiddleware._is_console_path("/dashboard/topic-chains")
+    assert AdminScopeMiddleware._is_console_path("/admin")
     assert (
         "/dashboard"
-        in __import__(
+        not in __import__(
             "app.core.tenant_context", fromlist=["PlatformScopeMiddleware"]
         ).PlatformScopeMiddleware.TENANT_SCOPED_PREFIXES
     )

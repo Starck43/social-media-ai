@@ -41,7 +41,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P4-T01](docs/tasks/p4-t01.md) staging operator-recovery evidence — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Deploy-gated retention rollout — **BLOCKED** · product-owner · — · `P1` · `C3`
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
-- [P22-T08](docs/tasks/p22-t08.md) Unify task navigation, labels, creation and detail views — **BLOCKED** · free-pi executor · `free-pi session 01a216c5-c4de-706e-839a-82cb1a676baf` · `P1` · `C4`
+- [P22-T08](docs/tasks/p22-t08.md) Unify task navigation, labels, creation and detail views — **IN_PROGRESS** · Codex executor · `codex resume 01a22c2a-234f-78e0-a0ce-09b33d79fdd1` · `P1` · `C4`
 - [P22-T10](docs/tasks/p22-t10.md) Unify correspondence from all connected accounts by sender — **IN_PROGRESS** · free-pi executor · `free-pi session 01a216c5-c4de-706e-839a-82cb1a676baf` · `P1` · `C4`
 - [P22-T18](docs/tasks/p22-t18.md) Task filters, calendar and rolling run results — **IN_PROGRESS** · free-pi executor · `free-pi session 01a216c5-c4de-706e-839a-82cb1a676baf` · `P1` · `C4`
 - [P22-T25](docs/tasks/p22-t25.md) Make triage a plan step, and let a thread become a task — **TODO** · unassigned · — · `P1` · `C4`

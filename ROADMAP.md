@@ -45,7 +45,8 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P22-T18](docs/tasks/p22-t18.md) Task filters, calendar and rolling run results — **IN_PROGRESS** · free-pi executor · `free-pi session 01a216c5-c4de-706e-839a-82cb1a676baf` · `P1` · `C4`
 - [P22-T29](docs/tasks/p22-t29.md) One creation entry, legacy task surfaces retired — **READY** · free-pi executor · `free-pi session 01a216c5-c4de-706e-839a-82cb1a676baf` · `P1` · `C4`
 - [P22-T30](docs/tasks/p22-t30.md) VK search sandbox for manual query testing — **TODO** · unassigned · — · `P1` · `C3`
-- [P22-T31](docs/tasks/p22-t31.md) Remove the legacy admin analytics dashboard pages — **IN_PROGRESS** · DeepSeek · `ses_dd2e22b7fffeH7agYErwDqAh4C` · `P2` · `C2`
+- [P22-T31](docs/tasks/p22-t31.md) Remove the legacy admin analytics dashboard pages — **READY** · DeepSeek · [PR #529](https://github.com/Starck43/social-media-ai/pull/529) · `P2` · `C2`
+- [P22-T32](docs/tasks/p22-t32.md) Restore console sign-in after the `/web` prefix move — **READY** · DeepSeek · [PR #530](https://github.com/Starck43/social-media-ai/pull/530) · `P1` · `C1`
 - [P22-T25](docs/tasks/p22-t25.md) Make triage a plan step, and let a thread become a task — **TODO** · unassigned · — · `P1` · `C4`
 - [P22-T28](docs/tasks/p22-t28.md) Make a disk folder a task source, not a settings-only listing — **IN_PROGRESS** · free-pi executor · `free-pi resume 01a226b6-baa7-706e-839a-82d3d0ee05a6` · `P1` · `C4`
 

@@ -128,7 +128,12 @@ def create_application() -> FastAPI:
 
     # Client-facing UI (docs/platform/API.md): pages under /app, tenant-scoped.
     # Kept out of OpenAPI docs — it is HTML, not a machine API.
-    application.include_router(web_router, include_in_schema=False)
+    # Canonical web prefix is /web; the unprefixed routes stay as the in-app
+    # compatibility alias until every template link carries the prefix.
+    application.add_api_route(
+        "/", lambda: RedirectResponse("/web/"), methods=["GET"], include_in_schema=False, name="root"
+    )
+    application.include_router(web_router, prefix="/web", include_in_schema=False)
     application.include_router(chat_root_router, include_in_schema=False)
 
     # CSRF token issuer shared by the web UI and sqladmin forms.
@@ -199,9 +204,25 @@ def create_application() -> FastAPI:
 app = create_application()
 
 
+@app.middleware("http")
+async def legacy_app_prefix(request: Request, call_next):
+    """301 the old /app/... web prefix onto the root-level routes."""
+    path = request.url.path
+    if path.startswith("/app/") and not path.startswith("/app/static/"):
+        stripped = path[4:]
+        target = f"/web{stripped}" if stripped else "/web/"
+        if request.url.query:
+            target = f"{target}?{request.url.query}"
+        return RedirectResponse(target, status_code=301)
+    return await call_next(request)
+
+
 @app.get("/", tags=["Root"])
 async def root():
-    return RedirectResponse("/app/")
+    return RedirectResponse("/web/")
+
+# "/" is served by the dashboard route in the web router; the old /app/ redirect
+# would now be a self-loop.
 
 
 # Только для разработки

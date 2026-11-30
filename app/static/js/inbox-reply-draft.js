@@ -19,7 +19,7 @@
       if (response.status === 201) {
         message.textContent = 'Черновик создан, отправка не выполнялась. ';
         const link = document.createElement('a');
-        link.href = '/app/communications?tab=outbox';
+        link.href = '/web/communications?tab=outbox';
         link.textContent = 'Открыть исходящие';
         link.className = 'underline';
         message.append(link);

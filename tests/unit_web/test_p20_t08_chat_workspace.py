@@ -3,7 +3,7 @@
 Covers:
 1. Chat page layout per WORKSPACE_UX.md#chat-page: boundary badge, removable context chips,
    quick actions, and 4-tab right panel («Контекст», «Ждут решения», «В работе», «Материалы»).
-2. Context revalidation on every send, chip removal (POST /app/chat/context/clear),
+2. Context revalidation on every send, chip removal (POST /chat/context/clear),
    denied/changed access, and local_only refusal before send.
 3. Extended resolve_context readers for 'contact' and 'task' with permission and tenant checks.
 4. Typed inline cards (plan_preview, decision, progress, result, draft, brief) refreshed from
@@ -253,9 +253,9 @@ def test_chat_template_renders_boundary_badge_chips_quick_actions_and_four_tabs(
         },
         csrf="csrf-token",
         nav=[
-            NS(key="sources", label="Источники", href="/app/sources", ready=True),
-            NS(key="scenarios", label="Сценарии", href="/app/scenarios", ready=True),
-            NS(key="tasks", label="Задачи", href="/app/tasks", ready=True),
+            NS(key="sources", label="Источники", href="/sources", ready=True),
+            NS(key="scenarios", label="Сценарии", href="/scenarios", ready=True),
+            NS(key="tasks", label="Задачи", href="/tasks", ready=True),
         ],
         request=NS(query_params={}),
     )
@@ -431,7 +431,7 @@ async def test_local_only_boundary_refused_before_send():
 
 @pytest.mark.asyncio
 async def test_chip_removal_clears_session_context_and_allows_normal_send():
-    """Removing a context chip via POST /app/chat/context/clear clears session state."""
+    """Removing a context chip via POST /chat/context/clear clears session state."""
     chat_mod, turns = _load_chat_module()
     req = NS(
         headers={"x-requested-with": "XMLHttpRequest", "accept": "application/json"},
@@ -517,7 +517,7 @@ async def test_inline_cards_refresh_from_owning_services_and_strip_credentials()
     card_types = [c["card_type"] for c in data["cards"]]
     assert card_types == ["plan_preview", "progress", "result"]
     for card in data["cards"]:
-        assert card["authoritative_url"] == "/app/tasks/55"
+        assert card["authoritative_url"] == "/tasks/55"
         assert card["authoritative_ref"] == "agent_task:55"
         for action in card.get("actions", []):
             assert action["kind"] in {"link", "draft"}
@@ -592,7 +592,7 @@ async def test_resolve_context_supports_contact_and_task_with_permission_checks(
     resolved_contact = await kw_ws.resolve_context("contact", "10", "cloud")
     assert resolved_contact["type"] == "contact"
     assert resolved_contact["title"] == "Мария Соколова"
-    assert resolved_contact["href"] == "/app/contacts/10"
+    assert resolved_contact["href"] == "/contacts/10"
     assert "СЕКРЕТНАЯ ЗАМЕТКА" not in json.dumps(resolved_contact, ensure_ascii=False)
 
     import app.services.task_results as task_results_mod
@@ -612,7 +612,7 @@ async def test_resolve_context_supports_contact_and_task_with_permission_checks(
     resolved_task = await kw_ws.resolve_context("task", "20", "cloud")
     assert resolved_task["type"] == "task"
     assert resolved_task["title"] == "Анализ рынка"
-    assert resolved_task["href"] == "/app/tasks/20"
+    assert resolved_task["href"] == "/tasks/20"
     assert resolved_task["excerpt"] == "Собрать тренды за неделю"
 
 

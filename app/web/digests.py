@@ -1,4 +1,4 @@
-"""Digests `/app/digests` — what was sent, and a manual send (docs/business/DIGEST.md).
+"""Digests `/digests` — what was sent, and a manual send (docs/business/DIGEST.md).
 
 Three things live here, and the distinction between them is the whole point:
 
@@ -214,7 +214,7 @@ async def morning_brief_correct(
             **({"start": start.isoformat(), "end": end.isoformat()} if fixed_window else {}),
         }
     )
-    return RedirectResponse(f"/app/digests/morning?{query}", status_code=303)
+    return RedirectResponse(f"/digests/morning?{query}", status_code=303)
 
 
 @router.post("/morning/schedule")
@@ -258,7 +258,7 @@ async def morning_brief_schedule(
         raise HTTPException(400, "Invalid schedule or conflicting task") from None
     add_flash(request, "success", "Расписание уведомлений сохранено. Тихие часы применяются перед внешней доставкой.")
     query = urlencode({"days": days, "tz": zone})
-    return RedirectResponse(f"/app/digests/morning?{query}", status_code=303)
+    return RedirectResponse(f"/digests/morning?{query}", status_code=303)
 
 
 async def _page(
@@ -346,13 +346,13 @@ async def digest_send_now(
     """Build and publish a digest right now — the manual send."""
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/app/digests", status_code=302)
+        return RedirectResponse("/digests", status_code=302)
 
     tenant_id = action_tenant_id(request, tenant_id)
 
     # Publishing spends LLM budget and writes to a customer-facing channel, so
     # it is gated like any other mutation: `digestrun` rights, owner or superuser.
-    denied = guard_web(request, "digestrun", "create", back="/app/digests")
+    denied = guard_web(request, "digestrun", "create", back="/digests")
     if denied is not None:
         return denied
 
@@ -380,4 +380,4 @@ async def digest_send_now(
             add_flash(request, "error", result.get("reason") or "Отправка пропущена — проверьте каналы")
         else:
             add_flash(request, "error", result.get("error") or "Дайджест не отправлен")
-    return RedirectResponse("/app/digests", status_code=302)
+    return RedirectResponse("/digests", status_code=302)

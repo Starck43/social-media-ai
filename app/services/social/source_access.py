@@ -72,7 +72,7 @@ class PlatformPreflight:
 
     @property
     def destination(self) -> str:
-        return "/app/settings?tab=connections" if self.operator_source_ids else authorisation_target(self.platform)
+        return "/settings?tab=connections" if self.operator_source_ids else authorisation_target(self.platform)
 
     @property
     def blocked_count(self) -> int:
@@ -212,7 +212,7 @@ class AuthRequiredReport:
 
     @property
     def destination(self) -> str:
-        return "/app/settings?tab=connections" if self.operator_count else authorisation_target(self.platform)
+        return "/settings?tab=connections" if self.operator_count else authorisation_target(self.platform)
 
     @property
     def dedup_key(self) -> str:

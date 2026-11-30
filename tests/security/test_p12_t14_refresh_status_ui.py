@@ -37,7 +37,7 @@ async def test_status_and_settings_page_with_wrong_key(monkeypatch):
         monkeypatch.setattr(vk_oauth, "_post_form", mock_post)
         before = await connection_status("vk", user.id)
         assert before.state == "renewal_unverified" and not before.needs_action
-        page = await client.get("/app/settings?tab=connections")
+        page = await client.get("/settings?tab=connections")
         assert page.status_code == 200 and "Продление не проверено" in page.text
         assert "FAKE_ACCESS" not in page.text and "FAKE_REFRESH" not in page.text
         assert await vk_oauth.refresh_user_token(user.id) is None
@@ -46,7 +46,7 @@ async def test_status_and_settings_page_with_wrong_key(monkeypatch):
         assert after.state == "reauth" and after.needs_action and not after.can_connect
         actual_row = await user_credentials.newest(user_id=user.id, platform="vk", kind="user_token")
         assert vk_connections._vault_state(actual_row) == ("credential_unavailable", False)
-        page = await client.get("/app/settings?tab=connections")
+        page = await client.get("/settings?tab=connections")
         assert page.status_code == 200 and "Доступ к секрету недоступен" in page.text
         assert "Обратитесь к администратору" in page.text
         assert "FAKE_ACCESS" not in page.text and "FAKE_REFRESH" not in page.text
@@ -66,15 +66,15 @@ async def test_status_and_settings_page_with_wrong_key(monkeypatch):
             assert await source_access.notify_authorisation_required(notices) == 1
             entries = await PersonalInbox(user).entries()
             event = next(e for e in entries if e.event.dedup_key == notices[0].dedup_key)
-            assert event.destination == "/app/settings?tab=connections"
+            assert event.destination == "/settings?tab=connections"
             assert "администратору" in event.event.message
             assert "FAKE_REFRESH" not in event.event.message
             event_id = event.event.id
-        url = f"/app/notifications/open/{event_id}"
+        url = f"/notifications/open/{event_id}"
         token = await _csrf(client, url)
         opened = await client.post(url, data={"_csrf": token}, follow_redirects=False)
         assert opened.status_code == 303
-        assert opened.headers["location"] == "/app/settings?tab=connections"
+        assert opened.headers["location"] == "/settings?tab=connections"
     finally:
         await client.aclose()
         await _drop(user, tenant_id)

@@ -8,7 +8,7 @@ Covers:
 - `get_due` keeps a task that has at least one active source;
 - the web create flow starts a task inactive when the conditions are unmet;
 - the web toggle refuses to activate a task that violates the conditions;
-- the `/app/tasks` list reflects effective activity.
+- the `/tasks` list reflects effective activity.
 
 Real PostgreSQL (same policy as the rest of the suite).
 """
@@ -51,9 +51,9 @@ async def _csrf(client: AsyncClient, path: str) -> str:
 
 async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
     username = _name(prefix)
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -166,9 +166,9 @@ async def test_create_collect_without_start_date_is_refused(client: AsyncClient)
         user, tenant_id = await _register(c, "NeedDate")
         name = _name("task")
         try:
-            csrf = await _csrf(c, "/app/tasks")
+            csrf = await _csrf(c, "/tasks")
             resp = await c.post(
-                "/app/tasks",
+                "/tasks",
                 data={"name": name, "job_type": "collect", "cron_custom": "@once", "_csrf": csrf},
             )
             assert resp.status_code == 200
@@ -192,9 +192,9 @@ async def test_create_analyze_stores_dates_and_the_default_repeat_policy(client:
         name = _name("task")
         task_id = None
         try:
-            csrf = await _csrf(c, "/app/tasks")
+            csrf = await _csrf(c, "/tasks")
             resp = await c.post(
-                "/app/tasks",
+                "/tasks",
                 data={
                     "name": name,
                     "job_type": "analyze",
@@ -230,9 +230,9 @@ async def test_create_analyze_stores_trigger_and_action(client: AsyncClient) -> 
         name = _name("task")
         task_id = None
         try:
-            csrf = await _csrf(c, "/app/tasks")
+            csrf = await _csrf(c, "/tasks")
             resp = await c.post(
-                "/app/tasks",
+                "/tasks",
                 data={
                     "name": name,
                     "job_type": "analyze",
@@ -293,9 +293,9 @@ async def test_edit_preserves_stored_dates_and_trigger(client: AsyncClient) -> N
                     agent_scenario_id=scenario.id,
                     tenant_id=tenant_id,
                 )
-            csrf = await _csrf(c, "/app/tasks")
+            csrf = await _csrf(c, "/tasks")
             resp = await c.post(
-                f"/app/tasks/{task.id}",
+                f"/tasks/{task.id}",
                 data={
                     "name": task.name,
                     "job_type": "analyze",
@@ -440,9 +440,9 @@ async def test_create_reflect_task_starts_active_without_sources(client: AsyncCl
         name = _name("task")
         task_id = None
         try:
-            csrf = await _csrf(c, "/app/tasks")
+            csrf = await _csrf(c, "/tasks")
             resp = await c.post(
-                "/app/tasks",
+                "/tasks",
                 data={
                     "name": name,
                     "job_type": "reflect",
@@ -471,9 +471,9 @@ async def test_create_analyze_task_without_sources_starts_inactive(client: Async
         name = _name("task")
         task_id = None
         try:
-            csrf = await _csrf(c, "/app/tasks")
+            csrf = await _csrf(c, "/tasks")
             resp = await c.post(
-                "/app/tasks",
+                "/tasks",
                 data={
                     "name": name,
                     "job_type": "analyze",
@@ -507,9 +507,9 @@ async def test_create_with_inactive_scenario_starts_inactive(client: AsyncClient
         name = _name("task")
         task_id = None
         try:
-            csrf = await _csrf(c, "/app/tasks")
+            csrf = await _csrf(c, "/tasks")
             resp = await c.post(
-                "/app/tasks",
+                "/tasks",
                 data={
                     "name": name,
                     "job_type": "analyze",
@@ -554,8 +554,8 @@ async def test_toggle_refuses_activation_with_inactive_scenario(client: AsyncCli
                 )
                 await AgentTaskManager().set_sources(task.id, [source.id])
 
-            csrf = await _csrf(c, "/app/tasks")
-            resp = await c.post(f"/app/tasks/{task.id}/toggle", data={"_csrf": csrf})
+            csrf = await _csrf(c, "/tasks")
+            resp = await c.post(f"/tasks/{task.id}/toggle", data={"_csrf": csrf})
             assert resp.status_code == 200
             with tenant_scope(bypass=True):
                 refreshed = await AgentTask.objects.get(id=task.id)
@@ -589,7 +589,7 @@ async def test_list_marks_task_with_inactive_scenario_as_inactive(client: AsyncC
                     tenant_id=tenant_id,
                 )
                 await AgentTaskManager().set_sources(task.id, [source.id])
-            resp = await c.get("/app/tasks")
+            resp = await c.get("/tasks")
             assert resp.status_code == 200
             # the row is rendered as inactive even though is_active is True
             assert "неактивна" in resp.text
@@ -627,7 +627,7 @@ async def test_editor_shows_bound_inactive_scenario(client: AsyncClient) -> None
                     agent_scenario_id=scenario.id,
                     tenant_id=tenant_id,
                 )
-            page = await c.get(f"/app/tasks/{task.id}/edit")
+            page = await c.get(f"/tasks/{task.id}/edit")
             assert page.status_code == 200, page.text[:500]
             # The bound (inactive) scenario is listed and rendered as the
             # current value of the scenario picker.

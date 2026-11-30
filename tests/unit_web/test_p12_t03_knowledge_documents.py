@@ -82,7 +82,7 @@ def _build_base_template_context() -> dict:
         "memberships": [],
         "unread_notifications": 0,
         "nav": [
-            NS(key="dashboard", href="/app/", label="Дашборд", ready=True, icon="home"),
+            NS(key="dashboard", href="/", label="Дашборд", ready=True, icon="home"),
             NS(key="knowledge", href="#", label="База знаний", ready=False, icon="book"),
             NS(key="documents", href="#", label="Документы", ready=False, icon="file"),
         ],
@@ -338,13 +338,13 @@ def test_knowledge_and_documents_are_registered():
 
     This test used to assert the opposite — that the routers were absent from
     `app/web/__init__.py` and the nav entries stayed `ready=False` — which
-    locked in a 404 for `/app/knowledge` and `/app/documents`. P12-T09 activated
+    locked in a 404 for `/knowledge` and `/documents`. P12-T09 activated
     them; the application-level check lives in `tests/web/test_p12_routes.py`.
     """
     nav_text = (ROOT / "app/web/nav.py").read_text()
     init_text = (ROOT / "app/web/__init__.py").read_text()
 
-    assert '"/app/knowledge"' in nav_text
-    assert '"/app/documents"' in nav_text
+    assert '"/knowledge"' in nav_text
+    assert '"/documents"' in nav_text
     assert "knowledge_router" in init_text
     assert "documents_router" in init_text

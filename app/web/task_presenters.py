@@ -1137,7 +1137,7 @@ async def _task_source_ids(task_id: int) -> list[int]:
     """Return the source ids linked to a task via the m2m table.
 
     Two mistakes lived here, and both were fatal to *every* task page —
-    `/app/tasks/{id}` raised 500 for any task at all, so the queue's link to a
+    `/tasks/{id}` raised 500 for any task at all, so the queue's link to a
     task had nothing to land on:
 
     * the join column is `agent_task_id` (see `agent_task_sources`), not

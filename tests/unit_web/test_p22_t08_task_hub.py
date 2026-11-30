@@ -114,7 +114,7 @@ async def test_task_list_projects_labels_links_and_annotations(monkeypatch):
     page = await hub.task_list(scope="mine", source="local")
 
     first = page["items"][0]
-    assert first["href"] == "/app/task-hub/items/1"
+    assert first["href"] == "/tasks/1"
     assert first["status_label"] == "К выполнению" and first["visibility_label"] == "Личная"
     assert first["latest_run"]["status_label"] == "результат готов"
     assert first["next_run_at"] == "2026-11-10T09:00+00:00"
@@ -227,7 +227,7 @@ async def test_card_combines_summary_authorized_actions_and_receipts(monkeypatch
 
 
 def test_agent_card_link_preserves_the_legacy_surface_without_a_visible_mapping():
-    assert surface._agent_card_href(5, {}) == "/app/tasks/5"
+    assert surface._agent_card_href(5, {}) == "/tasks/5"
 
 
 @pytest.mark.asyncio
@@ -301,8 +301,8 @@ async def test_calendar_marks_deadline_run_and_event_items(monkeypatch):
     assert kinds["planner"]["kind_label"] == "Срок"
     assert kinds["event"]["kind_label"] == "Событие"
     assert kinds["agent"]["kind_label"] == "Запуск"
-    assert kinds["planner"]["href"] == "/app/task-hub/items/42"
-    assert kinds["agent"]["href"] == "/app/task-hub/items/108"
+    assert kinds["planner"]["href"] == "/tasks/42"
+    assert kinds["agent"]["href"] == "/tasks/108"
     assert mapping_queries == [("planner", [1], 4), ("agent", [1], 4)]
 
 
@@ -337,7 +337,7 @@ async def hub_client(monkeypatch):
 async def test_hub_refuses_a_viewer_without_any_task_permission(hub_client):
     hub_client.grants.discard(("plannertask", hub.ActionType.VIEW))
 
-    response = await hub_client.client.get("/task-hub")
+    response = await hub_client.client.get("/tasks")
 
     assert response.status_code == 403
 
@@ -347,7 +347,7 @@ async def test_hub_creation_requires_csrf_before_any_write(hub_client, monkeypat
     create = AsyncMock()
     monkeypatch.setattr(hub, "create_task", create)
 
-    response = await hub_client.client.post("/task-hub/new", data={"_csrf": "bad", "title": "Call"})
+    response = await hub_client.client.post("/tasks/new", data={"_csrf": "bad", "title": "Call"})
 
     assert response.status_code == 403
     create.assert_not_awaited()
@@ -357,11 +357,11 @@ async def test_hub_creation_requires_csrf_before_any_write(hub_client, monkeypat
 async def test_hub_cancel_returns_to_the_origin_without_creating(hub_client, monkeypatch):
     create = AsyncMock()
     monkeypatch.setattr(hub, "create_task", create)
-    origin = AsyncMock(return_value={"kind": "message", "id": 8, "href": "/app/communications?thread_id=3"})
+    origin = AsyncMock(return_value={"kind": "message", "id": 8, "href": "/communications?thread_id=3"})
 
     monkeypatch.setattr("app.services.workspace.task_surface.quick_origin", origin)
     response = await hub_client.client.post(
-        "/task-hub/new",
+        "/tasks/new",
         data={
             "_csrf": "valid",
             "title": "Call",
@@ -374,7 +374,7 @@ async def test_hub_cancel_returns_to_the_origin_without_creating(hub_client, mon
     )
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/app/communications?thread_id=3"
+    assert response.headers["location"] == "/communications?thread_id=3"
     create.assert_not_awaited()
 
 
@@ -385,7 +385,7 @@ async def test_hub_time_without_a_date_is_rejected(hub_client, monkeypatch):
     monkeypatch.setattr(hub, "create_task", create)
 
     response = await hub_client.client.post(
-        "/task-hub/new", data={"_csrf": "valid", "title": "Call", "due_time": "09:00"}
+        "/tasks/new", data={"_csrf": "valid", "title": "Call", "due_time": "09:00"}
     )
 
     assert response.status_code == 422 and response.text == "Call"
@@ -400,7 +400,7 @@ async def test_deadline_route_rejects_a_time_without_a_date_before_the_write(hub
     monkeypatch.setattr(hub, "reschedule", reschedule)
 
     response = await hub_client.client.post(
-        "/task-hub/items/7/deadline", data={"_csrf": "valid", "expected_version": "3", "due_time": "09:00"}
+        "/tasks/7/deadline", data={"_csrf": "valid", "expected_version": "3", "due_time": "09:00"}
     )
 
     assert response.status_code == 422
@@ -411,7 +411,7 @@ async def test_deadline_route_rejects_a_time_without_a_date_before_the_write(hub
 async def test_detail_route_maps_an_invisible_task_to_404(hub_client, monkeypatch):
     monkeypatch.setattr(hub, "card", AsyncMock(side_effect=surface.PlannerUnavailable("missing")))
 
-    response = await hub_client.client.get("/task-hub/items/77")
+    response = await hub_client.client.get("/tasks/77")
 
     assert response.status_code == 404
 
@@ -422,13 +422,13 @@ async def test_run_route_requires_the_intent_shown_on_the_card(hub_client, monke
     monkeypatch.setattr("app.services.task_run_admission.task_run_service.admit_manual", admit)
     data = {"_csrf": "valid", "request_key": "one-click", "expected_revision": "2"}
     for _ in range(2):
-        response = await hub_client.client.post("/task-hub/items/7/run", data=data)
+        response = await hub_client.client.post("/tasks/7/run", data=data)
         assert response.status_code == 303
     assert admit.await_count == 2
     for call in admit.await_args_list:
         assert call.args == (7,)
         assert call.kwargs == {"expected_revision": 2, "request_key": "one-click"}
-    missing = await hub_client.client.post("/task-hub/items/7/run", data={"_csrf": "valid"})
+    missing = await hub_client.client.post("/tasks/7/run", data={"_csrf": "valid"})
     assert missing.status_code == 422
     assert admit.await_count == 2
 
@@ -440,7 +440,7 @@ async def test_run_route_refuses_a_task_without_a_published_plan(hub_client, mon
     admit = AsyncMock(side_effect=ExecutionPlanError("plan_unavailable"))
     monkeypatch.setattr("app.services.task_run_admission.task_run_service.admit_manual", admit)
     response = await hub_client.client.post(
-        "/task-hub/items/7/run", data={"_csrf": "valid", "expected_revision": 1, "request_key": "one-click"}
+        "/tasks/7/run", data={"_csrf": "valid", "expected_revision": 1, "request_key": "one-click"}
     )
     assert response.status_code == 409
     admit.assert_awaited_once_with(7, expected_revision=1, request_key="one-click")
@@ -452,7 +452,7 @@ async def test_delete_confirmation_requires_explicit_consent(hub_client, monkeyp
     monkeypatch.setattr("app.services.commands.task_deletion.task_deletion_service.confirm", confirm)
 
     response = await hub_client.client.post(
-        "/task-hub/items/7/delete", data={"_csrf": "valid", "confirmation": "token", "scope": "occurrence"}
+        "/tasks/7/delete", data={"_csrf": "valid", "confirmation": "token", "scope": "occurrence"}
     )
 
     assert response.status_code == 422
@@ -465,7 +465,7 @@ async def test_decision_preview_routes_to_the_decision_service(hub_client, monke
     monkeypatch.setattr("app.services.commands.task_decisions.task_decision_service.preview", preview)
 
     response = await hub_client.client.post(
-        "/task-hub/items/7/decisions/preview",
+        "/tasks/7/decisions/preview",
         data={"_csrf": "valid", "reference": "approve_plan", "outcome": "accepted"},
     )
 
@@ -479,13 +479,13 @@ async def test_closure_confirm_routes_to_the_closure_service(hub_client, monkeyp
     monkeypatch.setattr("app.services.commands.task_closure.task_closure_service.confirm", confirm)
 
     response = await hub_client.client.post(
-        "/task-hub/items/7/close",
+        "/tasks/7/close",
         data={"_csrf": "valid", "confirmation": "token", "confirm": "yes"},
         follow_redirects=False,
     )
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/app/task-hub/items/7"
+    assert response.headers["location"] == "/tasks/7"
     confirm.assert_awaited_once()
 
 
@@ -509,7 +509,7 @@ async def test_all_source_filter_includes_providers_and_passes_their_cursor(hub_
     items = AsyncMock(return_value=({"items": []}, {"state": "available", "items": [], "next_cursor": None}))
     monkeypatch.setattr(hub, "source_items", items)
 
-    response = await hub_client.client.get("/task-hub?source=all&source_cursor=page-2")
+    response = await hub_client.client.get("/tasks?source=all&source_cursor=page-2")
 
     assert response.status_code == 200
     items.assert_awaited_once_with(cursor="page-2")
@@ -543,13 +543,13 @@ async def test_schedule_preview_and_confirmation_go_through_the_trigger_service(
     monkeypatch.setattr("app.services.task_run_triggers.task_trigger_service.configure", configure)
 
     preview = await hub_client.client.post(
-        "/task-hub/items/7/schedule/preview", data={"_csrf": "valid", "revision": "2", "enabled": "yes"}
+        "/tasks/7/schedule/preview", data={"_csrf": "valid", "revision": "2", "enabled": "yes"}
     )
     assert preview.status_code == 200
     configure.assert_not_awaited()
 
     confirmed = await hub_client.client.post(
-        "/task-hub/items/7/schedule",
+        "/tasks/7/schedule",
         data={
             "_csrf": "valid",
             "revision": "2",
@@ -589,7 +589,7 @@ def _templates():
 
 def _tab_context():
     return {
-        "tabs": (("hub", "Задачи", "/app/task-hub"), ("calendar", "Календарь", "/app/task-hub/calendar")),
+        "tabs": (("hub", "Задачи", "/tasks"), ("calendar", "Календарь", "/tasks/calendar")),
         "active_tab": "hub",
         "perms": NS(can=lambda _resource, _action: True),
         "csrf": "token",
@@ -621,7 +621,7 @@ def test_hub_template_exposes_scope_views_labels_and_decisions():
 
     assert "Ждут моего решения" in html
     assert "scope=team" in html and "Календарь" in html and "Из сервисов" in html
-    assert "/app/task-hub/new" in html
+    assert "/tasks/new" in html
 
 
 def test_hub_template_labels_provider_items_and_keeps_their_paging():
@@ -667,7 +667,7 @@ def test_detail_template_shows_steps_labels_and_confirmed_actions():
             **_task(1).model_dump(),
             "status_label": "К выполнению",
             "visibility_label": "Личная",
-            "href": "/app/task-hub/items/1",
+            "href": "/tasks/1",
             "extended_href": None,
             "trigger": None,
             "participants": [],
@@ -685,8 +685,8 @@ def test_detail_template_shows_steps_labels_and_confirmed_actions():
     html = env.get_template("web/task_hub_detail.html").render(**context)
 
     assert "Срок" in html and "Запуск" in html
-    assert "/app/task-hub/items/1/delete/preview" in html
-    assert "/app/task-hub/items/1/run" in html
+    assert "/tasks/1/delete/preview" in html
+    assert "/tasks/1/run" in html
     assert "Ждут моего решения" in html
 
 
@@ -698,7 +698,7 @@ def test_detail_template_hides_mutations_without_an_authorized_action():
             **_task(1).model_dump(),
             "status_label": "Готово",
             "visibility_label": "Личная",
-            "href": "/app/task-hub/items/1",
+            "href": "/tasks/1",
             "extended_href": None,
             "trigger": None,
             "participants": [],
@@ -711,8 +711,8 @@ def test_detail_template_hides_mutations_without_an_authorized_action():
     html = env.get_template("web/task_hub_detail.html").render(**context)
 
     assert "Открыть заново" in html
-    assert "/app/task-hub/items/1/delete/preview" not in html
-    assert "/app/task-hub/items/1/run" not in html
+    assert "/tasks/1/delete/preview" not in html
+    assert "/tasks/1/run" not in html
 
 
 def test_confirm_template_carries_the_previewed_scope_and_token():
@@ -724,7 +724,7 @@ def test_confirm_template_carries_the_previewed_scope_and_token():
         heading="Удалить задачу?",
         description="Задача будет скрыта.",
         lines={"Задач в серии": 1},
-        action="/app/task-hub/items/1/delete",
+        action="/tasks/1/delete",
         confirmation="token",
         submit="Удалить задачу",
         delete_scope="occurrence",

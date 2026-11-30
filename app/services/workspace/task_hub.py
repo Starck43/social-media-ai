@@ -138,7 +138,7 @@ async def task_list(*, scope="mine", source="all", before_id=None):
                 {
                     **item.model_dump(),
                     **_labels(item),
-                    "href": f"/app/task-hub/items/{item.id}",
+                    "href": f"/tasks/{item.id}",
                     "latest_run": latest.get(item.id),
                     "next_run_at": next_runs.get(item.id),
                     "delegable": item.id in delegable,
@@ -285,7 +285,7 @@ async def card(task_id, *, perms=None, boundary="cloud"):
         summary = {
             **item.model_dump(),
             **_labels(item),
-            "href": f"/app/task-hub/items/{item.id}",
+            "href": f"/tasks/{item.id}",
             "can_share": task_service._can_share(row, identity),
             "trigger": (
                 {

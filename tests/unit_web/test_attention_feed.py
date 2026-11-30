@@ -214,7 +214,7 @@ async def test_allowed_entity_names_only_and_no_raw_event_content():
     result = await feed(repo).snapshot()
     item = result["notifications"][0]
     assert "Authorized <img>" in item["title"]
-    assert item["destination"] == "/app/sources"
+    assert item["destination"] == "/sources"
     assert "secret-token" not in json.dumps(result)
     source.tenant_id = 8
     assert (await feed(repo).snapshot())["count"] == 0
@@ -241,7 +241,7 @@ async def test_connection_states_are_caller_only_and_actionable(state, action, c
     if expected:
         item = result["notifications"][0]
         assert item["scope"] == "personal" and ":202:" in item["key"] and item["read_id"] is None
-        assert item["destination"] == "/app/settings?tab=connections"
+        assert item["destination"] == "/settings?tab=connections"
         assert "credential-owner" not in json.dumps(result)
 
 

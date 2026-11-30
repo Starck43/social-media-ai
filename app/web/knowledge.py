@@ -1,6 +1,6 @@
 """Knowledge base and ACL-aware snippet retrieval router (P12-T03).
 
-Provides the `/app/knowledge` route displaying indexed snippets from mounted
+Provides the `/knowledge` route displaying indexed snippets from mounted
 cloud drives, email attachments, and local gateways with strict ACL filtering.
 """
 

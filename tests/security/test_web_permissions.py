@@ -168,9 +168,9 @@ def _name(prefix: str) -> str:
 async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
     """Sign up: the new user owns a fresh workspace (membership role `owner`)."""
     username = _name(prefix)
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -187,8 +187,8 @@ async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
 
 
 async def _login(client: AsyncClient, username: str, password: str = "secret-password-1") -> None:
-    token = await _csrf(client, "/app/login")
-    resp = await client.post("/app/login", data={"username": username, "password": password, "_csrf": token})
+    token = await _csrf(client, "/login")
+    resp = await client.post("/login", data={"username": username, "password": password, "_csrf": token})
     assert resp.status_code == 200
 
 
@@ -258,14 +258,14 @@ async def test_owner_may_create_a_task_and_sees_the_button() -> None:
         name = _name("owner-task")
         task_id = None
         try:
-            page = await client.get("/app/tasks")
+            page = await client.get("/tasks")
             assert CREATE_BUTTON in page.text
 
             # The create button opens the add modal; like a browser, submit the
             # modal's own form, not the hidden task-delete/clear forms.
             token = _modal_csrf(page.text)
             resp = await client.post(
-                "/app/tasks",
+                "/tasks",
                 data={
                     "name": name,
                     "job_type": "analyze",
@@ -297,9 +297,9 @@ async def test_owner_may_create_a_source() -> None:
         external_id = secrets.token_hex(6)
         source_id = None
         try:
-            token = await _csrf(client, "/app/sources")
+            token = await _csrf(client, "/sources")
             resp = await client.post(
-                "/app/sources",
+                "/sources",
                 data={
                     "name": "Owner source",
                     "platform": await _platform_value(),
@@ -342,13 +342,13 @@ async def test_non_owner_without_rights_is_read_only_even_when_posting_directly(
 
             # VIEWER has no `agenttask.view`: the section is not offered and
             # answers 403 with a reason (tests/test_workspace_nav_access.py).
-            page = await m.get("/app/tasks")
+            page = await m.get("/tasks")
             assert page.status_code == 403
             assert CREATE_BUTTON not in page.text, "a read-only member must not see the create button"
 
             token = CSRF_RE.search(page.text).group(1)
             resp = await m.post(
-                "/app/tasks",
+                "/tasks",
                 data={
                     "name": name,
                     # The web form's task type; `collect` normalises to it anyway.
@@ -407,13 +407,13 @@ async def test_member_role_decides_for_a_non_owner() -> None:
         async with await _client() as m:
             await _login(m, member.username)
 
-            page = await m.get("/app/sources")
+            page = await m.get("/sources")
             assert page.status_code == 200
             assert CREATE_BUTTON in page.text, "MANAGER keeps the source create button"
 
             token = CSRF_RE.search(page.text).group(1)
             resp = await m.post(
-                "/app/sources",
+                "/sources",
                 data={
                     "name": "Managed source",
                     "platform": await _platform_value(),
@@ -429,11 +429,11 @@ async def test_member_role_decides_for_a_non_owner() -> None:
             assert source is not None
             source_id = source.id
 
-            tasks_page = await m.get("/app/tasks")
+            tasks_page = await m.get("/tasks")
             assert CREATE_BUTTON in tasks_page.text, "MANAGER keeps the task create button"
             token = CSRF_RE.search(tasks_page.text).group(1)
             resp = await m.post(
-                "/app/tasks",
+                "/tasks",
                 data={
                     "name": name,
                     # The web form's task type; `collect` normalises to it anyway.
@@ -460,7 +460,7 @@ async def test_member_role_decides_for_a_non_owner() -> None:
         await _drop(owner, tenant_id)
 
 
-@pytest.mark.parametrize("path", ["/app/sources", "/app/analytics", "/app/digests"])
+@pytest.mark.parametrize("path", ["/sources", "/analytics", "/digests"])
 async def test_pages_stay_browsable_for_a_read_only_member(path: str) -> None:
     """Denying a write never hides a page the role may view — the UI stays readable.
 

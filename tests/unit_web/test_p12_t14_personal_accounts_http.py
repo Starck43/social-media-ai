@@ -26,7 +26,7 @@ from app.web import connector_accounts as page
 from app.web import web_router
 from app.web.middleware import TenantUIMiddleware, _is_personal_connector_path
 
-ROOT = "/app/settings/telegram-accounts"
+ROOT = "/settings/telegram-accounts"
 SECRET = "SYNTHETIC-PRIVATE-WEB-SENTINEL"
 ACCOUNT = dict(
     authorization_id=12, provider_id="telegram", auth_method="mtproto", subject_key="90001", revision=2, state="active"
@@ -176,7 +176,7 @@ async def test_invalid_web_identity_cannot_read_or_mutate(api, refresh, inactive
         await client.get("/__seed", params={"refresh": str(refresh).lower()})
         for method, path in (("GET", ROOT), ("POST", ROOT + "/12/revoke")):
             response = await client.request(method, path)
-            assert response.status_code == 302 and response.headers["location"].startswith("/app/login?next=")
+            assert response.status_code == 302 and response.headers["location"].startswith("/login?next=")
     api.listing.assert_not_awaited()
     api.revoke.assert_not_awaited()
 
@@ -318,7 +318,7 @@ async def test_missing_encryption_key_and_untrusted_metadata_do_not_leak(api, mo
 async def test_workspace_exemption_never_covers_prefix_lookalikes(api, suffix, method):
     async with seeded(api) as client:
         response = await client.request(method, ROOT + suffix)
-    assert response.status_code == 302 and response.headers["location"] == "/app/invite"
+    assert response.status_code == 302 and response.headers["location"] == "/invite"
     api.memberships.assert_awaited_once()
     api.listing.assert_not_awaited()
     api.revoke.assert_not_awaited()

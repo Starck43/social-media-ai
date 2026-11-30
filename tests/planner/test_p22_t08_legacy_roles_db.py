@@ -102,10 +102,10 @@ async def test_colliding_legacy_routes_respect_role_envelopes(workspace):
                 return render_section_denied(request, denied)
             return await call_next(request)
 
-    planner_legacy_url = f"/app/planner/{planner_row.id}/edit"
-    agent_legacy_url = f"/app/tasks/{planner_row.id}"
-    planner_card = f"/app/task-hub/items/{planner_target.id}"
-    agent_card = f"/app/task-hub/items/{agent_target.id}"
+    planner_legacy_url = f"/planner/{planner_row.id}/edit"
+    agent_legacy_url = f"/tasks/{planner_row.id}"
+    planner_card = f"/tasks/{planner_target.id}"
+    agent_card = f"/tasks/{agent_target.id}"
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://legacy.test") as client:
         both = {"X-Test-Envelope": "both"}

@@ -52,10 +52,10 @@ NAV_GROUP_LABELS: dict[str, str] = {
 # out of the sidebar: they are operator settings reached from the account menu.
 NAV_ITEMS: tuple[NavItem, ...] = (
     # Pinned: the entries opened every day, above the first group heading.
-    NavItem("dashboard", "/app/", "Сегодня", icon="home", group="pinned", group_label=""),
+    NavItem("dashboard", "/", "Сегодня", icon="home", group="pinned", group_label=""),
     NavItem(
         "tasks",
-        "/app/task-hub",
+        "/tasks",
         "Задачи",
         required_permission="scheduling.task.view",
         icon="calendar",
@@ -66,7 +66,7 @@ NAV_ITEMS: tuple[NavItem, ...] = (
     NavItem("chat", "/chat", "Чат с агентом", icon="chat", group="agent", group_label="Агент"),
     NavItem(
         "analytics",
-        "/app/analytics",
+        "/analytics",
         "Аналитика",
         required_permission="analysis.result.view",
         icon="chart",
@@ -75,7 +75,7 @@ NAV_ITEMS: tuple[NavItem, ...] = (
     ),
     NavItem(
         "digests",
-        "/app/digests",
+        "/digests",
         "Рассылки",
         required_permission="notifications.digest_run.view",
         icon="document",
@@ -84,7 +84,7 @@ NAV_ITEMS: tuple[NavItem, ...] = (
     ),
     NavItem(
         "scenarios",
-        "/app/scenarios",
+        "/scenarios",
         "Сценарии",
         required_permission="analysis.scenario.view",
         icon="layers",
@@ -94,7 +94,7 @@ NAV_ITEMS: tuple[NavItem, ...] = (
     # Общение
     NavItem(
         "communications",
-        "/app/communications",
+        "/communications",
         "Переписка",
         required_permission="scheduling.action.view",
         icon="inbox",
@@ -103,7 +103,7 @@ NAV_ITEMS: tuple[NavItem, ...] = (
     ),
     NavItem(
         "contacts",
-        "/app/contacts",
+        "/contacts",
         "Контакты",
         required_permission="contacts.contact.view",
         icon="users",
@@ -113,7 +113,7 @@ NAV_ITEMS: tuple[NavItem, ...] = (
     # Документация
     NavItem(
         "documents",
-        "/app/documents",
+        "/documents",
         "Документы и версии",
         required_permission="analysis.result.view",
         icon="document",
@@ -122,7 +122,7 @@ NAV_ITEMS: tuple[NavItem, ...] = (
     ),
     NavItem(
         "knowledge",
-        "/app/knowledge",
+        "/knowledge",
         "База знаний",
         required_permission="analysis.result.view",
         icon="database",
@@ -131,7 +131,7 @@ NAV_ITEMS: tuple[NavItem, ...] = (
     ),
     NavItem(
         "files",
-        "/app/knowledge/files",
+        "/knowledge/files",
         "Файлы",
         required_permission="analysis.result.view",
         icon="clip",
@@ -140,7 +140,7 @@ NAV_ITEMS: tuple[NavItem, ...] = (
     ),
     NavItem(
         "cases",
-        "/app/cases",
+        "/cases",
         "Закупки",
         required_permission="scheduling.action.view",
         icon="briefcase",
@@ -151,14 +151,14 @@ NAV_ITEMS: tuple[NavItem, ...] = (
 
 # Setup surfaces stay reachable without sitting in the daily sidebar: connections
 # (1C), the job queue and settings live behind the account menu and deep links.
-SETTINGS_SECTION = NavItem("settings", "/app/settings", "Настройки", icon="settings")
+SETTINGS_SECTION = NavItem("settings", "/settings", "Настройки", icon="settings")
 SOURCES_SECTION = NavItem(
-    "sources", "/app/sources", "Источники", required_permission="collection.source.view", icon="database"
+    "sources", "/sources", "Источники", required_permission="collection.source.view", icon="database"
 )
 
 # A direct planner start-page preference remains valid after consolidating the
 # sidebar. Start-page choices and navigation entries have different purposes.
-PLANNER_SECTION = NavItem("planner", "/app/planner", "Мои дела", required_permission="planner.task.view")
+PLANNER_SECTION = NavItem("planner", "/planner", "Мои дела", required_permission="planner.task.view")
 START_PAGE_ITEMS = (*NAV_ITEMS, PLANNER_SECTION, SETTINGS_SECTION)
 
 # Proposed O-3 composition; More is a drawer button in the template.
@@ -202,11 +202,11 @@ def section_of(path: str) -> NavItem | None:
     """The gated section a `/app` path belongs to, or None (dashboard, settings, auth)."""
     if path == SOURCES_SECTION.href or path.startswith(SOURCES_SECTION.href + "/"):
         return SOURCES_SECTION
-    if path == "/app/planner" or path.startswith("/app/planner/"):
+    if path == "/planner" or path.startswith("/planner/"):
         return PLANNER_SECTION
-    if path == "/app/tasks" or path.startswith("/app/tasks/"):
-        return NavItem("agent_tasks", "/app/tasks", "Поручения агенту", required_permission="scheduling.task.view")
-    # `/app/knowledge/files` nests under `/app/knowledge`, so the deepest match
+    if path == "/tasks" or path.startswith("/tasks/"):
+        return NavItem("agent_tasks", "/tasks", "Поручения агенту", required_permission="scheduling.task.view")
+    # `/knowledge/files` nests under `/knowledge`, so the deepest match
     # owns the section; a shorter prefix never shadows a nested page.
     matches = [
         item

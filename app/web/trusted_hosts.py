@@ -1,4 +1,4 @@
-"""Installation administrator surface for trusted outbound hosts (`/app/admin/trusted-hosts`, P14-T09).
+"""Installation administrator surface for trusted outbound hosts (`/admin/trusted-hosts`, P14-T09).
 
 Every route asks `guard_superuser` first (hiding a link is not a check) and the
 manager re-checks the platform role from the database at execution. Tenant actors
@@ -23,7 +23,7 @@ from .deps import add_flash, ensure_csrf, guard_superuser, render
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin/trusted-hosts")
-BACK = "/app/admin/trusted-hosts"
+BACK = "/admin/trusted-hosts"
 DENIED_BACK = "/app"
 RESOLVE_TIMEOUT = 3.0
 # Injected for tests; production uses the seam's only resolver.

@@ -7,11 +7,11 @@
 <div class="ui-card mb-3">
 <p class="text-sm ui-muted">Пространство #{{ entry.event.tenant_id }} · {{ entry.event.created_at|human_dt }} · {{ entry.event.severity }}</p>
 <h2>{{ entry.event.title }}</h2><p>{{ entry.event.message }}</p>
-<form method="post" action="/app/notifications/open/{{ entry.event.id }}">
+<form method="post" action="/web/notifications/open/{{ entry.event.id }}">
 <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="ui-control">Открыть в нужном пространстве</button>
 </form>
 {% if not entry.receipt.read_at %}
-<form method="post" action="/app/notifications/read/{{ entry.event.id }}">
+<form method="post" action="/web/notifications/read/{{ entry.event.id }}">
 <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="ui-control">Отметить прочитанным для меня</button>
 </form>
 {% else %}<p class="ui-muted">Прочитано вами</p>{% endif %}

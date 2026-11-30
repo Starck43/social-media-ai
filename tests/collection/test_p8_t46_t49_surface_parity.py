@@ -66,7 +66,7 @@ async def test_all_five_handlers_return_identical_catalog_and_rights_gates(monke
         assert entries["music"]["reason"] == "no_promised_public_search_method", surface
         enabled = [entry["id"] for entry in entries.values() if entry["executable"]]
         assert enabled == ["people"], surface
-    assert guard_calls == [("agenttask", "view", "/app/tasks")]
+    assert guard_calls == [("agenttask", "view", "/tasks")]
 
 
 @pytest.mark.asyncio

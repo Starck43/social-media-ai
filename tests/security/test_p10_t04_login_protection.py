@@ -159,7 +159,7 @@ async def test_an_unknown_account_and_a_wrong_password_answer_identically(monkey
 
 @pytest.mark.asyncio
 async def test_the_web_and_api_surfaces_spend_one_budget(low_budgets, monkeypatch):
-    """Failures on `/app/login` lock the same account out of `/api/v1/auth/login`."""
+    """Failures on `/login` lock the same account out of `/api/v1/auth/login`."""
 
     role = await PlatformRole.objects.get(codename=PlatformRoleType.USER.value)
     username = _key("shared")
@@ -178,10 +178,10 @@ async def test_the_web_and_api_surfaces_spend_one_budget(low_budgets, monkeypatc
         async with AsyncClient(
             transport=ASGITransport(app=create_application()), base_url="http://testserver", follow_redirects=True
         ) as client:
-            token = (CSRF_RE.search((await client.get("/app/login")).text)).group(1)
+            token = (CSRF_RE.search((await client.get("/login")).text)).group(1)
             for _ in range(3):
                 refused = await client.post(
-                    "/app/login", data={"username": username, "password": "wrong-password", "_csrf": token}
+                    "/login", data={"username": username, "password": "wrong-password", "_csrf": token}
                 )
                 assert refused.status_code == 400
 

@@ -221,7 +221,7 @@ BITRIX24_OAUTH_METHOD = OAuthMethod(
     revoke_url="https://oauth.bitrix.info/oauth/revoke/",
     scopes=("crm", "user"),
     pkce=True,
-    redirect_path="/app/settings/oauth/bitrix24/callback",
+    redirect_path="/settings/oauth/bitrix24/callback",
     # P14-T05: a global application's credentials come from the operator's secret source
     # (`app.integrations.oauth.credentials`), never from deployment settings.
     allowed_hosts=(

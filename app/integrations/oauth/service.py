@@ -215,7 +215,7 @@ class WorkspaceOAuthService:
         label: str = "",
         config_overrides: dict[str, Any] | None = None,
         authorize_url_override: str | None = None,
-        redirect_uri: str = "https://app.example.test/app/settings/oauth/callback",
+        redirect_uri: str = "https://app.example.test/settings/oauth/callback",
         connection_id: int | None = None,
         now: datetime | None = None,
         session=None,

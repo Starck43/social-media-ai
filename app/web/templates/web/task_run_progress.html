@@ -1,5 +1,5 @@
 {% from "web/_run_progress.html" import record_progress %}
-<div id="task-run-progress" data-task-busy="{{ 'true' if running_job_id else 'false' }}" data-task-status="{{ 'unconfirmed' if summary and summary.heartbeat_unconfirmed else job.status if job else 'unknown' }}" hx-get="/app/tasks/{{ task.id }}/latest-progress" hx-trigger="every {% if running_job_id %}5{% else %}15{% endif %}s" hx-swap="outerHTML">
+<div id="task-run-progress" data-task-busy="{{ 'true' if running_job_id else 'false' }}" data-task-status="{{ 'unconfirmed' if summary and summary.heartbeat_unconfirmed else job.status if job else 'unknown' }}" hx-get="/web/tasks/{{ task.id }}/latest-progress" hx-trigger="every {% if running_job_id %}5{% else %}15{% endif %}s" hx-swap="outerHTML">
     <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
             <p class="font-medium text-slate-800 dark:text-slate-200">{% if summary %}{% if summary.status == 'pending' %}Запуск в очереди{% elif summary.status == 'running' %}{% if summary.heartbeat_unconfirmed %}Проверяем состояние запуска{% else %}Задача выполняется{% endif %}{% else %}{{ summary.label }}{% endif %} · Job #{{ job.id }}{% elif task.last_run_at %}Последняя отметка запуска{% else %}Ожидает первого запуска{% endif %}</p>
@@ -81,9 +81,9 @@
         </ul>
     </div>
     {% endif %}
-    {% if running_job_id %}<p class="mt-4 text-sm"><a href="/app/tasks?job_id={{ running_job_id }}" class="underline">Управление запуском →</a></p>{% endif %}
+    {% if running_job_id %}<p class="mt-4 text-sm"><a href="/web/tasks?job_id={{ running_job_id }}" class="underline">Управление запуском →</a></p>{% endif %}
     {% if task.job_type == 'analyze' and can_retry_analysis and not running_job_id and (job or task.last_run_at) and not (run_progress and run_progress.dry_run) %}
-    <form method="post" action="/app/tasks/{{ task.id }}/retry-analysis" class="mt-4 border-t border-slate-200 dark:border-slate-800 pt-3" data-task-mutation>
+    <form method="post" action="/web/tasks/{{ task.id }}/retry-analysis" class="mt-4 border-t border-slate-200 dark:border-slate-800 pt-3" data-task-mutation>
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         {% if is_superuser and filter_tenant_id %}<input type="hidden" name="tenant_id" value="{{ filter_tenant_id }}">{% endif %}
         <button type="submit" class="rounded-lg border border-cyan-600 px-4 py-2 text-sm font-medium text-cyan-800 dark:text-cyan-300">Повторить анализ</button>

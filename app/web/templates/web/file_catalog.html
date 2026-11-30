@@ -3,8 +3,8 @@
 {% block title %}Файлы подключённых папок — AI Assistant{% endblock %}
 {% block page_heading %}Файлы подключённых папок{% endblock %}
 {% block page_actions %}
-<a href="/app/knowledge" class="ui-control">← К базе знаний</a>
-<a href="/app/documents" class="ui-control">Документы и версии</a>
+<a href="/knowledge" class="ui-control">← К базе знаний</a>
+<a href="/documents" class="ui-control">Документы и версии</a>
 {% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/file_catalog.css') }}">
@@ -20,7 +20,7 @@
     </section>
     {% if mounts %}
     <section class="ui-card" aria-label="Поиск файлов">
-        <form method="get" action="/app/knowledge/files" class="file-catalog-search">
+        <form method="get" action="/knowledge/files" class="file-catalog-search">
             <div>
                 <label for="file-mount">Подключённая папка</label>
                 <select id="file-mount" name="connection_id" class="{{ control() }}">
@@ -45,7 +45,7 @@
         <p class="file-catalog-note">Поиск только по сохранённым названиям. Обновление с диска, открытие оригинала и анализ пока недоступны.</p>
         {% if scan_message %}<p class="file-catalog-note" role="status" data-file-catalog-scan-status>{{ scan_message }}</p>{% endif %}
     </section>
-    <a class="ui-control" href="/app/knowledge/folders/{{ selected.id }}/permissions">Доступ к папкам</a>
+    <a class="ui-control" href="/knowledge/folders/{{ selected.id }}/permissions">Доступ к папкам</a>
     <section class="ui-card" aria-labelledby="file-results-heading">
         <div class="file-catalog-results-heading">
             <h2 id="file-results-heading">{% if q or lifecycle %}Результаты поиска{% else %}Файлы и папки{% endif %}</h2>
@@ -57,7 +57,7 @@
             <li>
                 <span class="file-catalog-icon" aria-hidden="true">{{ icon('folder' if file.kind == 'dir' else 'document') }}</span>
                 <div class="file-catalog-item">
-                    <a href="/app/knowledge/files/{{ file.id }}?connection_id={{ selected.id }}" class="file-catalog-name">{{ file.name }}</a>
+                    <a href="/knowledge/files/{{ file.id }}?connection_id={{ selected.id }}" class="file-catalog-name">{{ file.name }}</a>
                     <p class="file-catalog-path">{{ file.path }}</p>
                     <p class="file-catalog-note">{{ 'Папка' if file.kind == 'dir' else 'Файл' }} · Сведения получены {{ file.observed_at|human_dt(tz=_tz) }}{% if file.get('lifecycle_state', 'present') == 'missing' %} · Не найден при полном обходе{% if file.get('missing_since') %} {{ file.missing_since|human_dt(tz=_tz) }}{% endif %}{% elif file.get('lifecycle_state', 'present') == 'stale' %} · Родительская папка не найдена при обходе{% if file.get('missing_since') %} {{ file.missing_since|human_dt(tz=_tz) }}{% endif %}{% elif file.get('reconciled_at') %} · Проверен обходом {{ file.reconciled_at|human_dt(tz=_tz) }}{% endif %}</p>
                 </div>
@@ -72,7 +72,7 @@
         </div>
         {% endif %}
         <nav class="file-catalog-paging" aria-label="Страницы каталога">
-            {% if q or after or lifecycle %}<a href="/app/knowledge/files?connection_id={{ selected.id }}" class="ui-control">К началу списка</a>{% endif %}
+            {% if q or after or lifecycle %}<a href="/knowledge/files?connection_id={{ selected.id }}" class="ui-control">К началу списка</a>{% endif %}
             {% if next_url %}<a href="{{ next_url }}" class="ui-control" rel="next">Следующая страница →</a>{% endif %}
         </nav>
     </section>
@@ -80,7 +80,7 @@
     <section class="ui-card file-catalog-empty" data-file-catalog-empty>
         <h2>Нет доступных подключённых папок</h2>
         <p>Здесь появятся записи из ваших личных подключений. Отключённые папки и папки других участников не показываются.</p>
-        <a href="/app/settings?tab=connections" class="ui-control">К настройкам подключений</a>
+        <a href="/web/settings?tab=connections" class="ui-control">К настройкам подключений</a>
     </section>
     {% endif %}
 </div>

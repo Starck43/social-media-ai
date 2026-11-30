@@ -74,7 +74,7 @@ from .task_use_cases import (
 @router.get("/vk-connections")
 async def web_vk_connections(request: Request):
     """Return safe VK connection options for the authenticated task editor."""
-    denied = guard_web(request, "agenttask", "view", back="/app/tasks")
+    denied = guard_web(request, "agenttask", "view", back="/tasks")
     if denied is not None:
         return denied
     from app.core.permissions import get_current_user
@@ -98,7 +98,7 @@ async def web_vk_search_categories(request: Request):
     The same shared catalog the API, CLI, admin and agent surfaces read; the
     editor renders it read-only with each category's honest status.
     """
-    denied = guard_web(request, "agenttask", "view", back="/app/tasks")
+    denied = guard_web(request, "agenttask", "view", back="/tasks")
     if denied is not None:
         return denied
     from app.services.collection.search_categories import category_catalog
@@ -113,10 +113,10 @@ async def tasks_list(request: Request, scenario_filter: Annotated[int | None, Qu
     scenario_context = None
     if scenario_filter is not None:
         if not (perms_can(request, "agentscenario", "view") and perms_can(request, "agenttask", "view")):
-            return RedirectResponse("/app/tasks", status_code=302)
+            return RedirectResponse("/tasks", status_code=302)
         scenario_context = await AgentScenario.objects.get(id=scenario_filter, tenant_id=tenant_id)
         if scenario_context is None:
-            return RedirectResponse("/app/tasks", status_code=302)
+            return RedirectResponse("/tasks", status_code=302)
 
     user = getattr(request.state, "web_user", None)
     is_superuser = False
@@ -206,7 +206,7 @@ async def tasks_list(request: Request, scenario_filter: Annotated[int | None, Qu
         # link must land there, not open a modal the page no longer carries.
         can_edit = perms_can(request, "agenttask", "update")
         return RedirectResponse(
-            f"/app/tasks/{open_task_id}/edit" if can_edit else "/app/tasks",
+            f"/tasks/{open_task_id}/edit" if can_edit else "/tasks",
             status_code=303,
         )
 
@@ -443,7 +443,7 @@ async def task_edit_page(request: Request, task_id: int):
 
     The edit form outgrew the viewport — a modal's height is bounded by the
     screen, this form already scrolls — so the editor lives at its own URI
-    (`/app/tasks/{id}/edit`) like every other editor. The row's name button
+    (`/tasks/{id}/edit`) like every other editor. The row's name button
     links here, and the old `?task_id=` parameter on the list page redirects
     here. The superuser branch mirrors `task_detail`: the task is read under
     bypass and its own tenant decides the page's sources and scenarios.
@@ -464,7 +464,7 @@ async def task_edit_page(request: Request, task_id: int):
     is_superuser = False
     filter_tenant_id, _ = await tenant_filter_context(request, is_superuser)
 
-    denied = guard_web(request, "agenttask", "update", back="/app/tasks")
+    denied = guard_web(request, "agenttask", "update", back="/tasks")
     if denied is not None:
         return denied
 
@@ -481,14 +481,14 @@ async def task_edit_page(request: Request, task_id: int):
             task = None
         if task is None:
             add_flash(request, "error", "Задача не найдена")
-            return RedirectResponse("/app/tasks", status_code=302)
+            return RedirectResponse("/tasks", status_code=302)
         if task.job_type == "prune" and not _can_manage_job_retention(request):
             add_flash(
                 request,
                 "error",
                 "Просматривать настройку хранения заданий могут только администратор и владелец пространства",
             )
-            return RedirectResponse("/app/tasks", status_code=302)
+            return RedirectResponse("/tasks", status_code=302)
         sources = await Source.objects.filter(tenant_id=task.tenant_id).order_by(Source.name)
         # A query lane owns a task-scoped Source (`owner_task_id`): the owning
         # task may show it as a linked row, but it is never a pickable option
@@ -570,23 +570,23 @@ async def task_toggle(
 ):
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/app/tasks", status_code=302)
+        return RedirectResponse("/tasks", status_code=302)
 
     tenant_id = action_tenant_id(request, tenant_id)
 
-    denied = guard_web(request, "agenttask", "update", back="/app/tasks")
+    denied = guard_web(request, "agenttask", "update", back="/tasks")
     if denied is not None:
         return denied
 
     task = await AgentTask.objects.get(id=task_id, tenant_id=tenant_id)
     if task is None:
         add_flash(request, "error", "Задача не найдена")
-        return RedirectResponse("/app/tasks", status_code=302)
+        return RedirectResponse("/tasks", status_code=302)
     if task.job_type == "prune" and not _can_manage_job_retention(request):
         add_flash(
             request, "error", "Управлять настройкой хранения заданий могут только администратор и владелец пространства"
         )
-        return RedirectResponse("/app/tasks", status_code=302)
+        return RedirectResponse("/tasks", status_code=302)
 
     new_active = not task.is_active
     if new_active:
@@ -596,17 +596,17 @@ async def task_toggle(
         blocked = await _can_activate(tenant_id, task.job_type, linked, task.agent_scenario_id, payload=task.payload)
         if blocked is not None:
             add_flash(request, "error", f"Задача «{task.name}» не активирована: {blocked}")
-            return RedirectResponse("/app/tasks", status_code=302)
+            return RedirectResponse("/tasks", status_code=302)
         if task.job_type == "analyze" and isinstance(task.payload, dict) and task.payload.get("collect_before_analyze"):
             scenario_block = await _unified_analysis_scenario_block(tenant_id, task.agent_scenario_id)
             if scenario_block is not None:
                 add_flash(request, "error", f"Для запуска анализа соцсетей {scenario_block}")
-                return RedirectResponse("/app/tasks", status_code=302)
+                return RedirectResponse("/tasks", status_code=302)
 
     await AgentTask.objects.update_by_id(task.id, is_active=new_active)
     action = "активирована" if new_active else "деактивирована"
     add_flash(request, "success", f"Задача «{task.name}» {action}")
-    return RedirectResponse("/app/tasks", status_code=302)
+    return RedirectResponse("/tasks", status_code=302)
 
 
 @router.post("/{task_id}/run-now")
@@ -617,7 +617,7 @@ async def task_run_now(
     tenant_id: int | None = Form(default=None),
     return_to_detail: str = Form(""),
 ):
-    back = f"/app/tasks/{task_id}" if return_to_detail == "1" else "/app/tasks"
+    back = f"/tasks/{task_id}" if return_to_detail == "1" else "/tasks"
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
         return RedirectResponse(back, status_code=302)
@@ -632,17 +632,17 @@ async def task_run_now(
     task = await AgentTask.objects.get(id=task_id, tenant_id=tenant_id)
     if task is None:
         add_flash(request, "error", "Задача не найдена")
-        return RedirectResponse("/app/tasks", status_code=302)
+        return RedirectResponse("/tasks", status_code=302)
     if task.job_type == "prune" and not _can_manage_job_retention(request):
         add_flash(
             request, "error", "Запускать настройку хранения заданий могут только администратор и владелец пространства"
         )
-        return RedirectResponse("/app/tasks", status_code=302)
+        return RedirectResponse("/tasks", status_code=302)
     if task.job_type == "analyze" and isinstance(task.payload, dict) and task.payload.get("collect_before_analyze"):
         scenario_block = await _unified_analysis_scenario_block(tenant_id, task.agent_scenario_id)
         if scenario_block is not None:
             add_flash(request, "error", f"Для запуска анализа соцсетей {scenario_block}")
-            return RedirectResponse("/app/tasks", status_code=302)
+            return RedirectResponse("/tasks", status_code=302)
 
     # A manual run replaces the task's unfinished work: the admission boundary
     # deletes that task's pending/running jobs before inserting the new one. A
@@ -659,7 +659,7 @@ async def task_run_now(
     job_id = (outcome or {}).get("job_id")
     if not job_id:
         return RedirectResponse(back, status_code=302)
-    return RedirectResponse(back if return_to_detail == "1" else f"/app/tasks?job_id={job_id}", status_code=302)
+    return RedirectResponse(back if return_to_detail == "1" else f"/tasks?job_id={job_id}", status_code=302)
 
 
 @router.post("/{task_id}/retry-analysis")
@@ -669,7 +669,7 @@ async def task_retry_analysis(
     token: str = Form("", alias="_csrf"),
 ):
     """Reset exhausted rows and queue a retry within this analysis task's scope."""
-    back = f"/app/tasks/{task_id}"
+    back = f"/tasks/{task_id}"
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
         return RedirectResponse(back, status_code=302)
@@ -679,7 +679,7 @@ async def task_retry_analysis(
     tenant_id = getattr(request.state, "tenant_id", None)
     if type(tenant_id) is not int:
         add_flash(request, "error", "Задача не найдена")
-        return RedirectResponse("/app/tasks", status_code=302)
+        return RedirectResponse("/tasks", status_code=302)
     task = await AgentTask.objects.get(id=task_id, tenant_id=tenant_id)
     if task is None or task.job_type != "analyze":
         add_flash(request, "error", "Повторный анализ доступен только для задачи анализа соцсетей")
@@ -718,7 +718,7 @@ async def task_send_generated_digest(
     token: str = Form("", alias="_csrf"),
 ):
     """Send one already generated task digest after a separate confirmation."""
-    back = f"/app/tasks/{task_id}"
+    back = f"/tasks/{task_id}"
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
         return RedirectResponse(back, status_code=302)
@@ -826,7 +826,7 @@ async def task_update(
     token: str = Form("", alias="_csrf"),
     tenant_id: int | None = Form(default=None),
 ):
-    back = f"/app/tasks/{task_id}/edit" if return_to_detail == "1" else "/app/tasks"
+    back = f"/tasks/{task_id}/edit" if return_to_detail == "1" else "/tasks"
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
         return RedirectResponse(back, status_code=302)
@@ -856,7 +856,7 @@ async def task_update(
         add_flash(
             request, "error", "Управлять настройкой хранения заданий могут только администратор и владелец пространства"
         )
-        return RedirectResponse("/app/tasks", status_code=302)
+        return RedirectResponse("/tasks", status_code=302)
 
     cron_expr = cron_expr.strip()
 
@@ -1122,13 +1122,13 @@ async def task_update(
             add_flash(request, "success", f"Задача «{name}» обновлена и поставлена в очередь на выполнение")
         job_id = (outcome or {}).get("job_id")
         if return_to_detail == "1":
-            return RedirectResponse(f"/app/tasks/{task_id}", status_code=302)
+            return RedirectResponse(f"/tasks/{task_id}", status_code=302)
         if not job_id:
-            return RedirectResponse("/app/tasks", status_code=302)
-        return RedirectResponse(f"/app/tasks?job_id={job_id}", status_code=302)
+            return RedirectResponse("/tasks", status_code=302)
+        return RedirectResponse(f"/tasks?job_id={job_id}", status_code=302)
     else:
         add_flash(request, "success", f"Задача «{name}» обновлена")
-    return RedirectResponse(f"/app/tasks/{task_id}" if return_to_detail == "1" else "/app/tasks", status_code=302)
+    return RedirectResponse(f"/tasks/{task_id}" if return_to_detail == "1" else "/tasks", status_code=302)
 
 
 @router.post("/{task_id}/delete")
@@ -1140,23 +1140,23 @@ async def task_delete(
 ):
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/app/tasks", status_code=302)
+        return RedirectResponse("/tasks", status_code=302)
 
     tenant_id = action_tenant_id(request, tenant_id)
 
-    denied = guard_web(request, "agenttask", "delete", back="/app/tasks")
+    denied = guard_web(request, "agenttask", "delete", back="/tasks")
     if denied is not None:
         return denied
 
     task = await AgentTask.objects.get(id=task_id, tenant_id=tenant_id)
     if task is None:
         add_flash(request, "error", "Задача не найдена")
-        return RedirectResponse("/app/tasks", status_code=302)
+        return RedirectResponse("/tasks", status_code=302)
 
     task_name = task.name
     await AgentTask.objects.delete(id=task_id)
     add_flash(request, "success", f"Задача «{task_name}» удалена")
-    return RedirectResponse("/app/tasks", status_code=302)
+    return RedirectResponse("/tasks", status_code=302)
 
 
 __all__ = [name for name in globals() if not name.startswith("__")]

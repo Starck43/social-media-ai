@@ -1,10 +1,10 @@
 """Communication unified inbox, triage, outbox, and contact reconciliation router (P12-T04, P15-T03, P15-T04, P20-T09).
 
-Provides `/app/communications` with unified inbox tabs (`inbox`, `outbox`, `contacts_merge`),
+Provides `/communications` with unified inbox tabs (`inbox`, `outbox`, `contacts_merge`),
 metadata-only thread/message filtering, inbox triage classification (`needs_reply`, `fyi`,
 `can_wait`, `uncertain`) with editable proposals and user decision overrides (`P20-T09`),
 chronological thread view with channel badges and unavailable-original indicator (`TZ 2.5`),
-and evidence drawer handoff (`data_boundary` respected). Also mounts `/app/contacts/merge` (`P15-T03`).
+and evidence drawer handoff (`data_boundary` respected). Also mounts `/contacts/merge` (`P15-T03`).
 """
 
 from __future__ import annotations
@@ -220,4 +220,4 @@ async def update_thread_triage_decision(
     accept = request.headers.get("accept", "")
     if "application/json" in accept:
         return JSONResponse({"ok": True, "decision": decision}, status_code=200)
-    return RedirectResponse(url=f"/app/communications?tab=inbox&thread_id={thread_id}", status_code=303)
+    return RedirectResponse(url=f"/communications?tab=inbox&thread_id={thread_id}", status_code=303)

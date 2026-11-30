@@ -59,7 +59,7 @@ async def source_client(monkeypatch):
 async def test_sources_route_gates_before_listing_connections(source_client):
     source_client.grants.discard(("source", routes.ActionType.VIEW))
 
-    response = await source_client.client.get("/task-hub/sources")
+    response = await source_client.client.get("/tasks/sources")
 
     assert response.status_code == 403
     source_client.service.connections.assert_not_awaited()
@@ -75,7 +75,7 @@ async def test_sources_route_uses_selected_connection_and_passes_cursor(source_c
         "next_cursor": "next",
     }
 
-    response = await source_client.client.get("/task-hub/sources?cursor=next")
+    response = await source_client.client.get("/tasks/sources?cursor=next")
 
     assert response.status_code == 200
     assert response.json()["template"] == "web/task_sources.html"
@@ -95,12 +95,12 @@ async def test_sources_route_uses_selected_connection_and_passes_cursor(source_c
 async def test_source_consent_rejects_invalid_or_duplicate_forms_before_mutation(source_client, data, status):
     if isinstance(data, list):
         response = await source_client.client.post(
-            "/task-hub/sources/3",
+            "/tasks/sources/3",
             content=urlencode(data),
             headers={"content-type": "application/x-www-form-urlencoded"},
         )
     else:
-        response = await source_client.client.post("/task-hub/sources/3", data=data)
+        response = await source_client.client.post("/tasks/sources/3", data=data)
 
     assert response.status_code == status
     source_client.service.configure.assert_not_awaited()
@@ -110,7 +110,7 @@ async def test_source_consent_rejects_invalid_or_duplicate_forms_before_mutation
 async def test_source_consent_requires_both_planner_and_source_create_rights(source_client):
     source_client.grants.discard(("source", routes.ActionType.CREATE))
 
-    response = await source_client.client.post("/task-hub/sources/3", data={"_csrf": "ok", "enabled": "yes"})
+    response = await source_client.client.post("/tasks/sources/3", data={"_csrf": "ok", "enabled": "yes"})
 
     assert response.status_code == 403
     source_client.service.configure.assert_not_awaited()
@@ -119,10 +119,10 @@ async def test_source_consent_requires_both_planner_and_source_create_rights(sou
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("enabled", "selected"), [("yes", True), ("no", False)])
 async def test_source_consent_post_calls_owner_service_and_never_requests_write(enabled, selected, source_client):
-    response = await source_client.client.post("/task-hub/sources/3", data={"_csrf": "ok", "enabled": enabled})
+    response = await source_client.client.post("/tasks/sources/3", data={"_csrf": "ok", "enabled": enabled})
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/app/task-hub/sources"
+    assert response.headers["location"] == "/tasks/sources"
     source_client.service.configure.assert_awaited_once_with(3, enabled=enabled == "yes", selected=selected)
 
 
@@ -179,7 +179,7 @@ async def test_today_keeps_unavailable_connected_task_source_visible(state, capt
 
     item = next(row for row in section.items if row["kind"] == "external_task_source")
     assert item["stale_or_unavailable"] is True
-    assert item["href"] == "/app/task-hub/sources"
+    assert item["href"] == "/tasks/sources"
     assert caption in item["title"].lower()
     assert repository.requested_limit == 5
 

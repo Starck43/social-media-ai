@@ -49,7 +49,7 @@ def _dashboard(can_open_chat: bool, **overrides) -> str:
         "jobs": False,
     }
     request = SimpleNamespace(
-        url=SimpleNamespace(path="/app/", query=""),
+        url=SimpleNamespace(path="/", query=""),
         query_params={},
     )
     context = {
@@ -83,11 +83,11 @@ def test_overview_foregrounds_chat_only_when_permission_allows_it():
     denied = _dashboard(False)
 
     assert "data-home-chat-primary" in allowed
-    assert 'href="/app/chat"' in allowed
-    assert allowed.count('href="/app/chat"') == 1
+    assert 'href="/chat"' in allowed
+    assert allowed.count('href="/chat"') == 1
     assert "Начните с разговора" in allowed
     assert "Начните с разговора" not in denied
-    assert 'href="/app/chat"' not in denied
+    assert 'href="/chat"' not in denied
     assert "data-home-chat" not in denied
     assert "Сегодня" in allowed
     assert "data-home-results" in allowed
@@ -120,7 +120,7 @@ def test_overview_results_render_coverage_bars():
         {
             "id": 1,
             "kind": "analysis",
-            "href": "/app/analytics/1",
+            "href": "/analytics/1",
             "created_at": "2026-01-01 10:00",
             "title": "Полный охват",
             "summary": "",
@@ -131,7 +131,7 @@ def test_overview_results_render_coverage_bars():
         {
             "id": 2,
             "kind": "analysis",
-            "href": "/app/analytics/2",
+            "href": "/analytics/2",
             "created_at": "2026-01-01 11:00",
             "title": "Неполный охват",
             "summary": "",

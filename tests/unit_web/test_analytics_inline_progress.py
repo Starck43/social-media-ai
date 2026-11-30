@@ -42,10 +42,10 @@ def functions(*names):
 def test_task_detail_is_a_safe_back_target_but_nested_task_routes_are_rejected():
     scope = functions("_safe_analytics_return", "_analysis_back_label")
     scope.update(re=re, unquote=unquote, urlsplit=urlsplit)
-    assert scope["_safe_analytics_return"]("/app/tasks/51") == "/app/tasks/51"
-    assert scope["_analysis_back_label"]("/app/tasks/51") == "К задаче"
-    assert scope["_safe_analytics_return"]("/app/tasks/51/edit") is None
-    assert scope["_safe_analytics_return"]("//evil.example/app/tasks/51") is None
+    assert scope["_safe_analytics_return"]("/tasks/51") == "/tasks/51"
+    assert scope["_analysis_back_label"]("/tasks/51") == "К задаче"
+    assert scope["_safe_analytics_return"]("/tasks/51/edit") is None
+    assert scope["_safe_analytics_return"]("//evil.example/tasks/51") is None
 
 
 def retry_scope(job, *, other_jobs=()):
@@ -89,7 +89,7 @@ def retry_scope(job, *, other_jobs=()):
         },
         perms_can=lambda *_args: False,
         _safe_analytics_return=lambda value: (
-            value if isinstance(value, str) and value.startswith("/app/") and not value.startswith("//") else None
+            value if isinstance(value, str) and value.startswith("/") and not value.startswith("//") else None
         ),
         _analytics_url=lambda _request, path, **kwargs: path + "?return_to=" + kwargs.get("return_to", ""),
         render_analysis=lambda *_args, **_kwargs: {"display_title": "saved"},
@@ -135,7 +135,7 @@ async def test_retry_context_accepts_only_exact_task_tenant_source_and_window():
     assert query.filters == {"id": 20, "tenant_id": 7}
     assert context["job_id"] == 20
     assert context["status"] == "pending"
-    assert context["poll_url"] == "/app/analytics/1127/retry-status?retry_job_id=20"
+    assert context["poll_url"] == "/analytics/1127/retry-status?retry_job_id=20"
     assert context["available"] is True
     count.assert_awaited_once_with(2939, **parse_staged_window(window))
     source_jobs.assert_awaited_once_with(2939, limit=20)
@@ -228,7 +228,7 @@ async def test_saved_retry_results_match_identity_only_by_source_date_and_window
         "content_window_end": data.get("end"),
     }
     context = await scope["_analysis_retry_context"](
-        NS(), row, display, retry_job_id=20, origin_url="/app/analytics/1127"
+        NS(), row, display, retry_job_id=20, origin_url="/analytics/1127"
     )
     assert context["saved_analyses"][0]["same_identity"] is True
     assert context["saved_analyses"][1]["same_identity"] is False
@@ -343,7 +343,7 @@ def render_status(retry):
 
 def test_retry_partial_polls_only_active_state_and_shows_task_guidance():
     active = {
-        "poll_url": "/app/analytics/1127/retry-status?retry_job_id=20",
+        "poll_url": "/analytics/1127/retry-status?retry_job_id=20",
         "status": "running",
         "adoptable_job_id": None,
         "progress": {"label": "Выполняется", "percent": 40, "processed": 2, "total": 5},
@@ -357,7 +357,7 @@ def test_retry_partial_polls_only_active_state_and_shows_task_guidance():
         "task_links": [{"id": 51, "name": "Daily analysis"}],
     }
     html = render_status(active)
-    assert 'hx-get="/app/analytics/1127/retry-status?retry_job_id=20"' in html
+    assert 'hx-get="/analytics/1127/retry-status?retry_job_id=20"' in html
     assert "Выполняется" in html
     assert "Daily analysis" in html
     assert "Job #" not in html
@@ -371,11 +371,11 @@ def test_retry_partial_polls_only_active_state_and_shows_task_guidance():
         **active,
         "status": None,
         "progress": None,
-        "poll_url": "/app/analytics/1127/retry-status?watch_active=1",
+        "poll_url": "/analytics/1127/retry-status?watch_active=1",
         "blocking": [{"status": "pending", "progress": {"label": "В очереди"}}],
     }
     html = render_status(watching)
-    assert 'hx-get="/app/analytics/1127/retry-status?watch_active=1"' in html
+    assert 'hx-get="/analytics/1127/retry-status?watch_active=1"' in html
     assert "В очереди" in html
 
 
@@ -395,12 +395,12 @@ def test_retry_partial_offers_only_explicit_resume_form_for_adoptable_job():
         "task_links": [],
     }
     html = render_status(retry)
-    assert 'action="/app/analytics/1127/retry/1763/resume"' in html
+    assert 'action="/analytics/1127/retry/1763/resume"' in html
     assert 'name="_csrf" value="token"' in html
     assert "Запустить ожидающий анализ" in html
     retry["blocking"] = [{"job_id": 8, "progress": {"label": "В очереди"}}]
     html = render_status(retry)
-    assert 'action="/app/analytics/1127/retry/1763/resume"' not in html
+    assert 'action="/analytics/1127/retry/1763/resume"' not in html
     assert "Предыдущий запуск по задаче анализа" in html
     assert "В очереди" in html
     assert "Job #" not in html
@@ -661,7 +661,7 @@ async def test_resume_route_only_launches_after_authenticated_manager_ack(denied
             manager.adopt_pending_analysis_retry.assert_not_awaited()
         return
     assert launched == [(1763, {"allow_retry": False}, 1)]
-    assert response.url == "/app/analytics/1127?retry_job_id=1763"
+    assert response.url == "/analytics/1127?retry_job_id=1763"
 
 
 @pytest.mark.asyncio
@@ -696,7 +696,7 @@ async def test_retry_status_requires_analytics_view_and_refreshes_only_terminal_
         AIAnalytics=analytics,
         tenant_scope=lambda _tenant_id: nullcontext(),
         render_analysis=lambda *_args, **_kwargs: {"title": "analysis"},
-        _safe_analytics_return=lambda value: value if isinstance(value, str) and value.startswith("/app/analytics/") else None,
+        _safe_analytics_return=lambda value: value if isinstance(value, str) and value.startswith("/analytics/") else None,
         _analysis_retry_context=AsyncMock(return_value={"status": "done"}),
         render=lambda *_args, **_kwargs: NS(headers={}),
     )
@@ -718,7 +718,7 @@ async def test_retry_status_requires_analytics_view_and_refreshes_only_terminal_
 
     scope["_analysis_retry_context"].return_value = {
         "status": None,
-        "poll_url": "/app/analytics/1127/retry-status?watch_active=1",
+        "poll_url": "/analytics/1127/retry-status?watch_active=1",
     }
     response = await scope["analytics_retry_status"](request, 1127)
     assert "HX-Refresh" not in response.headers
@@ -728,7 +728,7 @@ async def test_retry_status_requires_analytics_view_and_refreshes_only_terminal_
     response = await scope["analytics_retry_status"](request, 1127)
     assert response.headers["HX-Refresh"] == "true"
 
-    result_url = "/app/analytics/1140?return_to=%2Fapp%2Fanalytics%2F1127"
+    result_url = "/analytics/1140?return_to=%2Fapp%2Fanalytics%2F1127"
     scope["_analysis_retry_context"].return_value = {
         "status": "done",
         "poll_url": None,

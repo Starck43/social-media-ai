@@ -1,4 +1,4 @@
-"""Open invites on the team tab and their revocation (`/app/settings/invites/{id}/revoke`).
+"""Open invites on the team tab and their revocation (`/settings/invites/{id}/revoke`).
 
 Someone who manages the workspace sees every invite that can still be redeemed
 — its level, when it was issued, until when it works and how many uses are
@@ -26,14 +26,14 @@ from tests.web.test_web_settings import (
     _register,
 )
 
-CODE_RE = re.compile(r"/app/invite\?code=([A-Z0-9-]+)")
-REVOKE_RE = re.compile(r'action="/app/settings/invites/(\d+)/revoke"')
+CODE_RE = re.compile(r"/invite\?code=([A-Z0-9-]+)")
+REVOKE_RE = re.compile(r'action="/settings/invites/(\d+)/revoke"')
 
 
 async def _issue(client, role: str, days: int = 7) -> str:
-    token = await _csrf(client, "/app/settings?tab=team")
-    await client.post("/app/settings/invites", data={"role": role, "days": str(days), "_csrf": token})
-    resp = await client.get("/app/settings/invites")
+    token = await _csrf(client, "/settings?tab=team")
+    await client.post("/settings/invites", data={"role": role, "days": str(days), "_csrf": token})
+    resp = await client.get("/settings/invites")
     match = CODE_RE.search(resp.text)
     assert match, "the issued link is shown in the on-demand invitation dialog"
     return match.group(1)
@@ -44,13 +44,13 @@ async def _revoke(client, invite_id: int):
 
     The POST answers 302 to `?tab=team&invite_dialog=1`: the page there carries
     the flash, while the open-invite list lives in the on-demand dialog
-    `/app/settings/invites`, which the browser loads next. Both are fetched in
+    `/settings/invites`, which the browser loads next. Both are fetched in
     that order — the redirect target must be followed as one request, because a
     separate `?tab=team` GET afterwards consumes the flash with nothing to show.
     """
-    token = await _csrf(client, "/app/settings?tab=team")
-    page = await client.post(f"/app/settings/invites/{invite_id}/revoke", data={"_csrf": token}, follow_redirects=True)
-    return page, await client.get("/app/settings/invites")
+    token = await _csrf(client, "/settings?tab=team")
+    page = await client.post(f"/settings/invites/{invite_id}/revoke", data={"_csrf": token}, follow_redirects=True)
+    return page, await client.get("/settings/invites")
 
 
 async def _new_user(prefix: str) -> User:
@@ -73,15 +73,15 @@ async def test_owner_sees_open_invites_and_a_revoked_code_no_longer_joins() -> N
     try:
         async with await _client() as c:
             owner, tenant_id = await _register(c, "InvLsOwn")
-            empty = await c.get("/app/settings?tab=team")
+            empty = await c.get("/settings?tab=team")
             assert "data-open-invites" not in empty.text
 
             code = await _issue(c, "analyst", days=1)
             await _issue(c, "manager")
-            team = await c.get("/app/settings?tab=team")
+            team = await c.get("/settings?tab=team")
             assert "data-open-invites" not in team.text
-            assert 'action="/app/settings/invites"' not in team.text
-            page = await c.get("/app/settings/invites")
+            assert 'action="/settings/invites"' not in team.text
+            page = await c.get("/settings/invites")
             assert "Активные приглашения" in page.text
             ids = [int(i) for i in REVOKE_RE.findall(page.text)]
             assert len(ids) == 2
@@ -104,8 +104,8 @@ async def test_owner_sees_open_invites_and_a_revoked_code_no_longer_joins() -> N
         async with await _client() as c:
             guest = await _new_user("InvLsGuest")
             await _login(c, guest.username)
-            token = await _csrf(c, f"/app/invite?code={code}")
-            joined = await c.post("/app/invite", data={"code": code, "_csrf": token})
+            token = await _csrf(c, f"/invite?code={code}")
+            joined = await c.post("/invite", data={"code": code, "_csrf": token})
             assert joined.status_code == 400
             assert "Код не найден, истёк или уже использован" in joined.text
 
@@ -127,8 +127,8 @@ async def test_a_used_invite_leaves_the_list() -> None:
         async with await _client() as c:
             guest = await _new_user("InvUsedGuest")
             await _login(c, guest.username)
-            token = await _csrf(c, f"/app/invite?code={code}")
-            joined = await c.post("/app/invite", data={"code": code, "_csrf": token})
+            token = await _csrf(c, f"/invite?code={code}")
+            joined = await c.post("/invite", data={"code": code, "_csrf": token})
             assert joined.status_code == 200
 
         assert await TenantInviteManager().open_for_tenant(tenant_id) == []
@@ -171,10 +171,10 @@ async def test_a_member_who_does_not_manage_the_workspace_sees_no_list_and_canno
 
         async with await _client() as c:
             await _login(c, viewer.username)
-            page = await c.get("/app/settings?tab=team")
+            page = await c.get("/settings?tab=team")
             assert "data-open-invites" not in page.text
             assert not REVOKE_RE.search(page.text)
-            partial = await c.get("/app/settings/invites")
+            partial = await c.get("/settings/invites")
             assert partial.status_code == 403
             assert not REVOKE_RE.search(partial.text)
             resp, _ = await _revoke(c, invite_id)

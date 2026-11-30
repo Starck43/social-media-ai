@@ -43,7 +43,7 @@ async def test_permitted_roles_reach_the_canonical_editor(monkeypatch, role, edi
     monkeypatch.setattr("app.services.planner.legacy_migration.project_legacy_task", project)
     monkeypatch.setattr("app.core.tenant_context.current_tenant_id", lambda: 5)
     response = await task_surface.legacy_task_link(FakeRequest(), "agent", 2114, edit=edit)
-    expected = "/app/task-hub/items/2114" + ("?edit=1#task-editor-summary" if edit else "")
+    expected = "/tasks/2114" + ("?edit=1#task-editor-summary" if edit else "")
     assert response.status_code == 302 and response.headers["location"] == expected
 
 

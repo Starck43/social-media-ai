@@ -1,4 +1,4 @@
-"""Scenario wizard `/app/scenarios/new` and preview (docs/platform/API.md).
+"""Scenario wizard `/scenarios/new` and preview (docs/platform/API.md).
 
 The wizard is the JSON-free way to create a scenario: the user ticks analysis
 and content types, the scope is generated for them, and the preview shows the
@@ -51,7 +51,7 @@ async def test_wizard_is_three_steps_below_the_admin_role() -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "WizNew")
         try:
-            page = await client.get("/app/scenarios/new")
+            page = await client.get("/scenarios/new")
             assert page.status_code == 200
             for label in ("Интерес", "Промпт", "Модели"):
                 assert label in page.text
@@ -82,7 +82,7 @@ async def test_platform_admin_does_not_gain_workspace_wizard_access() -> None:
             await User.objects.filter(id=member.id).update(role_id=role.id)
             await _login(client, member.username)
 
-            page = await client.get("/app/scenarios/new")
+            page = await client.get("/scenarios/new")
             assert page.status_code == 302
         finally:
             await _drop(member, None)
@@ -96,7 +96,7 @@ async def test_wizard_create_persists_scenario() -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "WizCreate")
         try:
-            page = await client.get("/app/scenarios/new")
+            page = await client.get("/scenarios/new")
             form = {
                 "_csrf": CSRF_RE.search(page.text).group(1),
                 "name": _name("wizard-created"),
@@ -104,7 +104,7 @@ async def test_wizard_create_persists_scenario() -> None:
                 "analysis_types": ["sentiment", "keywords"],
                 "base_prompt": "Проанализируй {text} из {platform}",
             }
-            resp = await client.post("/app/scenarios/new", data=form)
+            resp = await client.post("/scenarios/new", data=form)
             assert resp.status_code == 200
             assert "создан" in resp.text.lower()
 
@@ -126,7 +126,7 @@ async def test_preview_returns_final_prompt_fragment() -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "WizPrev")
         try:
-            page = await client.get("/app/scenarios/new")
+            page = await client.get("/scenarios/new")
             csrf = CSRF_RE.search(page.text).group(1)
             form = {
                 "name": "p",
@@ -135,7 +135,7 @@ async def test_preview_returns_final_prompt_fragment() -> None:
                 "base_prompt": "Тональность из {platform}",
                 "_csrf": csrf,
             }
-            resp = await client.post("/app/scenarios/preview", data=form)
+            resp = await client.post("/scenarios/preview", data=form)
             assert resp.status_code == 200
             assert "analysis_title" in resp.text, "COMMON_FIELDS must show in the preview"
             assert "sentiment_score" in resp.text, "analysis-type schema must show in the preview"
@@ -158,7 +158,7 @@ async def test_edit_wizard_preserves_analysis_types_and_scope() -> None:
             scope={"sentiment": {"categories": ["Позитивный", "Негативный"]}, "brand": "Acme"},
         )
         try:
-            page = await client.get(f"/app/scenarios/{scenario_id}")
+            page = await client.get(f"/scenarios/{scenario_id}")
             form = {
                 m.group(1): m.group(2) or ""
                 for m in __import__("re").finditer(r'<input[^>]*name="([a-z_0-9]+)"[^>]*value="([^"]*)"', page.text)
@@ -172,7 +172,7 @@ async def test_edit_wizard_preserves_analysis_types_and_scope() -> None:
             form["content_types"] = "posts"
             form["is_active"] = "on"
 
-            resp = await client.post(f"/app/scenarios/{scenario_id}", data=form)
+            resp = await client.post(f"/scenarios/{scenario_id}", data=form)
             assert resp.status_code == 200
             assert "сохран" in resp.text.lower()
 
@@ -198,11 +198,11 @@ async def test_wizard_requires_create_permission() -> None:
         async with await _client() as m:
             await _login(m, member.username)
             # The create page is gated: a viewer must not get the form.
-            page = await m.get("/app/scenarios/new")
+            page = await m.get("/scenarios/new")
             assert 'name="content_types"' not in page.text
 
             form = {"name": "sneaky", "analysis_types": ["sentiment"], "_csrf": CSRF_RE.search(page.text).group(1)}
-            resp = await m.post("/app/scenarios/new", data=form)
+            resp = await m.post("/scenarios/new", data=form)
 
             from app.core.tenant_context import tenant_scope
             from app.models import AgentScenario
@@ -221,7 +221,7 @@ async def test_wizard_create_persists_media_overrides() -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "WizMedia")
         try:
-            page = await client.get("/app/scenarios/new")
+            page = await client.get("/scenarios/new")
             form = {
                 "_csrf": CSRF_RE.search(page.text).group(1),
                 "name": _name("wizard-media"),
@@ -231,7 +231,7 @@ async def test_wizard_create_persists_media_overrides() -> None:
                 "summary_prompt": "Резюме",
                 "base_prompt": "Базовый {platform}",
             }
-            resp = await client.post("/app/scenarios/new", data=form)
+            resp = await client.post("/scenarios/new", data=form)
             assert resp.status_code == 200
             assert "создан" in resp.text.lower()
 
@@ -251,10 +251,10 @@ async def test_suggest_prompt_falls_back_when_no_model_answers() -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "WizSuggest")
         try:
-            page = await client.get("/app/scenarios/new")
+            page = await client.get("/scenarios/new")
             csrf = CSRF_RE.search(page.text).group(1)
             resp = await client.post(
-                "/app/scenarios/suggest-prompt",
+                "/scenarios/suggest-prompt",
                 data={"description": "следить за брендом", "_csrf": csrf},
             )
             assert resp.status_code == 200
@@ -281,7 +281,7 @@ async def test_wizard_starts_from_remembered_preferences() -> None:
             with tenant_scope(tenant_id):
                 await scenario_prefs.remember(brands=["Fanta"])
 
-            page = await client.get("/app/scenarios/new")
+            page = await client.get("/scenarios/new")
             assert page.status_code == 200
             assert "Fanta" in page.text, "the remembered brand list must be pre-filled"
         finally:

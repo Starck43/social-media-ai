@@ -258,7 +258,7 @@ async def test_http_history_access_and_web_csrf_with_real_database(version_world
                 "expected_revision_id": str(second.current_revision_id),
                 "expected_updated_at": second.updated_at.isoformat(),
             }
-            restore_url = f"/app/documents/manage/{doc.id}/restore/{doc.current_revision_id}"
+            restore_url = f"/documents/manage/{doc.id}/restore/{doc.current_revision_id}"
             assert (await client.post(restore_url, data={**form, "_csrf": "invalid"})).status_code == 403
             assert (await document_service.get(doc.id, boundary="local_only")).version == 2
             response = await client.post(restore_url, data={**form, "_csrf": app.state.csrf_manager.generate_token()})

@@ -25,5 +25,5 @@ def test_onec_catalog_and_card_point_to_dedicated_flow():
         )
     ]
     html = environment().get_template("web/settings.html").render(**ctx)
-    assert 'href="/app/settings/onec"' in html
-    assert "/app/settings/workspace-connections" not in html
+    assert 'href="/settings/onec"' in html
+    assert "/settings/workspace-connections" not in html

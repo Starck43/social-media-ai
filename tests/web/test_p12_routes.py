@@ -3,7 +3,7 @@
 P12-T03, P12-T04 and P12-T05 each shipped a handler and a template behind a
 "Zero-Conflict" rule that forbade touching `app/web/__init__.py`. Their unit
 tests import the handler module directly with substituted dependencies, so a
-green suite proved "the function renders a template" while `/app/cases` and its
+green suite proved "the function renders a template" while `/cases` and its
 siblings returned 404 in the running application (found 2026-11-02).
 
 These tests ask the assembled application for each path through the ASGI stack.
@@ -21,7 +21,7 @@ from httpx import ASGITransport, AsyncClient
 from app.main import create_application
 from tests.shared.account_cleanup import purge_account  # noqa: E402
 
-P12_PAGES = ("/app/knowledge", "/app/documents", "/app/communications", "/app/followups", "/app/cases")
+P12_PAGES = ("/knowledge", "/documents", "/communications", "/followups", "/cases")
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -65,12 +65,12 @@ async def _signed_in_client() -> tuple[AsyncClient, str]:
     app = create_application()
     client = AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=True)
     username = f"web{secrets.token_hex(4)}"
-    page = await client.get("/app/register")
+    page = await client.get("/register")
     assert page.status_code == 200
     match = CSRF_RE.search(page.text)
-    assert match, "no csrf input on /app/register"
+    assert match, "no csrf input on /register"
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",

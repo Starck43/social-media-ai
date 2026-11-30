@@ -91,5 +91,5 @@ async def folder_permissions_save(request: Request, connection_id: int):
     except DBAPIError:
         raise _error(503) from None
     return RedirectResponse(
-        f"/app/knowledge/folders/{connection_id}/permissions", status_code=303, headers={"Cache-Control": "no-store"}
+        f"/knowledge/folders/{connection_id}/permissions", status_code=303, headers={"Cache-Control": "no-store"}
     )

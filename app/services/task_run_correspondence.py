@@ -149,7 +149,7 @@ async def visible_message_groups(session, run, identity):
         .where(*visible_messages(identity[0], allowed, {message for group in groups for message in group}))
     )
     links = {
-        message: {"id": message, **({"url": f"/app/communications?thread_id={thread}"} if thread is not None else {})}
+        message: {"id": message, **({"url": f"/communications?thread_id={thread}"} if thread is not None else {})}
         for message, thread in rows
     }
     return [

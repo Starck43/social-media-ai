@@ -114,7 +114,7 @@ async def file_catalog_page(
         }
         if lifecycle_filter is not None:
             params["lifecycle"] = lifecycle_filter
-        next_url = "/app/knowledge/files?" + urlencode(params)
+        next_url = "/knowledge/files?" + urlencode(params)
     return _render_catalog(
         request,
         "web/file_catalog.html",

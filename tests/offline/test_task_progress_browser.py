@@ -47,7 +47,7 @@ class TaskProgressBrowser(unittest.TestCase):
                 with self.subTest(width=width,state=state):
                     self.open(state)
                     self.assertEqual(self.page.locator('#task-run-sources a').count(),3)
-                    self.assertEqual(self.page.locator('#task-run-progress a[href^="/app/sources/"]').count(),0)
+                    self.assertEqual(self.page.locator('#task-run-progress a[href^="/sources/"]').count(),0)
                     self.assertEqual(self.page.locator('[role=progressbar]').count(),2)
                     self.assertNotIn('Источники этого запуска',self.page.inner_text('body'))
                     self.assertNotIn('Дизайн-прототип',self.page.inner_text('body'))
@@ -112,9 +112,9 @@ class TaskProgressBrowser(unittest.TestCase):
         for width in (1440,390):
             self.page.set_viewport_size({'width':width,'height':1050});self.open('compact')
             self.assertEqual(self.page.locator('.run-records--compact [role=progressbar]').count(),2)
-            self.assertEqual(self.page.locator('a[href^="/app/sources/"]').count(),0)
+            self.assertEqual(self.page.locator('a[href^="/sources/"]').count(),0)
             self.assertTrue(self.page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
-            self.assertEqual(self.page.locator('a[href="/app/tasks/2027"]').count(),1)
+            self.assertEqual(self.page.locator('a[href="/tasks/2027"]').count(),1)
 
     def test_failed_detail_poll_preserves_busy_and_last_counters(self):
         self.open('analysis')

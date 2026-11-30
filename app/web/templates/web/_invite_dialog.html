@@ -26,7 +26,7 @@
             </div>
         {% endif %}
         {% if perms.can_manage_workspace(tenant.id if tenant else none) %}
-            <form method="post" action="/app/settings/invites"
+            <form method="post" action="/web/settings/invites"
                   class="mt-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 p-5">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Пригласить участника</h3>
@@ -60,7 +60,7 @@
                                 <p class="mt-1 text-slate-600 dark:text-slate-400">До {{ inv.expires }} · использовано {{ inv.uses }}</p>
                                 <p class="mt-1 text-slate-600 dark:text-slate-400">Создано {{ inv.created }}</p>
                             </div>
-                            <form method="post" action="/app/settings/invites/{{ inv.id }}/revoke" data-confirm="Отозвать приглашение? По этой ссылке больше нельзя будет вступить в пространство.">
+                            <form method="post" action="/web/settings/invites/{{ inv.id }}/revoke" data-confirm="Отозвать приглашение? По этой ссылке больше нельзя будет вступить в пространство.">
                                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                                 <button class="ui-control min-h-11 text-rose-700 dark:text-rose-300">Отозвать</button>
                             </form>

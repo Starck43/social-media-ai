@@ -49,9 +49,9 @@ async def _csrf(client: AsyncClient, path: str) -> str:
 
 async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
     username = _name(prefix)
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     response = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -68,8 +68,8 @@ async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
 
 
 async def _login(client: AsyncClient, username: str) -> None:
-    token = await _csrf(client, "/app/login")
-    response = await client.post("/app/login", data={"username": username, "password": PASSWORD, "_csrf": token})
+    token = await _csrf(client, "/login")
+    response = await client.post("/login", data={"username": username, "password": PASSWORD, "_csrf": token})
     assert response.status_code == 200
 
 
@@ -141,17 +141,17 @@ async def test_source_detail_offers_raw_cleanup_only_to_workspace_admin():
         try:
             source = await _source(tenant_id, "cleanup page source")
             await _login(owner_client, owner.username)
-            owner_page = await owner_client.get(f"/app/sources/{source.id}")
+            owner_page = await owner_client.get(f"/sources/{source.id}")
             assert owner_page.status_code == 200
-            assert f'action="/app/sources/{source.id}/delete-unprocessed"' not in owner_page.text
+            assert f'action="/sources/{source.id}/delete-unprocessed"' not in owner_page.text
 
             admin = await _admin(tenant_id)
             async with await _client() as admin_client:
                 await _login(admin_client, admin.username)
-                admin_page = await admin_client.get(f"/app/sources/{source.id}")
+                admin_page = await admin_client.get(f"/sources/{source.id}")
                 assert admin_page.status_code == 200
                 form = re.search(
-                    rf'<form[^>]*action="/app/sources/{source.id}/delete-unprocessed".*?</form>',
+                    rf'<form[^>]*action="/sources/{source.id}/delete-unprocessed".*?</form>',
                     admin_page.text,
                     re.DOTALL,
                 )
@@ -173,14 +173,14 @@ async def test_cleanup_requires_valid_csrf_and_admin_membership():
                 item = await _raw_item(tenant_id, source.id, "a")
 
             bad_csrf = await client.post(
-                f"/app/sources/{source.id}/delete-unprocessed", data={"_csrf": "invalid"}
+                f"/sources/{source.id}/delete-unprocessed", data={"_csrf": "invalid"}
             )
             assert bad_csrf.status_code == 200
             assert "Сессия истекла" in bad_csrf.text
 
-            valid_csrf = await _csrf(client, f"/app/sources/{source.id}")
+            valid_csrf = await _csrf(client, f"/sources/{source.id}")
             non_admin = await client.post(
-                f"/app/sources/{source.id}/delete-unprocessed", data={"_csrf": valid_csrf}
+                f"/sources/{source.id}/delete-unprocessed", data={"_csrf": valid_csrf}
             )
             assert non_admin.status_code == 200
             assert "только администратор" in non_admin.text
@@ -205,9 +205,9 @@ async def test_foreign_workspace_admin_cannot_clean_another_tenants_source():
             item = await _raw_item(tenant_a, source_a.id, "b")
         async with await _client() as client:
             await _login(client, admin_b.username)
-            token = await _csrf(client, "/app/sources")
+            token = await _csrf(client, "/sources")
             response = await client.post(
-                f"/app/sources/{source_a.id}/delete-unprocessed",
+                f"/sources/{source_a.id}/delete-unprocessed",
                 data={"_csrf": token, "tenant_id": str(tenant_a)},
             )
             assert response.status_code == 200
@@ -243,9 +243,9 @@ async def test_cleanup_refuses_queued_or_running_source_job(job_type: str, statu
                 )
             job_id = job.id
             await _login(client, admin.username)
-            token = await _csrf(client, f"/app/sources/{source.id}")
+            token = await _csrf(client, f"/sources/{source.id}")
             response = await client.post(
-                f"/app/sources/{source.id}/delete-unprocessed", data={"_csrf": token}
+                f"/sources/{source.id}/delete-unprocessed", data={"_csrf": token}
             )
             assert response.status_code == 200
             busy_message = "пока сбор или анализ ожидает запуска или выполняется"
@@ -286,9 +286,9 @@ async def test_cleanup_deletes_raw_rows_but_preserves_analytics_and_analysis_rec
                     analytics_id=analytics.id,
                 )
             await _login(client, admin.username)
-            token = await _csrf(client, f"/app/sources/{source.id}")
+            token = await _csrf(client, f"/sources/{source.id}")
             response = await client.post(
-                f"/app/sources/{source.id}/delete-unprocessed", data={"_csrf": token}
+                f"/sources/{source.id}/delete-unprocessed", data={"_csrf": token}
             )
             assert response.status_code == 200
             assert "Удалено необработанных записей: 2" in response.text

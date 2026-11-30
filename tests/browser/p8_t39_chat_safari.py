@@ -96,7 +96,7 @@ def _render_chat(destination: Path) -> None:
         "mobile_nav": NAV_ITEMS,
         "csrf": "fixture",
         "flashes": [],
-        "path": "/app/chat",
+        "path": "/chat",
         "section": "chat",
         "plan_labels": {},
         "_tz": "UTC",
@@ -132,7 +132,7 @@ def _render_chat(destination: Path) -> None:
       check(document.querySelector('.ui-shell'), 'existing shell renders');
       check(document.querySelector('#page-heading')?.textContent.includes('Чат с агентом'), 'chat stays primary');
       check(root.querySelectorAll('.chat-starter').length === 6, 'six starters render');
-      for (const route of ['/app/', '/app/sources', '/app/scenarios', '/app/tasks', '/app/digests']) {
+      for (const route of ['/', '/sources', '/scenarios', '/tasks', '/digests']) {
         check([...document.querySelectorAll('a')].some(a => a.getAttribute('href') === route), 'direct route ' + route);
       }
       const guidance = document.querySelector('.chat-window').textContent;

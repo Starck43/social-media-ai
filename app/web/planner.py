@@ -122,10 +122,10 @@ async def planner_page(
         "web/planner.html",
         section="tasks",
         tabs=[
-            ("planner", "Мои дела", "/app/planner"),
-            ("tasks", "Поручения агенту", "/app/tasks"),
-            ("calendar", "Календарь", "/app/task-hub/calendar"),
-            ("sources", "Задачи из сервисов", "/app/task-hub/sources"),
+            ("planner", "Мои дела", "/planner"),
+            ("tasks", "Поручения агенту", "/tasks"),
+            ("calendar", "Календарь", "/tasks/calendar"),
+            ("sources", "Задачи из сервисов", "/tasks/sources"),
         ],
         active_tab="planner",
         view=view,
@@ -184,7 +184,7 @@ async def create_task(request: Request):
     except ValidationError:
         raise HTTPException(422, "Invalid planner fields") from None
     await invoke(planner_service.create(data))
-    return RedirectResponse("/app/planner", status_code=303)
+    return RedirectResponse("/planner", status_code=303)
 
 
 @router.post("/planner/events/settings")
@@ -194,7 +194,7 @@ async def set_event_settings(request: Request):
         raise HTTPException(422, "Invalid event planning setting")
     async with async_session_maker() as session, session.begin():
         await invoke(event_planning_service.set_enabled(values["enabled"] == "on", session=session))
-    return RedirectResponse("/app/planner", status_code=303)
+    return RedirectResponse("/planner", status_code=303)
 
 
 @router.post("/planner/events/{task_id}/draft")
@@ -230,7 +230,7 @@ async def change_task(
     except ValidationError:
         raise HTTPException(422, "Invalid planner fields") from None
     await invoke(work)
-    return RedirectResponse("/app/planner", status_code=303)
+    return RedirectResponse("/planner", status_code=303)
 
 
 @router.post("/planner-reminders/{task_id}/create")
@@ -244,7 +244,7 @@ async def create_reminder(request: Request, task_id: int = Path(gt=0)):
     except ValidationError:
         raise HTTPException(422, "Invalid reminder fields") from None
     await invoke(reminder_service.create(task_id, data))
-    return RedirectResponse(f"/app/planner/{task_id}/edit#reminders", status_code=303)
+    return RedirectResponse(f"/planner/{task_id}/edit#reminders", status_code=303)
 
 
 @router.post("/planner-reminders/{reminder_id}/{operation}")
@@ -268,4 +268,4 @@ async def change_reminder(
     except ValidationError:
         raise HTTPException(422, "Invalid reminder fields") from None
     result = await invoke(work)
-    return RedirectResponse(f"/app/planner/{result.task_id}/edit#reminders", status_code=303)
+    return RedirectResponse(f"/planner/{result.task_id}/edit#reminders", status_code=303)

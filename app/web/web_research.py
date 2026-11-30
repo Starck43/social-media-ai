@@ -1,4 +1,4 @@
-"""Web UI surface for web research and public site analysis under `/app/knowledge/research` (P20-T12)."""
+"""Web UI surface for web research and public site analysis under `/knowledge/research` (P20-T12)."""
 
 from __future__ import annotations
 
@@ -72,7 +72,7 @@ async def web_research_submit(
         raise HTTPException(status_code=403, detail="Недействительный CSRF-токен")
 
     if save_evidence:
-        denied = guard_web(request, "source", ActionType.CREATE, back="/app/knowledge/research")
+        denied = guard_web(request, "source", ActionType.CREATE, back="/knowledge/research")
         if denied is not None:
             return denied
 

@@ -267,8 +267,8 @@ async def test_web_digest_send_requires_explicit_confirmation_and_create_permiss
     assert response.status_code == 302
     assert calls == [(31, 42)]
     assert permission_checks == [
-        ("digestrun", "create", "/app/tasks/31"),
-        ("digestrun", "create", "/app/tasks/31"),
+        ("digestrun", "create", "/tasks/31"),
+        ("digestrun", "create", "/tasks/31"),
     ]
 
     from fastapi.responses import RedirectResponse
@@ -276,7 +276,7 @@ async def test_web_digest_send_requires_explicit_confirmation_and_create_permiss
     monkeypatch.setattr(
         tasks,
         "guard_web",
-        lambda *_args, **_kwargs: RedirectResponse("/app/tasks/31", status_code=302),
+        lambda *_args, **_kwargs: RedirectResponse("/tasks/31", status_code=302),
     )
     denied = await tasks.task_send_generated_digest(request, task_id=31, job_id=43, confirmed="true", token="csrf")
     assert denied.status_code == 302

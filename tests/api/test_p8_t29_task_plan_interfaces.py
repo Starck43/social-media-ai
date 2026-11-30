@@ -107,7 +107,7 @@ async def test_one_off_plan_forwards_request_id_and_returns_launch_receipt(monke
             "job_id": 23,
             "status": "queued",
             "job_status": "pending",
-            "task_url": "/app/tasks/17",
+            "task_url": "/tasks/17",
         }
 
     fake_module = types.ModuleType("app.services.task_launch")
@@ -122,7 +122,7 @@ async def test_one_off_plan_forwards_request_id_and_returns_launch_receipt(monke
 
     assert observed == {"plan": _plan(), "request_id": "req-key-0001", "job_type": "collect"}
     assert response["status"] == "queued"
-    assert response["task_url"] == "/app/tasks/17"
+    assert response["task_url"] == "/tasks/17"
 
 
 @pytest.mark.parametrize(

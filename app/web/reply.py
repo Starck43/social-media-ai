@@ -1,6 +1,6 @@
 """Web reply surface (P15-T08): the form only collects text; the server owns provenance.
 
-Mounted under `/app/communications/reply`. Creating a draft and scheduling it stay
+Mounted under `/communications/reply`. Creating a draft and scheduling it stay
 two separate permissions, so a reply form cannot also approve a send.
 """
 
@@ -17,7 +17,7 @@ from app.services.communications.reply import ReplyUnavailable, create_reply_dra
 
 from .deps import ensure_csrf
 
-router = APIRouter(prefix="/app/communications/reply")
+router = APIRouter(prefix="/communications/reply")
 
 
 def _allowed(request: Request, action: str) -> bool:
@@ -63,4 +63,4 @@ async def reply_draft(
         return _response(409)
     except ReplyUnavailable:
         return _response(404)
-    return _response(201, draft=draft, decision_surface="/app/communications?tab=outbox")
+    return _response(201, draft=draft, decision_surface="/communications?tab=outbox")

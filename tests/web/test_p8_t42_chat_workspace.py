@@ -227,7 +227,7 @@ async def test_selected_task_uses_canonical_readers_and_projects_safe_snapshot(m
 
     assert response.status_code == 200
     body = json.loads(response.body)
-    assert body["task_url"] == "/app/tasks/44"
+    assert body["task_url"] == "/tasks/44"
     assert body["plan"] == {
         "goal": "Research market",
         "platforms": ["vk"],
@@ -245,8 +245,8 @@ async def test_selected_task_uses_canonical_readers_and_projects_safe_snapshot(m
         "updated_at": "now",
     }
     assert body["latest"]["analyses"] == [
-        {"title": "Summary", "url": "/app/analytics/9"},
-        {"title": "Second", "url": "/app/analytics/10"},
+        {"title": "Summary", "url": "/analytics/9"},
+        {"title": "Second", "url": "/analytics/10"},
     ]
     assert all(
         value not in response.body.decode() for value in ("must not leak", "private", "raw_error", "credential_id")

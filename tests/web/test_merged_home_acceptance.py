@@ -300,7 +300,7 @@ async def test_real_home_role_matrix_and_bounded_private_results(home, level):
     _, tenant_ids, sources = home
     async with await _client() as client:
         await _login(client, user.username)
-        page = await client.get(f"/app/?tenant_id={tenant_ids[0]}")
+        page = await client.get(f"/?tenant_id={tenant_ids[0]}")
         assert page.status_code == 200
         assert sources[0].name in page.text
         assert sources[1].name not in page.text
@@ -329,7 +329,7 @@ async def test_non_operator_cannot_widen_home_with_foreign_workspace_filter(home
     _, tenant_ids, sources = home
     async with await _client() as client:
         await _login(client, user.username)
-        page = await client.get(f"/app/?tenant_id={tenant_ids[1]}")
+        page = await client.get(f"/?tenant_id={tenant_ids[1]}")
         assert page.status_code == 200
         assert sources[0].name in page.text and sources[1].name not in page.text
 
@@ -339,7 +339,7 @@ async def test_platform_admin_cannot_use_home_filter_to_cross_workspaces(home):
     _, tenant_ids, sources = home
     async with await _client() as client:
         await _login(client, user.username)
-        page = await client.get(f"/app/?tenant_id={tenant_ids[1]}")
+        page = await client.get(f"/?tenant_id={tenant_ids[1]}")
         assert page.status_code == 200
         assert sources[0].name in page.text and sources[1].name not in page.text
 
@@ -355,14 +355,14 @@ async def test_missing_membership_rights_hides_data_and_skips_home_queries(home,
     monkeypatch.setattr(dashboard, "_recent_tasks", tasks)
     async with await _client() as client:
         await _login(client, user.username)
-        page = await client.get(f"/app/?tenant_id={tenant_ids[0]}")
+        page = await client.get(f"/?tenant_id={tenant_ids[0]}")
         assert page.status_code == 200
         assert all(source.name not in page.text for source in sources)
         assert "data-home-tasks" not in page.text and "data-home-next-step" not in page.text
-        assert 'href="/app/analytics' not in page.text and 'href="/app/sources' not in page.text
+        assert 'href="/analytics' not in page.text and 'href="/sources' not in page.text
         results.assert_not_awaited()
         tasks.assert_not_awaited()
-        assert (await client.get("/app/sources")).status_code == 403
+        assert (await client.get("/sources")).status_code == 403
 
 
 @pytest.mark.parametrize(
@@ -388,15 +388,15 @@ async def test_fixed_workspace_role_presets_bound_home_queries(home, role_code, 
             await _login(client, user.username)
             event.listen(async_engine.sync_engine, "before_cursor_execute", observe_sources)
             try:
-                page = await client.get("/app/")
+                page = await client.get("/")
             finally:
                 event.remove(async_engine.sync_engine, "before_cursor_execute", observe_sources)
             assert page.status_code == 200
             assert page.text.count('class="ui-home-task ') == expected_tasks
             assert source_reads
             assert "Статус расписаний с источниками неизвестен" not in page.text
-            assert 'href="/app/sources' in page.text
-            assert (await client.get("/app/sources")).status_code == 200
+            assert 'href="/sources' in page.text
+            assert (await client.get("/sources")).status_code == 200
     finally:
         await TenantUserManager().update_by_id(membership.id, role_id=original_role_id)
 
@@ -420,7 +420,7 @@ async def test_empty_owner_home_has_one_permitted_setup_step(home):
         await Source.objects.filter(tenant_id=sources[0].tenant_id).delete()
     async with await _client() as client:
         await _login(client, users[0].username)
-        page = await client.get("/app/")
+        page = await client.get("/")
         assert page.status_code == 200
         assert "Результатов пока нет" in page.text
         assert page.text.count("data-home-next-step") == 1

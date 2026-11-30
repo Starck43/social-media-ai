@@ -273,9 +273,9 @@ async def test_the_middleware_leaves_every_other_surface_alone():
         called.append(scope["path"])
 
     middleware = AdminScopeMiddleware(app)
-    for path in ("/app/settings", "/api/v1/ping", "/static/logo.png", "/administrator-old"):
+    for path in ("/settings", "/api/v1/ping", "/static/logo.png", "/administrator-old"):
         await middleware(_request(path), None, None)
-    assert called == ["/app/settings", "/api/v1/ping", "/static/logo.png", "/administrator-old"]
+    assert called == ["/settings", "/api/v1/ping", "/static/logo.png", "/administrator-old"]
 
 
 def test_the_platform_middleware_no_longer_owns_the_console():

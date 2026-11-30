@@ -1,4 +1,4 @@
-"""NEW statement/event checks; execution deferred. No engine/connect/app/DB.
+"""NEW statement/event checks; execution deferred. No engine/connect/DB.
 
 Run later: python tests/test_scenario_schema_persistence.py
 Requires existing SQLAlchemy/Pydantic. Not real transaction/admin acceptance.

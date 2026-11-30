@@ -85,7 +85,7 @@ def make_request(*, fields, csrf="valid-csrf", actor=True, access=True, content_
     scope = {
         "type": "http",
         "method": "POST",
-        "path": "/app/chat/connector-search",
+        "path": "/chat/connector-search",
         "headers": [
             (b"content-type", b"application/x-www-form-urlencoded"),
             (b"content-length", str(len(body) if content_length is None else content_length).encode("ascii")),
@@ -263,4 +263,4 @@ def test_chat_template_keeps_references_in_text_only_projection():
     assert "data-company-reference-results" in template
     assert 'x-text="companyReferenceLabel(reference)"' in template
     assert 'x-html="companyReferenceLabel(reference)"' not in template
-    assert "fetch('/app/chat/connector-search'" in script
+    assert "fetch('/chat/connector-search'" in script

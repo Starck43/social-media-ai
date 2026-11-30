@@ -20,19 +20,19 @@ nav = load_isolated_source(
 )
 
 EXPECTED = {
-    "dashboard": ("/app/", None),
-    "chat": ("/app/chat", None),
-    "communications": ("/app/communications", "scheduling.action.view"),
-    "tasks": ("/app/task-hub", "scheduling.task.view"),
-    "contacts": ("/app/contacts", "contacts.contact.view"),
-    "cases": ("/app/cases", "scheduling.action.view"),
-    "knowledge": ("/app/knowledge", "analysis.result.view"),
-    "documents": ("/app/documents", "analysis.result.view"),
-    "sources": ("/app/sources", "collection.source.view"),
-    "scenarios": ("/app/scenarios", "analysis.scenario.view"),
-    "analytics": ("/app/analytics", "analysis.result.view"),
-    "digests": ("/app/digests", "notifications.digest_run.view"),
-    "files": ("/app/knowledge/files", "analysis.result.view"),
+    "dashboard": ("/", None),
+    "chat": ("/chat", None),
+    "communications": ("/communications", "scheduling.action.view"),
+    "tasks": ("/tasks", "scheduling.task.view"),
+    "contacts": ("/contacts", "contacts.contact.view"),
+    "cases": ("/cases", "scheduling.action.view"),
+    "knowledge": ("/knowledge", "analysis.result.view"),
+    "documents": ("/documents", "analysis.result.view"),
+    "sources": ("/sources", "collection.source.view"),
+    "scenarios": ("/scenarios", "analysis.scenario.view"),
+    "analytics": ("/analytics", "analysis.result.view"),
+    "digests": ("/digests", "notifications.digest_run.view"),
+    "files": ("/knowledge/files", "analysis.result.view"),
 }
 
 
@@ -129,15 +129,15 @@ def test_mobile_drawer_opener_skips_embedded():
 
 def test_unified_tasks_hub_is_visible_for_either_task_kind_and_legacy_paths_stay_gated():
     tasks = next(item for item in nav.NAV_ITEMS if item.key == "tasks")
-    assert tasks.href == "/app/task-hub"
+    assert tasks.href == "/tasks"
     assert nav.allows(tasks, Perms({("planner.task", "view")}))
     assert nav.allows(tasks, Perms({("scheduling.task", "view")}))
     assert not nav.allows(tasks, Perms())
     # The legacy pages remain addressable directly and must still be classified
     # for route authorization even though the sidebar exposes one unified item.
-    assignments = nav.section_of("/app/tasks")
+    assignments = nav.section_of("/tasks")
     assert assignments is not None and assignments.key == "agent_tasks"
     assert assignments.required_permission == "scheduling.task.view"
-    planner = nav.section_of("/app/planner")
+    planner = nav.section_of("/planner")
     assert planner is not None and planner.key == "planner"
     assert planner.required_permission == "planner.task.view"

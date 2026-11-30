@@ -53,9 +53,9 @@ from tests.shared.account_cleanup import purge_account  # noqa: E402
 from tests.shared.payer_cleanup import purge_task_payer_consents  # noqa: E402
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
-PAGE = "/app/settings?tab=models"
-SAVE = "/app/settings/models/save"
-DEFAULT = "/app/settings/models/default"
+PAGE = "/settings?tab=models"
+SAVE = "/settings/models/save"
+DEFAULT = "/settings/models/default"
 CSRF = re.compile(r'name="_csrf" value="([^"]+)"')
 
 
@@ -138,13 +138,13 @@ class CatalogCase:
             transport=ASGITransport(app=self.app), base_url="http://testserver", follow_redirects=False
         )
         self.clients[user.id] = client
-        response = await client.get("/app/login")
+        response = await client.get("/login")
         token = self.token(response)
         response = await client.post(
-            "/app/login", data={"username": username, "password": self.password, "_csrf": token}
+            "/login", data={"username": username, "password": self.password, "_csrf": token}
         )
         assert response.status_code == 302
-        assert not response.headers["location"].startswith("/app/login")
+        assert not response.headers["location"].startswith("/login")
         assert not await TenantUserManager().web_memberships(user.id)
         return user
 
@@ -358,14 +358,14 @@ async def test_default_is_personal_and_chat_selection_has_an_independent_numeric
     workspace_name = "Workspace " + case.marker
     case.workspace_names.add(workspace_name)
     response = await case.clients[owner.id].post(
-        "/app/workspaces/new", data={"_csrf": await case.token_for(owner), "name": workspace_name}
+        "/workspaces/new", data={"_csrf": await case.token_for(owner), "name": workspace_name}
     )
     assert response.status_code == 302
     memberships = await TenantUserManager().web_memberships(owner.id)
     assert len(memberships) == 1
-    token = await case.token_for(owner, "/app/settings?tab=agent")
+    token = await case.token_for(owner, "/settings?tab=agent")
     response = await case.clients[owner.id].post(
-        "/app/settings/agent", data={"_csrf": token, "agent_model_id": str(models[1].id)}
+        "/settings/agent", data={"_csrf": token, "agent_model_id": str(models[1].id)}
     )
     assert response.status_code == 302
     with fixture_scope():
@@ -376,7 +376,7 @@ async def test_default_is_personal_and_chat_selection_has_an_independent_numeric
     rows = {row["name"]: row for row in ModelRows(page.text).rows}
     assert rows[models[0].name]["default"] is True and rows[models[0].name]["selected"] is False
     assert rows[models[1].name]["selected"] is True and rows[models[1].name]["default"] is False
-    page = await case.clients[owner.id].get("/app/settings?tab=agent")
+    page = await case.clients[owner.id].get("/settings?tab=agent")
     assert f'name="agent_model_id" value="{models[1].id}"' in page.text
 
 
@@ -397,7 +397,7 @@ async def test_revoked_active_session_cannot_write_personal_catalog(catalog_case
             else await case.clients[owner.id].post(path, data=data)
         )
         assert response.status_code == 302
-        assert response.headers["location"].startswith("/app/login")
+        assert response.headers["location"].startswith("/login")
     # The personal-scoped read needs the fixture owner bound in context.
     with fixture_scope(), catalog_execution_scope(owner.id):
         assert not await LLMProvider.objects.filter(owner_user_id=owner.id)

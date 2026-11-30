@@ -1,7 +1,7 @@
 """NEW actual SQLAlchemy/PostgreSQL compilation and Telethon signature checks.
 
 Run: python tests/test_telegram_admission_sql.py
-Uses installed project libraries, minimal local mappings, no engines/app/bootstrap,
+Uses installed project libraries, minimal local mappings, no engines/bootstrap,
 DB, HTTP, Telegram clients, sessions or old tests. Compile != driver acceptance.
 """
 import inspect

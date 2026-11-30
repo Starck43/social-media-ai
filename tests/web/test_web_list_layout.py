@@ -63,7 +63,7 @@ async def test_the_sources_list_leaves_the_mode_to_the_detail_page() -> None:
         await _login(client, user.username)
         try:
             source_id = await _make_source(client, _name("mode"), mode="user")
-            page = await client.get("/app/sources")
+            page = await client.get("/sources")
             assert page.status_code == 200
 
             table = _list_table(page.text)
@@ -73,7 +73,7 @@ async def test_the_sources_list_leaves_the_mode_to_the_detail_page() -> None:
             # ...and it is still reachable, with its explanation, one click in.
             # The detail block's heading is «Сбор и доступ»; the mode label and
             # its sentence render inside that block.
-            detail = await client.get(f"/app/sources/{source_id}")
+            detail = await client.get(f"/sources/{source_id}")
             assert detail.status_code == 200
             assert "Сбор и доступ" in detail.text
             assert "Личный аккаунт" in detail.text, "the detail page names the mode"
@@ -98,7 +98,7 @@ async def test_the_access_column_is_centred_and_still_carries_its_reason() -> No
         await _login(client, user.username)
         try:
             source_id = await _make_source(client, _name("access"), mode="pull")
-            page = await client.get("/app/sources")
+            page = await client.get("/sources")
             assert page.status_code == 200
 
             assert '<th class="px-4 py-3 text-center">Доступ</th>' in page.text
@@ -147,7 +147,7 @@ async def test_scenario_status_wears_the_shared_pill(is_active: bool) -> None:
         await _login(client, user.username)
         try:
             await _scenario(tenant_id, _name("pill"), is_active=is_active)
-            page = await client.get("/app/scenarios")
+            page = await client.get("/scenarios")
             assert page.status_code == 200
 
             row = next(r for r in _table_rows(page.text) if "pill" in r)
@@ -176,13 +176,13 @@ async def test_the_scenario_name_is_the_way_into_the_editor() -> None:
         await _login(client, user.username)
         try:
             scenario_id = await _scenario(tenant_id, _name("byname"))
-            page = await client.get("/app/scenarios")
+            page = await client.get("/scenarios")
             assert page.status_code == 200
 
             assert "Настроить" not in page.text
             assert "Посмотреть" not in page.text
             row = next(r for r in _table_rows(page.text) if "byname" in r)
-            assert f'<a href="/app/scenarios/{scenario_id}"' in row
+            assert f'<a href="/scenarios/{scenario_id}"' in row
         finally:
             await _drop(user, tenant_id)
 
@@ -230,12 +230,12 @@ async def test_the_task_name_opens_the_task_page() -> None:
         await _login(client, user.username)
         try:
             task_id = await _task(tenant_id, _name("byname"))
-            page = await client.get("/app/tasks")
+            page = await client.get("/tasks")
             assert page.status_code == 200
 
             assert 'aria-label="Настроить задачу"' not in page.text
             row = next(r for r in _table_rows(page.text) if "byname" in r)
-            assert f'href="/app/tasks/{task_id}"' in row, "the name must link to the task page"
+            assert f'href="/tasks/{task_id}"' in row, "the name must link to the task page"
         finally:
             await _drop_task(task_id)
             await _drop(user, tenant_id)
@@ -246,7 +246,7 @@ async def test_the_editor_is_addressable_by_url() -> None:
     """The editor lives at its own URI, and the old `?task_id=` link lands there.
 
     The modal was bounded by the viewport and the form outgrew it, so the editor
-    moved to a real page (`/app/tasks/{id}/edit`): the row's name links there,
+    moved to a real page (`/tasks/{id}/edit`): the row's name links there,
     and the shared `?task_id=` deep link — a reload, a bookmark, a link pasted to
     a colleague — redirects to it rather than opening a modal. A task another
     workspace owns must not open.
@@ -261,25 +261,25 @@ async def test_the_editor_is_addressable_by_url() -> None:
             foreign = await _task(tenant_id, _name("foreign"))
             other_task_id = foreign
 
-            page = await client.get("/app/tasks")
+            page = await client.get("/tasks")
             assert page.status_code == 200
-            assert f'href="/app/tasks/{task_id}"' in page.text, "the name links to the task page"
-            detail = await client.get(f"/app/tasks/{task_id}")
+            assert f'href="/tasks/{task_id}"' in page.text, "the name links to the task page"
+            detail = await client.get(f"/tasks/{task_id}")
             assert detail.status_code == 200
-            assert f'href="/app/tasks/{task_id}/edit"' in detail.text, "the task page links to the editor"
+            assert f'href="/tasks/{task_id}/edit"' in detail.text, "the task page links to the editor"
 
             # The old `?task_id=` deep link still works — it redirects to the page.
-            deep = await client.get(f"/app/tasks?task_id={task_id}")
+            deep = await client.get(f"/tasks?task_id={task_id}")
             assert "Редактирование задачи" in deep.text, "the deep link must land on the editor page"
             assert f'"id":{task_id}' in deep.text.replace(" ", ""), "the editor binds this task's payload"
 
             # The editor page itself is reachable and bound.
-            editor = await client.get(f"/app/tasks/{task_id}/edit")
+            editor = await client.get(f"/tasks/{task_id}/edit")
             assert editor.status_code == 200
             assert "taskEditPage" in editor.text
 
             # A task another workspace owns does not open.
-            stranger = await client.get(f"/app/tasks/{foreign + 100_000}/edit")
+            stranger = await client.get(f"/tasks/{foreign + 100_000}/edit")
             assert stranger.status_code == 200
             assert "Задача не найдена" in stranger.text
         finally:
@@ -302,15 +302,15 @@ async def test_delete_lives_in_the_task_form_not_the_row() -> None:
         await _login(client, user.username)
         try:
             task_id = await _task(tenant_id, _name("delme"))
-            page = await client.get("/app/tasks")
+            page = await client.get("/tasks")
             assert page.status_code == 200
 
             row = next(r for r in _table_rows(page.text) if "delme" in r)
-            assert f"/app/tasks/{task_id}/delete" not in row, "delete is back in the row"
+            assert f"/tasks/{task_id}/delete" not in row, "delete is back in the row"
 
-            editor = await client.get(f"/app/tasks/{task_id}/edit")
+            editor = await client.get(f"/tasks/{task_id}/edit")
             assert editor.status_code == 200
-            assert ":formaction=\"'/app/tasks/' + editing.id + '/delete'\"" in editor.text
+            assert ":formaction=\"'/tasks/' + editing.id + '/delete'\"" in editor.text
             assert re.search(r">\s*Удалить\s*<", editor.text)
         finally:
             await _drop_task(task_id)
@@ -333,14 +333,14 @@ async def test_activate_does_not_wear_the_run_now_glyph() -> None:
         await _login(client, user.username)
         try:
             task_id = await _task(tenant_id, _name("glyphs"), is_active=True)
-            page = await client.get("/app/tasks")
+            page = await client.get("/tasks")
             assert page.status_code == 200
 
             row = next(r for r in _table_rows(page.text) if "glyphs" in r)
 
             # Scope to the toggle form: the row legitimately carries the play
             # triangle for «Выполнить сейчас», which is the glyph being kept.
-            toggle = re.search(r'<form method="post" action="/app/tasks/\d+/toggle".*?</form>', row, re.S)
+            toggle = re.search(r'<form method="post" action="/tasks/\d+/toggle".*?</form>', row, re.S)
             assert toggle, "the toggle button is gone"
             toggle_html = toggle.group(0)
             assert 'aria-label="Активировать"' in toggle_html
@@ -361,11 +361,11 @@ async def test_activate_does_not_wear_the_run_now_glyph() -> None:
 @pytest.mark.tenancy
 @pytest.mark.parametrize(
     "path",
-    # The dashboard's router is mounted at `/app/` itself, so that is its URL —
-    # `/app/dashboard` is a 404, not a second entry point. `/app/jobs` is not
+    # The dashboard's router is mounted at `/` itself, so that is its URL —
+    # `/dashboard` is a 404, not a second entry point. `/jobs` is not
     # listed: the queue is gated to a platform role above ADMIN and would only
     # redirect here (its «Пространство» label is asserted in the queue's own test).
-    ["/app/sources", "/app/tasks", "/app/", "/app/analytics", "/app/digests"],
+    ["/sources", "/tasks", "/", "/analytics", "/digests"],
 )
 async def test_no_page_still_calls_the_workspace_a_tenant(path: str) -> None:
     """«Тенант» was the column header on three pages; «Пространство» is the word.

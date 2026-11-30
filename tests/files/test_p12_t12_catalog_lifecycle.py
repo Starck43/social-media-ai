@@ -451,14 +451,14 @@ async def test_web_lifecycle_filter_pagination_and_workspace_link_gating(data, m
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="https://testserver", follow_redirects=False
     ) as client:
-        login_page = await client.get("/app/login")
+        login_page = await client.get("/login")
         csrf = re.search(r'name="_csrf" value="([^\"]+)"', login_page.text).group(1)
         resp = await client.post(
-            "/app/login", data={"username": data.users[0].username, "password": user_pass, "_csrf": csrf}
+            "/login", data={"username": data.users[0].username, "password": user_pass, "_csrf": csrf}
         )
         assert resp.status_code in (302, 303)
 
-        page1 = await client.get(f"/app/knowledge/files?connection_id={data.connections[0]}&lifecycle=missing")
+        page1 = await client.get(f"/knowledge/files?connection_id={data.connections[0]}&lifecycle=missing")
         assert page1.status_code == 200
         dom1 = BeautifulSoup(page1.text, "html.parser")
         assert len(dom1.select(".file-catalog-list li")) == 50
@@ -467,20 +467,20 @@ async def test_web_lifecycle_filter_pagination_and_workspace_link_gating(data, m
         next_link = dom1.select_one('a[rel="next"]')
         assert next_link is not None and "lifecycle=missing" in next_link["href"]
 
-        stale_page = await client.get(f"/app/knowledge/files?connection_id={data.connections[0]}&lifecycle=stale")
+        stale_page = await client.get(f"/knowledge/files?connection_id={data.connections[0]}&lifecycle=stale")
         assert stale_page.status_code == 200
         assert "Устарело" in stale_page.text
         assert "stale_child.txt" in stale_page.text
 
-        present_detail = await client.get(f"/app/knowledge/files/{stay_id}?connection_id={data.connections[0]}")
-        assert f"/app/knowledge/files/{stay_id}/workspace" in present_detail.text
+        present_detail = await client.get(f"/knowledge/files/{stay_id}?connection_id={data.connections[0]}")
+        assert f"/knowledge/files/{stay_id}/workspace" in present_detail.text
 
         for non_present_id, expected_tag in ((miss_id, "Отсутствует на диске"), (stale_id, "Устарело")):
-            detail = await client.get(f"/app/knowledge/files/{non_present_id}?connection_id={data.connections[0]}")
+            detail = await client.get(f"/knowledge/files/{non_present_id}?connection_id={data.connections[0]}")
             assert detail.status_code == 200
             assert expected_tag in detail.text
             assert "Открытие оригинала недоступно" in detail.text
-            assert f"/app/knowledge/files/{non_present_id}/workspace" not in detail.text
+            assert f"/knowledge/files/{non_present_id}/workspace" not in detail.text
 
 
 async def test_s1_migration_one_hop_round_trip_preserves_catalog_rows(data):

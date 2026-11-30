@@ -98,7 +98,7 @@
                     {% endif %}
                 </p>
             </div>
-            <a href="/app/chat" @click.prevent="clearEvidenceContext()" class="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 underline whitespace-nowrap">
+            <a href="/web/chat" @click.prevent="clearEvidenceContext()" class="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 underline whitespace-nowrap">
                 Снять контекст
             </a>
         </div>
@@ -431,7 +431,7 @@
                 </button>
             </div>
             <div class="chat-composer-bar">
-                {% if perms and perms.can('plannertask', 'create') %}<a class="ui-button" href="/app/task-hub/new?from=chat">Создать задачу</a>{% endif %}
+                {% if perms and perms.can('plannertask', 'create') %}<a class="ui-button" href="/web/tasks/new?from=chat">Создать задачу</a>{% endif %}
                 <button type="button" class="ui-button ui-button-quiet" x-show="attachmentEnabled()" x-cloak @click="openAttachmentLimits()" :disabled="pending" aria-label="Допустимые форматы и лимиты вложений">Форматы и лимиты</button>
             </div>
             <div class="chat-suggestions" data-chat-quick-actions role="group" aria-label="Быстрые команды">

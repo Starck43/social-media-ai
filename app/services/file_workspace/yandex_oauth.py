@@ -10,7 +10,7 @@ from app.integrations.file_workspace.yandex_http import exchange_yandex_code
 from app.integrations.file_workspace.yandex_tls import OAUTH_HOST
 from app.integrations.oauth.state import OAuthStateError, oauth_state_store
 
-CALLBACK_PATH = "/app/settings/yandex-connections/oauth/callback"
+CALLBACK_PATH = "/settings/yandex-connections/oauth/callback"
 _DISK_SCOPE = "cloud_api:disk.read"
 _PROVIDER = "yandex_disk"
 

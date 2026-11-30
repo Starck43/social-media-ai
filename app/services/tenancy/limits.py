@@ -66,7 +66,7 @@ def _over_limit(tenant: Any, key: str, current: int) -> Optional[str]:
     unit = _UNITS.get(key, key)
     return (
         f"Тариф «{tenant.plan_label}»: максимум {int(ceiling)} {_plural(unit, int(ceiling))} "
-        f"— уже {current}. Сменить тариф: /app/settings."
+        f"— уже {current}. Сменить тариф: /settings."
     )
 
 

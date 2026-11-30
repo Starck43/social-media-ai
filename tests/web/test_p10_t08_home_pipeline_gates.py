@@ -193,7 +193,7 @@ def home(monkeypatch):
         request.session["app_tenant_id"] = tenant
         return PlainTextResponse("ok")
 
-    @app.get("/app/jobs")
+    @app.get("/jobs")
     async def jobs():
         return PlainTextResponse("authorized section reached")
 
@@ -222,7 +222,7 @@ def assert_components(home, allowed, response):
         ("job", "выполняются в предпросмотре"),
     ):
         assert (label in html) == (model in expected)
-    assert ('href="/app/jobs"' in html) == ("job" in expected)
+    assert ('href="/jobs"' in html) == ("job" in expected)
     assert ("Сбор данных выполняется…" in html) == ("job" in expected)
     assert ("ожидают в предпросмотре" in html) == ("job" in expected)
     assert ("71" in html) == ("collecteditem" in expected)
@@ -240,7 +240,7 @@ def test_independent_pipeline_components(home, bits, task_view):
     if task_view:
         allowed.add("agenttask")
     home.set_grants(allowed)
-    assert_components(home, allowed, home.client.get("/app/"))
+    assert_components(home, allowed, home.client.get("/"))
 
 
 @pytest.mark.parametrize("role", ["owner", "admin", "manager", "analyst", "viewer"])
@@ -248,13 +248,13 @@ def test_actual_workspace_presets_do_not_inherit_platform_rights(home, role):
     home.memberships = [home.member(role=role, owner=role == "owner")]
     home.grants[11] = home.catalog.workspace_grants(role)
     allowed = {name for name, action in home.grants[11] if action == home.types.ActionType.VIEW}
-    assert_components(home, allowed, home.client.get("/app/"))
+    assert_components(home, allowed, home.client.get("/"))
 
 
 @pytest.mark.parametrize("revocation", ["grants", "role", "membership", "user"])
 def test_existing_session_rechecks_revocation(home, revocation):
     home.set_grants(COMPONENTS)
-    assert_components(home, COMPONENTS, home.client.get("/app/"))
+    assert_components(home, COMPONENTS, home.client.get("/"))
     home.calls.clear()
     if revocation == "grants":
         home.set_grants([])
@@ -265,17 +265,17 @@ def test_existing_session_rechecks_revocation(home, revocation):
         home.memberships[0].is_active = False
     else:
         home.user.is_active = False
-    response = home.client.get("/app/")
+    response = home.client.get("/")
     if revocation in {"grants", "role"}:
         assert response.status_code == 200
         assert "data-home-pipeline" not in response.text
-        assert 'href="/app/jobs"' not in response.text
+        assert 'href="/jobs"' not in response.text
         assert home.grant_reads == 2
     else:
         assert response.status_code == 302
-        assert response.headers["location"].startswith("/app/invite" if revocation == "membership" else "/app/login")
+        assert response.headers["location"].startswith("/invite" if revocation == "membership" else "/login")
     assert not home.calls
-    assert home.client.get("/app/jobs").status_code in (302, 403)
+    assert home.client.get("/jobs").status_code in (302, 403)
 
 
 def test_workspace_selection_uses_only_active_grants_and_scope(home):
@@ -283,20 +283,20 @@ def test_workspace_selection_uses_only_active_grants_and_scope(home):
     home.set_grants(COMPONENTS, tenant=11)
     home.set_grants(["aianalytics"], tenant=22)
     home.client.get("/test-session?tenant=22")
-    assert_components(home, {"aianalytics"}, home.client.get("/app/"))
+    assert_components(home, {"aianalytics"}, home.client.get("/"))
     assert all(kwargs["tenant_id"] == 22 for _, kwargs in home.calls)
     home.calls.clear()
     home.memberships[1].is_active = False
-    assert_components(home, COMPONENTS, home.client.get("/app/"))
+    assert_components(home, COMPONENTS, home.client.get("/"))
     assert all(kwargs["tenant_id"] == 11 for _, kwargs in home.calls)
 
 
 @pytest.mark.parametrize("granted", [False, True])
 def test_queue_link_agrees_with_actual_middleware_section_gate(home, granted):
     home.set_grants(["job"] if granted else ["aianalytics"])
-    response = home.client.get("/app/")
+    response = home.client.get("/")
     assert_components(home, {"job"} if granted else {"aianalytics"}, response)
-    response = home.client.get("/app/jobs")
+    response = home.client.get("/jobs")
     assert response.status_code == (200 if granted else 403)
 
 
@@ -313,8 +313,8 @@ def test_pipeline_without_selected_workspace_never_reads(home, superuser):
 def test_platform_role_alone_never_grants_pipeline_or_queue(home, platform_role):
     home.user.role.codename = platform_role
     home.set_grants([])
-    assert_components(home, set(), home.client.get("/app/"))
-    assert home.client.get("/app/jobs").status_code == 403
+    assert_components(home, set(), home.client.get("/"))
+    assert home.client.get("/jobs").status_code == 403
 
 
 @pytest.mark.parametrize(
@@ -330,18 +330,18 @@ def test_platform_role_alone_never_grants_pipeline_or_queue(home, platform_role)
 def test_job_empty_and_pending_states_require_job_view(home, rows, text):
     home.jobs = rows
     home.set_grants(["job"])
-    response = home.client.get("/app/")
+    response = home.client.get("/")
     assert response.status_code == 200 and text in response.text
     home.set_grants(["aianalytics"])
     home.calls.clear()
-    response = home.client.get("/app/")
+    response = home.client.get("/")
     assert response.status_code == 200
     assert text not in response.text
-    assert 'href="/app/jobs"' not in response.text
+    assert 'href="/jobs"' not in response.text
     assert {name for name, _ in home.calls} == {"aianalytics"}
 
 
 def test_wrong_action_is_not_view_permission(home):
     home.grants[11] = frozenset((name, home.types.ActionType.EXPORT) for name in COMPONENTS)
-    assert_components(home, set(), home.client.get("/app/"))
-    assert home.client.get("/app/jobs").status_code == 403
+    assert_components(home, set(), home.client.get("/"))
+    assert home.client.get("/jobs").status_code == 403

@@ -34,7 +34,7 @@ TEMPLATE = ROOT / "app" / "web" / "templates" / "web" / "tasks.html"
 PAGE_BODY = re.compile(r"{% block content %}\n(.*?)\n{% endblock %}", re.S)
 
 # The add-task modal is the form that posts to the task collection endpoint.
-ADD_FORM = re.compile(r'<form method="post" action="/app/tasks".*?</form>', re.S)
+ADD_FORM = re.compile(r'<form method="post" action="/tasks".*?</form>', re.S)
 
 
 @pytest.fixture(autouse=True)
@@ -105,7 +105,7 @@ def page() -> str:
 @pytest.fixture(scope="module")
 def form(page: str) -> str:
     found = ADD_FORM.search(page)
-    assert found, "the add-task modal no longer posts to /app/tasks"
+    assert found, "the add-task modal no longer posts to /tasks"
     return found.group(0)
 
 
@@ -236,7 +236,7 @@ class TestAddModalLabels:
 class TestAddModalKeepsItsContracts:
     def test_post_contract_unchanged(self, form: str) -> None:
         assert 'method="post"' in form
-        assert 'action="/app/tasks"' in form
+        assert 'action="/tasks"' in form
         assert 'name="_csrf"' in form
         for field in (
             "source_scope",

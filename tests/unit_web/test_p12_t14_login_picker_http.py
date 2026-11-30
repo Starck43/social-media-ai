@@ -23,7 +23,7 @@ from app.services.social.telegram_source_bindings import telegram_source_binding
 from app.web.connector_accounts import router as accounts_router
 from app.web.telegram_login import router as login_router
 
-BASE = "/app/settings/telegram-accounts/workspace"
+BASE = "/settings/telegram-accounts/workspace"
 ATTEMPT = "b1624820-b2a7-4f8a-a4b4-16a316ef5070"
 SECRET = "SYNTHETIC-NEVER-ECHO"
 SOURCE = dict(

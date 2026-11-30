@@ -558,9 +558,9 @@ def web_client(monkeypatch, codename, tenant_id=5):
 def test_non_superuser_role_refused_on_admin_routes(monkeypatch, codename):
     client, calls = web_client(monkeypatch, codename)
     responses = [
-        client.get("/app/admin/trusted-hosts", follow_redirects=False),
-        client.post("/app/admin/trusted-hosts/add", data={"_csrf": "ok", "host": ONPREM}, follow_redirects=False),
-        client.post("/app/admin/trusted-hosts/3/remove", data={"_csrf": "ok"}, follow_redirects=False),
+        client.get("/admin/trusted-hosts", follow_redirects=False),
+        client.post("/admin/trusted-hosts/add", data={"_csrf": "ok", "host": ONPREM}, follow_redirects=False),
+        client.post("/admin/trusted-hosts/3/remove", data={"_csrf": "ok"}, follow_redirects=False),
     ]
     for response in responses:
         assert response.status_code == 302 and response.headers["location"] == "/app"
@@ -570,14 +570,14 @@ def test_non_superuser_role_refused_on_admin_routes(monkeypatch, codename):
 def test_superuser_role_add_runs_in_installation_scope_without_tenant(monkeypatch):
     client, calls = web_client(monkeypatch, "admin", tenant_id=None)
     response = client.post(
-        "/app/admin/trusted-hosts/add",
+        "/admin/trusted-hosts/add",
         data={"_csrf": "ok", "host": ONPREM, "kind": "private", "addresses": "10.0.0.5, 10.0.0.6", "note": "pilot"},
         follow_redirects=False,
     )
     assert response.status_code == 302
     kwargs, actor = calls[0]
     assert actor == 7 and kwargs["actor_id"] == 7 and kwargs["addresses"] == ["10.0.0.5", "10.0.0.6"]
-    refused = client.post("/app/admin/trusted-hosts/add", data={"_csrf": "bad", "host": ONPREM}, follow_redirects=False)
+    refused = client.post("/admin/trusted-hosts/add", data={"_csrf": "bad", "host": ONPREM}, follow_redirects=False)
     assert refused.status_code == 302 and len(calls) == 1
 
 

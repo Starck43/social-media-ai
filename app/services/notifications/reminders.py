@@ -65,7 +65,7 @@ class ReminderNotifications:
             await planner_service.get(task_id)
         except (PlannerConflict, PlannerUnavailable, PermissionError):
             return None
-        return f"/app/planner/{task_id}/edit#reminders"
+        return f"/planner/{task_id}/edit#reminders"
 
     async def allowed_at(self, session, user_id, timezone, now):
         now = _now(now)
@@ -101,7 +101,7 @@ class ReminderNotifications:
         late = deadline is not None and now > deadline
         # Generic text remains safe if task visibility is later revoked. Actual
         # content is read only through the freshly authorized planner page.
-        message = ("Late reminder. " if late else "Task reminder. ") + f"/app/planner/{task.id}/edit#reminders"
+        message = ("Late reminder. " if late else "Task reminder. ") + f"/planner/{task.id}/edit#reminders"
         if reminder.channel in {"vk", "email", "max"}:
             message += f" External channel {reminder.channel} is unavailable; the reminder is in your inbox."
         event = await NotificationReceipt.objects.publish(

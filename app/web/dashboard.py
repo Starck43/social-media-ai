@@ -78,7 +78,7 @@ async def _recent_results_in_scope(tenant_id: int | None, show_sources: bool) ->
             {
                 "id": analysis.id,
                 "kind": "analysis",
-                "href": f"/app/analytics/{analysis.id}",
+                "href": f"/analytics/{analysis.id}",
                 "source_name": source_name,
                 "created_at": analysis.created_at,
                 "title": display["display_title"],
@@ -188,7 +188,7 @@ async def _recent_digests_in_scope(tenant_id: int | None) -> list[dict]:
             {
                 "id": run.id,
                 "kind": "digest",
-                "href": "/app/digests",
+                "href": "/digests",
                 "source_name": None,
                 "created_at": run.created_at,
                 "title": f"Дайджест за период {run.period_start:%d.%m.%Y} — {run.period_end:%d.%m.%Y}",
@@ -408,7 +408,7 @@ async def _today_projection_for_request(
         not explicit_today
         and start_res["effective_key"] != "dashboard"
         and not start_res["fell_back"]
-        and start_res["href"] != "/app/"
+        and start_res["href"] != "/"
     ):
         return {"redirect": RedirectResponse(start_res["href"], status_code=302)}
 
@@ -469,9 +469,9 @@ async def dashboard(request: Request):
     next_step = None
     if not is_superuser and tenant_id is not None:
         if offer["add_source"] and await Source.objects.filter(tenant_id=tenant_id).count() == 0:
-            next_step = {"label": "Подключите первый источник", "href": "/app/sources"}
+            next_step = {"label": "Подключите первый источник", "href": "/sources"}
         elif offer["add_task"] and await AgentTask.objects.filter(tenant_id=tenant_id).count() == 0:
-            next_step = {"label": "Настройте первую задачу", "href": "/app/tasks"}
+            next_step = {"label": "Настройте первую задачу", "href": "/tasks"}
 
     extra_context = {}
     helper = globals().get("_today_projection_for_request")
@@ -542,4 +542,4 @@ async def today_item_state(request: Request):
     accept = (request.headers.get("accept") or "").lower()
     if "application/json" in accept or request.headers.get("x-requested-with") == "XMLHttpRequest":
         return JSONResponse({"ok": True, "item_state": entry}, headers={"Cache-Control": "no-store"})
-    return RedirectResponse(f"/app/?view=today&scope={scope}", status_code=303)
+    return RedirectResponse(f"/?view=today&scope={scope}", status_code=303)

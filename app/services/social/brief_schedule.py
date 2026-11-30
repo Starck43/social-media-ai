@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from app.tasks.cron import next_run_at
 
 UTC = timezone.utc
-BRIEF_LINK = "/app/digests/morning"
+BRIEF_LINK = "/digests/morning"
 
 
 def occurrence_token(tenant_id: int, task_id: int, config_token: str, scheduled_for: datetime) -> str:

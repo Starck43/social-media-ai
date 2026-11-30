@@ -13,7 +13,7 @@ def _signer():
 
 def open_link(notification_id: int, user_id: int) -> str:
     token = _signer().dumps({"notification_id": notification_id, "user_id": user_id})
-    return f"/app/notifications/open/{notification_id}?intent={token}"
+    return f"/notifications/open/{notification_id}?intent={token}"
 
 
 def valid_intent(token: str, notification_id: int, user_id: int) -> bool:

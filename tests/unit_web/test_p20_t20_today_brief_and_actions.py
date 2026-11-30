@@ -30,7 +30,7 @@ def _fixture_repo() -> FakeTodayRepository:
             "social_top": [{"title": "Отзывы о меню", "category": "needs_attention", "reason": "рост упоминаний"}],
             "window": "2026-11-21 — 2026-11-22",
             "notices": ["Охват ограничен сохранёнными результатами."],
-            "href": "/app/digests/morning",
+            "href": "/digests/morning",
             "created_at": now,
             "marker_label": "Ограниченный охват",
         },

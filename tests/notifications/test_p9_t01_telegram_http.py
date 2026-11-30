@@ -55,7 +55,7 @@ def form(w, **kwargs):
 
 
 async def create(w):
-    response = await w.client.post("/app/actions/telegram-message", data=form(w))
+    response = await w.client.post("/actions/telegram-message", data=form(w))
     assert response.status_code == 303
     path = response.headers["location"]
     with tenant_scope(w.tenants[0].id):
@@ -70,15 +70,15 @@ async def approve(w, path, row):
 
 async def test_web_propose_review_separate_execute_csrf_and_replay(http_world):
     w = http_world
-    listing = await w.client.get("/app/actions")
-    assert listing.status_code == 200 and 'action="/app/actions/telegram-message"' in listing.text
+    listing = await w.client.get("/actions")
+    assert listing.status_code == 200 and 'action="/actions/telegram-message"' in listing.text
     assert listing.headers["cache-control"] == "no-store"
-    assert (await w.client.post("/app/actions/telegram-message", data=form(w, _csrf=""))).status_code == 403
+    assert (await w.client.post("/actions/telegram-message", data=form(w, _csrf=""))).status_code == 403
     path, row = await create(w)
     assert w.send.await_count == 0 and row.status == BotActionStatus.PENDING
     replay, duplicate = await create(w)
     assert replay == path and duplicate.id == row.id
-    assert (await w.client.post("/app/actions/telegram-message", data=form(w, text="changed"))).status_code == 409
+    assert (await w.client.post("/actions/telegram-message", data=form(w, text="changed"))).status_code == 409
     detail = await w.client.get(path)
     assert detail.status_code == 200 and "reviewed channel message" in detail.text
     assert "synthetic-never-network" not in detail.text
@@ -106,10 +106,10 @@ async def test_web_default_off_and_fresh_kill_switch(http_world, monkeypatch):
     path, row = await create(w)
     await approve(w, path, row)
     monkeypatch.setenv("P9_TELEGRAM_MESSAGE_ENABLED", "0")
-    listing = await w.client.get("/app/actions")
-    assert 'action="/app/actions/telegram-message"' not in listing.text
+    listing = await w.client.get("/actions")
+    assert 'action="/actions/telegram-message"' not in listing.text
     assert (
-        await w.client.post("/app/actions/telegram-message", data=form(w, idempotency_key="off"))
+        await w.client.post("/actions/telegram-message", data=form(w, idempotency_key="off"))
     ).status_code == 403
     assert (
         await w.client.post(f"{path}/execute-telegram", data={"_csrf": w.csrf, "payload_hash": row.payload_hash})
@@ -130,7 +130,7 @@ async def test_web_foreign_workspace_and_nonowner_cannot_publish(http_world):
         assert (
             await w.client.post(f"{path}/execute-telegram", data={"_csrf": w.csrf, "payload_hash": row.payload_hash})
         ).status_code in (403, 409)
-        assert (await w.client.post("/app/actions/telegram-message", data=form(w))).status_code == 403
+        assert (await w.client.post("/actions/telegram-message", data=form(w))).status_code == 403
     assert w.send.await_count == 0
 
 

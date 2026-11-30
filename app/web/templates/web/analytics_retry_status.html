@@ -24,7 +24,7 @@
     {% endif %}
 
     {% if retry.needed and retry.can_retry and retry.adoptable_job_id and not retry.blocking %}
-    <form method="post" action="/app/analytics/{{ analysis.id }}/retry/{{ retry.adoptable_job_id }}/resume" class="mt-3"
+    <form method="post" action="/web/analytics/{{ analysis.id }}/retry/{{ retry.adoptable_job_id }}/resume" class="mt-3"
           data-confirm="Будет возобновлён созданный ранее анализ за сохранённый период; возможны расходы на модель."
           data-confirm-title="Запустить ожидающий анализ?" data-confirm-label="Запустить ожидающий анализ">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -45,7 +45,7 @@
     {% endif %}
 
     {% if retry.needed and retry.can_retry and retry.available and retry.status not in ('pending', 'running', 'unconfirmed') and not retry.blocking %}
-    <form method="post" action="/app/analytics/{{ analysis.id }}/retry" class="mt-3"
+    <form method="post" action="/web/analytics/{{ analysis.id }}/retry" class="mt-3"
           data-confirm="Будут обработаны оставшиеся материалы за сохранённый период; возможны расходы на модель."
           data-confirm-title="Повторить анализ?" data-confirm-label="Повторить анализ">
         <input type="hidden" name="_csrf" value="{{ csrf }}">

@@ -102,7 +102,7 @@ async def task_list() -> list[dict[str, Any]]:
         {
             "name": t.name,
             "id": t.id,
-            "task_url": f"/app/tasks/{t.id}",
+            "task_url": f"/tasks/{t.id}",
             "cron": t.cron_expr,
             "job_type": t.job_type,
             "active": t.is_active,
@@ -423,7 +423,7 @@ async def task_add(
     result: dict[str, Any] = {
         "status": "created",
         "id": task.id,
-        "task_url": f"/app/tasks/{task.id}",
+        "task_url": f"/tasks/{task.id}",
         "name": task.name,
         "next_run_at": (
             task.next_run_at.astimezone(ZoneInfo(tz)).strftime("%d.%m.%Y %H:%M") if task.next_run_at else None
@@ -832,7 +832,7 @@ async def task_update(
             changes: dict[str, Any] = {
                 "status": "updated",
                 "id": task.id,
-                "task_url": f"/app/tasks/{task.id}",
+                "task_url": f"/tasks/{task.id}",
                 "name": task.name,
             }
             if job_type:

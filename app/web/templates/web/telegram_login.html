@@ -5,7 +5,7 @@
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ static_v('css/telegram-accounts.css') }}">{% endblock %}
 {% block content %}
 <div class="telegram-accounts">
-    <a class="telegram-accounts-back" href="/app/settings/telegram-accounts/workspace">← Разрешения пространства</a>
+    <a class="telegram-accounts-back" href="/web/settings/telegram-accounts/workspace">← Разрешения пространства</a>
     <section class="ui-card telegram-accounts-intro">
         <h2>{% if recovery_target %}Восстановление записи № {{ recovery_target }}{% else %}Безопасный вход{% endif %}</h2>
         <p>Код и пароль не сохраняются. Временная сессия зашифрована и истекает через 10 минут. Наличие сохранённой авторизации не гарантирует доступность Telegram.</p>
@@ -13,10 +13,10 @@
         {% if recovery_target %}<p><strong>Нужен тот же Telegram-профиль.</strong> Другой ID не заменит эту запись. Успешный вход отключит все старые разрешения: в каждом нужном пространстве подтвердите новую ревизию, выберите её для источников и создайте задания заново.</p>{% endif %}
     </section>
     {% if login_error %}
-    <section class="ui-card" role="alert"><h2>Действие не подтверждено</h2><p>{{ login_error }}</p>{% if lookup_key %}<a class="telegram-accounts-back" href="/app/settings/telegram-accounts/workspace/login/request/{{ lookup_key }}">Проверить статус по ключу запроса</a>{% endif %}<p>Вернитесь к статусу текущей попытки или к списку. Автоматического повторения нет.</p></section>
+    <section class="ui-card" role="alert"><h2>Действие не подтверждено</h2><p>{{ login_error }}</p>{% if lookup_key %}<a class="telegram-accounts-back" href="/web/settings/telegram-accounts/workspace/login/request/{{ lookup_key }}">Проверить статус по ключу запроса</a>{% endif %}<p>Вернитесь к статусу текущей попытки или к списку. Автоматического повторения нет.</p></section>
     {% elif not attempt %}
     <section class="ui-card"><h2>Запросить код</h2>
-        <form class="telegram-account-revoke" method="post" action="/app/settings/telegram-accounts/workspace/login">
+        <form class="telegram-account-revoke" method="post" action="/web/settings/telegram-accounts/workspace/login">
             <input type="hidden" name="_csrf" value="{{ login_tokens.start }}">
             <input type="hidden" name="request_id" value="{{ request_key }}">
             <input type="hidden" name="authorization_id" value="{{ recovery_target or '' }}">
@@ -32,16 +32,16 @@
         <p>{{ {'processing':'Шаг выполняется или его исход неизвестен. Не повторяйте отправку.', 'code':'Ожидается код Telegram.', 'password':'Нужен пароль двухэтапной проверки.', 'completed':'Вход завершён локально.', 'failed':'Попытка завершилась без подключения.', 'expired':'Попытка истекла.', 'cancelled':'Попытка отменена локально.'}[attempt.state] }}</p>
         <p class="ui-muted">Ревизия {{ attempt.revision }} · истекает {{ attempt.expires_at }}</p>
         {% if attempt.failure_code %}<p>Шаг не подтверждён или данные не приняты. Учитывайте оставшиеся попытки; повторяйте только после обновления статуса.</p>{% endif %}
-        <a class="telegram-accounts-back" href="/app/settings/telegram-accounts/workspace/login/{{ attempt.attempt_id }}">Обновить только статус</a>
+        <a class="telegram-accounts-back" href="/web/settings/telegram-accounts/workspace/login/{{ attempt.attempt_id }}">Обновить только статус</a>
         {% if attempt.state == 'completed' %}
         {% if attempt.recovery_authorization_id %}<p><strong>Новая ревизия сохранена, все старые grants отключены.</strong> Подтвердите разрешение отдельно в каждом пространстве и выберите новую ревизию для источников. Старые задания не переиспользуются.</p>{% else %}<p>Подключено только текущее пространство. Теперь явно выберите аккаунт для источника.</p>{% endif %}
-        <a class="telegram-accounts-back" href="/app/settings/telegram-accounts/workspace">К разрешениям и источникам</a>
+        <a class="telegram-accounts-back" href="/web/settings/telegram-accounts/workspace">К разрешениям и источникам</a>
         {% endif %}
     </section>
     {% if attempt.state in ['code', 'password'] %}
     <section class="ui-card"><h2>{% if attempt.state == 'code' %}Код Telegram{% else %}Пароль двухэтапной проверки{% endif %}</h2>
         <p>Осталось попыток: {{ attempt.code_attempts_remaining if attempt.state == 'code' else attempt.password_attempts_remaining }}.</p>
-        <form class="telegram-account-revoke" method="post" action="/app/settings/telegram-accounts/workspace/login/{{ attempt.attempt_id }}/{{ attempt.state }}">
+        <form class="telegram-account-revoke" method="post" action="/web/settings/telegram-accounts/workspace/login/{{ attempt.attempt_id }}/{{ attempt.state }}">
             <input type="hidden" name="_csrf" value="{{ login_tokens[attempt.state] }}">
             <input type="hidden" name="expected_revision" value="{{ attempt.revision }}">
             <label for="telegram-login-secret">{% if attempt.state == 'code' %}Код из Telegram{% else %}Пароль Telegram{% endif %}</label>
@@ -52,7 +52,7 @@
     {% endif %}
     {% if attempt.state in ['processing','code','password'] %}
     <section class="ui-card"><h2>Остановить попытку</h2><p>Уже отправленный запрос отозвать нельзя. Его поздний результат не создаст авторизацию после отмены.</p>
-        <form class="telegram-account-revoke" method="post" action="/app/settings/telegram-accounts/workspace/login/{{ attempt.attempt_id }}/cancel">
+        <form class="telegram-account-revoke" method="post" action="/web/settings/telegram-accounts/workspace/login/{{ attempt.attempt_id }}/cancel">
             <input type="hidden" name="_csrf" value="{{ login_tokens.cancel }}">
             <input type="hidden" name="expected_revision" value="{{ attempt.revision }}">
             <button class="telegram-account-revoke-button" type="submit" name="confirm" value="cancel">Отменить локально</button>

@@ -50,7 +50,7 @@ def make_revision(**overrides):
 
 def chat_params(row):
     parts = urlsplit(row["chat_url"])
-    assert parts.path == "/app/chat"
+    assert parts.path == "/chat"
     return {k: v[0] for k, v in parse_qs(parts.query).items()}
 
 

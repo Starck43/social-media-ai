@@ -5,9 +5,9 @@
 {% block page_heading %}Входящие{% endblock %}
 
 {% block page_actions %}
-<a href="/app/chat" class="ui-button">← К чату</a>
-<a href="/app/contacts" class="ui-button">Контакты</a>
-<a href="/app/followups" class="ui-button">Договорённости</a>
+<a href="/web/chat" class="ui-button">← К чату</a>
+<a href="/contacts" class="ui-button">Контакты</a>
+<a href="/followups" class="ui-button">Договорённости</a>
 {% endblock %}
 
 {% block right_panel %}
@@ -44,15 +44,15 @@
 {% set communications_data = inbox_threads or evidence_rows or active_tab == 'contacts_merge' %}
 <div class="communications-page space-y-6" data-p12-communications="communications-outbox" data-p15-inbox="unified-inbox">
     <nav class="ui-segments" aria-label="Разделы переписки" data-inbox-tabs>
-        <a href="/app/communications?tab=inbox&boundary={{ boundary | default('cloud') | urlencode }}"
+        <a href="/web/communications?tab=inbox&boundary={{ boundary | default('cloud') | urlencode }}"
            class="ui-segment text-xs {% if (active_tab | default('inbox')) == 'inbox' %}font-semibold{% endif %}"
            {% if (active_tab | default('inbox')) == 'inbox' %}aria-current="page"{% endif %}
            data-tab="inbox">Входящие цепочки</a>
-        <a href="/app/communications?tab=outbox&boundary={{ boundary | default('cloud') | urlencode }}"
+        <a href="/web/communications?tab=outbox&boundary={{ boundary | default('cloud') | urlencode }}"
            class="ui-segment text-xs {% if (active_tab | default('inbox')) == 'outbox' %}font-semibold{% endif %}"
            {% if (active_tab | default('inbox')) == 'outbox' %}aria-current="page"{% endif %}
            data-tab="outbox">Сохранённые записи</a>
-        <a href="/app/contacts/merge"
+        <a href="/contacts/merge"
            class="ui-segment text-xs {% if (active_tab | default('inbox')) == 'contacts_merge' %}font-semibold{% endif %}"
            {% if (active_tab | default('inbox')) == 'contacts_merge' %}aria-current="page"{% endif %}
            data-tab="contacts_merge">Сверка контактов</a>
@@ -63,11 +63,11 @@
         <div class="flex flex-wrap items-center justify-between gap-4">
             <div>
                 <h2 class="text-sm font-semibold">Единый входящий поток и поиск по метаданным</h2>
-                <p class="mt-1 text-xs ui-muted">Поиск выполняется только по метаданным (тема, участники, контакт, канал, направление, период). Каналы доставки настраиваются в <a href="/app/settings?tab=channels" class="underline">настройках</a>.</p>
+                <p class="mt-1 text-xs ui-muted">Поиск выполняется только по метаданным (тема, участники, контакт, канал, направление, период). Каналы доставки настраиваются в <a href="/web/settings?tab=channels" class="underline">настройках</a>.</p>
             </div>
         </div>
 
-        <form method="get" action="/app/communications" class="ui-filter-row" data-inbox-filter-form>
+        <form method="get" action="/web/communications" class="ui-filter-row" data-inbox-filter-form>
             <input type="hidden" name="tab" value="{{ active_tab | default('inbox') }}">
             <input type="hidden" name="boundary" value="{{ boundary | default('cloud') }}">
             {% if contact_id_filter %}<input type="hidden" name="contact_id" value="{{ contact_id_filter }}">{% endif %}
@@ -134,11 +134,11 @@
         {% if inbox_filter_active | default(false) %}
         <h2 class="text-base font-semibold">По этим фильтрам цепочек нет</h2>
         <p class="ui-muted text-sm">Измените запрос или сбросьте фильтры, чтобы снова показать все входящие.</p>
-        <a href="/app/communications?tab=inbox&amp;boundary={{ boundary | urlencode }}" class="ui-button ui-button-primary">Сбросить фильтры</a>
+        <a href="/web/communications?tab=inbox&amp;boundary={{ boundary | urlencode }}" class="ui-button ui-button-primary">Сбросить фильтры</a>
         {% else %}
         <h2 class="text-base font-semibold">Сообщения ещё не подключены</h2>
         <p class="ui-muted text-sm">Подключите нужный канал, чтобы здесь появились входящие цепочки и метаданные сообщений.</p>
-        {% if can_connect_messages | default(false) %}<a href="/app/settings?tab=connections" class="ui-button ui-button-primary">Подключить сообщения</a>{% else %}<p class="text-xs ui-muted">Подключение доступно владельцу или менеджеру пространства.</p>{% endif %}
+        {% if can_connect_messages | default(false) %}<a href="/web/settings?tab=connections" class="ui-button ui-button-primary">Подключить сообщения</a>{% else %}<p class="text-xs ui-muted">Подключение доступно владельцу или менеджеру пространства.</p>{% endif %}
         {% endif %}
     </section>
     {% endif %}
@@ -147,7 +147,7 @@
         <h2 class="text-base font-semibold">Сохранённых сообщений пока нет</h2>
         {% if can_connect_messages | default(false) %}
         <p class="ui-muted text-sm">Подключите нужный канал, чтобы начать собирать сообщения и показывать их здесь.</p>
-        <a href="/app/settings?tab=connections" class="ui-button ui-button-primary">Подключить сообщения</a>
+        <a href="/web/settings?tab=connections" class="ui-button ui-button-primary">Подключить сообщения</a>
         {% else %}
         <p class="ui-muted text-sm">Сохранённые записи появятся после подключения канала владельцем или менеджером пространства.</p>
         {% endif %}
@@ -166,7 +166,7 @@
                         <span class="ui-muted">{{ th.message_count }} сообщ.{% if th.unread_count %} · непрочитано: {{ th.unread_count }}{% endif %}</span>
                     </div>
                     <h3 class="text-sm font-semibold">
-                        <a href="/app/communications?tab=inbox&thread_id={{ th.id }}&boundary={{ boundary | default('cloud') | urlencode }}&q={{ q | default('') | urlencode }}&channel={{ channel_filter | default('') | urlencode }}&triage_category={{ triage_category_filter | default('') | urlencode }}{% if before_id %}&before_id={{ before_id }}{% endif %}{% if contact_id_filter %}&contact_id={{ contact_id_filter }}{% endif %}{% if is_read_filter is not none %}&is_read={{ 'true' if is_read_filter else 'false' }}{% endif %}{% if is_archived_filter %}&is_archived=true{% endif %}" class="underline">{{ th.subject or th.thread_key }}</a>
+                        <a href="/web/communications?tab=inbox&thread_id={{ th.id }}&boundary={{ boundary | default('cloud') | urlencode }}&q={{ q | default('') | urlencode }}&channel={{ channel_filter | default('') | urlencode }}&triage_category={{ triage_category_filter | default('') | urlencode }}{% if before_id %}&before_id={{ before_id }}{% endif %}{% if contact_id_filter %}&contact_id={{ contact_id_filter }}{% endif %}{% if is_read_filter is not none %}&is_read={{ 'true' if is_read_filter else 'false' }}{% endif %}{% if is_archived_filter %}&is_archived=true{% endif %}" class="underline">{{ th.subject or th.thread_key }}</a>
                     </h3>
                     {% if th.contact_display_name %}
                     <p class="ui-muted">Контакт: {{ th.contact_display_name }}</p>
@@ -210,8 +210,8 @@
                         {% elif msg.original_url %}
                         <a href="{{ msg.original_url }}" target="_blank" rel="noopener noreferrer" class="underline" data-original-url>Открыть оригинал</a>
                         {% endif %}
-                        <a href="/app/chat?context_type=communication&context_id={{ msg.id }}&boundary={{ boundary | default('cloud') }}" class="ui-control text-xs" data-inbox-chat-handoff>В чат ({{ boundary | default('cloud') }})</a>
-                        {% if perms and perms.can('plannertask', 'create') and not msg.is_unavailable %}<a class="ui-control text-xs" href="/app/task-hub/new?origin=message&origin_id={{ msg.id }}&thread_id={{ selected_thread_detail.thread.id }}&boundary={{ boundary }}">Создать задачу</a>{% endif %}
+                        <a href="/web/chat?context_type=communication&context_id={{ msg.id }}&boundary={{ boundary | default('cloud') }}" class="ui-control text-xs" data-inbox-chat-handoff>В чат ({{ boundary | default('cloud') }})</a>
+                        {% if perms and perms.can('plannertask', 'create') and not msg.is_unavailable %}<a class="ui-control text-xs" href="/web/tasks/new?origin=message&origin_id={{ msg.id }}&thread_id={{ selected_thread_detail.thread.id }}&boundary={{ boundary }}">Создать задачу</a>{% endif %}
                     </div>
                 </article>
                 {% endfor %}
@@ -225,7 +225,7 @@
     {% if (active_tab | default('inbox')) == 'inbox' and next_before_id %}
     <div class="flex flex-wrap items-center gap-3" data-inbox-pagination>
         <p class="ui-muted text-sm">Фильтр применён к текущей странице; другие результаты могут быть на следующих страницах.</p>
-        <a class="ui-control" href="/app/communications?tab=inbox&amp;boundary={{ boundary | urlencode }}&amp;q={{ q | urlencode }}&amp;channel={{ channel_filter | urlencode }}&amp;triage_category={{ triage_category_filter | urlencode }}&amp;before_id={{ next_before_id }}{% if contact_id_filter %}&amp;contact_id={{ contact_id_filter }}{% endif %}{% if is_read_filter is not none %}&amp;is_read={{ 'true' if is_read_filter else 'false' }}{% endif %}{% if is_archived_filter is not none %}&amp;is_archived={{ 'true' if is_archived_filter else 'false' }}{% endif %}">Следующие входящие →</a>
+        <a class="ui-control" href="/web/communications?tab=inbox&amp;boundary={{ boundary | urlencode }}&amp;q={{ q | urlencode }}&amp;channel={{ channel_filter | urlencode }}&amp;triage_category={{ triage_category_filter | urlencode }}&amp;before_id={{ next_before_id }}{% if contact_id_filter %}&amp;contact_id={{ contact_id_filter }}{% endif %}{% if is_read_filter is not none %}&amp;is_read={{ 'true' if is_read_filter else 'false' }}{% endif %}{% if is_archived_filter is not none %}&amp;is_archived={{ 'true' if is_archived_filter else 'false' }}{% endif %}">Следующие входящие →</a>
     </div>
     {% endif %}
     {% if evidence_rows or communications_legacy %}{% set show_boundary_filter = false %}{% include "web/_evidence_rows.html" %}{% endif %}

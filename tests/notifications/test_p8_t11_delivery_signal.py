@@ -197,7 +197,7 @@ async def test_bounded_counts_samples_and_deterministic_bell_identity():
     repo.jobs.assert_not_awaited()
     assert "Показано не всё окно" in signal.summary()
     item = ds.bell_item(101, signal)
-    assert item["destination"] == "/app/notifications/delivery/7"
+    assert item["destination"] == "/notifications/delivery/7"
     assert item["read_id"] is None and item["action"] == "open" and item["scope"] == "personal"
     assert item["key"] == ds.bell_item(101, signal)["key"]
     assert len(signal.fingerprint()) == 16

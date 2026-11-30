@@ -100,7 +100,7 @@ def test_ready_routes_remain_and_mobile_bar_is_daily_loop() -> None:
     ready = {item.key: item.href for item in NAV_ITEMS if item.ready}
     assert ready == {
         "dashboard": "/app/",
-        "chat": "/app/chat",
+        "chat": "/chat",
         "scenarios": "/app/scenarios",
         "tasks": "/app/task-hub",
         "analytics": "/app/analytics",
@@ -126,7 +126,7 @@ def test_ready_routes_remain_and_mobile_bar_is_daily_loop() -> None:
     planner = section_of("/app/planner")
     assert planner is not None and planner.key == "planner"
     assert planner.required_permission == "planner.task.view"
-    assert all(item.ready and item.href.startswith("/app") for item in MOBILE_NAV_ITEMS)
+    assert all(item.ready and item.href == ready[item.key] for item in MOBILE_NAV_ITEMS)
 
 
 def test_permission_filtering_applies_to_p12_sections() -> None:

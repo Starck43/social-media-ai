@@ -410,6 +410,7 @@ class ContentCollector:
         collection_context: Any = None,
         seen_items: set[tuple[str, str, str]] | None = None,
         report_empty: bool = False,
+        derived_feed: bool = False,
     ) -> Optional[dict]:
         """
         Collect content from a single source.
@@ -513,6 +514,7 @@ class ContentCollector:
                         "limit_count": effective_limit,
                         "limit_reached": parent_limit_reached,
                         "empty": True,
+                        "public_coverage_limited": getattr(client, "public_coverage_limited", False) is True,
                     }
                 return None
 
@@ -706,7 +708,7 @@ class ContentCollector:
             # which is why a failed analysis leaves the batch staged for a retry.
             staged = 0
             if stage_content:
-                stage_options = {"raise_on_error": True} if run_dedup_enabled else {}
+                stage_options = {"raise_on_error": True} if run_dedup_enabled or derived_feed else {}
                 staged = await self._stage_items(
                     stage_content,
                     source,
@@ -754,10 +756,12 @@ class ContentCollector:
             # No analysis this run: the staged rows are the deliverable, left for
             # the separate `analyze` step to drain.
 
-            await Source.objects.update_last_checked(source.id)  # type: ignore[attr-defined]
+            if not derived_feed:
+                await Source.objects.update_last_checked(source.id)  # type: ignore[attr-defined]
 
             result = {
                 "source_id": source.id,
+                "public_coverage_limited": getattr(client, "public_coverage_limited", False) is True,
                 "content_count": len(content),
                 "parent_count": parent_count,
                 "limit_count": effective_limit,
@@ -817,7 +821,7 @@ class ContentCollector:
             logger.error("collection_source_failed error_code=collection_operation_failed")
 
             # Send critical notification if available
-            if NOTIFICATIONS_AVAILABLE:
+            if NOTIFICATIONS_AVAILABLE and not derived_feed:
                 try:
                     # Operator collection may be unscoped; the source owns this notification.
                     notification_tenant = getattr(source, "tenant_id", None)

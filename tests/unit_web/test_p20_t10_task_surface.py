@@ -436,7 +436,9 @@ def test_quick_create_empty_context_has_accessible_csrf_form_and_no_nested_navig
     assert 'action="/app/task-hub/new"' in html
     assert 'name="_csrf" value="token"' in html
     assert 'name="title"' in html and "required" in html
-    assert "Сообщение" not in html and "своём разделе" in html
+    # A title is enough to save; the source wording only appears with a source.
+    assert "Что нужно сделать?" in html and "Создать задачу" in html
+    assert "своём разделе" not in html
 
 
 def test_result_confirmation_template_shows_task_version_and_explicit_consent():
@@ -686,7 +688,7 @@ async def test_quick_create_get_requires_create_permission_before_source_lookup(
 async def test_quick_create_post_reports_missing_source_without_creating_planner_item(task_surface_client, monkeypatch):
     client = task_surface_client.client
     create = AsyncMock(side_effect=surface.PlannerUnavailable("source unavailable"))
-    monkeypatch.setattr(surface, "quick_create", create)
+    monkeypatch.setattr("app.services.workspace.task_hub.create_task", create)
 
     response = await client.post(
         "/task-hub/new",
@@ -694,23 +696,39 @@ async def test_quick_create_post_reports_missing_source_without_creating_planner
     )
 
     assert response.status_code == 404
-    create.assert_awaited_once_with(
-        title="Call", description="", origin="message", origin_id=8, boundary="cloud", thread_id=3
-    )
+    values = create.await_args.kwargs
+    assert values["title"] == "Call" and values["origin"] == "message" and values["thread_id"] == 3
+    assert values["origin_id"] == 8 and values["boundary"] == "cloud"
 
 
 @pytest.mark.asyncio
-async def test_task_hub_routes_planner_only_actor_and_assignment_tab_stays_hidden(task_surface_client):
+async def test_task_hub_renders_the_unified_list_for_a_planner_only_actor(task_surface_client, monkeypatch):
     client = task_surface_client.client
     task_surface_client.grants.discard(("agenttask", surface.ActionType.VIEW))
+    listed = AsyncMock(return_value={
+        "items": [], "scope": "mine", "source": "all", "next_before_id": None, "can_team": True, "can_manage": True,
+    })
+    monkeypatch.setattr("app.services.workspace.task_hub.task_list", listed)
+    monkeypatch.setattr(
+        "app.services.workspace.task_hub.pending_decisions",
+        AsyncMock(return_value={"items": [], "total": 0}),
+    )
+
+    response = await client.get("/task-hub", follow_redirects=False)
+
+    assert response.status_code == 200
+    listed.assert_awaited_once_with(scope="mine", source="all", before_id=None)
+
+
+@pytest.mark.asyncio
+async def test_task_hub_keeps_the_agent_only_compatibility_entry(task_surface_client):
+    client = task_surface_client.client
+    task_surface_client.grants.discard(("plannertask", surface.ActionType.VIEW))
 
     response = await client.get("/task-hub", follow_redirects=False)
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/app/planner"
-    tabs = task_surface_client.routes.task_tabs(NS())
-    assert [tab[0] for tab in tabs] == ["planner", "calendar"]
-    assert all(tab[0] != "tasks" for tab in tabs)
+    assert response.headers["location"] == "/app/tasks"
 
 
 @pytest.mark.asyncio

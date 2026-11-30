@@ -251,6 +251,14 @@ async def tasks_list(request: Request, scenario_filter: Annotated[int | None, Qu
 @router.get("/{task_id}")
 async def task_detail(request: Request, task_id: int):
     """One task: what it does, what sources it touches, and its recent runs."""
+    if not request.query_params:
+        from app.services.planner.legacy_migration import AGENT_NAMESPACE
+        from app.web.task_surface import legacy_task_link
+
+        canonical = await legacy_task_link(request, AGENT_NAMESPACE, task_id, edit=False)
+        if canonical is not None:
+            return canonical
+
     from contextlib import nullcontext
 
     from app.core.tenant_context import tenant_scope
@@ -305,11 +313,15 @@ async def task_detail(request: Request, task_id: int):
                 break
         if running_job_id is None:
             # The running job may be outside the recent-10 window.
-            running_job = await Job.objects.filter(
-                agent_task_id=task_id,
-                tenant_id=source.tenant_id,
-                status__in=["pending", "running"],
-            ).order_by(Job.created_at.desc(), Job.id.desc()).first()
+            running_job = (
+                await Job.objects.filter(
+                    agent_task_id=task_id,
+                    tenant_id=source.tenant_id,
+                    status__in=["pending", "running"],
+                )
+                .order_by(Job.created_at.desc(), Job.id.desc())
+                .first()
+            )
             if running_job is not None:
                 running_job_id = running_job.id
                 running_job_status = running_job.status
@@ -414,7 +426,9 @@ async def task_latest_progress(request: Request, task_id: int):
     )
     if job is None:
         job = (
-            await Job.objects.filter(agent_task_id=task.id, tenant_id=tenant_id).order_by(Job.created_at.desc(), Job.id.desc()).first()
+            await Job.objects.filter(agent_task_id=task.id, tenant_id=tenant_id)
+            .order_by(Job.created_at.desc(), Job.id.desc())
+            .first()
         )
     run_scope = await _task_run_scope(task, include_sources=perms_can(request, "source", "view"))
     panel = _task_run_panel_data(request, task, job, run_scope=run_scope)
@@ -434,6 +448,14 @@ async def task_edit_page(request: Request, task_id: int):
     here. The superuser branch mirrors `task_detail`: the task is read under
     bypass and its own tenant decides the page's sources and scenarios.
     """
+    if not request.query_params:
+        from app.services.planner.legacy_migration import AGENT_NAMESPACE
+        from app.web.task_surface import legacy_task_link
+
+        canonical = await legacy_task_link(request, AGENT_NAMESPACE, task_id, edit=True)
+        if canonical is not None:
+            return canonical
+
     from contextlib import nullcontext
 
     from app.core.tenant_context import tenant_scope

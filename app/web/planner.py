@@ -66,6 +66,13 @@ async def planner_page(
     before_id: int | None = Query(None, gt=0),
     view: Literal["list", "board"] = "list",
 ):
+    if task_id is not None and not request.query_params.get("legacy"):
+        from app.services.planner.legacy_migration import PLANNER_NAMESPACE
+        from app.web.task_surface import legacy_task_link
+
+        canonical = await legacy_task_link(request, PLANNER_NAMESPACE, task_id, edit=True)
+        if canonical is not None:
+            return canonical
     page = await invoke(planner_service.list(limit=50, before_id=before_id))
     editing = await invoke(planner_service.get(task_id)) if task_id is not None else None
     actor = get_current_user()
@@ -76,10 +83,12 @@ async def planner_page(
         from app.models.analysis.agent_scenario import AgentScenario
         from app.models.collection.source import Source
 
-        task_sources = await Source.objects.filter(tenant_id=request.state.tenant_id, owner_task_id=None).order_by(Source.name)
-        task_scenarios = await AgentScenario.objects.filter(
-            tenant_id=request.state.tenant_id, is_active=True
-        ).order_by(AgentScenario.name)
+        task_sources = await Source.objects.filter(tenant_id=request.state.tenant_id, owner_task_id=None).order_by(
+            Source.name
+        )
+        task_scenarios = await AgentScenario.objects.filter(tenant_id=request.state.tenant_id, is_active=True).order_by(
+            AgentScenario.name
+        )
     reminders = await invoke(reminder_service.list(task_id)) if task_id is not None and can_remind(actor) else []
     if view == "board":
         groups = [

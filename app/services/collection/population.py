@@ -210,33 +210,43 @@ def _requested_kinds(discovery: "DiscoveryIntent", platform: str) -> tuple[list[
     return requested, warnings
 
 
-async def _resolve_city_id(
-    client: Any,
-    discovery: "DiscoveryIntent",
-    *,
-    owner_user_id: int | None,
-) -> tuple[int | None, str | None]:
-    """The city id the search filters by: declared, else resolved by name.
-
-    A declared id is used as-is. A bare name is resolved through the provider
-    once; a provider refusal keeps its api code (the method, not the name, is
-    what failed) and an empty answer is `population_city_unknown`. Either way
-    the step fails closed: searching without the declared city would gather a
-    population the task never asked for.
-    """
-    city = discovery.city
-    if city is None:
-        return None, None
-    if city.id is not None:
-        return int(city.id), city.name
+async def city_choices(client, name: str, *, owner_user_id: int | None) -> list[dict]:
     try:
-        cities = await client.get_cities(city.name, owner_user_id=owner_user_id, count=5)
+        rows = await client.get_cities(name, owner_user_id=owner_user_id, count=10)
     except Exception as error:
         raise _translate(error, hint_prefix="город не удалось определить") from error
-    best = cities[0] if cities else None
-    if not isinstance(best, dict) or best.get("id") is None:
-        raise PopulationError("population_city_unknown", hint=f"город «{_brief(city.name, 60)}» не найден")
-    return int(best["id"]), city.name
+    choices = {}
+    for row in rows or ():
+        if not isinstance(row, dict) or type(row.get("id")) is not int or row["id"] <= 0:
+            continue
+        choices[row["id"]] = {
+            "id": row["id"],
+            "title": _brief(row.get("title") or name, 120),
+            "region": _brief(row.get("region"), 120) or None,
+            "country": _brief(row.get("country"), 80) or None,
+        }
+    if not choices:
+        raise PopulationError("population_city_unknown", hint=f"Город «{_brief(name, 60)}» не найден.")
+    return list(choices.values())
+
+
+def choose_city(choices: list[dict], selected: int | None) -> int | None:
+    if selected is not None:
+        if not any(city["id"] == selected for city in choices):
+            raise PopulationError("population_city_invalid", hint="Выберите город из результатов текущего поиска.")
+        return selected
+    return choices[0]["id"] if len(choices) == 1 else None
+
+
+async def _resolve_city_id(client, discovery: "DiscoveryIntent", *, owner_user_id: int | None):
+    city = discovery.city
+    if city is None or city.id is not None:
+        return (city.id, city.name) if city else (None, None)
+    choices = await city_choices(client, city.name, owner_user_id=owner_user_id)
+    selected = choose_city(choices, None)
+    if selected is None:
+        raise PopulationError("population_city_ambiguous", hint="Найдено несколько городов. Выберите нужный.")
+    return selected, city.name
 
 
 async def _search_kind(
@@ -328,6 +338,71 @@ def _collect_warnings(*groups: list[str]) -> tuple[str, ...]:
             if bounded and bounded not in warnings and len(warnings) < MAX_WARNINGS:
                 warnings.append(bounded)
     return tuple(warnings)
+
+
+async def population_client(platform_key):
+    from app.models import Platform
+    from app.services.social.factory import get_social_client
+
+    platform = await Platform.objects.filter(platform_type=_normalise_platform(platform_key), is_active=True).first()
+    if platform is None:
+        raise PopulationError("population_search_unsupported", hint="Платформа не настроена.")
+    return get_social_client(platform)
+
+
+async def preview_population(
+    *,
+    tenant_id: int,
+    platform_key: str,
+    queries: list[str],
+    kinds: list[str],
+    city_name: str | None = None,
+    city_id: int | None = None,
+    limit: int = 10,
+    owner_user_id: int | None = None,
+    queries_match: str = MATCH_ANY,
+) -> dict:
+    """Discover candidates within the caller's authorized VK credential scope."""
+    if _normalise_platform(platform_key) != "vk" or not kinds or set(kinds) - {KIND_COMMUNITY, KIND_PERSON}:
+        raise PopulationError("population_search_unsupported")
+    client = await population_client(platform_key)
+    cities = await city_choices(client, city_name, owner_user_id=owner_user_id) if city_name else []
+    effective_city = choose_city(cities, city_id) if cities else city_id
+    pending_city = bool(cities and effective_city is None)
+    count = max(1, min(limit, MAX_SEARCH_PAGE))
+    per_phrase = []
+    limited = False
+    for query in (() if pending_city else queries):
+        found = []
+        for kind in kinds:
+            rows = await _search_kind(
+                client, kind, query, owner_user_id=owner_user_id, city_id=effective_city, count=count
+            )
+            limited |= len(rows) >= count
+            found.extend(_entities_from_rows(rows, kind))
+        per_phrase.append(found)
+    merged = _combine(per_phrase, mode=queries_match)
+    return {
+        "limited": limited or len(merged) > count,
+        "platform": platform_key,
+        "queries": queries,
+        "cities": cities,
+        "city_id": effective_city,
+        "city_ambiguous": pending_city,
+        "entities": [
+            {
+                "kind": entity.kind,
+                "external_id": entity.external_id,
+                "numeric_id": entity.numeric_id,
+                "name": entity.name,
+                "screen_name": entity.screen_name,
+                "href": "https://vk.com/"
+                + (f"club{abs(entity.numeric_id)}" if entity.kind == KIND_COMMUNITY else f"id{entity.numeric_id}"),
+            }
+            for entity in merged[:count]
+        ],
+        "warnings": [],
+    }
 
 
 async def resolve_population(

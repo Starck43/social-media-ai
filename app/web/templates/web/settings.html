@@ -324,6 +324,9 @@
 
             {# ── connections ────────────────────────────────────────────────── #}
             {% elif tab == 'connections' %}
+                {% if perms and perms.can('source', 'view') %}
+                <a class="ui-control inline-flex mt-4" href="/app/sources">Управление источниками сбора</a>
+                {% endif %}
                 <p class="mt-6 text-sm text-slate-600 dark:text-slate-400">
                     Личный доступ нужен для сбора закрытых сообществ и истории.
                     Сохранение данных не означает, что подключение проверено.

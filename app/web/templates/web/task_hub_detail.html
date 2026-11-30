@@ -1,0 +1,237 @@
+{% extends "web/base.html" %}
+{% block title %}{{ task.title }} — Задачи{% endblock %}
+{% block page_heading %}Задача{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
+<script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
+{% if 'open_task_chat' in actions.actions | map(attribute='reference') | list %}
+<link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
+{% endif %}
+{% endblock %}
+{% block page_actions %}
+<a class="ui-control task-editor-back" href="/app/task-hub" aria-label="К списку задач">←</a>
+{% endblock %}
+{% block content %}
+{% set refs = actions.actions | map(attribute='reference') | list %}
+{% set editable = can_manage and 'edit' in refs %}
+{% set delegation = actions.actions | selectattr('reference', 'equalto', 'open_task_chat') | first | default(none) %}
+{% set values = form_values | default({}, true) %}
+{% set priorities = {'low': 'Низкий', 'medium': 'Средний', 'high': 'Высокий', 'critical': 'Критический'} %}
+{% set assignee = values.get('assignee_id', task.assignee_id or '') | string %}
+{% set available_members = members | default([]) %}
+{% set member_ids = available_members | map(attribute='id') | map('string') | list %}
+{% set participants = task.get('participants', []) %}
+{% set assigned_member = available_members | selectattr('id', 'equalto', task.assignee_id) | first | default(none) %}
+{% set assigned_participant = participants | selectattr('user_id', 'equalto', task.assignee_id) | first | default(none) %}
+{% set collaborators = participants | selectattr('role', 'equalto', 'collaborator') | rejectattr('user_id', 'equalto', task.assignee_id) | map(attribute='username') | list %}
+<div class="task-editor task-editor--detail" data-task-card="{{ task.id }}">
+    <section class="ui-card task-editor--panel" aria-label="Карточка задачи">
+        <div class="task-editor-tags">
+            <span{% if task.status == 'done' %} class="task-editor-status-complete"{% endif %}>{{ '✓ Задача закрыта' if task.status == 'done' else task.status_label }}</span>
+            <span>{{ task.visibility_label }}</span>
+            <span>{{ priorities.get(task.priority, task.priority) }} приоритет</span>
+        </div>
+        {% if form_error | default(false) %}<p class="task-editor-error" role="alert">{{ form_error }}</p>{% endif %}
+        {% if editable %}
+        <form method="post" action="/app/task-hub/items/{{ task.id }}/edit" id="task-edit">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="expected_version" value="{{ task.version }}">
+            <label for="task-edit-name" class="task-editor-label">Название</label>
+            <input class="ui-control task-editor-input" id="task-edit-name" name="title" maxlength="500" required value="{{ values.get('title', task.title) }}">
+            <label for="task-edit-description" class="task-editor-label">Описание</label>
+            <textarea class="ui-control task-editor-input" id="task-edit-description" name="description" maxlength="20000" rows="4">{{ values.get('description', task.description or '') }}</textarea>
+            <div class="task-editor-actions">
+                <button class="ui-control" type="submit">Сохранить изменения</button>
+            </div>
+        </form>
+        {% else %}
+        <h2 class="task-editor-question">{{ task.title }}</h2>
+        {% if task.description %}<p class="task-editor-description">{{ task.description }}</p>{% endif %}
+        {% endif %}
+
+        <div class="task-editor-actions">
+            {% if 'run' in refs %}
+            {% set run_action = actions.actions | selectattr('reference', 'equalto', 'run') | first %}
+            <form method="post" action="/app/task-hub/items/{{ task.id }}/run">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="request_key" value="{{ run_key | default('') }}">
+                <input type="hidden" name="expected_revision" value="{{ run_action.revision | default('') }}">
+                <button class="ui-button ui-button-primary" type="submit">Запустить сейчас</button>
+            </form>
+            {% endif %}
+            {% if 'complete' in refs %}
+            <form method="post" action="/app/task-hub/items/{{ task.id }}/complete"><input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="expected_version" value="{{ actions.version }}">
+                <button class="ui-control" type="submit">Завершить задачу</button>
+            </form>
+            {% endif %}
+            {% if 'close' in refs %}
+            <form method="post" action="/app/task-hub/items/{{ task.id }}/close/preview"><input type="hidden" name="_csrf" value="{{ csrf }}">
+                <button class="ui-control" type="submit">Закрыть…</button>
+            </form>
+            {% endif %}
+            {% if 'reopen' in refs %}
+            <form method="post" action="/app/task-hub/items/{{ task.id }}/reopen/preview"><input type="hidden" name="_csrf" value="{{ csrf }}">
+                <label class="flex items-center gap-2 text-xs"><input type="checkbox" name="reactivate_schedule" value="yes"> Включить расписание</label>
+                <button class="ui-control" type="submit">Открыть заново…</button>
+            </form>
+            {% endif %}
+            {% if delegation %}
+            <a class="ui-control" href="{{ delegation.href or '/chat?conversation=task:' ~ task.id }}" data-task-chat-open>Поручить агенту</a>
+            {% endif %}
+        </div>
+
+        <dl class="task-editor-facts">
+            <div><dt class="ui-muted text-xs">Срок</dt><dd>{% if task.due_at %}{{ task.due_at|human_dt(tz=_tz) }}{% elif task.due_date %}{{ task.due_date }}{% else %}Не задан{% endif %}</dd></div>
+            <div><dt class="ui-muted text-xs">Запуск</dt><dd>{% if task.trigger and task.trigger.enabled and task.trigger.next_due_at %}{{ task.trigger.next_due_at|human_dt(tz=_tz) }} <span class="ui-muted">({{ task.trigger.cron }}, {{ task.trigger.timezone }})</span>{% elif task.trigger %}Расписание выключено{% else %}Автоматическое выполнение не настроено{% endif %}</dd></div>
+            <div>
+                <dt>Исполнитель</dt>
+                <dd>{% if assigned_member %}{{ assigned_member.username }}{% elif assigned_participant %}{{ assigned_participant.username }}{% elif task.assignee_id %}Пользователь №{{ task.assignee_id }}{% else %}Не назначен{% endif %}</dd>
+            </div>
+            {% if collaborators %}
+            <div><dt>Соисполнители</dt><dd>{{ collaborators | join(', ') }}</dd></div>
+            {% endif %}
+            <div><dt class="ui-muted text-xs">Последний запуск</dt><dd>{% if actions.get('latest_run') %}№{{ actions['latest_run'].run_id }}: {{ actions['latest_run'].status }}{% else %}Запусков не было{% endif %}</dd></div>
+        </dl>
+
+    </section>
+
+    {% if editable %}
+    <details class="ui-card task-editor--panel" id="task-editor-summary" {% if edit_step | default(false) %}open{% endif %}>
+        <summary class="task-editor-section-title">Изменить задачу</summary>
+        <div class="task-editor-actions">
+            <a class="ui-control" href="#task-edit">Название и описание</a>
+            <a class="ui-control" href="#task-deadline">Срок</a>
+            {% if perms and perms.can('source', 'view') %}
+            <a class="ui-control" href="/app/task-hub/items/{{ task.id }}/automation" data-unified-task-editor>Выполнение</a>
+            {% endif %}
+        </div>
+        <div class="task-editor-fields">
+            <label class="task-editor-label">Приоритет
+                <select class="ui-control task-editor-input" name="priority" form="task-edit">
+                    {% for key, label in priorities.items() %}
+                    <option value="{{ key }}" {% if values.get('priority', task.priority) == key %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            {% if task.get('can_share', false) %}
+            <label class="task-editor-label">Кому видно
+                <select class="ui-control task-editor-input" name="visibility" form="task-edit">
+                    {% for key, label in {'private': 'Только мне', 'shared': 'Команде', 'workspace': 'Всем в пространстве'}.items() %}
+                    <option value="{{ key }}" {% if values.get('visibility', task.visibility) == key %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            {% endif %}
+        </div>
+        {% if task.get('can_share', false) %}
+        <label class="task-editor-label">Исполнитель
+            <select class="ui-control task-editor-input" name="assignee_id" form="task-edit">
+                <option value="">Не назначать</option>
+                {% if task.assignee_id and task.assignee_id | string not in member_ids %}
+                <option value="{{ task.assignee_id }}" {% if assignee == task.assignee_id | string %}selected{% endif %}>Текущий исполнитель</option>
+                {% endif %}
+                {% for member in available_members %}
+                <option value="{{ member.id }}" {% if assignee == member.id | string %}selected{% endif %}>{{ member.username }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        {% endif %}
+        <div class="task-editor-actions">
+            <button class="ui-button ui-button-primary" type="submit" form="task-edit">Сохранить изменения</button>
+        </div>
+        <form method="post" id="task-deadline" action="/app/task-hub/items/{{ task.id }}/deadline" class="task-editor-step">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="expected_version" value="{{ task.version }}">
+            <div class="task-editor-fields">
+                <label class="task-editor-label">Срок
+                    <input class="ui-control task-editor-input" type="date" name="due_date" value="{{ values.get('due_date', task.get('due_input', '')) }}">
+                </label>
+                <label class="task-editor-label">Время <span class="task-editor-meta">· необязательно</span>
+                    <input class="ui-control task-editor-input" type="time" name="due_time" value="{{ values.get('due_time', task.get('due_time_input', '')) }}">
+                </label>
+            </div>
+            <p class="task-editor-meta">Пустая дата снимает срок. Часовой пояс: {{ task.timezone }}.</p>
+            <button class="ui-control" type="submit">Сохранить срок</button>
+        </form>
+    </details>
+    {% endif %}
+
+    {% if 'schedule' in refs %}
+    {% set schedule = actions.actions | selectattr('reference', 'equalto', 'schedule') | first %}
+    <section class="ui-card task-editor--panel" aria-labelledby="task-execution-card">
+        <h2 id="task-execution-card" class="task-editor-section-title">Выполнение</h2>
+        <form method="post" action="/app/task-hub/items/{{ task.id }}/schedule/preview" class="flex flex-wrap items-center gap-3">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="revision" value="{{ schedule.revision }}">
+            <input type="hidden" name="enabled" value="{{ 'no' if schedule.enabled else 'yes' }}">
+            <button class="ui-control" type="submit">{% if schedule.enabled %}Выключить расписание…{% else %}Включить расписание…{% endif %}</button>
+        </form>
+    </section>
+    {% endif %}
+
+    <section class="ui-card task-editor--panel" aria-labelledby="task-decisions-card">
+        <h2 id="task-decisions-card" class="task-editor-section-title">Ждут моего решения</h2>
+        {% if actions.pending_decisions %}
+        <ul class="space-y-2">
+            {% for decision in actions.pending_decisions %}
+            <li class="task-editor-item">
+                <p class="text-sm">{{ decision.label }}</p>
+                {% if decision.reason %}<p class="ui-muted text-xs">{{ decision.reason }}</p>{% endif %}
+                <div class="task-editor-actions">
+                    {% if 'accepted' in decision.choices %}<form method="post" action="/app/task-hub/items/{{ task.id }}/decisions/preview"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="reference" value="{{ decision.reference }}"><input type="hidden" name="outcome" value="accepted"><button class="ui-control" type="submit">Принять…</button></form>{% endif %}
+                    {% if 'rejected' in decision.choices %}<form method="post" action="/app/task-hub/items/{{ task.id }}/decisions/preview"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="reference" value="{{ decision.reference }}"><input type="hidden" name="outcome" value="rejected"><button class="ui-control" type="submit">Отклонить…</button></form>{% endif %}
+                    {% if decision.href %}<a class="ui-control" href="{{ decision.href }}">Открыть</a>{% endif %}
+                </div>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="ui-muted text-sm">Решений не требуется.</p>
+        {% endif %}
+    </section>
+
+    <section class="ui-card task-editor--panel" aria-labelledby="task-results-card">
+        <h2 id="task-results-card" class="task-editor-section-title">Результаты</h2>
+        {% if receipts %}
+        <ul class="space-y-2">
+            {% for receipt in receipts %}
+            <li class="task-editor-item task-editor-item--result">
+                <span class="text-sm">Запуск №{{ receipt.run_id }} · ревизия {{ receipt.revision }}</span>
+                <span class="text-xs ui-muted">{{ receipt.status }}{% if receipt.job_id %} · задание №{{ receipt.job_id }}{% endif %}</span>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="task-editor-meta">Запусков ещё не было.</p>
+        {% endif %}
+    </section>
+
+    {% if 'delete' in refs %}
+    <section class="ui-card task-editor--panel" aria-labelledby="task-delete-card">
+        <h2 id="task-delete-card" class="task-editor-section-title">Удаление</h2>
+        <p class="ui-muted text-sm">Удаление требует предпросмотра и подтверждения. История запусков сохраняется.</p>
+        <form method="post" action="/app/task-hub/items/{{ task.id }}/delete/preview" class="flex flex-wrap items-end gap-3">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            {% if task.recurrence %}
+            <label class="task-editor-label">Что удалить
+                <select class="ui-control task-editor-input" name="scope">
+                    <option value="occurrence">Только эту задачу</option>
+                    <option value="series">Эту и будущие задачи серии</option>
+                </select>
+            </label>
+            {% else %}
+            <input type="hidden" name="scope" value="occurrence">
+            {% endif %}
+            <button class="ui-control" type="submit">Удалить…</button>
+        </form>
+    </section>
+    {% endif %}
+</div>
+{% if delegation %}
+{% with chat_conversation={'value': delegation.conversation, 'task_id': task.id, 'href': delegation.href, 'title': task.title, 'available': true} %}
+    {% include "web/_task_chat.html" %}
+{% endwith %}
+{% endif %}
+{% if editable %}{% include "web/_task_editor_dialog.html" %}{% endif %}
+{% endblock %}

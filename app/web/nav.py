@@ -42,7 +42,7 @@ NAV_GROUP_LABELS: dict[str, str] = {
 # Proposal v9: home and tasks are pinned above the groups as the two everyday
 # entries. One «Агент» group holds the whole agent story in reading order -- the
 # conversation, its results (analysis and delivered digests) and its inputs
-# (sources, scenarios). Communication holds the correspondence registry and the
+# (scenarios). Communication holds the correspondence registry and the
 # contact cards it comes from; approvals are decisions on work, so they surface on
 # the task card (P22-T08 «Ждут моего решения») and through the header «На
 # согласовании» chip, not as a section of their own. The rest is grouped by the work it belongs to --
@@ -79,15 +79,6 @@ NAV_ITEMS: tuple[NavItem, ...] = (
         "Рассылки",
         required_permission="notifications.digest_run.view",
         icon="document",
-        group="agent",
-        group_label="Агент",
-    ),
-    NavItem(
-        "sources",
-        "/app/sources",
-        "Источники",
-        required_permission="collection.source.view",
-        icon="database",
         group="agent",
         group_label="Агент",
     ),
@@ -161,6 +152,9 @@ NAV_ITEMS: tuple[NavItem, ...] = (
 # Setup surfaces stay reachable without sitting in the daily sidebar: connections
 # (1C), the job queue and settings live behind the account menu and deep links.
 SETTINGS_SECTION = NavItem("settings", "/app/settings", "Настройки", icon="settings")
+SOURCES_SECTION = NavItem(
+    "sources", "/app/sources", "Источники", required_permission="collection.source.view", icon="database"
+)
 
 # A direct planner start-page preference remains valid after consolidating the
 # sidebar. Start-page choices and navigation entries have different purposes.
@@ -206,6 +200,8 @@ def allows(item: NavItem, perms: Any) -> bool:
 
 def section_of(path: str) -> NavItem | None:
     """The gated section a `/app` path belongs to, or None (dashboard, settings, auth)."""
+    if path == SOURCES_SECTION.href or path.startswith(SOURCES_SECTION.href + "/"):
+        return SOURCES_SECTION
     if path == "/app/planner" or path.startswith("/app/planner/"):
         return PLANNER_SECTION
     if path == "/app/tasks" or path.startswith("/app/tasks/"):

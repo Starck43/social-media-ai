@@ -7,16 +7,19 @@ state, provider content, automatic completion, or additional persistence schema.
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
 from app.core.tenant_context import current_tenant_id, is_bypass
-from app.models import AgentTask, Job, Tenant, TenantUser, User, WorkspaceRole
+from app.models import AgentTask, Job, Task, Tenant, TenantUser, User, WorkspaceRole
+from app.models.planner.legacy import LegacyTaskId
 from app.services.calendar.service import calendar_service
+from app.services.planner.canonical_tasks import task_service
 from app.services.planner.contracts import TaskCreate, TaskUpdate
-from app.services.planner.legacy_migration import compatibility_writer
+from app.services.planner.legacy_migration import AGENT_NAMESPACE, PLANNER_NAMESPACE, compatibility_writer
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable, planner_service
 from app.services.task_creation import persist_task_create
 from app.types import ActionType
@@ -102,6 +105,35 @@ def event_schedule(row):
     return payload.get("summary") or "Событие", start.get("dateTime") or start["date"]
 
 
+async def _mapped_task_ids(session, namespace, legacy_ids):
+    """Resolve calendar items only to currently visible, namespace-matched tasks."""
+    if not legacy_ids or not has_permission(get_current_user(), "plannertask", ActionType.VIEW):
+        return {}
+    try:
+        identity = await task_service.action_actor(session, ActionType.VIEW)
+        async with session.begin_nested():
+            rows = await session.execute(
+                select(LegacyTaskId.legacy_id, Task.id)
+                .join(Task, and_(Task.tenant_id == LegacyTaskId.tenant_id, Task.id == LegacyTaskId.task_id))
+                .where(
+                    LegacyTaskId.tenant_id == identity[0],
+                    LegacyTaskId.legacy_namespace == namespace,
+                    LegacyTaskId.resolution == "mapped",
+                    LegacyTaskId.legacy_id.in_(legacy_ids),
+                    task_service.visibility(identity[1], identity[2]),
+                )
+            )
+            return dict(rows.all())
+    except (PermissionError, SQLAlchemyError):
+        # Keep the authorized source surface when the optional mapping cannot be read.
+        return {}
+
+
+def _agent_card_href(task_id, mapped):
+    canonical = mapped.get(task_id)
+    return f"/app/task-hub/items/{canonical}" if canonical is not None else f"/app/tasks/{task_id}"
+
+
 async def _agent_page(session, start_utc, end_utc, after=None):
     """Month schedules share the scheduler's eligibility and source visibility."""
     from app.models.managers.agent_task_manager import AgentTaskManager
@@ -183,6 +215,9 @@ async def calendar_view(
                         end_utc=end_utc,
                     )
                     provider["next_before_id"] = page["next_before_id"]
+                    # The deadline opens the canonical card when the legacy row is
+                    # already mapped; an unmapped rollout row keeps its own URL.
+                    mapped = await _mapped_task_ids(session, PLANNER_NAMESPACE, [task.id for task in page["items"]])
                     for task in page["items"]:
                         # A calendar-owned planner occurrence is represented by its
                         # source event, never twice in the same calendar inventory.
@@ -190,11 +225,17 @@ async def calendar_view(
                             continue
                         when = task.due_at or task.due_date
                         if when is not None:
+                            canonical = mapped.get(task.id)
                             items.append(
                                 {
                                     "key": f"planner:{task.id}",
                                     "title": task.title,
-                                    "href": f"/app/planner/{task.id}/edit",
+                                    "kind_label": "Срок",
+                                    "href": (
+                                        f"/app/task-hub/items/{canonical}"
+                                        if canonical is not None
+                                        else f"/app/planner/{task.id}/edit"
+                                    ),
                                     **calendar_schedule(when, zone),
                                 }
                             )
@@ -219,6 +260,7 @@ async def calendar_view(
                                 {
                                     "key": f"event:{row['id']}",
                                     "title": title,
+                                    "kind_label": "Событие",
                                     "href": None,
                                     "settings_href": "/app/settings?tab=connections",
                                     **calendar_schedule(when, zone),
@@ -236,6 +278,7 @@ async def calendar_view(
                                 {
                                     "key": f"event-range:{index}",
                                     "title": row["title"],
+                                    "kind_label": "Событие",
                                     "href": None,
                                     "settings_href": "/app/settings?tab=connections",
                                     **calendar_schedule(row["when"], zone),
@@ -250,13 +293,15 @@ async def calendar_view(
                     if not provider["range_complete"] and rows:
                         provider["next_agent_at"] = rows[-1].next_run_at.astimezone(timezone.utc).isoformat()
                         provider["next_agent_id"] = rows[-1].id
+                    mapped = await _mapped_task_ids(session, AGENT_NAMESPACE, [task.id for task in rows])
                     for task in rows:
                         if task.next_run_at is not None:
                             items.append(
                                 {
                                     "key": f"agent:{task.id}",
                                     "title": task.name,
-                                    "href": f"/app/tasks/{task.id}",
+                                    "kind_label": "Запуск",
+                                    "href": _agent_card_href(task.id, mapped),
                                     **calendar_schedule(task.next_run_at, zone),
                                 }
                             )

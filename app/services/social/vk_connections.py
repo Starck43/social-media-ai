@@ -263,6 +263,7 @@ async def resolve_selected_token(
     actor_id: int,
     required_methods: frozenset[str],
     required_scopes: frozenset[str] = frozenset(),
+    canonical_read: bool = False,
 ) -> str:
     """Reveal only the pinned credential after a fresh successful capability check."""
     try:
@@ -270,7 +271,7 @@ async def resolve_selected_token(
     except (VKSelectionError, TypeError, AttributeError):
         raise _deny("vk_access_selection_invalid") from None
     snapshot, row, members = await _authorized_snapshot(
-        parsed, tenant_id=tenant_id, actor_id=actor_id, include_credential=True
+        parsed, tenant_id=tenant_id, actor_id=actor_id, include_credential=True, canonical_read=canonical_read
     )
     decision = decide_vk_access(
         parsed,
@@ -362,10 +363,10 @@ def _state_label(state: str) -> str:
     }.get(state, "Статус недоступен")
 
 
-async def connection_catalog(*, tenant_id: int, actor_id: int) -> dict[str, Any]:
+async def connection_catalog(*, tenant_id: int, actor_id: int, canonical_read: bool = False) -> dict[str, Any]:
     """Return bounded caller-owned and deployment VK connection metadata only."""
     try:
-        await _fresh_context(tenant_id=tenant_id, actor_id=actor_id)
+        await _fresh_context(tenant_id=tenant_id, actor_id=actor_id, canonical_read=canonical_read)
     except VKConnectionDenied:
         raise
     except Exception:

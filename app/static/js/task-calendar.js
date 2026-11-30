@@ -14,7 +14,8 @@
             const date = row.dataset.date;
             if (!titleNode || !/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return;
             entries.push({ date, time: row.dataset.time || '',
-                title: titleNode.textContent.trim(), href: titleNode.getAttribute('href'), kind: provider.dataset.calendarProvider });
+                title: titleNode.textContent.trim(), href: titleNode.getAttribute('href'),
+                kind: provider.dataset.calendarProvider, kindLabel: row.dataset.kind || '' });
         });
     });
     const months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
@@ -60,7 +61,8 @@
                 if (entry.href) entryNode.href = entry.href;
                 entryNode.className = `task-calendar-entry task-calendar-entry--${entry.kind}`;
                 entryNode.textContent = `${entry.time ? entry.time + ' ' : ''}${entry.title}`;
-                entryNode.setAttribute('aria-label', `${entry.title}, ${accessibleDate}${entry.time ? ', ' + entry.time : ''}`);
+                entryNode.title = entry.kindLabel ? `${entry.kindLabel}: ${entry.title}` : entry.title;
+                entryNode.setAttribute('aria-label', `${entry.title}, ${accessibleDate}${entry.time ? ', ' + entry.time : ''}${entry.kindLabel ? ', ' + entry.kindLabel : ''}`);
                 cell.append(entryNode);
             });
             grid.append(cell);

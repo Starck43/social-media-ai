@@ -142,8 +142,8 @@
                             workspace.
                         </p>
                     {% endif %}
-                    {% if perms and perms.can('agenttask', 'create') %}
-                        <a href="/app/tasks?create=1&amp;source_id={{ source.id }}"
+                    {% if perms and (perms.can('plannertask', 'create') or perms.can('agenttask', 'create')) %}
+                        <a href="{{ '/app/task-hub/new?source_id=' if perms.can('plannertask', 'create') else '/app/tasks?create=1&source_id=' }}{{ source.id }}"
                            class="mt-4 inline-flex min-h-10 items-center justify-center rounded-lg
                                   bg-cyan-500 px-4 py-2 text-center text-sm font-medium text-slate-950
                                   hover:bg-cyan-400">

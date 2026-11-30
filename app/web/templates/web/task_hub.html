@@ -1,8 +1,10 @@
 {% extends "web/base.html" %}
 {% block title %}Задачи — AI Assistant{% endblock %}
 {% block page_heading %}Задачи{% endblock %}
-{% block page_actions %}{% if can_create %}<a class="ui-button ui-button-primary" href="/app/task-hub/new">Новая задача</a>{% endif %}{% endblock %}
+{% block page_actions %}{% if can_create %}<a class="ui-button ui-button-primary" href="/app/task-hub/new" data-unified-task-editor>Новая задача</a>{% endif %}{% endblock %}
 {% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
+<script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 <link rel="stylesheet" href="{{ static_v('css/task-hub.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
 {% endblock %}
@@ -30,6 +32,7 @@
         {% endif %}
     </nav>
 
+    {% if decisions['total'] != 0 %}
     <section class="ui-card task-hub-panel" aria-labelledby="task-decisions-title">
         <h2 id="task-decisions-title">
             Ждут моего решения
@@ -50,10 +53,9 @@
             {% endfor %}
         </ul>
         <p class="task-hub-note">Одобрение само по себе ничего не отправляет. Подтверждение и отправку выполняет владеющая команда.</p>
-        {% else %}
-        <p class="task-hub-note">Сейчас решений нет.</p>
         {% endif %}
     </section>
+    {% endif %}
 
     {% if page.show_local %}
     <section class="ui-card task-hub-panel" aria-labelledby="task-list-title">
@@ -131,4 +133,5 @@
 {% set task_chat_list = true %}
 {% include "web/_task_chat.html" %}
 {% endif %}
+{% if can_create %}{% include "web/_task_editor_dialog.html" %}{% endif %}
 {% endblock %}

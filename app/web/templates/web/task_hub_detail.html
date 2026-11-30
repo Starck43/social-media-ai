@@ -3,6 +3,7 @@
 {% block page_heading %}Задача{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
+<script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 {% if 'open_task_chat' in actions.actions | map(attribute='reference') | list %}
 <link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
 {% endif %}
@@ -96,8 +97,15 @@
     </section>
 
     {% if editable %}
-    <details class="ui-card task-editor--panel" {% if edit_step | default(false) %}open{% endif %}>
+    <details class="ui-card task-editor--panel" id="task-editor-summary" {% if edit_step | default(false) %}open{% endif %}>
         <summary class="task-editor-section-title">Изменить задачу</summary>
+        <div class="task-editor-actions">
+            <a class="ui-control" href="#task-edit">Название и описание</a>
+            <a class="ui-control" href="#task-deadline">Срок</a>
+            {% if perms and perms.can('source', 'view') %}
+            <a class="ui-control" href="/app/task-hub/items/{{ task.id }}/automation" data-unified-task-editor>Выполнение</a>
+            {% endif %}
+        </div>
         <div class="task-editor-fields">
             <label class="task-editor-label">Приоритет
                 <select class="ui-control task-editor-input" name="priority" form="task-edit">
@@ -132,7 +140,7 @@
         <div class="task-editor-actions">
             <button class="ui-button ui-button-primary" type="submit" form="task-edit">Сохранить изменения</button>
         </div>
-        <form method="post" action="/app/task-hub/items/{{ task.id }}/deadline" class="task-editor-step">
+        <form method="post" id="task-deadline" action="/app/task-hub/items/{{ task.id }}/deadline" class="task-editor-step">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <input type="hidden" name="expected_version" value="{{ task.version }}">
             <div class="task-editor-fields">
@@ -225,4 +233,5 @@
     {% include "web/_task_chat.html" %}
 {% endwith %}
 {% endif %}
+{% if editable %}{% include "web/_task_editor_dialog.html" %}{% endif %}
 {% endblock %}

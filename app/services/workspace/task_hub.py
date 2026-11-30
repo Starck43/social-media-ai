@@ -223,28 +223,45 @@ async def create_task(
     origin_id=None,
     boundary="cloud",
     thread_id=None,
+    session=None,
 ):
     """Canonical creation. A saved task is work to do, never an immediate run."""
     from app.services.workspace.task_surface import quick_origin
 
-    async with async_session_maker() as session, session.begin():
-        await task_service.action_actor(session, ActionType.CREATE)
-        reference = await quick_origin(
-            origin=origin, origin_id=origin_id, boundary=boundary, thread_id=thread_id, session=session
-        )
-        if reference is not None:
-            description = f"{description}\n\n{reference['href']}".strip()
-        request = CreateTask(
-            title=title,
-            description=description,
-            due_at=due_at,
-            due_date=due_date if due_at is None else None,
-            timezone=timezone_name,
-            assignee_id=assignee_id,
-            priority=priority,
-            visibility=visibility,
-        )
-        return await task_service.create(request, session=session)
+    if session is None:
+        async with async_session_maker() as owned_session, owned_session.begin():
+            return await create_task(
+                title=title,
+                description=description,
+                due_at=due_at,
+                due_date=due_date,
+                timezone_name=timezone_name,
+                assignee_id=assignee_id,
+                priority=priority,
+                visibility=visibility,
+                origin=origin,
+                origin_id=origin_id,
+                boundary=boundary,
+                thread_id=thread_id,
+                session=owned_session,
+            )
+    await task_service.action_actor(session, ActionType.CREATE)
+    reference = await quick_origin(
+        origin=origin, origin_id=origin_id, boundary=boundary, thread_id=thread_id, session=session
+    )
+    if reference is not None:
+        description = f"{description}\n\n{reference['href']}".strip()
+    request = CreateTask(
+        title=title,
+        description=description,
+        due_at=due_at,
+        due_date=due_date if due_at is None else None,
+        timezone=timezone_name,
+        assignee_id=assignee_id,
+        priority=priority,
+        visibility=visibility,
+    )
+    return await task_service.create(request, session=session)
 
 
 async def card(task_id, *, perms=None, boundary="cloud"):
@@ -304,15 +321,6 @@ async def set_schedule(task_id, *, revision, expected_version, enabled):
     )
 
 
-async def edit_title(task_id, *, expected_version, title, description=""):
-    from app.services.planner.canonical_tasks import UpdateTask
-
-    return await task_service.update(
-        task_id,
-        UpdateTask(expected_version=expected_version, scope="occurrence", title=title, description=description),
-    )
-
-
 async def reschedule(task_id, *, expected_version, due_at=None, due_date=None, timezone_name="UTC"):
     from app.services.planner.contracts import TaskReschedule
 
@@ -333,7 +341,6 @@ __all__ = [
     "can_manage_tasks",
     "can_view_tasks",
     "create_task",
-    "edit_title",
     "members",
     "pending_decisions",
     "reschedule",

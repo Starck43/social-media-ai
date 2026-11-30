@@ -41,9 +41,11 @@ def hub_tabs(request: Request):
     return [tab for tab in HUB_TABS if tab[0] != "sources" or _can_task_sources(request)]
 
 
-def _form_checked(request: Request, form) -> None:
+def _form_checked(request: Request, form, *, repeated=()) -> None:
     """CSRF plus duplicate-field refusal for every hub mutation."""
-    if not ensure_csrf(request, form.get("_csrf", "")) or len(list(form.keys())) != len(list(form.multi_items())):
+    if not ensure_csrf(request, form.get("_csrf", "")) or any(
+        len(form.getlist(key)) != 1 for key in form if key not in repeated
+    ):
         raise HTTPException(403, "Invalid form")
 
 
@@ -125,9 +127,24 @@ async def task_hub(
     )
 
 
+async def legacy_task_link(request, namespace, legacy_id, *, edit=False):
+    """Use the verified namespace mapping, keeping the legacy view as fallback."""
+    from app.core.tenant_context import current_tenant_id
+    from app.services.planner.legacy_migration import project_legacy_task
+
+    if not _can(request, "plannertask"):
+        return None
+    try:
+        task = await project_legacy_task(current_tenant_id(), namespace, legacy_id)
+    except (PlannerUnavailable, PermissionError):
+        return None
+    suffix = "?edit=1#task-editor-summary" if edit else ""
+    return RedirectResponse(f"/app/task-hub/items/{task.id}{suffix}", status_code=302)
+
+
 @router.get("/task-hub/items/{task_id}")
 async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
-    return await _render_card(request, task_id)
+    return await _render_card(request, task_id, step="summary" if request.query_params.get("edit") == "1" else None)
 
 
 async def _render_card(request, task_id, *, form=None, error=None, step=None, status=200):
@@ -695,7 +712,7 @@ async def task_source_configure(request: Request, connection_id: int):
     if (
         not ensure_csrf(request, form.get("_csrf", ""))
         or set(form.keys()) != {"_csrf", "enabled"}
-        or len(list(form.keys())) != len(list(form.multi_items()))
+        or any(len(form.getlist(key)) != 1 for key in form if key not in repeated)
     ):
         raise HTTPException(403, "Invalid form")
     enabled_value = form.get("enabled")
@@ -723,16 +740,37 @@ async def task_quick_create(
     origin_id: int | None = Query(None, gt=0),
     boundary: str = "cloud",
     thread_id: int | None = Query(None, gt=0),
+    source_id: int | None = Query(None, gt=0),
+    scenario_id: int | None = Query(None, gt=0),
 ):
-    return await _render_create(request, origin, origin_id, boundary, thread_id)
+    return await _render_create(
+        request, origin, origin_id, boundary, thread_id, source_id=source_id, scenario_id=scenario_id
+    )
 
 
-async def _render_create(request, origin, origin_id, boundary, thread_id, *, form=None, step="main", error=None):
+async def _render_create(
+    request,
+    origin,
+    origin_id,
+    boundary,
+    thread_id,
+    *,
+    form=None,
+    step="main",
+    error=None,
+    source_id=None,
+    scenario_id=None,
+    task=None,
+    preview=None,
+    status=None,
+    notice=None,
+):
     from app.services.workspace import task_hub as hub
     from app.services.workspace.task_surface import quick_origin
     from app.tasks.cron import resolve_tz
+    from app.web.task_editor import editor_options
 
-    if not has_permission(get_current_user(), "plannertask", ActionType.CREATE):
+    if task is None and not has_permission(get_current_user(), "plannertask", ActionType.CREATE):
         raise HTTPException(403, "Planner create access required")
     try:
         context = await quick_origin(origin=origin, origin_id=origin_id, boundary=boundary, thread_id=thread_id)
@@ -743,18 +781,33 @@ async def _render_create(request, origin, origin_id, boundary, thread_id, *, for
     except ValueError:
         raise HTTPException(422, "Invalid task source") from None
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
+    options = await editor_options()
+    values = dict(form or {})
+    selected = form.getlist("source_ids") if hasattr(form, "getlist") else values.get("source_ids", [])
+    source = next((source for source in options["sources"] if source["id"] == source_id), None)
+    if source and not context:
+        values.update(platform=source["platform"], task_type="social")
+        selected = [source_id]
+    if not context and scenario_id and any(key == scenario_id for key, _ in options["scenarios"]):
+        values.update(scenario_id=scenario_id, task_type="social")
     return render(
         request,
         "web/task_quick_create.html",
-        status_code=422 if error else 200,
-        form_values=dict(form or {}),
+        status_code=status or (422 if error else 200),
+        form_values=values,
         form_error=error,
+        form_notice=notice,
         edit_step=step,
+        editing_task=task,
+        embedded_editor=request.query_params.get("embedded") == "1",
+        plan_preview=preview,
+        automation=options,
+        selected_sources={str(source_id) for source_id in selected},
         section="tasks",
         tabs=hub_tabs(request),
         active_tab="hub",
         context=context,
-        members=await hub.members(),
+        members=await hub.members() if task is None else [],
         timezone_name=timezone_name,
         origin=context["kind"] if context else None,
         origin_id=context["id"] if context else None,
@@ -780,10 +833,16 @@ async def task_quick_create_post(
     cancel: str = Form(""),
 ):
     form = await request.form()
-    _form_checked(request, form)
+    _form_checked(request, form, repeated=("source_ids",))
+    from app.core.database import async_session_maker
     from app.services.workspace import task_hub as hub
     from app.services.workspace.task_surface import quick_origin
     from app.tasks.cron import resolve_tz
+    from app.web.task_editor import prepare_plan
+
+    intent = form.get("intent", "save")
+    if intent == "scenario":
+        return await _save_editor_scenario(request, form, origin, origin_id, boundary, thread_id)
 
     if cancel:
         try:
@@ -806,7 +865,7 @@ async def task_quick_create_post(
             error="Проверьте дату и время срока.",
         )
     try:
-        task = await hub.create_task(
+        creation = dict(
             title=title,
             description=description,
             due_at=due_at,
@@ -820,16 +879,157 @@ async def task_quick_create_post(
             boundary=boundary,
             thread_id=thread_id,
         )
+        if intent == "preview" and form.get("task_type") == "social":
+            async with async_session_maker() as session, session.begin():
+                task = await hub.create_task(**creation, session=session)
+                preview = await prepare_plan(session, task, form)
+            return await _render_create(
+                request, None, None, boundary, None, form=form, task=task, preview=preview, step="review"
+            )
+        if intent != "save":
+            raise ValueError("invalid_editor_intent")
+        task = await hub.create_task(**creation)
     except PermissionError:
         raise HTTPException(403, "Task source unavailable") from None
     except (PlannerUnavailable, LookupError):
         raise HTTPException(404, "Task source unavailable") from None
-    except (PlannerConflict, ValueError):
+    except (PlannerConflict, ValueError) as error:
         return await _render_create(
-            request, origin, origin_id, boundary, thread_id, form=form, error="Проверьте название и параметры задачи."
+            request,
+            origin,
+            origin_id,
+            boundary,
+            thread_id,
+            form=form,
+            step="sources" if intent == "preview" else "main",
+            error=_editor_error(error),
         )
     add_flash(request, "success", "Задача создана. Запуск не начат.")
     return RedirectResponse(f"/app/task-hub/items/{task.id}", status_code=303)
+
+
+def _editor_error(error):
+    messages = {
+        "select_resource": "Выберите хотя бы один источник.",
+        "resource_unavailable": "Выбранный источник недоступен. Проверьте подключение и выберите источник снова.",
+        "invalid_queries": "Введите до 50 фраз, не длиннее 200 символов каждая.",
+        "preview_required": "Параметры изменились или подтверждение устарело. Проверьте настройки снова.",
+        "invalid_execution_plan": "Проверьте источники, период сбора и расписание.",
+        "payer_consent_required": "Для анализа нужно разрешение на оплату из вашего аккаунта.",
+        "payer_unavailable": "Подключите личный платёжный аккаунт, чтобы запускать анализ.",
+        "invalid_digest": "Для дайджеста выберите сценарий анализа.",
+    }
+    return messages.get(str(error), "Проверьте заполненные параметры и доступ к источникам.")
+
+
+async def _save_editor_scenario(
+    request, form, origin=None, origin_id=None, boundary="cloud", thread_id=None, *, task=None
+):
+    from starlette.datastructures import FormData
+
+    from app.services.ai.scenario import PlanLimitError
+    from app.services.ai.scenario_schema import ScenarioSchemaError
+    from app.web.task_editor import create_editor_scenario
+
+    try:
+        scenario = await create_editor_scenario(form)
+    except PermissionError:
+        raise HTTPException(403, "Scenario creation denied") from None
+    except (ValueError, PlanLimitError, ScenarioSchemaError):
+        return await _render_create(
+            request,
+            origin,
+            origin_id,
+            boundary,
+            thread_id,
+            form=form,
+            task=task,
+            step="scenario",
+            error="Не удалось создать сценарий. Проверьте название, инструкцию и лимит сценариев.",
+        )
+    replaced = {"scenario_id", "scenario_name", "scenario_prompt"}
+    values = FormData(
+        [*((k, v) for k, v in form.multi_items() if k not in replaced), ("scenario_id", str(scenario.id))]
+    )
+    return await _render_create(
+        request,
+        origin,
+        origin_id,
+        boundary,
+        thread_id,
+        form=values,
+        task=task,
+        step="scenario",
+        notice="Сценарий создан и выбран для задачи.",
+    )
+
+
+@router.get("/task-hub/items/{task_id}/automation")
+async def task_automation_editor(request: Request, task_id: int = Path(gt=0)):
+    from app.web.task_editor import load_editor_task
+
+    task, values = await _editor_target(load_editor_task(task_id))
+    return await _render_create(request, None, None, "cloud", None, task=task, form=values)
+
+
+async def _editor_target(operation):
+    try:
+        return await operation
+    except PermissionError:
+        raise HTTPException(403, "Task update denied") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Task unavailable") from None
+    except ValueError:
+        raise HTTPException(409, "This execution plan requires its original editor") from None
+
+
+@router.post("/task-hub/items/{task_id}/automation")
+async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
+    from app.core.database import async_session_maker
+    from app.web.task_editor import load_editor_task, prepare_plan
+
+    form = await request.form()
+    _form_checked(request, form, repeated=("source_ids",))
+    task, _ = await _editor_target(load_editor_task(task_id))
+    intent = form.get("intent")
+    if intent == "scenario":
+        return await _save_editor_scenario(request, form, task=task)
+    if intent not in {"preview", "publish"}:
+        raise HTTPException(422, "Invalid editor command")
+    try:
+        if form.get("expected_version") != str(task.version):
+            raise PlannerConflict("stale_task")
+        async with async_session_maker() as session, session.begin():
+            preview = await prepare_plan(
+                session, task, form, confirmation=form.get("confirmation", "") if intent == "publish" else None
+            )
+    except PermissionError:
+        raise HTTPException(403, "Task update denied") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Task unavailable") from None
+    except (PlannerConflict, ValueError) as error:
+        return await _render_create(
+            request,
+            None,
+            None,
+            "cloud",
+            None,
+            form=form,
+            task=task,
+            step="main",
+            error=(
+                "Задача изменилась. Сверьте настройки и повторите проверку."
+                if isinstance(error, PlannerConflict)
+                else _editor_error(error)
+            ),
+            status=409 if isinstance(error, PlannerConflict) else 422,
+        )
+    if preview is not None:
+        return await _render_create(
+            request, None, None, "cloud", None, form=form, task=task, preview=preview, step="review"
+        )
+    add_flash(request, "success", "Настройки выполнения сохранены.")
+    return RedirectResponse(f"/app/task-hub/items/{task_id}", status_code=303)
 
 
 @router.get("/task-hub/assignments/{agent_id}/result")
@@ -856,7 +1056,9 @@ async def assignment_result_apply(
     confirm: str = Form(""),
 ):
     form = await request.form()
-    if not ensure_csrf(request, form.get("_csrf", "")) or len(list(form.keys())) != len(list(form.multi_items())):
+    if not ensure_csrf(request, form.get("_csrf", "")) or any(
+        len(form.getlist(key)) != 1 for key in form if key not in repeated
+    ):
         raise HTTPException(403, "Invalid form")
     if confirm != "yes" or operation not in {"annotate", "complete"}:
         raise HTTPException(422, "Confirm the task update")

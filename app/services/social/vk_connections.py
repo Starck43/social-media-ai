@@ -362,10 +362,10 @@ def _state_label(state: str) -> str:
     }.get(state, "Статус недоступен")
 
 
-async def connection_catalog(*, tenant_id: int, actor_id: int) -> dict[str, Any]:
+async def connection_catalog(*, tenant_id: int, actor_id: int, canonical_read: bool = False) -> dict[str, Any]:
     """Return bounded caller-owned and deployment VK connection metadata only."""
     try:
-        await _fresh_context(tenant_id=tenant_id, actor_id=actor_id)
+        await _fresh_context(tenant_id=tenant_id, actor_id=actor_id, canonical_read=canonical_read)
     except VKConnectionDenied:
         raise
     except Exception:

@@ -42,7 +42,7 @@ NAV_GROUP_LABELS: dict[str, str] = {
 # Proposal v9: home and tasks are pinned above the groups as the two everyday
 # entries. One «Агент» group holds the whole agent story in reading order -- the
 # conversation, its results (analysis and delivered digests) and its inputs
-# (sources, scenarios). Communication holds the correspondence registry and the
+# (scenarios). Communication holds the correspondence registry and the
 # contact cards it comes from; approvals are decisions on work, so they surface on
 # the task card (P22-T08 «Ждут моего решения») and through the header «На
 # согласовании» chip, not as a section of their own. The rest is grouped by the work it belongs to --
@@ -79,15 +79,6 @@ NAV_ITEMS: tuple[NavItem, ...] = (
         "Рассылки",
         required_permission="notifications.digest_run.view",
         icon="document",
-        group="agent",
-        group_label="Агент",
-    ),
-    NavItem(
-        "sources",
-        "/app/sources",
-        "Источники",
-        required_permission="collection.source.view",
-        icon="database",
         group="agent",
         group_label="Агент",
     ),

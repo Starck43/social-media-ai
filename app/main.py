@@ -198,6 +198,15 @@ def create_application() -> FastAPI:
 
         setup_admin(application)
 
+    # The pre-console analytics pages are gone (P22-T31). Added last, so this is
+    # the outermost layer: an old bookmark reaches the redirect before tenant or
+    # console middleware can answer with a sign-in page.
+    @application.middleware("http")
+    async def legacy_analytics_dashboard(request: Request, call_next):
+        if request.url.path in ("/dashboard", "/dashboard/topic-chains"):
+            return RedirectResponse("/", status_code=301)
+        return await call_next(request)
+
     return application
 
 

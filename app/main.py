@@ -211,9 +211,8 @@ async def legacy_app_prefix(request: Request, call_next):
     return await call_next(request)
 
 
-@app.get("/", tags=["Root"])
-async def root():
-    return RedirectResponse("/")
+# "/" is served by the dashboard route in the web router; the old /app/ redirect
+# would now be a self-loop.
 
 
 # Только для разработки

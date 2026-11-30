@@ -784,7 +784,7 @@ async def chat_send(
 
         if limit_reached:
             add_flash(request, "error", reply)
-            target = "/chat" if not scope.is_task else f"/chat?conversation={_conversation_value(scope)}"
+            target = "/web/chat" if not scope.is_task else f"/web/chat?conversation={_conversation_value(scope)}"
             return RedirectResponse(target, status_code=302)
 
         # "A waiting confirmation" is a question the owner must answer, not a

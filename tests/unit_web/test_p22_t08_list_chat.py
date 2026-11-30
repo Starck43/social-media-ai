@@ -52,8 +52,8 @@ def test_hub_list_renders_one_unloaded_drawer_for_eligible_card_links():
         decisions={"items": [], "total": 0},
     )
 
-    assert 'href="/chat?conversation=task:23"' in html
-    assert 'href="/chat?conversation=task:24"' in html
+    assert 'href="/web/chat?conversation=task:23"' in html
+    assert 'href="/web/chat?conversation=task:24"' in html
     assert 'href="/chat?conversation=task:25"' not in html
     assert 'data-task-chat-title="Проверить &#34;сводку&#34;"' in html
     assert html.count('id="task-chat-drawer"') == 1

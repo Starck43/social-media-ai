@@ -550,7 +550,7 @@ async def canonical_task_actions(task_id, *, perms=None, boundary="cloud"):
                     "reference": "open_task_chat",
                     "label": "Поручить агенту",
                     "conversation": f"task:{task.id}",
-                    "href": f"/chat?conversation=task:{task.id}",
+                    "href": f"/web/chat?conversation=task:{task.id}",
                 }
             )
         decisions = await task_decision_service.pending(task_id, perms=perms, boundary=boundary, session=session)

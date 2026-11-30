@@ -14,7 +14,7 @@
                 <p class="text-amber-300" data-triage-model-notice>{{ selected_thread_triage.model_notice }}</p>
                 {% endif %}
 
-                <form method="post" action="/communications/threads/{{ selected_thread_triage.thread_id }}/triage" class="flex flex-wrap items-end gap-2 pt-1" data-triage-override-form>
+                <form method="post" action="/web/communications/threads/{{ selected_thread_triage.thread_id }}/triage" class="flex flex-wrap items-end gap-2 pt-1" data-triage-override-form>
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
                     <div>
                         <label for="triage-override-cat" class="block ui-muted mb-1">Исправить классификацию (наше решение)</label>
@@ -43,7 +43,7 @@
                         </div>
                         <p class="ui-muted">{{ prop.summary }}</p>
                         {% if prop.kind == "reply_draft" and prop.fields.inbound_message_id %}
-                        <form method="post" action="/communications/reply" class="space-y-2" data-triage-reply-draft-form>
+                        <form method="post" action="/web/communications/reply" class="space-y-2" data-triage-reply-draft-form>
                             <input type="hidden" name="_csrf" value="{{ csrf }}">
                             <input type="hidden" name="thread_id" value="{{ selected_thread_triage.thread_id }}">
                             <input type="hidden" name="inbound_message_id" value="{{ prop.fields.inbound_message_id }}">

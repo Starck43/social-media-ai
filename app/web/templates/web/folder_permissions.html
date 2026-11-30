@@ -31,6 +31,6 @@
     <ul>{% for rule in policy.rules %}<li>{{ rule.path }}: {{ rule.deny|join(', ') }}</li>{% else %}<li>Дополнительных запретов нет. Вне выбранной папки доступ запрещён.</li>{% endfor %}</ul>
     <p>Чтобы восстановить чтение, снимите запрет с папки, указанной как источник ограничения. Это не восстанавливает доступ у провайдера.</p>
     <a href="/knowledge/files" class="ui-control">К каталогу</a>
-    <a href="/settings?tab=connections" class="ui-control">К подключениям</a>
+    <a href="/web/settings?tab=connections" class="ui-control">К подключениям</a>
 </section>
 {% endblock %}

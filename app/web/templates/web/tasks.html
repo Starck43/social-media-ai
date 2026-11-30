@@ -8,8 +8,8 @@
     {% include "web/_task_tabs.html" %}
     {% if scenario_context | default(none) %}
     <div class="ui-card mb-4 flex flex-wrap items-center justify-between gap-2">
-        <p class="text-sm">Задачи по сценарию <a href="/scenarios/{{ scenario_context.id }}" class="underline">«{{ scenario_context.name }}»</a></p>
-        <a href="/tasks" class="text-sm text-cyan-700 underline dark:text-cyan-400">Все задачи</a>
+        <p class="text-sm">Задачи по сценарию <a href="/web/scenarios/{{ scenario_context.id }}" class="underline">«{{ scenario_context.name }}»</a></p>
+        <a href="/web/tasks" class="text-sm text-cyan-700 underline dark:text-cyan-400">Все задачи</a>
     </div>
     {% else %}
     <div class="ui-card mb-4">
@@ -32,9 +32,9 @@
             </form>
             {% endif %}
             {% if perms and perms.can('plannertask', 'create') %}
-            <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><a href="/planner" class="ui-button ui-button-primary">Новая задача</a></div></template>
+            <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><a href="/web/planner" class="ui-button ui-button-primary">Новая задача</a></div></template>
             {% elif perms and perms.can('agenttask', 'create') %}
-            <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><a href="/tasks/new" class="ui-button ui-button-primary">Новая задача</a></div></template>
+            <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><a href="/web/tasks/new" class="ui-button ui-button-primary">Новая задача</a></div></template>
             {% endif %}
         </div>
     </div>
@@ -68,7 +68,7 @@
                         {% if progress is not none %}<svg class="work-task-ring-progress" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21" pathLength="100" fill="none" stroke="currentColor" stroke-width="4" stroke-dasharray="100" stroke-dashoffset="{{ 100 - progress }}" transform="rotate(-90 24 24)"/></svg>{{ progress }}%{% else %}—{% endif %}
                     </span>
                     {% if perms and perms.can('agenttask', 'view') %}
-                        <a href="/tasks/{{ task.id }}"
+                        <a href="/web/tasks/{{ task.id }}"
                            class="text-left hover:text-cyan-700 dark:hover:text-cyan-400 hover:underline">{{ task.name|e }}</a>
                     {% else %}
                         {{ task.name|e }}
@@ -141,7 +141,7 @@
                         {# Show a running indicator if a job is already in progress #}
                          {% if task.id in running_jobs %}
                          {% set rj = running_jobs[task.id] %}
-                         <a href="/tasks?job_id={{ rj.id }}"
+                         <a href="/web/tasks?job_id={{ rj.id }}"
                             title="Job #{{ rj.id }} {% if rj.status == 'pending' %}в очереди{% else %}выполняется{% endif %}"
                             class="flex items-center justify-center rounded-md border border-amber-700 p-1.5 text-amber-800 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950"
                             aria-label="Job {% if rj.status == 'pending' %}в очереди{% else %}выполняется{% endif %}">
@@ -152,7 +152,7 @@
                              </svg>
                          </a>
                          {% else %}
-                        <form method="post" action="/tasks/{{ task.id }}/run-now" class="inline" x-data="{ sending: false }" @submit="if (sending) { $event.preventDefault(); return }; sending = true">
+                        <form method="post" action="/web/tasks/{{ task.id }}/run-now" class="inline" x-data="{ sending: false }" @submit="if (sending) { $event.preventDefault(); return }; sending = true">
                             <input type="hidden" name="_csrf" value="{{ csrf }}">
                             {% if is_superuser and filter_tenant_id %}<input type="hidden" name="tenant_id"
                                                                              value="{{ filter_tenant_id }}">{% endif %}
@@ -170,7 +170,7 @@
                            identical glyphs side by side meant the eye had to read
                            the tooltips to tell "run this once" from "switch it
                            back on". #}
-                        <form method="post" action="/tasks/{{ task.id }}/toggle" class="inline">
+                        <form method="post" action="/web/tasks/{{ task.id }}/toggle" class="inline">
                             <input type="hidden" name="_csrf" value="{{ csrf }}">
                             {% if is_superuser and filter_tenant_id %}<input type="hidden" name="tenant_id"
                                                                              value="{{ filter_tenant_id }}">{% endif %}
@@ -207,7 +207,7 @@
     {{ empty_state_cta(
     "Пока нет задач.",
     "Создайте первую" if may_create else "",
-    "/onboarding",
+    "/web/onboarding",
     hint="для автоматического сбора или анализа данных." if may_create else "Первую задачу создаёт владелец workspace.",
     ) }}
     {% endif %}
@@ -466,7 +466,7 @@
                 return Object.entries((this.vkCatalog || {}).method_modes || {}).map(([method, modes]) => ({ method, modes }));
             },
             init() {
-                fetch('/tasks/vk-connections', { headers: { "Accept": "application/json" } })
+                fetch('/web/tasks/vk-connections', { headers: { "Accept": "application/json" } })
                     .then(response => response.ok ? response.json() : null)
                     .then(data => { if (data && Array.isArray(data.connections)) { this.vkConnections = data.connections; this.vkCatalog = data } })
                     .catch(() => {});

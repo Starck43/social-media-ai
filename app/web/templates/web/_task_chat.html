@@ -5,7 +5,7 @@
 {% if (single and single.available) or task_chat_list|default(false) %}
 {% if single %}
 {% set conversation_value = single.value|default('') or ('task:' ~ single.task_id) %}
-{% set full_href = single.href|default('') or ('/chat?conversation=' ~ conversation_value) %}
+{% set full_href = single.href|default('') or ('/web/chat?conversation=' ~ conversation_value) %}
 {% set embedded_href = single.embedded_href|default('') or (full_href ~ ('&' if '?' in full_href else '?') ~ 'embedded=1') %}
 {% endif %}
 <dialog id="task-chat-drawer" class="shell-right-panel chat-task-drawer" data-task-chat

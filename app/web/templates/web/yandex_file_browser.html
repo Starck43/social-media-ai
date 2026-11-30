@@ -32,7 +32,7 @@
 </head>
 <body>
 <main>
-  <a href="/settings?tab=connections#conn-ws-{{ "mailru_cloud" if mailru else "yandex_disk" }}">← К подключениям</a>
+  <a href="/web/settings?tab=connections#conn-ws-{{ "mailru_cloud" if mailru else "yandex_disk" }}">← К подключениям</a>
   <p class="eyebrow">ЛИЧНОЕ ПОДКЛЮЧЕНИЕ · ТОЛЬКО ЧТЕНИЕ</p>
   <h1>Папка {{ cloud_name }}</h1>
   {% if error %}
@@ -42,7 +42,7 @@
   <p class="path"><strong>Папка:</strong> {{ page.current_path }}</p>
   <p class="muted">Список запрашивается у провайдера и может меняться между страницами.</p>
   {% if parent %}
-  <form method="post" action="/settings/{{ route }}/{{ connection_id }}/browse">
+  <form method="post" action="/web/settings/{{ route }}/{{ connection_id }}/browse">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="folder" value="{{ parent }}">
     <input type="hidden" name="offset" value="0">
@@ -53,7 +53,7 @@
   <ul aria-label="Содержимое папки">
     {% for item in page.items %}
     <li>{% if item.kind == 'dir' %}
-      <form method="post" action="/settings/{{ route }}/{{ connection_id }}/browse">
+      <form method="post" action="/web/settings/{{ route }}/{{ connection_id }}/browse">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="folder" value="{{ item.path }}">
         <input type="hidden" name="offset" value="0">
@@ -67,13 +67,13 @@
   {% if page.truncated %}<p role="status">Достигнут предел просмотра списка; продолжение недоступно.</p>{% endif %}
   <nav class="navigation" aria-label="Страницы папки">
     {% if previous_offset is not none %}
-    <form method="post" action="/settings/{{ route }}/{{ connection_id }}/browse">
+    <form method="post" action="/web/settings/{{ route }}/{{ connection_id }}/browse">
       <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="folder" value="{{ page.current_path }}"><input type="hidden" name="offset" value="{{ previous_offset }}">
       <button type="submit">Предыдущая страница</button>
     </form>
     {% endif %}
     {% if page.next_offset is not none %}
-    <form method="post" action="/settings/{{ route }}/{{ connection_id }}/browse">
+    <form method="post" action="/web/settings/{{ route }}/{{ connection_id }}/browse">
       <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="folder" value="{{ page.current_path }}"><input type="hidden" name="offset" value="{{ page.next_offset }}">
       <button type="submit">Следующая страница</button>
     </form>

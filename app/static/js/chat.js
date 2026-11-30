@@ -130,7 +130,7 @@ function chatApp() {
                 let url;
                 try { url = new URL(path, window.location.origin); } catch (_) { return; }
                 // Keep authentication and canonical page permission checks in the iframe.
-                if (url.origin !== window.location.origin || !url.pathname.startsWith('/') || url.pathname.startsWith('/chat')) return;
+                if (url.origin !== window.location.origin || !url.pathname.startsWith('/') || url.pathname.startsWith('/web/chat')) return;
                 url.searchParams.set('embedded', '1');
                 this.modalTitle = title;
                 this.modalLoading = true;
@@ -199,7 +199,7 @@ function chatApp() {
                 this.workspaceTasks = [];
                 this.workspaceNextOffset = null;
                 try {
-                    const data = await this.workspaceRead('/chat/workspace/tasks?' + new URLSearchParams({search: this.workspaceSearch, offset}));
+                    const data = await this.workspaceRead('/web/chat/workspace/tasks?' + new URLSearchParams({search: this.workspaceSearch, offset}));
                     if (request !== this.workspaceListRequest) return;
                     this.workspaceTasks = data.tasks || [];
                     this.workspaceOffset = offset;
@@ -240,7 +240,7 @@ function chatApp() {
                 this.workspaceCheckedAt = '';
                 this.syncCardsFromState();
                 try {
-                    const data = await this.workspaceRead('/chat/workspace/tasks/' + id);
+                    const data = await this.workspaceRead('/web/chat/workspace/tasks/' + id);
                     if (request !== this.workspaceTaskRequest || id !== this.workspaceTaskId) return;
                     this.workspaceTask = data;
                     this.workspaceCheckedAt = new Date().toLocaleTimeString('ru-RU');
@@ -294,7 +294,7 @@ function chatApp() {
                         params.set('context_id', String(this.evidenceContext.context_id || this.evidenceContext.id || ''));
                         params.set('boundary', this.evidenceContext.boundary || 'cloud');
                     }
-                    const data = await this.workspaceRead('/chat/workspace/panel?' + params.toString());
+                    const data = await this.workspaceRead('/web/chat/workspace/panel?' + params.toString());
                     if (request !== this.panelRequest) return;
                     this.panelData = {
                         decisions: data.decisions || [],
@@ -321,9 +321,9 @@ function chatApp() {
                         status: snap.plan_status || 'unavailable',
                         summary: snap.plan?.goal || 'План задачи',
                         authoritative_ref: 'agent_task:' + snap.id,
-                        authoritative_url: snap.task_url || ('/tasks/' + snap.id),
+                        authoritative_url: snap.task_url || ('/web/tasks/' + snap.id),
                         actions: [
-                            { kind: 'link', label: 'Открыть страницу задачи', href: snap.task_url || ('/tasks/' + snap.id) },
+                            { kind: 'link', label: 'Открыть страницу задачи', href: snap.task_url || ('/web/tasks/' + snap.id) },
                         ],
                     });
                     if (snap.latest) {
@@ -335,9 +335,9 @@ function chatApp() {
                                 status: snap.latest.status || 'running',
                                 progress: snap.latest.progress || null,
                                 authoritative_ref: 'agent_task:' + snap.id,
-                                authoritative_url: snap.task_url || ('/tasks/' + snap.id),
+                                authoritative_url: snap.task_url || ('/web/tasks/' + snap.id),
                                 actions: [
-                                    { kind: 'link', label: 'Управление запуском', href: snap.task_url || ('/tasks/' + snap.id) },
+                                    { kind: 'link', label: 'Управление запуском', href: snap.task_url || ('/web/tasks/' + snap.id) },
                                 ],
                             });
                         }
@@ -348,9 +348,9 @@ function chatApp() {
                             status: snap.latest.status || 'unknown',
                             limitations: snap.latest.coverage === 'partial_or_bounded' ? 'Охват ограничен параметрами запуска; полнота данных не подтверждена.' : '',
                             authoritative_ref: 'agent_task:' + snap.id,
-                            authoritative_url: snap.task_url || ('/tasks/' + snap.id),
+                            authoritative_url: snap.task_url || ('/web/tasks/' + snap.id),
                             actions: [
-                                { kind: 'link', label: 'Открыть результаты', href: snap.task_url || ('/tasks/' + snap.id) },
+                                { kind: 'link', label: 'Открыть результаты', href: snap.task_url || ('/web/tasks/' + snap.id) },
                             ],
                         });
                     }
@@ -388,7 +388,7 @@ function chatApp() {
                         params.set('context_id', String(this.evidenceContext.context_id || this.evidenceContext.id || ''));
                         params.set('boundary', this.evidenceContext.boundary || 'cloud');
                     }
-                    const data = await this.workspaceRead('/chat/workspace/cards?' + params.toString());
+                    const data = await this.workspaceRead('/web/chat/workspace/cards?' + params.toString());
                     this.workspaceCards = data.cards || [];
                 } catch (error) {
                     this.workspaceCards = [];
@@ -406,7 +406,7 @@ function chatApp() {
                 this.workspaceCardsError = '';
                 this.syncCardsFromState();
                 try {
-                    await fetch('/chat/context/clear', {
+                    await fetch('/web/chat/context/clear', {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/x-www-form-urlencoded',
@@ -445,8 +445,8 @@ function chatApp() {
                 if (this.evidenceContext.href) return this.evidenceContext.href;
                 if (kind === 'document' && id) return '/documents/' + id;
                 if (kind === 'contact' && id) return '/contacts/' + id;
-                if (kind === 'task' && id) return '/tasks/' + id;
-                if (kind === 'communication') return '/communications';
+                if (kind === 'task' && id) return '/web/tasks/' + id;
+                if (kind === 'communication') return '/web/communications';
                 if (kind === 'case') return '/cases';
                 if (kind === 'followup') return '/followups';
                 return '/knowledge';
@@ -529,7 +529,7 @@ function chatApp() {
                         'device_id': this.connectorDeviceId,
                     });
                     selectedRoots.forEach((root) => body.append('roots', root));
-                    const response = await fetch('/chat/connector-search', {
+                    const response = await fetch('/web/chat/connector-search', {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/x-www-form-urlencoded',
@@ -641,7 +641,7 @@ function chatApp() {
                     if (this.workspaceTaskId) {
                         formData.append('task_id', String(this.workspaceTaskId));
                     }
-                    const response = await fetch('/chat/attachments', {
+                    const response = await fetch('/web/chat/attachments', {
                         method: 'POST',
                         headers: {
                             'X-Requested-With': 'XMLHttpRequest',
@@ -705,7 +705,7 @@ function chatApp() {
                 this.attachments = [];
                 if (!staged.length) return;
                 try {
-                    await fetch('/chat/attachments/cleanup', {
+                    await fetch('/web/chat/attachments/cleanup', {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/x-www-form-urlencoded',
@@ -891,7 +891,7 @@ function chatApp() {
                 this.messages = [];
                 this.awaitingConfirmation = false;
                 this.confirmation = null;
-                const url = next === 'main' ? '/chat' : '/chat?conversation=' + encodeURIComponent(next);
+                const url = next === 'main' ? '/web/chat' : '/web/chat?conversation=' + encodeURIComponent(next);
                 try {
                     const response = await fetch(url, {
                         headers: {'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json'},
@@ -934,7 +934,7 @@ function chatApp() {
             },
 
             async loadTranscript() {
-                const response = await fetch('/chat?conversation=' + encodeURIComponent(this.conversationParam()), {
+                const response = await fetch('/web/chat?conversation=' + encodeURIComponent(this.conversationParam()), {
                     headers: {
                         'X-Requested-With': 'XMLHttpRequest',
                         'Accept': 'application/json, text/plain, */*',
@@ -1017,7 +1017,7 @@ ${text}`
                 this.$nextTick(() => this.scrollToBottom())
 
                 try {
-                    const response = await fetch('/chat', {
+                    const response = await fetch('/web/chat', {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/x-www-form-urlencoded',
@@ -1105,7 +1105,7 @@ ${text}`
                 if (this.pending) return
                 this.pending = true
                 try {
-                    const response = await fetch('/chat', {
+                    const response = await fetch('/web/chat', {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/x-www-form-urlencoded',

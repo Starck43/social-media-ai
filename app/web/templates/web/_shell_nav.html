@@ -14,8 +14,8 @@
             <section class="shell-menu-group" aria-labelledby="workspace-tools-{{ menu_id }}">
                 <h2 id="workspace-tools-{{ menu_id }}" class="shell-menu-heading">В текущем пространстве</h2>
                 <div class="shell-workspace-actions">
-                    <a href="/settings">{{ icon('settings') }}<span>Настройки</span></a>
-                    <a href="/settings/telegram-accounts/workspace">{{ icon('settings') }}<span>Telegram в пространстве</span></a>
+                    <a href="/web/settings">{{ icon('settings') }}<span>Настройки</span></a>
+                    <a href="/web/settings/telegram-accounts/workspace">{{ icon('settings') }}<span>Telegram в пространстве</span></a>
                     {% if perms and perms.can_manage_workspace(tenant.id) %}<button type="button" data-invite-open aria-haspopup="dialog" aria-controls="invite-dialog">{{ icon('mentions') }}<span>Пригласить участника</span></button>{% endif %}
                 </div>
             </section>
@@ -43,15 +43,15 @@
                     {% endfor %}
                 </ul>
                 <form method="post" action="/workspaces/new"><input type="hidden" name="_csrf" value="{{ csrf }}"><button>{{ icon('layers') }} Создать пространство</button></form>
-                {% if not tenant %}<a href="/invite">Присоединиться по коду</a>{% endif %}
+                {% if not tenant %}<a href="/web/invite">Присоединиться по коду</a>{% endif %}
             </section>
             <section class="shell-menu-group" aria-labelledby="account-tools-{{ menu_id }}">
                 <h2 id="account-tools-{{ menu_id }}" class="shell-menu-heading">Аккаунт</h2>
                 <p class="shell-menu-hint">Платформенная роль: {{ user.role.label if (user.role is defined and user.role) else 'Роль не назначена' }}. Права в пространстве указаны отдельно.</p>
-                <a href="/settings?tab=account">{{ icon('settings') }}<span>Мой аккаунт</span></a>
-                <a href="/settings/telegram-accounts">{{ icon('settings') }}<span>Telegram-авторизации</span></a>
-                {% if user and user.has_admin_access() %}<a href="/admin/" target="_blank" rel="noopener">{{ icon('monitor') }}<span><span class="shell-menu-label">Администрирование ↗</span><span class="shell-menu-hint">Модели и действия — по правам аккаунта</span></span></a>{% endif %}
-                <form method="post" action="/logout"><input type="hidden" name="_csrf" value="{{ csrf }}"><button>Выйти из аккаунта</button></form>
+                <a href="/web/settings?tab=account">{{ icon('settings') }}<span>Мой аккаунт</span></a>
+                <a href="/web/settings/telegram-accounts">{{ icon('settings') }}<span>Telegram-авторизации</span></a>
+                {% if user and user.has_admin_access() %}<a href="/web/admin/" target="_blank" rel="noopener">{{ icon('monitor') }}<span><span class="shell-menu-label">Администрирование ↗</span><span class="shell-menu-hint">Модели и действия — по правам аккаунта</span></span></a>{% endif %}
+                <form method="post" action="/web/logout"><input type="hidden" name="_csrf" value="{{ csrf }}"><button>Выйти из аккаунта</button></form>
             </section>
         </div>
     </div>

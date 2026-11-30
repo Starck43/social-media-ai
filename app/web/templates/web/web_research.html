@@ -6,7 +6,7 @@
 {% block page_actions %}
 <a href="/knowledge" class="ui-control">← К базе знаний</a>
 <a href="/documents" class="ui-control">Документы и черновики</a>
-<a href="/chat" class="ui-control">Чат с агентом</a>
+<a href="/web/chat" class="ui-control">Чат с агентом</a>
 {% endblock %}
 
 {% block right_panel %}
@@ -175,7 +175,7 @@
                     <div class="font-medium">{{ snap.title }}</div>
                     <div class="ui-muted">{{ snap.source_ref }} · <code>{{ snap.revision_hash[:24] }}…</code></div>
                 </div>
-                <a href="/chat?context_type=knowledge&context_id={{ snap.id }}&boundary={{ snap.data_boundary }}" class="ui-control">
+                <a href="/web/chat?context_type=knowledge&context_id={{ snap.id }}&boundary={{ snap.data_boundary }}" class="ui-control">
                     Передать в чат
                 </a>
             </div>

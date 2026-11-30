@@ -23,7 +23,7 @@
         {% for provider, label in automation.platforms.items() %}
         <label class="task-editor-choice"><input type="radio" name="platform" value="{{ provider }}" {% if values.get('platform') == provider %}checked{% endif %}> {{ label }}</label>
         {% else %}
-        <p role="status">Доступных источников нет. <a class="task-editor-back-link" href="/settings?tab=connections">Проверить подключения</a></p>
+        <p role="status">Доступных источников нет. <a class="task-editor-back-link" href="/web/settings?tab=connections">Проверить подключения</a></p>
         {% endfor %}
     </fieldset>
     {% if automation.platforms %}
@@ -60,7 +60,7 @@
         </label>
         <input type="hidden" name="city_id" value="{{ values.get('city_id', '') }}">
         <button type="button" class="ui-control" data-discovery-check>Проверить поиск</button>
-        <div data-discovery-result data-discovery-endpoint="/tasks/discovery" aria-live="polite"></div>
+        <div data-discovery-result data-discovery-endpoint="/web/tasks/discovery" aria-live="polite"></div>
     </fieldset>
     {% endif %}
     <footer class="task-editor-footer">{{ next_step("period") }}</footer>

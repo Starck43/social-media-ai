@@ -64,7 +64,7 @@
 </span>
 {% endblock %}
 {% block page_actions %}
-<a href="/chat" class="ui-button ui-button-primary">{{ icon('chat', 'today-action-icon') }} Открыть чат с агентом</a>
+<a href="/web/chat" class="ui-button ui-button-primary">{{ icon('chat', 'today-action-icon') }} Открыть чат с агентом</a>
 {% endblock %}
 {% block content %}
 {% macro render_home_results() %}
@@ -72,7 +72,7 @@
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <h2 class="text-sm font-medium text-slate-700 dark:text-slate-300">Последние результаты</h2>
                 <div class="flex flex-wrap gap-4 text-sm text-cyan-700 dark:text-cyan-400">
-                    {% if offer.analytics %}<a href="/analytics" class="hover:underline">Аналитика →</a>{% endif %}
+                    {% if offer.analytics %}<a href="/web/analytics" class="hover:underline">Аналитика →</a>{% endif %}
                     {% if offer.digests %}<a href="/digests" class="hover:underline">Дайджесты →</a>{% endif %}
                 </div>
             </div>
@@ -166,7 +166,7 @@
                 {% else %}
                 <a href="/?view=today&amp;scope={{ today.scope }}&amp;show_dismissed=1" data-today-toggle-dismissed class="text-cyan-700 dark:text-cyan-400 hover:underline">Отложено</a>
                 {% endif %}
-                <a href="/settings?tab=account" class="text-slate-500 dark:text-slate-400 hover:underline">Стартовая страница →</a>
+                <a href="/web/settings?tab=account" class="text-slate-500 dark:text-slate-400 hover:underline">Стартовая страница →</a>
             </div>
         </div>
 
@@ -180,7 +180,7 @@
                     {% if brief.generated_at %}<p class="today-brief-time">Подготовлено {{ brief.generated_at|human_dt(tz=_tz) }}</p>{% endif %}
                 </div>
                 {% if can_open_chat %}
-                <a href="{{ brief.chat_url or '/chat' }}" class="ui-button ui-button-primary today-brief-chat">{{ icon('chat', 'today-action-icon') }}<span>Обсудить в чате</span></a>
+                <a href="{{ brief.chat_url or '/web/chat' }}" class="ui-button ui-button-primary today-brief-chat">{{ icon('chat', 'today-action-icon') }}<span>Обсудить в чате</span></a>
                 {% endif %}
             </div>
             {% if brief.status and brief.status != 'ok' %}
@@ -265,7 +265,7 @@
                             {% endif %}
                             {% if sec.key == 'decisions' %}<a class="today-decision-open" href="{{ item.href }}">Открыть решение →</a>{% endif %}
                         </div>
-                        <form method="post" action="/today/item-state" class="today-item-remove">
+                        <form method="post" action="/web/today/item-state" class="today-item-remove">
                             <input type="hidden" name="_csrf" value="{{ csrf }}">
                             <input type="hidden" name="item_key" value="{{ item.item_key }}">
                             <input type="hidden" name="scope" value="{{ today.scope }}">
@@ -288,7 +288,7 @@
                         <a href="{{ item.chat_url }}" class="ui-button ui-button-small ui-button-quiet" title="Открыть в чате">{{ icon('message', 'today-action-icon') }}<span>В чате</span></a>
                         {% endif %}
                         {% if item.actor_state not in ('dismissed', 'snoozed') %}
-                        <form method="post" action="/today/item-state" class="inline-flex">
+                        <form method="post" action="/web/today/item-state" class="inline-flex">
                             <input type="hidden" name="_csrf" value="{{ csrf }}">
                             <input type="hidden" name="item_key" value="{{ item.item_key }}">
                             <input type="hidden" name="scope" value="{{ today.scope }}">
@@ -318,7 +318,7 @@
         <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">
             Опишите, что хотите собрать или проанализировать, и агент поможет уточнить план и покажет результат.
         </p>
-        <a href="/chat" data-home-chat class="ui-button ui-button-primary mt-3">
+        <a href="/web/chat" data-home-chat class="ui-button ui-button-primary mt-3">
             Открыть чат <span aria-hidden="true">→</span>
         </a>
     </section>
@@ -402,8 +402,8 @@
                     {% endif %}
                 </div>
                 <div class="flex flex-wrap gap-3">
-                    {% if perms and perms.can('plannertask', 'create') %}<a href="/tasks/new" class="ui-control">Создать задачу</a>{% endif %}
-                    <a href="/tasks" class="ui-control">Все задачи</a>
+                    {% if perms and perms.can('plannertask', 'create') %}<a href="/web/tasks/new" class="ui-control">Создать задачу</a>{% endif %}
+                    <a href="/web/tasks" class="ui-control">Все задачи</a>
                 </div>
             </div>
             {% if recent_tasks %}

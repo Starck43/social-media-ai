@@ -11,7 +11,7 @@
     </div>
     <div class="flex items-center gap-2">
         {% if perms and perms.is_superuser_role %}
-            <a href="/billing/exposure"
+            <a href="/web/billing/exposure"
                class="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900">
                 Финансовая экспозиция
             </a>
@@ -57,7 +57,7 @@
     {% else %}
     <p class="mt-1">Срок можно изменить в задаче «Хранение истории Jobs». Настройка действует независимо от её расписания.</p>
     {% endif %}
-    <a href="/tasks?create=1&amp;job_type=prune" class="mt-2 inline-block text-cyan-700 dark:text-cyan-400 hover:underline">Настроить срок хранения</a>
+    <a href="/web/tasks?create=1&amp;job_type=prune" class="mt-2 inline-block text-cyan-700 dark:text-cyan-400 hover:underline">Настроить срок хранения</a>
     {% endif %}
 </div>
 
@@ -132,7 +132,7 @@
                            is the answer to "which task ran and what happened", so
                            the link has to land on that task. `from=jobs` lets the
                            card send the reader back where they came from. #}
-                        <a href="/tasks/{{ job.agent_task_id }}?from=jobs"
+                        <a href="/web/tasks/{{ job.agent_task_id }}?from=jobs"
                            class="text-xs text-cyan-700 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300">
                             Задача #{{ job.agent_task_id }}
                         </a>
@@ -142,7 +142,7 @@
                     {% if sources_map.get(job.id) %}
                         <div class="mt-1 flex flex-wrap gap-1">
                             {% for s in sources_map[job.id] %}
-                                <a href="/sources/{{ s.source_id }}"
+                                <a href="/web/sources/{{ s.source_id }}"
                                    class="rounded bg-slate-100 dark:bg-slate-800/80 px-1.5 py-0.5 text-[11px] text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-cyan-700 dark:hover:text-cyan-300"
                                    title="Источник этого запуска">{{ s.name }}</a>
                             {% endfor %}
@@ -249,7 +249,7 @@
                 <tr>
                     <td colspan="{{ 7 if is_superuser else 6 }}" class="px-4 pb-3 text-xs text-slate-600 dark:text-slate-400">
                         Повтор из истории недоступен: {{ replay_block_reasons[job.id] }}
-                        {% if job.agent_task_id %}<a href="/tasks/{{ job.agent_task_id }}?from=jobs" class="text-cyan-700 dark:text-cyan-400 hover:underline">Открыть задачу</a>{% endif %}
+                        {% if job.agent_task_id %}<a href="/web/tasks/{{ job.agent_task_id }}?from=jobs" class="text-cyan-700 dark:text-cyan-400 hover:underline">Открыть задачу</a>{% endif %}
                     </td>
                 </tr>
             {% endif %}

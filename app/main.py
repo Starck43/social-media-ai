@@ -130,8 +130,10 @@ def create_application() -> FastAPI:
     # Kept out of OpenAPI docs — it is HTML, not a machine API.
     # Canonical web prefix is /web; the unprefixed routes stay as the in-app
     # compatibility alias until every template link carries the prefix.
+    application.add_api_route(
+        "/", lambda: RedirectResponse("/web/"), methods=["GET"], include_in_schema=False, name="root"
+    )
     application.include_router(web_router, prefix="/web", include_in_schema=False)
-    application.include_router(web_router, include_in_schema=False)
     application.include_router(chat_root_router, include_in_schema=False)
 
     # CSRF token issuer shared by the web UI and sqladmin forms.

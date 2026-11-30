@@ -229,6 +229,7 @@ def test_mail_adapter_uses_read_only_select_and_peek(monkeypatch):
             42,
             1,
             "User <user@example.invalid>",
+            "",
             "Quarterly report",
             datetime(2026, 11, 23, 7, 0, tzinfo=timezone.utc),
             "<m1@example.invalid>",
@@ -238,7 +239,7 @@ def test_mail_adapter_uses_read_only_select_and_peek(monkeypatch):
     client.select.assert_called_once_with('"INBOX"', readonly=True)
     assert client.uid.call_args_list == [
         call("SEARCH", None, "ALL"),
-        call("FETCH", "1", "(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID IN-REPLY-TO)]<0.8192>)"),
+        call("FETCH", "1", "(UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO)]<0.8192>)"),
     ]
     close.assert_called_once_with(client)
 
@@ -246,18 +247,29 @@ def test_mail_adapter_uses_read_only_select_and_peek(monkeypatch):
 @pytest.mark.parametrize(
     ("header", "expected"),
     [
-        ((b"From: a@example.invalid, b@example.invalid\r\nSubject: Two\r\n", ("", "Two", None, None, None))),
+        ((b"From: a@example.invalid, b@example.invalid\r\nSubject: Two\r\n", ("", "", "Two", None, None, None))),
         (
             b"From: List <list@example.invalid>\r\nDate: Mon, 23 Nov 2026 10:00:00\r\n",
-            ("List <list@example.invalid>", "", datetime(2026, 11, 23, 10, 0, tzinfo=timezone.utc), None, None),
+            (
+                "List <list@example.invalid>",
+                "",
+                "",
+                datetime(2026, 11, 23, 10, 0, tzinfo=timezone.utc),
+                None,
+                None,
+            ),
         ),
         (
             b"From: " + b"N" * 600 + b" <long@example.invalid>\r\nSubject: " + b"S" * 600 + b"\r\n",
-            ("N" * 512, "S" * 512, None, None, None),
+            ("N" * 512, "", "S" * 512, None, None, None),
         ),
         (
             b"From: r@example.invalid\r\nMessage-ID: <R2@Example.INVALID>\r\nIn-Reply-To: <r1@example.invalid>\r\n",
-            ("r@example.invalid", "", None, "<R2@Example.INVALID>", "r1@example.invalid"),
+            ("r@example.invalid", "", "", None, "<R2@Example.INVALID>", "r1@example.invalid"),
+        ),
+        (
+            b"From: owner@example.invalid\r\nTo: Boris <boris@example.invalid>\r\n",
+            ("owner@example.invalid", "Boris <boris@example.invalid>", "", None, None, None),
         ),
     ],
 )

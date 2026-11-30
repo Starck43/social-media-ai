@@ -44,8 +44,8 @@ ANNA = "Anna <anna@example.invalid>"
 BORIS = "Boris <boris@example.invalid>"
 
 
-def _envelope_row(uid, sender, subject, external, sent_at=SENT_AT, in_reply_to=None):
-    return (4301, uid, sender, subject, sent_at, external, in_reply_to)
+def _envelope_row(uid, sender, subject, external, sent_at=SENT_AT, in_reply_to=None, recipient=""):
+    return (4301, uid, sender, recipient, subject, sent_at, external, in_reply_to)
 
 
 def _header_row(uid, raw_header):
@@ -58,6 +58,15 @@ def _provider(rows_by_login):
 
     def read(provider, login, password, folder, limit, criteria):
         return rows_by_login[login]
+
+    return read
+
+
+def _provider_by_folder(rows_by_folder):
+    """Stand in for a mailbox read of one folder, e.g. INBOX and Sent of one account."""
+
+    def read(provider, login, password, folder, limit, criteria):
+        return rows_by_folder[folder]
 
     return read
 
@@ -236,6 +245,86 @@ def _groups_by_ids(items):
     return {tuple(message["id"] for message in item["messages"]): item for item in items}
 
 
+async def test_sent_folder_is_outbound_and_joins_its_counterpart_group(workspace, monkeypatch):
+    """A sent reply is stored outbound under its recipient, not as inbound mail from the owner."""
+    require_isolated_schema()
+    connection_id, pin = await _connection(workspace)
+    async with async_session_maker() as session, session.begin():
+        connection = await session.get(WorkspaceConnection, connection_id)
+        connection.config = {"imap_folders": ["INBOX", "Sent"]}
+    monkeypatch.setattr(
+        task_run_operations,
+        "_read_folder",
+        _provider_by_folder(
+            {
+                "INBOX": [_envelope_row(1, BORIS, "Quarterly report", "<b1@example.invalid>")],
+                "Sent": [
+                    _envelope_row(
+                        9,
+                        "Synthetic Owner <synthetic@example.invalid>",
+                        "Re: Quarterly report",
+                        "<b2@example.invalid>",
+                        SENT_AT + timedelta(hours=1),
+                        "b1@example.invalid",
+                        BORIS,
+                    )
+                ],
+            }
+        ),
+    )
+    monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
+    plan = mail_plan(connection_id, pin)
+    plan["steps"][0]["name"] = "read1"
+    plan["bindings"].append({**plan["bindings"][0], "name": "sent", "path": "Sent"})
+    plan["steps"].insert(1, {**plan["steps"][0], "name": "read2", "bindings": ["sent"]})
+    plan["steps"][2]["inputs"] = {"mail": ["read1", "read2"]}
+
+    receipt = await _publish_and_run(workspace, plan, "synthetic-sent-folder")
+    await _dispatch(receipt.job_id)
+
+    messages, threads = await _stored(workspace)
+    inbound, outbound = messages
+    assert threads == 1
+    assert (inbound.direction, outbound.direction) == ("inbound", "outbound")
+    assert inbound.sender_encrypted == BORIS and inbound.recipient_encrypted is None
+    assert outbound.sender_encrypted == "Synthetic Owner <synthetic@example.invalid>"
+    assert outbound.recipient_encrypted == BORIS
+    assert outbound.is_read is True
+    assert inbound.contact_id == outbound.contact_id is not None
+    with workspace.scope():
+        result = await api.run_results(receipt.run_id)
+        assert list(_groups_by_ids(result["items"])) == [(inbound.id, outbound.id)]
+        assert result["sources"] == [_coverage(connection_id, count=2, created=2)]
+
+
+async def test_successful_empty_mailbox_reports_zero_coverage(workspace, monkeypatch):
+    """A mailbox read with no envelopes is a successful source, not a missing one."""
+    require_isolated_schema()
+    connection_id, pin = await _connection(workspace)
+    monkeypatch.setattr(task_run_operations, "_read_folder", _provider({"synthetic@example.invalid": []}))
+    monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
+
+    receipt = await _publish_and_run(workspace, mail_plan(connection_id, pin), "synthetic-empty-mailbox")
+    await _dispatch(receipt.job_id)
+
+    messages, threads = await _stored(workspace)
+    assert messages == [] and threads == 0
+    with workspace.scope():
+        result = await api.run_results(receipt.run_id)
+        assert result["items"] == []
+        assert result["sources"] == [_coverage(connection_id, count=0, created=0)]
+        current = await task_run_service.get_receipt(receipt.run_id)
+        assert current.status == "done"
+        assert current.result == {
+            "coverage": "complete",
+            "steps": {
+                "read": {"status": "done", "count": 0},
+                "group": {"status": "done", "count": 0},
+                "save": {"status": "done", "count": 0},
+            },
+        }
+
+
 async def test_unresolved_senders_are_kept_apart_and_counted(workspace, monkeypatch):
     """A multi-address or missing ``From`` is stored without a sender, as its own visible group."""
     require_isolated_schema()
@@ -382,7 +471,20 @@ async def test_sink_rechecks_create_permission(workspace):
     require_isolated_schema()
     connection_id, _ = await _connection(workspace)
     context = type("Ctx", (), {"effective_at": SENT_AT, "tenant_id": workspace.tenants[0].id})()
-    row = [connection_id, "INBOX", 4301, 1, "digest-1", ANNA, "Subject", SENT_AT.isoformat(), "<s1@x>", None]
+    row = [
+        connection_id,
+        "INBOX",
+        4301,
+        1,
+        "digest-1",
+        ANNA,
+        "",
+        "Subject",
+        SENT_AT.isoformat(),
+        "<s1@x>",
+        None,
+        "inbound",
+    ]
     inputs = {"groups": [[["digest-1", [row]]]]}
     grants = workspace_grants("owner") - {("unifiedmessage", ActionType.CREATE)}
     with workspace.scope(grants=grants):

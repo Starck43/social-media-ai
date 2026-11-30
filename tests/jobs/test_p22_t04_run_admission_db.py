@@ -252,8 +252,8 @@ async def test_supported_worker_completes_with_mocked_mail(workspace, monkeypatc
         )
     provider = MagicMock(
         return_value=[
-            (42, 1, "a@example.invalid", "S", None, None, None),
-            (42, 2, "a@example.invalid", "S", None, None, None),
+            (42, 1, "a@example.invalid", "", "S", None, None, None),
+            (42, 2, "a@example.invalid", "", "S", None, None, None),
         ]
     )
     monkeypatch.setattr(task_run_operations, "_read_folder", provider)
@@ -342,7 +342,7 @@ async def test_mid_run_revocation_stops_the_next_step(workspace, monkeypatch, re
     task, reference, connection_id = await _publish(workspace)
     with workspace.scope():
         receipt = await task_run_service.admit_manual(task.id, expected_revision=reference.revision, request_key="loss")
-    provider = MagicMock(return_value=[(42, 1, "a@example.invalid", "S", None, None, None)])
+    provider = MagicMock(return_value=[(42, 1, "a@example.invalid", "", "S", None, None, None)])
     group = AsyncMock(side_effect=AssertionError("revoked actor must not execute the next step"))
     monkeypatch.setattr(task_run_operations, "_read_folder", provider)
     monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
@@ -397,7 +397,7 @@ async def test_real_serialization_rollback_retries_without_replaying_committed_r
         receipt = await task_run_service.admit_manual(
             task.id, expected_revision=reference.revision, request_key="rollback"
         )
-    provider = MagicMock(return_value=[(42, 1, "a@example.invalid", "S", None, None, None)])
+    provider = MagicMock(return_value=[(42, 1, "a@example.invalid", "", "S", None, None, None)])
     monkeypatch.setattr(task_run_operations, "_read_folder", provider)
     monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
     group = task_run_operations.group_by_sender
@@ -455,7 +455,7 @@ async def test_receipt_and_idempotency_survive_actual_job_history_pruning(worksp
         receipt = await task_run_service.admit_manual(
             task.id, expected_revision=reference.revision, request_key="prune-replay"
         )
-    provider = MagicMock(return_value=[(42, 1, "a@example.invalid", "S", None, None, None)])
+    provider = MagicMock(return_value=[(42, 1, "a@example.invalid", "", "S", None, None, None)])
     monkeypatch.setattr(task_run_operations, "_read_folder", provider)
     monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
     job = await JobManager.claim_job(receipt.job_id)
@@ -624,7 +624,7 @@ async def test_imap_partial_read_only_skips_operational_failure(
             task.id, expected_revision=reference.revision, request_key="partial"
         )
     provider = MagicMock(
-        side_effect=[ImapSyncError(provider_error), [(42, 1, "sender@example.invalid", "S", None, None, None)]]
+        side_effect=[ImapSyncError(provider_error), [(42, 1, "sender@example.invalid", "", "S", None, None, None)]]
     )
     monkeypatch.setattr(task_run_operations, "_read_folder", provider)
     monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")

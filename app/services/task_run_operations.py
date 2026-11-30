@@ -21,6 +21,7 @@ from app.integrations.email.imap_sync import (
     _decode_mime_header,
     _open_pinned_imap_client,
     get_imap_folders,
+    infer_direction,
     validate_folder_list,
 )
 from app.integrations.task_resources import WorkspaceAccountPin
@@ -40,9 +41,10 @@ class StepOutput:
 
 
 _UID = re.compile(rb"\bUID (\d+)\b", re.I)
-# Envelope fields only: the sender, subject, date and Message-ID / In-Reply-To
-# that the Messages sink needs. Bodies and attachments are never fetched here.
-_HEADER = "(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID IN-REPLY-TO)]<0.8192>)"
+# Envelope fields only: the sender, recipient, subject, date and Message-ID /
+# In-Reply-To that the Messages sink needs. Bodies and attachments are never
+# fetched here.
+_HEADER = "(UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO)]<0.8192>)"
 _MAX_HEADER_BYTES = 8192
 
 
@@ -114,7 +116,9 @@ def _envelope(header):
 
     A sender key is meaningful only when exactly one address is present. Multiple
     or missing addresses keep the message apart per upstream identifier, so a
-    display name never becomes identity evidence.
+    display name never becomes identity evidence. The first ``To`` address is the
+    counterpart of an outbound message and the counterpart key of a sent folder,
+    matching the incremental sync.
     """
     parsed = message_from_bytes(header)
     addresses = getaddresses(parsed.get_all("From", []))
@@ -123,6 +127,11 @@ def _envelope(header):
         sender = f"{name.strip()} <{address}>" if name.strip() else address.strip()
     else:
         sender = ""
+    recipient = ""
+    for name, address in getaddresses(parsed.get_all("To", [])):
+        if address.strip():
+            recipient = f"{name.strip()} <{address}>" if name.strip() else address.strip()
+            break
     subject = (_decode_mime_header(parsed.get("Subject")) or "").strip()[:512]
     try:
         sent_at = parsedate_to_datetime(parsed.get("Date"))
@@ -134,7 +143,7 @@ def _envelope(header):
 
     external = (parsed.get("Message-ID") or "").strip()[:255] or None
     in_reply_to = normalize_message_id(parsed.get("In-Reply-To")) or None
-    return sender[:512], subject, sent_at, external, in_reply_to
+    return sender[:512], recipient[:512], subject, sent_at, external, in_reply_to
 
 
 async def read_headers(session, context, step, inputs, resources):
@@ -198,10 +207,15 @@ async def read_headers(session, context, step, inputs, resources):
     except (imaplib.IMAP4.error, OSError):
         raise TaskStepUnavailable("header_read_unavailable") from None
     output = []
-    for validity, uid, sender, subject, sent_at, external, in_reply_to in rows:
+    for validity, uid, sender, recipient, subject, sent_at, external, in_reply_to in rows:
+        # Direction follows the incremental sync: a sent folder or an owner-authored
+        # message is outbound. The counterpart keys the group, so an inbound sender
+        # and the sent reply to that same address share one account-scoped key.
+        direction = infer_direction(folder=folder, account_email=login, sender=sender)
+        counterpart = sender if direction == "inbound" else recipient
         # A sender key is meaningful only inside its original account. An
         # anonymous or ambiguous sender stays separate for each message.
-        key = [context.tenant_id, connection.id, sender or [folder, validity, uid]]
+        key = [context.tenant_id, connection.id, counterpart or [folder, validity, uid]]
         digest = hmac.new(settings.SECRET_KEY.encode(), json.dumps(key).encode(), hashlib.sha256).hexdigest()
         output.append(
             [
@@ -211,10 +225,12 @@ async def read_headers(session, context, step, inputs, resources):
                 uid,
                 digest,
                 sender,
+                recipient,
                 subject,
                 sent_at.astimezone(timezone.utc).isoformat() if sent_at is not None else None,
                 external,
                 in_reply_to,
+                direction,
             ]
         )
     return StepOutput(output, len(output))
@@ -240,6 +256,32 @@ async def group_by_sender(session, context, step, inputs, resources):
     return StepOutput(output, len(output))
 
 
+def _upstream_mailboxes(plan, step, snapshot):
+    """Admitted mailboxes feeding this sink, so a successful empty read still has coverage.
+
+    Coverage rows are seeded from the run snapshot rather than from the stored rows:
+    a mailbox that answered with zero envelopes contributes no row to the upstream
+    output, and only the admitted pins know that this plan read it at all. Walking
+    the step inputs keeps the seeds to the mailboxes this sink actually consumes.
+    """
+    steps = {item.name: item for item in plan.steps}
+    pending = [step]
+    seen = set()
+    mailboxes = []
+    while pending:
+        current = pending.pop()
+        for names in current.inputs.values():
+            for name in names:
+                upstream = steps.get(name)
+                if upstream is None or name in seen:
+                    continue
+                seen.add(name)
+                pending.append(upstream)
+                if upstream.operation == "mail.read_headers":
+                    mailboxes.extend((snapshot.get("correspondence_accounts") or {}).get(name, ()))
+    return mailboxes
+
+
 async def store_groups(session, context, step, inputs, resources):
     """Persist grouped header envelopes into Messages; the receipt carries IDs only.
 
@@ -250,22 +292,51 @@ async def store_groups(session, context, step, inputs, resources):
     account-scoped sender key produced upstream. A sender that did not resolve
     to exactly one address is stored without a sender under its own account
     key and counted as ``ambiguous`` in the per-account coverage instead of
-    being dropped. Every group is ordered by ``sent_at`` with the message ID as
-    the stable tiebreak. Run artifacts hold message IDs only: Messages links are
-    projected at read time under current account rights.
+    being dropped. Direction is carried from the read (``outbound`` for a sent
+    folder or an owner-authored message), so a sent reply is never stored as an
+    inbound message from the owner. Every group is ordered by ``sent_at`` with
+    the message ID as the stable tiebreak. Run artifacts hold message IDs only:
+    Messages links are projected at read time under current account rights.
     """
+    from app.core.pii import decrypt_pii
     from app.models.contacts.core import ContactIdentity
     from app.models.managers.unified_message_manager import require_message_permission
+    from app.models.planner import TaskRun
     from app.services.communications.ingest import IngestMessageInput, ingest
     from app.services.task_run_worker import MAX_CHECKPOINT_BYTES, TaskRunStopped
 
     require_message_permission(ActionType.CREATE)
+    run = await session.scalar(
+        select(TaskRun).where(
+            TaskRun.id == context.run_id,
+            TaskRun.tenant_id == context.tenant_id,
+        )
+    )
+    snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
     stored = []  # (account-scoped key, contact_id, sent_at, message_id)
     accounts = {}  # connection_id -> per-account coverage of this sink
+    for saved in _upstream_mailboxes(context.plan, step, snapshot):
+        accounts.setdefault(
+            int(saved["id"]),
+            {"connection_id": int(saved["id"]), "status": "stored", "count": 0, "created": 0, "ambiguous": 0},
+        )
     for upstream in inputs["groups"]:
         for sender_key, rows in upstream:
             for row in rows:
-                connection_id, folder, validity, uid, _digest, sender, subject, sent_at, external, in_reply_to = row
+                (
+                    connection_id,
+                    folder,
+                    validity,
+                    uid,
+                    _digest,
+                    sender,
+                    recipient,
+                    subject,
+                    sent_at,
+                    external,
+                    in_reply_to,
+                    direction,
+                ) = row
                 account = accounts.setdefault(
                     int(connection_id),
                     {"connection_id": int(connection_id), "status": "stored", "count": 0, "created": 0, "ambiguous": 0},
@@ -276,10 +347,11 @@ async def store_groups(session, context, step, inputs, resources):
                         connection_id=int(connection_id),
                         channel="email",
                         original_id=f"{folder}:{validity}:{uid}",
-                        direction="inbound",
+                        direction=direction,
                         sent_at=datetime.fromisoformat(sent_at) if sent_at else context.effective_at,
                         subject=subject or None,
                         sender=sender or None,
+                        recipient=recipient or None,
                         external_message_id=external,
                         in_reply_to=in_reply_to,
                         dedupe_by_external_message_id_hash=True,
@@ -287,7 +359,8 @@ async def store_groups(session, context, step, inputs, resources):
                 )
                 account["count"] += 1
                 account["created"] += 1 if result.created else 0
-                if not sender:
+                counterpart = sender if direction == "inbound" else recipient
+                if not counterpart:
                     account["ambiguous"] += 1
                 stored.append(
                     ((int(connection_id), sender_key), result.contact_id, result.message.sent_at, result.message.id)

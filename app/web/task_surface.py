@@ -17,9 +17,9 @@ router = APIRouter()
 # Legacy planner/agent pages keep their own tab set; the hub owns the unified list.
 TABS = (
     ("planner", "Мои дела", "/planner"),
-    ("tasks", "Поручения агенту", "/tasks"),
-    ("calendar", "Календарь", "/tasks/calendar"),
-    ("sources", "Задачи из сервисов", "/tasks/sources"),
+    ("tasks", "Поручения агенту", "/web/tasks"),
+    ("calendar", "Календарь", "/web/tasks/calendar"),
+    ("sources", "Задачи из сервисов", "/web/tasks/sources"),
 )
 
 
@@ -81,7 +81,7 @@ async def task_hub(
     if not _can(request, "plannertask"):
         # An agent-only viewer keeps the compatibility entry instead of a 403.
         if _can(request, "agenttask"):
-            return RedirectResponse("/tasks", status_code=303)
+            return RedirectResponse("/web/tasks", status_code=303)
         raise HTTPException(403, "Tasks unavailable")
     from app.services.workspace import task_hub as hub
 
@@ -127,7 +127,7 @@ async def legacy_task_link(request, namespace, legacy_id, *, edit=False):
     except (PlannerUnavailable, PermissionError):
         return None
     suffix = "?edit=1#task-editor-summary" if edit else ""
-    return RedirectResponse(f"/tasks/{task.id}{suffix}", status_code=302)
+    return RedirectResponse(f"/web/tasks/{task.id}{suffix}", status_code=302)
 
 
 async def _render_card(request, task_id, *, form=None, error=None, step=None, status=200):
@@ -209,7 +209,7 @@ async def task_hub_edit(
             request, task_id, form=form, error="Проверьте название и параметры задачи.", step="main", status=422
         )
     add_flash(request, "success", "Изменения сохранены. Запуск не начат.")
-    return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
 
 
 @router.post("/tasks/{task_id}/deadline")
@@ -257,7 +257,7 @@ async def task_hub_deadline(
             request, task_id, form=form, error="Проверьте дату и время срока.", step="timing", status=422
         )
     add_flash(request, "success", "Срок обновлён. Запуск не начат.")
-    return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
 
 
 @router.post("/tasks/{task_id}/run")
@@ -278,7 +278,7 @@ async def task_hub_run(
     except (PlannerUnavailable, PlannerConflict, TaskRunAdmissionError, ValueError):
         raise HTTPException(409, "Запуск недоступен; обновите страницу") from None
     add_flash(request, "success", f"Запуск №{getattr(run, 'run_id', '')} принят")
-    return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
 
 
 @router.post("/tasks/{task_id}/complete")
@@ -296,7 +296,7 @@ async def task_hub_complete(request: Request, task_id: int = Path(gt=0), expecte
     except (PlannerConflict, ValueError):
         raise HTTPException(409, "Task changed; reload before completing") from None
     add_flash(request, "success", "✓ Задача закрыта")
-    return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
 
 
 def _confirm_page(request, task_id, kind, heading, description, lines, action, confirmation, submit, **extra):
@@ -374,7 +374,7 @@ async def task_hub_delete(
     except (PlannerConflict, ValueError):
         raise HTTPException(409, "Подтверждение устарело; повторите удаление") from None
     add_flash(request, "success", "Задача удалена; результаты запусков сохранены")
-    return RedirectResponse("/tasks", status_code=303)
+    return RedirectResponse("/web/tasks", status_code=303)
 
 
 @router.post("/tasks/{task_id}/schedule/preview")
@@ -445,7 +445,7 @@ async def task_hub_schedule_confirm(
     except (PlannerConflict, ValueError):
         raise HTTPException(409, "Задача изменилась; обновите страницу") from None
     add_flash(request, "success", "Расписание включено" if enabling else "Расписание выключено")
-    return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
 
 
 @router.post("/tasks/{task_id}/decisions/preview")
@@ -513,7 +513,7 @@ async def task_hub_decision_confirm(
     except (PlannerConflict, ValueError):
         raise HTTPException(409, "Подтверждение устарело; повторите решение") from None
     add_flash(request, "success", f"Решение сохранено: {outcome.get('outcome', '')}")
-    return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
 
 
 @router.get("/tasks/{task_id}/automation")
@@ -581,7 +581,7 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
             request, None, None, "cloud", None, form=form, task=task, preview=preview, step="review"
         )
     add_flash(request, "success", "Настройки выполнения сохранены.")
-    return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
 
 
 @router.get("/tasks/discovery")
@@ -724,7 +724,7 @@ async def task_source_configure(request: Request, connection_id: int):
         raise HTTPException(404, "Task source unavailable") from None
     except ValueError:
         raise HTTPException(422, "Invalid task source consent") from None
-    return RedirectResponse("/tasks/sources", status_code=303)
+    return RedirectResponse("/web/tasks/sources", status_code=303)
 
 
 @router.get("/tasks/new")
@@ -859,7 +859,7 @@ async def task_quick_create_post(
             context = await quick_origin(origin=origin, origin_id=origin_id, boundary=boundary, thread_id=thread_id)
         except (PermissionError, LookupError, ValueError):
             context = None
-        return RedirectResponse((context or {}).get("href") or "/tasks", status_code=303)
+        return RedirectResponse((context or {}).get("href") or "/web/tasks", status_code=303)
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
     try:
         due_at, due_day = _deadline(due_date, due_time, timezone_name)
@@ -915,7 +915,7 @@ async def task_quick_create_post(
             error=_editor_error(error),
         )
     add_flash(request, "success", "Задача создана. Запуск не начат.")
-    return RedirectResponse(f"/tasks/{task.id}", status_code=303)
+    return RedirectResponse(f"/web/tasks/{task.id}", status_code=303)
 
 
 def _editor_error(error):
@@ -1098,4 +1098,4 @@ async def task_hub_closure_confirm(
     except (PlannerConflict, ValueError):
         raise HTTPException(409, "Подтверждение устарело; повторите действие") from None
     add_flash(request, "success", "✓ Задача закрыта" if operation == "close" else "✓ Задача открыта заново")
-    return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)

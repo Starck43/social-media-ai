@@ -980,6 +980,8 @@ class VKClient(BaseClient):
         require_user: bool = True,
         kinds: tuple[str, ...] | None = None,
     ) -> dict:
+        from app.services.social.vk_task_access import selected_task_access
+
         token = await self._search_token(owner_user_id, require_user=require_user, kinds=kinds)
         payload = {
             **params,
@@ -987,6 +989,17 @@ class VKClient(BaseClient):
             "v": require_platform_param(self.platform, "api_version"),
         }
         response = await self._fetch_page(method, payload)
+        # A short-lived VK ID token expires mid-flight; renew it once instead of
+        # asking the operator to reconnect every hour.
+        error = response.get("error") if isinstance(response, dict) else None
+        code = error.get("error_code") if isinstance(error, dict) else None
+        if code == 5 and owner_user_id is not None and selected_task_access() is None:
+            from app.services.social.vk_oauth import refresh_user_token
+
+            refreshed = await refresh_user_token(owner_user_id)
+            if refreshed:
+                payload["access_token"] = refreshed
+                response = await self._fetch_page(method, payload)
         return response.get("response") if isinstance(response, dict) else {}
 
     async def search_groups(

@@ -64,12 +64,12 @@ def _preview_form(source_id, **values):
 async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, vk_sources, editor_client):
     own, foreign = vk_sources
     with workspace.scope():
-        entry = await editor_client.get("/task-hub/new")
+        entry = await editor_client.get("/tasks/new")
         assert entry.status_code == 200 and 'name="title"' in entry.text
         assert f'name="source_ids" value="{own}"' in entry.text
         assert f'name="source_ids" value="{foreign}"' not in entry.text
         created = await editor_client.post(
-            "/task-hub/new", data={"_csrf": "test-form-token", "title": "Synthetic monitoring"}
+            "/tasks/new", data={"_csrf": "test-form-token", "title": "Synthetic monitoring"}
         )
         assert created.status_code == 303
         target = created.headers["location"]
@@ -112,16 +112,16 @@ async def test_create_preview_rolls_back_invalid_task_and_keeps_draft(workspace,
     own, foreign = vk_sources
     with workspace.scope():
         title = "Synthetic draft"
-        refused = await editor_client.post("/task-hub/new", data=_preview_form(foreign, title=title))
+        refused = await editor_client.post("/tasks/new", data=_preview_form(foreign, title=title))
         assert refused.status_code == 422 and f'value="{title}"' in refused.text
         async with async_session_maker() as session:
             assert not await session.scalar(select(Task.id).where(Task.tenant_id == workspace.tenants[0].id))
-        saved = await editor_client.post("/task-hub/new", data=_preview_form(own, title=title))
+        saved = await editor_client.post("/tasks/new", data=_preview_form(own, title=title))
         assert saved.status_code == 200
         async with async_session_maker() as session:
             task_id = await session.scalar(select(Task.id).where(Task.tenant_id == workspace.tenants[0].id))
         assert task_id is not None
-        assert f'action="/task-hub/items/{task_id}/automation"' in saved.text
+        assert f'action="/tasks/{task_id}/automation"' in saved.text
         assert await _state(task_id) == (0, 0, None)
 
 
@@ -142,7 +142,7 @@ async def test_editor_back_keyboard_and_layout(workspace, vk_sources, editor_cli
             for width, theme in [(1360, "light"), (1360, "dark"), (390, "light"), (390, "dark")]:
                 page = await browser.new_page(viewport={"width": width, "height": 780}, color_scheme=theme)
                 await page.route("**/*", render)
-                await page.goto("http://editor.test/task-hub/new")
+                await page.goto("http://editor.test/tasks/new")
                 panel = page.locator("[data-task-create]")
                 box = await panel.bounding_box()
                 assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1
@@ -201,7 +201,7 @@ async def test_editor_creates_an_optional_scenario_and_previews_the_digest(
         with workspace.scope():
             data = _preview_form(own, title="Synthetic digest")
             created = await editor_client.post(
-                "/task-hub/new",
+                "/tasks/new",
                 data={
                     **data,
                     "intent": "scenario",
@@ -217,10 +217,10 @@ async def test_editor_creates_an_optional_scenario_and_previews_the_digest(
                 "digest": "yes",
                 "pay_with_own_account": "yes",
             }
-            preview = await editor_client.post("/task-hub/new", data=preview_data)
+            preview = await editor_client.post("/tasks/new", data=preview_data)
             assert preview.status_code == 200 and "со сводкой в разделе" in preview.text
             editor = re.search(
-                r'<form method="post" action="(/task-hub/items/\d+/automation)"', preview.text
+                r'<form method="post" action="(/tasks/\d+/automation)"', preview.text
             ).group(1)
             token = re.search(r'name="confirmation" value="([^"]+)"', preview.text).group(1)
             saved = await editor_client.post(

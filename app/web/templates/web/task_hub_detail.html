@@ -9,7 +9,7 @@
 {% endif %}
 {% endblock %}
 {% block page_actions %}
-<a class="ui-control task-editor-back" href="/task-hub" aria-label="К списку задач">←</a>
+<a class="ui-control task-editor-back" href="/tasks" aria-label="К списку задач">←</a>
 {% endblock %}
 {% block content %}
 {% set refs = actions.actions | map(attribute='reference') | list %}
@@ -33,7 +33,7 @@
         </div>
         {% if form_error | default(false) %}<p class="task-editor-error" role="alert">{{ form_error }}</p>{% endif %}
         {% if editable %}
-        <form method="post" action="/task-hub/items/{{ task.id }}/edit" id="task-edit">
+        <form method="post" action="/tasks/{{ task.id }}/edit" id="task-edit">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <input type="hidden" name="expected_version" value="{{ task.version }}">
             <label for="task-edit-name" class="task-editor-label">Название</label>
@@ -52,7 +52,7 @@
         <div class="task-editor-actions">
             {% if 'run' in refs %}
             {% set run_action = actions.actions | selectattr('reference', 'equalto', 'run') | first %}
-            <form method="post" action="/task-hub/items/{{ task.id }}/run">
+            <form method="post" action="/tasks/{{ task.id }}/run">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <input type="hidden" name="request_key" value="{{ run_key | default('') }}">
                 <input type="hidden" name="expected_revision" value="{{ run_action.revision | default('') }}">
@@ -60,18 +60,18 @@
             </form>
             {% endif %}
             {% if 'complete' in refs %}
-            <form method="post" action="/task-hub/items/{{ task.id }}/complete"><input type="hidden" name="_csrf" value="{{ csrf }}">
+            <form method="post" action="/tasks/{{ task.id }}/complete"><input type="hidden" name="_csrf" value="{{ csrf }}">
                 <input type="hidden" name="expected_version" value="{{ actions.version }}">
                 <button class="ui-control" type="submit">Завершить задачу</button>
             </form>
             {% endif %}
             {% if 'close' in refs %}
-            <form method="post" action="/task-hub/items/{{ task.id }}/close/preview"><input type="hidden" name="_csrf" value="{{ csrf }}">
+            <form method="post" action="/tasks/{{ task.id }}/close/preview"><input type="hidden" name="_csrf" value="{{ csrf }}">
                 <button class="ui-control" type="submit">Закрыть…</button>
             </form>
             {% endif %}
             {% if 'reopen' in refs %}
-            <form method="post" action="/task-hub/items/{{ task.id }}/reopen/preview"><input type="hidden" name="_csrf" value="{{ csrf }}">
+            <form method="post" action="/tasks/{{ task.id }}/reopen/preview"><input type="hidden" name="_csrf" value="{{ csrf }}">
                 <label class="flex items-center gap-2 text-xs"><input type="checkbox" name="reactivate_schedule" value="yes"> Включить расписание</label>
                 <button class="ui-control" type="submit">Открыть заново…</button>
             </form>
@@ -103,7 +103,7 @@
             <a class="ui-control" href="#task-edit">Название и описание</a>
             <a class="ui-control" href="#task-deadline">Срок</a>
             {% if perms and perms.can('source', 'view') %}
-            <a class="ui-control" href="/task-hub/items/{{ task.id }}/automation" data-unified-task-editor>Выполнение</a>
+            <a class="ui-control" href="/tasks/{{ task.id }}/automation" data-unified-task-editor>Выполнение</a>
             {% endif %}
         </div>
         <div class="task-editor-fields">
@@ -140,7 +140,7 @@
         <div class="task-editor-actions">
             <button class="ui-button ui-button-primary" type="submit" form="task-edit">Сохранить изменения</button>
         </div>
-        <form method="post" id="task-deadline" action="/task-hub/items/{{ task.id }}/deadline" class="task-editor-step">
+        <form method="post" id="task-deadline" action="/tasks/{{ task.id }}/deadline" class="task-editor-step">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <input type="hidden" name="expected_version" value="{{ task.version }}">
             <div class="task-editor-fields">
@@ -161,7 +161,7 @@
     {% set schedule = actions.actions | selectattr('reference', 'equalto', 'schedule') | first %}
     <section class="ui-card task-editor--panel" aria-labelledby="task-execution-card">
         <h2 id="task-execution-card" class="task-editor-section-title">Выполнение</h2>
-        <form method="post" action="/task-hub/items/{{ task.id }}/schedule/preview" class="flex flex-wrap items-center gap-3">
+        <form method="post" action="/tasks/{{ task.id }}/schedule/preview" class="flex flex-wrap items-center gap-3">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <input type="hidden" name="revision" value="{{ schedule.revision }}">
             <input type="hidden" name="enabled" value="{{ 'no' if schedule.enabled else 'yes' }}">
@@ -179,8 +179,8 @@
                 <p class="text-sm">{{ decision.label }}</p>
                 {% if decision.reason %}<p class="ui-muted text-xs">{{ decision.reason }}</p>{% endif %}
                 <div class="task-editor-actions">
-                    {% if 'accepted' in decision.choices %}<form method="post" action="/task-hub/items/{{ task.id }}/decisions/preview"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="reference" value="{{ decision.reference }}"><input type="hidden" name="outcome" value="accepted"><button class="ui-control" type="submit">Принять…</button></form>{% endif %}
-                    {% if 'rejected' in decision.choices %}<form method="post" action="/task-hub/items/{{ task.id }}/decisions/preview"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="reference" value="{{ decision.reference }}"><input type="hidden" name="outcome" value="rejected"><button class="ui-control" type="submit">Отклонить…</button></form>{% endif %}
+                    {% if 'accepted' in decision.choices %}<form method="post" action="/tasks/{{ task.id }}/decisions/preview"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="reference" value="{{ decision.reference }}"><input type="hidden" name="outcome" value="accepted"><button class="ui-control" type="submit">Принять…</button></form>{% endif %}
+                    {% if 'rejected' in decision.choices %}<form method="post" action="/tasks/{{ task.id }}/decisions/preview"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="reference" value="{{ decision.reference }}"><input type="hidden" name="outcome" value="rejected"><button class="ui-control" type="submit">Отклонить…</button></form>{% endif %}
                     {% if decision.href %}<a class="ui-control" href="{{ decision.href }}">Открыть</a>{% endif %}
                 </div>
             </li>
@@ -211,7 +211,7 @@
     <section class="ui-card task-editor--panel" aria-labelledby="task-delete-card">
         <h2 id="task-delete-card" class="task-editor-section-title">Удаление</h2>
         <p class="ui-muted text-sm">Удаление требует предпросмотра и подтверждения. История запусков сохраняется.</p>
-        <form method="post" action="/task-hub/items/{{ task.id }}/delete/preview" class="flex flex-wrap items-end gap-3">
+        <form method="post" action="/tasks/{{ task.id }}/delete/preview" class="flex flex-wrap items-end gap-3">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             {% if task.recurrence %}
             <label class="task-editor-label">Что удалить

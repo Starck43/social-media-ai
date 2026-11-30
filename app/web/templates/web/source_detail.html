@@ -143,7 +143,7 @@
                         </p>
                     {% endif %}
                     {% if perms and (perms.can('plannertask', 'create') or perms.can('agenttask', 'create')) %}
-                        <a href="{{ '/task-hub/new?source_id=' if perms.can('plannertask', 'create') else '/tasks?create=1&source_id=' }}{{ source.id }}"
+                        <a href="{{ '/tasks/new?source_id=' if perms.can('plannertask', 'create') else '/tasks?create=1&source_id=' }}{{ source.id }}"
                            class="mt-4 inline-flex min-h-10 items-center justify-center rounded-lg
                                   bg-cyan-500 px-4 py-2 text-center text-sm font-medium text-slate-950
                                   hover:bg-cyan-400">

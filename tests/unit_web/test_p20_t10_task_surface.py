@@ -384,7 +384,7 @@ def _tab_context():
         "tabs": (
             ("planner", "Мои дела", "/planner"),
             ("tasks", "Поручения агенту", "/tasks"),
-            ("calendar", "Календарь", "/task-hub/calendar"),
+            ("calendar", "Календарь", "/tasks/calendar"),
         ),
         "active_tab": "calendar",
         "perms": NS(can=lambda _resource, _action: True),
@@ -433,7 +433,7 @@ def test_quick_create_empty_context_has_accessible_csrf_form_and_no_nested_navig
 
     assert html.count("<nav") == 1
     assert 'aria-label="Разделы задач"' in html
-    assert 'action="/task-hub/new"' in html
+    assert 'action="/tasks/new"' in html
     assert 'name="_csrf" value="token"' in html
     assert 'name="title"' in html and "required" in html
     # A title is enough to save; the source wording only appears with a source.
@@ -633,7 +633,7 @@ async def test_result_post_rejects_csrf_missing_confirmation_and_duplicate_field
     if duplicate:
         fields.append(("confirm", "yes"))
     response = await client.post(
-        "/task-hub/assignments/90/result",
+        "/tasks/assignments/90/result",
         content=__import__("urllib.parse").parse.urlencode(fields),
         headers={"content-type": "application/x-www-form-urlencoded"},
     )
@@ -651,13 +651,13 @@ async def test_result_get_previews_without_mutation_and_confirmed_post_passes_ex
     monkeypatch.setattr(surface, "result_preview", preview)
     monkeypatch.setattr(surface, "apply_result", apply)
 
-    response = await client.get("/task-hub/assignments/90/result?job_id=9")
+    response = await client.get("/tasks/assignments/90/result?job_id=9")
 
     assert response.status_code == 200
     preview.assert_awaited_once_with(90, 9)
     apply.assert_not_awaited()
     response = await client.post(
-        "/task-hub/assignments/90/result",
+        "/tasks/assignments/90/result",
         data={
             "_csrf": "valid",
             "job_id": "9",
@@ -678,7 +678,7 @@ async def test_quick_create_get_requires_create_permission_before_source_lookup(
     lookup = AsyncMock()
     monkeypatch.setattr(surface, "quick_origin", lookup)
 
-    response = await client.get("/task-hub/new?origin=document&origin_id=8")
+    response = await client.get("/tasks/new?origin=document&origin_id=8")
 
     assert response.status_code == 403
     lookup.assert_not_awaited()
@@ -691,7 +691,7 @@ async def test_quick_create_post_reports_missing_source_without_creating_planner
     monkeypatch.setattr("app.services.workspace.task_hub.create_task", create)
 
     response = await client.post(
-        "/task-hub/new",
+        "/tasks/new",
         data={"_csrf": "valid", "title": "Call", "origin": "message", "origin_id": "8", "thread_id": "3"},
     )
 
@@ -714,7 +714,7 @@ async def test_task_hub_renders_the_unified_list_for_a_planner_only_actor(task_s
         AsyncMock(return_value={"items": [], "total": 0}),
     )
 
-    response = await client.get("/task-hub", follow_redirects=False)
+    response = await client.get("/tasks", follow_redirects=False)
 
     assert response.status_code == 200
     listed.assert_awaited_once_with(scope="mine", source="all", before_id=None)
@@ -725,7 +725,7 @@ async def test_task_hub_keeps_the_agent_only_compatibility_entry(task_surface_cl
     client = task_surface_client.client
     task_surface_client.grants.discard(("plannertask", surface.ActionType.VIEW))
 
-    response = await client.get("/task-hub", follow_redirects=False)
+    response = await client.get("/tasks", follow_redirects=False)
 
     assert response.status_code == 303
     assert response.headers["location"] == "/tasks"
@@ -810,7 +810,7 @@ async def test_calendar_route_mixed_google_transport_falls_back_to_labelled_inve
     monkeypatch.setattr(surface, 'calendar_service', svc)
     monkeypatch.setattr(task_surface_client.routes, 'render', lambda _request, _template, **context: JSONResponse(context['providers'][1]))
 
-    response = await task_surface_client.client.get('/task-hub/calendar?year=2026&month=3')
+    response = await task_surface_client.client.get('/tasks/calendar?year=2026&month=3')
     assert response.status_code == 200
     provider = response.json()
     assert provider['status'] == 'available' and provider['inventory_only'] is True

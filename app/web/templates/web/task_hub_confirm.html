@@ -26,7 +26,7 @@
             {% endif %}
             <div class="task-editor-footer">
                 <button class="ui-button {{ 'task-editor-danger' if kind == 'delete' else 'ui-button-primary' }}" type="submit">{{ submit }}</button>
-                <a class="ui-control" href="/task-hub/items/{{ task_id }}">Отмена</a>
+                <a class="ui-control" href="/tasks/{{ task_id }}">Отмена</a>
             </div>
         </form>
         {% if kind == 'schedule' %}

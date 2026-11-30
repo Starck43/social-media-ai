@@ -55,7 +55,7 @@ NAV_ITEMS: tuple[NavItem, ...] = (
     NavItem("dashboard", "/", "Сегодня", icon="home", group="pinned", group_label=""),
     NavItem(
         "tasks",
-        "/task-hub",
+        "/tasks",
         "Задачи",
         required_permission="scheduling.task.view",
         icon="calendar",

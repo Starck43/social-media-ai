@@ -402,8 +402,8 @@
                     {% endif %}
                 </div>
                 <div class="flex flex-wrap gap-3">
-                    {% if perms and perms.can('plannertask', 'create') %}<a href="/task-hub/new" class="ui-control">Создать задачу</a>{% endif %}
-                    <a href="/task-hub" class="ui-control">Все задачи</a>
+                    {% if perms and perms.can('plannertask', 'create') %}<a href="/tasks/new" class="ui-control">Создать задачу</a>{% endif %}
+                    <a href="/tasks" class="ui-control">Все задачи</a>
                 </div>
             </div>
             {% if recent_tasks %}

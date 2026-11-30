@@ -18,7 +18,7 @@
     frame.addEventListener("load", () => {
         if (!dialog.open) return;
         const url = new URL(frame.contentWindow.location.href);
-        if (url.origin === window.location.origin && /^\/app\/task-hub\/items\/\d+$/.test(url.pathname)) {
+        if (url.origin === window.location.origin && /^\/app\/tasks\/items\/\d+$/.test(url.pathname)) {
             window.location.assign(url.href);
         }
     });

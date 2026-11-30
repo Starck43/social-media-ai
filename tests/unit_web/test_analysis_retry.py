@@ -524,7 +524,7 @@ def test_source_detail_shows_entity_settings_stats_and_one_task_cta():
     )
     html = source_html(schedules=[task])
     assert "Настройки источника" in html
-    assert html.count('href="/task-hub/new?source_id=2939"') == 1
+    assert html.count('href="/tasks/new?source_id=2939"') == 1
     assert 'name="mode"' in html
     assert 'name="token_owner"' in html
     assert 'name="is_active"' in html

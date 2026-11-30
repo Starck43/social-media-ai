@@ -102,7 +102,7 @@ def test_ready_routes_remain_and_mobile_bar_is_daily_loop() -> None:
         "dashboard": "/",
         "chat": "/chat",
         "scenarios": "/scenarios",
-        "tasks": "/task-hub",
+        "tasks": "/tasks",
         "analytics": "/analytics",
         "digests": "/digests",
         "knowledge": "/knowledge",

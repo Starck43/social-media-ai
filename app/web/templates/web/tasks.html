@@ -9,7 +9,7 @@
     {% if scenario_context | default(none) %}
     <div class="ui-card mb-4 flex flex-wrap items-center justify-between gap-2">
         <p class="text-sm">Задачи по сценарию <a href="/scenarios/{{ scenario_context.id }}" class="underline">«{{ scenario_context.name }}»</a></p>
-        <a href="/task-hub" class="text-sm text-cyan-700 underline dark:text-cyan-400">Все задачи</a>
+        <a href="/tasks" class="text-sm text-cyan-700 underline dark:text-cyan-400">Все задачи</a>
     </div>
     {% else %}
     <div class="ui-card mb-4">

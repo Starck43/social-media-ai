@@ -131,7 +131,7 @@ async def _mapped_task_ids(session, namespace, legacy_ids):
 
 def _agent_card_href(task_id, mapped):
     canonical = mapped.get(task_id)
-    return f"/task-hub/items/{canonical}" if canonical is not None else f"/tasks/{task_id}"
+    return f"/tasks/{canonical}" if canonical is not None else f"/tasks/{task_id}"
 
 
 async def _agent_page(session, start_utc, end_utc, after=None):
@@ -232,7 +232,7 @@ async def calendar_view(
                                     "title": task.title,
                                     "kind_label": "Срок",
                                     "href": (
-                                        f"/task-hub/items/{canonical}"
+                                        f"/tasks/{canonical}"
                                         if canonical is not None
                                         else f"/planner/{task.id}/edit"
                                     ),

@@ -23,7 +23,7 @@ EXPECTED = {
     "dashboard": ("/", None),
     "chat": ("/chat", None),
     "communications": ("/communications", "scheduling.action.view"),
-    "tasks": ("/task-hub", "scheduling.task.view"),
+    "tasks": ("/tasks", "scheduling.task.view"),
     "contacts": ("/contacts", "contacts.contact.view"),
     "cases": ("/cases", "scheduling.action.view"),
     "knowledge": ("/knowledge", "analysis.result.view"),
@@ -129,7 +129,7 @@ def test_mobile_drawer_opener_skips_embedded():
 
 def test_unified_tasks_hub_is_visible_for_either_task_kind_and_legacy_paths_stay_gated():
     tasks = next(item for item in nav.NAV_ITEMS if item.key == "tasks")
-    assert tasks.href == "/task-hub"
+    assert tasks.href == "/tasks"
     assert nav.allows(tasks, Perms({("planner.task", "view")}))
     assert nav.allows(tasks, Perms({("scheduling.task", "view")}))
     assert not nav.allows(tasks, Perms())

@@ -29,14 +29,14 @@
         {% else %}<p class="ui-muted">Чтение задач пока выключено.</p>{% endif %}
         {% if can_configure %}<div class="flex flex-wrap gap-3">
           {% if not source.get('selected') or not source.get('enabled') %}
-          <form method="post" action="/task-hub/sources/{{ source_id }}">
+          <form method="post" action="/tasks/sources/{{ source_id }}">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <input type="hidden" name="enabled" value="yes">
             <button class="ui-control min-h-[44px]" type="submit">{% if source.get('enabled') %}Использовать этот источник{% else %}Разрешить чтение и выбрать источник{% endif %}</button>
           </form>
           {% endif %}
           {% if source.get('enabled') %}
-          <form method="post" action="/task-hub/sources/{{ source_id }}">
+          <form method="post" action="/tasks/sources/{{ source_id }}">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <input type="hidden" name="enabled" value="no">
             <button class="ui-control min-h-[44px]" type="submit">Отключить чтение</button>

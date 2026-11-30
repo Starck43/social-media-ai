@@ -868,6 +868,24 @@ async def _render_create(
         edit_step=step,
         editing_task=task,
         embedded_editor=request.query_params.get("embedded") == "1",
+        editor_query=(
+            ("?embedded=1&from=chat" if request.query_params.get("embedded") == "1" else "?from=chat")
+            if request.query_params.get("from") == "chat"
+            else ("?embedded=1" if request.query_params.get("embedded") == "1" else "")
+        ),
+        cancel_href=(
+            context["href"]
+            if context
+            else (
+                f"/app/sources/{source_id}"
+                if source
+                else (
+                    f"/app/scenarios/{scenario_id}"
+                    if scenario_id and values.get("scenario_id") == scenario_id
+                    else "/chat" if request.query_params.get("from") == "chat" else "/app/task-hub"
+                )
+            )
+        ),
         plan_preview=preview,
         automation=options,
         selected_sources={str(source_id) for source_id in selected},

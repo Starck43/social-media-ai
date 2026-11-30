@@ -7,6 +7,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import selectinload
 
 from app.models import CollectedItem, Source
+from app.services.monitoring.selection import SelectionScope, select_for_collection
 from app.services.task_parameters import parse_step_parameters
 from app.services.task_run_operations import StepOutput, date_window
 
@@ -19,6 +20,11 @@ async def _read_sources(session, context, step, inputs, resources):
 
     parameters = parse_step_parameters(step.operation, step.parameters) if step.parameters is not None else None
     window = parameters.window if parameters is not None else step.window
+    selection_scope = (
+        SelectionScope(keywords=tuple(parameters.collection.queries), match=parameters.collection.queries_match)
+        if parameters is not None and parameters.collection.queries
+        else None
+    )
     output = []
     for resource in resources:
         selection = resource.selection
@@ -65,6 +71,7 @@ async def _read_sources(session, context, step, inputs, resources):
                         analyze=False,
                         run_id=context.job_id,
                         collection_context=collection,
+                        selection_scope=selection_scope,
                         report_empty=True,
                     )
             finally:
@@ -90,7 +97,18 @@ async def _read_sources(session, context, step, inputs, resources):
         query = query.order_by(CollectedItem.id)
         if step.operation == "social.cached":
             query = query.limit(parameters.collection.limit if parameters is not None else step.max_items or 100)
-        rows = await session.scalars(query)
+        rows = list(await session.scalars(query))
+        if selection_scope is not None:
+            # A shared source can already contain a row selected by another run.
+            # Evaluate the current run's scope before linking it to this receipt.
+            items = [row.as_agent_item() for row in rows]
+            selection = select_for_collection(
+                items,
+                selection_scope,
+                thread=any(item.get("content_type") == "comment" for item in items),
+            )
+            selected = {id(item) for item in selection.selected}
+            rows = [row for row, item in zip(rows, items, strict=True) if id(item) in selected]
         output.extend([[source.id, row.id] for row in rows])
     return StepOutput(
         output,

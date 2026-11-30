@@ -242,3 +242,52 @@ async def test_editor_creates_an_optional_scenario_and_previews_the_digest(
             await session.execute(
                 delete(PersonalBillingAccount).where(PersonalBillingAccount.user_id == workspace.user.id)
             )
+
+
+async def test_published_phrases_filter_existing_post_references(workspace, vk_sources):
+    from app.api.v2 import tasks as api
+    from app.jobs.dispatcher import _execute_claimed
+    from app.models import CollectedItem
+    from app.models.managers.job_manager import JobManager
+    from app.schemas.work_tasks import PlanPublication, WorkTaskCreate
+    from app.services.task_parameters import parse_collection_parameters
+
+    source_id, _ = vk_sources
+    async with async_session_maker() as session, session.begin():
+        expected = CollectedItem(
+            tenant_id=workspace.tenants[0].id, source_id=source_id, content_hash="match", text="A transit update"
+        )
+        session.add_all(
+            [
+                expected,
+                CollectedItem(
+                    tenant_id=workspace.tenants[0].id, source_id=source_id, content_hash="other", text="Transit only"
+                ),
+            ]
+        )
+    plan = {
+        "bindings": [
+            {"name": "vk", "capability": "vk.posts.read", "resource_id": source_id, "vk_access": {"mode": "api"}}
+        ],
+        "steps": [
+            {
+                "name": "cached",
+                "operation": "social.cached",
+                "bindings": ["vk"],
+                "parameters": {
+                    "collection": parse_collection_parameters(
+                        {"queries": ["transit", "update"], "queries_match": "all"}
+                    )
+                },
+            }
+        ],
+    }
+    with workspace.scope():
+        task = await api.create_task(WorkTaskCreate(title="Search the cached posts"))
+        await api.publish_plan(PlanPublication(plan=plan, expected_version=task.version), task.id)
+        receipt = await api.run_task(task.id, "editor-test-query")
+    job = await JobManager.claim_job(receipt.job_id)
+    assert (await _execute_claimed(job))["status"] == "done"
+    with workspace.scope():
+        result = await api.run_results(receipt.run_id)
+        assert result["items"] == [{"kind": "collected", "id": expected.id, "source_id": source_id}]

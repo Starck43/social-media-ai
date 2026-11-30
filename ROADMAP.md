@@ -43,6 +43,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 - [P22-T10](docs/tasks/p22-t10.md) Unify correspondence from all connected accounts by sender — **READY** · AutoClaw · [PR #528](https://github.com/Starck43/social-media-ai/pull/528) · `P1` · `C4`
 - [P22-T18](docs/tasks/p22-t18.md) Task filters, calendar and rolling run results — **IN_PROGRESS** · free-pi executor · `free-pi session 01a216c5-c4de-706e-839a-82cb1a676baf` · `P1` · `C4`
+- [P22-T33](docs/tasks/p22-t33.md) Task workspace list and reversible form-to-agent creation — **IN_PROGRESS** · Codex · owner chat 2026-11-30 · `P1` · `C4`
 - [P22-T30](docs/tasks/p22-t30.md) VK search sandbox for manual query testing — **TODO** · unassigned · — · `P1` · `C3`
 - [P22-T25](docs/tasks/p22-t25.md) Make triage a plan step, and let a thread become a task — **TODO** · unassigned · — · `P1` · `C4`
 - [P22-T28](docs/tasks/p22-t28.md) Make a disk folder a task source, not a settings-only listing — **IN_PROGRESS** · free-pi executor · `free-pi resume 01a226b6-baa7-706e-839a-82d3d0ee05a6` · `P1` · `C4`

@@ -130,11 +130,6 @@ async def legacy_task_link(request, namespace, legacy_id, *, edit=False):
     return RedirectResponse(f"/tasks/{task.id}{suffix}", status_code=302)
 
 
-@router.get("/tasks/{task_id}")
-async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
-    return await _render_card(request, task_id, step="summary" if request.query_params.get("edit") == "1" else None)
-
-
 async def _render_card(request, task_id, *, form=None, error=None, step=None, status=200):
     """Re-read task rights and current version before showing a submitted draft."""
     from app.services.workspace import task_hub as hub
@@ -1099,3 +1094,8 @@ async def assignment_result_apply(
     except (PlannerUnavailable, PlannerConflict, ValueError):
         raise HTTPException(409, "Task changed or result unavailable") from None
     return RedirectResponse("/planner", status_code=303)
+
+
+@router.get("/tasks/{task_id}")
+async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
+    return await _render_card(request, task_id, step="summary" if request.query_params.get("edit") == "1" else None)

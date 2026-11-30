@@ -148,6 +148,14 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
     for step in plan.steps:
         if step.operation == "messages.read_connected":
             accounts[step.name] = await account_scope(session, task.tenant_id, principal_id, step)
+        elif step.operation == "mail.read_headers":
+            # The live header reader binds one mailbox: pin it under the same
+            # snapshot key so result links and coverage are re-authorized per
+            # account at read time, exactly like the saved-metadata reader.
+            binding = next(binding for binding in plan.bindings if binding.name == step.bindings[0])
+            selection = binding.selection()
+            if selection.workspace_account is not None:
+                accounts[step.name] = [{"id": selection.resource_id, "pin": selection.workspace_account.digest}]
     snapshot = {
         "correspondence_accounts": accounts,
         "plan": plan.model_dump(mode="json"),

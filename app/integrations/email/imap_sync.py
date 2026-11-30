@@ -25,7 +25,6 @@ import email
 import hashlib
 import imaplib
 import re
-import socket
 import ssl
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -435,18 +434,31 @@ def _fetch_folder_envelopes_sync(
     return current_uv, uv_reset, envelopes
 
 
+SENT_FOLDER_NAMES: tuple[str, ...] = ("sent", "отправленные", "sent items", "sent messages")
+
+
+def infer_direction(*, folder: str, account_email: str, sender: str | None) -> str:
+    """Classify a message by its folder and author, exactly like the incremental sync.
+
+    A live header read and a later full sync must agree on direction for the same
+    message: a sent folder or a message written by the owner account is outbound.
+    The same rule is reused by ``_infer_direction_and_contact_email`` below.
+    """
+    folder_lower = folder.strip().lower()
+    norm_account = account_email.strip().lower()
+    sender_addrs = [addr.lower() for _, addr in getaddresses([sender or ""]) if addr]
+    if folder_lower in SENT_FOLDER_NAMES or (norm_account and norm_account in sender_addrs):
+        return "outbound"
+    return "inbound"
+
+
 def _infer_direction_and_contact_email(
     *,
     folder: str,
     account_email: str,
     envelope: ImapEnvelope,
 ) -> tuple[str, str | None, str | None]:
-    norm_account = account_email.strip().lower()
-    folder_lower = folder.strip().lower()
-    is_sent_folder = folder_lower in ("sent", "отправленные", "sent items", "sent messages")
-
-    sender_addrs = [addr.lower() for _, addr in getaddresses([envelope.sender or ""]) if addr]
-    if is_sent_folder or (norm_account and norm_account in sender_addrs):
+    if infer_direction(folder=folder, account_email=account_email, sender=envelope.sender) == "outbound":
         direction = "outbound"
         parsed_to = getaddresses([envelope.recipient or ""])
         if parsed_to and parsed_to[0][1]:

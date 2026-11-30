@@ -12,20 +12,35 @@ from app.services.task_parameters import parse_step_parameters
 from app.services.task_run_operations import StepOutput, date_window
 
 
-async def _read_sources(session, context, step, inputs, resources):
+async def _read_sources(session, context, step, inputs, resources, *, derived=None):
     from app.services.collection.context import build_collection_context, platform_name
     from app.services.monitoring.collector import ContentCollector
+    from app.services.social.platform_config import PlatformConfigurationError
+    from app.services.social.vk_client import VKSelectedRequestError
+    from app.services.social.vk_connections import VKConnectionDenied
     from app.services.social.vk_task_access import vk_task_access_scope
+    from app.services.task_plans import materialize_task_plan_window
     from app.services.task_run_worker import TaskStepUnavailable
 
     parameters = parse_step_parameters(step.operation, step.parameters) if step.parameters is not None else None
     window = parameters.window if parameters is not None else step.window
+    payload = (
+        materialize_task_plan_window({"task_plan": context.plan.social_plan}, context.effective_at)
+        if context.plan.social_plan
+        else {}
+    )
+    if window is None and payload:
+        from app.services.task_parameters import ReadWindow
+
+        saved_window = payload["task_plan"].get("window")
+        if saved_window is not None:
+            window = ReadWindow.model_validate(saved_window)
     selection_scope = (
         SelectionScope(keywords=tuple(parameters.collection.queries), match=parameters.collection.queries_match)
         if parameters is not None and parameters.collection.queries
         else None
     )
-    output = []
+    output, coverage = [], []
     for resource in resources:
         selection = resource.selection
         source = await session.scalar(
@@ -36,13 +51,6 @@ async def _read_sources(session, context, step, inputs, resources):
         if source is None:
             raise PermissionError("resource_unavailable")
         if step.operation == "social.collect":
-            from app.services.task_plans import materialize_task_plan_window
-
-            payload = (
-                materialize_task_plan_window({"task_plan": context.plan.social_plan}, context.effective_at)
-                if context.plan.social_plan
-                else {}
-            )
             payload["collection"] = dict(
                 payload.get("collection") or (payload.get("task_plan") or {}).get("collection") or {}
             )
@@ -53,31 +61,59 @@ async def _read_sources(session, context, step, inputs, resources):
                 start, end = date_window(window, context.effective_at)
                 payload["collection"]["date_window"] = {"start": start.isoformat(), "end": end.isoformat()}
             collection = build_collection_context(payload, platform=platform_name(source), source_id=source.id)
+            if collection.intent.discovery.queries and selection_scope is None and collection.intent.queries:
+                selection_scope = SelectionScope(
+                    keywords=collection.intent.queries, match=collection.intent.queries_match
+                )
+            pin = selection.vk_access
+            collector_source = source
+            if derived is not None:
+                collector_source, pin = derived(source)
             access = (
-                vk_task_access_scope(selection.vk_access, tenant_id=context.tenant_id, actor_id=context.principal_id)
-                if selection.vk_access is not None
+                vk_task_access_scope(
+                    pin,
+                    tenant_id=context.tenant_id,
+                    actor_id=context.principal_id,
+                    canonical_read=True,
+                    public_only=derived is not None,
+                )
+                if pin is not None
                 else nullcontext()
             )
-            original_params = source.params
+            original_params = collector_source.params
             params = dict(original_params or {})
             start, end = collection.intent.date_window
             if start is not None and end is not None:
                 params["cli_dates"] = {"start_date": start.isoformat(), "end_date": end.isoformat()}
-            source.params = params
+                if collection.platform == "vk" and collection.intent.discovery.queries:
+                    params["force_refresh"] = True
+            collector_source.params = params
             try:
                 with access:
                     result = await ContentCollector().collect_from_source(
-                        source,
+                        collector_source,
                         analyze=False,
                         run_id=context.job_id,
                         collection_context=collection,
                         selection_scope=selection_scope,
                         report_empty=True,
+                        **({"derived_feed": True} if derived is not None else {}),
                     )
+            except (VKConnectionDenied, VKSelectedRequestError, PlatformConfigurationError):
+                raise TaskStepUnavailable("social_collection_unavailable") from None
             finally:
-                source.params = original_params
+                collector_source.params = original_params
             if result is None or result.get("error"):
                 raise TaskStepUnavailable("social_collection_unavailable")
+            if result.get("public_coverage_limited"):
+                coverage.append({"source_id": source.id, "lane": "vk_public_content", "status": "unavailable"})
+            comments = result.get("comments")
+            if (
+                collection.platform == "vk"
+                and collection.includes_comments
+                and ((comments is None and result.get("parent_count", 0)) or (comments and comments.get("errors")))
+            ):
+                coverage.append({"source_id": source.id, "lane": "vk_comments", "status": "unavailable"})
         query = select(CollectedItem).where(
             CollectedItem.tenant_id == context.tenant_id,
             CollectedItem.source_id == source.id,
@@ -113,6 +149,7 @@ async def _read_sources(session, context, step, inputs, resources):
     return StepOutput(
         output,
         len(output),
+        coverage=tuple(coverage),
         references=tuple(
             {"kind": "collected", "id": item_id, "source_ids": [source_id]} for source_id, item_id in output
         ),
@@ -267,6 +304,7 @@ async def read_posts(session, context, step, inputs, resources):
         else:
             output.extend(result.output)
             references.extend(result.references)
+            coverage.extend(result.coverage)
             coverage.append(
                 {
                     "source_id": resource.selection.resource_id,
@@ -274,4 +312,14 @@ async def read_posts(session, context, step, inputs, resources):
                     "count": result.count,
                 }
             )
+    if step.operation == "social.collect":
+        from app.services.collection.task_vk_discovery import collect_vk_discovery
+
+        discovered = await collect_vk_discovery(session, context, step, inputs, resources, read=_read_sources)
+        if discovered is not None:
+            coverage.extend(discovered.coverage)
+            for ref, position in zip(discovered.references, discovered.output, strict=True):
+                if position not in output:
+                    output.append(position)
+                    references.append(ref)
     return StepOutput(output, len(output), references=tuple(references), coverage=tuple(coverage))

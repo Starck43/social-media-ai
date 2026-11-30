@@ -144,6 +144,79 @@ async def create_editor_scenario(form):
     )
 
 
+def _phrases(text, match):
+    phrases = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(phrases) > 50 or any(len(query) > 200 for query in phrases) or match not in {"all", "any"}:
+        raise ValueError("invalid_queries")
+    return phrases
+
+
+def _collection(queries, match, *, discover=False, city=None):
+    raw = {"queries": queries, "queries_match": match}
+    if discover and queries:
+        raw["discovery"] = {"queries": queries, "queries_match": match, "people": True, "communities": True}
+        raw["candidates"] = {"confirm": "auto"}
+        if city:
+            raw["discovery"]["city"] = city
+    return parse_collection_parameters(raw)
+
+
+async def _editor_city(identity, pin, name, selected):
+    from app.services.collection.population import choose_city, city_choices, population_client
+    from app.services.social.vk_access import VKSelection
+    from app.services.social.vk_connections import check_canonical_read_access
+    from app.services.social.vk_task_access import vk_task_access_scope
+
+    if not name:
+        if selected:
+            raise ValueError("population_city_invalid")
+        return [], None
+    if len(name) > 120:
+        raise ValueError("population_city_invalid")
+    # City lookup is a directory read. Use authorized service access when available.
+    api = VKSelection("api")
+    authority = {"tenant_id": identity[0], "actor_id": identity[1]}
+    decision = await check_canonical_read_access(api, **authority, required_methods=frozenset({"database.getCities"}))
+    with vk_task_access_scope(api if decision.allowed else pin, **authority, canonical_read=True):
+        choices = await city_choices(await population_client("vk"), name, owner_user_id=identity[1])
+    return choices, choose_city(choices, int(selected) if selected else None)
+
+
+async def editor_discovery(source_id, text, match, city, city_id):
+    from app.services.collection.population import PopulationError, preview_population
+    from app.services.social.vk_task_access import vk_task_access_scope
+
+    if not _allowed("source", ActionType.VIEW):
+        raise PermissionError("source_view_required")
+    phrases = _phrases(text, match)
+    if not phrases:
+        raise ValueError("discovery_needs_phrases")
+    async with async_session_maker() as session:
+        identity = await task_service.action_actor(session, ActionType.UPDATE)
+        sources = await _sources(session, identity, [source_id])
+    if not sources or sources[0]["platform"] != "vk":
+        raise PopulationError("resource_unavailable", hint="Источник недоступен. Проверьте подключение ВКонтакте.")
+    pin = parse_vk_selection(sources[0]["pin"]["selection"])
+    choices, selected = await _editor_city(identity, pin, city, city_id)
+    result = {"entities": [], "limited": False}
+    if not choices or selected:
+        if pin.mode != "user":
+            raise PopulationError(
+                "population_auth_required", hint="Для поиска людей и сообществ подключите личный аккаунт VK."
+            )
+        with vk_task_access_scope(pin, tenant_id=identity[0], actor_id=identity[1], canonical_read=True):
+            result = await preview_population(
+                tenant_id=identity[0],
+                platform_key="vk",
+                queries=phrases,
+                kinds=["person", "community"],
+                city_id=selected,
+                owner_user_id=identity[1],
+                queries_match=match,
+            )
+    return {**result, "cities": choices, "city_id": selected, "city_ambiguous": bool(choices and not selected)}
+
+
 async def social_plan(session, identity, form):
     platform = form.get("platform")
     ids = [int(value) for value in form.getlist("source_ids")]
@@ -152,11 +225,25 @@ async def social_plan(session, identity, form):
     sources = await _sources(session, identity, ids)
     if len(sources) != len(ids) or any(source["platform"] != platform for source in sources):
         raise ValueError("resource_unavailable")
-    queries = [line.strip() for line in form.get("queries", "").splitlines() if line.strip()]
     match = form.get("queries_match", "any")
-    if len(queries) > 50 or any(len(query) > 200 for query in queries) or match not in {"all", "any"}:
-        raise ValueError("invalid_queries")
-    parameters = {"collection": parse_collection_parameters({"queries": queries, "queries_match": match})}
+    queries = _phrases(form.get("queries", ""), match)
+    city = None
+    if platform == "vk" and (form.get("city", "").strip() or form.get("city_id")):
+        from app.services.collection.population import PopulationError
+
+        if not queries:
+            raise ValueError("discovery_needs_phrases")
+        name = form.get("city", "").strip()
+        try:
+            _, selected = await _editor_city(
+                identity, parse_vk_selection(sources[0]["pin"]["selection"]), name, form.get("city_id")
+            )
+        except PopulationError as exc:
+            raise ValueError(exc.code) from exc
+        if not selected:
+            raise ValueError("population_city_ambiguous")
+        city = {"name": name, "id": selected}
+    parameters = {"collection": _collection(queries, match, discover=platform == "vk", city=city)}
     window = form.get("window_type", "")
     if window == "rolling":
         parameters["window"] = {"type": window, "days": int(form.get("rolling_days", ""))}
@@ -273,6 +360,8 @@ async def prepare_plan(session, task, form, *, confirmation=None):
         "queries": plan["steps"][0]["parameters"]["collection"]["queries"],
         "window": plan["steps"][0]["parameters"].get("window"),
         "schedule_label": schedule_label,
+        "discovery": plan["steps"][0]["parameters"]["collection"]["discovery"],
+        "personal_search": any(source["pin"].get("selection", {}).get("mode") == "user" for source in sources),
         "timezone": trigger.get("timezone"),
         "analyze": len(plan["steps"]) > 1,
         "digest": len(plan["steps"]) > 2,
@@ -319,14 +408,22 @@ async def load_editor_task(task_id):
         raise ValueError("unsupported_editor_plan")
     parameters = steps[0].parameters or {}
     collection = parameters.get("collection", {})
-    if set(parameters) - {"collection", "window"} or collection != parse_collection_parameters(
-        {"queries": collection.get("queries", []), "queries_match": collection.get("queries_match", "any")}
-    ):
+    discovery = collection.get("discovery", {})
+    city = discovery.get("city") or {}
+    supported = _collection(
+        collection.get("queries", []),
+        collection.get("queries_match", "any"),
+        discover=platforms == {"vk"} and bool(discovery.get("queries")),
+        city=city,
+    )
+    if set(parameters) - {"collection", "window"} or collection != supported:
         raise ValueError("unsupported_editor_plan")
     window = parameters.get("window", {})
     return item, {
         "task_type": "social",
         "platform": platforms.pop(),
+        "city": city.get("name", ""),
+        "city_id": city.get("id", ""),
         "source_ids": [binding.resource_id for binding in plan.bindings],
         "queries": "\n".join(collection["queries"]),
         "queries_match": collection["queries_match"],

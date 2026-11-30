@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from typing import Literal
 from uuid import uuid4
 
@@ -671,48 +670,26 @@ async def task_hub_closure_confirm(
 @router.get("/task-hub/discovery")
 async def task_hub_discovery(
     request: Request,
-    queries: str = Query(""),
-    kinds: str = Query("people,communities"),
-    platform: str = Query("vk"),
-    city: str = Query(""),
-    city_id: int | None = Query(None),
-    limit: int = Query(10, ge=1, le=25),
+    source_id: int = Query(gt=0),
+    queries: str = Query(max_length=10050),
+    queries_match: str = Query("any"),
+    city: str = Query("", max_length=120),
+    city_id: int | None = Query(None, gt=0),
 ):
-    """Read-only person/community preview for the editor's discovery step.
+    from app.services.collection.population import PopulationError
+    from app.web.task_editor import editor_discovery
 
-    Nothing is written: the same provider search and city resolution the run uses
-    answer the editor directly, so a promise shown here cannot diverge from the
-    population step. Refusals carry a code the form renders next to the field.
-    """
-    if not (_can(request, "plannertask") or _can(request, "agenttask")):
-        raise HTTPException(status_code=403, detail="forbidden")
-    from app.core.tenant_context import TenantContextError, current_tenant_id
-    from app.services.collection.population import PopulationError, preview_population
-
-    phrases = [part.strip() for part in re.split(r"[,\n]", queries or "") if part.strip()][:5]
-    _KINDS = {"people": "person", "person": "person", "communities": "community", "community": "community"}
-    requested = sorted({_KINDS[value.strip()] for value in (kinds or "").split(",") if value.strip() in _KINDS})
-    if not phrases or not requested:
-        return JSONResponse({"entities": [], "cities": [], "city_id": None, "warnings": ["nothing_to_search"]})
+    if not _can(request, "plannertask"):
+        raise HTTPException(403, "forbidden")
     try:
-        tenant = current_tenant_id()
-    except TenantContextError:
-        raise HTTPException(status_code=403, detail="forbidden") from None
-    if not isinstance(tenant, int):
-        raise HTTPException(status_code=403, detail="forbidden")
-    try:
-        payload = await preview_population(
-            tenant_id=tenant,
-            platform_key=platform,
-            queries=phrases,
-            kinds=requested,
-            city_name=(city or "").strip() or None,
-            city_id=city_id,
-            limit=limit,
-        )
-    except PopulationError as error:
-        return JSONResponse({"code": error.code, "hint": error.hint}, status_code=400)
-    return JSONResponse(payload)
+        result = await editor_discovery(source_id, queries, queries_match, city.strip(), city_id)
+    except PermissionError:
+        raise HTTPException(403, "Источник недоступен") from None
+    except PopulationError as exc:
+        return JSONResponse({"code": exc.code, "hint": exc.hint}, status_code=422)
+    except ValueError as exc:
+        return JSONResponse({"hint": _editor_error(exc)}, status_code=422)
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/task-hub/calendar")
@@ -1028,6 +1005,11 @@ def _editor_error(error):
     messages = {
         "select_resource": "Выберите хотя бы один источник.",
         "resource_unavailable": "Выбранный источник недоступен. Проверьте подключение и выберите источник снова.",
+        "discovery_needs_phrases": "Введите фразу для поиска людей и сообществ.",
+        "population_city_ambiguous": "Уточните город. Нажмите «Проверить поиск» и выберите город из списка.",
+        "population_city_invalid": "Выберите город из результатов текущего поиска.",
+        "population_city_unknown": "Город не найден. Проверьте название.",
+        "api_1051": "VK запретил поиск для этого подключения.",
         "invalid_queries": "Введите до 50 фраз, не длиннее 200 символов каждая.",
         "preview_required": "Параметры изменились или подтверждение устарело. Проверьте настройки снова.",
         "invalid_execution_plan": "Проверьте источники, период сбора и расписание.",

@@ -208,7 +208,10 @@ async def _authorize_step(session, run, plan, step, outputs):
                     .options(selectinload(Source.platform))
                 )
             )
-            required = await required_capabilities(session, {}, sources=sources)
+            payload = {"task_plan": plan.social_plan} if plan.social_plan else {}
+            if step.operation == "social.collect" and step.parameters is not None:
+                payload["collection"] = step.parameters.get("collection")
+            required = await required_capabilities(session, payload, sources=sources)
     return user, identity, payer, resources, required
 
 

@@ -263,6 +263,7 @@ async def resolve_selected_token(
     actor_id: int,
     required_methods: frozenset[str],
     required_scopes: frozenset[str] = frozenset(),
+    canonical_read: bool = False,
 ) -> str:
     """Reveal only the pinned credential after a fresh successful capability check."""
     try:
@@ -270,7 +271,7 @@ async def resolve_selected_token(
     except (VKSelectionError, TypeError, AttributeError):
         raise _deny("vk_access_selection_invalid") from None
     snapshot, row, members = await _authorized_snapshot(
-        parsed, tenant_id=tenant_id, actor_id=actor_id, include_credential=True
+        parsed, tenant_id=tenant_id, actor_id=actor_id, include_credential=True, canonical_read=canonical_read
     )
     decision = decide_vk_access(
         parsed,

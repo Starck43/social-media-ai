@@ -51,6 +51,18 @@
         </select>
     </label>
     <p class="task-editor-meta">Без фраз собираются публикации из выбранных источников.</p>
+    {% if 'vk' in automation.platforms %}
+    <fieldset data-vk-discovery class="task-editor-source-list">
+        <legend>Люди и сообщества ВКонтакте</legend>
+        <p class="task-editor-meta">При запуске задача ищет по тем же фразам и читает доступные публикации.</p>
+        <label class="task-editor-label">Город (необязательно)
+            <input class="ui-control task-editor-input" name="city" maxlength="120" value="{{ values.get('city', '') }}" placeholder="Название города">
+        </label>
+        <input type="hidden" name="city_id" value="{{ values.get('city_id', '') }}">
+        <button type="button" class="ui-control" data-discovery-check>Проверить поиск</button>
+        <div data-discovery-result data-discovery-endpoint="/app/task-hub/discovery" aria-live="polite"></div>
+    </fieldset>
+    {% endif %}
     <footer class="task-editor-footer">{{ next_step("period") }}</footer>
 </section>
 
@@ -146,6 +158,9 @@
     <dl class="task-editor-facts">
         <div><dt>Источники</dt><dd>{{ plan_preview.sources | join(', ') }}</dd></div>
         {% if plan_preview.queries %}<div><dt>Что искать</dt><dd>{{ plan_preview.queries | join(', ') }}</dd></div>{% endif %}
+        {% if plan_preview.discovery.queries %}
+        <div><dt>Люди и сообщества</dt><dd>{{ 'Автоматический поиск' if plan_preview.personal_search else 'Поиск по людям и сообществам недоступен с сервисным подключением' }}{% if plan_preview.discovery.city %} · {{ plan_preview.discovery.city.name }} (VK {{ plan_preview.discovery.city.id }}){% endif %}</dd></div>
+        {% endif %}
         {% if plan_preview.window %}
         <div><dt>Период сбора</dt><dd>{% if plan_preview.window.type == 'fixed' %}{{ plan_preview.window.start }} — {{ plan_preview.window.end }}{% else %}Последние {{ plan_preview.window.days }} дней{% endif %}</dd></div>
         {% endif %}

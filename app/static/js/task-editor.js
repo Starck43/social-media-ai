@@ -18,6 +18,8 @@
                 choice.hidden = choice.dataset.sourcePlatform !== platform;
                 input.disabled = choice.hidden;
             }
+            const discovery = form.querySelector("[data-vk-discovery]");
+            if (discovery) discovery.hidden = discovery.disabled = platform !== "vk";
             const fixedWindow = form.querySelector("[data-window-fields]");
             if (fixedWindow) fixedWindow.hidden = value("window_type") !== "fixed";
             const schedule = form.querySelector("[data-schedule-fields]");
@@ -132,90 +134,85 @@
     }
 })();
 
-// P22-T08: read-only discovery preview for the «Кто искать» step.
-(() => {
-    for (const form of document.querySelectorAll("[data-task-editor]")) {
-        const button = form.querySelector("[data-discovery-check]");
-        const output = form.querySelector("[data-discovery-result]");
-        if (!button || !output) continue;
-        const field = (name) => form.elements.namedItem(name);
-        const cityId = field("collection_discovery_city_id");
-        const cityName = field("collection_discovery_city");
-
-        function line(text, kind) {
-            const node = document.createElement("p");
-            node.textContent = text;
-            if (kind === "error") node.className = "text-rose-600 dark:text-rose-400";
-            return node;
-        }
-
-        function renderCities(cities) {
-            if (!cities || cities.length < 2) return;
-            const wrap = document.createElement("div");
-            wrap.className = "space-y-1";
-            wrap.append(line("Город неоднозначен — выберите нужный:"));
-            for (const city of cities) {
-                const label = document.createElement("label");
-                label.className = "flex items-center gap-2";
-                const radio = document.createElement("input");
-                radio.type = "radio";
-                radio.name = "discovery-city-choice";
-                radio.value = String(city.id);
-                radio.checked = cityId && Number(cityId.value) === city.id;
-                radio.addEventListener("change", () => {
-                    if (cityId) cityId.value = String(city.id);
-                });
-                const text = [city.title, city.region, city.country].filter(Boolean).join(", ");
-                label.append(radio, document.createTextNode(text));
-                wrap.append(label);
-            }
-            output.append(wrap);
-        }
-
-        button.addEventListener("click", async () => {
-            output.replaceChildren(line("Ищу…"));
-            button.disabled = true;
-            const params = new URLSearchParams({
-                queries: field("collection_discovery_queries")?.value || "",
-                city: cityName?.value || "",
-                kinds:
-                    [
-                        field("collection_people")?.checked ? "people" : "",
-                        field("collection_communities")?.checked ? "communities" : "",
-                    ]
-                        .filter(Boolean)
-                        .join(",") || "people,communities",
-            });
-            if (cityId?.value) params.set("city_id", cityId.value);
-            try {
-                const response = await fetch(`${output.dataset.discoveryEndpoint}?${params}`, {
-                    headers: { Accept: "application/json" },
-                    credentials: "same-origin",
-                });
-                const payload = await response.json();
-                output.replaceChildren();
-                if (!response.ok) {
-                    output.append(line(payload.hint || "Поиск не удался", "error"));
-                    return;
-                }
-                const people = payload.entities.filter((item) => item.kind === "person").length;
-                const communities = payload.entities.length - people;
-                output.append(line(`Найдено: людей ${people}, сообществ ${communities}.`));
-                renderCities(payload.cities);
-                for (const item of payload.entities.slice(0, 6)) {
-                    const link = document.createElement("a");
-                    link.href = item.href;
-                    link.target = "_blank";
-                    link.rel = "noopener noreferrer";
-                    link.className = "block underline";
-                    link.textContent = `${item.kind === "person" ? "Человек" : "Сообщество"}: ${item.name || item.external_id}`;
-                    output.append(link);
-                }
-            } catch (error) {
-                output.replaceChildren(line("Поиск недоступен, попробуйте ещё раз", "error"));
-            } finally {
-                button.disabled = false;
-            }
-        });
+function bindDiscovery(form) {
+    const button = form.querySelector("[data-discovery-check]");
+    if (!button) return;
+    const field = (name) => form.elements.namedItem(name);
+    const output = form.querySelector("[data-discovery-result]");
+    let current;
+    function reset() {
+        current?.abort();
+        output.replaceChildren();
+        button.disabled = false;
     }
-})();
+    form.addEventListener("input", (event) => {
+        if (!["platform", "source_ids", "queries", "queries_match", "city"].includes(event.target.name)) return;
+        if (event.target.name === "city" || event.target.name === "platform") field("city_id").value = "";
+        reset();
+    });
+    async function preview() {
+        reset();
+        const source = form.querySelector('[name="source_ids"]:checked:enabled');
+        const queries = field("queries").value.trim();
+        if (!source || !queries) {
+            output.textContent = "Выберите источник и введите хотя бы одну фразу.";
+            return;
+        }
+        const request = new AbortController();
+        current = request;
+        button.disabled = true;
+        output.textContent = "Идёт поиск…";
+        const params = new URLSearchParams({
+            source_id: source.value, queries, queries_match: field("queries_match").value, city: field("city").value,
+        });
+        if (field("city_id").value) params.set("city_id", field("city_id").value);
+        try {
+            const response = await fetch(output.dataset.discoveryEndpoint + "?" + params, { signal: request.signal });
+            const data = await response.json();
+            if (request.signal.aborted) return;
+            if (!response.ok) {
+                output.textContent = data.hint || data.detail || "Поиск недоступен.";
+                return;
+            }
+            field("city_id").value = data.city_id || "";
+            if (data.city_ambiguous) {
+                const label = document.createElement("label");
+                label.className = "task-editor-label";
+                label.textContent = "Найдено несколько городов. Уточните регион";
+                const select = document.createElement("select");
+                select.className = "ui-control task-editor-input";
+                select.add(new Option("Выберите город", ""));
+                for (const city of data.cities) {
+                    select.add(new Option([city.title, city.region, city.country].filter(Boolean).join(", "), city.id));
+                }
+                select.addEventListener("change", () => {
+                    field("city_id").value = select.value;
+                    if (select.value) preview();
+                });
+                label.append(select);
+                output.replaceChildren(label);
+                select.focus();
+                return;
+            }
+            const list = document.createElement("ul");
+            for (const item of data.entities) {
+                const li = document.createElement("li");
+                const a = document.createElement("a");
+                a.href = item.href;
+                a.target = "_blank";
+                a.rel = "noopener noreferrer";
+                a.textContent = (item.kind === "person" ? "Человек · " : "Сообщество · ") + (item.name || item.external_id);
+                li.append(a);
+                list.append(li);
+            }
+            output.textContent = data.entities.length ? (data.limited ? "Первые совпадения" : "Совпадения") : "Совпадений нет.";
+            output.append(list);
+        } catch {
+            if (!request.signal.aborted) output.textContent = "Поиск недоступен. Попробуйте ещё раз.";
+        } finally {
+            if (!request.signal.aborted) button.disabled = false;
+        }
+    }
+    button.addEventListener("click", preview);
+}
+document.querySelectorAll("[data-task-editor]").forEach(bindDiscovery);

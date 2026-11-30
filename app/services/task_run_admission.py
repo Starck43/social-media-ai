@@ -53,9 +53,11 @@ _RESULT_CODES = frozenset(
         "task_execution_refused",
         "task_outcome_unknown",
         "task_step_unavailable",
+        "task_step_outcome_requires_review",
         "unsupported_execution_operation",
         "unsupported_execution_effects",
         "invalid_execution_plan",
+        "correspondence_scope_unavailable",
         "unsupported_capability",
         "read_only",
         "select_resource",
@@ -124,7 +126,11 @@ async def authorize_task_run(session, task_id: int, *, lock: bool = False, membe
 def validate_admissible_plan(plan):
     from app.services.task_run_worker import validate_runtime_plan
 
-    if any(OPERATIONS[step.operation].llm for step in plan.steps):
+    if (
+        any(OPERATIONS[step.operation].llm for step in plan.steps)
+        and not plan.dry_run
+        and not plan.pay_with_own_account
+    ):
         raise TaskRunAdmissionError("payer_unavailable")
     validate_runtime_plan(plan)
 
@@ -136,7 +142,14 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
         raise TaskRunAdmissionError("task_closed")
     plan = admitted.plan
     validate_admissible_plan(plan)
+    from app.services.task_run_correspondence import account_scope
+
+    accounts = {}
+    for step in plan.steps:
+        if step.operation == "messages.read_connected":
+            accounts[step.name] = await account_scope(session, task.tenant_id, principal_id, step)
     snapshot = {
+        "correspondence_accounts": accounts,
         "plan": plan.model_dump(mode="json"),
         "methodology": json.loads(admitted.methodology_json),
         "resources": [asdict(resource) for resource in admitted.resources],
@@ -155,6 +168,7 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
         task_id=task.id,
         revision=admitted.reference.revision,
         principal_id=principal_id,
+        payer_user_id=admitted.payer_user_id,
         status="skipped" if active_run_id is not None else "pending",
         result={"reason": "active_run"} if active_run_id is not None else None,
         admitted_inputs_encrypted=encrypted,
@@ -171,6 +185,7 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
             job_type=CANONICAL_JOB_TYPE,
             run_at=effective_at,
             payload={},
+            initiated_by_user_id=principal_id,
             max_attempts=MAX_RUN_ATTEMPTS,
         )
         session.add(job)
@@ -309,6 +324,23 @@ class TaskRunService:
             "items": [_receipt(row) for row in rows[:limit]],
             "limit": limit,
             "next_before_id": rows[limit - 1].id if len(rows) > limit else None,
+        }
+
+    @with_db_session
+    async def results(self, run_id: int, *, session=None):
+        from app.services.task_run_correspondence import visible_message_groups
+        from app.services.task_run_results import visible_artifacts, visible_coverage
+
+        identity = await task_service._actor(session, ActionType.VIEW)
+        run = await session.scalar(select(TaskRun).where(TaskRun.id == run_id, TaskRun.tenant_id == identity[0]))
+        if run is None:
+            raise TaskRunAdmissionError("run_unavailable")
+        await task_service._task(session, run.task_id, identity)
+        return {
+            "run_id": run.id,
+            "items": await visible_artifacts(session, run, identity)
+            + await visible_message_groups(session, run, identity),
+            "sources": await visible_coverage(session, run, identity),
         }
 
     @with_db_session

@@ -12,12 +12,18 @@ from app.core.database import with_db_session
 from app.core.permissions import get_current_user, has_permission, permission_scope
 from app.core.pii import decrypt_pii, encrypt_pii
 from app.core.tenant_context import current_tenant_id, is_bypass
-from app.integrations.catalog.task_capabilities import CAPABILITIES, Direction, ResourceKind
+from app.integrations.catalog import task_capabilities
+from app.integrations.catalog.task_capabilities import (
+    Direction,
+    PinKind,
+    ResourceKind,
+    dynamic_social_capabilities,
+)
+from app.integrations.task_resource_pins import TelegramGrantPin, VKCredentialPin, read_credential_pin
 from app.integrations.task_resources import (
     ResolutionIssue,
     ResourceSelection,
     ScopedResource,
-    TelegramGrantPin,
     resolve_task_resource,
 )
 from app.models import AgentScenario, Platform, Source, User
@@ -35,8 +41,9 @@ from app.services.social.connector_authorizations import AuthorizationUnavailabl
 from app.services.social.telegram_grant_access import source_grant_selection
 from app.services.social.vk_connections import VKConnectionDenied, check_canonical_read_access
 from app.services.social.vk_task_access import plan_required_methods
+from app.services.task_parameters import ParameterError, social_read_parameters
 from app.services.task_plans import parse_task_plan
-from app.types import ActionType, PlatformType
+from app.types import ActionType
 
 SCENARIO_FIELDS = (
     "id",
@@ -71,6 +78,7 @@ class AdmissionPlan:
     plan: ExecutionPlan = field(repr=False)
     methodology_json: str = field(repr=False)
     resources: tuple[ScopedResource, ...] = field(repr=False)
+    payer_user_id: int | None = None
 
 
 def _permits(identity, model, action):
@@ -127,6 +135,48 @@ def _revision_definition(plan, scenarios):
     return _encode({"plan": data, "methodology": _pin_methodology(scenarios)})
 
 
+def validate_authored_parameters(plan):
+    """Apply authoring validation without reinterpreting previously stored revisions."""
+    if plan.social_plan is not None:
+        try:
+            social_read_parameters(plan.social_plan)
+        except ParameterError as error:
+            raise ExecutionPlanError(error.code) from None
+
+
+async def validate_plan_payer(session, plan, principal_id):
+    """Resolve only the executing member's explicit personal-account consent."""
+    from app.core.config import settings
+    from app.models import PersonalBillingAccount
+
+    if not any(OPERATIONS[step.operation].llm for step in plan.steps) or plan.dry_run:
+        return None
+    if not plan.pay_with_own_account:
+        raise ExecutionPlanError("payer_consent_required")
+    if not settings.PERSONAL_BILLING_ENABLED:
+        raise ExecutionPlanError("payer_unavailable")
+    account = await session.scalar(
+        select(PersonalBillingAccount).where(
+            PersonalBillingAccount.user_id == principal_id,
+            PersonalBillingAccount.is_active.is_(True),
+            PersonalBillingAccount.configured_at.is_not(None),
+        )
+    )
+    if account is None:
+        raise ExecutionPlanError("payer_unavailable")
+    return principal_id
+
+
+def admitted_selection(raw):
+    """Restore a secret-free selection from the encrypted admission snapshot."""
+    return ResourceSelection(
+        kind=ResourceKind(raw["kind"]),
+        resource_id=raw["resource_id"],
+        path=raw.get("path"),
+        credential_pin=read_credential_pin(raw, admission=True),
+    )
+
+
 async def _resolve(session, identity, capability, selection):
     return await resolve_task_resource(
         session,
@@ -143,7 +193,10 @@ async def _dynamic_sources(session, identity, social):
     """Resolve all-authorized scope before admitting work. Discovery never runs here."""
     if social.source_scope != "all":
         return ()
-    platforms = [PlatformType.VK if name == "vk" else PlatformType.TELEGRAM for name in social.platforms]
+    catalog = dynamic_social_capabilities()
+    if any(provider not in catalog for provider in social.platforms):
+        raise ExecutionPlanError("unsupported_capability")
+    platforms = {catalog[provider][1].platform_type: catalog[provider] for provider in social.platforms}
     candidates = await session.execute(
         select(Source, Platform.platform_type)
         .join(Platform)
@@ -164,10 +217,10 @@ async def _dynamic_sources(session, identity, social):
         raise ExecutionPlanError("dynamic_scope_too_large")
     resources = []
     for source, platform in candidates:
-        if platform == PlatformType.VK:
-            selection = ResourceSelection(ResourceKind.SOCIAL_SOURCE, source.id, vk_access=social.vk_access)
-            capability = "vk.posts.read"
-        else:
+        capability_id, capability = platforms[platform]
+        if capability.pin_kind == PinKind.VK_CREDENTIAL and social.vk_access is not None:
+            pin = VKCredentialPin(social.vk_access)
+        elif capability.pin_kind == PinKind.GRANT:
             try:
                 grant = source_grant_selection(source)
                 if grant.owner_user_id != identity[1]:
@@ -175,9 +228,10 @@ async def _dynamic_sources(session, identity, social):
                 pin = TelegramGrantPin(grant.grant_id, grant.authorization_revision)
             except (AuthorizationUnavailable, ValueError):
                 continue
-            selection = ResourceSelection(ResourceKind.SOCIAL_SOURCE, source.id, telegram_grant=pin)
-            capability = "telegram.session.read"
-        resource = await _resolve(session, identity, capability, selection)
+        else:
+            continue
+        selection = ResourceSelection(ResourceKind.SOCIAL_SOURCE, source.id, credential_pin=pin)
+        resource = await _resolve(session, identity, capability_id, selection)
         if isinstance(resource, ScopedResource):
             resources.append(resource)
     if not resources:
@@ -190,7 +244,25 @@ async def _validate_resources(session, identity, plan):
         identity, "unifiedmessage", ActionType.CREATE
     ):
         raise ExecutionPlanError("sink_unavailable")
+    if any(step.operation == "social.digest" for step in plan.steps) and not _permits(
+        identity, "digestrun", ActionType.CREATE
+    ):
+        raise ExecutionPlanError("sink_unavailable")
+    for step in plan.steps:
+        if step.operation == "messages.read_connected":
+            from app.services.task_run_correspondence import account_scope
+
+            if not _permits(identity, "unifiedmessage", ActionType.VIEW):
+                raise ExecutionPlanError("resource_unavailable")
+            await account_scope(session, identity[0], identity[1], step)
     resolved = []
+    if any(step.operation.startswith("social.") for step in plan.steps):
+        if not _permits(identity, "source", ActionType.VIEW):
+            raise ExecutionPlanError("resource_unavailable")
+        if any(OPERATIONS[step.operation].llm for step in plan.steps) and not _permits(
+            identity, "source", ActionType.ANALYZE
+        ):
+            raise ExecutionPlanError("source_analysis_denied")
     if plan.social_plan is not None:
         if not _permits(identity, "source", ActionType.VIEW):
             raise ExecutionPlanError("resource_unavailable")
@@ -225,7 +297,7 @@ async def _validate_resources(session, identity, plan):
 
 
 def _binding_values(binding):
-    kind = CAPABILITIES[binding.capability].kind
+    kind = task_capabilities.CAPABILITIES[binding.capability].kind
     return {
         "kind": kind.value,
         "source_id": binding.resource_id if kind == ResourceKind.SOCIAL_SOURCE else None,
@@ -256,10 +328,34 @@ class ExecutionPlanService:
         ):
             raise PermissionError("task_update_denied")
         plan = parse_execution_plan(raw_json)
+        validate_authored_parameters(plan)
         rows = await _active_scenarios(session, identity, plan)
         await _validate_resources(session, identity, plan)
         _revision_definition(plan, rows)
+        from app.services.task_run_operations import OPERATIONS as runtime_operations
+
+        unavailable = sorted({step.operation for step in plan.steps} - runtime_operations.keys())
+        reasons = list(unavailable)
+        from app.services.task_run_worker import validate_runtime_plan
+
+        if not unavailable:
+            try:
+                validate_runtime_plan(plan)
+            except ExecutionPlanError as error:
+                reasons.append(str(error))
+        try:
+            await validate_plan_payer(session, plan, identity[1])
+        except ExecutionPlanError as error:
+            reasons.append(str(error))
         return {
+            "runnable": not reasons,
+            "unavailable_reasons": reasons,
+            "unavailable_operations": unavailable,
+            "payer_required": any(OPERATIONS[step.operation].llm for step in plan.steps),
+            "bindings": [
+                {"name": binding.name, "capability": binding.capability, "resource_id": binding.resource_id}
+                for binding in plan.bindings
+            ],
             "task_id": task.id,
             "task_version": task.version,
             "operations": [step.operation for step in plan.steps],
@@ -268,19 +364,30 @@ class ExecutionPlanService:
         }
 
     @with_db_session
-    async def publish(self, task_id: int, expected_version: int, raw_json: str, session=None) -> PlanReference:
+    async def publish(
+        self, task_id: int, expected_version: int, raw_json: str, session=None, *, require_runnable: bool = False
+    ) -> PlanReference:
         identity = await task_service._actor(session, ActionType.UPDATE)
         if not _permits(identity, "plannertask", ActionType.UPDATE):
             raise PermissionError("task_update_denied")
         task = await task_service._task(session, task_id, identity, lock=True)
+        if not await task_service._can_edit(session, task, identity):
+            raise PermissionError("task_update_denied")
         task_service._editable(task, expected_version)
         plan = parse_execution_plan(raw_json)
+        if require_runnable:
+            from app.services.task_run_worker import validate_runtime_plan
+
+            validate_authored_parameters(plan)
+            validate_runtime_plan(plan)
         rows = await _active_scenarios(session, identity, plan)
         await _validate_resources(session, identity, plan)
         previous = await self._revision(session, task)
         revision = 1 if previous is None else previous.revision + 1
-        definition = _revision_definition(plan, rows)
-        encrypted = encrypt_pii(definition)
+        definition = json.loads(_revision_definition(plan, rows))
+        if require_runnable or plan.pay_with_own_account:
+            definition["payer_user_id"] = await validate_plan_payer(session, plan, identity[1])
+        encrypted = encrypt_pii(_encode(definition))
         async with session.begin_nested():
             session.add(
                 TaskPlanRevision(
@@ -375,6 +482,11 @@ class ExecutionPlanService:
                 raise PermissionError("scheduled_principal_unavailable")
         definition = json.loads(decrypt_pii(stored.definition_encrypted))
         plan = parse_execution_plan(_encode(definition["plan"]))
+        payer = None
+        if "payer_user_id" in definition:
+            payer = await validate_plan_payer(session, plan, identity[1])
+            if definition["payer_user_id"] != payer:
+                raise ExecutionPlanError("payer_consent_required")
         if scheduled and plan.trigger.type != "schedule":
             raise ExecutionPlanError("schedule_unavailable")
         rows = await session.scalars(
@@ -395,7 +507,11 @@ class ExecutionPlanService:
         await _active_scenarios(session, identity, plan)
         resources = await _validate_resources(session, identity, plan)
         return AdmissionPlan(
-            PlanReference(task.id, stored.revision, task.version), plan, _encode(definition["methodology"]), resources
+            PlanReference(task.id, stored.revision, task.version),
+            plan,
+            _encode(definition["methodology"]),
+            resources,
+            payer,
         )
 
 

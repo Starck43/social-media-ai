@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import date
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
 from types import MappingProxyType
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
-from app.integrations.catalog.task_capabilities import CAPABILITIES, Direction, ResourceKind
-from app.integrations.task_resources import ResourceSelection, TelegramGrantPin, WorkspaceAccountPin
-from app.services.social.vk_access import parse_vk_selection
+from app.integrations.catalog import task_capabilities
+from app.integrations.catalog.task_capabilities import Direction, PinKind, ResourceKind
+from app.integrations.task_resource_pins import parse_credential_pin, read_credential_pin
+from app.integrations.task_resources import ResourceSelection
+from app.services.task_parameters import ParameterError, ReadWindow, parse_step_parameters
 from app.services.task_plans import _parse_trigger, parse_task_plan, task_plan_block
 from app.tasks.cron import validate_cron
 from app.types import AgentActionType, BotTriggerType
@@ -20,7 +22,7 @@ MAX_BINDINGS = 500
 MAX_STEPS = 12
 Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 PositiveID = Annotated[int, Field(gt=0, le=2147483647)]
-Port = Literal["posts", "analysis", "mail", "groups"]
+Port = Literal["posts", "analysis", "mail", "groups", "messages"]
 
 
 class ExecutionPlanError(ValueError):
@@ -36,23 +38,29 @@ class Binding(Contract):
     capability: str = Field(max_length=80)
     resource_id: PositiveID
     path: str | None = Field(default=None, max_length=1024)
-    vk_access: dict[str, JsonValue] | None = None
-    telegram_grant: tuple[PositiveID, PositiveID] | None = None
-    workspace_account: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    credential_pin: dict[str, JsonValue] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_pin(cls, data):
+        if not isinstance(data, Mapping):
+            return data
+        pin = read_credential_pin(data)
+        fields = {"vk_access", "telegram_grant", "workspace_account", "credential_pin"}
+        return {
+            **{key: value for key, value in data.items() if key not in fields},
+            "credential_pin": asdict(pin) if pin is not None else None,
+        }
 
     def selection(self) -> ResourceSelection:
-        capability = CAPABILITIES.get(self.capability)
+        capability = task_capabilities.CAPABILITIES.get(self.capability)
         if capability is None or capability.kind not in {ResourceKind.SOCIAL_SOURCE, ResourceKind.MAIL_FOLDER}:
             raise ExecutionPlanError("unsupported_capability")
         return ResourceSelection(
             kind=capability.kind,
             resource_id=self.resource_id,
             path=self.path,
-            vk_access=parse_vk_selection(self.vk_access) if self.vk_access is not None else None,
-            telegram_grant=TelegramGrantPin(*self.telegram_grant) if self.telegram_grant is not None else None,
-            workspace_account=(
-                WorkspaceAccountPin(self.workspace_account) if self.workspace_account is not None else None
-            ),
+            credential_pin=parse_credential_pin(self.credential_pin),
         )
 
 
@@ -92,36 +100,17 @@ class Operation:
 
 OPERATIONS = MappingProxyType(
     {
-        "social.collect": Operation("posts", resource_kind=ResourceKind.SOCIAL_SOURCE),
-        "social.cached": Operation("posts", resource_kind=ResourceKind.SOCIAL_SOURCE),
+        "social.collect": Operation("posts", resource_kind=ResourceKind.SOCIAL_SOURCE, partial=True),
+        "social.cached": Operation("posts", resource_kind=ResourceKind.SOCIAL_SOURCE, partial=True),
         "social.analyze": Operation("analysis", "posts", llm=True),
         "social.digest": Operation(None, "analysis", llm=True),
         "mail.read_headers": Operation("mail", resource_kind=ResourceKind.MAIL_FOLDER, partial=True),
         "mail.group_by_sender": Operation("groups", "mail", partial=True),
         "messages.store_groups": Operation(None, "groups"),
+        "messages.read_connected": Operation("messages", partial=True),
+        "messages.group_by_sender": Operation(None, "messages"),
     }
 )
-
-
-class ReadWindow(Contract):
-    type: Literal["fixed", "rolling"]
-    start: date | None = None
-    end: date | None = None
-    days: int | None = Field(default=None, gt=0, le=365)
-
-    @model_validator(mode="after")
-    def check_window(self):
-        if self.type == "rolling":
-            if self.days is None or self.start is not None or self.end is not None:
-                raise ValueError("invalid_read_window")
-        elif (
-            self.days is not None
-            or self.start is None
-            or self.end is None
-            or not 0 <= (self.end - self.start).days < 365
-        ):
-            raise ValueError("invalid_read_window")
-        return self
 
 
 class Step(Contract):
@@ -131,8 +120,21 @@ class Step(Contract):
     bindings: tuple[Name, ...] = Field(default=(), max_length=MAX_BINDINGS)
     scenario_id: PositiveID | None = None
     on_failure: Literal["stop", "continue_partial"] = "stop"
+    # Typed operation parameters, validated by `task_parameters`. The flat
+    # `max_items`/`window` below remain readable for revisions written before
+    # parameters existed; a step may use one form, never both.
+    parameters: dict[str, JsonValue] | None = None
     max_items: int | None = Field(default=None, gt=0, le=1000)
     window: ReadWindow | None = None
+    account_scope: Literal["all_connected", "selected"] = "all_connected"
+    connection_ids: tuple[PositiveID, ...] = ()
+
+    @field_validator("parameters")
+    @classmethod
+    def check_parameter_size(cls, parameters: dict[str, JsonValue] | None):
+        if parameters is not None and len(parameters) > 32:
+            raise ValueError("invalid_step_parameters")
+        return parameters
 
 
 class ExecutionPlan(Contract):
@@ -141,6 +143,7 @@ class ExecutionPlan(Contract):
     bindings: tuple[Binding, ...] = Field(default=(), max_length=MAX_BINDINGS)
     trigger: Trigger = Field(default_factory=Trigger)
     dry_run: bool = False
+    pay_with_own_account: bool = False
     # Only the legacy adapter constructs this block. It is also used to
     # reconstruct the exact compatibility projection for a later backfill.
     social_plan: dict[str, JsonValue] | None = None
@@ -160,26 +163,36 @@ class ExecutionPlan(Contract):
             raise ExecutionPlanError("duplicate_binding")
         social = parse_task_plan(self.social_plan) if self.social_plan is not None else None
         if social is not None:
+            social_bindings = tuple(
+                binding
+                for binding in self.bindings
+                if task_capabilities.CAPABILITIES.get(binding.capability) is not None
+                and task_capabilities.CAPABILITIES[binding.capability].kind == ResourceKind.SOCIAL_SOURCE
+            )
+            social_steps = tuple(step for step in self.steps if step.operation.startswith("social."))
             stages = (
                 social.pipeline.stages
                 if social.pipeline
                 else (
                     ("collect", "analyze")
-                    if len(self.steps) == 2 and self.steps[0].operation == "social.collect"
-                    else ("analyze",) if len(self.steps) == 2 else ("collect",)
+                    if len(social_steps) == 2 and social_steps[0].operation == "social.collect"
+                    else ("analyze",) if len(social_steps) == 2 else ("collect",)
                 )
             )
-            for binding in self.bindings:
+            for binding in social_bindings:
                 selection = binding.selection()
                 if (
                     selection.kind != ResourceKind.SOCIAL_SOURCE
-                    or CAPABILITIES[binding.capability].provider not in social.platforms
-                    or (binding.capability == "vk.posts.read" and selection.vk_access != social.vk_access)
+                    or task_capabilities.CAPABILITIES[binding.capability].provider not in social.platforms
+                    or (
+                        task_capabilities.CAPABILITIES[binding.capability].pin_kind == PinKind.VK_CREDENTIAL
+                        and selection.vk_access != social.vk_access
+                    )
                 ):
                     raise ExecutionPlanError("legacy_selection_mismatch")
-            if sorted(binding.resource_id for binding in self.bindings) != sorted(social.source_ids):
+            if sorted(binding.resource_id for binding in social_bindings) != sorted(social.source_ids):
                 raise ExecutionPlanError("legacy_selection_mismatch")
-            if self.steps != _social_steps(stages, self.bindings, social.scenario_id):
+            if social_steps != _social_steps(stages, social_bindings, social.scenario_id):
                 raise ExecutionPlanError("invalid_social_route")
             if (
                 self.trigger.type != social.trigger.type
@@ -197,8 +210,6 @@ class ExecutionPlan(Contract):
                 raise ExecutionPlanError("invalid_scenario_binding")
             if step.on_failure == "continue_partial" and not operation.partial:
                 raise ExecutionPlanError("invalid_failure_policy")
-            if step.operation.startswith("social.") != (social is not None):
-                raise ExecutionPlanError("invalid_social_route")
             expected = {operation.input_port} if operation.input_port else set()
             if step.inputs.keys() != expected:
                 raise ExecutionPlanError("invalid_step_ports")
@@ -207,11 +218,28 @@ class ExecutionPlan(Contract):
                     raise ExecutionPlanError("invalid_step_ports")
                 if any(producers.get(name) != port for name in upstream):
                     raise ExecutionPlanError("invalid_step_ports")
+            if step.operation == "messages.read_connected":
+                if (step.account_scope == "selected") != bool(step.connection_ids):
+                    raise ExecutionPlanError("invalid_account_scope")
+                if len(set(step.connection_ids)) != len(step.connection_ids):
+                    raise ExecutionPlanError("invalid_account_scope")
+            elif step.connection_ids or step.account_scope != "all_connected":
+                raise ExecutionPlanError("invalid_account_scope")
             if step.operation == "mail.read_headers":
-                if step.max_items is None or len(step.bindings) != 1:
+                has_limit = step.max_items is not None or bool((step.parameters or {}).get("max_items"))
+                if not has_limit or len(step.bindings) != 1:
                     raise ExecutionPlanError("invalid_mail_read")
-            elif step.max_items is not None or step.window is not None:
+            elif step.operation not in {"social.collect", "social.cached", "messages.read_connected"} and (
+                step.max_items is not None or step.window is not None
+            ):
                 raise ExecutionPlanError("invalid_step_parameters")
+            if step.parameters is not None:
+                if step.max_items is not None or step.window is not None:
+                    raise ExecutionPlanError("ambiguous_step_parameters")
+                try:
+                    parse_step_parameters(step.operation, step.parameters)
+                except ParameterError as error:
+                    raise ExecutionPlanError(error.code) from None
             allows_dynamic = (
                 operation.resource_kind == ResourceKind.SOCIAL_SOURCE
                 and social is not None
@@ -228,7 +256,7 @@ class ExecutionPlan(Contract):
                 if binding is None:
                     raise ExecutionPlanError("invalid_step_bindings")
                 selection = binding.selection()
-                capability = CAPABILITIES[binding.capability]
+                capability = task_capabilities.CAPABILITIES[binding.capability]
                 if selection.kind != operation.resource_kind or capability.direction != Direction.READ:
                     raise ExecutionPlanError("invalid_resource_direction")
                 used.add(name)

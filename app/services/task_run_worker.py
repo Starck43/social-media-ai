@@ -14,14 +14,14 @@ from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.pii import decrypt_pii, encrypt_pii
 from app.core.tenant_context import current_tenant_id, is_bypass
-from app.integrations.catalog.task_capabilities import Direction
+from app.integrations.catalog.task_capabilities import Direction, ResourceKind
 from app.integrations.task_resources import ScopedResource, resolve_task_resource
 from app.jobs.claim_outcomes import JobClaimLostError
 from app.jobs.progress import current_claim
 from app.models import Job, User
 from app.models.managers.job_manager import JobManager
 from app.models.planner.task_run import TaskRun
-from app.services.execution_plan_contracts import ExecutionPlan, ExecutionPlanError, parse_execution_plan
+from app.services.execution_plan_contracts import OPERATIONS, ExecutionPlan, ExecutionPlanError, parse_execution_plan
 from app.services.planner.canonical_tasks import task_service
 from app.services.planner.tasks import PlannerUnavailable
 from app.types import ActionType
@@ -51,6 +51,7 @@ class StepContext:
     effective_at: datetime
     methodology: dict = field(repr=False)
     plan: ExecutionPlan = field(repr=False)
+    job_id: int | None = None
 
 
 def validate_runtime_plan(plan: ExecutionPlan) -> None:
@@ -60,6 +61,14 @@ def validate_runtime_plan(plan: ExecutionPlan) -> None:
         raise ExecutionPlanError("unsupported_execution_operation")
     if plan.legacy_effects is not None:
         raise ExecutionPlanError("unsupported_execution_effects")
+    for step in plan.steps:
+        parameters = step.parameters or {}
+        if (
+            (step.operation == "social.digest" and any(parameters.values()))
+            or (step.operation == "social.analyze" and parameters.get("result_hint"))
+            or (step.operation in {"social.collect", "social.cached"} and parameters.get("goal"))
+        ):
+            raise ExecutionPlanError("unsupported_execution_parameters")
 
 
 async def lock_run(session, tenant_id, run_id, job_id) -> TaskRun | None:
@@ -128,35 +137,121 @@ async def _resolve_bindings(session, run, plan, step, outputs):
         if not isinstance(resolved, ScopedResource):
             raise TaskRunStopped(resolved.value)
         resources.append(resolved)
+    if plan.social_plan is not None and any(
+        item.operation.startswith("social.") and not item.bindings and not item.inputs for item in plan.steps
+    ):
+        from app.services.task_execution_plans import admitted_selection
+
+        snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
+        for item in snapshot["resources"]:
+            raw = item["selection"]
+            if raw["kind"] != ResourceKind.SOCIAL_SOURCE:
+                continue
+            selection = admitted_selection(raw)
+            resolved = await resolve_task_resource(
+                session,
+                tenant_id=run.tenant_id,
+                actor_id=run.principal_id,
+                capability_id=item["capability_id"],
+                direction=Direction.READ,
+                selection=selection,
+                canonical_vk=True,
+            )
+            if not isinstance(resolved, ScopedResource):
+                raise TaskRunStopped(resolved.value)
+            resources.append(resolved)
     return tuple(resources)
 
 
-async def _perform_step(session, run, plan, methodology, step, outputs):
+async def _authorize_step(session, run, plan, step, outputs):
+    from app.services.task_execution_plans import _active_scenarios, _permits, validate_plan_payer
     from app.services.task_run_admission import authorize_task_run
-    from app.services.task_run_operations import OPERATIONS
 
     user = await session.scalar(select(User).where(User.id == run.principal_id, User.is_active.is_(True)))
-    if user is None or run.payer_user_id is not None:
+    if user is None:
         raise TaskRunStopped("task_authorization_lost")
-    try:
-        with permission_scope(user):
-            identity = await task_service._actor(session, ActionType.VIEW, member_channel="web")
-        with permission_scope(user, member_grants=workspace_grants(identity[2])):
-            task = await authorize_task_run(session, run.task_id, member_channel="web")
-            if task.status in {"done", "cancelled"}:
-                raise TaskRunStopped("task_authorization_lost")
-            resources = await _resolve_bindings(session, run, plan, step, outputs)
-            context = StepContext(
-                run.id, run.tenant_id, run.principal_id, run.payer_user_id, run.effective_at, methodology, plan
+    with permission_scope(user):
+        identity = await task_service._actor(session, ActionType.VIEW, member_channel="web")
+    with permission_scope(user, member_grants=workspace_grants(identity[2])):
+        task = await authorize_task_run(session, run.task_id, member_channel="web")
+        if task.status in {"done", "cancelled"}:
+            raise TaskRunStopped("task_authorization_lost")
+        await _active_scenarios(session, identity, plan)
+        if step.operation.startswith("social.") and not _permits(identity, "source", ActionType.VIEW):
+            raise TaskRunStopped("task_authorization_lost")
+        if (
+            step.operation.startswith("social.")
+            and OPERATIONS[step.operation].llm
+            and not _permits(identity, "source", ActionType.ANALYZE)
+        ):
+            raise TaskRunStopped("task_authorization_lost")
+        if step.operation == "social.digest" and not _permits(identity, "digestrun", ActionType.CREATE):
+            raise TaskRunStopped("task_authorization_lost")
+        payer = await validate_plan_payer(session, plan, run.principal_id)
+        if payer != run.payer_user_id:
+            raise TaskRunStopped("payer_unavailable")
+        resources = await _resolve_bindings(session, run, plan, step, outputs)
+        required = None
+        if step.operation.startswith("social.") and not plan.dry_run:
+            from sqlalchemy.orm import selectinload
+
+            from app.models import Source
+            from app.services.collection.entitlement_policy import required_capabilities
+
+            sources = list(
+                await session.scalars(
+                    select(Source)
+                    .where(
+                        Source.tenant_id == run.tenant_id,
+                        Source.id.in_([r.selection.resource_id for r in resources]),
+                    )
+                    .options(selectinload(Source.platform))
+                )
             )
-            if plan.dry_run:
-                return None
+            required = await required_capabilities(session, {}, sources=sources)
+    return user, identity, payer, resources, required
+
+
+async def _perform_step(session, run, plan, methodology, step, outputs):
+    from app.services.task_run_operations import OPERATIONS as runtime_operations
+
+    try:
+        # Authorization holds planner row locks. Release them before quota admission
+        # or provider billing opens its own transaction and acquires write locks.
+        if step.operation.startswith("social.") and not plan.dry_run:
+            async with async_session_maker() as authorization, authorization.begin():
+                user, identity, payer, resources, required = await _authorize_step(
+                    authorization, run, plan, step, outputs
+                )
+        else:
+            user, identity, payer, resources, required = await _authorize_step(session, run, plan, step, outputs)
+        if plan.dry_run:
+            return None
+        with permission_scope(user, member_grants=workspace_grants(identity[2])):
+            if required is not None:
+                from app.models.managers.entitlement_manager import EntitlementManager
+
+                await EntitlementManager().admit_execution(required, job_id=run.job_id)
+            context = StepContext(
+                run.id,
+                run.tenant_id,
+                run.principal_id,
+                run.payer_user_id,
+                run.effective_at,
+                methodology,
+                plan,
+                run.job_id,
+            )
             inputs = {
                 port: tuple(outputs[name] for name in names if name in outputs) for port, names in step.inputs.items()
             }
             if any(not values for values in inputs.values()):
                 raise TaskStepUnavailable("upstream_unavailable")
-            return await OPERATIONS[step.operation](session, context, step, inputs, resources)
+            from app.core.personal_catalog_context import catalog_execution_scope, without_catalog_access
+
+            scope = catalog_execution_scope(payer) if payer is not None else without_catalog_access()
+            with scope:
+                return await runtime_operations[step.operation](session, context, step, inputs, resources)
     except (PermissionError, PlannerUnavailable):
         raise TaskRunStopped("task_authorization_lost") from None
 
@@ -169,13 +264,23 @@ def _snapshot(run):
 
 
 async def _execute_step(claim, plan, methodology, step):
+    # Persist paid-attempt intent before releasing the queue locks for provider I/O.
+    # An ambiguous attempt must be reviewed instead of dispatched a second time.
     async with async_session_maker() as session, session.begin():
         run = await _locked_run(session, claim)
-        result = run.result or {}
-        steps = dict(result.get("steps", {}))
-        if step.name in steps:
+        state = (run.result or {}).get("steps", {}).get(step.name)
+        if state is not None:
+            if state.get("status") == "started":
+                raise TaskRunStopped("task_step_outcome_requires_review")
             return
+        if OPERATIONS[step.operation].llm and not plan.dry_run:
+            steps = dict((run.result or {}).get("steps", {}))
+            steps[step.name] = {"status": "started"}
+            run.result = {**(run.result or {}), "steps": steps}
         outputs = json.loads(decrypt_pii(run.checkpoint_encrypted)) if run.checkpoint_encrypted else {}
+
+    async with async_session_maker() as session, session.begin():
+        output = None
         try:
             async with session.begin_nested():
                 output = await _perform_step(session, run, plan, methodology, step, outputs)
@@ -184,14 +289,24 @@ async def _execute_step(claim, plan, methodology, step):
                     encoded = json.dumps(outputs, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
                     if len(encoded.encode()) > MAX_CHECKPOINT_BYTES:
                         raise TaskRunStopped("task_checkpoint_limit")
-                    run.checkpoint_encrypted = encrypt_pii(encoded)
         except TaskStepUnavailable:
             if step.on_failure != "continue_partial":
                 raise TaskRunStopped("task_step_unavailable") from None
-            steps[step.name] = {"status": "unavailable"}
+            outcome = {"status": "unavailable"}
         else:
-            steps[step.name] = {"status": "previewed"} if output is None else {"status": "done", "count": output.count}
-        run.result = {"steps": steps}
+            outcome = {"status": "previewed"} if output is None else {"status": "done", "count": output.count}
+        # Fence the checkpoint and local writes with the same acquired generation.
+        current = await _locked_run(session, claim)
+        steps = dict((current.result or {}).get("steps", {}))
+        steps[step.name] = outcome
+        if output is not None and outcome["status"] == "done":
+            current.checkpoint_encrypted = encrypt_pii(encoded)
+        result = {**(current.result or {}), "steps": steps}
+        if output is not None and output.references:
+            result["artifacts"] = {**result.get("artifacts", {}), step.name: list(output.references)}
+        if output is not None and output.coverage:
+            outcome["sources"] = list(output.coverage)
+        current.result = result
 
 
 async def handle_task_run(_payload):
@@ -208,7 +323,15 @@ async def handle_task_run(_payload):
             steps = run.result["steps"]
             if all(step["status"] == "unavailable" for step in steps.values()):
                 raise TaskRunStopped("task_step_unavailable")
-            coverage = "partial" if any(step["status"] == "unavailable" for step in steps.values()) else "complete"
+            partial = any(
+                item["status"] == "unavailable"
+                or any(
+                    (source.get("refresh") == "reader_required" or source.get("status") == "unavailable")
+                    for source in item.get("sources", [])
+                )
+                for item in steps.values()
+            )
+            coverage = "partial" if partial else "complete"
             run.result = {**run.result, "coverage": coverage}
             return {"status": "previewed" if plan.dry_run else "done", "coverage": coverage}
     except (ExecutionPlanError, TaskRunStopped) as error:

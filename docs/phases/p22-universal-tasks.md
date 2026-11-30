@@ -1,5 +1,7 @@
 # P22 — Universal tasks
 
+The [task automation contract](../product/TASK_AUTOMATION.md) defines the target model names, resource ownership, social search fields and connector-only execution.
+
 [Product direction](../product/PRODUCT_PLAN.md#universal-tasks) · [Architecture and journeys](../product/UNIVERSAL_TASKS.md) · [Execution queue](../../ROADMAP.md#p22)
 
 ## Outcome
@@ -15,11 +17,11 @@ A person can save a deadline note, coordinate a team obligation, run social anal
 5. [P22-T05 — Task actions, decisions and confirmed deletion](../audit/p22/p22-t05.md). DONE 2026-11-21 at `41160197`. Actor-scoped decisions, confirmed deletion and retained run receipts.
 6. [P22-T06 — Legacy ID mapping, compatibility writers and backfill](../audit/p22/p22-t06.md). Accepted at merge `3679a550`. Preserves typed legacy IDs and reconciliation evidence.
 7. **P22-T07 — Unified API, CLI and AI toolset** — **DONE 2026-11-22** (`2945d17b`). Depended on P22-T03, P22-T04, P22-T05, P22-T06. [Accepted](../audit/p22/p22-t07.md).
-8. [P22-T08 — Unify task navigation, labels, creation and detail views](../tasks/p22-t08.md). Depends on P22-T07, P22-T14.
+8. [P22-T08 — Unify task navigation, labels, creation and detail views](../tasks/p22-t08.md). Depends on P22-T07 and P22-T14. The automation branch consumes T22 parameters and T24 publication and run evidence.
 9. [P22-T09 — Admin connector setup and task operations](../tasks/p22-t09.md). Depends on P22-T02, P22-T05, P22-T07.
-10. [P22-T10 — Correspondence task and sender-grouped Messages](../tasks/p22-t10.md). Depends on P22-T02, P22-T03, P22-T04, P22-T07.
+10. [P22-T10 — Unify correspondence from all connected accounts by sender](../tasks/p22-t10.md). Depends on P22-T02, P22-T03, P22-T04, P22-T07.
 11. [P22-T11 — External tasks and team tracker commands](../tasks/p22-t11.md). Depends on P22-T02, P22-T05, P22-T07.
-12. [P22-T12 — Workspace cutover, reconciliation and legacy retirement](../tasks/p22-t12.md). Depends on P22-T06, P22-T07, P22-T08, P22-T09, P22-T10, P22-T11. The follow-up redirect also depends on P22-T15.
+12. [P22-T12 — Workspace cutover, reconciliation and legacy retirement](../tasks/p22-t12.md). Depends on P22-T06, P22-T07, P22-T08, P22-T09, P22-T10, P22-T11. The follow-up redirect also depends on P22-T15. Any legacy execution retirement additionally requires explicit owner approval, T24 runtime parity, single-dispatch verification and rollback.
 13. [P22-T13 — Jira issue adapter and Slack task context](../tasks/p22-t13.md). Depends on P22-T11.
 14. [P22-T14 — Task-scoped agent chat and shared transcript UI](../audit/p22/p22-t14.md). DONE 2026-11-26 at `bdae7b33`. Private task chat and bounded conversation picker.
 15. [P22-T15 — Turn commitments into dated tasks with reminders](../tasks/p22-t15.md). Depends on P22-T08 and P22-T10, uses the accepted P22-T07 interface and has a soft dependency on P15-T04.
@@ -30,9 +32,15 @@ A person can save a deadline note, coordinate a team obligation, run social anal
 19. [P22-T19 — Bound work task run and legacy resolution refusals](../audit/p22/p22-t19.md). DONE 2026-11-25 at `d8f397e6`. Bounded launch and legacy-reference refusals.
 20. [P22-T20 — Page older chat messages and saved task conversations](../tasks/p22-t20.md). Follows the T14 conversation contract.
 21. [P22-T21 — Budget and compact agent conversation context](../tasks/p22-t21.md). Follows the T14 conversation contract.
-22. [P22-T22 — One task shape: unify AgentTask with the canonical Task and the prototype editor](../tasks/p22-t22.md). Depends on P22-T01, P22-T03, P22-T06, P22-T07, P22-T08. Supplies the shape P22-T08's automation branch and P22-T10 write into.
+22. [P22-T22 — Typed canonical task automation](../audit/p22/p22-t22.md). **DONE 2026-11-29**, accepted `55749b30`. Same-ID publication and typed connector parameters are available to T08. T24 and T10 retain their remaining execution and ingestion acceptance.
+23. **P22-T23 — Catalog-declared resource bindings** — **DONE 2026-11-30** (`55d316ff`). A synthetic provider binds through the catalog and existing revisions retain their credential identities. [Accepted](../audit/p22/p22-t23.md).
+24. **DONE 2026-11-30** · [P22-T24 audit](../audit/p22/p22-t24.md) · `b065336d`. Canonical publication, sender grouping and paid analysis/digest accepted with synthetic provider data. Live correspondence readers and ingestion stay with T10.
+25. [P22-T25 — Make triage a plan step, and let a thread become a task](../tasks/p22-t25.md). Depends on P22-T04, P22-T10, P22-T15, P22-T24. Adds the importance sort the owner asked for: triage is accepted work but is not a plan operation, reads threads the plan never creates, and its proposal has no route into a task.
+26. [P22-T26 — Priority rules: sender standing and deadline pressure](../tasks/p22-t26.md). Depends on P22-T18, P22-T25, P22-T24. Adds the two automatic priority signals a person expects; content-derived difficulty is explicitly refused.
+27. [P22-T27 — Connector settings live in the catalog, not in `Platform.params`](../tasks/p22-t27.md). Depends on P22-T02, P22-T23. Drops the dead JSON bag, moves provider constants into the catalog, keeps `redirect_uri` in deployment settings, and fills `PLAN_CATALOG` so a plan actually gates a connector. Does not touch the runtime map, which P22-T24 owns.
+28. [P22-T28 — Make a disk folder a task source, not a settings-only listing](../tasks/p22-t28.md). Depends on P22-T03, P22-T22 and P22-T24. Adds the first non-social, non-mail operation (`disk.list_folder`), admits `DISK_FOLDER` as a binding kind (contract plus migration) and lands disk metadata in the existing file catalog. Supplied by the [automation note](../product/TASK_AUTOMATION.md), decision 4a.
 
-T01 and T02 supply the foundations for T03. T06 owns legacy writes and migration. T07 owns the new interface namespace and command adapters. Coordinate the legacy regression fixtures at their boundary. T08, T09, T10 and T11 can implement independent surfaces after their prerequisites. T08 uses capability fixtures until the pilots land. T12 integrates the verticals. T17 and T18 extend the accepted task contracts for the desktop prototype. P20-T20 owns the Today dashboard and consumes the T18 projections. T13 extends the provider set independently.
+T01 and T02 supply the foundations for T03. T06 owns legacy writes and migration. T07 owns the new interface namespace and command adapters. Coordinate the legacy regression fixtures at their boundary. T08, T09, T10 and T11 can implement independent surfaces after their prerequisites. T08 can use fixtures during development. Automation acceptance uses the T24 user-accessible publication path and requires no preseeded revision. T24 admits different correspondence readers in one plan. T10 groups their messages by sender across all connected accounts. T08 exposes that scope in the editor and T12 verifies the same sender history at cutover. T17 and T18 extend the accepted task contracts for the desktop prototype. P20-T20 owns the Today dashboard and consumes the T18 projections. T13 extends the provider set independently.
 
 ## Baseline examined for planning
 

@@ -86,12 +86,27 @@ class PlanDraft(BusinessSchema):
     plan: dict
 
 
+class PlanPublication(PlanDraft):
+    expected_version: StrictInt = Field(gt=0)
+
+
+class PublishedPlan(BusinessSchema):
+    task_id: StrictInt = Field(gt=0)
+    revision: StrictInt = Field(gt=0)
+    task_version: StrictInt = Field(gt=0)
+
+
 class PlanPreview(BusinessSchema):
     task_id: StrictInt = Field(gt=0)
     task_version: StrictInt = Field(gt=0)
     operations: list[str] = Field(min_length=1, max_length=32)
     scheduled: bool
     dry_run: bool
+    runnable: bool = False
+    unavailable_operations: list[str] = Field(default_factory=list)
+    unavailable_reasons: list[str] = Field(default_factory=list)
+    bindings: list[dict] = Field(default_factory=list)
+    payer_required: bool = False
 
 
 class DeleteScope(BusinessSchema):

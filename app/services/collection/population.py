@@ -330,6 +330,100 @@ def _collect_warnings(*groups: list[str]) -> tuple[str, ...]:
     return tuple(warnings)
 
 
+async def preview_population(
+    *,
+    tenant_id: int,
+    platform_key: str,
+    queries: list[str],
+    kinds: list[str],
+    city_name: str | None = None,
+    city_id: int | None = None,
+    limit: int = 10,
+    owner_user_id: int | None = None,
+) -> dict:
+    """Read-only discovery preview: what the current phrases would find.
+
+    Shares the exact search calls and city resolution of the canonical population
+    step so the editor cannot promise a population the run would refuse. Writes
+    nothing: no lane, source or collected item. Provider refusals keep their code
+    through `PopulationError`, and an unresolvable city fails closed like the run.
+    """
+    from app.models import Platform
+    from app.services.social.factory import get_social_client
+
+    platform_key = _normalise_platform(platform_key)
+    platform_row = await Platform.objects.filter(platform_type=platform_key).first()
+    if platform_row is None:
+        raise PopulationError("population_search_unsupported", hint="платформа не настроена")
+
+    requested = [kind for kind in kinds if kind in (KIND_COMMUNITY, KIND_PERSON)]
+    if not requested:
+        raise PopulationError("population_search_unsupported", hint="не выбран тип поиска")
+
+    client = get_social_client(platform_row)
+    cities: list[dict] = []
+    if city_name:
+        try:
+            raw_cities = await client.get_cities(city_name, owner_user_id=owner_user_id, count=5)
+        except Exception as error:  # noqa: BLE001 - named provider refusal
+            raise _translate(error, hint_prefix="город не удалось определить") from error
+        for row in raw_cities or []:
+            if isinstance(row, dict) and row.get("id") is not None:
+                cities.append(
+                    {
+                        "id": int(row["id"]),
+                        "title": _brief(row.get("title") or "", 120) or city_name,
+                        "region": _brief(row.get("region") or "", 120) or None,
+                        "country": _brief(row.get("country") or "", 80) or None,
+                    }
+                )
+        if not cities:
+            raise PopulationError("population_city_unknown", hint=f"город «{_brief(city_name, 60)}» не найден")
+
+    effective_city = int(city_id) if city_id is not None else (cities[0]["id"] if cities else None)
+    count = max(1, min(int(limit), MAX_SEARCH_PAGE))
+    entities: list[dict] = []
+    seen: set[tuple[str, int]] = set()
+    warnings: list[str] = []
+    for query in [item.strip() for item in queries if item and item.strip()]:
+        for kind in requested:
+            rows = await _search_kind(
+                client,
+                kind,
+                _brief(query, 120),
+                owner_user_id=owner_user_id,
+                city_id=effective_city,
+                count=count,
+            )
+            for entity in _entities_from_rows(rows, kind):
+                if entity.identity in seen:
+                    continue
+                seen.add(entity.identity)
+                entities.append(
+                    {
+                        "kind": entity.kind,
+                        "external_id": entity.external_id,
+                        "numeric_id": entity.numeric_id,
+                        "name": entity.name,
+                        "screen_name": entity.screen_name,
+                        "href": (
+                            f"https://vk.com/club{abs(entity.numeric_id)}"
+                            if entity.kind == KIND_COMMUNITY
+                            else f"https://vk.com/id{entity.numeric_id}"
+                        ),
+                    }
+                )
+    return {
+        "platform": platform_key,
+        "queries": [item.strip() for item in queries if item and item.strip()],
+        "cities": cities,
+        "city_id": effective_city,
+        "city_ambiguous": len(cities) > 1,
+        "entities": entities[: max(1, min(limit, MAX_SEARCH_PAGE)) * 2],
+        "warnings": warnings,
+    }
+
+
 async def resolve_population(
     *,
     task: Any,

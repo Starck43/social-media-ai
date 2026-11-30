@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Form, HTTPException, Path, Query, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.core.permissions import get_current_user, has_permission
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
@@ -665,6 +666,53 @@ async def task_hub_closure_confirm(
         raise HTTPException(409, "Подтверждение устарело; повторите действие") from None
     add_flash(request, "success", "✓ Задача закрыта" if operation == "close" else "✓ Задача открыта заново")
     return RedirectResponse(f"/app/task-hub/items/{task_id}", status_code=303)
+
+
+@router.get("/task-hub/discovery")
+async def task_hub_discovery(
+    request: Request,
+    queries: str = Query(""),
+    kinds: str = Query("people,communities"),
+    platform: str = Query("vk"),
+    city: str = Query(""),
+    city_id: int | None = Query(None),
+    limit: int = Query(10, ge=1, le=25),
+):
+    """Read-only person/community preview for the editor's discovery step.
+
+    Nothing is written: the same provider search and city resolution the run uses
+    answer the editor directly, so a promise shown here cannot diverge from the
+    population step. Refusals carry a code the form renders next to the field.
+    """
+    if not (_can(request, "plannertask") or _can(request, "agenttask")):
+        raise HTTPException(status_code=403, detail="forbidden")
+    from app.core.tenant_context import TenantContextError, current_tenant_id
+    from app.services.collection.population import PopulationError, preview_population
+
+    phrases = [part.strip() for part in re.split(r"[,\n]", queries or "") if part.strip()][:5]
+    _KINDS = {"people": "person", "person": "person", "communities": "community", "community": "community"}
+    requested = sorted({_KINDS[value.strip()] for value in (kinds or "").split(",") if value.strip() in _KINDS})
+    if not phrases or not requested:
+        return JSONResponse({"entities": [], "cities": [], "city_id": None, "warnings": ["nothing_to_search"]})
+    try:
+        tenant = current_tenant_id()
+    except TenantContextError:
+        raise HTTPException(status_code=403, detail="forbidden") from None
+    if not isinstance(tenant, int):
+        raise HTTPException(status_code=403, detail="forbidden")
+    try:
+        payload = await preview_population(
+            tenant_id=tenant,
+            platform_key=platform,
+            queries=phrases,
+            kinds=requested,
+            city_name=(city or "").strip() or None,
+            city_id=city_id,
+            limit=limit,
+        )
+    except PopulationError as error:
+        return JSONResponse({"code": error.code, "hint": error.hint}, status_code=400)
+    return JSONResponse(payload)
 
 
 @router.get("/task-hub/calendar")

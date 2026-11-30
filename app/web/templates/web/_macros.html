@@ -215,13 +215,16 @@
                 <input id="{{ idp }}-discovery-city" name="collection_discovery_city" maxlength="120"
                        value="{{ v.get('collection_discovery_city', '') }}" placeholder="Киров" class="{{ control() }}">
             </div>
-            <div>
-                <label for="{{ idp }}-discovery-city-id" class="mb-1 block text-xs text-slate-600 dark:text-slate-400">Id города</label>
+            <div class="flex items-end gap-2">
                 <input id="{{ idp }}-discovery-city-id" name="collection_discovery_city_id" type="number" min="1"
-                       value="{{ v.get('collection_discovery_city_id', '') }}" class="{{ control() }}">
+                       value="{{ v.get('collection_discovery_city_id', '') }}" class="hidden">
+                <button type="button" class="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-900"
+                        data-discovery-check data-discovery-form="{{ idp }}">Найти людей и сообщества</button>
             </div>
         </div>
         <p class="-mt-2 text-xs text-slate-600 dark:text-slate-400">Про поиск сообществ и людей: сужает поиск кандидатов этим городом (id — код города ВКонтакте). Это не фильтр по городу автора записи.</p>
+        <div class="space-y-2 text-xs text-slate-600 dark:text-slate-400" data-discovery-result
+             data-discovery-endpoint="/app/task-hub/discovery" aria-live="polite"></div>
         <div class="grid grid-cols-2 gap-3">
             <div>
                 <label for="{{ idp }}-candidates-limit" class="mb-1 block text-xs text-slate-600 dark:text-slate-400">Лимит кандидатов</label>

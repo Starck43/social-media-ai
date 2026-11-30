@@ -221,9 +221,20 @@ async def read_headers(session, context, step, inputs, resources):
 
 
 async def group_by_sender(session, context, step, inputs, resources):
+    """Group rows by their account-scoped sender key, keeping first-seen order.
+
+    Overlapping reads (the same binding read twice, or two windows that share a
+    message) carry the same ``(connection, folder, uidvalidity, uid)``; only the
+    first occurrence survives so a group never repeats a message.
+    """
     groups = {}
+    seen = set()
     for source in inputs["mail"]:
         for row in source:
+            identity = tuple(row[:4])
+            if identity in seen:
+                continue
+            seen.add(identity)
             groups.setdefault(row[4], []).append(row)
     output = [[sender, rows] for sender, rows in sorted(groups.items())]
     return StepOutput(output, len(output))
@@ -236,8 +247,12 @@ async def store_groups(session, context, step, inputs, resources):
     source account, so a repeated run or a replayed checkpoint creates nothing
     new. A verified contact identity unifies one sender across accounts exactly
     as the saved-metadata grouping does; every other group stays scoped to the
-    account-scoped sender key produced upstream. Run artifacts hold message IDs
-    only: Messages links are projected at read time under current account rights.
+    account-scoped sender key produced upstream. A sender that did not resolve
+    to exactly one address is stored without a sender under its own account
+    key and counted as ``ambiguous`` in the per-account coverage instead of
+    being dropped. Every group is ordered by ``sent_at`` with the message ID as
+    the stable tiebreak. Run artifacts hold message IDs only: Messages links are
+    projected at read time under current account rights.
     """
     from app.models.contacts.core import ContactIdentity
     from app.models.managers.unified_message_manager import require_message_permission
@@ -245,13 +260,16 @@ async def store_groups(session, context, step, inputs, resources):
     from app.services.task_run_worker import MAX_CHECKPOINT_BYTES, TaskRunStopped
 
     require_message_permission(ActionType.CREATE)
-    stored = []  # (account-scoped key, contact_id, message_id)
+    stored = []  # (account-scoped key, contact_id, sent_at, message_id)
+    accounts = {}  # connection_id -> per-account coverage of this sink
     for upstream in inputs["groups"]:
         for sender_key, rows in upstream:
             for row in rows:
                 connection_id, folder, validity, uid, _digest, sender, subject, sent_at, external, in_reply_to = row
-                if not sender:
-                    continue
+                account = accounts.setdefault(
+                    int(connection_id),
+                    {"connection_id": int(connection_id), "status": "stored", "count": 0, "created": 0, "ambiguous": 0},
+                )
                 result = await ingest(
                     session,
                     IngestMessageInput(
@@ -261,14 +279,20 @@ async def store_groups(session, context, step, inputs, resources):
                         direction="inbound",
                         sent_at=datetime.fromisoformat(sent_at) if sent_at else context.effective_at,
                         subject=subject or None,
-                        sender=sender,
+                        sender=sender or None,
                         external_message_id=external,
                         in_reply_to=in_reply_to,
                         dedupe_by_external_message_id_hash=True,
                     ),
                 )
-                stored.append(((int(connection_id), sender_key), result.contact_id, result.message.id))
-    contacts = {contact_id for _, contact_id, _ in stored if contact_id is not None}
+                account["count"] += 1
+                account["created"] += 1 if result.created else 0
+                if not sender:
+                    account["ambiguous"] += 1
+                stored.append(
+                    ((int(connection_id), sender_key), result.contact_id, result.message.sent_at, result.message.id)
+                )
+    contacts = {contact_id for _, contact_id, _, _ in stored if contact_id is not None}
     verified = set()
     if contacts:
         verified = set(
@@ -283,13 +307,16 @@ async def store_groups(session, context, step, inputs, resources):
             ).all()
         )
     groups = {}
-    for account_key, contact_id, message_id in stored:
+    for account_key, contact_id, sent_at, message_id in stored:
         key = ("contact", contact_id) if contact_id in verified else account_key
-        groups.setdefault(key, []).append(message_id)
-    references = tuple({"kind": "message_group", "message_ids": ids} for ids in groups.values())
+        groups.setdefault(key, []).append((sent_at, message_id))
+    references = tuple(
+        {"kind": "message_group", "message_ids": [message_id for _, message_id in sorted(ids)]}
+        for ids in groups.values()
+    )
     if len(json.dumps(references).encode()) > MAX_CHECKPOINT_BYTES:
         raise TaskRunStopped("task_checkpoint_limit")
-    return StepOutput([], len(groups), references=references)
+    return StepOutput([], len(groups), references=references, coverage=tuple(accounts.values()))
 
 
 async def social_read(session, context, step, inputs, resources):

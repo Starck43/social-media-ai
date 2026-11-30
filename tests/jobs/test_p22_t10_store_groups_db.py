@@ -1,12 +1,14 @@
 """P22-T10 on PostgreSQL: live header envelopes flow through the canonical worker into Messages.
 
 The IMAP client is the only double: ``_read_folder`` returns the envelope rows a
-mailbox would produce. Everything downstream — admission, the mailbox pin, the
-read, the grouping, ``messages.store_groups`` and the result projection — is the
-real code path on the task-owned schema. Message bodies never enter the path.
+mailbox would produce, built with the real ``_envelope`` parser wherever the sender
+shape matters. Everything downstream — admission, the mailbox pin, the read, the
+grouping, ``messages.store_groups`` and the result projection — is the real code
+path on the task-owned schema. Message bodies never enter the path.
 """
 
-from datetime import datetime, timezone
+import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import func, select
@@ -24,7 +26,11 @@ from app.models.managers.job_manager import JobManager
 from app.schemas.work_tasks import PlanPublication, WorkTaskCreate
 from app.services import task_run_operations
 from app.services.contacts.identity import identity_index, normalized_identity
-from app.services.task_run_operations import store_groups
+from app.services.execution_plan_contracts import ExecutionPlanError
+from app.services.planner.canonical_tasks import CreateTask, task_service
+from app.services.task_execution_plans import execution_plan_service
+from app.services.task_run_admission import task_run_service
+from app.services.task_run_operations import _envelope, store_groups
 from app.types import ActionType
 from tests.jobs.test_p22_t03_execution_plan_db import _connection
 from tests.shared.execution_plan_payloads import mail_plan
@@ -38,8 +44,13 @@ ANNA = "Anna <anna@example.invalid>"
 BORIS = "Boris <boris@example.invalid>"
 
 
-def _envelope(uid, sender, subject, external, in_reply_to=None):
-    return (4301, uid, sender, subject, SENT_AT, external, in_reply_to)
+def _envelope_row(uid, sender, subject, external, sent_at=SENT_AT, in_reply_to=None):
+    return (4301, uid, sender, subject, sent_at, external, in_reply_to)
+
+
+def _header_row(uid, raw_header):
+    """An envelope row exactly as ``_read_folder`` builds it from a fetched header."""
+    return (4301, uid, *_envelope(raw_header))
 
 
 def _provider(rows_by_login):
@@ -51,6 +62,16 @@ def _provider(rows_by_login):
     return read
 
 
+def _coverage(connection_id, *, count, created, ambiguous=0):
+    return {
+        "connection_id": connection_id,
+        "status": "stored",
+        "count": count,
+        "created": created,
+        "ambiguous": ambiguous,
+    }
+
+
 async def _dispatch(job_id):
     job = await JobManager.claim_job(job_id)
     assert job is not None
@@ -58,7 +79,7 @@ async def _dispatch(job_id):
 
 
 async def _second_mailbox(workspace):
-    """A second verified mailbox of the same owner; returns (id, pin, login)."""
+    """A second verified mailbox of the same owner; returns (id, pin)."""
     async with async_session_maker() as session, session.begin():
         connection = WorkspaceConnection(
             tenant_id=workspace.tenants[0].id,
@@ -77,6 +98,23 @@ async def _second_mailbox(workspace):
         await session.flush()
         session.add(WorkspaceConnectionSecret(connection_id=connection.id, secret_encrypted="synthetic-fixture"))
         return connection.id, WorkspaceAccountPin.from_connection(connection).digest
+
+
+def _two_mailbox_plan(first_id, first_pin, second_id, second_pin):
+    plan = mail_plan(first_id, first_pin)
+    plan["bindings"].append(
+        {
+            "name": "inbox2",
+            "capability": "yandex_mail.headers.read",
+            "resource_id": second_id,
+            "path": "INBOX",
+            "workspace_account": second_pin,
+        }
+    )
+    plan["steps"][0]["name"] = "read1"
+    plan["steps"].insert(1, {**plan["steps"][0], "name": "read2", "bindings": ["inbox2"]})
+    plan["steps"][2]["inputs"] = {"mail": ["read1", "read2"]}
+    return plan
 
 
 async def _verified_contact(workspace, email, connection_ids):
@@ -101,27 +139,35 @@ async def _verified_contact(workspace, email, connection_ids):
 
 
 async def _stored(workspace):
+    """Stored messages of the workspace tenant in ``sent_at`` order, plus the thread count."""
     async with async_session_maker() as session:
         tenant_id = workspace.tenants[0].id
-        messages = (await session.scalars(select(UnifiedMessage).where(UnifiedMessage.tenant_id == tenant_id))).all()
+        messages = (
+            await session.scalars(
+                select(UnifiedMessage).where(UnifiedMessage.tenant_id == tenant_id).order_by(UnifiedMessage.sent_at)
+            )
+        ).all()
         threads = await session.scalar(select(func.count(MessageThread.id)).where(MessageThread.tenant_id == tenant_id))
         return messages, threads
 
 
-async def _publish_and_run(workspace, plan, key):
+async def _publish_and_run(workspace, plan, key, title="Sort mail by sender"):
     with workspace.scope():
-        task = await api.create_task(WorkTaskCreate(title="Sort mail by sender"))
+        task = await api.create_task(WorkTaskCreate(title=title))
         await api.publish_plan(PlanPublication(plan=plan, expected_version=task.version), task.id)
         return await api.run_task(task.id, key)
 
 
-async def test_live_envelopes_are_stored_once_grouped_and_linked(workspace, monkeypatch):
+async def test_live_envelopes_are_stored_once_in_sent_order_grouped_and_linked(workspace, monkeypatch):
     require_isolated_schema()
     connection_id, pin = await _connection(workspace)
+    # The mailbox returns the newest message first; the group must still read chronologically.
     rows = [
-        _envelope(1, ANNA, "Quarterly report", "<m1@example.invalid>"),
-        _envelope(2, ANNA, "Re: Quarterly report", "<m2@example.invalid>", "m1@example.invalid"),
-        _envelope(3, BORIS, "Hello", "<m3@example.invalid>"),
+        _envelope_row(
+            2, ANNA, "Re: Quarterly report", "<m2@example.invalid>", SENT_AT + timedelta(hours=1), "m1@example.invalid"
+        ),
+        _envelope_row(1, ANNA, "Quarterly report", "<m1@example.invalid>"),
+        _envelope_row(3, BORIS, "Hello", "<m3@example.invalid>", SENT_AT - timedelta(hours=2)),
     ]
     monkeypatch.setattr(task_run_operations, "_read_folder", _provider({"synthetic@example.invalid": rows}))
     monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
@@ -129,25 +175,39 @@ async def test_live_envelopes_are_stored_once_grouped_and_linked(workspace, monk
     first = await _publish_and_run(workspace, mail_plan(connection_id, pin), "synthetic-live-mail")
     await _dispatch(first.job_id)
 
-    with workspace.scope():
-        result = await api.run_results(first.run_id)
-        assert [item["kind"] for item in result["items"]] == ["message_group", "message_group"]
-        groups = sorted(({message["id"] for message in item["messages"]} for item in result["items"]), key=len)
-        assert [len(group) for group in groups] == [1, 2]
-        assert all(
-            message["url"].startswith("/app/communications?thread_id=")
-            for item in result["items"]
-            for message in item["messages"]
-        )
-
     messages, threads = await _stored(workspace)
-    assert len(messages) == 3 and threads == 2
-    assert {message.original_id for message in messages} == {"INBOX:4301:1", "INBOX:4301:2", "INBOX:4301:3"}
-    assert {message.external_message_id_hash is not None for message in messages} == {True}
+    assert [message.original_id for message in messages] == ["INBOX:4301:3", "INBOX:4301:1", "INBOX:4301:2"]
+    assert threads == 2
+    assert all(message.external_message_id_hash is not None for message in messages)
     assert {message.direction for message in messages} == {"inbound"}
     assert len({message.contact_id for message in messages}) == 2
+    boris_id, anna_first_id, anna_second_id = (message.id for message in messages)
 
-    # A second run over the same window replays the same evidence: no duplicates.
+    with workspace.scope():
+        result = await api.run_results(first.run_id)
+        # Group order follows the keyed sender sort; inside a group the messages are chronological.
+        groups = _groups_by_ids(result["items"])
+        assert set(groups) == {(anna_first_id, anna_second_id), (boris_id,)}
+        assert groups[(anna_first_id, anna_second_id)]["messages"] == [
+            {"id": anna_first_id, "url": f"/communications?thread_id={messages[1].thread_id}"},
+            {"id": anna_second_id, "url": f"/communications?thread_id={messages[2].thread_id}"},
+        ]
+        assert groups[(boris_id,)]["messages"] == [
+            {"id": boris_id, "url": f"/communications?thread_id={messages[0].thread_id}"}
+        ]
+        assert result["sources"] == [_coverage(connection_id, count=3, created=3)]
+        receipt = await task_run_service.get_receipt(first.run_id)
+        assert receipt.status == "done"
+        assert receipt.result == {
+            "coverage": "complete",
+            "steps": {
+                "read": {"status": "done", "count": 3},
+                "group": {"status": "done", "count": 2},
+                "save": {"status": "done", "count": 2},
+            },
+        }
+
+    # A second run over the same window replays the same evidence: no duplicates, nothing created.
     replay = await _publish_and_run(workspace, mail_plan(connection_id, pin), "synthetic-live-mail-replay")
     await _dispatch(replay.job_id)
     messages_after, threads_after = await _stored(workspace)
@@ -155,8 +215,8 @@ async def test_live_envelopes_are_stored_once_grouped_and_linked(workspace, monk
     assert threads_after == threads
     with workspace.scope():
         replayed = await api.run_results(replay.run_id)
-        assert sorted(len(item["messages"]) for item in replayed["items"]) == [1, 2]
-        assert {m["id"] for item in replayed["items"] for m in item["messages"]} == {message.id for message in messages}
+        assert _groups_by_ids(replayed["items"]) == groups
+        assert replayed["sources"] == [_coverage(connection_id, count=3, created=0)]
 
     # Revoking the mailbox hides its evidence from the same results.
     async with async_session_maker() as session, session.begin():
@@ -165,6 +225,86 @@ async def test_live_envelopes_are_stored_once_grouped_and_linked(workspace, monk
     with workspace.scope():
         hidden = await api.run_results(replay.run_id)
         assert hidden["items"] == []
+
+
+def _by_connection(sources):
+    return sorted(sources, key=lambda source: source["connection_id"])
+
+
+def _groups_by_ids(items):
+    """Message groups keyed by their ordered message IDs; group order follows the keyed sort."""
+    return {tuple(message["id"] for message in item["messages"]): item for item in items}
+
+
+async def test_unresolved_senders_are_kept_apart_and_counted(workspace, monkeypatch):
+    """A multi-address or missing ``From`` is stored without a sender, as its own visible group."""
+    require_isolated_schema()
+    connection_id, pin = await _connection(workspace)
+    rows = [
+        _header_row(
+            1, b"From: Boris <boris@example.invalid>\r\nSubject: Hi\r\nDate: Thu, 26 Nov 2026 12:00:00 +0300\r\n"
+        ),
+        _header_row(
+            2,
+            b"From: a@example.invalid, b@example.invalid\r\nSubject: Two senders\r\n"
+            b"Date: Thu, 26 Nov 2026 12:01:00 +0300\r\n",
+        ),
+        _header_row(
+            3,
+            b"Subject: No sender at all\r\nDate: Thu, 26 Nov 2026 12:02:00 +0300\r\n",
+        ),
+    ]
+    assert [row[2] for row in rows] == [BORIS, "", ""]
+    monkeypatch.setattr(task_run_operations, "_read_folder", _provider({"synthetic@example.invalid": rows}))
+    monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
+
+    receipt = await _publish_and_run(workspace, mail_plan(connection_id, pin), "synthetic-unresolved")
+    await _dispatch(receipt.job_id)
+
+    messages, threads = await _stored(workspace)
+    assert len(messages) == 3 and threads == 3
+    unresolved = [message for message in messages if message.sender_encrypted is None]
+    assert len(unresolved) == 2 and all(message.contact_id is None for message in unresolved)
+    with workspace.scope():
+        result = await api.run_results(receipt.run_id)
+        assert [len(item["messages"]) for item in result["items"]] == [1, 1, 1]
+        assert all(
+            message["url"].startswith("/communications?thread_id=")
+            for item in result["items"]
+            for message in item["messages"]
+        )
+        assert {message["id"] for item in result["items"] for message in item["messages"]} == {
+            message.id for message in messages
+        }
+        assert result["sources"] == [_coverage(connection_id, count=3, created=3, ambiguous=2)]
+
+
+async def test_overlapping_reads_do_not_repeat_messages(workspace, monkeypatch):
+    """The same mailbox read by two steps is one evidence set: no message appears twice."""
+    require_isolated_schema()
+    connection_id, pin = await _connection(workspace)
+    rows = [
+        _envelope_row(1, ANNA, "Quarterly report", "<m1@example.invalid>"),
+        _envelope_row(2, ANNA, "Re: Quarterly report", "<m2@example.invalid>", SENT_AT + timedelta(hours=1)),
+        _envelope_row(3, BORIS, "Hello", "<m3@example.invalid>"),
+    ]
+    monkeypatch.setattr(task_run_operations, "_read_folder", _provider({"synthetic@example.invalid": rows}))
+    monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
+    plan = mail_plan(connection_id, pin)
+    plan["steps"][0]["name"] = "read1"
+    plan["steps"].insert(1, {**plan["steps"][0], "name": "read2"})
+    plan["steps"][2]["inputs"] = {"mail": ["read1", "read2"]}
+
+    receipt = await _publish_and_run(workspace, plan, "synthetic-overlap")
+    await _dispatch(receipt.job_id)
+
+    messages, _ = await _stored(workspace)
+    assert len(messages) == 3
+    with workspace.scope():
+        result = await api.run_results(receipt.run_id)
+        listed = [message["id"] for item in result["items"] for message in item["messages"]]
+        assert sorted(listed) == sorted(message.id for message in messages) and len(listed) == 3
+        assert result["sources"] == [_coverage(connection_id, count=3, created=3)]
 
 
 async def test_equal_display_names_in_two_accounts_stay_separate(workspace, monkeypatch):
@@ -176,27 +316,16 @@ async def test_equal_display_names_in_two_accounts_stay_separate(workspace, monk
         "_read_folder",
         _provider(
             {
-                "synthetic@example.invalid": [_envelope(1, "Anna <anna@first.invalid>", "One", "<a@first>")],
-                "second@example.invalid": [_envelope(1, "Anna <anna@second.invalid>", "Two", "<a@second>")],
+                "synthetic@example.invalid": [_envelope_row(1, "Anna <anna@first.invalid>", "One", "<a@first>")],
+                "second@example.invalid": [_envelope_row(1, "Anna <anna@second.invalid>", "Two", "<a@second>")],
             }
         ),
     )
     monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
-    plan = mail_plan(first_id, first_pin)
-    plan["bindings"].append(
-        {
-            "name": "inbox2",
-            "capability": "yandex_mail.headers.read",
-            "resource_id": second_id,
-            "path": "INBOX",
-            "workspace_account": second_pin,
-        }
-    )
-    plan["steps"][0]["name"] = "read1"
-    plan["steps"].insert(1, {**plan["steps"][0], "name": "read2", "bindings": ["inbox2"]})
-    plan["steps"][2]["inputs"] = {"mail": ["read1", "read2"]}
 
-    receipt = await _publish_and_run(workspace, plan, "synthetic-two-accounts")
+    receipt = await _publish_and_run(
+        workspace, _two_mailbox_plan(first_id, first_pin, second_id, second_pin), "synthetic-two-accounts"
+    )
     await _dispatch(receipt.job_id)
 
     messages, threads = await _stored(workspace)
@@ -205,112 +334,73 @@ async def test_equal_display_names_in_two_accounts_stay_separate(workspace, monk
     with workspace.scope():
         result = await api.run_results(receipt.run_id)
         assert [len(item["messages"]) for item in result["items"]] == [1, 1]
+        assert _by_connection(result["sources"]) == [
+            _coverage(first_id, count=1, created=1),
+            _coverage(second_id, count=1, created=1),
+        ]
 
 
-async def test_verified_identity_unifies_one_sender_across_accounts(workspace, monkeypatch):
+async def test_verified_identity_unifies_one_sender_across_accounts_in_sent_order(workspace, monkeypatch):
     require_isolated_schema()
     first_id, first_pin = await _connection(workspace)
     second_id, second_pin = await _second_mailbox(workspace)
     contact_id = await _verified_contact(workspace, "anna@example.invalid", [first_id, second_id])
+    # The second account is read after the first but holds the older message.
     monkeypatch.setattr(
         task_run_operations,
         "_read_folder",
         _provider(
             {
-                "synthetic@example.invalid": [_envelope(1, ANNA, "From the first account", "<v1@x>")],
-                "second@example.invalid": [_envelope(7, ANNA, "From the second account", "<v2@x>")],
+                "synthetic@example.invalid": [_envelope_row(1, ANNA, "Newer, first account", "<v1@x>")],
+                "second@example.invalid": [
+                    _envelope_row(7, ANNA, "Older, second account", "<v2@x>", SENT_AT - timedelta(days=1))
+                ],
             }
         ),
     )
     monkeypatch.setattr(task_run_operations, "decrypt_secret", lambda _: "synthetic-password")
-    plan = mail_plan(first_id, first_pin)
-    plan["bindings"].append(
-        {
-            "name": "inbox2",
-            "capability": "yandex_mail.headers.read",
-            "resource_id": second_id,
-            "path": "INBOX",
-            "workspace_account": second_pin,
-        }
-    )
-    plan["steps"][0]["name"] = "read1"
-    plan["steps"].insert(1, {**plan["steps"][0], "name": "read2", "bindings": ["inbox2"]})
-    plan["steps"][2]["inputs"] = {"mail": ["read1", "read2"]}
 
-    receipt = await _publish_and_run(workspace, plan, "synthetic-verified-sender")
+    receipt = await _publish_and_run(
+        workspace, _two_mailbox_plan(first_id, first_pin, second_id, second_pin), "synthetic-verified-sender"
+    )
     await _dispatch(receipt.job_id)
 
     messages, _ = await _stored(workspace)
     assert {message.contact_id for message in messages} == {contact_id}
+    older_id, newer_id = (message.id for message in messages)
     with workspace.scope():
         result = await api.run_results(receipt.run_id)
-        assert [len(item["messages"]) for item in result["items"]] == [2]
+        assert [item["messages"] for item in result["items"]] == [
+            [
+                {"id": older_id, "url": f"/communications?thread_id={messages[0].thread_id}"},
+                {"id": newer_id, "url": f"/communications?thread_id={messages[1].thread_id}"},
+            ]
+        ]
 
 
-async def test_sink_rechecks_create_permission_and_skips_unresolved_senders(workspace):
+async def test_sink_rechecks_create_permission(workspace):
     require_isolated_schema()
     connection_id, _ = await _connection(workspace)
     context = type("Ctx", (), {"effective_at": SENT_AT, "tenant_id": workspace.tenants[0].id})()
-    inputs = {
-        "groups": [
-            [
-                [
-                    "digest-1",
-                    [
-                        [
-                            connection_id,
-                            "INBOX",
-                            4301,
-                            1,
-                            "digest-1",
-                            ANNA,
-                            "Subject",
-                            SENT_AT.isoformat(),
-                            "<s1@x>",
-                            None,
-                        ],
-                        [connection_id, "INBOX", 4301, 2, "digest-2", "", "", None, None, None],
-                    ],
-                ]
-            ]
-        ]
-    }
+    row = [connection_id, "INBOX", 4301, 1, "digest-1", ANNA, "Subject", SENT_AT.isoformat(), "<s1@x>", None]
+    inputs = {"groups": [[["digest-1", [row]]]]}
     grants = workspace_grants("owner") - {("unifiedmessage", ActionType.CREATE)}
     with workspace.scope(grants=grants):
         async with async_session_maker() as session:
             with pytest.raises(PermissionError):
                 await store_groups(session, context, None, inputs, ())
-
-    async with async_session_maker() as session, session.begin():
-        with workspace.scope():
-            output = await store_groups(session, context, None, inputs, ())
-    assert output.count == 1
-    assert [ref["kind"] for ref in output.references] == ["message_group"]
     messages, _ = await _stored(workspace)
-    assert len(messages) == 1
+    assert messages == []
 
 
 async def test_mailbox_without_create_grant_cannot_publish_the_sink(workspace):
     require_isolated_schema()
-    from app.services.execution_plan_contracts import ExecutionPlanError
-
     connection_id, pin = await _connection(workspace)
-    grants = workspace_grants("owner") - {("unifiedmessage", ActionType.CREATE)}
-    from app.services.planner.canonical_tasks import CreateTask, task_service
-    from app.services.task_execution_plans import execution_plan_service
-
     async with async_session_maker() as session, session.begin():
         with workspace.scope():
             task = await task_service.create(CreateTask(title="Sink without grant"))
             task_id, version = task.id, task.version
-    with workspace.scope(grants=grants), tenant_scope_ctx(workspace):
+    grants = workspace_grants("owner") - {("unifiedmessage", ActionType.CREATE)}
+    with workspace.scope(grants=grants):
         with pytest.raises(ExecutionPlanError, match="sink_unavailable"):
-            await execution_plan_service.publish(
-                task_id, version, __import__("json").dumps(mail_plan(connection_id, pin))
-            )
-
-
-def tenant_scope_ctx(workspace):
-    from app.core.tenant_context import tenant_scope
-
-    return tenant_scope(workspace.tenants[0].id)
+            await execution_plan_service.publish(task_id, version, json.dumps(mail_plan(connection_id, pin)))

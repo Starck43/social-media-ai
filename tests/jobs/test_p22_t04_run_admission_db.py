@@ -650,6 +650,26 @@ async def test_imap_partial_read_only_skips_operational_failure(
         provider.assert_called_once()
 
 
+async def test_unknown_operation_publishes_nothing_and_arms_no_trigger(workspace):
+    """A plan the runtime does not know creates no run, job or trigger (fail closed)."""
+    from app.models.scheduling.job import Job
+    from app.services.execution_plan_contracts import ExecutionPlanError
+
+    require_isolated_schema()
+    connection_id, pin = await _connection(workspace)
+    plan = mail_plan(connection_id, pin)
+    plan["steps"][-1]["operation"] = "messages.store_groups_legacy"
+    plan["trigger"] = {"type": "schedule", "cron": "* * * * *", "timezone": "UTC"}
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Synthetic unknown operation"))
+        with pytest.raises(ExecutionPlanError, match="invalid_execution_plan"):
+            await execution_plan_service.publish(task.id, task.version, json.dumps(plan))
+    async with async_session_maker() as session:
+        assert (await session.scalars(select(TaskRun).where(TaskRun.task_id == task.id))).all() == []
+        assert (await session.scalars(select(Job).where(Job.tenant_id == workspace.tenants[0].id))).all() == []
+        assert await session.scalar(select(TaskTrigger.id).where(TaskTrigger.task_id == task.id)) is None
+
+
 async def test_schedule_cannot_arm_a_sink_the_actor_may_no_longer_write(workspace):
     from app.core.access_catalog import workspace_grants
     from app.services.execution_plan_contracts import ExecutionPlanError

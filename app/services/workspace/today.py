@@ -13,7 +13,7 @@ Invariants (`docs/product/WORKSPACE_UX.md#today-page`, `docs/tasks/p20-t07.md`):
 - «Моё / Команда» (`scope="mine" | "team"`, default `"mine"`) widens only within the caller's role and permissions.
 - Per-actor dismiss/snooze/seen state stores only `{item_key, state, until_iso, updated_at_iso}`,
   never copying module rows, bodies, or approval state (`D11`, `D23/D24`).
-- Start-page preference (`O-2`) defaults to `/app/` («Сегодня») and falls back safely to `/app/`
+- Start-page preference (`O-2`) defaults to `/` («Сегодня») and falls back safely to `/`
   whenever a chosen section is unavailable or unpermitted for the active workspace.
 """
 
@@ -288,7 +288,7 @@ def available_start_pages(perms: Any, nav_items=START_PAGE_ITEMS) -> list[dict[s
                 }
             )
     if not any(opt["key"] == "dashboard" for opt in options):
-        options.insert(0, {"key": "dashboard", "label": "Сегодня (по умолчанию)", "href": "/app/"})
+        options.insert(0, {"key": "dashboard", "label": "Сегодня (по умолчанию)", "href": "/"})
     return options
 
 
@@ -328,7 +328,7 @@ def resolve_start_page(
     session: dict[str, Any] | None = None,
     nav_items=START_PAGE_ITEMS,
 ) -> dict[str, Any]:
-    """Resolve user's preferred start page with safe fallback to '/app/' ('Сегодня')."""
+    """Resolve user's preferred start page with safe fallback to '/' ('Сегодня')."""
     preferred_key = get_user_start_page(user_id, session=session)
     by_key = {item.key: item for item in nav_items}
     item = by_key.get(preferred_key)
@@ -336,14 +336,14 @@ def resolve_start_page(
         return {
             "preferred_key": "dashboard",
             "effective_key": "dashboard",
-            "href": "/app/",
+            "href": "/",
             "fell_back": False,
         }
     if item is None or not item.ready or not allows(item, perms):
         return {
             "preferred_key": preferred_key,
             "effective_key": "dashboard",
-            "href": "/app/",
+            "href": "/",
             "fell_back": True,
         }
     return {
@@ -516,7 +516,7 @@ class TodayRepository:
             "social_top": top,
             "window": f"{brief.start.isoformat()} — {brief.end.isoformat()}",
             "notices": list(brief.notices),
-            "href": "/app/digests/morning",
+            "href": "/digests/morning",
             "created_at": brief.generated_at,
             "stale_or_unavailable": True,
             "marker_label": "Ограниченный охват сохранённых результатов",
@@ -768,8 +768,8 @@ class TodayProjection:
         payload: dict[str, Any] = {
             "lines": [],
             "notices": [],
-            "chat_url": "/app/chat",
-            "digests_url": "/app/digests/morning",
+            "chat_url": "/chat",
+            "digests_url": "/digests/morning",
             "generated_at": "",
             "coverage": "Охват ограничен сохранёнными результатами.",
         }
@@ -797,10 +797,10 @@ class TodayProjection:
             return finish()
 
         payload["generated_at"] = _iso_or_empty(brief_data.get("created_at"))
-        payload["chat_url"] = "/app/chat?" + urlencode(
+        payload["chat_url"] = "/chat?" + urlencode(
             {"context_type": "workspace", "context_id": "today", "boundary": "workspace"}
         )
-        payload["digests_url"] = str(brief_data.get("href") or "/app/digests/morning")
+        payload["digests_url"] = str(brief_data.get("href") or "/digests/morning")
         payload["lines"] = _today_brief_lines(brief_data, context or {})
         notices = brief_data.get("notices")
         payload["notices"] = (
@@ -865,8 +865,8 @@ class TodayProjection:
                                 else "Подтверждено, ожидает запуска"
                             ),
                             "status_label": "Ждёт подтверждения" if status_name == "PENDING" else "Готово к запуску",
-                            "href": f"/app/actions/{row.id}",
-                            "chat_url": "/app/chat?" + urlencode({"action_id": row.id}),
+                            "href": f"/actions/{row.id}",
+                            "chat_url": "/chat?" + urlencode({"action_id": row.id}),
                             "created_at": _iso_or_empty(getattr(row, "created_at", None)),
                             "stale_or_unavailable": False,
                             "marker_label": "",
@@ -903,9 +903,9 @@ class TodayProjection:
                             "title": decision["title"],
                             "summary": decision["summary"],
                             "status_label": decision["status_label"],
-                            "href": "/app/commands",
+                            "href": "/commands",
                             "authoritative_url": decision["authoritative_url"],
-                            "chat_url": "/app/chat",
+                            "chat_url": "/chat",
                             "created_at": decision["freshness"]["updated_at"],
                             "stale_or_unavailable": decision["status"] == "unknown",
                             "marker_label": "Статус не подтверждён" if decision["status"] == "unknown" else "",
@@ -943,8 +943,8 @@ class TodayProjection:
                             "title": subj,
                             "summary": "Подготовлено к отправке — ожидает проверки и одобрения",
                             "status_label": "Черновик исходящего",
-                            "href": "/app/communications?tab=outbox",
-                            "chat_url": "/app/chat",
+                            "href": "/communications?tab=outbox",
+                            "chat_url": "/chat",
                             "created_at": _iso_or_empty(getattr(out, "created_at", None)),
                             "stale_or_unavailable": False,
                             "marker_label": "",
@@ -1032,8 +1032,8 @@ class TodayProjection:
                                 if source_unavail
                                 else ("Просрочено" if is_overdue else "В работе")
                             ),
-                            "href": f"/app/planner/{ptask.id}/edit",
-                            "chat_url": "/app/chat",
+                            "href": f"/planner/{ptask.id}/edit",
+                            "chat_url": "/chat",
                             "created_at": _iso_or_empty(due_at or due_d),
                             "stale_or_unavailable": source_unavail,
                             "marker_label": "Внешний источник повторения недоступен" if source_unavail else "",
@@ -1080,8 +1080,8 @@ class TodayProjection:
                                 "title": unavailable,
                                 "summary": "Источник не считается пустым; проверьте подключение.",
                                 "status_label": source_status_label,
-                                "href": "/app/task-hub/sources",
-                                "chat_url": "/app/chat",
+                                "href": "/task-hub/sources",
+                                "chat_url": "/chat",
                                 "created_at": "",
                                 "stale_or_unavailable": True,
                                 "marker_label": unavailable,
@@ -1133,8 +1133,8 @@ class TodayProjection:
                                         if part
                                     ),
                                     "status_label": status_label,
-                                    "href": str(external.get("url") or "/app/task-hub/sources"),
-                                    "chat_url": "/app/chat",
+                                    "href": str(external.get("url") or "/task-hub/sources"),
+                                    "chat_url": "/chat",
                                     "created_at": due_text,
                                     "stale_or_unavailable": False,
                                     "marker_label": "",
@@ -1149,8 +1149,8 @@ class TodayProjection:
                                     "title": "Есть ещё задачи Bitrix24",
                                     "summary": "Откройте источник, чтобы просмотреть следующие страницы.",
                                     "status_label": "Есть продолжение",
-                                    "href": "/app/task-hub/sources",
-                                    "chat_url": "/app/chat",
+                                    "href": "/task-hub/sources",
+                                    "chat_url": "/chat",
                                     "created_at": "",
                                     "stale_or_unavailable": False,
                                     "marker_label": "",
@@ -1170,8 +1170,8 @@ class TodayProjection:
                             "title": "Задачи Bitrix24 временно недоступны.",
                             "summary": "Источник не считается пустым; проверьте подключение.",
                             "status_label": "Источник недоступен",
-                            "href": "/app/task-hub/sources",
-                            "chat_url": "/app/chat",
+                            "href": "/task-hub/sources",
+                            "chat_url": "/chat",
                             "created_at": "",
                             "stale_or_unavailable": True,
                             "marker_label": "Проверьте подключение Bitrix24.",
@@ -1196,8 +1196,8 @@ class TodayProjection:
                             "title": title,
                             "summary": str(getattr(fup, "excerpt", None) or "Контроль договорённости")[:180],
                             "status_label": "Договорённость",
-                            "href": "/app/followups",
-                            "chat_url": "/app/chat?"
+                            "href": "/followups",
+                            "chat_url": "/chat?"
                             + urlencode(
                                 {
                                     "context_type": "followup",
@@ -1253,8 +1253,8 @@ class TodayProjection:
                                 else f"Расписание пространства · следующий запуск: {_iso_or_empty(next_run)}"
                             ),
                             "status_label": "Ожидает запуска" if is_due else "По расписанию",
-                            "href": f"/app/tasks/{tid}",
-                            "chat_url": "/app/chat?"
+                            "href": f"/tasks/{tid}",
+                            "chat_url": "/chat?"
                             + urlencode({"context_type": "task", "context_id": str(tid), "boundary": "cloud"}),
                             "created_at": _iso_or_empty(next_run),
                             "stale_or_unavailable": False,
@@ -1357,8 +1357,8 @@ class TodayProjection:
                         "data_boundary": triaged.data_boundary,
                         "authoritative_ref": triaged.authoritative_ref,
                         "proposals": [p.to_dict() for p in triaged.proposals],
-                        "href": f"/app/communications?thread_id={th.id}",
-                        "chat_url": "/app/chat?"
+                        "href": f"/communications?thread_id={th.id}",
+                        "chat_url": "/chat?"
                         + urlencode(
                             {
                                 "context_type": "communication",
@@ -1450,8 +1450,8 @@ class TodayProjection:
                         "title": f"{platform_labels[plat]}: {action_hint}",
                         "summary": "Личное подключение требует переавторизации.",
                         "status_label": "Переавторизация" if state == "reauth" else "Не подключено",
-                        "href": "/app/settings?tab=connections",
-                        "chat_url": "/app/chat",
+                        "href": "/settings?tab=connections",
+                        "chat_url": "/chat",
                         "created_at": "",
                         "stale_or_unavailable": True,
                         "marker_label": "Требуется повторный вход",
@@ -1491,8 +1491,8 @@ class TodayProjection:
                             "title": f"Подключение «{label}» требует проверки",
                             "summary": f"Состояние: {c_state}" + (f" ({err_code})" if err_code else ""),
                             "status_label": "Сбой подключения",
-                            "href": "/app/settings?tab=connections",
-                            "chat_url": "/app/chat",
+                            "href": "/settings?tab=connections",
+                            "chat_url": "/chat",
                             "created_at": _iso_or_empty(getattr(conn, "updated_at", None)),
                             "stale_or_unavailable": True,
                             "marker_label": "Интеграция недоступна",
@@ -1541,8 +1541,8 @@ class TodayProjection:
                                 else ("Доставлен частично" if d_status == "partial" else "Ошибка доставки дайджеста")
                             ),
                             "status_label": "Не подтверждено" if d_status == "unknown" else "Сбой доставки",
-                            "href": "/app/digests#delivery",
-                            "chat_url": "/app/chat",
+                            "href": "/digests#delivery",
+                            "chat_url": "/chat",
                             "created_at": _iso_or_empty(getattr(run, "created_at", None)),
                             "stale_or_unavailable": True,
                             "marker_label": "Требует проверки доставки",
@@ -1579,8 +1579,8 @@ class TodayProjection:
                                 else "Отправка завершилась с ошибкой"
                             ),
                             "status_label": "Не подтверждено" if state == "uncertain_delivery" else "Ошибка отправки",
-                            "href": "/app/communications?tab=outbox",
-                            "chat_url": "/app/chat",
+                            "href": "/communications?tab=outbox",
+                            "chat_url": "/chat",
                             "created_at": _iso_or_empty(
                                 getattr(out, "updated_at", None) or getattr(out, "created_at", None)
                             ),
@@ -1614,8 +1614,8 @@ class TodayProjection:
                                 ),
                                 "summary": f"Использовано ${spent_usd:.2f} из ${limit_usd:.2f}",
                                 "status_label": "Лимит исчерпан" if reached else "Почти исчерпан",
-                                "href": "/app/settings?tab=llm",
-                                "chat_url": "/app/chat",
+                                "href": "/settings?tab=llm",
+                                "chat_url": "/chat",
                                 "created_at": self.now.date().isoformat(),
                                 "stale_or_unavailable": reached,
                                 "marker_label": "Лимит бюджета",
@@ -1656,9 +1656,9 @@ class TodayProjection:
                     "id": rid,
                     "title": str(res.get("title") or "Результат"),
                     "summary": str(res.get("summary") or ""),
-                    "href": str(res.get("href") or ("/app/digests" if kind == "digest" else f"/app/analytics/{rid}")),
+                    "href": str(res.get("href") or ("/digests" if kind == "digest" else f"/analytics/{rid}")),
                     "chat_url": (
-                        "/app/chat?" + urlencode({"result_id": str(rid)}) if kind == "analysis" else "/app/chat"
+                        "/chat?" + urlencode({"result_id": str(rid)}) if kind == "analysis" else "/chat"
                     ),
                     "created_at": _iso_or_empty(res.get("created_at")),
                     "source_name": res.get("source_name"),

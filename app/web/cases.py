@@ -1,6 +1,6 @@
 """Procurement cases, supplier comparison table, and approval router (P12-T05).
 
-Provides the `/app/cases` route displaying deterministic supplier price comparisons
+Provides the `/cases` route displaying deterministic supplier price comparisons
 in plain user-friendly Russian, with version-bound approval status and transparent
 4-layer connector provenance.
 """

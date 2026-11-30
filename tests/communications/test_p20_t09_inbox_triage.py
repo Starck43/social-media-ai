@@ -808,7 +808,7 @@ async def test_communications_page_renders_non_empty_csrf_in_both_forms():
     scope = {
         "type": "http",
         "method": "GET",
-        "path": "/app/communications",
+        "path": "/communications",
         "headers": [],
         "query_string": b"tab=inbox&thread_id=21",
         "client": ("127.0.0.1", 12345),
@@ -1083,7 +1083,7 @@ async def test_chat_workspace_panel_and_api_triage_endpoints():
     assert dec["id"] == "decision:triage:communication:31"
     assert "Подождёт" in dec["title"]
     assert dec["authoritative_ref"] == "communication_thread:31"
-    assert dec["authoritative_url"] == "/app/communications?thread_id=31"
+    assert dec["authoritative_url"] == "/communications?thread_id=31"
 
     # When `thread_id` is missing/unresolvable on the communication context, emit NO fabricated card
     unlinked_comm = {

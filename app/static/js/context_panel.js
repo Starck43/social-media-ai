@@ -5,7 +5,7 @@
  * - Listens for clicks on elements with [data-evidence-trigger] or [data-evidence-ref]
  * - Extracts data attributes: title, ref, hash, anchor, boundary, context-type, context-id
  * - Updates the #context-panel dialog DOM elements
- * - Builds and updates the [data-chat-handoff] link pointing to /app/chat?context_type=...
+ * - Builds and updates the [data-chat-handoff] link pointing to /chat?context_type=...
  * - Opens the #context-panel dialog
  */
 (function() {
@@ -54,7 +54,7 @@
             // Update chat handoff link
             const chatLink = panel.querySelector('[data-chat-handoff]');
             if (chatLink) {
-                const url = new URL('/app/chat', window.location.origin);
+                const url = new URL('/chat', window.location.origin);
                 if (contextType) url.searchParams.set('context_type', contextType);
                 if (contextId) url.searchParams.set('context_id', contextId);
                 if (boundary) url.searchParams.set('boundary', boundary);
@@ -118,7 +118,7 @@
             if (sendBtn) sendBtn.disabled = blocked;
 
             if (openFullLink) {
-                const url = new URL('/app/chat', window.location.origin);
+                const url = new URL('/chat', window.location.origin);
                 if (!ctx?.cleared && cType && cId) {
                     url.searchParams.set('context_type', cType);
                     url.searchParams.set('context_id', cId);

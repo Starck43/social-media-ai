@@ -37,14 +37,14 @@ async def test_preflight_distinguishes_operator_from_personal_action(workspace, 
     report = (await source_access.preflight(sources))[0]
     assert report.blocked_source_ids == (1, 2) and report.operator_source_ids == (1,)
     assert "администратору" in report.summary() and "авторизуйтесь" in report.summary()
-    assert report.destination == "/app/settings?tab=connections"
+    assert report.destination == "/settings?tab=connections"
     reports = await source_access.authorisation_reports(sources, required_source_ids={1, 2})
     assert len(reports) == 2
     operator = next(r for r in reports if r.owner_user_id == first.id)
     personal = next(r for r in reports if r.owner_user_id == second.id)
     assert operator.operator_count == 1 and "администратору" in operator.message
     assert "Подключите аккаунт" not in operator.message
-    assert operator.destination == "/app/settings?tab=connections"
+    assert operator.destination == "/settings?tab=connections"
     assert operator.dedup_key != personal.dedup_key
     assert personal.operator_count == 0 and "Подключите аккаунт" in personal.message
 
@@ -80,7 +80,7 @@ async def test_personal_notice_fixed_route_rechecks_membership(personal_world):
         )
         entries = await PersonalInbox(w.users[0]).entries()
         entry = next(e for e in entries if e.event.id == notice.id)
-        assert entry.destination == "/app/settings?tab=connections"
+        assert entry.destination == "/settings?tab=connections"
         assert not any(e.event.id == other_type.id for e in entries)
     with tenant_scope(w.tenants[0].id), permission_scope(w.users[1]):
         assert not any(e.event.id == notice.id for e in await PersonalInbox(w.users[1]).entries())

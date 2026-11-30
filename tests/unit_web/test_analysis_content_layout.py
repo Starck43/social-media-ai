@@ -29,8 +29,8 @@ def render(data):
     return env.get_template("web/analytics_detail.html").render(
         analysis=SimpleNamespace(id=1132, source_id=2939, analysis_date=None, llm_model=None),
         display=projection.render_analysis(data),
-        retry={"task_links": [{"url": "/app/tasks/1582", "name": "Daily task"}], "blocking": []},
-        back_url="/app/tasks/1582",
+        retry={"task_links": [{"url": "/tasks/1582", "name": "Daily task"}], "blocking": []},
+        back_url="/tasks/1582",
         back_label="К задаче",
         chain_url=None,
         platform_name="VK",
@@ -47,8 +47,8 @@ def test_empty_metrics_and_sections_do_not_obscure_saved_content():
     assert 'class="ui-card" data-metric=' not in html
     assert "Выделяющиеся моменты" not in html
     assert "Тональность текста" not in html
-    assert "/app/sources/" not in html
-    assert 'href="/app/tasks/1582"' in html
+    assert "/sources/" not in html
+    assert 'href="/tasks/1582"' in html
 
 
 def test_confirmed_zero_is_shown_after_summary():

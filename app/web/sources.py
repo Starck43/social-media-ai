@@ -1,4 +1,4 @@
-"""Sources CRUD for `/app/sources` (docs/platform/API.md).
+"""Sources CRUD for `/sources` (docs/platform/API.md).
 
 List + add + edit + toggle + delete + a per-source detail page. Sources are
 scoped to the current workspace.
@@ -322,7 +322,7 @@ async def source_add(
     # filled in (validating, so `?next=` cannot become an open redirect).
     next: str = Form(""),
 ):
-    back = safe_next(next) or "/app/sources"
+    back = safe_next(next) or "/sources"
 
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
@@ -425,11 +425,11 @@ async def source_edit(
 ):
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/app/sources", status_code=302)
+        return RedirectResponse("/sources", status_code=302)
 
     tenant_id = action_tenant_id(request, tenant_id)
 
-    denied = guard_web(request, "source", "update", back="/app/sources")
+    denied = guard_web(request, "source", "update", back="/sources")
     if denied is not None:
         return denied
 
@@ -442,14 +442,14 @@ async def source_edit(
         source = await Source.objects.get(id=source_id, tenant_id=tenant_id)
         if source is None:
             add_flash(request, "error", "Источник не найден")
-            return RedirectResponse("/app/sources", status_code=302)
+            return RedirectResponse("/sources", status_code=302)
 
         # Platform and source_type: required for full edit, optional for quick edit.
         if platform:
             platform_row = await _resolve_platform(platform)
             if platform_row is None:
                 add_flash(request, "error", f"Платформа '{platform}' не найдена")
-                return RedirectResponse("/app/sources", status_code=302)
+                return RedirectResponse("/sources", status_code=302)
         else:
             platform_row = source.platform
 
@@ -457,7 +457,7 @@ async def source_edit(
             st = SourceType.get_by_value(source_type)
             if st is None:
                 add_flash(request, "error", f"Тип источника '{source_type}' не найден")
-                return RedirectResponse("/app/sources", status_code=302)
+                return RedirectResponse("/sources", status_code=302)
         else:
             st = source.source_type
 
@@ -471,7 +471,7 @@ async def source_edit(
             )
             if dup is not None and dup.id != source.id:
                 add_flash(request, "error", "Источник с таким ID уже существует")
-                return RedirectResponse("/app/sources", status_code=302)
+                return RedirectResponse("/sources", status_code=302)
 
         # Selection is not a source property; saving drops the removed key.
         params = dict(source.params or {})
@@ -481,7 +481,7 @@ async def source_edit(
         if mode:
             if mode not in dict(COLLECTION_MODES):
                 add_flash(request, "error", f"Неизвестный режим сбора: {mode}")
-                return RedirectResponse("/app/sources", status_code=302)
+                return RedirectResponse("/sources", status_code=302)
             params["mode"] = mode
 
         # An empty box means "fall back to the workspace owner", so the key is
@@ -492,7 +492,7 @@ async def source_edit(
             owner_id, owner_error = _validate_token_owner(token_owner, member_ids)
             if owner_error:
                 add_flash(request, "error", owner_error)
-                return RedirectResponse("/app/sources", status_code=302)
+                return RedirectResponse("/sources", status_code=302)
             if owner_id is None:
                 params.pop("token_owner", None)
             else:
@@ -514,10 +514,10 @@ async def source_edit(
                 "error",
                 "Сначала уберите выбор Telegram-аккаунта в настройках источника, затем измените цель и выберите аккаунт заново.",
             )
-            return RedirectResponse(f"/app/sources/{source_id}", status_code=303)
+            return RedirectResponse(f"/sources/{source_id}", status_code=303)
 
     add_flash(request, "success", "Источник обновлён")
-    return RedirectResponse(f"/app/sources/{source_id}", status_code=302)
+    return RedirectResponse(f"/sources/{source_id}", status_code=302)
 
 
 @router.post("/{source_id}/toggle")
@@ -529,11 +529,11 @@ async def source_toggle(
 ):
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse(f"/app/sources/{source_id}", status_code=302)
+        return RedirectResponse(f"/sources/{source_id}", status_code=302)
 
     tenant_id = action_tenant_id(request, tenant_id)
 
-    denied = guard_web(request, "source", "update", back=f"/app/sources/{source_id}")
+    denied = guard_web(request, "source", "update", back=f"/sources/{source_id}")
     if denied is not None:
         return denied
 
@@ -543,12 +543,12 @@ async def source_toggle(
         source = await Source.objects.get(id=source_id, tenant_id=tenant_id)
         if source is None:
             add_flash(request, "error", "Источник не найден")
-            return RedirectResponse(f"/app/sources/{source_id}", status_code=302)
+            return RedirectResponse(f"/sources/{source_id}", status_code=302)
 
         await Source.objects.update_by_id(source.id, is_active=not source.is_active)
     action = "активирован" if not source.is_active else "деактивирован"
     add_flash(request, "success", f"Источник '{source.name}' {action}")
-    return RedirectResponse(f"/app/sources/{source_id}", status_code=302)
+    return RedirectResponse(f"/sources/{source_id}", status_code=302)
 
 
 @router.get("/{source_id}")
@@ -926,7 +926,7 @@ def _window_human_label(bounds: tuple) -> str:
 
 
 # How many collect runs to scan for a source's history. Deep enough to show a
-# weekly rhythm; the queue page (`/app/jobs`) is the place to debug the schedule
+# weekly rhythm; the queue page (`/jobs`) is the place to debug the schedule
 # itself, so this is a history strip, not a log viewer.
 COLLECTION_HISTORY_LIMIT = 8
 # Raw items shown per unanalysed run in «Что собрано». Enough to recognise what
@@ -1099,13 +1099,13 @@ async def source_collect_now(
     """
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse(f"/app/sources/{source_id}", status_code=302)
+        return RedirectResponse(f"/sources/{source_id}", status_code=302)
 
     tenant_id = action_tenant_id(request, tenant_id)
 
     # Collection costs LLM money and writes rows — the same right as running a
     # task, not the weaker "can edit the source row".
-    denied = guard_web(request, "source", "analyze", back=f"/app/sources/{source_id}")
+    denied = guard_web(request, "source", "analyze", back=f"/sources/{source_id}")
     if denied is not None:
         return denied
 
@@ -1116,7 +1116,7 @@ async def source_collect_now(
         source = await Source.objects.get(id=source_id, tenant_id=tenant_id)
         if source is None:
             add_flash(request, "error", "Источник не найден")
-            return RedirectResponse("/app/sources", status_code=302)
+            return RedirectResponse("/sources", status_code=302)
 
         # Resolve the content window the same way the handlers do, so a forced
         # collect from the source page honours the task's configured dates
@@ -1132,7 +1132,7 @@ async def source_collect_now(
             )
         except SourceJobBusy:
             add_flash(request, "info", "По источнику уже есть задача сбора или анализа в очереди либо в работе")
-            return RedirectResponse(f"/app/sources/{source_id}", status_code=302)
+            return RedirectResponse(f"/sources/{source_id}", status_code=302)
 
     name = source.name
     if not outcome:
@@ -1145,7 +1145,7 @@ async def source_collect_now(
     # No `?job_id=` here: the run modal lives on the tasks page, so the parameter
     # would only produce a URL that renders nothing. The flash carries the result
     # and the «Что собрано» block on this very page now shows the run.
-    return RedirectResponse(f"/app/sources/{source_id}", status_code=302)
+    return RedirectResponse(f"/sources/{source_id}", status_code=302)
 
 
 @router.post("/{source_id}/analyze")
@@ -1164,11 +1164,11 @@ async def source_analyze_now(
     """
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse(f"/app/sources/{source_id}", status_code=302)
+        return RedirectResponse(f"/sources/{source_id}", status_code=302)
 
     tenant_id = action_tenant_id(request, tenant_id)
 
-    denied = guard_web(request, "source", "analyze", back=f"/app/sources/{source_id}")
+    denied = guard_web(request, "source", "analyze", back=f"/sources/{source_id}")
     if denied is not None:
         return denied
 
@@ -1181,12 +1181,12 @@ async def source_analyze_now(
         source = await Source.objects.get(id=source_id, tenant_id=tenant_id)
         if source is None:
             add_flash(request, "error", "Источник не найден")
-            return RedirectResponse("/app/sources", status_code=302)
+            return RedirectResponse("/sources", status_code=302)
 
         running = await _source_has_running_job(source_id)
         if running["collect"] or running["analyze"]:
             add_flash(request, "info", "По источнику уже есть задача сбора или анализа в очереди либо в работе")
-            return RedirectResponse(f"/app/sources/{source_id}", status_code=302)
+            return RedirectResponse(f"/sources/{source_id}", status_code=302)
 
         # Preview, reset and worker execution must use the same configured
         # window. Do not reset unrelated historical rows or report an empty
@@ -1201,7 +1201,7 @@ async def source_analyze_now(
             add_flash(
                 request, "info", "В настроенном периоде нет сырых материалов для анализа. Проверьте период и сбор."
             )
-            return RedirectResponse(f"/app/sources/{source_id}", status_code=302)
+            return RedirectResponse(f"/sources/{source_id}", status_code=302)
 
         session = new_session()
         job = None
@@ -1220,7 +1220,7 @@ async def source_analyze_now(
                 )
         except SourceJobBusy:
             add_flash(request, "info", "По источнику уже есть задача сбора или анализа в очереди либо в работе")
-            return RedirectResponse(f"/app/sources/{source_id}", status_code=302)
+            return RedirectResponse(f"/sources/{source_id}", status_code=302)
         finally:
             await session.close()
 
@@ -1238,7 +1238,7 @@ async def source_analyze_now(
             f"Сброшено {reset_count} записей(ей) из «досрочного выхода» — будут проанализированы заново",
         )
     add_flash(request, "success", f"Анализ по источнику «{name}» запущен")
-    return RedirectResponse(f"/app/sources/{source_id}", status_code=302)
+    return RedirectResponse(f"/sources/{source_id}", status_code=302)
 
 
 @router.post("/{source_id}/delete-unprocessed")
@@ -1249,7 +1249,7 @@ async def source_delete_unprocessed(
     tenant_id: int | None = Form(default=None),
 ):
     """Remove raw staged content for one source; analytics remain unchanged."""
-    back = f"/app/sources/{source_id}"
+    back = f"/sources/{source_id}"
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
         return RedirectResponse(back, status_code=302)
@@ -1263,7 +1263,7 @@ async def source_delete_unprocessed(
     active_tenant_id = action_tenant_id(request, tenant_id)
     if type(active_tenant_id) is not int or active_tenant_id <= 0:
         add_flash(request, "error", "Не удалось определить workspace источника")
-        return RedirectResponse("/app/sources", status_code=302)
+        return RedirectResponse("/sources", status_code=302)
 
     from app.core.database import new_session
     from app.core.tenant_context import tenant_scope
@@ -1279,7 +1279,7 @@ async def source_delete_unprocessed(
                 source = await Source.objects.get(id=source_id, tenant_id=active_tenant_id, session=session)
                 if source is None:
                     add_flash(request, "error", "Источник не найден")
-                    return RedirectResponse("/app/sources", status_code=302)
+                    return RedirectResponse("/sources", status_code=302)
                 running = await _source_has_running_job(source_id)
                 if running["collect"] or running["analyze"]:
                     add_flash(
@@ -1308,11 +1308,11 @@ async def source_delete(
 ):
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/app/sources", status_code=302)
+        return RedirectResponse("/sources", status_code=302)
 
     tenant_id = action_tenant_id(request, tenant_id)
 
-    denied = guard_web(request, "source", "delete", back="/app/sources")
+    denied = guard_web(request, "source", "delete", back="/sources")
     if denied is not None:
         return denied
 
@@ -1327,7 +1327,7 @@ async def source_delete(
                 source = await Source.objects.get(id=source_id, tenant_id=tenant_id, session=session)
                 if source is None:
                     add_flash(request, "error", "Источник не найден")
-                    return RedirectResponse("/app/sources", status_code=302)
+                    return RedirectResponse("/sources", status_code=302)
 
                 # An orphan lane may be deleted once nothing reads it. A paused
                 # task's final explicit link is not an orphan: resume would
@@ -1343,7 +1343,7 @@ async def source_delete(
             "error",
             "Не удалось проверить связи задач источника; проверьте или удалите связанную задачу перед удалением источника",
         )
-        return RedirectResponse(f"/app/sources/{source_id}", status_code=302)
+        return RedirectResponse(f"/sources/{source_id}", status_code=302)
     finally:
         await session.close()
 
@@ -1370,11 +1370,11 @@ async def source_delete(
                     f"Источник — единственный у задач {names}: выберите им другие источники "
                     "или удалите эти задачи, прежде чем удалять источник",
                 )
-        return RedirectResponse(f"/app/sources/{source_id}", status_code=302)
+        return RedirectResponse(f"/sources/{source_id}", status_code=302)
 
     if removal is None:
         add_flash(request, "error", "Источник не найден")
-        return RedirectResponse("/app/sources", status_code=302)
+        return RedirectResponse("/sources", status_code=302)
 
     add_flash(request, "success", f"Источник '{removal.name}' удалён вместе с его аналитикой")
-    return RedirectResponse("/app/sources", status_code=302)
+    return RedirectResponse("/sources", status_code=302)

@@ -66,7 +66,7 @@ async def _ingest_fixture(workspace, provider, channel, sender, contact_id=None)
             )
         return connection.id, {
             "id": item.message.id,
-            "url": f"/app/communications?thread_id={item.thread.id}",
+            "url": f"/communications?thread_id={item.thread.id}",
         }
 
 

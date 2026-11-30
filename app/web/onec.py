@@ -18,7 +18,7 @@ from .deps import add_flash, ensure_csrf, render
 from .settings import _personal_access
 
 router = APIRouter(prefix="/settings/onec")
-BACK = "/app/settings/onec"
+BACK = "/settings/onec"
 MAX_FORM_BYTES = 65536
 
 

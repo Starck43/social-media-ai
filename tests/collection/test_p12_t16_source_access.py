@@ -152,7 +152,7 @@ async def test_preflight_reports_blocking_and_service_only_platforms(workspace, 
     report = reports[0]
     assert report.blocked_source_ids == (1,)
     assert report.service_only_source_ids == (2,)
-    assert report.destination == "/app/connections/vk/authorize?next=/app/sources"
+    assert report.destination == "/connections/vk/authorize?next=/sources"
     assert 3 not in report.owners_by_source
 
 
@@ -191,7 +191,7 @@ async def test_authorisation_report_names_platform_count_and_owner(workspace, ma
     assert report.owner_user_id == owner.id
     assert report.source_count == 2
     assert "2" in report.message and "ВКонтакте" in report.message
-    assert report.destination.endswith("/authorize?next=/app/sources")
+    assert report.destination.endswith("/authorize?next=/sources")
     assert report.dedup_key == f"source-auth-required:vk:{owner.id}"
 
 

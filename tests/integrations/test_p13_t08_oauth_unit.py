@@ -166,7 +166,7 @@ def _setup_oauth_catalog(monkeypatch: pytest.MonkeyPatch):
         revoke_url="https://oauth.bitrix.info/oauth/revoke/",
         scopes=("crm", "user"),
         pkce=True,
-        redirect_path="/app/settings/oauth/bitrix24/callback",
+        redirect_path="/settings/oauth/bitrix24/callback",
         allowed_hosts=("oauth.bitrix.info", "*.bitrix24.ru", "*.bitrix24.com"),
     )
     monkeypatch.setitem(RUNTIME_OAUTH_METHODS, "bitrix24", test_method)

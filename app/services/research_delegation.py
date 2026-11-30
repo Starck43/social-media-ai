@@ -1048,7 +1048,7 @@ async def execute_delegated_research(
                 "target": "bitrix24",
                 "state": "draft_only",
                 "requires_command_approval": True,
-                "approval_url": "/app/commands",
+                "approval_url": "/commands",
                 "title": str(raw_b24.get("title") or f"Черновик отчёта для Bitrix24: {goal[:80]}")[:160],
                 "body_preview": str(raw_b24.get("body_preview") or summary_text[:500]),
                 "citations_count": len(citations),
@@ -1070,7 +1070,7 @@ async def execute_delegated_research(
             "external_writes_performed": 0,
             "approval_routes": {
                 "digest_send": f"/api/v1/tasks/{task_id}/runs/{job_id}/digest/send?confirmed=true",
-                "commands_ledger": "/app/commands",
+                "commands_ledger": "/commands",
             },
             "bitrix24_draft": bitrix24_draft,
             "tokens_used": int(raw.get("tokens_used") or 900),
@@ -1228,8 +1228,8 @@ def project_delegated_run_for_workspace(
         + int(int(delegation.get("workflow_version") or 1) == DELEGATION_WORKFLOW_VERSION_WEB),
         "steps": projected_steps,
         "can_cancel": bool(can_cancel and is_active),
-        "cancel_url": f"/app/chat/workspace/tasks/{task_id}/cancel" if (can_cancel and is_active) else None,
-        "task_url": f"/app/tasks/{task_id}",
+        "cancel_url": f"/chat/workspace/tasks/{task_id}/cancel" if (can_cancel and is_active) else None,
+        "task_url": f"/tasks/{task_id}",
     }
 
 

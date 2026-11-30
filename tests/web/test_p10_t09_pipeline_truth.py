@@ -207,6 +207,6 @@ def test_denied_jobs_do_not_render_injected_activity_or_preview(pipeline):
     pipeline.offer["jobs"] = False
     html = render(pipeline, value)
     assert "Предпросмотр" not in html and "не общее число" not in html
-    assert 'href="/app/jobs"' not in html
+    assert 'href="/jobs"' not in html
     assert "Нет ожидающих или выполняющихся заданий" not in html
     assert "сохранено материалов" in html

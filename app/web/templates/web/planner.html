@@ -32,8 +32,8 @@
             <h2 id="edit-heading" class="text-lg font-semibold">Изменить задачу №{{ editing.id }}</h2>
             <button type="button" class="ui-button ui-button-icon ui-button-quiet" @click="editOpen = false" aria-label="Свернуть форму редактирования" title="Свернуть">{{ icon('chevron-up') }}</button>
         </div>
-        {% if perms and perms.can("agenttask", "create") %}<a class="ui-control inline-flex min-h-[44px] items-center" href="/app/tasks?create=1&planner_id={{ editing.id }}">Поручить агенту</a>{% endif %}
-        <form method="post" action="/app/planner/{{ editing.id }}/edit" class="space-y-4">
+        {% if perms and perms.can("agenttask", "create") %}<a class="ui-control inline-flex min-h-[44px] items-center" href="/tasks?create=1&planner_id={{ editing.id }}">Поручить агенту</a>{% endif %}
+        <form method="post" action="/planner/{{ editing.id }}/edit" class="space-y-4">
             <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ editing.version }}">
             <label class="block">Название<input class="ui-control w-full mt-2" name="title" maxlength="500" required value="{{ editing.title }}"></label>
             <label class="block">Описание<textarea class="ui-control w-full mt-2" name="description" maxlength="20000" rows="3">{{ editing.description }}</textarea></label>
@@ -49,7 +49,7 @@
             </div>
             <button class="ui-control min-h-[44px]" type="submit">Сохранить изменения</button>
         </form>
-        <form method="post" action="/app/planner/{{ editing.id }}/reschedule" class="space-y-4 border-t border-slate-200 dark:border-slate-700 pt-4">
+        <form method="post" action="/planner/{{ editing.id }}/reschedule" class="space-y-4 border-t border-slate-200 dark:border-slate-700 pt-4">
             <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ editing.version }}">
             <input type="hidden" name="scope" value="occurrence">
             <h3 class="font-semibold">Перенести только эту задачу</h3>
@@ -61,7 +61,7 @@
             </div>
             <button class="ui-control min-h-[44px]" type="submit">Перенести только эту задачу</button>
         </form>
-        <form method="post" action="/app/planner/{{ editing.id }}/reschedule" class="space-y-4 border-t border-slate-200 dark:border-slate-700 pt-4">
+        <form method="post" action="/planner/{{ editing.id }}/reschedule" class="space-y-4 border-t border-slate-200 dark:border-slate-700 pt-4">
             <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ editing.version }}">
             <h3 class="font-semibold">Перенести срок / изменить правило серии</h3>
             <p class="ui-muted text-sm">Укажите либо дату, либо время ISO 8601 со смещением. Новый срок начинает отсчёт COUNT заново; завершённые задачи не меняются.</p>
@@ -74,12 +74,12 @@
             <input type="hidden" name="scope" value="series">
             <button class="ui-control min-h-[44px]" type="submit">Перенести эту и будущие задачи</button>
         </form>
-        <a class="ui-control inline-flex min-h-[44px]" href="/app/planner">Вернуться к списку</a>
+        <a class="ui-control inline-flex min-h-[44px]" href="/planner">Вернуться к списку</a>
         <section id="reminders" class="space-y-4 border-t border-slate-200 dark:border-slate-700 pt-4" aria-labelledby="reminders-heading">
             <h3 id="reminders-heading" class="font-semibold">Напоминания для вас</h3>
             <p class="ui-muted text-sm">Напоминания доставляются через общий центр уведомлений. Недоступный канал сохраняет напоминание и показывает состояние доставки.</p>
             {% if can_remind %}
-            <form method="post" action="/app/planner-reminders/{{ editing.id }}/create" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <form method="post" action="/planner-reminders/{{ editing.id }}/create" class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <label>Когда<select class="ui-control w-full mt-2" name="preset" required><option value="day">За 1 день</option><option value="week">За 1 неделю</option><option value="month">За 1 месяц</option><option value="custom">Своя дата и время</option></select></label>
                 <label>Своя дата и время · ISO 8601<input class="ui-control w-full mt-2" name="remind_at" placeholder="2026-11-10T09:00:00+03:00"></label>
@@ -96,9 +96,9 @@
                     {% if reminder.last_error %}<p class="text-amber-700 dark:text-amber-300" role="status">Напоминание: {{ reminder_error_labels.get(reminder.last_error, 'Не удалось запланировать доставку') }}</p>{% endif %}
                     {% if can_remind and reminder.state in ['pending', 'deferred', 'delivered'] %}
                     <div class="flex flex-wrap gap-2">
-                        <form method="post" action="/app/planner-reminders/{{ reminder.id }}/snooze" class="flex gap-2"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ reminder.version }}"><label class="sr-only" for="snooze-{{ reminder.id }}">Отложить</label><select id="snooze-{{ reminder.id }}" class="ui-control" name="preset"><option value="hour">На 1 час</option><option value="day">На 1 день</option><option value="week">На 1 неделю</option></select><button class="ui-control min-h-[44px]" type="submit">Отложить</button></form>
-                        <form method="post" action="/app/planner-reminders/{{ reminder.id }}/reschedule" class="flex gap-2"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ reminder.version }}"><label class="sr-only" for="reschedule-{{ reminder.id }}">Перенести напоминание</label><input id="reschedule-{{ reminder.id }}" class="ui-control" name="remind_at" required placeholder="2026-11-10T09:00:00+03:00"><button class="ui-control min-h-[44px]" type="submit">Перенести</button></form>
-                        <form method="post" action="/app/planner-reminders/{{ reminder.id }}/cancel"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ reminder.version }}"><button class="ui-control min-h-[44px]" type="submit">Отменить</button></form>
+                        <form method="post" action="/planner-reminders/{{ reminder.id }}/snooze" class="flex gap-2"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ reminder.version }}"><label class="sr-only" for="snooze-{{ reminder.id }}">Отложить</label><select id="snooze-{{ reminder.id }}" class="ui-control" name="preset"><option value="hour">На 1 час</option><option value="day">На 1 день</option><option value="week">На 1 неделю</option></select><button class="ui-control min-h-[44px]" type="submit">Отложить</button></form>
+                        <form method="post" action="/planner-reminders/{{ reminder.id }}/reschedule" class="flex gap-2"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ reminder.version }}"><label class="sr-only" for="reschedule-{{ reminder.id }}">Перенести напоминание</label><input id="reschedule-{{ reminder.id }}" class="ui-control" name="remind_at" required placeholder="2026-11-10T09:00:00+03:00"><button class="ui-control min-h-[44px]" type="submit">Перенести</button></form>
+                        <form method="post" action="/planner-reminders/{{ reminder.id }}/cancel"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ reminder.version }}"><button class="ui-control min-h-[44px]" type="submit">Отменить</button></form>
                     </div>
                     {% endif %}
                 </li>
@@ -115,7 +115,7 @@
             {% for item in group %}
             <article class="planner-task border-t border-slate-200 dark:border-slate-700" aria-labelledby="task-{{ item.id }}">
                 {% if can_update and item.status not in ['done','cancelled'] %}
-                <form method="post" action="/app/planner/{{ item.id }}/complete" class="planner-complete"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ item.version }}"><button type="submit" aria-label="Завершить: {{ item.title }}" title="Завершить задачу"><span aria-hidden="true"></span></button></form>
+                <form method="post" action="/planner/{{ item.id }}/complete" class="planner-complete"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ item.version }}"><button type="submit" aria-label="Завершить: {{ item.title }}" title="Завершить задачу"><span aria-hidden="true"></span></button></form>
                 {% endif %}
                 <div class="planner-task-content">
                     <h3 id="task-{{ item.id }}" class="font-semibold break-words">{{ item.title }}</h3>
@@ -125,10 +125,10 @@
                     {% if item.description %}<p class="break-words whitespace-pre-wrap">{{ item.description }}</p>{% endif %}
                 </div>
                 <div class="planner-task-actions">
-                    {% if perms and perms.can("agenttask", "create") and item.status not in ['done','cancelled'] %}<a class="planner-delegate" href="/app/tasks?create=1&amp;planner_id={{ item.id }}">Поручить агенту</a>{% endif %}
+                    {% if perms and perms.can("agenttask", "create") and item.status not in ['done','cancelled'] %}<a class="planner-delegate" href="/tasks?create=1&amp;planner_id={{ item.id }}">Поручить агенту</a>{% endif %}
                     <div class="flex flex-wrap items-center gap-1" aria-label="Действия с задачей">
-                    {% if can_update and item.status not in ['done','cancelled'] %}{% if editing and editing.id == item.id %}<button type="button" class="ui-button ui-button-icon ui-button-quiet" @click="editOpen = !editOpen" :aria-label="editOpen ? 'Свернуть редактирование' : 'Развернуть редактирование'" :title="editOpen ? 'Свернуть' : 'Развернуть'">{{ icon('settings') }}</button>{% else %}<a class="ui-button ui-button-icon ui-button-quiet" href="/app/planner/{{ item.id }}/edit" aria-label="Изменить задачу: {{ item.title }}" title="Изменить">{{ icon('settings') }}</a>{% endif %}{% endif %}
-                    {% if can_delete %}<form method="post" action="/app/planner/{{ item.id }}/delete" data-confirm="Удалить задачу, её следующие повторы и подзадачи? Для корня серии удалится вся серия."><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ item.version }}"><button type="submit" class="ui-button ui-button-icon ui-button-quiet" aria-label="Удалить: {{ item.title }}" title="Удалить">{{ icon('close') }}</button></form>{% endif %}
+                    {% if can_update and item.status not in ['done','cancelled'] %}{% if editing and editing.id == item.id %}<button type="button" class="ui-button ui-button-icon ui-button-quiet" @click="editOpen = !editOpen" :aria-label="editOpen ? 'Свернуть редактирование' : 'Развернуть редактирование'" :title="editOpen ? 'Свернуть' : 'Развернуть'">{{ icon('settings') }}</button>{% else %}<a class="ui-button ui-button-icon ui-button-quiet" href="/planner/{{ item.id }}/edit" aria-label="Изменить задачу: {{ item.title }}" title="Изменить">{{ icon('settings') }}</a>{% endif %}{% endif %}
+                    {% if can_delete %}<form method="post" action="/planner/{{ item.id }}/delete" data-confirm="Удалить задачу, её следующие повторы и подзадачи? Для корня серии удалится вся серия."><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ item.version }}"><button type="submit" class="ui-button ui-button-icon ui-button-quiet" aria-label="Удалить: {{ item.title }}" title="Удалить">{{ icon('close') }}</button></form>{% endif %}
                     </div>
                 </div>
             </article>
@@ -136,7 +136,7 @@
         </div>
     {% endfor %}
     </section>
-    {% if next_before_id %}<a class="ui-button inline-flex min-h-[44px]" href="/app/planner?view={{ view | urlencode }}&amp;before_id={{ next_before_id }}">Следующие задачи</a>{% endif %}
+    {% if next_before_id %}<a class="ui-button inline-flex min-h-[44px]" href="/planner?view={{ view | urlencode }}&amp;before_id={{ next_before_id }}">Следующие задачи</a>{% endif %}
 
     <div x-show="taskModalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" @keydown.escape.window="taskModalOpen = false">
         <section class="task-create-modal ui-card" role="dialog" aria-modal="true" aria-labelledby="task-create-title">
@@ -153,7 +153,7 @@
                 <label class="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800"><input type="radio" value="analytics" x-model="taskType" class="mt-1"><span><strong>Аналитика соцсетей</strong><span class="ui-muted block text-sm">Выберите сценарий анализа и параметры результата.</span></span></label>
                 {% endif %}
             </fieldset>
-            <form x-show="taskType === 'personal' || taskType === 'team'" method="post" action="/app/planner" class="mt-5 space-y-4">
+            <form x-show="taskType === 'personal' || taskType === 'team'" method="post" action="/planner" class="mt-5 space-y-4">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <label class="block text-sm font-medium">Название<input class="ui-control mt-2 w-full" name="title" required maxlength="500" placeholder="Что нужно сделать?"></label>
                 <label class="block text-sm font-medium">Описание<textarea class="ui-control mt-2 w-full" name="description" rows="3" maxlength="20000"></textarea></label>
@@ -166,7 +166,7 @@
                 <button type="submit" class="ui-button ui-button-primary">Создать дело</button>
             </form>
             {% if can_create_agent_task %}
-            <form x-show="taskType === 'social' || taskType === 'analytics'" method="post" action="/app/tasks" class="mt-5 space-y-4">
+            <form x-show="taskType === 'social' || taskType === 'analytics'" method="post" action="/tasks" class="mt-5 space-y-4">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <input type="hidden" name="job_type" :value="taskType === 'social' ? 'collect' : 'analyze'">
                 <input type="hidden" name="cron_custom" value="@once">

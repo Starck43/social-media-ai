@@ -131,7 +131,7 @@ async def _mapped_task_ids(session, namespace, legacy_ids):
 
 def _agent_card_href(task_id, mapped):
     canonical = mapped.get(task_id)
-    return f"/app/task-hub/items/{canonical}" if canonical is not None else f"/app/tasks/{task_id}"
+    return f"/task-hub/items/{canonical}" if canonical is not None else f"/tasks/{task_id}"
 
 
 async def _agent_page(session, start_utc, end_utc, after=None):
@@ -232,9 +232,9 @@ async def calendar_view(
                                     "title": task.title,
                                     "kind_label": "Срок",
                                     "href": (
-                                        f"/app/task-hub/items/{canonical}"
+                                        f"/task-hub/items/{canonical}"
                                         if canonical is not None
-                                        else f"/app/planner/{task.id}/edit"
+                                        else f"/planner/{task.id}/edit"
                                     ),
                                     **calendar_schedule(when, zone),
                                 }
@@ -262,7 +262,7 @@ async def calendar_view(
                                     "title": title,
                                     "kind_label": "Событие",
                                     "href": None,
-                                    "settings_href": "/app/settings?tab=connections",
+                                    "settings_href": "/settings?tab=connections",
                                     **calendar_schedule(when, zone),
                                 }
                             )
@@ -280,7 +280,7 @@ async def calendar_view(
                                     "title": row["title"],
                                     "kind_label": "Событие",
                                     "href": None,
-                                    "settings_href": "/app/settings?tab=connections",
+                                    "settings_href": "/settings?tab=connections",
                                     **calendar_schedule(row["when"], zone),
                                 }
                             )
@@ -384,7 +384,7 @@ async def apply_result(agent_id, job_id, expected_version, *, operation, annotat
         note = annotation.strip()
         if not note:
             raise ValueError("annotation_required")
-        description = f"{task.description}\n\n{note}\n/app/tasks/{agent_id} (Job #{job_id})".strip()
+        description = f"{task.description}\n\n{note}\n/tasks/{agent_id} (Job #{job_id})".strip()
         return await planner_service.update(
             task.id,
             TaskUpdate(expected_version=expected_version, scope="occurrence", description=description),
@@ -406,7 +406,7 @@ async def quick_origin(*, origin=None, origin_id=None, boundary="cloud", thread_
         from app.services.knowledge.documents import document_service
 
         await document_service.get(origin_id, boundary=boundary, session=session)
-        href = f"/app/documents/manage/{origin_id}?boundary={boundary}"
+        href = f"/documents/manage/{origin_id}?boundary={boundary}"
     else:
         from app.models.communications.message import UnifiedMessage
         from app.services.communications.inbox import get_thread_detail
@@ -425,7 +425,7 @@ async def quick_origin(*, origin=None, origin_id=None, boundary="cloud", thread_
         )
         if message is None or message.is_unavailable:
             raise PlannerUnavailable("origin_unavailable")
-        href = f"/app/communications?thread_id={thread_id}"
+        href = f"/communications?thread_id={thread_id}"
     return {"kind": origin, "id": origin_id, "href": href}
 
 

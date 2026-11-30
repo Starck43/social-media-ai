@@ -9,7 +9,7 @@ Covers:
   - T04.2: Imprecise date detection and human confirmation gate
   - T04.3: StrictUndefined Jinja2 template rendering for web/communications.html and web/followups.html
   - T04.3: FastAPI router endpoints for /communications and /followups
-  - Reachability: `/app/communications` and `/app/followups` are registered in the application.
+  - Reachability: `/communications` and `/followups` are registered in the application.
 """
 
 from __future__ import annotations
@@ -83,7 +83,7 @@ def _build_base_template_context() -> dict[str, Any]:
         "memberships": [],
         "unread_notifications": 0,
         "nav": [
-            NS(key="dashboard", href="/app/", label="Дашборд", ready=True, icon="home"),
+            NS(key="dashboard", href="/", label="Дашборд", ready=True, icon="home"),
             NS(key="communications", href="#", label="Коммуникации", ready=False, icon="chat"),
             NS(key="followups", href="#", label="Фоллоу-апы", ready=False, icon="clock"),
         ],
@@ -400,14 +400,14 @@ def test_communications_and_followups_are_registered():
 
     This test used to assert the opposite — that the routers were absent from
     `app/web/__init__.py` and the nav entries stayed `ready=False` — which
-    locked in a 404 for `/app/communications` and `/app/followups`. P12-T09
+    locked in a 404 for `/communications` and `/followups`. P12-T09
     activated them; the application-level check lives in
     `tests/web/test_p12_routes.py`.
     """
     nav_text = (ROOT / "app/web/nav.py").read_text()
     init_text = (ROOT / "app/web/__init__.py").read_text()
 
-    assert '"/app/communications"' in nav_text
-    assert '"/app/followups"' in nav_text
+    assert '"/communications"' in nav_text
+    assert '"/followups"' in nav_text
     assert "communications_router" in init_text
     assert "followups_router" in init_text

@@ -68,7 +68,7 @@ def classify(evidence: SocialEvidence) -> AttentionItem:
         priority_basis="deterministic_title_v1",
         freshness=evidence.observed_at,
         allowed_actions=(
-            AttentionAction("open_evidence", "Открыть свидетельства", f"/app/analytics/{evidence.analysis_id}"),
+            AttentionAction("open_evidence", "Открыть свидетельства", f"/analytics/{evidence.analysis_id}"),
         ),
         data_boundary=evidence.data_boundary,
     )

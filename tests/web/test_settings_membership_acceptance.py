@@ -79,9 +79,9 @@ async def test_owner_can_disable_member_through_settings_endpoint(settings_clien
     membership = await _membership(tenant_ids[0], member.id)
 
     await _login(client, owner.username)
-    token = await _csrf(client, "/app/settings?tab=team")
+    token = await _csrf(client, "/settings?tab=team")
     response = await client.post(
-        f"/app/settings/members/{membership.id}/disable",
+        f"/settings/members/{membership.id}/disable",
         data={"_csrf": token},
     )
 
@@ -111,9 +111,9 @@ async def test_self_role_and_workspace_admin_restrictions(settings_client, home,
     second_row = await _assign_role(tenant_id, second_admin.id, "admin")
 
     await _login(client, owner.username)
-    token = await _csrf(client, "/app/settings?tab=team")
+    token = await _csrf(client, "/settings?tab=team")
     response = await client.post(
-        f"/app/settings/members/{owner_membership.id}/role",
+        f"/settings/members/{owner_membership.id}/role",
         data={"role": "viewer", "_csrf": token},
     )
     assert response.status_code == 200
@@ -121,9 +121,9 @@ async def test_self_role_and_workspace_admin_restrictions(settings_client, home,
     assert (await _stored_membership(tenant_id, owner_membership.id)).role_id == owner_role.id
 
     await _login(client, first_admin.username)
-    token = await _csrf(client, "/app/settings?tab=team")
+    token = await _csrf(client, "/settings?tab=team")
     response = await client.post(
-        f"/app/settings/members/{second_row.id}/role",
+        f"/settings/members/{second_row.id}/role",
         data={"role": "manager", "_csrf": token},
     )
     assert response.status_code == 200
@@ -131,7 +131,7 @@ async def test_self_role_and_workspace_admin_restrictions(settings_client, home,
     assert (await _stored_membership(tenant_id, second_row.id)).role_id == admin_role.id
 
     response = await client.post(
-        f"/app/settings/members/{owner_membership.id}/disable",
+        f"/settings/members/{owner_membership.id}/disable",
         data={"_csrf": token},
     )
     assert response.status_code == 200
@@ -152,7 +152,7 @@ async def test_revoked_admin_cannot_finish_inflight_team_mutation(settings_clien
     admin_membership = await _assign_role(tenant_id, admin.id, "admin")
     target_membership = await _membership(tenant_id, target.id)
     await _login(client, admin.username)
-    token = await _csrf(client, "/app/settings?tab=team")
+    token = await _csrf(client, "/settings?tab=team")
 
     lock_waiting = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -170,7 +170,7 @@ async def test_revoked_admin_cannot_finish_inflight_team_mutation(settings_clien
         try:
             request_task = asyncio.create_task(
                 client.post(
-                    f"/app/settings/members/{target_membership.id}/disable",
+                    f"/settings/members/{target_membership.id}/disable",
                     data={"_csrf": token},
                 )
             )
@@ -203,7 +203,7 @@ async def test_database_failure_rolls_back_team_role_change(settings_client, hom
     target = await actor(home, "viewer")
     membership = await _membership(tenant_ids[0], target.id)
     await _login(client, owner.username)
-    token = await _csrf(client, "/app/settings?tab=team")
+    token = await _csrf(client, "/settings?tab=team")
     injected = False
 
     def fail_membership_update(connection, cursor, statement, parameters, context, executemany):
@@ -216,7 +216,7 @@ async def test_database_failure_rolls_back_team_role_change(settings_client, hom
     event.listen(async_engine.sync_engine, "before_cursor_execute", fail_membership_update)
     try:
         response = await client.post(
-            f"/app/settings/members/{membership.id}/role",
+            f"/settings/members/{membership.id}/role",
             data={"role": "manager", "_csrf": token},
         )
     finally:

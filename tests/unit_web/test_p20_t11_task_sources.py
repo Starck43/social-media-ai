@@ -122,7 +122,7 @@ async def test_source_consent_post_calls_owner_service_and_never_requests_write(
     response = await source_client.client.post("/task-hub/sources/3", data={"_csrf": "ok", "enabled": enabled})
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/app/task-hub/sources"
+    assert response.headers["location"] == "/task-hub/sources"
     source_client.service.configure.assert_awaited_once_with(3, enabled=enabled == "yes", selected=selected)
 
 
@@ -179,7 +179,7 @@ async def test_today_keeps_unavailable_connected_task_source_visible(state, capt
 
     item = next(row for row in section.items if row["kind"] == "external_task_source")
     assert item["stale_or_unavailable"] is True
-    assert item["href"] == "/app/task-hub/sources"
+    assert item["href"] == "/task-hub/sources"
     assert caption in item["title"].lower()
     assert repository.requested_limit == 5
 

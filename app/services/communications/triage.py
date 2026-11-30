@@ -528,7 +528,7 @@ def build_thread_proposals(
                     "contact_id": contact_id,
                 },
                 target_service="workspace.planner",
-                target_route="/app/tasks",
+                target_route="/tasks",
             ),
         )
 
@@ -560,7 +560,7 @@ def build_thread_proposals(
                     "purpose": "transactional",
                 },
                 target_service="communications.reply.create_reply_draft",
-                target_route="/app/communications/reply",
+                target_route="/communications/reply",
             )
         )
 
@@ -580,7 +580,7 @@ def build_thread_proposals(
                 "contact_id": contact_id,
             },
             target_service="workspace.planner",
-            target_route="/app/tasks",
+            target_route="/tasks",
         )
     )
 
@@ -600,7 +600,7 @@ def build_thread_proposals(
             summary="Поставить напоминание на контроль с учётом тихих часов (21:00–08:00).",
             fields=followup_preview,
             target_service="communications.followups.create_followup_item",
-            target_route="/app/followups",
+            target_route="/followups",
         )
     )
 
@@ -618,7 +618,7 @@ def build_thread_proposals(
                 "contact_id": contact_id,
             },
             target_service="documents.draft",
-            target_route="/app/documents",
+            target_route="/documents",
         )
     )
 
@@ -1039,7 +1039,7 @@ def triage_thread_record(
 
     from urllib.parse import urlencode
 
-    chat_url = "/app/chat?" + urlencode(
+    chat_url = "/chat?" + urlencode(
         {
             "context_type": "communication",
             "context_id": str(th_id),
@@ -1100,7 +1100,7 @@ def triage_thread_record(
         stale_or_unavailable=any_unavailable,
         proposals=proposals,
         authoritative_ref=f"communication_thread:{th_id}",
-        authoritative_url=f"/app/communications?thread_id={th_id}",
+        authoritative_url=f"/communications?thread_id={th_id}",
         chat_url=chat_url,
     )
 

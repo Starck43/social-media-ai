@@ -278,7 +278,7 @@ async def test_result_application_requires_explicit_confirmation_and_current_ver
     updated = await surface.apply_result(90, 9, 3, operation="annotate", annotation=" Reviewed ")
     assert updated == "updated"
     request = planner_update.await_args.args[1]
-    assert request.description == "Existing\n\nReviewed\n/app/tasks/90 (Job #9)"
+    assert request.description == "Existing\n\nReviewed\n/tasks/90 (Job #9)"
     assert request.scope == "occurrence"
 
     monkeypatch.setattr(surface, "_result", AsyncMock(return_value=task))
@@ -292,7 +292,7 @@ async def test_quick_create_validates_origin_through_owner_before_planner_write(
     session = FakeSession()
     monkeypatch.setattr(surface, "async_session_maker", lambda: session)
     monkeypatch.setattr(surface.planner_service, "_actor", AsyncMock(return_value=(4, 8, "member")))
-    origin = AsyncMock(return_value={"kind": "document", "id": 6, "href": "/app/documents/manage/6?boundary=cloud"})
+    origin = AsyncMock(return_value={"kind": "document", "id": 6, "href": "/documents/manage/6?boundary=cloud"})
     monkeypatch.setattr(surface, "quick_origin", origin)
     create = AsyncMock(return_value="created")
     monkeypatch.setattr(surface.planner_service, "create", create)
@@ -302,7 +302,7 @@ async def test_quick_create_validates_origin_through_owner_before_planner_write(
     assert result == "created"
     request = create.await_args.args[0]
     assert isinstance(request, surface.TaskCreate)
-    assert request.description == "Ask about delivery\n\n/app/documents/manage/6?boundary=cloud"
+    assert request.description == "Ask about delivery\n\n/documents/manage/6?boundary=cloud"
     origin.assert_awaited_once_with(origin="document", origin_id=6, boundary="cloud", thread_id=None, session=session)
 
 
@@ -322,7 +322,7 @@ async def test_quick_origin_document_is_resolved_by_document_owner(monkeypatch):
 
     result = await surface.quick_origin(origin="document", origin_id=6, boundary="local_only", session=session)
 
-    assert result == {"kind": "document", "id": 6, "href": "/app/documents/manage/6?boundary=local_only"}
+    assert result == {"kind": "document", "id": 6, "href": "/documents/manage/6?boundary=local_only"}
     owner_get.assert_awaited_once_with(6, boundary="local_only", session=session)
 
 
@@ -339,7 +339,7 @@ async def test_quick_origin_message_checks_fresh_permission_and_visible_thread(m
 
     result = await surface.quick_origin(origin="message", origin_id=15, thread_id=7, session=session)
 
-    assert result == {"kind": "message", "id": 15, "href": "/app/communications?thread_id=7"}
+    assert result == {"kind": "message", "id": 15, "href": "/communications?thread_id=7"}
     actor_check.assert_awaited_once_with(session, "unifiedmessage")
     thread_check.assert_awaited_once_with(session, 7)
     statement = session.scalar.await_args.args[0]
@@ -382,9 +382,9 @@ def _task_surface_templates():
 def _tab_context():
     return {
         "tabs": (
-            ("planner", "Мои дела", "/app/planner"),
-            ("tasks", "Поручения агенту", "/app/tasks"),
-            ("calendar", "Календарь", "/app/task-hub/calendar"),
+            ("planner", "Мои дела", "/planner"),
+            ("tasks", "Поручения агенту", "/tasks"),
+            ("calendar", "Календарь", "/task-hub/calendar"),
         ),
         "active_tab": "calendar",
         "perms": NS(can=lambda _resource, _action: True),
@@ -433,7 +433,7 @@ def test_quick_create_empty_context_has_accessible_csrf_form_and_no_nested_navig
 
     assert html.count("<nav") == 1
     assert 'aria-label="Разделы задач"' in html
-    assert 'action="/app/task-hub/new"' in html
+    assert 'action="/task-hub/new"' in html
     assert 'name="_csrf" value="token"' in html
     assert 'name="title"' in html and "required" in html
     # A title is enough to save; the source wording only appears with a source.
@@ -728,7 +728,7 @@ async def test_task_hub_keeps_the_agent_only_compatibility_entry(task_surface_cl
     response = await client.get("/task-hub", follow_redirects=False)
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/app/tasks"
+    assert response.headers["location"] == "/tasks"
 
 
 @pytest.mark.asyncio

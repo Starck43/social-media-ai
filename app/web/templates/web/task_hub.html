@@ -1,7 +1,7 @@
 {% extends "web/base.html" %}
 {% block title %}Задачи — AI Assistant{% endblock %}
 {% block page_heading %}Задачи{% endblock %}
-{% block page_actions %}{% if can_create | default(false) %}<a class="ui-button ui-button-primary" href="/app/task-hub/new" data-unified-task-editor>Новая задача</a>{% endif %}{% endblock %}
+{% block page_actions %}{% if can_create | default(false) %}<a class="ui-button ui-button-primary" href="/task-hub/new" data-unified-task-editor>Новая задача</a>{% endif %}{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
@@ -9,17 +9,17 @@
 <link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
 {% endblock %}
 {% block content %}
-{% set list_url = '/app/task-hub?scope=' ~ page.scope %}
+{% set list_url = '/task-hub?scope=' ~ page.scope %}
 <div class="task-hub" data-task-hub="unified-list">
     <div class="task-hub-toolbar">
         <nav class="ui-segments" aria-label="Вид задач">
             <a class="ui-segment" href="{{ list_url }}&amp;source={{ page.source }}" aria-current="page">Список</a>
-            <a class="ui-segment" href="/app/task-hub/calendar">Календарь</a>
+            <a class="ui-segment" href="/task-hub/calendar">Календарь</a>
         </nav>
         {% if page.can_team %}
         <nav class="ui-segments" aria-label="Чьи задачи">
-            <a class="ui-segment" href="/app/task-hub?scope=mine&amp;source={{ page.source }}" {% if page.scope == 'mine' %}aria-current="page"{% endif %}>Мои</a>
-            <a class="ui-segment" href="/app/task-hub?scope=team&amp;source={{ page.source }}" {% if page.scope == 'team' %}aria-current="page"{% endif %}>Команда</a>
+            <a class="ui-segment" href="/task-hub?scope=mine&amp;source={{ page.source }}" {% if page.scope == 'mine' %}aria-current="page"{% endif %}>Мои</a>
+            <a class="ui-segment" href="/task-hub?scope=team&amp;source={{ page.source }}" {% if page.scope == 'team' %}aria-current="page"{% endif %}>Команда</a>
         </nav>
         {% endif %}
     </div>
@@ -28,7 +28,7 @@
         <a class="ui-segment" href="{{ list_url }}&amp;source={{ value }}" {% if page.source == value %}aria-current="page"{% endif %}>{{ label }}</a>
         {% endfor %}
         {% if perms and perms.can('plannertask', 'view') and perms.can('source', 'view') %}
-        <a class="task-hub-link task-hub-source-settings" href="/app/task-hub/sources">Подключения</a>
+        <a class="task-hub-link task-hub-source-settings" href="/task-hub/sources">Подключения</a>
         {% endif %}
     </nav>
 
@@ -41,13 +41,13 @@
             {% if decisions['total'] %}<span class="ui-count">{{ decisions['total'] }}</span>{% endif %}
         </h2>
         {% if decisions['total'] is none %}
-        <p class="task-hub-note" role="status">Список решений сейчас недоступен. <a class="task-hub-link" href="/app/commands">Открыть согласования</a></p>
+        <p class="task-hub-note" role="status">Список решений сейчас недоступен. <a class="task-hub-link" href="/commands">Открыть согласования</a></p>
         {% elif decisions['items'] %}
         <ul class="task-hub-rows">
             {% for item in decisions['items'] %}
             <li class="task-hub-row">
                 <div class="task-hub-row-body">
-                    <a class="task-hub-title" href="{{ item.get('authoritative_url') or '/app/commands/' ~ item.get('id') }}">{{ item.get('title') or item.get('type_label') or 'Решение' }}</a>
+                    <a class="task-hub-title" href="{{ item.get('authoritative_url') or '/commands/' ~ item.get('id') }}">{{ item.get('title') or item.get('type_label') or 'Решение' }}</a>
                     {% if item.get('reason_for_review') %}<p class="task-hub-meta">{{ item['reason_for_review'] }}</p>{% endif %}
                 </div>
                 {% if item.get('approval_expires_at') %}<span class="task-hub-chip">до {{ item['approval_expires_at'] }}</span>{% endif %}
@@ -99,11 +99,11 @@
         {% if not projection or projection.state == 'denied' %}
         <p class="task-hub-note" role="status">Нет доступа к задачам подключённых сервисов.</p>
         {% elif projection.state in ('reauth_required', 'reauth', 'task_scope_required') %}
-        <p class="task-hub-note" role="status">Подключите источник повторно и разрешите чтение задач. <a class="task-hub-link" href="/app/settings?tab=connections">Настройки подключений</a></p>
+        <p class="task-hub-note" role="status">Подключите источник повторно и разрешите чтение задач. <a class="task-hub-link" href="/settings?tab=connections">Настройки подключений</a></p>
         {% elif projection.state in ('source_unavailable', 'unavailable', 'error') %}
         <p class="task-hub-note" role="status">Источник задач временно недоступен.</p>
         {% elif projection.state in ('not_configured', 'consent_required', 'not_enabled') %}
-        <p class="task-hub-note" role="status">Выберите подключение и разрешите чтение задач. <a class="task-hub-link" href="/app/task-hub/sources">Задачи из сервисов</a></p>
+        <p class="task-hub-note" role="status">Выберите подключение и разрешите чтение задач. <a class="task-hub-link" href="/task-hub/sources">Задачи из сервисов</a></p>
         {% elif projection.get('items') %}
         <ul class="task-hub-rows" aria-labelledby="task-services-title">
             {% for item in projection['items'] %}

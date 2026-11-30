@@ -14,7 +14,7 @@ button:focus-visible { outline: 2px solid Highlight; outline-offset: 3px; }
 <h1>Выберите папку</h1>
 <p>{{ folder }}</p>
 {% macro picker_button(label, path, action='list', offset=0) %}
-<form method="post" action="/app/settings/cloud-folders/pick">
+<form method="post" action="/settings/cloud-folders/pick">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="handle" value="{{ handle }}">
     <input type="hidden" name="folder" value="{{ path }}">

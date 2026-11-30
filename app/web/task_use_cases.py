@@ -18,11 +18,11 @@ async def run_task_now(task: "AgentTask") -> dict | None:
     "Собрать сейчас" has to feel immediate, and a queued job is not: it waits for a
     worker, and if the worker is down or busy the user just sees a spinner that
     times out. So the job row is written and executed in the same call — the row
-    still exists (it is the audit trail the result modal and `/app/jobs` read),
+    still exists (it is the audit trail the result modal and `/jobs` read),
     but it is stamped `running` immediately, so the worker never picks it up.
 
     Returns the dispatcher's outcome dict plus `job_id` (the callers redirect to
-    `/app/tasks?job_id=…` so the modal can render it).
+    `/tasks?job_id=…` so the modal can render it).
     """
     from app.jobs.dispatcher import run_task_directly
 
@@ -40,7 +40,7 @@ async def queue_task_now(task: "AgentTask", initiated_by_user_id: int | None = N
     click had already written.
 
     Queueing returns as soon as the job row exists, so the page reloads at once
-    and the run-status modal (which already polls `/app/tasks/job/<id>/status`)
+    and the run-status modal (which already polls `/tasks/job/<id>/status`)
     follows the job to completion. The job executes in a background asyncio task
     in the same process (uvicorn event loop), so manual runs work even when
     `app.runtime` worker is not running (dev: uvicorn alone). A competing real

@@ -51,7 +51,7 @@ def request(method="GET", *, body=None, user_id=41, header_user_id=41):
     scope = {
         "type": "http",
         "method": method,
-        "path": "/app/notifications/preferences",
+        "path": "/notifications/preferences",
         "headers": headers,
         "query_string": b"",
         "state": {"web_user": SimpleNamespace(id=user_id, is_active=True)},

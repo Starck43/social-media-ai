@@ -96,7 +96,7 @@ def test_unavailable_provider_has_no_save_or_connect_form(provider_id):
     for method in provider.methods:
         for field in method.fields:
             assert f'name="{field.name}"' not in html
-    assert "/app/settings/workspace-connections" not in html
+    assert "/settings/workspace-connections" not in html
 
 
 def test_yandex_disk_pilot_stays_read_only_without_the_write_capability():
@@ -127,7 +127,7 @@ def test_yandex_disk_pilot_stays_read_only_without_the_write_capability():
     for method in provider.methods:
         for field in method.fields:
             assert f'name="{field.name}"' not in html
-    assert "/app/settings/workspace-connections" not in html
+    assert "/settings/workspace-connections" not in html
 
 
 @pytest.mark.parametrize(

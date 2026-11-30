@@ -1,4 +1,4 @@
-"""Connecting and disconnecting personal platform accounts (`/app/settings?tab=connections`).
+"""Connecting and disconnecting personal platform accounts (`/settings?tab=connections`).
 
 One route per platform, driven by the registry in
 `app.services.social.connections`: adding a platform with an OAuth flow is a
@@ -7,7 +7,7 @@ authorize endpoint at all — the user pastes a secret through the settings form
 
 Both endpoints keep the caller's *own* vault (`user_credentials` is keyed by
 `users.id`), so there is no permission gate: a user may always manage their own
-credentials, never someone else's. The old `/app/vk/*` routes stay as thin
+credentials, never someone else's. The old `/vk/*` routes stay as thin
 aliases so bookmarks and the API flow keep working.
 """
 
@@ -22,7 +22,7 @@ from .deps import add_flash, safe_next
 
 router = APIRouter()
 
-BACK = "/app/settings?tab=connections"
+BACK = "/settings?tab=connections"
 
 
 @router.get("/connections/{platform}/authorize")

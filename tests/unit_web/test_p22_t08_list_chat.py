@@ -22,7 +22,7 @@ def test_hub_list_renders_one_unloaded_drawer_for_eligible_card_links():
         {
             "id": task_id,
             "title": title,
-            "href": f"/app/task-hub/items/{task_id}",
+            "href": f"/task-hub/items/{task_id}",
             "status_label": "К выполнению",
             "visibility_label": "Личная",
             "due_at": None,

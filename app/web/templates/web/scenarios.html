@@ -12,7 +12,7 @@
 {% if can_create %}
 <template x-data="{}" x-teleport="#page-actions">
     <div class="shell-page-actions">
-        <a href="/app/scenarios/new" class="rounded-lg bg-cyan-500 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-cyan-400">
+        <a href="/scenarios/new" class="rounded-lg bg-cyan-500 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-cyan-400">
             + Создать сценарий
         </a>
     </div>
@@ -52,9 +52,9 @@
         </dl>
         <footer class="scenario-card-footer">
             {% if can_view_tasks and s.task_count %}
-                <a href="/app/tasks?scenario_filter={{ s.id }}" class="scenario-open" aria-label="Задачи по сценарию «{{ s.name }}»">Связанные задачи</a>
+                <a href="/tasks?scenario_filter={{ s.id }}" class="scenario-open" aria-label="Задачи по сценарию «{{ s.name }}»">Связанные задачи</a>
             {% endif %}
-            <a href="/app/scenarios/{{ s.id }}" class="scenario-open" aria-label="Открыть сценарий «{{ s.name }}»">Открыть</a>
+            <a href="/scenarios/{{ s.id }}" class="scenario-open" aria-label="Открыть сценарий «{{ s.name }}»">Открыть</a>
         </footer>
     </article>
     {% endfor %}
@@ -63,7 +63,7 @@
 <div class="rounded-2xl border border-dashed border-slate-200 bg-white p-12 text-center dark:border-slate-800 dark:bg-slate-900/30">
     <p class="text-slate-600 dark:text-slate-400">Нет сценариев.</p>
     {% if can_create %}
-    <a href="/app/scenarios/new" class="mt-3 inline-block rounded-lg bg-cyan-500 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-cyan-400">
+    <a href="/scenarios/new" class="mt-3 inline-block rounded-lg bg-cyan-500 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-cyan-400">
         Создать сценарий
     </a>
     {% endif %}

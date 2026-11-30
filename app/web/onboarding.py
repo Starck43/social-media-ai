@@ -1,8 +1,8 @@
-"""Onboarding `/app/onboarding` — the first source and the first schedule.
+"""Onboarding `/onboarding` — the first source and the first schedule.
 
 A fresh workspace opens on an empty dashboard; this page is the guided way out
-of it. Both forms POST to the existing create endpoints (`/app/sources`,
-`/app/tasks`) carrying `next=/app/onboarding`, so "create" still has exactly one
+of it. Both forms POST to the existing create endpoints (`/sources`,
+`/tasks`) carrying `next=/onboarding`, so "create" still has exactly one
 implementation and the wizard cannot drift from the list pages.
 
 Deliberately a checklist rather than a numbered stepper: each step shows

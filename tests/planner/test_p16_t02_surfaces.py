@@ -88,32 +88,32 @@ async def test_web_reminder_forms_enforce_csrf_and_version_then_redirect(monkeyp
     monkeypatch.setattr(web.reminder_service, "cancel", AsyncMock(return_value=reminder()))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://unit.invalid") as client:
         assert (
-            await client.post("/app/planner-reminders/3/create", data={"preset": "day", "_csrf": "bad"})
+            await client.post("/planner-reminders/3/create", data={"preset": "day", "_csrf": "bad"})
         ).status_code == 403
         valid = {"_csrf": "synthetic-csrf", "expected_version": "1"}
         assert (
             await client.post(
-                "/app/planner-reminders/3/create",
+                "/planner-reminders/3/create",
                 data={"_csrf": "synthetic-csrf", "preset": "custom", "remind_at": "", "channel": "inbox"},
             )
         ).status_code == 422
         response = await client.post(
-            "/app/planner-reminders/3/create",
+            "/planner-reminders/3/create",
             data={"_csrf": "synthetic-csrf", "preset": "day", "remind_at": "", "channel": "telegram"},
         )
         assert response.status_code == 303 and response.headers["location"].endswith("/3/edit#reminders")
         assert (
-            await client.post("/app/planner-reminders/9/snooze", data={**valid, "preset": "hour"})
+            await client.post("/planner-reminders/9/snooze", data={**valid, "preset": "hour"})
         ).status_code == 303
         assert (
             await client.post(
-                "/app/planner-reminders/9/reschedule",
+                "/planner-reminders/9/reschedule",
                 data={**valid, "remind_at": "2026-11-12T09:00:00+03:00"},
             )
         ).status_code == 303
-        assert (await client.post("/app/planner-reminders/9/cancel", data=valid)).status_code == 303
+        assert (await client.post("/planner-reminders/9/cancel", data=valid)).status_code == 303
         duplicate = await client.post(
-            "/app/planner-reminders/3/create",
+            "/planner-reminders/3/create",
             content="_csrf=synthetic-csrf&preset=day&preset=week&remind_at=&channel=inbox",
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
@@ -198,7 +198,7 @@ def test_merged_planner_template_hides_event_controls_and_keeps_reminders_safe()
     soup = BeautifulSoup(html, "html.parser")
     assert "blocked" not in soup.text and "channel_not_implemented" not in soup.text
     assert "заблокировано" in soup.text and "Канал пока недоступен" in soup.text
-    assert not soup.select('form[action^="/app/planner/events/"]')
+    assert not soup.select('form[action^="/planner/events/"]')
     assert "Планирование памятных дат" not in soup.text
     assert soup.select_one('#page-actions button[x-data]').get("@click") == "$dispatch('open-task-modal')"
     forms = soup.select('#reminders form[method="post"]')

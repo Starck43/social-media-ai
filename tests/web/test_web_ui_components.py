@@ -42,13 +42,13 @@ def test_filter_links_preserve_scope_origin_and_clear_only_requested_dimension()
             "type": "http",
             "scheme": "http",
             "server": ("localhost", 80),
-            "path": "/app/analytics/group",
+            "path": "/analytics/group",
             "query_string": b"axis=entities&value=SETUS+Design&entity_type=brand&days=all&source_id=42&sentiment=negative&media=image&return_to=%2Fapp%2Fanalytics",
             "headers": [],
         }
     )
     html = str(
-        templates.env.get_template("web/_macros.html").module.sentiment_filters(request, "negative", "/app/analytics")
+        templates.env.get_template("web/_macros.html").module.sentiment_filters(request, "negative", "/analytics")
     )
     assert "<select" not in html
     assert 'aria-current="page"' in html and "Сбросить фильтр медиа из ссылки" in html
@@ -61,7 +61,7 @@ def test_filter_links_preserve_scope_origin_and_clear_only_requested_dimension()
     for query in links:
         assert query["axis"] == ["entities"] and query["entity_type"] == ["brand"]
         assert query["days"] == ["all"] and query["source_id"] == ["42"]
-        assert query["value"] == ["SETUS Design"] and query["return_to"] == ["/app/analytics"]
+        assert query["value"] == ["SETUS Design"] and query["return_to"] == ["/analytics"]
     assert "sentiment" not in links[0] and links[0]["media"] == ["image"]
     assert "media" not in links[-1] and links[-1]["sentiment"] == ["negative"]
 
@@ -137,7 +137,7 @@ def test_native_choice_labels_are_plain_and_settings_tabs_are_plain_links():
     assert human_choice_label("🔄 Сбор данных") == "Сбор данных"
     assert human_choice_label("Анализ 2–3 дня") == "Анализ 2–3 дня"
     template = Path("app/web/templates/web/settings.html").read_text()
-    assert "settings-nav" in template and "/app/settings?tab=" in template
+    assert "settings-nav" in template and "/settings?tab=" in template
 
 
 def test_chat_and_notification_presentation_contracts():

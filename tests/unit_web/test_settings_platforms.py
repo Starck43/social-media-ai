@@ -63,5 +63,5 @@ def test_settings_template_has_no_platform_form_or_navigation():
     fixtures = runpy.run_path(str(ROOT / "tests/shared/settings_layout_fixtures.py"))
     html = fixtures["environment"]().get_template("web/settings.html").render(**fixtures["context"]("owner-workspace"))
     assert "tab=platforms" not in html
-    assert "/app/settings/platforms" not in html
+    assert "/settings/platforms" not in html
     assert "_settings_platforms.html" not in (ROOT / "app/web/templates/web/settings.html").read_text()

@@ -19,7 +19,7 @@ def _request(*, tenant_id=41, memberships=(), platform_admin=False):
         {
             "type": "http",
             "method": "GET",
-            "path": "/app/tasks/job/88/status",
+            "path": "/tasks/job/88/status",
             "headers": [],
             "query_string": b"",
         }

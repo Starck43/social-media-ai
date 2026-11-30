@@ -229,7 +229,7 @@ async def test_prepare_dispatch_pins_window_and_emits_only_generic_link(monkeypa
     assert first == retry
     assert first["dedup_key"] == brief_schedule.idempotency_key(schedule, start=brief.start, end=brief.end)
     parsed = urlsplit(first["link"])
-    assert parsed.path == "/app/digests/morning"
+    assert parsed.path == "/digests/morning"
     query = parse_qs(parsed.query)
     assert query["tz"] == ["Europe/Kirov"]
     assert query["days"] == ["3"]
@@ -287,7 +287,7 @@ async def test_prepare_dispatch_propagates_preview_authorization_failure(monkeyp
 
 def test_telegram_link_requires_valid_public_base_url(monkeypatch):
     monkeypatch.setattr("app.core.config.settings.PUBLIC_BASE_URL", "")
-    path = "/app/digests/morning?tz=Europe%2FKirov"
+    path = "/digests/morning?tz=Europe%2FKirov"
     assert brief_schedule._public_url(path) is None
 
     monkeypatch.setattr("app.core.config.settings.PUBLIC_BASE_URL", "https://example.test/")
@@ -332,7 +332,7 @@ async def test_telegram_message_is_absolute_only_with_valid_public_base(monkeypa
         scheduled_for=scheduled_for,
     )
     assert unavailable["external_link_available"] is False
-    assert unavailable["message"].startswith("Откройте обзор: /app/digests/morning?")
+    assert unavailable["message"].startswith("Откройте обзор: /digests/morning?")
 
     monkeypatch.setattr("app.core.config.settings.PUBLIC_BASE_URL", "https://brief.example.test")
     available = await brief_schedule.prepare_dispatch(
@@ -342,7 +342,7 @@ async def test_telegram_message_is_absolute_only_with_valid_public_base(monkeypa
         scheduled_for=scheduled_for,
     )
     assert available["external_link_available"] is True
-    assert available["message"].startswith("Откройте обзор: https://brief.example.test/app/digests/morning?")
+    assert available["message"].startswith("Откройте обзор: https://brief.example.test/digests/morning?")
 
 
 @pytest.mark.asyncio

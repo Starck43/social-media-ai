@@ -1,4 +1,4 @@
-"""Workspace settings `/app/settings` (docs/platform/API.md).
+"""Workspace settings `/settings` (docs/platform/API.md).
 
 Scoped sections on one page. What belongs here and what stays in `/admin` is not
 a preference — it follows `docs/platform/TENANCY.md`:
@@ -38,7 +38,7 @@ from .deps import action_tenant_id, add_flash, ensure_csrf, render
 
 router = APIRouter(prefix="/settings")
 
-BACK = "/app/settings"
+BACK = "/settings"
 
 TABS: tuple[str, ...] = (
     "account",
@@ -822,7 +822,7 @@ def _pop_issued_invite(request: Request) -> dict[str, Any] | None:
         return None
     if issued.get("tenant_id") != request.state.tenant_id:
         return None
-    link = f"{str(request.base_url).rstrip('/')}/app/invite?code={issued['code']}"
+    link = f"{str(request.base_url).rstrip('/')}/invite?code={issued['code']}"
     return {**issued, "link": link, "qr_svg": invite_qr_svg(link)}
 
 

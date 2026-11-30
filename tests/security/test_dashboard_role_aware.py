@@ -46,9 +46,9 @@ async def test_owner_and_viewer_get_only_permitted_overview_content() -> None:
     try:
         async with await _client() as c:
             owner, tenant_id = await _register(c, "DashOwn")
-            page = await c.get("/app/")
+            page = await c.get("/")
             assert page.status_code == 200
-            for href in ("/app/sources", "/app/digests", "/app/chat"):
+            for href in ("/sources", "/digests", "/chat"):
                 assert f'href="{href}"' in page.text, f"owner misses {href}"
             # The owner may view tasks, so the overview offers their upcoming runs
             # (`data-home-tasks`, heading "Ближайшие запуски").
@@ -63,10 +63,10 @@ async def test_owner_and_viewer_get_only_permitted_overview_content() -> None:
 
         async with await _client() as c:
             await _login(c, viewer.username)
-            page = await c.get("/app/")
+            page = await c.get("/")
             assert page.status_code == 200
             # Nothing on the page leads to a section the viewer cannot open.
-            for href in ("/app/tasks", "/app/scenarios", "/app/onboarding"):
+            for href in ("/tasks", "/scenarios", "/onboarding"):
                 assert f'href="{href}' not in page.text, f"viewer is offered {href}"
             assert "run-now" not in page.text
             assert "data-home-tasks" not in page.text
@@ -76,7 +76,7 @@ async def test_owner_and_viewer_get_only_permitted_overview_content() -> None:
             # Chat is a separate AI grant (`ai_chat_enabled`), not a role right:
             # a fresh member has none, so neither the entry nor the link is shown.
             assert "data-home-chat" not in page.text
-            assert 'href="/app/chat"' not in page.text
+            assert 'href="/chat"' not in page.text
             assert "роль: Наблюдатель" not in page.text
     finally:
         await _cleanup(owner, viewer)

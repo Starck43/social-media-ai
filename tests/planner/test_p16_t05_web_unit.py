@@ -51,14 +51,14 @@ async def test_web_opt_in_and_draft_require_csrf_and_invoke_separate_actions(mon
     app.include_router(web.router, prefix="/app")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://unit.invalid") as client:
         assert (
-            await client.post("/app/planner/events/settings", data={"_csrf": "bad", "enabled": "on"})
+            await client.post("/planner/events/settings", data={"_csrf": "bad", "enabled": "on"})
         ).status_code == 403
         assert (
-            await client.post("/app/planner/events/settings", data={"_csrf": "ok", "enabled": "on"})
+            await client.post("/planner/events/settings", data={"_csrf": "ok", "enabled": "on"})
         ).status_code == 303
-        response = await client.post("/app/planner/events/5/draft", data={"_csrf": "ok"})
+        response = await client.post("/planner/events/5/draft", data={"_csrf": "ok"})
         assert response.status_code == 200 and response.json()["draft"]["send_enabled"] is False
-        assert (await client.post("/app/planner/events/5/draft", data={"_csrf": "bad"})).status_code == 403
+        assert (await client.post("/planner/events/5/draft", data={"_csrf": "bad"})).status_code == 403
     configure.assert_awaited_once()
     assert configure.await_args.args == (True,)
     draft.assert_awaited_once()

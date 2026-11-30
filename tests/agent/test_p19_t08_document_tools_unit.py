@@ -59,4 +59,4 @@ def test_toolset_module_cannot_reach_the_write_service():
 
 
 def test_approval_link_is_the_web_decision_surface():
-    assert document_tools.document_approval_link(7) == "/app/documents/manage/7?boundary=local_only"
+    assert document_tools.document_approval_link(7) == "/documents/manage/7?boundary=local_only"

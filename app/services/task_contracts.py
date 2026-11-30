@@ -117,7 +117,7 @@ def present_task_launch_result(result: TaskLaunchResult) -> dict[str, object]:
         "job_id": job_id,
         "status": status,
         "job_status": job_status,
-        "task_url": f"/app/tasks/{result.task_id}",
+        "task_url": f"/tasks/{result.task_id}",
     }
 
 

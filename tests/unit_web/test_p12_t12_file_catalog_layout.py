@@ -39,7 +39,7 @@ def test_catalog_empty_is_not_a_synced_empty_folder():
 def test_catalog_links_carry_only_local_identity():
     html = BeautifulSoup(render("list"), "html.parser")
     assert [a["href"] for a in html.select(".file-catalog-name")] == [
-        f"/app/knowledge/files/{i}?connection_id=17" for i in range(101, 104)
+        f"/knowledge/files/{i}?connection_id=17" for i in range(101, 104)
     ]
     assert html.select_one("#file-mount option")["value"] == "17"
 

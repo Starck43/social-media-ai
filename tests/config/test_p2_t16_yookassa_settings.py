@@ -79,7 +79,7 @@ class YooKassaSettingsContractTests(unittest.TestCase):
                 self.Settings(YOOKASSA_SHOP_ID=value)
 
     def test_allowed_return_urls(self):
-        for value in ("https://example.com/app/settings", "https://example.com:443/return",
+        for value in ("https://example.com/settings", "https://example.com:443/return",
                       "https://example.com:8443/return?status=pending"):
             with self.subTest(value=value):
                 self.assertEqual(self.Settings(YOOKASSA_RETURN_URL=value).YOOKASSA_RETURN_URL, value)

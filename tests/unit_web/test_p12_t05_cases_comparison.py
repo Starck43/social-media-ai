@@ -8,7 +8,7 @@ Covers:
   - T05.2: 4-entity connector storage architecture metadata (P12-T08 alignment)
   - T05.3: StrictUndefined Jinja2 rendering of web/cases.html with user-friendly Russian wording
   - T05.3: FastAPI router `/cases` rendering web/cases.html with `case_record` and `comparison_rows`
-  - Reachability: the `/app/cases` route is registered in the application's router table.
+  - Reachability: the `/cases` route is registered in the application's router table.
 """
 
 from __future__ import annotations
@@ -82,7 +82,7 @@ def _build_base_template_context() -> dict[str, Any]:
         "memberships": [],
         "unread_notifications": 0,
         "nav": [
-            NS(key="dashboard", href="/app/", label="Дашборд", ready=True, icon="home"),
+            NS(key="dashboard", href="/", label="Дашборд", ready=True, icon="home"),
             NS(key="cases", href="#", label="Кейсы и сравнение КП", ready=False, icon="chart"),
         ],
         "csrf": "fixture-token",
@@ -276,7 +276,7 @@ def test_cases_page_is_reachable_from_the_application():
     """The page must exist in the app, not only as a callable handler.
 
     This test used to assert the opposite — that `cases_router` was absent from
-    `app/web/__init__.py` — which locked in a 404 for `/app/cases`. The
+    `app/web/__init__.py` — which locked in a 404 for `/cases`. The
     application-level check lives in `tests/web/test_p12_routes.py`; here the
     point is that the P12 test suite cannot pass by calling the handler
     directly.
@@ -284,5 +284,5 @@ def test_cases_page_is_reachable_from_the_application():
     nav_text = (ROOT / "app/web/nav.py").read_text()
     init_text = (ROOT / "app/web/__init__.py").read_text()
 
-    assert '"/app/cases"' in nav_text
+    assert '"/cases"' in nav_text
     assert "cases_router" in init_text

@@ -18,7 +18,7 @@ from .deps import add_flash, render
 
 router = APIRouter(prefix="/settings/telegram-accounts")
 logger = logging.getLogger(__name__)
-BACK = "/app/settings/telegram-accounts"
+BACK = "/settings/telegram-accounts"
 MAX_FORM_BYTES = 4096
 
 
@@ -155,7 +155,7 @@ async def revoke_personal_telegram_account(request: Request, authorization_id: s
 
 # Workspace consent deliberately uses a separate route and CSRF namespace from
 # account-wide revocation. The active workspace comes only from middleware.
-WORKSPACE_BACK = "/app/settings/telegram-accounts/workspace"
+WORKSPACE_BACK = "/settings/telegram-accounts/workspace"
 
 
 def _workspace_identity(session_id: str, actor_id: int, tenant_id: int) -> str:

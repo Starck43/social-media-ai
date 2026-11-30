@@ -114,7 +114,7 @@ async def test_task_list_projects_labels_links_and_annotations(monkeypatch):
     page = await hub.task_list(scope="mine", source="local")
 
     first = page["items"][0]
-    assert first["href"] == "/app/task-hub/items/1"
+    assert first["href"] == "/task-hub/items/1"
     assert first["status_label"] == "К выполнению" and first["visibility_label"] == "Личная"
     assert first["latest_run"]["status_label"] == "результат готов"
     assert first["next_run_at"] == "2026-11-10T09:00+00:00"
@@ -227,7 +227,7 @@ async def test_card_combines_summary_authorized_actions_and_receipts(monkeypatch
 
 
 def test_agent_card_link_preserves_the_legacy_surface_without_a_visible_mapping():
-    assert surface._agent_card_href(5, {}) == "/app/tasks/5"
+    assert surface._agent_card_href(5, {}) == "/tasks/5"
 
 
 @pytest.mark.asyncio
@@ -301,8 +301,8 @@ async def test_calendar_marks_deadline_run_and_event_items(monkeypatch):
     assert kinds["planner"]["kind_label"] == "Срок"
     assert kinds["event"]["kind_label"] == "Событие"
     assert kinds["agent"]["kind_label"] == "Запуск"
-    assert kinds["planner"]["href"] == "/app/task-hub/items/42"
-    assert kinds["agent"]["href"] == "/app/task-hub/items/108"
+    assert kinds["planner"]["href"] == "/task-hub/items/42"
+    assert kinds["agent"]["href"] == "/task-hub/items/108"
     assert mapping_queries == [("planner", [1], 4), ("agent", [1], 4)]
 
 
@@ -357,7 +357,7 @@ async def test_hub_creation_requires_csrf_before_any_write(hub_client, monkeypat
 async def test_hub_cancel_returns_to_the_origin_without_creating(hub_client, monkeypatch):
     create = AsyncMock()
     monkeypatch.setattr(hub, "create_task", create)
-    origin = AsyncMock(return_value={"kind": "message", "id": 8, "href": "/app/communications?thread_id=3"})
+    origin = AsyncMock(return_value={"kind": "message", "id": 8, "href": "/communications?thread_id=3"})
 
     monkeypatch.setattr("app.services.workspace.task_surface.quick_origin", origin)
     response = await hub_client.client.post(
@@ -374,7 +374,7 @@ async def test_hub_cancel_returns_to_the_origin_without_creating(hub_client, mon
     )
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/app/communications?thread_id=3"
+    assert response.headers["location"] == "/communications?thread_id=3"
     create.assert_not_awaited()
 
 
@@ -485,7 +485,7 @@ async def test_closure_confirm_routes_to_the_closure_service(hub_client, monkeyp
     )
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/app/task-hub/items/7"
+    assert response.headers["location"] == "/task-hub/items/7"
     confirm.assert_awaited_once()
 
 
@@ -589,7 +589,7 @@ def _templates():
 
 def _tab_context():
     return {
-        "tabs": (("hub", "Задачи", "/app/task-hub"), ("calendar", "Календарь", "/app/task-hub/calendar")),
+        "tabs": (("hub", "Задачи", "/task-hub"), ("calendar", "Календарь", "/task-hub/calendar")),
         "active_tab": "hub",
         "perms": NS(can=lambda _resource, _action: True),
         "csrf": "token",
@@ -621,7 +621,7 @@ def test_hub_template_exposes_scope_views_labels_and_decisions():
 
     assert "Ждут моего решения" in html
     assert "scope=team" in html and "Календарь" in html and "Из сервисов" in html
-    assert "/app/task-hub/new" in html
+    assert "/task-hub/new" in html
 
 
 def test_hub_template_labels_provider_items_and_keeps_their_paging():
@@ -667,7 +667,7 @@ def test_detail_template_shows_steps_labels_and_confirmed_actions():
             **_task(1).model_dump(),
             "status_label": "К выполнению",
             "visibility_label": "Личная",
-            "href": "/app/task-hub/items/1",
+            "href": "/task-hub/items/1",
             "extended_href": None,
             "trigger": None,
             "participants": [],
@@ -685,8 +685,8 @@ def test_detail_template_shows_steps_labels_and_confirmed_actions():
     html = env.get_template("web/task_hub_detail.html").render(**context)
 
     assert "Срок" in html and "Запуск" in html
-    assert "/app/task-hub/items/1/delete/preview" in html
-    assert "/app/task-hub/items/1/run" in html
+    assert "/task-hub/items/1/delete/preview" in html
+    assert "/task-hub/items/1/run" in html
     assert "Ждут моего решения" in html
 
 
@@ -698,7 +698,7 @@ def test_detail_template_hides_mutations_without_an_authorized_action():
             **_task(1).model_dump(),
             "status_label": "Готово",
             "visibility_label": "Личная",
-            "href": "/app/task-hub/items/1",
+            "href": "/task-hub/items/1",
             "extended_href": None,
             "trigger": None,
             "participants": [],
@@ -711,8 +711,8 @@ def test_detail_template_hides_mutations_without_an_authorized_action():
     html = env.get_template("web/task_hub_detail.html").render(**context)
 
     assert "Открыть заново" in html
-    assert "/app/task-hub/items/1/delete/preview" not in html
-    assert "/app/task-hub/items/1/run" not in html
+    assert "/task-hub/items/1/delete/preview" not in html
+    assert "/task-hub/items/1/run" not in html
 
 
 def test_confirm_template_carries_the_previewed_scope_and_token():
@@ -724,7 +724,7 @@ def test_confirm_template_carries_the_previewed_scope_and_token():
         heading="Удалить задачу?",
         description="Задача будет скрыта.",
         lines={"Задач в серии": 1},
-        action="/app/task-hub/items/1/delete",
+        action="/task-hub/items/1/delete",
         confirmation="token",
         submit="Удалить задачу",
         delete_scope="occurrence",

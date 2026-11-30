@@ -341,7 +341,7 @@ async def test_settings_page_connections_tab_populates_workspace_connectors(monk
     ns = {
         "TABS": ("account", "connections", "models", "workspace", "team", "agent", "channels"),
         "MANAGER_TABS": frozenset({"agent", "channels"}),
-        "BACK": "/app/settings",
+        "BACK": "/settings",
         "HTMLResponse": HTMLResponse,
         "RedirectResponse": RedirectResponse,
         "SELF_SERVICE_KINDS": self_service_kinds,

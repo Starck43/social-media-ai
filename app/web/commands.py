@@ -1,4 +1,4 @@
-"""Unified approval inbox web routes (/app/commands) over P13-T04 command ledger (P20-T03)."""
+"""Unified approval inbox web routes (/commands) over P13-T04 command ledger (P20-T03)."""
 
 from __future__ import annotations
 
@@ -110,7 +110,7 @@ async def command_approve_action(
         if is_json:
             return JSONResponse({"ok": False, "error": "invalid_csrf"}, status_code=403)
         add_flash(request, "error", "Сессия истекла, обновите страницу и повторите подтверждение")
-        return RedirectResponse(f"/app/commands/{command_id}", status_code=303)
+        return RedirectResponse(f"/commands/{command_id}", status_code=303)
 
     perms = getattr(request.state, "web_perms", None)
     bulk_str = _str_param(bulk_ids).strip()
@@ -134,12 +134,12 @@ async def command_approve_action(
         if is_json:
             return JSONResponse({"ok": False, "error": "conflict", "message": str(exc)}, status_code=409)
         add_flash(request, "error", f"Конфликт состояния команды: {exc}")
-        return RedirectResponse(f"/app/commands/{command_id}", status_code=303)
+        return RedirectResponse(f"/commands/{command_id}", status_code=303)
     except (PermissionError, CommandDenied, TenantContextError) as exc:
         if is_json:
             return JSONResponse({"ok": False, "error": "forbidden", "message": str(exc)}, status_code=403)
         add_flash(request, "error", f"Согласование отклонено: {exc}")
-        return RedirectResponse(f"/app/commands/{command_id}", status_code=303)
+        return RedirectResponse(f"/commands/{command_id}", status_code=303)
 
     if is_json:
         return JSONResponse({"ok": True, "item": approved}, headers={"Cache-Control": "no-store"})
@@ -148,7 +148,7 @@ async def command_approve_action(
         "success",
         f"Команда #{command_id} согласована. Выполнение запускается отдельно по контракту владельца.",
     )
-    return RedirectResponse(f"/app/commands/{command_id}", status_code=303)
+    return RedirectResponse(f"/commands/{command_id}", status_code=303)
 
 
 @router.post("/commands/{command_id}/reject")
@@ -167,7 +167,7 @@ async def command_reject_action(
         if is_json:
             return JSONResponse({"ok": False, "error": "invalid_csrf"}, status_code=403)
         add_flash(request, "error", "Сессия истекла, обновите страницу и повторите действие")
-        return RedirectResponse(f"/app/commands/{command_id}", status_code=303)
+        return RedirectResponse(f"/commands/{command_id}", status_code=303)
 
     perms = getattr(request.state, "web_perms", None)
     bulk_str = _str_param(bulk_ids).strip()
@@ -192,14 +192,14 @@ async def command_reject_action(
         if is_json:
             return JSONResponse({"ok": False, "error": "conflict", "message": str(exc)}, status_code=409)
         add_flash(request, "error", f"Конфликт состояния команды: {exc}")
-        return RedirectResponse(f"/app/commands/{command_id}", status_code=303)
+        return RedirectResponse(f"/commands/{command_id}", status_code=303)
     except (PermissionError, CommandDenied, TenantContextError) as exc:
         if is_json:
             return JSONResponse({"ok": False, "error": "forbidden", "message": str(exc)}, status_code=403)
         add_flash(request, "error", f"Отклонение недоступно: {exc}")
-        return RedirectResponse(f"/app/commands/{command_id}", status_code=303)
+        return RedirectResponse(f"/commands/{command_id}", status_code=303)
 
     if is_json:
         return JSONResponse({"ok": True, "item": rejected}, headers={"Cache-Control": "no-store"})
     add_flash(request, "success", f"Команда #{command_id} отклонена и отменена.")
-    return RedirectResponse(f"/app/commands/{command_id}", status_code=303)
+    return RedirectResponse(f"/commands/{command_id}", status_code=303)

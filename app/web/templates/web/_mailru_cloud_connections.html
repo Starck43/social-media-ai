@@ -4,12 +4,12 @@
     <h3 class="font-medium">{{ row.label }}</h3>
     <p role="status">{{ 'Доступ к папке проверен при подключении' if row.is_active and row.state == "verified" else ('Сохранено · доступ не проверен' if row.is_active else 'Отключено') }}</p>
     {% if row.is_active %}
-    <form method="post" action="/app/settings/mailru-cloud-connections/{{ row.id }}/browse">
+    <form method="post" action="/settings/mailru-cloud-connections/{{ row.id }}/browse">
         <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
         <button class="ui-control">Просмотреть папку</button>
     </form>
     {% if workspace_connection_write|default(false) %}
-    <form method="post" action="/app/settings/mailru-cloud-connections/{{ row.id }}/disable">
+    <form method="post" action="/settings/mailru-cloud-connections/{{ row.id }}/disable">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <button class="ui-control">Отключить</button>
     </form>
@@ -20,7 +20,7 @@
 {% if workspace_connection_write|default(false) %}
 <details class="mt-4 rounded-lg border border-slate-200 dark:border-slate-700 p-3">
     <summary>Подключить Облако Mail.ru</summary>
-    <form method="post" action="/app/settings/mailru-cloud-connections/start" class="mt-3 space-y-3">
+    <form method="post" action="/settings/mailru-cloud-connections/start" class="mt-3 space-y-3">
         <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
         <label class="block text-sm" for="mailru-cloud-account">Адрес электронной почты</label>
         <input class="ui-control w-full" id="mailru-cloud-account" name="account" type="email"

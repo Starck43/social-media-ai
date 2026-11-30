@@ -32,7 +32,7 @@ common.update(
     days=7,
     plural=lambda *args: "анализов",
     grouped_data=dict(
-        visible_axes=[], axis="themes", group_counts={}, groups=[], sentiment=None, filter_return_to="/app/analytics"
+        visible_axes=[], axis="themes", group_counts={}, groups=[], sentiment=None, filter_return_to="/analytics"
     ),
     sentiment_label="Нет данных",
     last_checked=None,
@@ -50,7 +50,7 @@ common.update(
     running_job_status=None,
     sort="date",
     sorts=[],
-    analytics_url="/app/analytics",
+    analytics_url="/analytics",
     axis_label="Тема",
     value="Обзор",
     items=[],
@@ -235,7 +235,7 @@ invite = {
         role="Viewer",
         expires="2026-10-21",
         code="MOCK-CODE",
-        link="http://fixture.test/app/invite/MOCK-CODE",
+        link="http://fixture.test/invite/MOCK-CODE",
         qr_svg='<svg aria-label="Мок QR"></svg>',
     ),
     "invite_roles": [

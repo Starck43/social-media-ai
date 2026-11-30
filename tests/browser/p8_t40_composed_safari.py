@@ -281,7 +281,7 @@ def _render_pages(destination: Path, source_root: Path) -> None:
       const preview = document.querySelector('#detail details pre');
       check(preview?.textContent === 'Report <script> & escaped safely', 'preview text is HTML escaped');
       check(!preview.querySelector('script'), 'preview cannot create markup');
-      const send = document.querySelector('#detail form[action="/app/tasks/740/digest/990/send"]');
+      const send = document.querySelector('#detail form[action="/tasks/740/digest/990/send"]');
       check(Boolean(send), 'separate send action renders');
       check(send?.dataset.confirm?.includes('Отправить сохранённый дайджест') && send?.dataset.confirmTitle?.includes('Подтвердить'), 'send requires explicit confirmation text');
       check(send?.querySelector('[name="confirmed"]')?.value === 'true', 'send action carries confirmation field');

@@ -131,7 +131,7 @@ async def test_cli_preview_serializes_service_result_and_links_same_window(monke
     )
     assert result["writes"] is False
     assert result["tenant_id"] == 7
-    assert result["web_href"] == ("/app/digests/morning?days=2&tz=Europe%2FMoscow&start=2026-11-09&end=2026-11-10")
+    assert result["web_href"] == ("/digests/morning?days=2&tz=Europe%2FMoscow&start=2026-11-09&end=2026-11-10")
     assert captured["preview_kwargs"] == {
         "days": 2,
         "timezone_name": "Europe/Moscow",
@@ -231,7 +231,7 @@ async def test_chat_tool_is_read_only_and_propagates_fresh_service_authorization
     result = await chat_social_brief.social_morning_brief(days=2, timezone="UTC")
     assert calls == [(7, 11, {"days": 2, "timezone_name": "UTC"})]
     assert result["writes"] is False
-    assert result["web_href"] == "/app/digests/morning?days=2&tz=UTC"
+    assert result["web_href"] == "/digests/morning?days=2&tz=UTC"
     assert result["data_boundary"] == "local_only"
     assert result["model_status"] == "disabled_deterministic_only"
     assert "items" not in result and "missing_providers" not in result

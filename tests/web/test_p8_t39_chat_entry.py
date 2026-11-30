@@ -86,4 +86,4 @@ def test_chat_workspace_surfaces_only_permission_filtered_sections():
     assert "Источники для задачи" in html
     assert "Сценарии обработки" not in html
     assert "data-chat-task-picker" in html, "tasks are allowed, so the picker renders"
-    assert 'href="/app/digests"' not in html
+    assert 'href="/digests"' not in html

@@ -1,4 +1,4 @@
-"""Chat with the agent in the browser — `/app/chat`.
+"""Chat with the agent in the browser — `/chat`.
 
 The messenger chat and this page are the *same* conversation, not a second
 implementation: `app/agent/runtime.py::handle_web_message` reuses the shared
@@ -41,15 +41,15 @@ router.include_router(workspace_router)
 # context.
 TRANSCRIPT_LIMIT = 40
 MAX_CONNECTOR_SEARCH_FORM_BYTES = 65_536
-# P22-T14: the global conversation lives at `/chat`, and `/app/chat` stays a
+# P22-T14: the global conversation lives at `/chat`, and `/chat` stays a
 # compatible entry to the same page and endpoints. The selector is server-side.
-CHAT_ENTRY_PATHS = ("/chat", "/app/chat")
+CHAT_ENTRY_PATHS = ("/chat", "/chat")
 
 
 def _chat_path(request: Request) -> str:
     """The entry the caller actually used, so redirects stay on it."""
     path = getattr(getattr(request, "url", None), "path", "") or ""
-    return "/chat" if path == "/chat" or path.startswith("/chat/") else "/app/chat"
+    return "/chat" if path == "/chat" or path.startswith("/chat/") else "/chat"
 
 
 def _conversation_task_id(value: str | None) -> int | None:
@@ -330,7 +330,7 @@ def _chat_denied(request: Request, is_ajax: bool):
     message = "Чат недоступен для текущего участника рабочего пространства"
     if is_ajax:
         return JSONResponse({"error": message}, status_code=403)
-    return render_section_denied(request, section_of("/app/chat"))
+    return render_section_denied(request, section_of("/chat"))
 
 
 @router.get("")
@@ -613,13 +613,13 @@ async def chat_send(
         if is_ajax:
             return JSONResponse({"error": "Сессия истекла, попробуйте ещё раз"}, status_code=403)
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
 
     actor = _valid_chat_actor(request)
     if actor is None:
         if is_ajax:
             return JSONResponse({"error": "Не авторизован"}, status_code=401)
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
     user, tenant_id = actor
 
     session_store = getattr(request, "session", None)
@@ -628,7 +628,7 @@ async def chat_send(
         raise HTTPException(403, "Контекст принадлежит другому пространству. Снимите выбор.")
     selected_context = None
     # Reject a forged replacement of the selected record/boundary. A GET handoff
-    # is required to change context; a normal GET /app/chat explicitly clears it.
+    # is required to change context; a normal GET /chat explicitly clears it.
     if saved_context:
         for key, value in (("context_type", context_type), ("context_id", context_id), ("boundary", boundary)):
             if isinstance(value, str) and value != saved_context[key]:
@@ -661,7 +661,7 @@ async def chat_send(
     if not text:
         if is_ajax:
             return JSONResponse({"error": "Пустое сообщение"}, status_code=400)
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
 
     # P22-T14: resolve the selected conversation before any model spend. The
     # selector only names it; rights, binding and scenario are rechecked here.
@@ -702,7 +702,7 @@ async def chat_send(
             if is_ajax:
                 return JSONResponse({"error": "Выбранная задача больше недоступна. Снимите выбор."}, status_code=403)
             add_flash(request, "error", "Выбранная задача недоступна")
-            return RedirectResponse("/app/chat", status_code=303)
+            return RedirectResponse("/chat", status_code=303)
         text = f"[Контекст: задача #{resolved_task_id}]\n{text}"
 
     turn_attachments: list[dict] = []
@@ -733,7 +733,7 @@ async def chat_send(
             if is_ajax:
                 return JSONResponse({"error": exc.message, "code": exc.code}, status_code=exc.status_code)
             add_flash(request, "error", exc.message)
-            return RedirectResponse("/app/chat", status_code=302)
+            return RedirectResponse("/chat", status_code=302)
 
     if selected_context:
         text = (
@@ -827,7 +827,7 @@ async def chat_send(
     except PermissionError:
         if is_ajax:
             return JSONResponse({"error": "Доступ к чату отозван"}, status_code=403)
-        return render_section_denied(request, section_of("/app/chat"))
+        return render_section_denied(request, section_of("/chat"))
     except Exception:
         logging.getLogger(__name__).exception("Chat POST failed")
         if is_ajax:
@@ -836,7 +836,7 @@ async def chat_send(
                 status_code=500,
             )
         add_flash(request, "error", "Не удалось обработать сообщение. Подробности в логах.")
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
 
 
 async def _transcript(session_id: int | None) -> list:
@@ -868,14 +868,14 @@ async def chat_message_delete(
         if is_ajax:
             return JSONResponse({"error": "Сессия истекла, попробуйте ещё раз"}, status_code=403)
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
 
     user = getattr(request.state, "web_user", None)
     tenant_id = getattr(request.state, "tenant_id", None)
     if user is None or tenant_id is None:
         if is_ajax:
             return JSONResponse({"error": "Не авторизован"}, status_code=401)
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
 
     from app.agent.runtime import web_session_id
     from app.models.agent.agent_message import AgentMessage
@@ -899,14 +899,14 @@ async def chat_message_delete(
         if is_ajax:
             return JSONResponse({"error": "Сообщение не найдено"}, status_code=404)
         add_flash(request, "error", "Сообщение не найдено")
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
 
     # A transcript and all its messages belong to one member's private chat.
     if msg.session_id not in allowed_sessions:
         if is_ajax:
             return JSONResponse({"error": "Можно удалять только свои сообщения"}, status_code=403)
         add_flash(request, "error", "Можно удалять только свои сообщения")
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
 
     await AgentMessage.objects.delete(id=message_id)
 
@@ -914,7 +914,7 @@ async def chat_message_delete(
         return JSONResponse({"ok": True})
 
     add_flash(request, "success", "Сообщение удалено")
-    return RedirectResponse("/app/chat", status_code=302)
+    return RedirectResponse("/chat", status_code=302)
 
 
 @router.get("/attachments/policy")
@@ -1077,12 +1077,12 @@ async def chat_context_clear(
     if not ensure_csrf(request, token):
         if is_ajax:
             return JSONResponse({"error": "Сессия истекла, попробуйте ещё раз"}, status_code=403)
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
     actor = _valid_chat_actor(request)
     if actor is None:
         if is_ajax:
             return JSONResponse({"error": "Не авторизован"}, status_code=401)
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
     session_store = getattr(request, "session", None)
     if isinstance(session_store, dict):
         session_store.pop("evidence_context", None)
@@ -1091,4 +1091,4 @@ async def chat_context_clear(
             {"ok": True, "scoped_context": None, "active_boundary": "cloud"},
             headers={"Cache-Control": "no-store"},
         )
-    return RedirectResponse("/app/chat", status_code=303)
+    return RedirectResponse("/chat", status_code=303)

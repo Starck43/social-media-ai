@@ -14,7 +14,7 @@ class AttentionAction:
     href: str
 
     def __post_init__(self):
-        if not self.href.startswith("/app/") or any(c in self.href for c in "\\\r\n"):
+        if not self.href.startswith("/") or any(c in self.href for c in "\\\r\n"):
             raise ValueError("attention_action_requires_internal_route")
 
 

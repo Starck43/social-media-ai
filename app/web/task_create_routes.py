@@ -113,8 +113,8 @@ async def task_create(
     # every failure below has to come back to the page that was filled in.
     next: str = Form(""),
 ):
-    back = safe_next(next) or "/app/tasks"
-    # `None` when the caller stayed on /app/tasks; the run-status modal only
+    back = safe_next(next) or "/tasks"
+    # `None` when the caller stayed on /tasks; the run-status modal only
     # exists there, so an external caller (onboarding) takes the plain flash.
     return_to = safe_next(next)
 
@@ -423,7 +423,7 @@ async def task_create(
         # The run-status modal lives on the tasks page; from onboarding there is
         # nothing to poll, so land on the caller's page with the flash instead.
         job_id = (outcome or {}).get("job_id")
-        target = f"/app/tasks?job_id={job_id}" if job_id else "/app/tasks"
+        target = f"/tasks?job_id={job_id}" if job_id else "/tasks"
         return RedirectResponse(back if return_to else target, status_code=302)
     else:
         add_flash(request, "success", f"Задача «{name}» создана")

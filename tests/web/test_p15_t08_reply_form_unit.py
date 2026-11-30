@@ -79,5 +79,5 @@ async def test_missing_source_is_a_safe_404(monkeypatch, created):
 
 def test_form_has_no_approval_or_send_route():
     paths = {(route.path, tuple(sorted(route.methods))) for route in web.router.routes}
-    assert ("/app/communications/reply", ("POST",)) in paths
+    assert ("/communications/reply", ("POST",)) in paths
     assert not [path for path, _ in paths if path.endswith(("/schedule", "/approve", "/send"))]

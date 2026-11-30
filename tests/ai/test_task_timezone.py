@@ -47,10 +47,10 @@ async def _register_workspace(client: AsyncClient, prefix: str, tz: str) -> tupl
     """Register a user whose new workspace carries `tz`."""
     import re
 
-    csrf = re.search(r'name="_csrf" value="([^"]+)"', (await client.get("/app/register")).text).group(1)
+    csrf = re.search(r'name="_csrf" value="([^"]+)"', (await client.get("/register")).text).group(1)
     username = _name(prefix)
     await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",

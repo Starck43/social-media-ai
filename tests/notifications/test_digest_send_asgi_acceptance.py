@@ -50,15 +50,15 @@ async def logged_in(subject):
         base_url="https://testserver",
         follow_redirects=False,
     ) as client:
-        token, _ = await csrf(client, "/app/login")
+        token, _ = await csrf(client, "/login")
         response = await client.post(
-            "/app/login",
+            "/login",
             data={"username": subject.user.username, "password": subject.workspace.password, "_csrf": token},
         )
         assert response.status_code == 302
-        assert response.headers["location"] == "/app/"
+        assert response.headers["location"] == "/"
         # A login redirect alone does not prove a usable authenticated session.
-        token, page = await csrf(client, "/app/digests")
+        token, page = await csrf(client, "/digests")
         yield client, token, page
 
 
@@ -66,13 +66,13 @@ async def post_send(client, token, **extra):
     data = {**FORM, **extra}
     if token is not None:
         data["_csrf"] = token
-    return await client.post("/app/digests/send-now", data=data)
+    return await client.post("/digests/send-now", data=data)
 
 
 async def assert_flash_redirect(client, response, message):
     assert response.status_code == 302
-    assert response.headers["location"] == "/app/digests"
-    page = await client.get("/app/digests")
+    assert response.headers["location"] == "/digests"
+    page = await client.get("/digests")
     assert page.status_code == 200
     assert message in page.text
     return page
@@ -93,7 +93,7 @@ async def test_real_web_presets_and_ai_independence(role, allowed, digest_effect
         # Explicitly disabled AI does not remove independent web digest rights.
         subject = await actor(workspace, role, ai=False)
         async with logged_in(subject) as (client, token, page):
-            assert ('action="/app/digests/send-now"' in page.text) is allowed
+            assert ('action="/digests/send-now"' in page.text) is allowed
             response = await post_send(client, token)
             if allowed:
                 await assert_flash_redirect(client, response, "Дайджест отправлен в каналы")
@@ -118,7 +118,7 @@ async def test_real_http_csrf_refuses_authorized_create(invalid, digest_effects)
     async with owned_workspace() as workspace:
         subject = await actor(workspace)
         async with logged_in(subject) as (client, token, page):
-            assert 'action="/app/digests/send-now"' in page.text
+            assert 'action="/digests/send-now"' in page.text
             supplied = {"missing": None, "invalid": "not-a-signed-token", "tampered": token + "tampered"}[invalid]
             response = await post_send(client, supplied)
             await assert_flash_redirect(client, response, EXPIRED)
@@ -130,7 +130,7 @@ async def test_real_middleware_refreshes_membership_between_get_and_post(change,
     async with owned_workspace() as workspace:
         subject = await actor(workspace)
         async with logged_in(subject) as (client, token, page):
-            assert 'action="/app/digests/send-now"' in page.text
+            assert 'action="/digests/send-now"' in page.text
             await workspace.change(subject.membership, change)
             response = await post_send(client, token)
             if change == "viewer":
@@ -138,7 +138,7 @@ async def test_real_middleware_refreshes_membership_between_get_and_post(change,
             else:
                 # No active membership: middleware refuses BEFORE the send route.
                 assert response.status_code == 302
-                assert response.headers["location"] == "/app/invite"
+                assert response.headers["location"] == "/invite"
             digest_effects.publisher.assert_not_awaited()
 
 

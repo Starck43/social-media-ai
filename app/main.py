@@ -199,9 +199,21 @@ def create_application() -> FastAPI:
 app = create_application()
 
 
+@app.middleware("http")
+async def legacy_app_prefix(request: Request, call_next):
+    """301 the old /app/... web prefix onto the root-level routes."""
+    path = request.url.path
+    if path.startswith("/app/") and not path.startswith("/app/static/"):
+        target = path[4:] or "/"
+        if request.url.query:
+            target = f"{target}?{request.url.query}"
+        return RedirectResponse(target, status_code=301)
+    return await call_next(request)
+
+
 @app.get("/", tags=["Root"])
 async def root():
-    return RedirectResponse("/app/")
+    return RedirectResponse("/")
 
 
 # Только для разработки

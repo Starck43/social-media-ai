@@ -1,6 +1,6 @@
 """Versioned documents and revision approval router (P12-T03).
 
-Provides the `/app/documents` route displaying versioned contracts, specifications,
+Provides the `/documents` route displaying versioned contracts, specifications,
 content hashes, and revision approval statuses.
 """
 
@@ -86,7 +86,7 @@ def _back(boundary, document_id=None):
     from fastapi.responses import RedirectResponse
 
     suffix = f"/{document_id}" if document_id is not None else ""
-    return RedirectResponse(f"/app/documents/manage{suffix}?boundary={boundary}", status_code=303)
+    return RedirectResponse(f"/documents/manage{suffix}?boundary={boundary}", status_code=303)
 
 
 @router.get("/documents/manage")

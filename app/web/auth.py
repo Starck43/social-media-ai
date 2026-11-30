@@ -1,4 +1,4 @@
-"""Auth & onboarding pages: /app/login, /app/register, /app/invite, /app/logout.
+"""Auth & onboarding pages: /login, /register, /invite, /logout.
 
 Sessions: the access JWT lives in the server-side session cookie (the same
 pattern sqladmin/dashboard use), never in a first-party JS variable. The UI
@@ -72,7 +72,7 @@ def _user_id_of(request: Request) -> int:
 @router.get("/login")
 async def login_page(request: Request):
     if getattr(request.state, "web_user", None) is not None:
-        return RedirectResponse("/app/", status_code=302)
+        return RedirectResponse("/", status_code=302)
     return render(request, "web/login.html", next=safe_next(request.query_params.get("next")))
 
 
@@ -103,7 +103,7 @@ async def login_submit(
     await clear_login_failures(username)
     tokens = create_tokens_pair(subject=str(user.id))
     request.session["token"] = tokens["access_token"]
-    return RedirectResponse(safe_next(next) or "/app/", status_code=302)
+    return RedirectResponse(safe_next(next) or "/", status_code=302)
 
 
 @router.post("/logout")
@@ -111,7 +111,7 @@ async def logout(request: Request, token: str = Form("", alias="_csrf")):
     if ensure_csrf(request, token):
         request.session.pop("token", None)
         request.session.pop("app_tenant_id", None)
-    return RedirectResponse("/app/login", status_code=302)
+    return RedirectResponse("/login", status_code=302)
 
 
 # ------------------------------------------------------------ register ----
@@ -120,7 +120,7 @@ async def logout(request: Request, token: str = Form("", alias="_csrf")):
 @router.get("/register")
 async def register_page(request: Request):
     if getattr(request.state, "web_user", None) is not None:
-        return RedirectResponse("/app/", status_code=302)
+        return RedirectResponse("/", status_code=302)
     return render(request, "web/register.html")
 
 
@@ -171,7 +171,7 @@ async def register_submit(
     request.session["token"] = tokens["access_token"]
     request.session["app_tenant_id"] = tenant_id
     add_flash(request, "success", "Workspace создан. Добавьте первый источник, когда будете готовы.")
-    return RedirectResponse("/app/", status_code=302)
+    return RedirectResponse("/", status_code=302)
 
 
 # -------------------------------------------------------------- invite ----
@@ -211,7 +211,7 @@ async def invite_submit(request: Request, code: str = Form(...), token: str = Fo
         )
     request.session["app_tenant_id"] = result["tenant_id"]
     add_flash(request, "success", "Вы присоединены к workspace.")
-    return RedirectResponse("/app/", status_code=302)
+    return RedirectResponse("/", status_code=302)
 
 
 # --------------------------------------------------- extra workspaces ----
@@ -221,24 +221,24 @@ async def invite_submit(request: Request, code: str = Form(...), token: str = Fo
 async def new_workspace(request: Request, name: str = Form(""), token: str = Form("", alias="_csrf")):
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/app/invite", status_code=302)
+        return RedirectResponse("/invite", status_code=302)
     from app.models.managers.tenant_manager import PlanLimitError
 
     try:
         tenant_id = await _create_workspace(request.state.web_user, name)
     except PlanLimitError as error:
         add_flash(request, "error", str(error))
-        return RedirectResponse("/app/invite", status_code=302)
+        return RedirectResponse("/invite", status_code=302)
     request.session["app_tenant_id"] = tenant_id
     add_flash(request, "success", "Workspace создан.")
-    return RedirectResponse("/app/", status_code=302)
+    return RedirectResponse("/", status_code=302)
 
 
 @router.post("/workspaces/select")
 async def select_workspace(request: Request, tenant_id: int = Form(...), token: str = Form("", alias="_csrf")):
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/app/", status_code=302)
+        return RedirectResponse("/", status_code=302)
     if any(m.tenant_id == tenant_id for m in request.state.memberships):
         request.session["app_tenant_id"] = tenant_id
-    return RedirectResponse("/app/", status_code=302)
+    return RedirectResponse("/", status_code=302)

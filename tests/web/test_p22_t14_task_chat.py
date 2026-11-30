@@ -468,7 +468,7 @@ async def test_runtime_rules_keep_task_sessions_bound_to_their_actor():
 
 
 def test_global_chat_entry_and_compatible_app_entry_are_both_routed():
-    """`/chat` is the global entry; `/app/chat` stays a compatible entry."""
+    """`/chat` is the global entry; `/chat` stays a compatible entry."""
     from app.main import app
 
     paths = set()
@@ -578,9 +578,9 @@ async def test_embedded_chat_page_denies_an_unbound_task_without_rows(monkeypatc
         transport=ASGITransport(app=application), base_url="http://testserver", follow_redirects=True
     ) as client:
         username = f"TaskChat{secrets.token_hex(4)}"
-        token = re.search(r'name="_csrf" value="([^"]+)"', (await client.get("/app/register")).text).group(1)
+        token = re.search(r'name="_csrf" value="([^"]+)"', (await client.get("/register")).text).group(1)
         registered = await client.post(
-            "/app/register",
+            "/register",
             data={
                 "username": username,
                 "email": f"{username}@example.com",

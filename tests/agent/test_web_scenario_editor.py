@@ -1,4 +1,4 @@
-"""Scenario editor `/app/scenarios/{id}` (docs/platform/API.md).
+"""Scenario editor `/scenarios/{id}` (docs/platform/API.md).
 
 The editor posts the *whole* scenario as one form, so these tests treat the
 rendered form as the contract: they scrape the inputs off the page instead of
@@ -80,7 +80,7 @@ async def _editor_payload(page_text: str) -> dict[str, str]:
 # ── reading the editor ──────────────────────────────────────────────────────
 async def _open_editor(client: AsyncClient, scenario_id: int) -> tuple[int, dict[str, str]]:
     """The editor page, ready to be posted back unchanged."""
-    page = await client.get(f"/app/scenarios/{scenario_id}")
+    page = await client.get(f"/scenarios/{scenario_id}")
     return page.status_code, await _editor_payload(page.text)
 
 
@@ -96,7 +96,7 @@ async def test_editor_renders_the_prompts_of_a_scenario() -> None:
             max_tokens=512,
         )
         try:
-            page = await client.get(f"/app/scenarios/{scenario_id}")
+            page = await client.get(f"/scenarios/{scenario_id}")
             assert page.status_code == 200
             assert "original text prompt" in page.text, "the saved prompt must be visible in the editor"
             assert "512" in page.text, "the analysis limit must round-trip into the form"
@@ -113,9 +113,9 @@ async def test_list_links_every_scenario_to_its_editor() -> None:
         user, tenant_id = await _register(client, "ScLink")
         scenario_id = await _scenario(tenant_id, _name("linked"))
         try:
-            page = await client.get("/app/scenarios")
+            page = await client.get("/scenarios")
             assert page.status_code == 200
-            assert f"/app/scenarios/{scenario_id}" in page.text, "the list must reach the editor"
+            assert f"/scenarios/{scenario_id}" in page.text, "the list must reach the editor"
         finally:
             await _drop(user, tenant_id)
 
@@ -134,13 +134,13 @@ async def test_foreign_scenario_id_reads_as_not_found() -> None:
             # The handler answers "not found" by bouncing to the list with a
             # flash. The list itself is not tenant-scoped under the test's
             # bypass patch, so assert on the editor never opening.
-            resp = await m.get(f"/app/scenarios/{foreign_id}")
+            resp = await m.get(f"/scenarios/{foreign_id}")
             assert 'id="sc-prompt-text"' not in resp.text, "another workspace's scenario must not open"
 
-            list_page = await m.get("/app/scenarios")
+            list_page = await m.get("/scenarios")
             form = await _editor_payload(list_page.text)
             resp = await m.post(
-                f"/app/scenarios/{foreign_id}",
+                f"/scenarios/{foreign_id}",
                 data={"name": "hijacked", "_csrf": form["_csrf"]},
             )
             assert "hijacked" not in resp.text
@@ -172,7 +172,7 @@ async def test_saving_the_editor_writes_the_edited_fields() -> None:
             form["max_tokens"] = "11"
             form["is_active"] = "on"
 
-            resp = await client.post(f"/app/scenarios/{scenario_id}", data=form)
+            resp = await client.post(f"/scenarios/{scenario_id}", data=form)
             assert resp.status_code == 200
             assert "сохран" in resp.text.lower()
 
@@ -220,7 +220,7 @@ async def test_model_popover_saves_numeric_id_and_never_posts_none() -> None:
             user, tenant_id = await _register(client, "ScModelPick")
             scenario_id = await _scenario(tenant_id, _name("model-pick"))
             try:
-                page = await client.get(f"/app/scenarios/{scenario_id}")
+                page = await client.get(f"/scenarios/{scenario_id}")
                 assert f'data-popover-option="{qwen.id}"' in page.text, "options carry the numeric model id"
                 assert 'value="None"' not in page.text, "an unset model must not render the literal None"
 
@@ -228,7 +228,7 @@ async def test_model_popover_saves_numeric_id_and_never_posts_none() -> None:
                 assert form.get("text_llm_model_id") == "", "an unset model stays empty, not 'None'"
                 form["text_llm_model_id"] = str(qwen.id)  # what the popover JS writes
 
-                resp = await client.post(f"/app/scenarios/{scenario_id}", data=form)
+                resp = await client.post(f"/scenarios/{scenario_id}", data=form)
                 assert "Выберите модель" not in resp.text, "a numeric model id must save cleanly"
                 with tenant_scope(tenant_id):
                     row = await AgentScenario.objects.get(id=scenario_id, tenant_id=tenant_id)
@@ -283,7 +283,7 @@ async def test_wizard_hides_classifiers_and_never_succeeded_models() -> None:
             user, tenant_id = await _register(client, "ScSuitable")
             scenario_id = await _scenario(tenant_id, _name("suitable"))
 
-            page = await client.get(f"/app/scenarios/{scenario_id}")
+            page = await client.get(f"/scenarios/{scenario_id}")
             assert "Guardian 4 Moderation" not in page.text, "a classifier must not be offered"
             assert "Ghost Free" not in page.text, "a never-succeeded fleet must not be offered"
             assert "Qwen Works" in page.text, "a working model stays offered"
@@ -291,7 +291,7 @@ async def test_wizard_hides_classifiers_and_never_succeeded_models() -> None:
             # A model already wired into the scenario is never a mystery: it
             # stays listed (and hint-labelled) so the operator can switch away.
             await AgentScenario.objects.update_by_id(scenario_id, text_llm_model_id=ghost.id)
-            page = await client.get(f"/app/scenarios/{scenario_id}")
+            page = await client.get(f"/scenarios/{scenario_id}")
             assert "Ghost Free" in page.text, "the wired model must remain visible"
     finally:
         await _drop(user, tenant_id)
@@ -319,7 +319,7 @@ async def test_marking_a_scenario_default_does_not_unset_other_workspaces() -> N
             await _login(m, first_owner.username)
             _, form = await _open_editor(m, first_id)
             form["is_default"] = "on"
-            resp = await m.post(f"/app/scenarios/{first_id}", data=form)
+            resp = await m.post(f"/scenarios/{first_id}", data=form)
             assert resp.status_code == 200
 
         with tenant_scope(bypass=True):
@@ -346,10 +346,10 @@ async def test_a_read_only_member_cannot_save_the_scenario() -> None:
             await _login(m, member.username)
             # A viewer is not offered the section at all; the page answers 403
             # with a reason, and a crafted POST is still refused on its own.
-            page = await m.get(f"/app/scenarios/{scenario_id}")
+            page = await m.get(f"/scenarios/{scenario_id}")
             assert page.status_code == 403
             resp = await m.post(
-                f"/app/scenarios/{scenario_id}",
+                f"/scenarios/{scenario_id}",
                 data={"name": "sneaky", "is_active": "on", "_csrf": CSRF_RE.search(page.text).group(1)},
             )
             assert resp.status_code == 403  # the redirect back lands on the refused section
@@ -393,7 +393,7 @@ async def test_a_trigger_test_run_answers_without_touching_the_task() -> None:
         try:
             _, form = await _open_editor(client, scenario_id)
             resp = await client.post(
-                f"/app/scenarios/{scenario_id}/test-trigger",
+                f"/scenarios/{scenario_id}/test-trigger",
                 data={
                     "_csrf": form["_csrf"],
                     "sample_text": "Купите крипту прямо сейчас, срочно!",
@@ -425,7 +425,7 @@ async def test_a_trigger_test_run_without_a_task_explains_where_triggers_live() 
         try:
             _, form = await _open_editor(client, scenario_id)
             resp = await client.post(
-                f"/app/scenarios/{scenario_id}/test-trigger",
+                f"/scenarios/{scenario_id}/test-trigger",
                 data={"_csrf": form["_csrf"], "sample_text": "любой текст"},
             )
             assert resp.status_code == 200

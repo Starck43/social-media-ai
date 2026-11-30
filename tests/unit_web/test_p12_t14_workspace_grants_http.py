@@ -26,7 +26,7 @@ from app.web import connector_accounts as page
 from app.web import web_router
 from app.web.middleware import TenantUIMiddleware
 
-ROOT = "/app/settings/telegram-accounts/workspace"
+ROOT = "/settings/telegram-accounts/workspace"
 SECRET = "SYNTHETIC-DO-NOT-SHOW"
 ACCOUNT = dict(
     authorization_id=12, provider_id="telegram", auth_method="mtproto", subject_key="90001", revision=2, state="active"

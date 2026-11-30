@@ -59,7 +59,7 @@ def test_attention_item_rejects_invalid_bounds_and_naive_dates(kwargs, message):
         AttentionItem(**values)
 
 
-@pytest.mark.parametrize("href", ["https://example.com", "//example.com", "/app/x\\y", "/app/x\ny"])
+@pytest.mark.parametrize("href", ["https://example.com", "//example.com", "/x\\y", "/x\ny"])
 def test_actions_must_be_safe_internal_routes(href):
     with pytest.raises(ValueError, match="attention_action_requires_internal_route"):
         AttentionAction("open", "Open", href)
@@ -76,7 +76,7 @@ def test_attention_serialization_exposes_projection_only_and_item_key():
         recommended_priority=50,
         priority_basis="deterministic_title_v1",
         freshness=NOW,
-        allowed_actions=(AttentionAction("open", "Open", "/app/analytics/4"),),
+        allowed_actions=(AttentionAction("open", "Open", "/analytics/4"),),
         data_boundary="local_only",
     )
     result = item.to_dict()
@@ -107,7 +107,7 @@ def test_classifier_is_conservative_and_redacts_untrusted_titles(title, category
         assert item.title != title
     assert item.recommended_priority <= 100
     assert item.priority_basis == "deterministic_title_v1"
-    assert item.allowed_actions[0].href == "/app/analytics/1"
+    assert item.allowed_actions[0].href == "/analytics/1"
 
 
 def test_redaction_hides_contact_details_and_injection_text():
@@ -432,7 +432,7 @@ def web_request(*, method="GET", actor=None, tenant_id=7, session=None):
     scope = {
         "type": "http",
         "method": method,
-        "path": "/app/digests/morning",
+        "path": "/digests/morning",
         "headers": [],
         "query_string": b"",
         "server": ("testserver", 80),
@@ -597,7 +597,7 @@ async def test_web_morning_post_requires_csrf_and_scoped_current_evidence(monkey
         end=date(2026, 11, 10),
     )
     assert response.status_code == 303
-    assert urlparse(response.headers["location"]).path == "/app/digests/morning"
+    assert urlparse(response.headers["location"]).path == "/digests/morning"
     assert parse_qs(urlparse(response.headers["location"]).query) == {
         "days": ["3"],
         "tz": ["Europe/Moscow"],
@@ -662,7 +662,7 @@ def test_social_brief_template_escapes_titles_and_renders_csrf_and_remaining_ite
             recommended_priority=50,
             priority_basis="deterministic_title_v1",
             freshness=NOW,
-            allowed_actions=(AttentionAction("open", "Open evidence", f"/app/analytics/{index}"),),
+            allowed_actions=(AttentionAction("open", "Open evidence", f"/analytics/{index}"),),
             data_boundary="local_only",
         )
 

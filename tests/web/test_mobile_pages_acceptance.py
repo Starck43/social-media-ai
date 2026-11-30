@@ -67,9 +67,9 @@ async def test_authenticated_mobile_list_pages_render_and_can_be_captured(home, 
     async with await _client() as client:
         await _login(client, owner.username)
         paths = {
-            "tasks.html": "/app/tasks",
-            "task-edit.html": f"/app/tasks/{task.id}/edit",
-            "sources.html": "/app/sources",
+            "tasks.html": "/tasks",
+            "task-edit.html": f"/tasks/{task.id}/edit",
+            "sources.html": "/sources",
         }
         pages = {filename: await client.get(path) for filename, path in paths.items()}
 

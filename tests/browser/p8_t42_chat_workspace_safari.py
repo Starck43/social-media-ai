@@ -70,7 +70,7 @@ end run"""
 
 class _QuietHandler(SimpleHTTPRequestHandler):
     def do_GET(self) -> None:
-        if self.path.startswith("/app/"):
+        if self.path.startswith("/"):
             body = b"<!doctype html><html><head><title>Mock</title></head><body><h1>Mock source settings</h1></body></html>"
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")

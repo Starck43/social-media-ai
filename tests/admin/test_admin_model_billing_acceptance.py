@@ -75,7 +75,7 @@ from app.utils.crypto import encrypt_secret
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 BASE = "/admin/llm-model"
 POST = "/admin/llm-model/test"
-WEB_POST = "/app/settings/agent/model-probe"
+WEB_POST = "/settings/agent/model-probe"
 SYNTHETIC_ANSWER = "да <script>never_execute()</script>"
 
 
@@ -294,7 +294,7 @@ class Case:
             follow_redirects=False,
         ) as client:
             if user:
-                path, token_name = ("/admin/login", "csrf_token") if surface == "admin" else ("/app/login", "_csrf")
+                path, token_name = ("/admin/login", "csrf_token") if surface == "admin" else ("/login", "_csrf")
                 token = token_from(await client.get(path), token_name)
                 response = await client.post(
                     path,
@@ -485,7 +485,7 @@ async def test_admin_global_model_crud_is_disabled_and_personal_catalog_is_avail
             response = await client.get(path)
             assert response.status_code == 200, f"The actor's own catalogue is editable: {path}"
     async with case.client(case.admin, "web") as client:
-        settings_page = page_ok(await client.get("/app/settings?tab=models"))
+        settings_page = page_ok(await client.get("/settings?tab=models"))
         assert case.marker in settings_page
         assert "Добавить провайдера и модели" in settings_page
     await case.no_dispatch()
@@ -497,7 +497,7 @@ async def test_admin_short_metadata_and_web_short_stays_offline(case):
         html = page_ok(await case.post(client))
         assert "API доступен" in html and "GET /models" in html and "Нет платного вызова" in html
     async with case.client(owner, "web") as client:
-        csrf = token_from(await client.get("/app/settings?tab=agent"), "_csrf")
+        csrf = token_from(await client.get("/settings?tab=agent"), "_csrf")
         result = await client.post(WEB_POST, data={"agent_model_id": str(case.model.id), "_csrf": csrf})
         assert result.status_code == 302 and "tab=agent" in result.headers["location"]
         html = page_ok(await client.get(result.headers["location"]))
@@ -783,7 +783,7 @@ async def test_legacy_paid_route_is_inert(case):
 async def test_web_settings_csrf_and_workspace_boundary(case, variant):
     actor = case.admin if variant in {"invalid_csrf", "foreign_workspace"} else await case.user(membership="viewer")
     async with case.client(actor, "web") as client:
-        csrf = token_from(await client.get("/app/settings?tab=agent"), "_csrf")
+        csrf = token_from(await client.get("/settings?tab=agent"), "_csrf")
         data = {"agent_model_id": str(case.model.id), "_csrf": csrf}
         if variant == "invalid_csrf":
             data["_csrf"] = "invalid"

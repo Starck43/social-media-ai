@@ -104,7 +104,7 @@ def _render(offer, *, real_base=False, **extra):
         "source_schedule_status_unknown": False,
         "pipeline": None,
         "_tz": "Europe/Moscow",
-        "request": SimpleNamespace(url=SimpleNamespace(path="/app/", query=""), query_params={}),
+        "request": SimpleNamespace(url=SimpleNamespace(path="/", query=""), query_params={}),
         "perms": shell_perms(can_open_chat=True, can_manage_workspace=lambda target: False, workspace_role="viewer"),
         "member_level": None,
     }
@@ -122,8 +122,8 @@ def test_no_rights_do_not_render_injected_model_content():
     assert "forbidden-task" not in markup
     assert "data-home-tasks" not in markup
     assert "Для вашей роли просмотр результатов не разрешён" in markup
-    assert 'href="/app/analytics"' not in markup
-    assert 'href="/app/digests"' not in markup
+    assert 'href="/analytics"' not in markup
+    assert 'href="/digests"' not in markup
 
 
 def test_results_are_bounded_escaped_and_have_no_metric_sidebar():
@@ -139,7 +139,7 @@ def test_results_are_bounded_escaped_and_have_no_metric_sidebar():
         for i in range(7)
     ]
     for result in results:
-        result.update(kind="analysis", href=f"/app/analytics/{result['id']}", period_label=None, delivery_status=None)
+        result.update(kind="analysis", href=f"/analytics/{result['id']}", period_label=None, delivery_status=None)
     markup = _render(_offer(("aianalytics", "view")), recent_results=results)
     assert "result-4" in markup and "result-5" not in markup
     assert "<script>" not in markup and "&lt;script&gt;" in markup
@@ -165,7 +165,7 @@ def test_digest_link_is_not_a_fake_digest_feed():
         {
             "id": 4,
             "kind": "digest",
-            "href": "/app/digests",
+            "href": "/digests",
             "created_at": "created",
             "title": "Дайджест за период",
             "summary": "summary",
@@ -176,9 +176,9 @@ def test_digest_link_is_not_a_fake_digest_feed():
         }
     ]
     markup = _render(_offer(("digestrun", "view")), recent_results=results)
-    assert 'href="/app/digests"' in markup
+    assert 'href="/digests"' in markup
     assert "Доставлен частично" in markup and "Период 01.10 — 02.10" in markup
-    assert 'href="/app/analytics"' not in markup
+    assert 'href="/analytics"' not in markup
 
 
 def test_platform_admin_does_not_get_workspace_filter_in_dashboard():

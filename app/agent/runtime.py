@@ -515,7 +515,7 @@ async def handle_web_message(
     The web UI already knows both halves of `Resolution` — `TenantUIMiddleware`
     resolved the workspace from the web membership and the role from
     `tenant_users` — while `resolve_inbound` only knows chats that a messenger
-    binding created. Reusing it here would force every `/app/chat` request
+    binding created. Reusing it here would force every `/chat` request
     through an invite-code handshake it does not need.
 
     Everything after the resolution is the shared path: the same session row

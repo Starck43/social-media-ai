@@ -3,7 +3,7 @@
 `BaseManager` is not the only thing SQLAdmin uses. Its own count/detail/form
 queries, relationship loads and raw-FK writes bypass the manager layer entirely,
 so the console runs them on `AdminAsyncSession`/`AdminSession`
-([app/admin/session.py](../../app/admin/session.py)). These tests exercise that
+([app/admin/session.py](../../admin/session.py)). These tests exercise that
 session directly, against real rows in the suite's isolated schema:
 
 - ORM lists, counts, details and relationship/FK queries see only the actor's

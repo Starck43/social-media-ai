@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from .deps import add_flash, ensure_csrf
 
 router = APIRouter(prefix="/settings/models")
-BACK = "/app/settings?tab=models"
+BACK = "/settings?tab=models"
 MAX_MODELS = 50
 
 

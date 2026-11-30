@@ -176,10 +176,10 @@ async def web(data, monkeypatch):
 
         async def login(index):
             client.cookies.clear()
-            response = await client.get("/app/login")
+            response = await client.get("/login")
             csrf = re.search(r'name="_csrf" value="([^\"]+)"', response.text).group(1)
             response = await client.post(
-                "/app/login", data={"username": data.users[index].username, "password": password, "_csrf": csrf}
+                "/login", data={"username": data.users[index].username, "password": password, "_csrf": csrf}
             )
             assert response.status_code in (302, 303)
 
@@ -199,7 +199,7 @@ def form_values(response, access):
 
 async def test_authenticated_editor_csrf_stale_form_and_foreign_owner(data, web, monkeypatch):
     client, login = web
-    url = f"/app/knowledge/folders/{data.connections[0]}/permissions"
+    url = f"/knowledge/folders/{data.connections[0]}/permissions"
     response = await client.get(url)
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
     assert "Создание, изменение и удаление файлов выключены" in response.text
@@ -225,7 +225,7 @@ async def test_authenticated_editor_csrf_stale_form_and_foreign_owner(data, web,
 
 async def test_editable_subfolder_path_and_both_actions(data, web):
     client, _ = web
-    url = f"/app/knowledge/folders/{data.connections[0]}/permissions"
+    url = f"/knowledge/folders/{data.connections[0]}/permissions"
     response = await client.get(url)
     deny = form_values(response, "none")
     # Normal user input: edit the visible path without a separate inspection GET.

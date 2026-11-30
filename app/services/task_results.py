@@ -167,7 +167,7 @@ async def _task_definition(task: Any) -> dict[str, Any]:
         "active": task.is_active is True,
         "last_status": task.last_status,
         "cron": task.cron_expr,
-        "task_url": f"/app/tasks/{task.id}",
+        "task_url": f"/tasks/{task.id}",
         "plan": None,
         "plan_status": "legacy",
     }
@@ -242,7 +242,7 @@ async def task_result(task_id: int, *, job_id: int | None = None, limit: int = 5
     result: dict[str, Any] = {
         "task_id": task.id,
         "status": task.last_status,
-        "task_url": f"/app/tasks/{task.id}",
+        "task_url": f"/tasks/{task.id}",
         "job_id": job.id if job is not None else task.launch_job_id,
         "job_status": job.status if job is not None else "unavailable",
         "counts": {},
@@ -305,7 +305,7 @@ async def task_result(task_id: int, *, job_id: int | None = None, limit: int = 5
             "id": row.id,
             "title": title[:200] if isinstance(title, str) else f"Analysis #{row.id}",
             "summary": text[:2_000] if isinstance(text, str) else None,
-            "url": f"/app/analytics/{row.id}",
+            "url": f"/analytics/{row.id}",
         }
         if rendered.get("original_links"):
             entry["original_links"] = rendered["original_links"][:20]

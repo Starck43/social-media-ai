@@ -134,13 +134,13 @@ async def test_bell_cross_workspace_post_only_and_fresh_revocation(evidence):
         transport=ASGITransport(app=app), base_url="https://testserver.invalid", follow_redirects=False
     ) as client:
         client.cookies.set("session", session_cookie(w.users[0], origin), domain="testserver.invalid")
-        snapshot = await client.get("/app/notifications")
+        snapshot = await client.get("/notifications")
         assert snapshot.status_code == 200, snapshot.text
         items = [i for i in snapshot.json()["notifications"] if i["kind"] == "delivery"]
         assert {i["workspace_id"] for i in items} == {origin, destination}
         assert all(i["read_id"] is None and i["action"] == "open" for i in items)
         assert "private-" not in json.dumps(items)
-        url = f"/app/notifications/delivery/{destination}"
+        url = f"/notifications/delivery/{destination}"
         landing = await client.get(url)
         assert landing.status_code == 200 and 'method="post"' in landing.text
         assert workspace_session(client) == origin
@@ -148,13 +148,13 @@ async def test_bell_cross_workspace_post_only_and_fresh_revocation(evidence):
         assert workspace_session(client) == origin
         csrf = app.state.csrf_manager.generate_token()
         response = await client.post(url, data={"_csrf": csrf, "next": "https://evil.invalid", "tenant_id": origin})
-        assert response.status_code == 303 and response.headers["location"] == "/app/digests#delivery"
+        assert response.status_code == 303 and response.headers["location"] == "/digests#delivery"
         assert workspace_session(client) == destination
         assert response.headers["cache-control"] == "no-store"
         with tenant_scope(destination), operator_permission_scope():
             await TenantUser.objects.update_by_id(w.memberships[1].id, is_active=False)
         assert (await client.post(url, data={"_csrf": csrf})).status_code == 404
-        response = await client.get("/app/notifications")
+        response = await client.get("/notifications")
         assert not any(
             i["kind"] == "delivery" and i["workspace_id"] == destination for i in response.json()["notifications"]
         )
@@ -163,7 +163,7 @@ async def test_bell_cross_workspace_post_only_and_fresh_revocation(evidence):
 async def test_foreign_workspace_and_no_auth_fail_closed(evidence):
     w = evidence.world
     app = create_application()
-    url = f"/app/notifications/delivery/{w.tenants[1].id}"
+    url = f"/notifications/delivery/{w.tenants[1].id}"
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="https://testserver.invalid", follow_redirects=False
     ) as client:
@@ -182,7 +182,7 @@ async def test_real_digests_panel_is_scoped_redacted_and_read_only(evidence):
         for index in (0, 1):
             client.cookies.clear()
             client.cookies.set("session", session_cookie(w.users[0], w.tenants[index].id), domain="testserver.invalid")
-            response = await client.get("/app/digests")
+            response = await client.get("/digests")
             assert response.status_code == 200, response.text[:500]
             section = response.text.split('<section id="delivery"', 1)[1].split("</section>", 1)[0]
             assert "data-delivery-bucket" in section and "сейчас недоступна" not in section
@@ -204,10 +204,10 @@ async def test_delivery_read_failure_is_not_reported_as_empty(evidence, monkeypa
     )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="https://testserver.invalid") as client:
         client.cookies.set("session", session_cookie(w.users[0], w.tenants[0].id), domain="testserver.invalid")
-        snapshot = (await client.get("/app/notifications")).json()
+        snapshot = (await client.get("/notifications")).json()
         assert "deliveries" in snapshot["unavailable"] and not snapshot["complete"]
         assert not [i for i in snapshot["notifications"] if i["kind"] == "delivery"]
-        response = await client.get("/app/digests")
+        response = await client.get("/digests")
         section = response.text.split('<section id="delivery"', 1)[1].split("</section>", 1)[0]
         assert "Сводка доставки сейчас недоступна" in section
         assert "синтет" not in section and "synthetic unavailable" not in section

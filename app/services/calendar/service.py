@@ -142,7 +142,7 @@ class CalendarService:
                 "write_consent": request.write_consent,
                 "consented_by": identity[1],
             },
-            redirect_uri=base + "/app/settings/oauth/google_calendar/callback",
+            redirect_uri=base + "/settings/oauth/google_calendar/callback",
             session=session,
         )
         conn = await self._connection(session, result["connection_id"], identity, verified=False)

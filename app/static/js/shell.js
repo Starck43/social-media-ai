@@ -256,7 +256,7 @@
             body.dataset.loading = 'true';
             body.textContent = 'Загрузка…';
             try {
-                const response = await fetch('/app/settings/invites', { headers: { Accept: 'text/html' }, cache: 'no-store' });
+                const response = await fetch('/settings/invites', { headers: { Accept: 'text/html' }, cache: 'no-store' });
                 if (!response.ok || response.redirected) throw new Error('load');
                 body.innerHTML = await response.text();
                 initPopovers(body);
@@ -337,7 +337,7 @@ function notificationPreferences(userId, csrf) {
         async post(path, value) {
             const body = { _csrf: csrf };
             if (value) body.preferences = value;
-            const response = await fetch('/app/notifications/preferences' + path, {
+            const response = await fetch('/notifications/preferences' + path, {
                 method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-App-User': String(userId) },
                 body: JSON.stringify(body), cache: 'no-store'
             });
@@ -352,7 +352,7 @@ function notificationPreferences(userId, csrf) {
             const requestId = ++this.requestId;
             this.loading = true;
             try {
-                const response = await fetch('/app/notifications/preferences', {
+                const response = await fetch('/notifications/preferences', {
                     headers: { Accept: 'application/json', 'X-App-User': String(userId) }, cache: 'no-store'
                 });
                 if (!response.ok || response.redirected) throw new Error('load');
@@ -449,7 +449,7 @@ function notificationsBell(csrf, workspaceId, userId) {
             if (this.contextChanged) return;
             const requestId = ++this.preferenceRequestId;
             try {
-                const response = await fetch('/app/notifications/preferences', {
+                const response = await fetch('/notifications/preferences', {
                     headers: { Accept: 'application/json', 'X-App-User': String(userId) }, cache: 'no-store'
                 });
                 if (requestId !== this.preferenceRequestId) return;
@@ -477,13 +477,13 @@ function notificationsBell(csrf, workspaceId, userId) {
             if (item.kind === 'notification') return item.user_id === userId &&
                 Number.isSafeInteger(item.workspace_id) && item.workspace_id > 0 &&
                 Number.isSafeInteger(item.id) && item.id > 0 && item.read_id === item.id && item.action === 'read' &&
-                item.key === `notification:user:${userId}:${item.id}` && item.destination === `/app/notifications/open/${item.id}`;
+                item.key === `notification:user:${userId}:${item.id}` && item.destination === `/notifications/open/${item.id}`;
             if (item.kind === 'delivery') return item.user_id === userId &&
                 Number.isSafeInteger(item.workspace_id) && item.workspace_id > 0 && item.read_id === null && item.action === 'open' &&
                 item.key.startsWith(`delivery:${item.workspace_id}:${userId}:`) &&
-                item.destination === `/app/notifications/delivery/${item.workspace_id}`;
+                item.destination === `/notifications/delivery/${item.workspace_id}`;
             return item.kind === 'connection' && item.workspace_id === workspaceId && item.read_id === null &&
-                item.action === 'open' && item.destination === '/app/settings?tab=connections';
+                item.action === 'open' && item.destination === '/settings?tab=connections';
         },
         reconcile(data) {
             const unavailable = data.unavailable ?? [];
@@ -543,7 +543,7 @@ function notificationsBell(csrf, workspaceId, userId) {
             this.pending = true; this.error = '';
             let read = false;
             try {
-                const response = await fetch('/app/notifications/read/' + item.read_id, {
+                const response = await fetch('/notifications/read/' + item.read_id, {
                     method: 'POST', headers: { ...this.headers(), 'Content-Type': 'application/x-www-form-urlencoded' },
                     body: new URLSearchParams({ _csrf: csrf, workspace_id: String(workspaceId) })
                 });
@@ -579,7 +579,7 @@ function notificationsBell(csrf, workspaceId, userId) {
             this.pending = true; this.error = '';
             let read = false;
             try {
-                const response = await fetch('/app/notifications/read-all', {
+                const response = await fetch('/notifications/read-all', {
                     method: 'POST', headers: { ...this.headers(), 'Content-Type': 'application/x-www-form-urlencoded' },
                     body: new URLSearchParams({ _csrf: csrf, workspace_id: String(workspaceId) })
                 });
@@ -605,7 +605,7 @@ function notificationsBell(csrf, workspaceId, userId) {
             const generation = this.generation;
             this.loading = true;
             try {
-                const response = await fetch('/app/notifications', { headers: this.headers(), cache: 'no-store' });
+                const response = await fetch('/notifications', { headers: this.headers(), cache: 'no-store' });
                 if (generation !== this.generation) return;
                 if ([401, 403, 409].includes(response.status) || response.redirected) {
                     this.reset('Доступ или контекст изменился. Перезагрузите страницу.'); return;

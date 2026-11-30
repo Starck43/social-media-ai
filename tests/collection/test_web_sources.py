@@ -50,9 +50,9 @@ async def _csrf(client: AsyncClient, path: str) -> str:
 
 async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
     username = _name(prefix)
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -69,8 +69,8 @@ async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
 
 
 async def _login(client: AsyncClient, username: str, password: str = "secret-password-1") -> None:
-    token = await _csrf(client, "/app/login")
-    resp = await client.post("/app/login", data={"username": username, "password": password, "_csrf": token})
+    token = await _csrf(client, "/login")
+    resp = await client.post("/login", data={"username": username, "password": password, "_csrf": token})
     assert resp.status_code == 200
 
 
@@ -104,9 +104,9 @@ async def _drop(user: User | None, tenant_id: int | None) -> None:
 async def _make_source(client: AsyncClient, name: str, mode: str = "pull", owner_id: int | None = None) -> int:
     """Create a source through the real add form and return its id."""
     external_id = secrets.token_hex(6)
-    token = await _csrf(client, "/app/sources")
+    token = await _csrf(client, "/sources")
     resp = await client.post(
-        "/app/sources",
+        "/sources",
         data={
             "name": name,
             "platform": await _platform_value(),
@@ -145,7 +145,7 @@ async def test_the_sources_page_does_not_push_the_vk_login():
 
         from app.models.managers.user_credential_manager import user_credentials
 
-        page = await client.get("/app/sources")
+        page = await client.get("/sources")
         assert page.status_code == 200
         assert "Войти через VK ID" not in page.text
 
@@ -156,7 +156,7 @@ async def test_the_sources_page_does_not_push_the_vk_login():
             secret="test-token",
             label="VK test",
         )
-        page = await client.get("/app/sources")
+        page = await client.get("/sources")
         assert page.status_code == 200
         assert "Войти через VK ID" not in page.text
     finally:
@@ -205,12 +205,12 @@ async def test_task_scoped_query_lane_is_listed_with_its_owning_task_named():
                 source_type=SourceType.GROUP,
             )
 
-        page = await client.get("/app/sources")
+        page = await client.get("/sources")
         assert page.status_code == 200
         assert lane.name in page.text, "a task-owned lane is listed with the workspace sources"
         assert "Поиск задачи" in page.text, "the lane row is badged as a task's own search"
         assert task.name in page.text, "the badge names the owning task"
-        assert f'href="/app/tasks/{task.id}"' in page.text, "the badge links to the owning task"
+        assert f'href="/tasks/{task.id}"' in page.text, "the badge links to the owning task"
         assert visible.name in page.text
         # The owner is active, so list and detail render a disabled delete
         # control with the same task-specific reason. The source remains
@@ -219,12 +219,12 @@ async def test_task_scoped_query_lane_is_listed_with_its_owning_task_named():
             f"Используется активной задачей №{task.id} «{task.name}» — "
             "остановите поиск или удалите источник в задаче"
         )
-        lane_row = page.text.split(f'<a href="/app/sources/{lane.id}"', 1)[1].split("</tr>", 1)[0]
+        lane_row = page.text.split(f'<a href="/sources/{lane.id}"', 1)[1].split("</tr>", 1)[0]
         assert '<button type="button" disabled' in lane_row
         assert f'title="{reason}"' in lane_row
-        assert f'action="/app/sources/{lane.id}/delete"' not in lane_row
-        assert f'action="/app/sources/{visible.id}/delete"' in page.text
-        detail = await client.get(f"/app/sources/{lane.id}")
+        assert f'action="/sources/{lane.id}/delete"' not in lane_row
+        assert f'action="/sources/{visible.id}/delete"' in page.text
+        detail = await client.get(f"/sources/{lane.id}")
         assert detail.status_code == 200
         assert f'title="{reason}"' in detail.text
 
@@ -285,7 +285,7 @@ async def test_delete_removes_a_workspace_source_and_lands_on_the_list():
     """Deleting a source: confirm on the page, land on the list, cascade named.
 
     Both pages that show a source offer the delete through the shared confirm
-    dialog; the successful delete redirects to `/app/sources`, the flash names
+    dialog; the successful delete redirects to `/sources`, the flash names
     the cascade (analytics go with the row), and the row is gone from the list.
     """
     client = await _client()
@@ -296,17 +296,17 @@ async def test_delete_removes_a_workspace_source_and_lands_on_the_list():
         await _login(client, user.username)
         source = await _row_source(tenant_id, name)
 
-        detail = await client.get(f"/app/sources/{source.id}")
+        detail = await client.get(f"/sources/{source.id}")
         assert detail.status_code == 200
-        assert f'action="/app/sources/{source.id}/delete"' in detail.text
+        assert f'action="/sources/{source.id}/delete"' in detail.text
         assert 'data-confirm-title="Удалить источник?"' in detail.text
-        listing = await client.get("/app/sources")
-        assert f'action="/app/sources/{source.id}/delete"' in listing.text
+        listing = await client.get("/sources")
+        assert f'action="/sources/{source.id}/delete"' in listing.text
         # The list's delete action is an icon (a trash SVG with title and
         # aria-label), not a text button: the shared confirm dialog carries
         # the wording, so the bare icon stays safe.
         delete_form = re.search(
-            rf'<form[^>]*action="/app/sources/{source.id}/delete".*?</form>',
+            rf'<form[^>]*action="/sources/{source.id}/delete".*?</form>',
             listing.text,
             re.DOTALL,
         )
@@ -315,14 +315,14 @@ async def test_delete_removes_a_workspace_source_and_lands_on_the_list():
         assert f'aria-label="Удалить источник {name}"' in delete_form.group(0)
         assert ">Удалить</button>" not in re.sub(r"\s+", "", delete_form.group(0))
 
-        token = await _csrf(client, f"/app/sources/{source.id}")
-        resp = await client.post(f"/app/sources/{source.id}/delete", data={"_csrf": token})
+        token = await _csrf(client, f"/sources/{source.id}")
+        resp = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
         assert resp.status_code == 200
-        assert str(resp.url).endswith("/app/sources")
+        assert str(resp.url).endswith("/sources")
         assert "удалён вместе с его аналитикой" in resp.text
         with tenant_scope(bypass=True):
             assert await Source.objects.get(id=source.id) is None
-        listing = await client.get("/app/sources")
+        listing = await client.get("/sources")
         assert name not in listing.text
     finally:
         if source is not None:
@@ -361,11 +361,11 @@ async def test_delete_refuses_the_last_source_of_a_running_task():
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "update"):
             await AgentTaskManager().set_sources(task.id, [source.id])
 
-        token = await _csrf(client, f"/app/sources/{source.id}")
-        resp = await client.post(f"/app/sources/{source.id}/delete", data={"_csrf": token})
+        token = await _csrf(client, f"/sources/{source.id}")
+        resp = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
 
         assert resp.status_code == 200
-        assert str(resp.url).endswith(f"/app/sources/{source.id}")
+        assert str(resp.url).endswith(f"/sources/{source.id}")
         assert "используется активной задачей" in resp.text
         assert f"№{task.id}" in resp.text
         assert "удалите его в задаче" in resp.text
@@ -415,11 +415,11 @@ async def test_delete_refuses_a_paused_tasks_last_source_and_preserves_scope():
             await AgentTaskManager().set_sources(task.id, [source.id])
             await AgentTaskManager().update_by_id(task.id, is_active=False)
 
-        token = await _csrf(client, f"/app/sources/{source.id}")
-        resp = await client.post(f"/app/sources/{source.id}/delete", data={"_csrf": token})
+        token = await _csrf(client, f"/sources/{source.id}")
+        resp = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
 
         assert resp.status_code == 200
-        assert str(resp.url).endswith(f"/app/sources/{source.id}")
+        assert str(resp.url).endswith(f"/sources/{source.id}")
         assert f"№{task.id}" in resp.text
         assert "удалите" in resp.text.lower()
         with tenant_scope(bypass=True):
@@ -484,11 +484,11 @@ async def test_delete_refusal_names_every_active_task_in_the_plural():
             await AgentTaskManager().set_sources(first.id, [source.id])
             await AgentTaskManager().set_sources(second.id, [source.id])
 
-        token = await _csrf(client, f"/app/sources/{source.id}")
-        resp = await client.post(f"/app/sources/{source.id}/delete", data={"_csrf": token})
+        token = await _csrf(client, f"/sources/{source.id}")
+        resp = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
 
         assert resp.status_code == 200
-        assert str(resp.url).endswith(f"/app/sources/{source.id}")
+        assert str(resp.url).endswith(f"/sources/{source.id}")
         assert "используется активными задачами" in resp.text
         assert f"№{first.id}, №{second.id}" in resp.text
         assert "удалите их в задачах" in resp.text
@@ -526,12 +526,12 @@ async def test_delete_refuses_another_workspaces_source():
 
         async with await _client() as intruder_client:
             await _login(intruder_client, other.username)
-            detail = await intruder_client.get(f"/app/sources/{source.id}")
+            detail = await intruder_client.get(f"/sources/{source.id}")
             assert detail.status_code == 200
-            assert f'action="/app/sources/{source.id}/delete"' not in detail.text
+            assert f'action="/sources/{source.id}/delete"' not in detail.text
 
-            token = await _csrf(intruder_client, "/app/sources")
-            resp = await intruder_client.post(f"/app/sources/{source.id}/delete", data={"_csrf": token})
+            token = await _csrf(intruder_client, "/sources")
+            resp = await intruder_client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
             assert resp.status_code == 200
             assert "Источник не найден" in resp.text
 
@@ -576,21 +576,21 @@ async def test_delete_refuses_a_task_owned_query_lane():
             )
         source = await _row_source(tenant_id, _name("lane-query"), owner_task_id=task.id, source_type=SourceType.SEARCH)
 
-        detail = await client.get(f"/app/sources/{source.id}")
+        detail = await client.get(f"/sources/{source.id}")
         assert detail.status_code == 200
-        assert f'action="/app/sources/{source.id}/delete"' not in detail.text
+        assert f'action="/sources/{source.id}/delete"' not in detail.text
         reason = (
             f"Используется активной задачей №{task.id} «{task.name}» — "
             "остановите поиск или удалите источник в задаче"
         )
         assert f'title="{reason}"' in detail.text
-        listing = await client.get("/app/sources")
-        row = listing.text.split(f'<a href="/app/sources/{source.id}"', 1)[1].split("</tr>", 1)[0]
+        listing = await client.get("/sources")
+        row = listing.text.split(f'<a href="/sources/{source.id}"', 1)[1].split("</tr>", 1)[0]
         assert '<button type="button" disabled' in row
         assert f'title="{reason}"' in row
 
-        token = await _csrf(client, f"/app/sources/{source.id}")
-        resp = await client.post(f"/app/sources/{source.id}/delete", data={"_csrf": token})
+        token = await _csrf(client, f"/sources/{source.id}")
+        resp = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
         assert resp.status_code == 200
         assert f"используется активной задачей №{task.id}" in resp.text
         assert "удалите его в задаче" in resp.text
@@ -631,17 +631,17 @@ async def test_a_paused_orphan_lane_keeps_enabled_delete_controls():
             tenant_id, _name("orphan-lane"), owner_task_id=task.id, source_type=SourceType.SEARCH
         )
 
-        listing = await client.get("/app/sources")
-        row = listing.text.split(f'<a href="/app/sources/{source.id}"', 1)[1].split("</tr>", 1)[0]
-        assert f'action="/app/sources/{source.id}/delete"' in row
+        listing = await client.get("/sources")
+        row = listing.text.split(f'<a href="/sources/{source.id}"', 1)[1].split("</tr>", 1)[0]
+        assert f'action="/sources/{source.id}/delete"' in row
         assert '<button type="button" disabled' not in row
-        detail = await client.get(f"/app/sources/{source.id}")
-        assert f'action="/app/sources/{source.id}/delete"' in detail.text
+        detail = await client.get(f"/sources/{source.id}")
+        assert f'action="/sources/{source.id}/delete"' in detail.text
 
-        token = await _csrf(client, f"/app/sources/{source.id}")
-        response = await client.post(f"/app/sources/{source.id}/delete", data={"_csrf": token})
+        token = await _csrf(client, f"/sources/{source.id}")
+        response = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
         assert response.status_code == 200
-        assert str(response.url).endswith("/app/sources")
+        assert str(response.url).endswith("/sources")
         assert "удалён вместе с его аналитикой" in response.text
         with tenant_scope(tenant_id):
             assert await Source.objects.get(id=source.id) is None
@@ -690,16 +690,16 @@ async def test_delete_refuses_a_source_an_active_task_reads():
             await AgentTaskManager().set_sources(task.id, [source.id])
 
         # The page says so up front: no delete action, the task named instead.
-        detail = await client.get(f"/app/sources/{source.id}")
+        detail = await client.get(f"/sources/{source.id}")
         assert detail.status_code == 200
-        assert f'action="/app/sources/{source.id}/delete"' not in detail.text
+        assert f'action="/sources/{source.id}/delete"' not in detail.text
         assert "Используется активной задачей" in detail.text
         assert f"№{task.id}" in detail.text
         assert "удалите источник в настройках задачи" in detail.text
 
         # The POST is refused with a flash naming the task; the row survives.
-        token = await _csrf(client, f"/app/sources/{source.id}")
-        resp = await client.post(f"/app/sources/{source.id}/delete", data={"_csrf": token})
+        token = await _csrf(client, f"/sources/{source.id}")
+        resp = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
         assert resp.status_code == 200
         assert "используется активной задачей" in resp.text
         assert f"№{task.id}" in resp.text
@@ -709,10 +709,10 @@ async def test_delete_refuses_a_source_an_active_task_reads():
         # A paused task is still blocked when this is its last explicit source.
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "update"):
             await AgentTaskManager().update_by_id(task.id, is_active=False)
-        token = await _csrf(client, f"/app/sources/{source.id}")
-        resp = await client.post(f"/app/sources/{source.id}/delete", data={"_csrf": token})
+        token = await _csrf(client, f"/sources/{source.id}")
+        resp = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
         assert resp.status_code == 200
-        assert str(resp.url).endswith(f"/app/sources/{source.id}")
+        assert str(resp.url).endswith(f"/sources/{source.id}")
         assert f"№{task.id}" in resp.text
         with tenant_scope(bypass=True):
             assert await Source.objects.get(id=source.id) is not None
@@ -746,14 +746,14 @@ async def test_delete_requires_the_source_delete_permission():
 
         async with await _client() as viewer_client:
             await _login(viewer_client, member.username)
-            detail = await viewer_client.get(f"/app/sources/{source.id}")
+            detail = await viewer_client.get(f"/sources/{source.id}")
             assert detail.status_code == 200
-            assert f'action="/app/sources/{source.id}/delete"' not in detail.text
+            assert f'action="/sources/{source.id}/delete"' not in detail.text
 
-            token = await _csrf(viewer_client, "/app/sources")
-            resp = await viewer_client.post(f"/app/sources/{source.id}/delete", data={"_csrf": token})
+            token = await _csrf(viewer_client, "/sources")
+            resp = await viewer_client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
             assert resp.status_code == 200
-            assert str(resp.url).endswith("/app/sources")
+            assert str(resp.url).endswith("/sources")
             assert DENIED in resp.text
 
         with tenant_scope(bypass=True):
@@ -804,7 +804,7 @@ async def test_sources_page_reports_stale_and_never_checked_sources():
         with tenant_scope(bypass=True):
             await Source.objects.update_by_id(paused.id, is_active=False, last_checked=now - timedelta(hours=100))
 
-        page = await client.get("/app/sources")
+        page = await client.get("/sources")
         assert page.status_code == 200
         assert "2 из 3 обычных активных источников требуют проверки: порог свежести — 24 ч" in page.text
         assert "из них 1 не проверялись ни разу" in page.text
@@ -812,8 +812,8 @@ async def test_sources_page_reports_stale_and_never_checked_sources():
         # fresh one is not.
         assert "устарел" in page.text
         assert "не проверялся" in page.text
-        assert f'<a href="/app/sources/{fresh.id}"' in page.text
-        fresh_row = page.text.split(f'<a href="/app/sources/{fresh.id}"', 1)[1].split("</tr>", 1)[0]
+        assert f'<a href="/sources/{fresh.id}"' in page.text
+        fresh_row = page.text.split(f'<a href="/sources/{fresh.id}"', 1)[1].split("</tr>", 1)[0]
         assert "устарел" not in fresh_row and "не проверялся" not in fresh_row
     finally:
         for source_id in created:
@@ -833,7 +833,7 @@ async def test_sources_page_hides_the_freshness_banner_when_everything_is_checke
         source = await _row_source(tenant_id, _name("checked"))
         await _checked_at(source, datetime.now(timezone.utc))
 
-        page = await client.get("/app/sources")
+        page = await client.get("/sources")
         assert page.status_code == 200
         assert "не проверялись дольше" not in page.text
     finally:
@@ -858,7 +858,7 @@ async def test_the_freshness_window_comes_from_the_setting(monkeypatch):
         source = await _row_source(tenant_id, _name("three-hours"))
         await _checked_at(source, datetime.now(timezone.utc) - timedelta(hours=3))
 
-        page = await client.get("/app/sources")
+        page = await client.get("/sources")
         assert "порог свежести — 2 ч" in page.text
     finally:
         if source is not None:
@@ -888,7 +888,7 @@ async def test_the_freshness_signal_is_hidden_without_source_view(monkeypatch):
             lambda request, model, action: False if model == "source" else original(request, model, action),
         )
 
-        page = await client.get("/app/sources")
+        page = await client.get("/sources")
         assert page.status_code == 200
         assert "не проверялись дольше" not in page.text
         assert "устарел" not in page.text

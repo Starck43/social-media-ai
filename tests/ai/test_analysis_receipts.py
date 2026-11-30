@@ -495,22 +495,22 @@ async def test_owner_can_delete_analytics_and_receipt_still_skips(receipt_contex
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=True
         ) as client:
-            login_page = await client.get("/app/login")
+            login_page = await client.get("/login")
             assert login_page.status_code == 200
             login_match = CSRF_RE.search(login_page.text)
             assert login_match is not None
             login = await client.post(
-                "/app/login",
+                "/login",
                 data={"username": username, "password": password, "_csrf": login_match.group(1)},
             )
             assert login.status_code == 200
 
-            chain_page = await client.get(f"/app/analytics/chains/{chain_id}")
+            chain_page = await client.get(f"/analytics/chains/{chain_id}")
             assert chain_page.status_code == 200
             page_match = CSRF_RE.search(chain_page.text)
             assert page_match is not None
             deleted = await client.post(
-                f"/app/analytics/{analytics_id}/delete",
+                f"/analytics/{analytics_id}/delete",
                 data={
                     "_csrf": page_match.group(1),
                     "tenant_id": str(receipt_source.tenant_id),

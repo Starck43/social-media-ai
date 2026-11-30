@@ -1,4 +1,4 @@
-"""Job queue `/app/jobs` — what ran, what failed, and a manual re-run.
+"""Job queue `/jobs` — what ran, what failed, and a manual re-run.
 
 The queue is the one piece of the runtime a user cannot otherwise see: a task
 that silently stopped firing looks exactly like a task that never existed.
@@ -6,7 +6,7 @@ This page is the answer to "почему моя задача не выполня
 rows show the scheduler is alive, `failed` rows carry the error text, and a
 failed job can be re-run from here.
 
-Re-running is not "run now" for a task (that is on `/app/tasks`): it re-executes
+Re-running is not "run now" for a task (that is on `/tasks`): it re-executes
 *this exact job row* through the dispatcher's claim, so the retry counter and
 the attempt log stay honest. A `running` job cannot be re-run — it is already
 claimed, and a second claim would run the same work twice.
@@ -46,7 +46,7 @@ from .deps import (
 router = APIRouter(prefix="/jobs")
 
 # Enough rows to spot a stuck or failing schedule without turning the page into
-# a log viewer; the queue is a status screen, and `/app/tasks` is the place to
+# a log viewer; the queue is a status screen, and `/tasks` is the place to
 # manage the recurring work itself.
 HISTORY_LIMIT = 50
 RETRYABLE = frozenset({"failed"})  # compatibility for callers; replay uses can_replay() per row.
@@ -373,7 +373,7 @@ async def _queue_overview(tenant_id: int | None) -> tuple[dict[str, int], dict[s
 @router.get("/")
 async def jobs_list(request: Request):
     """Job history for the active workspace, with the queue's health on top."""
-    gated = guard_web(request, "job", "view", back="/app/")
+    gated = guard_web(request, "job", "view", back="/")
     if gated is not None:
         return gated
 
@@ -392,7 +392,7 @@ async def jobs_list(request: Request):
     raw_page = request.query_params.get("page", "1")
     if not raw_page.isdigit() or int(raw_page) < 1:
         add_flash(request, "error", "Номер страницы должен быть положительным числом")
-        return RedirectResponse(f"/app/jobs?view={view}", status_code=302)
+        return RedirectResponse(f"/jobs?view={view}", status_code=302)
     page = int(raw_page)
     status_filters = {"active": ["pending", "running", "failed"], "history": ["done"], "all": None}
     attention_filters = {"active": True, "history": False, "all": None}
@@ -507,20 +507,20 @@ async def jobs_clear(
     """
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/app/jobs", status_code=302)
+        return RedirectResponse("/jobs", status_code=302)
 
-    gated = guard_web(request, "job", "delete", back="/app/")
+    gated = guard_web(request, "job", "delete", back="/")
     if gated is not None:
         return gated
 
-    denied = guard_web(request, "agenttask", "delete", back="/app/jobs")
+    denied = guard_web(request, "agenttask", "delete", back="/jobs")
     if denied is not None:
         return denied
 
     tenant_id = action_tenant_id(request, tenant_id)
     if tenant_id is None:
         add_flash(request, "error", "Выберите пространство — очистка очереди по всем сразу недоступна")
-        return RedirectResponse("/app/jobs", status_code=302)
+        return RedirectResponse("/jobs", status_code=302)
 
     from app.core.tenant_context import tenant_scope
 
@@ -543,7 +543,7 @@ async def jobs_clear(
     if kept:
         text += f", выполняющихся оставлено — {kept}"
     add_flash(request, "success", text)
-    return RedirectResponse("/app/jobs", status_code=302)
+    return RedirectResponse("/jobs", status_code=302)
 
 
 @router.post("/{job_id}/delete")
@@ -568,13 +568,13 @@ async def job_delete(
     """
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/app/jobs", status_code=302)
+        return RedirectResponse("/jobs", status_code=302)
 
-    gated = guard_web(request, "job", "delete", back="/app/")
+    gated = guard_web(request, "job", "delete", back="/")
     if gated is not None:
         return gated
 
-    denied = guard_web(request, "agenttask", "delete", back="/app/jobs")
+    denied = guard_web(request, "agenttask", "delete", back="/jobs")
     if denied is not None:
         return denied
 
@@ -592,11 +592,11 @@ async def job_delete(
         job = await Job.objects.get(**filters)
         if job is None:
             add_flash(request, "error", "Задание не найдено")
-            return RedirectResponse("/app/jobs", status_code=302)
+            return RedirectResponse("/jobs", status_code=302)
 
         if job.status not in DELETABLE:
             add_flash(request, "error", f"Задание #{job.id} выполняется — его нельзя удалить")
-            return RedirectResponse("/app/jobs", status_code=302)
+            return RedirectResponse("/jobs", status_code=302)
         # The delete repeats the observed row's identity, tenant and a still-
         # deletable status as conditions, not a pre-check alone: if the row
         # changed since the read — reclaimed, rebound or gone — it hits zero rows.
@@ -610,7 +610,7 @@ async def job_delete(
         add_flash(request, "success", f"Задание #{job_id} удалено")
     else:
         add_flash(request, "error", f"Задание #{job_id} не удалено: состояние изменилось. Проверьте его.")
-    return RedirectResponse("/app/jobs", status_code=302)
+    return RedirectResponse("/jobs", status_code=302)
 
 
 @router.post("/{job_id}/run")
@@ -623,9 +623,9 @@ async def job_run(
     """Create a new replay job while preserving the original outcome row."""
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/app/jobs", status_code=302)
+        return RedirectResponse("/jobs", status_code=302)
 
-    gated = guard_web(request, "job", "update", back="/app/")
+    gated = guard_web(request, "job", "update", back="/")
     if gated is not None:
         return gated
 
@@ -633,7 +633,7 @@ async def job_run(
 
     # Executing a job runs a handler that may collect, analyse or send — the
     # same right the tasks page requires for "run now".
-    denied = guard_web(request, "agenttask", "update", back="/app/jobs")
+    denied = guard_web(request, "agenttask", "update", back="/jobs")
     if denied is not None:
         return denied
 
@@ -643,7 +643,7 @@ async def job_run(
         job = await Job.objects.get(id=job_id, tenant_id=tenant_id)
         if job is None:
             add_flash(request, "error", "Задание не найдено")
-            return RedirectResponse("/app/jobs", status_code=302)
+            return RedirectResponse("/jobs", status_code=302)
 
         if not _replayable_job(job):
             add_flash(
@@ -651,18 +651,18 @@ async def job_run(
                 "error",
                 "Этот запуск нельзя безопасно повторить. Проверьте сохранённый результат и настройки задачи.",
             )
-            return RedirectResponse("/app/jobs", status_code=302)
+            return RedirectResponse("/jobs", status_code=302)
         actor_id = getattr(getattr(request.state, "web_user", None), "id", None)
         try:
             replay = await Job.objects.enqueue_replay(job.id, initiated_by_user_id=actor_id)
         except ValueError as error:
             add_flash(request, "error", str(error))
-            return RedirectResponse("/app/jobs", status_code=302)
+            return RedirectResponse("/jobs", status_code=302)
     from app.jobs.dispatcher import launch_job_background
 
     launch_job_background(replay.id, allow_retry=False)
     add_flash(request, "success", f"Создан повторный запуск #{replay.id}; исходный job #{job.id} сохранён")
-    return RedirectResponse("/app/jobs", status_code=302)
+    return RedirectResponse("/jobs", status_code=302)
 
 
 @router.post("/{job_id}/cancel")
@@ -679,13 +679,13 @@ async def job_cancel(
     """
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/app/jobs", status_code=302)
+        return RedirectResponse("/jobs", status_code=302)
 
-    gated = guard_web(request, "job", "update", back="/app/")
+    gated = guard_web(request, "job", "update", back="/")
     if gated is not None:
         return gated
 
-    denied = guard_web(request, "agenttask", "delete", back="/app/jobs")
+    denied = guard_web(request, "agenttask", "delete", back="/jobs")
     if denied is not None:
         return denied
 
@@ -698,11 +698,11 @@ async def job_cancel(
         job = await Job.objects.get(**filters)
         if job is None:
             add_flash(request, "error", "Задание не найдено")
-            return RedirectResponse("/app/jobs", status_code=302)
+            return RedirectResponse("/jobs", status_code=302)
 
         if job.status != "running":
             add_flash(request, "error", f"Задание #{job.id} уже {job.status} — прервать нечего")
-            return RedirectResponse("/app/jobs", status_code=302)
+            return RedirectResponse("/jobs", status_code=302)
 
         from app.jobs.claim_outcomes import JobClaim
 
@@ -710,11 +710,11 @@ async def job_cancel(
             observed = JobClaim.capture(job)
         except ValueError:
             add_flash(request, "error", "Отмена не подтверждена: данные запуска неполны. Проверьте состояние задания.")
-            return RedirectResponse("/app/jobs", status_code=302)
+            return RedirectResponse("/jobs", status_code=302)
         cancelled = await Job.objects.cancel_running(observed)
         if not cancelled:
             add_flash(request, "error", "Отмена не выполнена: состояние запуска изменилось. Проверьте задание.")
-            return RedirectResponse("/app/jobs", status_code=302)
+            return RedirectResponse("/jobs", status_code=302)
 
     add_flash(request, "success", f"Отмена задания #{job_id} записана. Выполнение внешних действий могло продолжиться.")
-    return RedirectResponse("/app/jobs", status_code=302)
+    return RedirectResponse("/jobs", status_code=302)

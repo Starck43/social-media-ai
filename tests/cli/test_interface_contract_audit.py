@@ -739,7 +739,7 @@ def test_task_list_resolves_agent_task_symbol():
         {
             "name": task.name,
             "id": task.id,
-            "task_url": f"/app/tasks/{task.id}",
+            "task_url": f"/tasks/{task.id}",
             "cron": task.cron_expr,
             "job_type": task.job_type,
             "active": task.is_active,

@@ -1,4 +1,4 @@
-"""Standalone route tests for the `/app/billing/exposure` operator view.
+"""Standalone route tests for the `/billing/exposure` operator view.
 
 No application/DB/provider imports or route-server startup: `app/web/billing.py`
 is loaded with module-local import doubles (the same `load_isolated_source`
@@ -104,14 +104,14 @@ class BillingExposureRouteTests(unittest.IsolatedAsyncioTestCase):
         self.deps.render.assert_not_called()
 
     async def test_nonsuperuser_denial_returns_guard_response_without_reads(self):
-        denied = Redirect("/app/jobs")
+        denied = Redirect("/jobs")
         self.deps.guard_superuser.return_value = denied
         request = self.request(31)
 
         result = await self.source.billing_exposure(request)
 
         self.assertIs(result, denied)
-        self.deps.guard_superuser.assert_called_once_with(request, back="/app/jobs")
+        self.deps.guard_superuser.assert_called_once_with(request, back="/jobs")
         self.assert_no_reads()
         self.assertEqual(self.flashes, [])
 
@@ -161,9 +161,9 @@ class BillingExposureRouteTests(unittest.IsolatedAsyncioTestCase):
                 result = await self.source.billing_exposure(request)
 
                 self.assertIsInstance(result, Redirect)
-                self.assertEqual(result.url, "/app/jobs")
+                self.assertEqual(result.url, "/jobs")
                 self.assertEqual(result.status_code, 302)
-                self.deps.guard_superuser.assert_called_with(request, back="/app/jobs")
+                self.deps.guard_superuser.assert_called_with(request, back="/jobs")
                 self.assertEqual(self.flashes, [("error", MISSING_TENANT_MESSAGE)])
                 self.assert_no_reads()
 

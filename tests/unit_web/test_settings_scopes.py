@@ -42,7 +42,7 @@ def extracted():
     ns = {
         "TABS": ("account", "connections", "models", "workspace", "team", "agent", "channels"),
         "MANAGER_TABS": frozenset({"agent", "channels"}),
-        "BACK": "/app/settings",
+        "BACK": "/settings",
         "HTMLResponse": HTMLResponse,
         "RedirectResponse": RedirectResponse,
         "ROLE_LABELS": {"viewer": "Viewer"},
@@ -355,16 +355,16 @@ def test_no_workspace_exception_is_limited_to_personal_account_and_settings_read
     )
     code = compile(ast.Expression(condition), "middleware no-workspace guard", "eval")
     for method, path, redirect in [
-        ("GET", "/app/settings", False),
-        ("HEAD", "/app/settings/", False),
-        ("GET", "/app/billing/account", False),
-        ("POST", "/app/billing/account", False),
-        ("POST", "/app/billing/account/daily-limit", False),
-        ("POST", "/app/billing/tasks/7/payer", True),
-        ("POST", "/app/settings/workspace", True),
-        ("GET", "/app/settings/invites", True),
-        ("GET", "/app/tasks", True),
-        ("GET", "/app/settings/telegram-accounts", False),
+        ("GET", "/settings", False),
+        ("HEAD", "/settings/", False),
+        ("GET", "/billing/account", False),
+        ("POST", "/billing/account", False),
+        ("POST", "/billing/account/daily-limit", False),
+        ("POST", "/billing/tasks/7/payer", True),
+        ("POST", "/settings/workspace", True),
+        ("GET", "/settings/invites", True),
+        ("GET", "/tasks", True),
+        ("GET", "/settings/telegram-accounts", False),
     ]:
         assert (
             bool(
@@ -375,16 +375,16 @@ def test_no_workspace_exception_is_limited_to_personal_account_and_settings_read
                         "memberships": [],
                         "path": path,
                         "request": NS(method=method),
-                        "NO_WORKSPACE_PATHS": {"/app/invite", "/app/workspaces/new", "/app/logout"},
+                        "NO_WORKSPACE_PATHS": {"/invite", "/workspaces/new", "/logout"},
                         "PERSONAL_ACCOUNT_PATHS": {
-                            "/app/notifications/preferences",
-                            "/app/notifications/preferences/reset",
-                            "/app/billing/account",
-                            "/app/billing/account/daily-limit",
+                            "/notifications/preferences",
+                            "/notifications/preferences/reset",
+                            "/billing/account",
+                            "/billing/account/daily-limit",
                         },
                         # Computed once per request before the guard; a personal
                         # connector path skips workspace reads.
-                        "personal_connector": path == "/app/settings/telegram-accounts",
+                        "personal_connector": path == "/settings/telegram-accounts",
                     },
                 )
             )
@@ -480,12 +480,12 @@ def test_member_templates_have_no_hidden_budget_team_or_agent_fields():
     markup = helpers["environment"]().get_template("web/settings.html").render(**values)
     assert "data-workspace-readonly" in markup
     assert "&lt;img src=x" in markup and "<img src=x" not in markup
-    for forbidden in ['name="daily_cost_limit"', 'name="agent_system_prompt"', 'action="/app/settings/workspace"']:
+    for forbidden in ['name="daily_cost_limit"', 'name="agent_system_prompt"', 'action="/settings/workspace"']:
         assert forbidden not in markup
     values.update(tab="team", member_names={999: "Forbidden member"}, memberships=[NS(user_id=999)])
     markup = helpers["environment"]().get_template("web/settings.html").render(**values)
     assert "Forbidden member" not in markup and "<table" not in markup
-    assert 'href="/app/invite"' in markup
+    assert 'href="/invite"' in markup
 
 
 def test_no_workspace_account_menu_keeps_personal_settings_reachable():
@@ -496,5 +496,5 @@ def test_no_workspace_account_menu_keeps_personal_settings_reachable():
     values["user"].has_admin_access = lambda: False
     values["user"].role = None
     markup = helpers["environment"]().get_template("shell-fixture.html").render(**values)
-    assert 'href="/app/settings?tab=account"' in markup
+    assert 'href="/settings?tab=account"' in markup
     assert "data-invite-open" not in markup

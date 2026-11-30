@@ -18,7 +18,7 @@
     {% for operation, paths in policy.denied_by.items() %}
     {% for path in paths %}<p>Запрет {{ 'просмотра списка' if operation == 'list' else 'чтения' }} унаследован от правила {{ path }}.</p>{% endfor %}
     {% endfor %}
-    <form method="post" action="/app/knowledge/folders/{{ policy.connection_id }}/permissions">
+    <form method="post" action="/knowledge/folders/{{ policy.connection_id }}/permissions">
         <input type="hidden" name="_csrf" value="{{ policy_csrf }}">
         <input type="hidden" name="revision" value="{{ policy.revision }}">
         <label for="policy-path">Папка внутри выбранной папки</label>
@@ -30,7 +30,7 @@
     <h3>Сохранённые ограничения</h3>
     <ul>{% for rule in policy.rules %}<li>{{ rule.path }}: {{ rule.deny|join(', ') }}</li>{% else %}<li>Дополнительных запретов нет. Вне выбранной папки доступ запрещён.</li>{% endfor %}</ul>
     <p>Чтобы восстановить чтение, снимите запрет с папки, указанной как источник ограничения. Это не восстанавливает доступ у провайдера.</p>
-    <a href="/app/knowledge/files" class="ui-control">К каталогу</a>
-    <a href="/app/settings?tab=connections" class="ui-control">К подключениям</a>
+    <a href="/knowledge/files" class="ui-control">К каталогу</a>
+    <a href="/settings?tab=connections" class="ui-control">К подключениям</a>
 </section>
 {% endblock %}

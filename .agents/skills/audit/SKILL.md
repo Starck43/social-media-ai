@@ -50,8 +50,10 @@ missing work, not a branch you built yourself.
 The audit must be performed by a model different from the task executor. Use the
 strict route **Perch → free-pi → `auditor`**: Perch via
 [perch-task](../perch-task/SKILL.md), then `free-pi/deepseek-v4.1-flash#medium`,
-then the configured native auditor `cent.ai/gpt-6-luna#high`. The model ID is
-`cent.ai/...`; an `opencode/cent.ai/...` prefix is not a registered model ID.
+then the configured native auditor
+`tokenrouter/deepseek/deepseek-v4.1-flash-1017-free`. Read the current auditor
+model from the CLI's agent configuration instead of assuming it; a model that
+the provider rejects shows up as a configuration failure, not a review.
 `hy4` is reserved for test execution and is not an audit fallback. Fall through
 only when the previous route is unavailable or fails, and record the route/model
 that actually ran. There is no route after `auditor`; report `BLOCKED` if the

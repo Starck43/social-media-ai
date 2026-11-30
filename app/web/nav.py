@@ -199,8 +199,10 @@ def allows(item: NavItem, perms: Any) -> bool:
 
 
 def section_of(path: str) -> NavItem | None:
-    """The gated section a `/app` path belongs to, or None (dashboard, settings, auth)."""
-    if path == SOURCES_SECTION.href or path.startswith(SOURCES_SECTION.href + "/web/"):
+    """The gated section a `/web` path belongs to, or None (dashboard, settings, auth)."""
+    if path.startswith("/") and not path.startswith("/web"):
+        path = f"/web{path}"
+    if path == SOURCES_SECTION.href or path.startswith(SOURCES_SECTION.href + "/"):
         return SOURCES_SECTION
     if path == "/web/planner" or path.startswith("/web/planner/"):
         return PLANNER_SECTION

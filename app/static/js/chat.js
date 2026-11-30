@@ -70,6 +70,20 @@ function chatApp() {
                     const savedTab = sessionStorage.getItem('chat.workspace.tab');
                     if (['context', 'decisions', 'runs', 'materials'].includes(savedTab)) this.workspaceTab = savedTab;
                 } catch (_) { /* Storage may be unavailable in private sessions. */ }
+                if (window.parent !== window) {
+                    this.panelOpen = false;
+                    window.addEventListener('message', (event) => {
+                        if (event.origin !== window.location.origin || event.source !== window.parent ||
+                            event.data?.type !== 'task-editor-prompt' || typeof event.data.text !== 'string') return;
+                        if (this.conversation?.kind !== 'task' || this.pending || this.awaitingConfirmation) return;
+                        this.$nextTick(() => {
+                            if (this.$refs.input?.value.trim()) return;
+                            this.$refs.input.value = event.data.text.slice(0, 1000);
+                            this.resizeInput();
+                            this.sendMessage();
+                        });
+                    });
+                }
                 this.syncCardsFromState();
                 this.loadWorkspaceTasks();
                 if (this.workspaceTab !== 'context') this.loadWorkspacePanel();

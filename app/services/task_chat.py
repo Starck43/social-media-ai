@@ -9,10 +9,10 @@ for the authenticated actor:
   it right now (`open_task_chat`);
 - which agent session renders it (`conversation`, allocated on the first send).
 
-Delegation is the narrow capability. It needs an open task with no scenario
-attached to its current plan; closing the task or attaching a scenario ends new
-delegation and keeps authorized private history readable. Reading a task
-conversation needs workspace AI access and current task access only.
+An open task permits a setup conversation, including after a scenario has been
+attached. Chatting never grants execution or payment authority: the existing
+tool confirmation and run admission gates still apply. Closed tasks keep their
+private history read-only.
 
 The binding itself lives in `TaskChatBinding`; the transcript stays in the
 existing agent session and message tables.
@@ -67,8 +67,8 @@ class TaskChatAction:
     """What a task card may offer, and what the drawer will talk about.
 
     `available` means this actor may read the conversation. `delegation` means
-    new work may be sent right now: the task is open and no scenario is attached.
-    A closed task or an attached scenario keeps the history readable and refuses
+    new setup work may be sent right now: the task is open.
+    A closed task keeps the history readable and refuses
     new turns with `reason`.
     """
 
@@ -181,10 +181,8 @@ async def _attached_scenario(session: AsyncSession, identity: tuple, task_id: in
 async def _open_task_chat(session: AsyncSession, task_id: int) -> TaskChatAction:
     """The `open_task_chat` action, split into reading and delegating.
 
-    An open task without an attached scenario offers delegation even before any
-    plan exists: the user's instruction is the topic. A closed task or an
-    attached scenario keeps an authorized history readable through the session
-    picker but refuses new turns.
+    An open task offers setup assistance before and after plan publication.
+    A closed task retains authorized history and refuses new turns.
     """
     actor = get_current_user()
     title = ""
@@ -199,12 +197,11 @@ async def _open_task_chat(session: AsyncSession, task_id: int) -> TaskChatAction
         scenario_id, scenario_name, step = await _attached_scenario(session, identity, task.id)
         attached = scenario_id is not None
         if attached and not _may_view_scenario(identity[2]):
-            # The attachment still blocks delegation and keeps the history
-            # readable; its labels and id are not this actor's to see.
+            # Scenario metadata remains private even when setup chat is available.
             scenario_id, scenario_name, step = None, "", ""
         open_work = task.status in OPEN_STATUSES
-        delegation = open_work and not attached
-        reason = "" if delegation else ("task_closed" if not open_work else "scenario_attached")
+        delegation = open_work
+        reason = "" if delegation else "task_closed"
         return TaskChatAction(
             True,
             task.id,
@@ -326,8 +323,8 @@ class TaskChatService:
     async def ensure_task_conversation(self, task_id: int, *, session: AsyncSession | None = None) -> ChatScope:
         """Allocate this actor's task conversation once, on the first send.
 
-        Send-time recheck: delegation needs an open task with no attached
-        scenario. A stale drawer keeps failing closed after either changes.
+        Send-time recheck: delegation needs an open task and current AI/task rights.
+        A stale drawer fails closed when those rights change.
         """
         action = await _open_task_chat(session, task_id)
         if not action.available:

@@ -24,7 +24,7 @@ from app.services.social.vk_connections import VKConnectionDenied, connection_ca
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_parameters import parse_collection_parameters
 from app.services.task_run_triggers import task_trigger_service
-from app.types import ActionType
+from app.types import ActionType, SourceType
 
 PLATFORMS = {"vk": "ВКонтакте", "telegram": "Telegram"}
 
@@ -85,6 +85,8 @@ async def _sources(session, identity, ids=None):
                 options.append(
                     {
                         "id": source.id,
+                        "external_id": source.external_id,
+                        "query_anchor": source.source_type == SourceType.SEARCH,
                         "name": source.name,
                         "platform": provider,
                         "capability": capability,
@@ -109,7 +111,7 @@ async def editor_options():
         sources = await _sources(session, identity)
         scenarios = []
         can_analyze = _allowed("source", ActionType.ANALYZE) and _allowed("agentscenario", ActionType.VIEW)
-        if can_analyze and sources:
+        if can_analyze:
             scenarios = list(
                 await session.execute(
                     select(AgentScenario.id, AgentScenario.name)
@@ -118,12 +120,38 @@ async def editor_options():
                 )
             )
     return {
-        "platforms": {key: label for key, label in PLATFORMS.items() if any(s["platform"] == key for s in sources)},
+        "platforms": PLATFORMS,
+        "connections": await connection_options(),
         "sources": sources,
         "scenarios": scenarios,
         "can_create_scenario": can_analyze and _allowed("agentscenario", ActionType.CREATE),
         "can_digest": _allowed("digestrun", ActionType.CREATE),
     }
+
+
+async def connection_options():
+    from app.integrations.catalog import PROVIDERS
+    from app.models import WorkspaceConnection
+
+    async with async_session_maker() as session:
+        identity = await task_service.action_actor(session, ActionType.VIEW)
+        rows = await session.scalars(
+            select(WorkspaceConnection).where(
+                WorkspaceConnection.tenant_id == identity[0],
+                WorkspaceConnection.owner_user_id == identity[1],
+                WorkspaceConnection.is_active.is_(True),
+            )
+        )
+        return [
+            {
+                "id": row.id,
+                "platform": PROVIDERS[row.provider_id].platform,
+                "label": PROVIDERS[row.provider_id].label,
+                "ready": row.state == "verified",
+            }
+            for row in rows
+            if row.provider_id in PROVIDERS
+        ]
 
 
 async def create_editor_scenario(form):
@@ -193,10 +221,18 @@ async def editor_discovery(source_id, text, match, city, city_id):
         raise ValueError("discovery_needs_phrases")
     async with async_session_maker() as session:
         identity = await task_service.action_actor(session, ActionType.UPDATE)
-        sources = await _sources(session, identity, [source_id])
-    if not sources or sources[0]["platform"] != "vk":
-        raise PopulationError("resource_unavailable", hint="Источник недоступен. Проверьте подключение ВКонтакте.")
-    pin = parse_vk_selection(sources[0]["pin"]["selection"])
+        sources = await _sources(session, identity, [source_id]) if source_id else []
+    if source_id:
+        if not sources or sources[0]["platform"] != "vk":
+            raise PopulationError("resource_unavailable", hint="Источник недоступен. Проверьте подключение ВКонтакте.")
+        pin = parse_vk_selection(sources[0]["pin"]["selection"])
+    else:
+        catalog = await connection_catalog(tenant_id=identity[0], actor_id=identity[1], canonical_read=True)
+        candidates = [row for row in catalog.get("connections", []) if row["state"] == "connected"]
+        candidates.sort(key=lambda row: row["mode"] != "user")
+        if not candidates:
+            raise ValueError("resource_unavailable")
+        pin = parse_vk_selection(candidates[0]["selection"])
     choices, selected = await _editor_city(identity, pin, city, city_id)
     result = {"entities": [], "limited": False}
     if not choices or selected:
@@ -217,14 +253,39 @@ async def editor_discovery(source_id, text, match, city, city_id):
     return {**result, "cities": choices, "city_id": selected, "city_ambiguous": bool(choices and not selected)}
 
 
-async def social_plan(session, identity, form):
+async def social_plan(session, identity, form, *, global_search=False):
     platform = form.get("platform")
     ids = [int(value) for value in form.getlist("source_ids")]
+    usernames = form.get("usernames", "").replace(",", " ").split()
+    if usernames:
+        available = await _sources(session, identity)
+        matched = []
+        for username in usernames:
+            name = (
+                username.strip().lstrip("@").removeprefix("https://vk.com/").removeprefix("https://t.me/").rstrip("/")
+            )
+            source = next(
+                (
+                    source
+                    for source in available
+                    if source["platform"] == platform and str(source["external_id"]).casefold() == name.casefold()
+                ),
+                None,
+            )
+            if source is None:
+                raise ValueError("username_source_missing")
+            matched.append(source["id"])
+        ids = sorted(set(ids + matched))
+    if not ids and platform == "vk":
+        return await discovery_plan(session, identity, form)
     if not ids or len(ids) > 100 or len(set(ids)) != len(ids) or platform not in PLATFORMS:
         raise ValueError("select_resource")
     sources = await _sources(session, identity, ids)
     if len(sources) != len(ids) or any(source["platform"] != platform for source in sources):
         raise ValueError("resource_unavailable")
+    global_search = (
+        global_search or any(source["query_anchor"] for source in sources) or form.get("search_everywhere") == "yes"
+    )
     match = form.get("queries_match", "any")
     queries = _phrases(form.get("queries", ""), match)
     city = None
@@ -243,7 +304,9 @@ async def social_plan(session, identity, form):
         if not selected:
             raise ValueError("population_city_ambiguous")
         city = {"name": name, "id": selected}
-    parameters = {"collection": _collection(queries, match, discover=platform == "vk", city=city)}
+        if not global_search:
+            raise ValueError("city_requires_global_search")
+    parameters = {"collection": _collection(queries, match, discover=platform == "vk" and global_search, city=city)}
     window = form.get("window_type", "")
     if window == "rolling":
         parameters["window"] = {"type": window, "days": int(form.get("rolling_days", ""))}
@@ -290,20 +353,7 @@ async def social_plan(session, identity, form):
         )
     elif digest != "no":
         raise ValueError("invalid_digest")
-    schedule = form.get("schedule_type", "once")
-    trigger = {"type": "once"}
-    if schedule in {"daily", "weekdays", "cron"}:
-        if schedule == "cron":
-            cron = form.get("schedule_cron", "").strip()
-        else:
-            clock = time.fromisoformat(form.get("schedule_time", ""))
-            if clock.second or clock.microsecond or clock.tzinfo:
-                raise ValueError("invalid_schedule")
-            days = "1-5" if schedule == "weekdays" else "*"
-            cron = f"{clock.minute} {clock.hour} * * {days}"
-        trigger = {"type": "schedule", "cron": cron, "timezone": form.get("schedule_timezone", "").strip()}
-    elif schedule != "once":
-        raise ValueError("invalid_schedule")
+    trigger = editor_trigger(form)
     return {
         "bindings": bindings,
         "steps": steps,
@@ -322,7 +372,9 @@ def _claims(identity, task, raw):
 
 async def prepare_plan(session, task, form, *, confirmation=None):
     identity = await task_service.action_actor(session, ActionType.UPDATE)
-    plan, sources = await social_plan(session, identity, form)
+    plan, sources = await (
+        mail_plan(session, identity, form) if form.get("task_type") == "mail" else social_plan(session, identity, form)
+    )
     raw = json.dumps(plan, sort_keys=True)
     claims = _claims(identity, task, raw)
     if confirmation is not None:
@@ -357,14 +409,20 @@ async def prepare_plan(session, task, form, *, confirmation=None):
         "confirmation": _serializer().dumps(claims),
         "sources": [source["name"] for source in sources],
         "scheduled": preview["scheduled"],
-        "queries": plan["steps"][0]["parameters"]["collection"]["queries"],
-        "window": plan["steps"][0]["parameters"].get("window"),
+        "queries": plan["steps"][0]
+        .get("parameters", {})
+        .get("collection", (plan.get("social_plan") or {}).get("collection", {}))
+        .get("queries", []),
+        "window": plan["steps"][0].get("parameters", {}).get("window") or (plan.get("social_plan") or {}).get("window"),
         "schedule_label": schedule_label,
-        "discovery": plan["steps"][0]["parameters"]["collection"]["discovery"],
+        "discovery": plan["steps"][0]
+        .get("parameters", {})
+        .get("collection", (plan.get("social_plan") or {}).get("collection", {}))
+        .get("discovery", {}),
         "personal_search": any(source["pin"].get("selection", {}).get("mode") == "user" for source in sources),
         "timezone": trigger.get("timezone"),
-        "analyze": len(plan["steps"]) > 1,
-        "digest": len(plan["steps"]) > 2,
+        "analyze": any(step["operation"] == "social.analyze" for step in plan["steps"]),
+        "digest": any(step["operation"] == "social.digest" for step in plan["steps"]),
     }
 
 
@@ -388,6 +446,26 @@ async def load_editor_task(task_id):
             return item, {}
         plan = parse_execution_plan(json.dumps(json.loads(decrypt_pii(stored.definition_encrypted))["plan"]))
     steps = plan.steps
+    schedule_values = {
+        "schedule_type": "cron" if plan.trigger.type == "schedule" else "once",
+        "schedule_cron": plan.trigger.cron or "",
+        "schedule_timezone": plan.trigger.timezone or "",
+    }
+    if [step.operation for step in steps] == ["messages.read_connected", "messages.group_by_sender"]:
+        expected = parse_execution_plan(
+            json.dumps(
+                {
+                    "steps": [
+                        {"name": "read", "operation": "messages.read_connected"},
+                        {"name": "group", "operation": "messages.group_by_sender", "inputs": {"messages": ["read"]}},
+                    ],
+                    "trigger": plan.trigger.model_dump(mode="json"),
+                }
+            )
+        )
+        if plan != expected:
+            raise ValueError("unsupported_editor_plan")
+        return item, {"task_type": "mail", **schedule_values}
     sequences = [
         ["social.collect"],
         ["social.collect", "social.analyze"],
@@ -427,6 +505,7 @@ async def load_editor_task(task_id):
         "source_ids": [binding.resource_id for binding in plan.bindings],
         "queries": "\n".join(collection["queries"]),
         "queries_match": collection["queries_match"],
+        "search_everywhere": "yes" if discovery.get("queries") else "",
         "window_type": window.get("type", ""),
         "rolling_days": window.get("days", 7),
         "start_date": window.get("start", ""),
@@ -438,3 +517,95 @@ async def load_editor_task(task_id):
         "schedule_cron": plan.trigger.cron or "",
         "schedule_timezone": plan.trigger.timezone or "",
     }
+
+
+def editor_trigger(form):
+    schedule = form.get("schedule_type", "once")
+    if schedule == "once":
+        return {"type": "once"}
+    if schedule not in {"daily", "weekdays", "cron"}:
+        raise ValueError("invalid_schedule")
+    if schedule == "cron":
+        cron = form.get("schedule_cron", "").strip()
+    else:
+        clock = time.fromisoformat(form.get("schedule_time", ""))
+        if clock.second or clock.microsecond or clock.tzinfo:
+            raise ValueError("invalid_schedule")
+        days = "1-5" if schedule == "weekdays" else "*"
+        cron = f"{clock.minute} {clock.hour} * * {days}"
+    return {"type": "schedule", "cron": cron, "timezone": form.get("schedule_timezone", "").strip()}
+
+
+async def mail_plan(session, identity, form):
+    # The canonical reader currently reports saved-metadata coverage explicitly.
+    # Live ingestion and importance triage belong to T10 and T25 respectively.
+    if not _allowed("unifiedmessage", ActionType.VIEW):
+        raise PermissionError("message_view_denied")
+    from app.services.execution_plan_contracts import Step
+    from app.services.task_run_correspondence import account_scope
+
+    if not await account_scope(
+        session, identity[0], identity[1], Step(name="read", operation="messages.read_connected")
+    ):
+        raise ValueError("mail_connection_required")
+    return {
+        "bindings": [],
+        "steps": [
+            {"name": "read", "operation": "messages.read_connected"},
+            {"name": "group", "operation": "messages.group_by_sender", "inputs": {"messages": ["read"]}},
+        ],
+        "trigger": editor_trigger(form),
+    }, [{"name": "Переписка из всех подключённых аккаунтов"}]
+
+
+async def discovery_plan(session, identity, form):
+    """Use a real authorized SEARCH resource as the global VK query anchor.
+
+    Source params are immutable for this query identity; task-specific phrases,
+    dates and discovery options belong to the versioned execution plan.
+    """
+    from starlette.datastructures import FormData
+
+    from app.types import SourceType
+
+    queries = _phrases(form.get("queries", ""), form.get("queries_match", "any"))
+    if not queries:
+        raise ValueError("discovery_needs_phrases")
+    if not _allowed("source", ActionType.CREATE):
+        raise PermissionError("source_create_required")
+    # Verify a usable VK connection before writing the search resource.
+    catalog = await connection_catalog(tenant_id=identity[0], actor_id=identity[1], canonical_read=True)
+    if not any(row["state"] == "connected" for row in catalog.get("connections", [])):
+        raise ValueError("resource_unavailable")
+    platform_type = dynamic_social_capabilities()["vk"][1].platform_type
+    platform = await session.scalar(
+        select(Platform)
+        .where(Platform.platform_type == platform_type, Platform.is_active.is_(True))
+        .order_by(Platform.id)
+        .limit(1)
+    )
+    if platform is None:
+        raise ValueError("resource_unavailable")
+    fingerprint = hashlib.sha256(queries[0].encode()).hexdigest()[:32]
+    external_id = f"search:{identity[1]}:{fingerprint}"
+    source = await session.scalar(
+        select(Source).where(
+            Source.tenant_id == identity[0], Source.platform_id == platform.id, Source.external_id == external_id
+        )
+    )
+    if source is None:
+        source = await Source.objects.create(
+            platform_id=platform.id,
+            tenant_id=identity[0],
+            source_type=SourceType.SEARCH,
+            external_id=external_id,
+            name=f"Поиск VK: {queries[0][:180]}",
+            params={"query": queries[0]},
+            owner_user_id=identity[1],
+            is_active=True,
+            session=session,
+        )
+        await session.flush()
+    items = [(key, value) for key, value in form.multi_items() if key != "source_ids"]
+    items.append(("source_ids", str(source.id)))
+    return await social_plan(session, identity, FormData(items), global_search=True)

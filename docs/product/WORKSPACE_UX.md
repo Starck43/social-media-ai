@@ -84,7 +84,7 @@ editor), brief (attention items).
    and cancel ([../audit/p20-t04.md](../audit/p20/p20-t04.md)).
 4. «Материалы» — citations/evidence of the last answer and attachments.
 
-**Chat dock.** «Спросить агента» uses the global conversation with an object context chip. On task cards, the separate «Поручить агенту» link opens a right-hand drawer for that specific task for open work without an attached scenario, subject to workspace AI and task access. Both surfaces render messages and the composer through the same chat component. [P22 conversation contract](UNIVERSAL_TASKS.md#task-conversations)
+**Chat dock.** «Спросить агента» uses the global conversation with an object context chip. On task cards, the separate «Поручить агенту» link opens a right-hand drawer for that specific task for open work, including scenario configuration, subject to workspace AI and task access. Both surfaces render messages and the composer through the same chat component. [P22 conversation contract](UNIVERSAL_TASKS.md#task-conversations)
 
 ## Today page
 

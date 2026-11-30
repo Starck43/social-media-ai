@@ -76,6 +76,8 @@ async def task_hub(
     source: Literal["all", "local", "services"] = "all",
     before_id: int | None = Query(None, gt=0),
     source_cursor: str | None = Query(None, max_length=2000),
+    status: Literal["all", "open", "todo", "in_progress", "done", "cancelled"] = "open",
+    priority: Literal["", "low", "medium", "high", "critical"] = "",
 ):
     """One list over the canonical task; provider items stay a labelled filter."""
     if not _can(request, "plannertask"):
@@ -86,7 +88,9 @@ async def task_hub(
     from app.services.workspace import task_hub as hub
 
     try:
-        page = await hub.task_list(scope=scope, source=source, before_id=before_id)
+        page = await hub.task_list(
+            scope=scope, source=source, before_id=before_id, status=status, priority=priority or None
+        )
     except PermissionError:
         raise HTTPException(403, "Tasks unavailable") from None
     except ValueError:
@@ -112,6 +116,7 @@ async def task_hub(
         projection=projection,
         decisions=decisions,
         can_create=has_permission(get_current_user(), "plannertask", ActionType.CREATE),
+        can_assist=await _can_assist(),
     )
 
 
@@ -587,7 +592,7 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
 @router.get("/tasks/discovery")
 async def task_hub_discovery(
     request: Request,
-    source_id: int = Query(gt=0),
+    source_id: int | None = Query(None, gt=0),
     queries: str = Query(max_length=10050),
     queries_match: str = Query("any"),
     city: str = Query("", max_length=120),
@@ -758,6 +763,7 @@ async def _render_create(
     preview=None,
     status=None,
     notice=None,
+    compose=False,
 ):
     from app.services.workspace import task_hub as hub
     from app.services.workspace.task_surface import quick_origin
@@ -793,6 +799,9 @@ async def _render_create(
         form_notice=notice,
         edit_step=step,
         editing_task=task,
+        compose_editor=compose,
+        can_assist=await _can_assist(),
+        current_actor_id=getattr(get_current_user(), "id", None),
         embedded_editor=request.query_params.get("embedded") == "1",
         editor_query=(
             ("?embedded=1&from=chat" if request.query_params.get("embedded") == "1" else "?from=chat")
@@ -817,7 +826,7 @@ async def _render_create(
         selected_sources={str(source_id) for source_id in selected},
         section="tasks",
         context=context,
-        members=await hub.members() if task is None else [],
+        members=await hub.members() if task is None or compose else [],
         timezone_name=timezone_name,
         origin=context["kind"] if context else None,
         origin_id=context["id"] if context else None,
@@ -853,6 +862,9 @@ async def task_quick_create_post(
     intent = form.get("intent", "save")
     if intent == "scenario":
         return await _save_editor_scenario(request, form, origin, origin_id, boundary, thread_id)
+    if intent == "delegate":
+        if not await _can_assist():
+            raise HTTPException(403, "Agent assistance unavailable")
 
     if cancel:
         try:
@@ -875,13 +887,21 @@ async def task_quick_create_post(
             error="Проверьте дату и время срока.",
         )
     try:
+        if intent == "delegate":
+            from app.services.task_editor_drafts import clean_fields
+
+            clean_fields(form)
         creation = dict(
-            title=title,
+            title=title.strip() or ("Новая задача — уточнить с агентом" if intent == "delegate" else ""),
             description=description,
             due_at=due_at,
             due_date=due_day,
             timezone_name=timezone_name,
-            assignee_id=int(assignee_id) if assignee_id.strip() else None,
+            assignee_id=(
+                int(assignee_id)
+                if assignee_id.strip()
+                else None if "assignee_id" in form else getattr(get_current_user(), "id", None)
+            ),
             priority=priority,
             visibility=visibility,
             origin=origin,
@@ -889,14 +909,14 @@ async def task_quick_create_post(
             boundary=boundary,
             thread_id=thread_id,
         )
-        if intent == "preview" and form.get("task_type") == "social":
+        if intent == "preview" and form.get("task_type") in {"social", "mail"}:
             async with async_session_maker() as session, session.begin():
                 task = await hub.create_task(**creation, session=session)
                 preview = await prepare_plan(session, task, form)
             return await _render_create(
-                request, None, None, boundary, None, form=form, task=task, preview=preview, step="review"
+                request, None, None, boundary, None, form=form, task=task, preview=preview, step="review", compose=True
             )
-        if intent != "save":
+        if intent not in {"save", "delegate"}:
             raise ValueError("invalid_editor_intent")
         task = await hub.create_task(**creation)
     except PermissionError:
@@ -914,12 +934,22 @@ async def task_quick_create_post(
             step="sources" if intent == "preview" else "main",
             error=_editor_error(error),
         )
+    if intent == "delegate":
+        from app.web.task_compose import delegate_response
+
+        return await delegate_response(task, form)
     add_flash(request, "success", "Задача создана. Запуск не начат.")
     return RedirectResponse(f"/web/tasks/{task.id}", status_code=303)
 
 
 def _editor_error(error):
     messages = {
+        "city_requires_global_search": (
+            "Для поиска по городу оставьте источники пустыми " "или включите дополнительный поиск."
+        ),
+        "mail_connection_required": "Подключите почту или мессенджер в настройках и вернитесь к задаче.",
+        "username_source_missing": "Добавьте указанный username в источники или поручите подключение агенту.",
+        "invalid_editor_draft": "Слишком много данных для передачи агенту. Сократите запрос.",
         "select_resource": "Выберите хотя бы один источник.",
         "resource_unavailable": "Выбранный источник недоступен. Проверьте подключение и выберите источник снова.",
         "discovery_needs_phrases": "Введите фразу для поиска людей и сообществ.",
@@ -938,7 +968,7 @@ def _editor_error(error):
 
 
 async def _save_editor_scenario(
-    request, form, origin=None, origin_id=None, boundary="cloud", thread_id=None, *, task=None
+    request, form, origin=None, origin_id=None, boundary="cloud", thread_id=None, *, task=None, compose=False
 ):
     from starlette.datastructures import FormData
 
@@ -959,6 +989,7 @@ async def _save_editor_scenario(
             thread_id,
             form=form,
             task=task,
+            compose=compose,
             step="scenario",
             error="Не удалось создать сценарий. Проверьте название, инструкцию и лимит сценариев.",
         )
@@ -974,6 +1005,7 @@ async def _save_editor_scenario(
         thread_id,
         form=values,
         task=task,
+        compose=compose,
         step="scenario",
         notice="Сценарий создан и выбран для задачи.",
     )
@@ -1099,3 +1131,54 @@ async def task_hub_closure_confirm(
         raise HTTPException(409, "Подтверждение устарело; повторите действие") from None
     add_flash(request, "success", "✓ Задача закрыта" if operation == "close" else "✓ Задача открыта заново")
     return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+
+
+async def _can_assist():
+    from app.services.task_chat import task_chat_service
+
+    return await task_chat_service.ai_chat_available()
+
+
+@router.get("/tasks/{task_id}/compose")
+async def task_compose_get(request: Request, task_id: int = Path(gt=0)):
+    from app.web.task_compose import compose_get
+
+    try:
+        return await compose_get(request, task_id)
+    except PermissionError:
+        raise HTTPException(403, "Task editing unavailable") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Task unavailable") from None
+
+
+@router.post("/tasks/{task_id}/compose")
+async def task_compose_post(request: Request, task_id: int = Path(gt=0)):
+    from app.web.task_compose import save_existing
+
+    try:
+        return await save_existing(request, task_id)
+    except PermissionError:
+        raise HTTPException(403, "Task editing unavailable") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Task unavailable") from None
+    except (PlannerConflict, ValueError) as error:
+        form = await request.form()
+        from app.services.planner.canonical_tasks import task_service
+
+        task = await task_service.get(task_id)
+        return await _render_create(
+            request,
+            None,
+            None,
+            "cloud",
+            None,
+            task=task,
+            form=form,
+            compose=True,
+            error=(
+                "Задача изменилась. Сверьте данные с карточкой перед сохранением."
+                if isinstance(error, PlannerConflict)
+                else _editor_error(error)
+            ),
+            status=409 if isinstance(error, PlannerConflict) else 422,
+        )

@@ -1,15 +1,16 @@
 {% extends "web/base.html" %}
 {% block title %}Задачи — AI Assistant{% endblock %}
 {% block page_heading %}Задачи{% endblock %}
-{% block page_actions %}{% if can_create | default(false) %}<a class="ui-button ui-button-primary" href="/web/tasks/new" data-unified-task-editor>Новая задача</a>{% endif %}{% endblock %}
+{% block page_actions %}{% if can_create | default(false) %}<a class="ui-button ui-button-primary" href="/web/tasks/new" data-unified-task-editor>Новая задача</a>{% endif %}{% if can_create | default(false) and can_assist | default(false) %}<a class="ui-button" href="/web/tasks/new?assist=1" data-unified-task-editor>Создать с агентом</a>{% endif %}{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
-<link rel="stylesheet" href="{{ static_v('css/tasks.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/task-hub.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
 {% endblock %}
 {% block content %}
-{% set list_url = '/web/tasks?scope=' ~ page.scope %}
+{% set task_filters = '&status=' ~ page.status_filter ~ ('&priority=' ~ page.priority_filter if page.priority_filter else '') %}
+{% set list_url = '/web/tasks?scope=' ~ page.scope ~ task_filters %}
 <div class="task-hub" data-task-hub="unified-list">
     <div class="task-hub-toolbar">
         <nav class="ui-segments" aria-label="Вид задач">
@@ -18,8 +19,8 @@
         </nav>
         {% if page.can_team %}
         <nav class="ui-segments" aria-label="Чьи задачи">
-            <a class="ui-segment" href="/web/tasks?scope=mine&amp;source={{ page.source }}" {% if page.scope == 'mine' %}aria-current="page"{% endif %}>Мои</a>
-            <a class="ui-segment" href="/web/tasks?scope=team&amp;source={{ page.source }}" {% if page.scope == 'team' %}aria-current="page"{% endif %}>Команда</a>
+            <a class="ui-segment" href="/web/tasks?scope=mine&amp;source={{ page.source }}{{ task_filters }}" {% if page.scope == 'mine' %}aria-current="page"{% endif %}>Мои</a>
+            <a class="ui-segment" href="/web/tasks?scope=team&amp;source={{ page.source }}{{ task_filters }}" {% if page.scope == 'team' %}aria-current="page"{% endif %}>Команда</a>
         </nav>
         {% endif %}
     </div>
@@ -31,6 +32,28 @@
         <a class="task-hub-link task-hub-source-settings" href="/web/tasks/sources">Подключения</a>
         {% endif %}
     </nav>
+
+    {% if page.show_local %}
+    <form class="task-hub-toolbar task-hub-query" method="get" action="/web/tasks" aria-label="Фильтры задач">
+        <input type="hidden" name="scope" value="{{ page.scope }}">
+        <input type="hidden" name="source" value="{{ page.source }}">
+        <label>Статус
+            <select class="ui-control" name="status">
+                {% for value, label in [('open', 'Текущие'), ('all', 'Все'), ('todo', 'К выполнению'), ('in_progress', 'В работе'), ('done', 'Готово'), ('cancelled', 'Отменены')] %}
+                <option value="{{ value }}" {% if page.status_filter == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label>Приоритет
+            <select class="ui-control" name="priority" data-priority-filter>
+                {% for value, label in [('', 'Любой'), ('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')] %}
+                <option value="{{ value }}" {% if page.priority_filter == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <button class="ui-button" type="submit">Показать</button>
+    </form>
+    {% endif %}
 
     {% if decisions['total'] == 0 %}
     <p class="task-hub-note">Ждут моего решения · нет</p>
@@ -61,15 +84,17 @@
 
     {% if page.show_local %}
     <section class="ui-card task-hub-panel" aria-labelledby="task-list-title">
-        <h2 id="task-list-title">{% if page.scope == 'team' %}Задачи команды{% else %}Мои задачи{% endif %}</h2>
+        <h2 id="task-list-title">{% if page.scope == 'team' %}Задачи команды{% else %}Мои задачи{% endif %}<span class="ui-count">{{ page['items']|length }}</span></h2>
+        <p class="task-hub-note">Откройте название для подробностей, запуска или подтверждения удаления.</p>
         {% if page['items'] %}
         <ul class="task-hub-rows" aria-labelledby="task-list-title">
             {% for item in page['items'] %}
-            <li class="task-hub-row" data-task-row="{{ item.id }}">
+            <li class="task-hub-row" data-task-row="{{ item.id }}" data-work-status="{{ item.status }}">
                 <div class="task-hub-row-body">
                     <a class="task-hub-title" href="{{ item.href }}">{{ item.title }}</a>
                     <div class="task-hub-chips">
-                        <span class="task-hub-chip">{{ item.status_label }}</span>
+                        <span class="task-hub-chip task-hub-status task-hub-status--{{ item.status }}">{{ item.status_label }}</span>
+                        <span class="task-hub-chip task-hub-priority task-hub-priority--{{ item.priority }}">{{ item.priority_label }} приоритет</span>
                         <span class="task-hub-chip">{{ item.visibility_label }}</span>
                         {% if item.due_at %}<span class="task-hub-chip">Срок: <time datetime="{{ item.due_at }}">{{ item.due_at|human_dt(tz=_tz) }}</time></span>
                         {% elif item.due_date %}<span class="task-hub-chip">Срок: <time datetime="{{ item.due_date }}">{{ item.due_date }}</time></span>{% endif %}
@@ -77,10 +102,16 @@
                     </div>
                     {% if item.latest_run %}<p class="task-hub-meta">Последний запуск: {{ item.latest_run.status_label }}</p>{% endif %}
                 </div>
+                <div class="task-hub-row-actions">
+                {% if item.editable and item.status in ['todo', 'in_progress'] %}
+                <a class="ui-control" href="/web/tasks/{{ item.id }}/compose" data-unified-task-editor>Изменить</a>
+                {% endif %}
                 {% if item.delegable %}
                 <a class="ui-button" href="/web/chat?conversation=task:{{ item.id }}" aria-haspopup="dialog" aria-controls="task-chat-drawer"
                    data-task-chat-open data-task-chat-title="{{ item.title }}">Поручить агенту</a>
                 {% endif %}
+                <a class="ui-control" href="{{ item.href }}">{{ 'Запуск и результат' if item.latest_run or item.next_run_at else 'Открыть' }} →</a>
+                </div>
             </li>
             {% endfor %}
         </ul>

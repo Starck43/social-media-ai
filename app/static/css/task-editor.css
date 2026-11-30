@@ -295,3 +295,10 @@ summary.task-editor-section-title {
     height: 100%;
     border: 0;
 }
+
+.task-editor-step-links {
+    display: flex;
+    gap: .5rem;
+    flex-wrap: wrap;
+    margin-block: .75rem;
+}

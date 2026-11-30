@@ -35,10 +35,6 @@ RUN_STATUS_LABELS = {
 }
 
 
-def can_view_tasks() -> bool:
-    return has_permission(get_current_user(), "plannertask", ActionType.VIEW)
-
-
 def can_manage_tasks() -> bool:
     return has_permission(get_current_user(), "plannertask", ActionType.UPDATE)
 
@@ -339,7 +335,6 @@ async def reschedule(task_id, *, expected_version, due_at=None, due_date=None, t
 __all__ = [
     "card",
     "can_manage_tasks",
-    "can_view_tasks",
     "create_task",
     "members",
     "pending_decisions",

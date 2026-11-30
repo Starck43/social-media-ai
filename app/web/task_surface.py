@@ -21,11 +21,6 @@ TABS = (
     ("calendar", "Календарь", "/app/task-hub/calendar"),
     ("sources", "Задачи из сервисов", "/app/task-hub/sources"),
 )
-HUB_TABS = (
-    ("hub", "Задачи", "/app/task-hub"),
-    ("calendar", "Календарь", "/app/task-hub/calendar"),
-    ("sources", "Задачи из сервисов", "/app/task-hub/sources"),
-)
 
 
 def _can(request: Request, resource: str) -> bool:
@@ -34,11 +29,6 @@ def _can(request: Request, resource: str) -> bool:
 
 def _can_task_sources(request: Request) -> bool:
     return _can(request, "plannertask") and _can(request, "source")
-
-
-def hub_tabs(request: Request):
-    """Unified Tasks entry plus the calendar and connected-source views."""
-    return [tab for tab in HUB_TABS if tab[0] != "sources" or _can_task_sources(request)]
 
 
 def _form_checked(request: Request, form, *, repeated=()) -> None:
@@ -117,8 +107,6 @@ async def task_hub(
         request,
         "web/task_hub.html",
         section="tasks",
-        tabs=hub_tabs(request),
-        active_tab="hub",
         page=page,
         sources=sources,
         projection=projection,
@@ -161,8 +149,6 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
         request,
         "web/task_hub_detail.html",
         section="tasks",
-        tabs=hub_tabs(request),
-        active_tab="hub",
         status_code=status,
         form_values=dict(form or {}),
         form_error=error,
@@ -323,8 +309,6 @@ def _confirm_page(request, task_id, kind, heading, description, lines, action, c
         request,
         "web/task_hub_confirm.html",
         section="tasks",
-        tabs=hub_tabs(request),
-        active_tab="hub",
         task_id=task_id,
         kind=kind,
         heading=heading,
@@ -890,8 +874,6 @@ async def _render_create(
         automation=options,
         selected_sources={str(source_id) for source_id in selected},
         section="tasks",
-        tabs=hub_tabs(request),
-        active_tab="hub",
         context=context,
         members=await hub.members() if task is None else [],
         timezone_name=timezone_name,

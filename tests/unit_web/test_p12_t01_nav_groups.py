@@ -101,7 +101,6 @@ def test_ready_routes_remain_and_mobile_bar_is_daily_loop() -> None:
     assert ready == {
         "dashboard": "/app/",
         "chat": "/app/chat",
-        "sources": "/app/sources",
         "scenarios": "/app/scenarios",
         "tasks": "/app/task-hub",
         "analytics": "/app/analytics",
@@ -117,6 +116,10 @@ def test_ready_routes_remain_and_mobile_bar_is_daily_loop() -> None:
     tasks = next(item for item in NAV_ITEMS if item.key == "tasks")
     assert allows(tasks, _StubPerms({("planner.task", "view")}))
     assert allows(tasks, _StubPerms({("scheduling.task", "view")}))
+    sources = section_of("/app/sources/1")
+    assert sources is not None and sources.key == "sources"
+    assert not allows(sources, _StubPerms({("planner.task", "view")}))
+    assert allows(sources, _StubPerms({("collection.source", "view")}))
     assignments = section_of("/app/tasks")
     assert assignments is not None and assignments.key == "agent_tasks"
     assert assignments.required_permission == "scheduling.task.view"

@@ -58,6 +58,13 @@
                 {% endif %}
             </div>
             <p class="task-editor-meta" data-task-summary hidden></p>
+            {% if editing_task and values.get('platform') in automation.platforms %}
+            <div class="task-editor-step-links">
+                {% for key, label in [('sources', 'Источники и фразы'), ('period', 'Период сбора'), ('scenario', 'Сценарий'), ('schedule', 'Расписание'), ('digest', 'Дайджест')] %}
+                <button type="button" class="ui-control" data-task-go="{{ key }}" aria-label="Изменить: {{ label }}">{{ label }}</button>
+                {% endfor %}
+            </div>
+            {% endif %}
         </div>
 
         {% if not editing_task %}

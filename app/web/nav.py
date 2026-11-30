@@ -152,6 +152,9 @@ NAV_ITEMS: tuple[NavItem, ...] = (
 # Setup surfaces stay reachable without sitting in the daily sidebar: connections
 # (1C), the job queue and settings live behind the account menu and deep links.
 SETTINGS_SECTION = NavItem("settings", "/app/settings", "Настройки", icon="settings")
+SOURCES_SECTION = NavItem(
+    "sources", "/app/sources", "Источники", required_permission="collection.source.view", icon="database"
+)
 
 # A direct planner start-page preference remains valid after consolidating the
 # sidebar. Start-page choices and navigation entries have different purposes.
@@ -197,6 +200,8 @@ def allows(item: NavItem, perms: Any) -> bool:
 
 def section_of(path: str) -> NavItem | None:
     """The gated section a `/app` path belongs to, or None (dashboard, settings, auth)."""
+    if path == SOURCES_SECTION.href or path.startswith(SOURCES_SECTION.href + "/"):
+        return SOURCES_SECTION
     if path == "/app/planner" or path.startswith("/app/planner/"):
         return PLANNER_SECTION
     if path == "/app/tasks" or path.startswith("/app/tasks/"):

@@ -29,10 +29,10 @@ pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 @pytest.mark.xfail(
     reason=(
-        "Pre-existing compatibility breakage, not T08: app/services/planner/tasks.py passes "
-        "`visibility` to a PlannerTask that no longer declares it, and the legacy writer's "
-        "row needs a planner series that only the legacy creator used to provide. Tracked "
-        "for the legacy-retirement task; the role envelope itself is covered by "
+        "Pre-existing breakage outside T08: the agent compatibility writer mirrors "
+        "`series_id: None`, while `TaskOut.series_id` is a required int, so "
+        "PlannerService.project raises ValidationError for the agent-mapped row. Belongs to "
+        "the legacy-retirement task; the role envelope itself is covered by "
         "tests/unit_web/test_p22_t08_legacy_roles.py."
     ),
     strict=True,

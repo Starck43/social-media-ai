@@ -47,7 +47,7 @@ from .vk import router as vk_router
 from .web_research import router as web_research_router
 
 web_router = APIRouter(
-    prefix="/app",
+    prefix="",
     tags=["web"],
     # F5: every authenticated page carries the same authorized badge count. The
     # dependency no-ops for anonymous requests, so login/register stay clean.

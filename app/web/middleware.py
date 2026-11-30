@@ -35,10 +35,17 @@ from app.services.tenancy import member_roles
 from .nav import allows, section_of
 from .perms import WebPerms
 
+# Paths outside the web UI: infrastructure and the operator console. The console
+# has its own scope and authentication (AdminScopeMiddleware, `PUBLIC_ADMIN_PATHS`)
+# and never reads `request.state.web_user`; wrapping it here answered
+# `/admin/login` with the web sign-in redirect and made the console unreachable.
+SKIP_PREFIXES = ("/static/", "/api/", "/health", "/docs", "/redoc", "/openapi", "/admin/")
 # Pages reachable without an authenticated session.
 PUBLIC_PATHS = frozenset({"/login", "/register", "/web/login", "/web/register"})
 # Pages reachable while logged in but without any workspace membership.
-NO_WORKSPACE_PATHS = frozenset({"/invite", "/workspaces/new", "/logout", "/web/invite", "/web/workspaces/new", "/web/logout"})
+NO_WORKSPACE_PATHS = frozenset(
+    {"/invite", "/workspaces/new", "/logout", "/web/invite", "/web/workspaces/new", "/web/logout"}
+)
 PERSONAL_ACCOUNT_PATHS = frozenset(
     {
         "/settings/models/save",
@@ -64,9 +71,7 @@ class TenantUIMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path = scope.get("path", "")
-        if scope["type"] != "http" or path == "/" or path.startswith(
-            ("/static/", "/api/", "/health", "/docs", "/redoc", "/openapi")
-        ):
+        if scope["type"] != "http" or path == "/" or path == "/admin" or path.startswith(SKIP_PREFIXES):
             await self.app(scope, receive, send)
             return
 

@@ -36,9 +36,9 @@ from .nav import allows, section_of
 from .perms import WebPerms
 
 # Pages reachable without an authenticated session.
-PUBLIC_PATHS = frozenset({"/login", "/register"})
+PUBLIC_PATHS = frozenset({"/login", "/register", "/web/login", "/web/register"})
 # Pages reachable while logged in but without any workspace membership.
-NO_WORKSPACE_PATHS = frozenset({"/invite", "/workspaces/new", "/logout"})
+NO_WORKSPACE_PATHS = frozenset({"/invite", "/workspaces/new", "/logout", "/web/invite", "/web/workspaces/new", "/web/logout"})
 PERSONAL_ACCOUNT_PATHS = frozenset(
     {
         "/settings/models/save",
@@ -92,7 +92,8 @@ class TenantUIMiddleware:
             # Keep the query so an invite link (`/invite?code=…`) survives sign-in.
             query = scope.get("query_string", b"").decode("latin-1")
             target = f"{path}?{query}" if query else path
-            await self._redirect(scope, receive, send, f"/login?next={quote(target, safe='')}")
+            login = "/web/login" if path.startswith("/web/") else "/login"
+            await self._redirect(scope, receive, send, f"{login}?next={quote(target, safe='')}")
             return
 
         if (

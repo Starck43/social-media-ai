@@ -63,7 +63,6 @@
 [data-inbox-thread-detail] > div:first-child h2 { font-size:1.25rem; }
 @media (max-width: 767px) { .planner-task-actions { flex-basis:100%; padding-left:3rem; } .planner-page { margin-inline:0; } }
 
-.task-sources-link { display:inline-flex; align-items:center; min-height:40px; color:var(--color-text-secondary); font-size:.875rem; text-decoration:underline; }
 .ui-home [data-today-section="brief"] > div:first-child h2 { font:600 .75rem var(--cn-mono); letter-spacing:.08em; text-transform:uppercase; color:var(--color-text-secondary); }
 .ui-home [data-today-section="brief"] [data-today-item] > div:first-child > div > a { font-size:1.5rem; line-height:1.25; }
 .ui-home [data-today-item] { gap:.25rem .5rem; }

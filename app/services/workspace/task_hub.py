@@ -21,7 +21,6 @@ from app.types import ActionType
 
 PAGE_SIZE = 50
 SCOPES = ("mine", "team")
-TASK_SOURCES = ("all", "local", "services")
 OPEN_STATUSES = ("todo", "in_progress")
 STATUS_LABELS = {"todo": "К выполнению", "in_progress": "В работе", "done": "Готово", "cancelled": "Отменено"}
 PRIORITY_LABELS = {"low": "Низкий", "medium": "Обычный", "high": "Высокий", "critical": "Критический"}
@@ -102,11 +101,10 @@ async def _delegable(session, task_ids) -> set[int]:
     return eligible
 
 
-async def task_list(*, scope="mine", source="all", before_id=None, status="open", priority=None):
+async def task_list(*, scope="mine", before_id=None, status="open", priority=None):
     """Actor-scoped page of canonical tasks plus their due/run annotations."""
     if (
         scope not in SCOPES
-        or source not in TASK_SOURCES
         or status not in {"all", "open", *STATUS_LABELS}
         or (priority is not None and priority not in PRIORITY_LABELS)
     ):
@@ -127,18 +125,12 @@ async def task_list(*, scope="mine", source="all", before_id=None, status="open"
             query = query.where(Task.priority == priority)
         if before_id is not None:
             query = query.where(Task.id < before_id)
-        # «Из сервисов» reads the provider projection only; mixing two cursors in
-        # one page would make «Показать более ранние» ambiguous.
-        rows = (
-            []
-            if source == "services"
-            else list(
-                (
-                    await session.scalars(
-                        query.order_by(Task.id.desc()).limit(PAGE_SIZE + 1).execution_options(populate_existing=True)
-                    )
-                ).all()
-            )
+        rows = list(
+            (
+                await session.scalars(
+                    query.order_by(Task.id.desc()).limit(PAGE_SIZE + 1).execution_options(populate_existing=True)
+                )
+            ).all()
         )
         page_rows = rows[:PAGE_SIZE]
         items = await task_service.project_for_actor(page_rows, session, identity) if page_rows else []
@@ -161,30 +153,12 @@ async def task_list(*, scope="mine", source="all", before_id=None, status="open"
                 for item in items
             ],
             "scope": scope,
-            "source": source,
             "status_filter": status,
             "priority_filter": priority or "",
             "next_before_id": rows[PAGE_SIZE - 1].id if len(rows) > PAGE_SIZE else None,
-            "show_local": source != "services",
-            "show_services": source != "local",
             "can_team": True,
             "can_manage": can_manage_tasks(),
         }
-
-
-async def source_items(limit=20, cursor=None):
-    """Upstream task rows for the «Источник» filter; read-only and fail-closed."""
-    from app.services.task_sources import task_source_service
-
-    sources = await task_source_service.connections()
-    projection = {"state": "not_configured", "items": [], "next_cursor": None}
-    selected = sources.get("selected_connection_id")
-    if selected is not None:
-        try:
-            projection = await task_source_service.projection(connection_id=selected, cursor=cursor, limit=limit)
-        except (PermissionError, LookupError, ValueError):
-            projection = {"state": "source_unavailable", "items": [], "next_cursor": None}
-    return sources, projection
 
 
 async def pending_decisions(*, perms=None, limit=5):
@@ -357,6 +331,5 @@ __all__ = [
     "pending_decisions",
     "reschedule",
     "set_schedule",
-    "source_items",
     "task_list",
 ]

@@ -248,7 +248,7 @@ async def tasks_list(request: Request, scenario_filter: Annotated[int | None, Qu
     )
 
 
-@router.get("/{task_id}")
+@router.get("/{task_id:int}")
 async def task_detail(request: Request, task_id: int):
     """One task: what it does, what sources it touches, and its recent runs."""
     if not request.query_params:
@@ -755,7 +755,7 @@ async def task_send_generated_digest(
     return RedirectResponse(back, status_code=302)
 
 
-@router.post("/{task_id}")
+@router.post("/{task_id:int}")
 async def task_update(
     request: Request,
     task_id: int,

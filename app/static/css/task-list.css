@@ -31,7 +31,6 @@ body[data-shell-section="tasks"] .ui-segment {
 }
 
 .task-hub-toolbar,
-.task-hub-filters,
 .task-hub-chips {
     display: flex;
     flex-wrap: wrap;
@@ -42,13 +41,6 @@ body[data-shell-section="tasks"] .ui-segment {
 .task-hub-toolbar {
     justify-content: space-between;
     gap: .75rem;
-}
-
-.task-hub-filters > .ui-segment {
-    border-color: var(--color-border);
-    background: var(--color-surface);
-    border-radius: .65rem;
-    min-height: 40px;
 }
 
 .task-hub-query {

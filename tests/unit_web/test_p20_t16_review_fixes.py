@@ -12,11 +12,6 @@ def read(path):
     return (ROOT / path).read_text(encoding="utf-8")
 
 
-def test_task_sources_link_requires_both_permissions():
-    template = read("app/web/templates/web/_task_tabs.html")
-    assert "key == 'sources' and perms and perms.can('plannertask', 'view') and perms.can('source', 'view')" in template
-
-
 def test_planner_discloses_partial_page_when_cursor_exists():
     template = read("app/web/templates/web/planner.html")
     assert "data-planner-page-limit" in template

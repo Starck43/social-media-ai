@@ -125,7 +125,6 @@ async def planner_page(
             ("planner", "Мои дела", "/planner"),
             ("tasks", "Поручения агенту", "/tasks"),
             ("calendar", "Календарь", "/tasks/calendar"),
-            ("sources", "Задачи из сервисов", "/tasks/sources"),
         ],
         active_tab="planner",
         view=view,

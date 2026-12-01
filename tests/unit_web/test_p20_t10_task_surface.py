@@ -706,7 +706,7 @@ async def test_task_hub_renders_the_unified_list_for_a_planner_only_actor(task_s
     client = task_surface_client.client
     task_surface_client.grants.discard(("agenttask", surface.ActionType.VIEW))
     listed = AsyncMock(return_value={
-        "items": [], "scope": "mine", "source": "all", "next_before_id": None, "can_team": True, "can_manage": True,
+        "items": [], "scope": "mine", "next_before_id": None, "can_team": True, "can_manage": True,
     })
     monkeypatch.setattr("app.services.workspace.task_hub.task_list", listed)
     monkeypatch.setattr(
@@ -717,7 +717,7 @@ async def test_task_hub_renders_the_unified_list_for_a_planner_only_actor(task_s
     response = await client.get("/tasks", follow_redirects=False)
 
     assert response.status_code == 200
-    listed.assert_awaited_once_with(scope="mine", source="all", before_id=None, status="open", priority=None)
+    listed.assert_awaited_once_with(scope="mine", before_id=None, status="open", priority=None)
 
 
 @pytest.mark.asyncio

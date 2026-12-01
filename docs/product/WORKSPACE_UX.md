@@ -133,14 +133,10 @@ and agent links, calendar views and confirmed application of run results.
 ## Team work
 
 A workspace is the team space. Assignee, watchers and the «Моё / Команда» switch
-use existing roles. Users choose their task service; Bitrix24 is the first
-supported task source by owner choice ([P20-T11](../audit/p20/p20-t11.md)). The Tasks
-hub shows assigned and watched items from the current user's authorized portal
-connection when that connection has separate task-read consent. Values are read
-live and linked to Bitrix24; unsupported services are never shown as connected.
-Team scope does not broaden the provider identity. This increment is read-only;
-future writes require command-ledger preview and approval. Mentions and reminders
-use the one notification surface (D18).
+use existing roles. The Tasks hub lists the workspace's own canonical tasks and
+does not read tasks from external services. Bitrix24 stays the CRM/messaging
+connector and is planned for client cards, not as a task source. Mentions and
+reminders use the one notification surface (D18).
 
 ## Documents, CRM and 1C
 

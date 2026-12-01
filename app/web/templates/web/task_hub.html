@@ -14,26 +14,19 @@
 <div class="task-hub" data-task-hub="unified-list">
     <div class="task-hub-toolbar">
         <nav class="ui-segments" aria-label="Вид задач">
-            <a class="ui-segment" href="{{ list_url }}&amp;source={{ page.source }}" aria-current="page">Список</a>
+            <a class="ui-segment" href="{{ list_url }}" aria-current="page">Список</a>
             <a class="ui-segment" href="/web/tasks/calendar">Календарь</a>
         </nav>
         {% if page.can_team %}
         <nav class="ui-segments" aria-label="Чьи задачи">
-            <a class="ui-segment" href="/web/tasks?scope=mine&amp;source={{ page.source }}{{ task_filters }}" {% if page.scope == 'mine' %}aria-current="page"{% endif %}>Мои</a>
-            <a class="ui-segment" href="/web/tasks?scope=team&amp;source={{ page.source }}{{ task_filters }}" {% if page.scope == 'team' %}aria-current="page"{% endif %}>Команда</a>
+            <a class="ui-segment" href="/web/tasks?scope=mine{{ task_filters }}" {% if page.scope == 'mine' %}aria-current="page"{% endif %}>Мои</a>
+            <a class="ui-segment" href="/web/tasks?scope=team{{ task_filters }}" {% if page.scope == 'team' %}aria-current="page"{% endif %}>Команда</a>
         </nav>
         {% endif %}
     </div>
-    <nav class="ui-filter-row task-hub-filters" aria-label="Источник задач">
-        {% for value, label in (('all', 'Все'), ('local', 'Локальные задачи'), ('services', 'Из сервисов')) %}
-        <a class="ui-segment" href="{{ list_url }}&amp;source={{ value }}" {% if page.source == value %}aria-current="page"{% endif %}>{{ label }}</a>
-        {% endfor %}
-    </nav>
 
-    {% if page.show_local %}
     <form class="task-hub-toolbar task-hub-query" method="get" action="/web/tasks" aria-label="Фильтры задач">
         <input type="hidden" name="scope" value="{{ page.scope }}">
-        <input type="hidden" name="source" value="{{ page.source }}">
         <label>Статус
             <select class="ui-control" name="status">
                 {% for value, label in [('open', 'Текущие'), ('all', 'Все'), ('todo', 'К выполнению'), ('in_progress', 'В работе'), ('done', 'Готово'), ('cancelled', 'Отменены')] %}
@@ -50,7 +43,6 @@
         </label>
         <button class="ui-button" type="submit">Показать</button>
     </form>
-    {% endif %}
 
     {% if decisions['total'] == 0 %}
     <p class="task-hub-note">Ждут моего решения · нет</p>
@@ -79,7 +71,6 @@
     </section>
     {% endif %}
 
-    {% if page.show_local %}
     <section class="ui-card task-hub-panel" aria-labelledby="task-list-title">
         <h2 id="task-list-title">{% if page.scope == 'team' %}Задачи команды{% else %}Мои задачи{% endif %}<span class="ui-count">{{ page['items']|length }}</span></h2>
         <p class="task-hub-note">Откройте название для подробностей, запуска или подтверждения удаления.</p>
@@ -110,53 +101,14 @@
             {% endfor %}
         </ul>
         {% if page.next_before_id %}
-        <a class="ui-button task-hub-more" href="{{ list_url }}&amp;source={{ page.source }}&amp;before_id={{ page.next_before_id }}">Показать более ранние</a>
+        <a class="ui-button task-hub-more" href="{{ list_url }}&amp;before_id={{ page.next_before_id }}">Показать более ранние</a>
         {% endif %}
         {% else %}
         <p class="task-hub-note">{% if page.scope == 'team' %}В команде пока нет общих задач.{% else %}Задач пока нет. Начните с названия — остальное можно добавить позже.{% endif %}</p>
         {% endif %}
     </section>
-    {% endif %}
-
-    {% if page.show_services and (not projection or projection.state != 'denied' or page.source == 'services') %}
-    <section class="ui-card task-hub-panel" data-task-source-view aria-labelledby="task-services-title">
-        <h2 id="task-services-title">Из сервисов</h2>
-        {% if not projection or projection.state == 'denied' %}
-        <p class="task-hub-note" role="status">Нет доступа к задачам подключённых сервисов.</p>
-        {% elif projection.state in ('reauth_required', 'reauth', 'task_scope_required') %}
-        <p class="task-hub-note" role="status">Подключите источник повторно и разрешите чтение задач. <a class="task-hub-link" href="/web/settings?tab=connections">Настройки подключений</a></p>
-        {% elif projection.state in ('source_unavailable', 'unavailable', 'error') %}
-        <p class="task-hub-note" role="status">Источник задач временно недоступен.</p>
-        {% elif projection.state in ('not_configured', 'consent_required', 'not_enabled') %}
-        <p class="task-hub-note" role="status">Выберите подключение и разрешите чтение задач. <a class="task-hub-link" href="/web/tasks/sources">Задачи из сервисов</a></p>
-        {% elif projection.get('items') %}
-        <ul class="task-hub-rows" aria-labelledby="task-services-title">
-            {% for item in projection['items'] %}
-            <li class="task-hub-row">
-                <div class="task-hub-row-body">
-                    <a class="task-hub-title" href="{{ item['url'] }}" target="_blank" rel="noopener noreferrer">{{ item['title'] }} <span aria-hidden="true">↗</span><span class="sr-only"> (в новой вкладке)</span></a>
-                    {% if item.get('status_label') or item.get('due_at') or item.get('assigned') or item.get('watched') %}
-                    <div class="task-hub-chips">
-                        {% if item.get('status_label') %}<span class="task-hub-chip">{{ item['status_label'] }}</span>{% endif %}
-                        {% if item.get('due_at') %}<span class="task-hub-chip">Срок: {{ item['due_at'] }}</span>{% endif %}
-                        {% if item.get('assigned') %}<span class="task-hub-chip">Назначена вам</span>
-                        {% elif item.get('watched') %}<span class="task-hub-chip">Вы наблюдатель</span>{% endif %}
-                    </div>
-                    {% endif %}
-                </div>
-            </li>
-            {% endfor %}
-        </ul>
-        {% else %}
-        <p class="task-hub-note">В подключении нет доступных вам задач.</p>
-        {% endif %}
-        {% if projection and projection.get('next_cursor') %}
-        <a class="ui-button task-hub-more" href="{{ list_url }}&amp;source={{ page.source }}&amp;source_cursor={{ projection['next_cursor']|urlencode }}">Показать ещё из сервиса</a>
-        {% endif %}
-    </section>
-    {% endif %}
 </div>
-{% if page.show_local and page['items']|selectattr('delegable')|list %}
+{% if page['items']|selectattr('delegable')|list %}
 {% set task_chat_list = true %}
 {% include "web/_task_chat.html" %}
 {% endif %}

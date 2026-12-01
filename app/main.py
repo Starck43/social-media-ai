@@ -134,6 +134,10 @@ def create_application() -> FastAPI:
         "/", lambda: RedirectResponse("/web/"), methods=["GET"], include_in_schema=False, name="root"
     )
     application.include_router(web_router, prefix="/web", include_in_schema=False)
+    # The same pages also answer on their bare paths, so a stale link, an old
+    # bookmark or any helper still writing `/tasks` or `/settings` opens the
+    # page. The canonical address stays `/web/...`.
+    application.include_router(web_router, include_in_schema=False)
     application.include_router(chat_root_router, include_in_schema=False)
 
     # CSRF token issuer shared by the web UI and sqladmin forms.
@@ -220,12 +224,6 @@ async def legacy_app_prefix(request: Request, call_next):
     prefix = ""
     if path.startswith("/app/") and not path.startswith("/app/static/"):
         prefix, path = "/web", path[4:]
-    elif path not in ("", "/") and not path.startswith(("/web/", "/api/", "/static/", "/health", "/docs", "/redoc", "/openapi")):
-        # Sidebar and template links written before the /web move keep working:
-        # a bare path that exists under /web is redirected there.
-        known = {getattr(route, "path", "") for route in request.app.router.routes}
-        if path not in known and f"/web{path}" in known:
-            prefix = "/web"
     if prefix:
         target = f"{prefix}{path}" if path else f"{prefix}/"
         if request.url.query:

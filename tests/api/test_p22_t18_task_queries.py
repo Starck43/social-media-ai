@@ -140,7 +140,11 @@ async def test_calendar_marks_deadline_pending_run_and_event(monkeypatch):
     assert providers["planner"][0]["kind_label"] == "Срок"
     assert providers["planner"][1]["kind"] == "run" and providers["planner"][1]["kind_label"] == "Запуск"
     assert providers["event"][0]["kind_label"] == "Событие"
+    assert {providers["planner"][0]["date"], providers["planner"][1]["date"], providers["event"][0]["date"]} == {
+        "2026-11-26"
+    }
     assert providers["planner"][1]["key"] == "planner-run:1"
+    assert providers["planner"][1]["href"] == "/tasks/1"
 
 
 def _sql(condition):
@@ -444,3 +448,182 @@ def test_list_route_exposes_the_authorized_filters():
 
     signature = inspect.signature(tasks.list_tasks)
     assert "filters" in signature.parameters and "view" in signature.parameters
+
+
+@pytest.mark.asyncio
+async def test_http_filtered_list_serializes_annotations_and_keeps_status_and_null_view(monkeypatch):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from app.api.v2 import tasks as api
+    from app.schemas.work_tasks import WorkTaskPage
+
+    captured = {}
+
+    async def fake_task_page(**kwargs):
+        captured.update(kwargs)
+        row = _task(12, status="todo", priority="high")
+        return {
+            "items": [
+                {
+                    **row.model_dump(),
+                    "overdue": True,
+                    "important": True,
+                    "scheduled_at": datetime(2026, 11, 26, 9, tzinfo=timezone.utc),
+                    "schedule": "0 9 * * *",
+                }
+            ],
+            "scope": kwargs["scope"],
+            "filters": list(kwargs["filters"]),
+            "labels": ["Сегодня", "Важные"],
+            "today": "2026-11-26",
+            "limit": kwargs["limit"],
+            "next_before_id": None,
+        }
+
+    monkeypatch.setattr(api, "task_page", fake_task_page)
+    app = FastAPI()
+    app.include_router(api.router)
+    app.dependency_overrides = {dep.dependency: (lambda: None) for dep in api.router.dependencies}
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/tasks?filters=today&filters=important&status=todo")
+
+    assert response.status_code == 200
+    payload = response.json()
+    body = WorkTaskPage.model_validate(payload)
+    assert captured == {
+        "scope": None,
+        "filters": ("today", "important"),
+        "before_id": None,
+        "limit": 50,
+        "status": "todo",
+    }
+    assert body.scope is None and body.labels == ["Сегодня", "Важные"]
+    assert body.items[0].overdue is True and body.items[0].important is True
+    assert payload["items"][0]["schedule"] == "0 9 * * *"
+    assert body.items[0].schedule_cron == "0 9 * * *"
+
+
+@pytest.mark.asyncio
+async def test_http_run_window_and_tool_return_canonical_href_and_bounded_scenario(monkeypatch):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from app.agent.toolset import work_tasks as tool
+    from app.api.v2 import tasks as api
+    from app.core.pii import PIIError
+
+    monkeypatch.setattr(window, "decrypt_pii", lambda _val: (_ for _ in ()).throw(PIIError("bad key")))
+    assert window._scenario_names("cipher") == []
+    monkeypatch.setattr(window, "decrypt_pii", lambda _val: '{"plan": {"steps": "bad"}, "methodology": null}')
+    assert window._scenario_names("cipher") == []
+    bounded = window._bound_scenario(["А" * 600])
+    assert bounded is not None and len(bounded) == 500
+
+    now = datetime(2026, 11, 27, 12, tzinfo=timezone.utc)
+    run = NS(
+        id=11,
+        task_id=42,
+        revision=1,
+        trigger_id=None,
+        job_id=None,
+        status="done",
+        occurrence_at=None,
+        recurrence_source="planner",
+    )
+    run.effective_at = now - timedelta(hours=1)
+    run.result = None
+    session = FakeSession(results=[[(run, NS(id=42, recurrence_source="planner"))]])
+    monkeypatch.setattr(window, "async_session_maker", lambda: session)
+    monkeypatch.setattr(window.task_service, "action_actor", AsyncMock(return_value=(4, 8, "member")))
+    monkeypatch.setattr(window.task_service, "visibility", staticmethod(lambda *_a: True))
+    monkeypatch.setattr(window.task_service, "project", staticmethod(lambda row: _task(row.id)))
+    monkeypatch.setattr(window, "_scenarios_for", AsyncMock(return_value={(42, 1): ["А" * 600]}))
+
+    app = FastAPI()
+    app.include_router(api.router)
+    app.dependency_overrides = {dep.dependency: (lambda: None) for dep in api.router.dependencies}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/tasks/run-window?hours=24")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["items"][0]["href"] == "/tasks/42"
+    assert len(payload["items"][0]["scenario"]) == 500
+
+    monkeypatch.setattr(window, "run_window", AsyncMock(return_value=payload))
+    tool_result = await tool.work_task_run_window(hours=24)
+    assert tool_result["items"][0]["href"] == "/tasks/42"
+
+
+@pytest.mark.asyncio
+async def test_calendar_exposes_denied_pending_branch_and_skips_page2_and_calendar_source(monkeypatch):
+    from datetime import date
+
+    from app.services.workspace import task_surface as surface
+
+    monkeypatch.setattr(surface, "has_permission", lambda *_a: True)
+    monkeypatch.setattr(surface, "get_current_user", lambda: object())
+    monkeypatch.setattr(surface, "async_session_maker", FakeSession)
+    monkeypatch.setattr(surface, "actor_identity", AsyncMock(return_value=(4, 8, "member")))
+    monkeypatch.setattr(
+        surface,
+        "planner_service",
+        NS(
+            calendar_range=AsyncMock(
+                return_value={
+                    "items": [
+                        NS(
+                            id=1,
+                            title="Срок",
+                            status="todo",
+                            recurrence_source="planner",
+                            due_date=date(2026, 11, 26),
+                            due_at=None,
+                        )
+                    ],
+                    "next_before_id": None,
+                }
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        surface,
+        "calendar_service",
+        NS(events_range=AsyncMock(return_value={"state": "available", "complete": True, "items": []})),
+    )
+    monkeypatch.setattr(surface, "_agent_page", AsyncMock(return_value=([], True)))
+
+    denied_pending = AsyncMock(side_effect=PermissionError("denied"))
+    monkeypatch.setattr("app.services.workspace.task_queries.scheduled_in_range", denied_pending)
+
+    page1 = await surface.calendar_view(timezone_name="UTC", year=2026, month=11)
+    planner = next(p for p in page1["providers"] if p["kind"] == "planner")
+    assert planner["status"] == "available"
+    assert planner["pending_status"] == "denied"
+    assert planner["range_complete"] is False
+
+    page2 = await surface.calendar_view(timezone_name="UTC", year=2026, month=11, before_planner=10)
+    planner2 = next(p for p in page2["providers"] if p["kind"] == "planner")
+    assert [item["key"] for item in planner2["items"]] == ["planner:1"]
+    assert denied_pending.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_scheduled_in_range_excludes_calendar_source():
+    session = FakeSession(results=[[]])
+    await queries.scheduled_in_range(
+        session,
+        (4, 8, "member"),
+        start_utc=datetime(2026, 11, 1, tzinfo=timezone.utc),
+        end_utc=datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )
+    assert "tasks.recurrence_source != 'calendar'" in _sql(session.statements[0])
+
+
+@pytest.mark.asyncio
+async def test_trigger_cursors_scope_by_tenant():
+    session = FakeSession(results=[[]])
+    await queries._trigger_cursors(session, 9, [1, 2])
+    assert "task_triggers.tenant_id = 9" in _sql(session.statements[0])

@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import Field, StrictInt
 
-from app.schemas.business import BusinessSchema
+from app.schemas.business import BusinessPage, BusinessSchema
 from app.services.planner.canonical_tasks import CanonicalTaskOut, Completion, CreateTask, UpdateTask
 from app.services.planner.contracts import DeletedOut, TaskVersion
 
@@ -20,6 +20,25 @@ WorkTaskUpdate = UpdateTask
 WorkTaskCompletion = Completion
 WorkTaskVersion = TaskVersion
 WorkTaskDeleted = DeletedOut
+
+
+class WorkTaskListItem(CanonicalTaskOut):
+    """Canonical task plus optional server-computed filter/schedule annotations."""
+
+    overdue: bool | None = None
+    important: bool | None = None
+    scheduled_at: datetime | None = None
+    schedule_cron: str | None = Field(default=None, alias="schedule", max_length=128)
+
+
+class WorkTaskPage(BusinessPage[WorkTaskListItem]):
+    """Authorized task page with optional predicate metadata."""
+
+    scope: Literal["mine", "team"] | None = None
+    filters: list[str] = Field(default_factory=list)
+    labels: list[str] = Field(default_factory=list)
+    today: str | None = Field(default=None, max_length=16)
+
 
 DecisionSource = Literal["local", "command", "document"]
 ActionReference = Literal["edit", "complete", "run", "delete", "close", "reopen", "schedule", "open_task_chat"]

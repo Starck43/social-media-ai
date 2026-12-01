@@ -364,3 +364,16 @@ def resolve_cmd(
     from app.agent.toolset import work_tasks as tool
 
     _run(lambda: tool.work_task_resolve_legacy(namespace, legacy_id))
+
+
+@app.command("run-window")
+def run_window_cmd(
+    hours: int = typer.Option(24, "--hours", min=1, max=168),
+    limit: int = typer.Option(50, "--limit", min=1, max=100),
+    before_at: str | None = typer.Option(None, "--before-at"),
+    before_id: int | None = typer.Option(None, "--before-id", min=1),
+):
+    """List authorized task run results over a rolling window."""
+    from app.agent.toolset import work_tasks as tool
+
+    _run(lambda: tool.work_task_run_window(hours=hours, limit=limit, before_at=before_at, before_id=before_id))

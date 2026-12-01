@@ -30,7 +30,6 @@ API_ROUTES = {
     "decision_preview": ("POST", "/tasks/{task_id}/decisions/preview"),
     "decide": ("POST", "/tasks/{task_id}/decisions"),
     "resolve_legacy": ("GET", "/tasks/legacy/{namespace}/{legacy_id}"),
-    # P22-T18 read-only rolling projection; no CLI/tool mirror by design.
     "run_window": ("GET", "/tasks/run-window"),
 }
 
@@ -57,6 +56,7 @@ CLI_COMMANDS = {
     "decision_preview": "decide",
     "decide": "decide",
     "resolve_legacy": "resolve",
+    "run_window": "run-window",
 }
 
 TOOLS = {
@@ -82,6 +82,7 @@ TOOLS = {
     "decision_preview": "work_task_decision_preview",
     "decide": "work_task_decide",
     "resolve_legacy": "work_task_resolve_legacy",
+    "run_window": "work_task_run_window",
 }
 
 
@@ -100,7 +101,7 @@ def test_tools_are_registered_for_every_operation():
 
 
 def test_no_surface_invents_an_extra_operation():
-    assert set(API_ROUTES) - {"run_window"} == set(CLI_COMMANDS) == set(TOOLS)
+    assert set(API_ROUTES) == set(CLI_COMMANDS) == set(TOOLS)
     extra = {name for name in TOOL_REGISTRY if name.startswith("work_task_")} - set(TOOLS.values())
     assert extra == set()
 

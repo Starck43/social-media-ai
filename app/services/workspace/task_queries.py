@@ -31,8 +31,9 @@ FILTER_LABELS = {
     "closed": "Закрытые",
 }
 OPEN_STATUSES = ("todo", "in_progress")
+STATUSES = ("todo", "in_progress", "done", "cancelled")
 IMPORTANT_PRIORITIES = ("high", "critical")
-SCOPES = ("mine", "team")
+SCOPES = ("mine", "team", None)
 PAGE_LIMIT = 100
 
 
@@ -184,12 +185,14 @@ def _annotations(row, *, today, now):
     }
 
 
-async def _trigger_cursors(session, task_ids):
+async def _trigger_cursors(session, tenant_id, task_ids):
     if not task_ids:
         return {}
     rows = await session.execute(
         select(TaskTrigger.task_id, TaskTrigger.next_due_at, TaskTrigger.cron_expression).where(
-            TaskTrigger.task_id.in_(tuple(task_ids)), TaskTrigger.enabled.is_(True)
+            TaskTrigger.tenant_id == tenant_id,
+            TaskTrigger.task_id.in_(tuple(task_ids)),
+            TaskTrigger.enabled.is_(True),
         )
     )
     return {task_id: {"next_due_at": next_due_at, "cron": cron} for task_id, next_due_at, cron in rows}
@@ -197,10 +200,11 @@ async def _trigger_cursors(session, task_ids):
 
 async def task_page(
     *,
-    scope="mine",
+    scope=None,
     filters=(),
     before_id=None,
     limit=50,
+    status=None,
     timezone_name=None,
     now=None,
 ):
@@ -211,6 +215,8 @@ async def task_page(
     """
     if scope not in SCOPES:
         raise ValueError("invalid_scope")
+    if status is not None and status not in STATUSES:
+        raise ValueError("invalid_task_status")
     names = parse_filters(filters)
     if type(limit) is not int or not 1 <= limit <= PAGE_LIMIT:
         raise ValueError("invalid_page")
@@ -231,6 +237,8 @@ async def task_page(
             task_service.visibility(identity[1], identity[2]),
         )
         query = task_service.filter_list(query, identity, scope)
+        if status is not None:
+            query = query.where(Task.status == status)
         if conditions:
             query = query.where(*conditions)
         if before_id is not None:
@@ -244,7 +252,7 @@ async def task_page(
         )
         page_rows = rows[:limit]
         items = await task_service.project_for_actor(page_rows, session, identity) if page_rows else []
-        cursors = await _trigger_cursors(session, [item.id for item in items])
+        cursors = await _trigger_cursors(session, identity[0], [item.id for item in items])
         projected = [
             {
                 **item.model_dump(),
@@ -283,6 +291,7 @@ async def scheduled_in_range(session, identity, *, start_utc, end_utc, limit=50)
             Task.tenant_id == identity[0],
             task_service.visibility(identity[1], identity[2]),
             Task.status.in_(OPEN_STATUSES),
+            Task.recurrence_source != "calendar",
             TaskTrigger.enabled.is_(True),
             TaskTrigger.next_due_at >= start_utc,
             TaskTrigger.next_due_at < end_utc,

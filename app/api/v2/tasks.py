@@ -14,7 +14,6 @@ from fastapi import Depends, Header, HTTPException, Path, Query
 from app.api.deps import require_model_perm
 from app.api.v1.conventions import business_router, validate_business_routes
 from app.core.tenant_context import current_tenant_id
-from app.schemas.business import BusinessPage
 from app.schemas.work_tasks import (
     ClosureConfirmation,
     ClosureOutcome,
@@ -44,6 +43,7 @@ from app.schemas.work_tasks import (
     WorkTaskActions,
     WorkTaskCompletion,
     WorkTaskCreate,
+    WorkTaskPage,
     WorkTaskUpdate,
     WorkTaskVersion,
 )
@@ -107,7 +107,7 @@ async def _admission(operation):
     return await run()
 
 
-@router.get("", response_model=BusinessPage[CanonicalTaskOut])
+@router.get("", response_model=WorkTaskPage)
 async def list_tasks(
     limit: int = Query(50, ge=1, le=100),
     before_id: int | None = Query(None, gt=0),
@@ -123,15 +123,15 @@ async def list_tasks(
     changes which predicates apply.
     """
     if filters:
-        page = await invoke(
+        return await invoke(
             task_page(
-                scope=view or "mine",
+                scope=view,
                 filters=tuple(filters),
                 before_id=before_id,
                 limit=limit,
+                status=status,
             )
         )
-        return {"items": page["items"], "limit": limit, "next_before_id": page["next_before_id"]}
     return await invoke(task_service.list(limit=limit, before_id=before_id, status=status, view=view))
 
 

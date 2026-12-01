@@ -206,11 +206,79 @@ async def test_pending_schedule_appears_before_any_run_exists(workspace):
     assert page[0]["next_due_at"] == datetime(2026, 11, 27, 9, tzinfo=timezone.utc)
 
 
+async def test_completed_today_with_older_deadline_stays_in_today_not_overdue(workspace):
+    require_isolated_schema()
+    task = await _create(workspace, "Synthetic completed older deadline", due_date=date(2026, 11, 24))
+    with workspace.scope():
+        completed = await task_service.complete(task.id, task.version)
+        done_at = completed.task.completed_at
+        today_page = await task_page(scope="mine", filters=("today",), timezone_name="UTC", now=done_at)
+        overdue_page = await task_page(scope="mine", filters=("overdue",), timezone_name="UTC", now=done_at)
+
+    assert [item["id"] for item in today_page["items"]] == [task.id]
+    assert overdue_page["items"] == []
+    assert done_at.date() > date(2026, 11, 24)
+
+
+async def test_manual_run_preserves_pending_scheduled_occurrence(workspace):
+    require_isolated_schema()
+    now = datetime(2026, 11, 27, 8, tzinfo=timezone.utc)
+    task = await _create(workspace, "Synthetic manual plus schedule")
+    async with async_session_maker() as session, session.begin():
+        session.add(
+            TaskPlanRevision(
+                tenant_id=workspace.tenants[0].id,
+                task_id=task.id,
+                revision=1,
+                scheduled_principal_id=workspace.user.id,
+                definition_encrypted=encrypt_pii(
+                    json.dumps(
+                        {
+                            "plan": {"version": 1, "steps": [{"operation": "mail.read_headers", "scenario_id": 7}]},
+                            "methodology": {"scenarios": {"7": {"name": "Разбор почты"}}},
+                        }
+                    )
+                ),
+            )
+        )
+        session.add(
+            TaskTrigger(
+                tenant_id=workspace.tenants[0].id,
+                task_id=task.id,
+                revision=1,
+                principal_id=workspace.user.id,
+                cron_expression="0 10 * * *",
+                timezone_name="UTC",
+                enabled=True,
+                next_due_at=datetime(2026, 11, 27, 10, tzinfo=timezone.utc),
+            )
+        )
+    await _run(workspace, task, status="done", when=now - timedelta(minutes=15), result=None, revision=1)
+
+    with workspace.scope():
+        async with async_session_maker() as session:
+            identity = await task_service.action_actor(session, ActionType.VIEW)
+            pending = await scheduled_in_range(
+                session,
+                identity,
+                start_utc=datetime(2026, 11, 27, tzinfo=timezone.utc),
+                end_utc=datetime(2026, 11, 28, tzinfo=timezone.utc),
+            )
+        today_page = await task_page(scope=None, filters=("today",), timezone_name="UTC", now=now)
+        window_page = await run_window(now=now)
+
+    assert [item["task_id"] for item in pending] == [task.id]
+    assert [item["id"] for item in today_page["items"]] == [task.id]
+    assert [item["task_id"] for item in window_page["items"]] == [task.id]
+    assert window_page["items"][0]["origin"] == "manual"
+
+
 async def test_rolling_window_keeps_partial_failure_and_unknown_values(workspace):
     require_isolated_schema()
     now = datetime(2026, 11, 27, 12, tzinfo=timezone.utc)
     first = await _create(workspace, "Synthetic partial run")
     second = await _create(workspace, "Synthetic failed run")
+    previous_day = await _create(workspace, "Synthetic previous date run")
     outside = await _create(workspace, "Synthetic old run")
     await _run(
         workspace,
@@ -218,7 +286,25 @@ async def test_rolling_window_keeps_partial_failure_and_unknown_values(workspace
         status="done",
         when=now - timedelta(hours=2),
         result={"coverage": "partial", "steps": {"collect": {"status": "done", "count": 12}}},
+        revision=1,
     )
+    async with async_session_maker() as session, session.begin():
+        session.add(
+            TaskPlanRevision(
+                tenant_id=workspace.tenants[0].id,
+                task_id=first.id,
+                revision=2,
+                scheduled_principal_id=workspace.user.id,
+                definition_encrypted=encrypt_pii(
+                    json.dumps(
+                        {
+                            "plan": {"version": 1, "steps": [{"operation": "mail.read_headers", "scenario_id": 7}]},
+                            "methodology": {"scenarios": {"7": {"name": "Переименованный сценарий"}}},
+                        }
+                    )
+                ),
+            )
+        )
     await _run(
         workspace,
         second,
@@ -226,17 +312,21 @@ async def test_rolling_window_keeps_partial_failure_and_unknown_values(workspace
         when=now - timedelta(hours=3),
         result={"coverage": "partial", "code": "read_only", "steps": {"analyze": {"status": "unavailable"}}},
     )
+    await _run(workspace, previous_day, status="done", when=now - timedelta(hours=20), result=None)
     await _run(workspace, outside, status="done", when=now - timedelta(hours=25), result=None)
 
     with workspace.scope():
         page = await run_window(now=now)
 
-    assert [item["task_id"] for item in page["items"]] == [first.id, second.id]
-    partial, failed = page["items"]
+    assert [item["task_id"] for item in page["items"]] == [first.id, second.id, previous_day.id]
+    partial, failed, prev = page["items"]
     assert partial["outcome"] == "partial" and partial["observed"] == 12
     assert partial["scenario"] == "Разбор почты" and partial["revision"] == 1
+    assert partial["href"] == f"/tasks/{first.id}"
     assert failed["outcome"] == "failed" and failed["observed"] is None
     assert failed["code"] == "read_only"
+    assert prev["at"].startswith("2026-11-26T")
+    assert partial["at"].startswith("2026-11-27T")
     assert page["items"][0]["origin"] == "manual"
 
 

@@ -1878,7 +1878,8 @@ closed instead of launching the wrong job. Every route uses the business envelop
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/api/v2/tasks` | list with `limit`, `before_id`, `status`, `view=mine\|team` |
+| GET | `/api/v2/tasks` | list with `limit`, `before_id`, `status`, `view=mine\|team`, repeatable `filters` (`today`, `scheduled`, `overdue`, `important`, `commitments`, `decisions`, `closed`) |
+| GET | `/api/v2/tasks/run-window` | rolling authorized run results (`hours=1..168`, `limit`, `before_at`, `before_id`) |
 | GET | `/api/v2/tasks/{id}` | read one task |
 | POST | `/api/v2/tasks` | create; body is the canonical create schema with `visibility` |
 | PATCH | `/api/v2/tasks/{id}` | edit with `expected_version` and `scope=occurrence\|series` |

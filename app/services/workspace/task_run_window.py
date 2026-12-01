@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import and_, select
 
 from app.core.database import async_session_maker
-from app.core.pii import decrypt_pii
+from app.core.pii import PIIError, decrypt_pii
 from app.models.planner import Task, TaskRun
 from app.models.planner.execution_plan import TaskPlanRevision
 from app.services.planner.canonical_tasks import task_service
@@ -65,18 +65,37 @@ def _scenario_names(definition_encrypted):
     """Pinned names from the run's own revision; later scenario edits cannot rename it."""
     try:
         definition = json.loads(decrypt_pii(definition_encrypted))
+        if not isinstance(definition, dict):
+            return []
         plan = definition.get("plan") or {}
         methodology = definition.get("methodology") or {}
+        if not isinstance(plan, dict) or not isinstance(methodology, dict):
+            return []
         scenarios = methodology.get("scenarios") or {}
+        steps = plan.get("steps") or []
+        if not isinstance(scenarios, dict) or not isinstance(steps, list):
+            return []
         names = []
-        for step in plan.get("steps") or []:
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
             scenario_id = step.get("scenario_id")
-            name = (scenarios.get(str(scenario_id)) or {}).get("name")
-            if isinstance(name, str) and name.strip() and name not in names:
+            entry = scenarios.get(str(scenario_id))
+            name = entry.get("name") if isinstance(entry, dict) else None
+            if isinstance(name, str) and name.strip() and name.strip() not in names:
                 names.append(name.strip())
         return names
-    except (TypeError, ValueError, KeyError):
+    except (PIIError, TypeError, ValueError, KeyError, AttributeError):
         return []
+
+
+def _bound_scenario(names, limit=500):
+    joined = ", ".join(names)
+    if not joined:
+        return None
+    if len(joined) <= limit:
+        return joined
+    return joined[: limit - 3] + "..."
 
 
 async def _scenarios_for(session, tenant_id, pairs):
@@ -155,14 +174,14 @@ async def run_window(*, hours=24, limit=50, before_at=None, before_id=None, now=
                     "run_id": run.id,
                     "task_id": task.id,
                     "title": task_service.project(task).title,
-                    "href": f"/app/planner/{task.id}/edit",
+                    "href": f"/tasks/{task.id}",
                     "at": run.effective_at.astimezone(timezone.utc).isoformat(timespec="seconds"),
                     "origin": origin,
                     "origin_label": ORIGIN_LABELS[origin],
                     "source": task.recurrence_source,
                     "source_label": SOURCE_LABELS.get(task.recurrence_source, task.recurrence_source),
                     "revision": run.revision,
-                    "scenario": ", ".join(scenarios.get((task.id, run.revision), [])) or None,
+                    "scenario": _bound_scenario(scenarios.get((task.id, run.revision), [])),
                     "job_id": run.job_id,
                     "status": run.status,
                     "outcome": _outcome(run.status, coverage),

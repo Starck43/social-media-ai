@@ -238,30 +238,38 @@ async def calendar_view(
                                     **calendar_schedule(when, zone),
                                 }
                             )
-                    from app.services.workspace.task_queries import scheduled_in_range
+                    if cursors[kind] is None:
+                        from app.services.workspace.task_queries import scheduled_in_range
 
-                    try:
-                        planned = await scheduled_in_range(
-                            session,
-                            await actor_identity(session, "plannertask"),
-                            start_utc=start_utc,
-                            end_utc=end_utc,
-                        )
-                    except (PermissionError, PlannerUnavailable, ValueError):
-                        # A deadline still renders when pending occurrences cannot
-                        # be read; the two kinds are independent evidence.
-                        planned = []
-                    for pending in planned:
-                        items.append(
-                            {
-                                "key": f"planner-run:{pending['task_id']}",
-                                "title": pending["title"],
-                                "href": f"/tasks/{pending['task_id']}",
-                                "kind": "run",
-                                "kind_label": "Запуск",
-                                **calendar_schedule(pending["next_due_at"], zone),
-                            }
-                        )
+                        try:
+                            planned = await scheduled_in_range(
+                                session,
+                                await actor_identity(session, "plannertask"),
+                                start_utc=start_utc,
+                                end_utc=end_utc,
+                            )
+                            provider["pending_status"] = "available"
+                        except PermissionError:
+                            # Deadlines remain readable when pending-occurrence scope is denied,
+                            # while marking the pending branch explicitly unavailable.
+                            planned = []
+                            provider["pending_status"] = "denied"
+                            provider["range_complete"] = False
+                        except (PlannerUnavailable, ValueError):
+                            planned = []
+                            provider["pending_status"] = "unavailable"
+                            provider["range_complete"] = False
+                        for pending in planned:
+                            items.append(
+                                {
+                                    "key": f"planner-run:{pending['task_id']}",
+                                    "title": pending["title"],
+                                    "href": f"/tasks/{pending['task_id']}",
+                                    "kind": "run",
+                                    "kind_label": "Запуск",
+                                    **calendar_schedule(pending["next_due_at"], zone),
+                                }
+                            )
                 elif kind == "event":
                     page = await calendar_service.events_range(session=session, start=start_utc, end=end_utc)
                     if page["state"] == "range_unavailable":

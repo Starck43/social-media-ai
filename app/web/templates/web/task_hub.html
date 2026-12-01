@@ -5,11 +5,11 @@
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
-<link rel="stylesheet" href="{{ static_v('css/task-hub.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
 {% endblock %}
 {% block content %}
-{% set task_filters = '&status=' ~ page.status_filter ~ ('&priority=' ~ page.priority_filter if page.priority_filter else '') %}
+{% set task_filters = '&status=' ~ (page.status_filter | default('open')) ~ ('&priority=' ~ page.priority_filter if page.priority_filter | default('') else '') %}
 {% set list_url = '/web/tasks?scope=' ~ page.scope ~ task_filters %}
 <div class="task-hub" data-task-hub="unified-list">
     <div class="task-hub-toolbar">
@@ -40,14 +40,14 @@
         <label>Статус
             <select class="ui-control" name="status">
                 {% for value, label in [('open', 'Текущие'), ('all', 'Все'), ('todo', 'К выполнению'), ('in_progress', 'В работе'), ('done', 'Готово'), ('cancelled', 'Отменены')] %}
-                <option value="{{ value }}" {% if page.status_filter == value %}selected{% endif %}>{{ label }}</option>
+                <option value="{{ value }}" {% if page.status_filter | default('open') == value %}selected{% endif %}>{{ label }}</option>
                 {% endfor %}
             </select>
         </label>
         <label>Приоритет
             <select class="ui-control" name="priority" data-priority-filter>
                 {% for value, label in [('', 'Любой'), ('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')] %}
-                <option value="{{ value }}" {% if page.priority_filter == value %}selected{% endif %}>{{ label }}</option>
+                <option value="{{ value }}" {% if page.priority_filter | default('') == value %}selected{% endif %}>{{ label }}</option>
                 {% endfor %}
             </select>
         </label>

@@ -924,6 +924,9 @@ async def task_quick_create_post(
     except (PlannerUnavailable, LookupError):
         raise HTTPException(404, "Task source unavailable") from None
     except (PlannerConflict, ValueError) as error:
+        error_step = "main"
+        if intent == "preview":
+            error_step = "mail" if form.get("task_type") == "mail" else "sources"
         return await _render_create(
             request,
             origin,
@@ -931,7 +934,7 @@ async def task_quick_create_post(
             boundary,
             thread_id,
             form=form,
-            step="sources" if intent == "preview" else "main",
+            step=error_step,
             error=_editor_error(error),
         )
     if intent == "delegate":
@@ -1165,7 +1168,10 @@ async def task_compose_post(request: Request, task_id: int = Path(gt=0)):
         form = await request.form()
         from app.services.planner.canonical_tasks import task_service
 
-        task = await task_service.get(task_id)
+        try:
+            task = await task_service.get(task_id)
+        except LookupError:
+            raise HTTPException(404, "Task unavailable") from None
         return await _render_create(
             request,
             None,

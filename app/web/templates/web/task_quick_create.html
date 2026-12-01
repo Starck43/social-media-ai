@@ -127,7 +127,7 @@
         {% endif %}
         <p class="task-editor-meta">{{ 'Изменения сохраняются в эту же задачу.' if editing_task else 'Дата создания сохранится автоматически. Исполнитель — вы.' }} Сохранение не запускает выполнение.</p>
         <p class="task-editor-error" data-assist-error role="alert" hidden></p>
-        {% if can_assist and human_fields %}
+        {% if (can_assist | default(false)) and human_fields %}
         <div class="task-editor-assistance" data-assistance>
             <button type="submit" name="intent" value="delegate" class="ui-button" formnovalidate data-task-delegate>Поручить агенту</button>
             <p class="task-editor-meta">Агент увидит введённые данные. Можно вернуться к форме.</p>

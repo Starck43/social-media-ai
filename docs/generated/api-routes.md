@@ -255,6 +255,7 @@ and execution permissions remain in the handwritten references and code.
 | POST | /api/v2/tasks/{task_id}/decisions/preview | preview_decision_api_v2_tasks__task_id__decisions_preview_post |
 | POST | /api/v2/tasks/{task_id}/delete | confirm_delete_api_v2_tasks__task_id__delete_post |
 | POST | /api/v2/tasks/{task_id}/delete/preview | preview_delete_api_v2_tasks__task_id__delete_preview_post |
+| POST | /api/v2/tasks/{task_id}/editor-draft | save_editor_draft_api_v2_tasks__task_id__editor_draft_post |
 | POST | /api/v2/tasks/{task_id}/plan/preview | preview_plan_api_v2_tasks__task_id__plan_preview_post |
 | POST | /api/v2/tasks/{task_id}/plan/publish | publish_plan_api_v2_tasks__task_id__plan_publish_post |
 | POST | /api/v2/tasks/{task_id}/reopen | reopen_task_api_v2_tasks__task_id__reopen_post |

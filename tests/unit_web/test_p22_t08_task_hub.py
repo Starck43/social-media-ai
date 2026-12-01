@@ -87,6 +87,7 @@ def _patch_list_dependencies(monkeypatch, session, rows):
     )
     monkeypatch.setattr(hub, "_next_runs", AsyncMock(return_value={1: "2026-11-10T09:00+00:00"}))
     monkeypatch.setattr(hub, "_delegable", AsyncMock(return_value={1}))
+    monkeypatch.setattr(hub.task_service, "_can_edit", AsyncMock(return_value=False))
     monkeypatch.setattr(hub, "has_permission", lambda *_a: True)
 
 
@@ -114,7 +115,7 @@ async def test_task_list_projects_labels_links_and_annotations(monkeypatch):
     page = await hub.task_list(scope="mine", source="local")
 
     first = page["items"][0]
-    assert first["href"] == "/tasks/1"
+    assert first["href"] == "/web/tasks/1"
     assert first["status_label"] == "К выполнению" and first["visibility_label"] == "Личная"
     assert first["latest_run"]["status_label"] == "результат готов"
     assert first["next_run_at"] == "2026-11-10T09:00+00:00"
@@ -384,9 +385,7 @@ async def test_hub_time_without_a_date_is_rejected(hub_client, monkeypatch):
     create = AsyncMock()
     monkeypatch.setattr(hub, "create_task", create)
 
-    response = await hub_client.client.post(
-        "/tasks/new", data={"_csrf": "valid", "title": "Call", "due_time": "09:00"}
-    )
+    response = await hub_client.client.post("/tasks/new", data={"_csrf": "valid", "title": "Call", "due_time": "09:00"})
 
     assert response.status_code == 422 and response.text == "Call"
     create.assert_not_awaited()
@@ -485,7 +484,7 @@ async def test_closure_confirm_routes_to_the_closure_service(hub_client, monkeyp
     )
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/tasks/7"
+    assert response.headers["location"] == "/web/tasks/7"
     confirm.assert_awaited_once()
 
 

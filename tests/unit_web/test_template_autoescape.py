@@ -366,6 +366,7 @@ def test_chat_json_keeps_cyrillic_and_html_safe_serialization(page_env, payload)
         messages=messages,
         csrf="fixture",
         is_owner=True,
+        request=SimpleNamespace(query_params={}),
         static_v=lambda path: "/static/" + path,
     )
     data = re.search(r"window.__chatMessages = (.*);", rendered).group(1)

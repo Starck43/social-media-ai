@@ -79,7 +79,11 @@ async def work_task_get(task_id: int) -> dict:
 async def work_task_editor_draft(task_id: int, expected_version: int, fields: dict[str, Any]) -> dict:
     from app.services.task_editor_drafts import save_draft
 
-    return await _call(save_draft(task_id, expected_version, fields))
+    result = await _call(save_draft(task_id, expected_version, fields))
+    if _failed(result):
+        return result
+    # The draft lives in the actor's task transcript; the Task itself is unchanged.
+    return {"task_id": task_id, "version": expected_version, "saved": True}
 
 
 async def work_task_create(task: dict[str, Any]) -> dict:

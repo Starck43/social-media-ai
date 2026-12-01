@@ -333,6 +333,9 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main worktasks delete | task_id | argument | int range | yes | null |
 | python -m cli.main worktasks delete | --scope | option | str | no | "occurrence" |
 | python -m cli.main worktasks delete | --confirm | option | str | no | null |
+| python -m cli.main worktasks draft | task_id | argument | int range | yes | null |
+| python -m cli.main worktasks draft | --version | option | int range | yes | null |
+| python -m cli.main worktasks draft | --fields | option | str | yes | null |
 | python -m cli.main worktasks edit | task_id | argument | int range | yes | null |
 | python -m cli.main worktasks edit | --version | option | int range | yes | null |
 | python -m cli.main worktasks edit | --scope | option | str | no | "occurrence" |
@@ -345,11 +348,15 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main worktasks list | --view | option | str | no | null |
 | python -m cli.main worktasks preview | task_id | argument | int range | yes | null |
 | python -m cli.main worktasks preview | --plan | option | str | yes | null |
+| python -m cli.main worktasks publish | task_id | argument | int range | yes | null |
+| python -m cli.main worktasks publish | --plan | option | str | yes | null |
+| python -m cli.main worktasks publish | --version | option | int range | yes | null |
 | python -m cli.main worktasks reopen | task_id | argument | int range | yes | null |
 | python -m cli.main worktasks reopen | --reactivate-schedule | option | boolean | no | false |
 | python -m cli.main worktasks reopen | --confirm | option | str | no | null |
 | python -m cli.main worktasks resolve | namespace | argument | str | yes | null |
 | python -m cli.main worktasks resolve | legacy_id | argument | int range | yes | null |
+| python -m cli.main worktasks results | run_id | argument | int range | yes | null |
 | python -m cli.main worktasks run | task_id | argument | int range | yes | null |
 | python -m cli.main worktasks run | --request-key | option | str | no | null |
 | python -m cli.main worktasks runs | task_id | argument | int range | yes | null |

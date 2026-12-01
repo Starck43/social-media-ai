@@ -22,13 +22,17 @@ def test_hub_list_renders_one_unloaded_drawer_for_eligible_card_links():
         {
             "id": task_id,
             "title": title,
-            "href": f"/tasks/{task_id}",
+            "href": f"/web/tasks/{task_id}",
+            "status": "todo",
+            "priority": "medium",
+            "priority_label": "Обычный",
             "status_label": "К выполнению",
             "visibility_label": "Личная",
             "due_at": None,
             "due_date": None,
             "next_run_at": None,
             "latest_run": None,
+            "editable": False,
             "delegable": eligible,
         }
         for task_id, title, eligible in (

@@ -96,6 +96,19 @@ class PublishedPlan(BusinessSchema):
     task_version: StrictInt = Field(gt=0)
 
 
+class EditorDraft(BusinessSchema):
+    """Unfinished form fields for the same task; never a plan or a run."""
+
+    expected_version: StrictInt = Field(gt=0)
+    fields: dict
+
+
+class EditorDraftSaved(BusinessSchema):
+    task_id: StrictInt = Field(gt=0)
+    version: StrictInt = Field(gt=0)
+    saved: bool
+
+
 class PlanPreview(BusinessSchema):
     task_id: StrictInt = Field(gt=0)
     task_version: StrictInt = Field(gt=0)

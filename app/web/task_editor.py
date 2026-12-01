@@ -419,7 +419,9 @@ async def prepare_plan(session, task, form, *, confirmation=None):
         .get("parameters", {})
         .get("collection", (plan.get("social_plan") or {}).get("collection", {}))
         .get("discovery", {}),
-        "personal_search": any(source["pin"].get("selection", {}).get("mode") == "user" for source in sources),
+        "personal_search": any(
+            (source.get("pin") or {}).get("selection", {}).get("mode") == "user" for source in sources
+        ),
         "timezone": trigger.get("timezone"),
         "analyze": any(step["operation"] == "social.analyze" for step in plan["steps"]),
         "digest": any(step["operation"] == "social.digest" for step in plan["steps"]),

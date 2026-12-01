@@ -717,7 +717,7 @@ async def test_task_hub_renders_the_unified_list_for_a_planner_only_actor(task_s
     response = await client.get("/tasks", follow_redirects=False)
 
     assert response.status_code == 200
-    listed.assert_awaited_once_with(scope="mine", source="all", before_id=None)
+    listed.assert_awaited_once_with(scope="mine", source="all", before_id=None, status="open", priority=None)
 
 
 @pytest.mark.asyncio

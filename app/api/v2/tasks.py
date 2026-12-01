@@ -27,6 +27,8 @@ from app.schemas.work_tasks import (
     DeleteOutcome,
     DeletePreview,
     DeleteScope,
+    EditorDraft,
+    EditorDraftSaved,
     LegacyTarget,
     PlanDraft,
     PlanPreview,
@@ -51,6 +53,7 @@ from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.planner.canonical_tasks import CanonicalTaskOut, task_service
 from app.services.planner.legacy_migration import project_legacy_task
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
+from app.services.task_editor_drafts import save_draft
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 from app.services.task_run_triggers import task_trigger_service
@@ -133,6 +136,17 @@ async def create_task(request: WorkTaskCreate):
 )
 async def update_task(request: WorkTaskUpdate, task_id: int = Path(gt=0)):
     return await invoke(task_service.update(task_id, request))
+
+
+@router.post(
+    "/{task_id}/editor-draft",
+    response_model=EditorDraftSaved,
+    dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
+)
+async def save_editor_draft(request: EditorDraft, task_id: int = Path(gt=0)):
+    """Store unfinished editor fields in the actor's task conversation."""
+    await invoke(save_draft(task_id, request.expected_version, request.fields))
+    return EditorDraftSaved(task_id=task_id, version=request.expected_version, saved=True)
 
 
 @router.post(

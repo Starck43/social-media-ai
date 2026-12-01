@@ -28,7 +28,7 @@ A person can save a deadline note, coordinate a team obligation, run social anal
 16. [P22-T16 — Sidebar sections for daily work](../audit/p22/p22-t16.md) — **DONE 2026-11-30** (`b6b6ca71`, merged
     `c18fc98e`). No hard prerequisite; supplies the structure P22-T08 and P22-T15 land in.
 17. [P22-T17 — Confirmed task closure, reopening and schedule lifecycle](../audit/p22/p22-t17.md) — **DONE 2026-11-25** (`de882eed`, merged `c70cfe6c`). Confirmed close/reopen with trigger hold, schedule choice and retained receipts.
-18. [P22-T18 — Task filters, calendar and rolling run results](../tasks/p22-t18.md). Supplies P22-T08.
+18. [P22-T18 — Task filters, calendar and rolling run results](../audit/p22/p22-t18.md) — **DONE 2026-12-01** (`10813c3d`, merged `95bb839d`). SQL predicates before pagination, calendar `deadline`/`run`/`event` distinction with pending scheduled occurrences, rolling 24-hour run window and T07 `run-window` CLI/tool parity; supplies P22-T08 and P20-T20.
 19. [P22-T19 — Bound work task run and legacy resolution refusals](../audit/p22/p22-t19.md). DONE 2026-11-25 at `d8f397e6`. Bounded launch and legacy-reference refusals.
 20. [P22-T20 — Page older chat messages and saved task conversations](../tasks/p22-t20.md). Follows the T14 conversation contract.
 21. [P22-T21 — Budget and compact agent conversation context](../tasks/p22-t21.md). Follows the T14 conversation contract.

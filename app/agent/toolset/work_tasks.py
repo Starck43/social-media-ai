@@ -116,6 +116,14 @@ async def work_task_results(run_id: int) -> dict:
     return await _call(task_run_service.results(run_id))
 
 
+async def work_task_run_window(
+    hours: int = 24, limit: int = 50, before_at: str | None = None, before_id: int | None = None
+) -> dict:
+    from app.services.workspace.task_run_window import run_window
+
+    return await _call(run_window(hours=hours, limit=limit, before_at=before_at, before_id=before_id))
+
+
 async def work_task_publish(task_id: int, expected_version: int, plan: dict[str, Any]) -> dict:
     from app.services.task_execution_plans import execution_plan_service
 
@@ -526,6 +534,20 @@ def register_work_task_tools() -> None:
             False,
             {"namespace": {"type": "string"}, "legacy_id": integer},
             ["namespace", "legacy_id"],
+        ),
+        (
+            "work_task_run_window",
+            work_task_run_window,
+            "Получить сводку запусков задач за скользящее окно (по умолчанию 24 часа).",
+            READ,
+            False,
+            {
+                "hours": {"type": "integer", "minimum": 1, "maximum": 168},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                "before_at": {"type": ["string", "null"]},
+                "before_id": {"type": ["integer", "null"], "minimum": 1},
+            },
+            [],
         ),
     )
     for name, handler, description, permission, confirm, properties, required in declarations:

@@ -230,13 +230,49 @@ async def calendar_view(
                                 {
                                     "key": f"planner:{task.id}",
                                     "title": task.title,
+                                    "kind": "deadline",
                                     "kind_label": "Срок",
                                     "href": (
-                                        f"/tasks/{canonical}"
-                                        if canonical is not None
-                                        else f"/planner/{task.id}/edit"
+                                        f"/tasks/{canonical}" if canonical is not None else f"/planner/{task.id}/edit"
                                     ),
                                     **calendar_schedule(when, zone),
+                                }
+                            )
+                    if cursors[kind] is None:
+                        from app.services.workspace.task_queries import scheduled_in_range
+
+                        try:
+                            planned = await scheduled_in_range(
+                                session,
+                                await actor_identity(session, "plannertask"),
+                                start_utc=start_utc,
+                                end_utc=end_utc,
+                                limit=PAGE_SIZE + 1,
+                            )
+                            provider["pending_status"] = "available"
+                            if len(planned) > PAGE_SIZE:
+                                planned = planned[:PAGE_SIZE]
+                                provider["pending_truncated"] = True
+                                provider["range_complete"] = False
+                        except PermissionError:
+                            # Deadlines remain readable when pending-occurrence scope is denied,
+                            # while marking the pending branch explicitly unavailable.
+                            planned = []
+                            provider["pending_status"] = "denied"
+                            provider["range_complete"] = False
+                        except (PlannerUnavailable, ValueError):
+                            planned = []
+                            provider["pending_status"] = "unavailable"
+                            provider["range_complete"] = False
+                        for pending in planned:
+                            items.append(
+                                {
+                                    "key": f"planner-run:{pending['task_id']}",
+                                    "title": pending["title"],
+                                    "href": f"/tasks/{pending['task_id']}",
+                                    "kind": "run",
+                                    "kind_label": "Запуск",
+                                    **calendar_schedule(pending["next_due_at"], zone),
                                 }
                             )
                 elif kind == "event":
@@ -260,6 +296,7 @@ async def calendar_view(
                                 {
                                     "key": f"event:{row['id']}",
                                     "title": title,
+                                    "kind": "event",
                                     "kind_label": "Событие",
                                     "href": None,
                                     "settings_href": "/settings?tab=connections",
@@ -278,6 +315,7 @@ async def calendar_view(
                                 {
                                     "key": f"event-range:{index}",
                                     "title": row["title"],
+                                    "kind": "event",
                                     "kind_label": "Событие",
                                     "href": None,
                                     "settings_href": "/settings?tab=connections",
@@ -300,6 +338,7 @@ async def calendar_view(
                                 {
                                     "key": f"agent:{task.id}",
                                     "title": task.name,
+                                    "kind": "run",
                                     "kind_label": "Запуск",
                                     "href": _agent_card_href(task.id, mapped),
                                     **calendar_schedule(task.next_run_at, zone),

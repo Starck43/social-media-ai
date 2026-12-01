@@ -14,7 +14,6 @@ from fastapi import Depends, Header, HTTPException, Path, Query
 from app.api.deps import require_model_perm
 from app.api.v1.conventions import business_router, validate_business_routes
 from app.core.tenant_context import current_tenant_id
-from app.schemas.business import BusinessPage
 from app.schemas.work_tasks import (
     ClosureConfirmation,
     ClosureOutcome,
@@ -38,11 +37,13 @@ from app.schemas.work_tasks import (
     ReopenConfirmation,
     RunReceipt,
     RunReceiptPage,
+    RunWindowPage,
     ScheduleOutcome,
     ScheduleRequest,
     WorkTaskActions,
     WorkTaskCompletion,
     WorkTaskCreate,
+    WorkTaskPage,
     WorkTaskUpdate,
     WorkTaskVersion,
 )
@@ -57,6 +58,8 @@ from app.services.task_editor_drafts import save_draft
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 from app.services.task_run_triggers import task_trigger_service
+from app.services.workspace.task_queries import task_page
+from app.services.workspace.task_run_window import run_window
 from app.services.workspace.task_surface import canonical_task_actions
 from app.types import ActionType
 
@@ -104,14 +107,47 @@ async def _admission(operation):
     return await run()
 
 
-@router.get("", response_model=BusinessPage[CanonicalTaskOut])
+@router.get("", response_model=WorkTaskPage)
 async def list_tasks(
     limit: int = Query(50, ge=1, le=100),
     before_id: int | None = Query(None, gt=0),
     status: Literal["todo", "in_progress", "done", "cancelled"] | None = None,
     view: Literal["mine", "team"] | None = None,
+    filters: (
+        list[Literal["today", "scheduled", "overdue", "important", "commitments", "decisions", "closed"]] | None
+    ) = Query(None),
 ):
-    return await invoke(task_service.list(limit=limit, before_id=before_id, status=status, view=view))
+    """Authorized page; active filters are applied in SQL before the cursor.
+
+    «Все» is the absence of filters. Scope (`view`) is a separate axis and never
+    changes which predicates apply.
+    """
+    if filters:
+        return await invoke(
+            task_page(
+                scope=view,
+                filters=tuple(filters),
+                before_id=before_id,
+                limit=limit,
+                status=status,
+            )
+        )
+    page = await invoke(task_service.list(limit=limit, before_id=before_id, status=status, view=view))
+    return {**page, "items": [item.model_dump() if hasattr(item, "model_dump") else item for item in page["items"]]}
+
+
+@router.get("/run-window", response_model=RunWindowPage)
+async def get_run_window(
+    hours: int = Query(24, ge=1, le=168),
+    limit: int = Query(50, ge=1, le=100),
+    before_at: str | None = Query(None, max_length=64),
+    before_id: int | None = Query(None, gt=0),
+):
+    """Rolling authorized run results; failed and partial runs stay visible."""
+    try:
+        return await invoke(run_window(hours=hours, limit=limit, before_at=before_at, before_id=before_id))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
 
 
 @router.get("/{task_id}", response_model=CanonicalTaskOut)

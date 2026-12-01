@@ -30,6 +30,7 @@ API_ROUTES = {
     "decision_preview": ("POST", "/tasks/{task_id}/decisions/preview"),
     "decide": ("POST", "/tasks/{task_id}/decisions"),
     "resolve_legacy": ("GET", "/tasks/legacy/{namespace}/{legacy_id}"),
+    "run_window": ("GET", "/tasks/run-window"),
 }
 
 CLI_COMMANDS = {
@@ -55,6 +56,7 @@ CLI_COMMANDS = {
     "decision_preview": "decide",
     "decide": "decide",
     "resolve_legacy": "resolve",
+    "run_window": "run-window",
 }
 
 TOOLS = {
@@ -80,6 +82,7 @@ TOOLS = {
     "decision_preview": "work_task_decision_preview",
     "decide": "work_task_decide",
     "resolve_legacy": "work_task_resolve_legacy",
+    "run_window": "work_task_run_window",
 }
 
 

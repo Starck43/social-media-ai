@@ -331,6 +331,5 @@ __all__ = [
     "pending_decisions",
     "reschedule",
     "set_schedule",
-    "source_items",
     "task_list",
 ]

@@ -342,12 +342,17 @@ async def test_hub_refuses_a_viewer_without_any_task_permission(hub_client):
 
 
 @pytest.mark.asyncio
-async def test_removed_external_task_source_page_is_a_plain_404(hub_client):
-    assert not any(
-        getattr(route, "path", None) == "/tasks/sources" for route in hub_client.routes.router.routes
-    )
+@pytest.mark.parametrize("prefix", ["", "/web"])
+async def test_removed_external_task_source_page_is_a_plain_404(prefix):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
 
-    response = await hub_client.client.get("/tasks/sources")
+    from app.web import web_router
+
+    app = FastAPI()
+    app.include_router(web_router, prefix=prefix)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get(f"{prefix}/tasks/sources")
 
     assert response.status_code == 404
 

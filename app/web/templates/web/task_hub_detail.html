@@ -97,6 +97,7 @@
     </section>
 
     {% if editable %}
+    <a class="ui-button" href="/web/tasks/{{ task.id }}/compose" data-unified-task-editor>Изменить пошагово</a>
     <details class="ui-card task-editor--panel" id="task-editor-summary" {% if edit_step | default(false) %}open{% endif %}>
         <summary class="task-editor-section-title">Изменить задачу</summary>
         <div class="task-editor-actions">

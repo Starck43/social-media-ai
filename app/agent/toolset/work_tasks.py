@@ -69,7 +69,21 @@ async def work_task_list(limit: int = 50, before_id: int | None = None, view: st
 
 async def work_task_get(task_id: int) -> dict:
     result = await _call(task_service.get(task_id))
-    return result if _failed(result) else _dump(result)
+    if _failed(result):
+        return result
+    from app.services.task_editor_drafts import read_draft
+
+    return {**_dump(result), "editor_draft": await read_draft(task_id)}
+
+
+async def work_task_editor_draft(task_id: int, expected_version: int, fields: dict[str, Any]) -> dict:
+    from app.services.task_editor_drafts import save_draft
+
+    result = await _call(save_draft(task_id, expected_version, fields))
+    if _failed(result):
+        return result
+    # The draft lives in the actor's task transcript; the Task itself is unchanged.
+    return {"task_id": task_id, "version": expected_version, "saved": True}
 
 
 async def work_task_create(task: dict[str, Any]) -> dict:
@@ -256,6 +270,17 @@ def register_work_task_tools() -> None:
     string = {"type": "string"}
     integer = {"type": "integer", "minimum": 1}
     declarations = (
+        (
+            "work_task_editor_draft",
+            work_task_editor_draft,
+            "Сохранить незавершённые настройки формы той же задачи. Читайте work_task_get; "
+            "для общих полей используйте work_task_edit, для выполнения — preview/publish. "
+            "Черновик не включает оплату, расписание или запуск.",
+            WRITE,
+            True,
+            {"task_id": integer, "expected_version": integer, "fields": {"type": "object"}},
+            ["task_id", "expected_version", "fields"],
+        ),
         (
             "work_task_list",
             work_task_list,

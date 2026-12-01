@@ -99,7 +99,7 @@ def allow_dynamic_sources(monkeypatch):
 
 
 async def test_an_open_task_without_scenario_can_be_delegated(task_world, monkeypatch):  # noqa: F811
-    """The current contract: delegation needs an open task and no attached scenario."""
+    """The current contract: delegation needs only an open task."""
     require_isolated_schema()
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     world = task_world
@@ -126,7 +126,7 @@ async def test_an_open_task_without_scenario_can_be_delegated(task_world, monkey
         assert await _rows(TaskChatBinding) == before_bindings + 1
 
 
-async def test_attached_scenario_keeps_history_readable_but_ends_delegation(task_world, monkeypatch):  # noqa: F811
+async def test_attached_scenario_keeps_history_readable_and_setup_chat(task_world, monkeypatch):  # noqa: F811
     require_isolated_schema()
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     world = task_world
@@ -140,23 +140,20 @@ async def test_attached_scenario_keeps_history_readable_but_ends_delegation(task
 
         action = await task_chat_service.open_task_chat(task.id)
         assert action.available is True, "authorized history stays readable"
-        assert action.delegation is False
-        assert action.reason == "scenario_attached"
+        assert action.delegation is True, "setup chat continues after a scenario is attached"
+        assert action.reason == ""
         assert action.scenario_id == scenario.id
         assert action.scenario_name == scenario.name
 
-        # A stale drawer or card cannot spend a turn on the attached scenario.
-        with pytest.raises(TaskChatDenied, match="scenario_attached"):
-            await task_chat_service.ensure_task_conversation(task.id)
+        # A setup turn continues in the same private conversation.
+        assert (await task_chat_service.ensure_task_conversation(task.id)).session_id == session.session_id
 
-        # The existing private transcript is still the same session.
         read = await task_chat_service.conversation(task.id)
         assert read.session_id == session.session_id
         tabs = await task_chat_service.list_task_conversations()
-        assert [(item["task_id"], item["delegation"]) for item in tabs] == [(task.id, False)]
+        assert [(item["task_id"], item["delegation"]) for item in tabs] == [(task.id, True)]
 
-        # Attaching is about the current plan: a later revision without an
-        # analysis step restores delegation and resumes the same conversation.
+        # The same conversation survives a revision without an analysis step.
         await task_execution_plans.execution_plan_service.publish(task.id, task.version + 1, _collect_plan())
         restored = await task_chat_service.open_task_chat(task.id)
         assert restored.delegation is True
@@ -341,12 +338,13 @@ async def test_scenario_labels_need_scenario_rights_but_history_does_not(task_wo
         with actor(world, 1):
             action = await task_chat_service.open_task_chat(task.id)
             assert action.available is True, f"{role} keeps an authorized history"
-            assert action.delegation is False, f"{role} cannot delegate past the attachment"
-            assert action.reason == "scenario_attached"
+            assert action.delegation is True, f"{role} may continue setup chat"
+            assert action.reason == ""
             assert (action.scenario_id, action.scenario_name, action.step) == (None, "", "")
             scope = await task_chat_service.conversation(task.id)
             assert scope.session_id == member_session.session_id
             assert scope.scenario_name == "" and scope.step == ""
+            assert (await task_chat_service.ensure_task_conversation(task.id)).session_id == member_session.session_id
             tabs = await task_chat_service.list_task_conversations()
             entry = next(item for item in tabs if item["task_id"] == task.id)
             assert entry["scenario_name"] == "" and entry["step"] == ""
@@ -406,7 +404,7 @@ async def test_conversation_picker_caps_eligibility_checks_even_when_rows_are_sk
         assert checked == [task.id for task in reversed(bound)]
 
 
-async def test_task_surface_offers_delegation_for_an_open_task_without_scenario(task_world, monkeypatch):  # noqa: F811
+async def test_task_surface_offers_delegation_for_an_open_task(task_world, monkeypatch):  # noqa: F811
     require_isolated_schema()
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     from app.services.workspace.task_surface import canonical_task_actions
@@ -423,17 +421,19 @@ async def test_task_surface_offers_delegation_for_an_open_task_without_scenario(
     action = chat_actions[0]
     assert action["label"] == "Поручить агенту"
     assert action["conversation"] == f"task:{plain_id}"
-    assert action["href"] == f"/chat?conversation=task:{plain_id}"
+    assert action["href"] == f"/web/chat?conversation=task:{plain_id}"
     assert not action.get("scenario") and not action.get("step")
 
-    # An attached scenario hides the delegation link, not the history.
+    # An attached scenario keeps the delegation link for the open task.
     with actor(world, 0):
         scenario = await _scenario(tenant_id)
         await task_execution_plans.execution_plan_service.publish(plain_id, plain.version, _social_plan(scenario.id))
         surface = await canonical_task_actions(plain_id)
-    assert not [a for a in surface["actions"] if a["reference"] == "open_task_chat"]
+    attached = [a for a in surface["actions"] if a["reference"] == "open_task_chat"]
+    assert len(attached) == 1, "setup chat continues after a scenario is attached"
+    assert attached[0]["conversation"] == f"task:{plain_id}"
 
-    # Closed work has no delegation link either.
+    # Closed work has no delegation link.
     with actor(world, 0):
         done = await task_service.create(CreateTask(title="Закрытая задача", visibility="workspace"))
         await task_service.complete(done.id, done.version)
@@ -487,8 +487,8 @@ def test_global_chat_entry_and_compatible_app_entry_are_both_routed():
     walk(app.router.routes)
     assert "/chat" in paths
     assert "/chat/" in paths
-    # The compatible entry mounts the very same chat router under `/app`.
-    assert web_router.prefix == "/app"
+    # Pages mount at the root; the middleware redirects the legacy `/app` prefix to `/web`.
+    assert web_router.prefix == ""
     assert chat_router.prefix == "/chat"
 
 
@@ -517,7 +517,7 @@ def test_conversation_selector_and_in_place_switch_are_wired():
     assert "this.sendToken += 1" in script, "a switch detaches from a running turn"
     assert "Дождитесь ответа агента, чтобы сменить разговор" not in script, "a switch is never refused"
     assert "'conversation': this.conversationParam()" in script
-    assert "conversation?.delegation === false" in script, "delegation needs open, scenario-free work"
+    assert "conversation?.delegation === false" in script, "delegation needs open work"
     assert "sessionStorage.setItem(this.draftKey()" in script, "drafts are per conversation"
     assert "this.messages = [];" in script, "the old transcript leaves the view while switching"
     assert "data-chat-conversation-loading" in page, "a switch has an explicit loading state"

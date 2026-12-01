@@ -18,7 +18,10 @@ from app.core.tenant_context import tenant_scope
 
 app = typer.Typer(
     name="worktasks",
-    help="Canonical work tasks: list, create, edit, plan, run, close, reopen, schedule, decide",
+    help=(
+        "Canonical work tasks: list, show, create, edit, draft, preview, publish, "
+        "run, close, reopen, schedule, decide"
+    ),
 )
 console = Console()
 
@@ -159,6 +162,27 @@ def edit_cmd(
         if value is not None:
             changes[key] = value
     _run(lambda: tool.work_task_edit(task_id, changes))
+
+
+@app.command("draft")
+def draft_cmd(
+    task_id: int = typer.Argument(..., min=1),
+    expected_version: int = typer.Option(..., "--version", min=1),
+    fields_json: str = typer.Option(..., "--fields", help="JSON object of unfinished editor fields"),
+):
+    """Save unfinished task-editor fields for the same task; never publishes or runs."""
+    from app.agent.toolset import work_tasks as tool
+
+    try:
+        fields = json.loads(fields_json)
+    except ValueError:
+        fields = None
+    if not isinstance(fields, dict):
+        console.print_json(
+            json.dumps({"error": "Fields must be a JSON object", "code": "invalid_arguments"}, ensure_ascii=False)
+        )
+        raise typer.Exit(EXIT_USAGE) from None
+    _run(lambda: tool.work_task_editor_draft(task_id, expected_version, fields))
 
 
 @app.command("preview")

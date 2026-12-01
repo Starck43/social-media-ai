@@ -32,6 +32,7 @@ EXPECTED = {
     ("GET", "/tasks/{task_id}"),
     ("POST", "/tasks"),
     ("PATCH", "/tasks/{task_id}"),
+    ("POST", "/tasks/{task_id}/editor-draft"),
     ("POST", "/tasks/{task_id}/plan/preview"),
     ("POST", "/tasks/{task_id}/plan/publish"),
     ("GET", "/tasks/runs/{run_id}/results"),

@@ -24,6 +24,7 @@ SCOPES = ("mine", "team")
 TASK_SOURCES = ("all", "local", "services")
 OPEN_STATUSES = ("todo", "in_progress")
 STATUS_LABELS = {"todo": "К выполнению", "in_progress": "В работе", "done": "Готово", "cancelled": "Отменено"}
+PRIORITY_LABELS = {"low": "Низкий", "medium": "Обычный", "high": "Высокий", "critical": "Критический"}
 VISIBILITY_LABELS = {"private": "Личная", "shared": "Для команды", "workspace": "Всем в пространстве"}
 RUN_STATUS_LABELS = {
     "pending": "в очереди",
@@ -53,6 +54,7 @@ def _deadline_fields(row: TaskOut) -> dict:
 def _labels(row: TaskOut) -> dict:
     return {
         "status_label": STATUS_LABELS.get(row.status, row.status),
+        "priority_label": PRIORITY_LABELS.get(row.priority, row.priority),
         "visibility_label": VISIBILITY_LABELS.get(row.visibility, row.visibility),
     }
 
@@ -100,9 +102,14 @@ async def _delegable(session, task_ids) -> set[int]:
     return eligible
 
 
-async def task_list(*, scope="mine", source="all", before_id=None):
+async def task_list(*, scope="mine", source="all", before_id=None, status="open", priority=None):
     """Actor-scoped page of canonical tasks plus their due/run annotations."""
-    if scope not in SCOPES or source not in TASK_SOURCES:
+    if (
+        scope not in SCOPES
+        or source not in TASK_SOURCES
+        or status not in {"all", "open", *STATUS_LABELS}
+        or (priority is not None and priority not in PRIORITY_LABELS)
+    ):
         raise ValueError("invalid_task_query")
     if type(before_id) is not int and before_id is not None:
         raise ValueError("invalid_task_query")
@@ -112,6 +119,12 @@ async def task_list(*, scope="mine", source="all", before_id=None):
         identity = await task_service.action_actor(session, ActionType.VIEW)
         query = select(Task).where(Task.tenant_id == identity[0], task_service.visibility(identity[1], identity[2]))
         query = task_service.filter_list(query, identity, "team" if scope == "team" else "mine")
+        if status == "open":
+            query = query.where(Task.status.in_(OPEN_STATUSES))
+        elif status != "all":
+            query = query.where(Task.status == status)
+        if priority is not None:
+            query = query.where(Task.priority == priority)
         if before_id is not None:
             query = query.where(Task.id < before_id)
         # «Из сервисов» reads the provider projection only; mixing two cursors in
@@ -133,20 +146,24 @@ async def task_list(*, scope="mine", source="all", before_id=None):
         latest = await _latest_runs(session, ids)
         next_runs = await _next_runs(session, ids)
         delegable = await _delegable(session, [item.id for item in items if item.status in OPEN_STATUSES])
+        editable = {row.id for row in page_rows if await task_service._can_edit(session, row, identity)}
         return {
             "items": [
                 {
                     **item.model_dump(),
                     **_labels(item),
-                    "href": f"/tasks/{item.id}",
+                    "href": f"/web/tasks/{item.id}",
                     "latest_run": latest.get(item.id),
                     "next_run_at": next_runs.get(item.id),
                     "delegable": item.id in delegable,
+                    "editable": item.id in editable,
                 }
                 for item in items
             ],
             "scope": scope,
             "source": source,
+            "status_filter": status,
+            "priority_filter": priority or "",
             "next_before_id": rows[PAGE_SIZE - 1].id if len(rows) > PAGE_SIZE else None,
             "show_local": source != "services",
             "show_services": source != "local",
@@ -285,7 +302,7 @@ async def card(task_id, *, perms=None, boundary="cloud"):
         summary = {
             **item.model_dump(),
             **_labels(item),
-            "href": f"/tasks/{item.id}",
+            "href": f"/web/tasks/{item.id}",
             "can_share": task_service._can_share(row, identity),
             "trigger": (
                 {

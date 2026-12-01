@@ -70,6 +70,20 @@ function chatApp() {
                     const savedTab = sessionStorage.getItem('chat.workspace.tab');
                     if (['context', 'decisions', 'runs', 'materials'].includes(savedTab)) this.workspaceTab = savedTab;
                 } catch (_) { /* Storage may be unavailable in private sessions. */ }
+                if (window.parent !== window) {
+                    this.panelOpen = false;
+                    window.addEventListener('message', (event) => {
+                        if (event.origin !== window.location.origin || event.source !== window.parent ||
+                            event.data?.type !== 'task-editor-prompt' || typeof event.data.text !== 'string') return;
+                        if (this.conversation?.kind !== 'task' || this.pending || this.awaitingConfirmation) return;
+                        this.$nextTick(() => {
+                            if (this.$refs.input?.value.trim()) return;
+                            this.$refs.input.value = event.data.text.slice(0, 1000);
+                            this.resizeInput();
+                            this.sendMessage();
+                        });
+                    });
+                }
                 this.syncCardsFromState();
                 this.loadWorkspaceTasks();
                 if (this.workspaceTab !== 'context') this.loadWorkspacePanel();
@@ -837,8 +851,8 @@ function chatApp() {
 
             conversationBlocked() {
                 if (this.conversation?.available === false) return true
-                // Closed work or an attached scenario: history stays readable,
-                // new delegation does not. The server rechecks on send.
+                // Closed work keeps its history readable; new delegation does
+                // not. The server rechecks on send.
                 return this.conversation?.kind === 'task' && this.conversation?.delegation === false
             },
 
@@ -958,9 +972,7 @@ function chatApp() {
                 if (this.conversationBlocked()) {
                     this.notice = this.conversation?.reason === 'task_closed'
                         ? 'Задача закрыта: история сохранена, новые поручения недоступны.'
-                        : this.conversation?.reason === 'scenario_attached'
-                            ? 'К задаче привязан сценарий: история сохранена, новые поручения недоступны.'
-                            : 'В этом разговоре отправка недоступна: выберите другой разговор.'
+                        : 'В этом разговоре отправка недоступна: выберите другой разговор.'
                     return
                 }
                 if ((!rawText && !readyAtts.length) || this.pending || this.workspaceContextBlocked()) return

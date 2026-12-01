@@ -238,7 +238,9 @@ run). Автоматическая эволюция промптов **не пр
 
 ### Web chat
 
-P22 adds a global entry at `/chat` and private task conversations for user delegation on open tasks without an attached scenario. The right sidebar selects the session rendered on the main page. Reuse `agent_sessions` and `agent_messages.session_id`; resolve the authorized user/workspace/session before loading history, pending confirmation or model context. [Task chat contract](../product/UNIVERSAL_TASKS.md#task-conversations)
+P22 adds a global entry at `/chat` and private task conversations for user delegation and setup assistance on open tasks. The right sidebar selects the session rendered on the main page. Reuse `agent_sessions` and `agent_messages.session_id`; resolve the authorized user/workspace/session before loading history, pending confirmation or model context. [Task chat contract](../product/UNIVERSAL_TASKS.md#task-conversations)
+The progressive task editor hands unfinished settings to the same conversation. `work_task_get` returns the actor's `editor_draft`; `work_task_editor_draft` saves those settings without publishing or restoring payment consent. Core fields use `work_task_edit` and the current version. Publication uses preview/publish. Always reuse the task ID supplied by the conversation; report saved only after a successful tool result.
+
 
 `/app/chat` использует тот же runtime (`handle_web_message`), что и Telegram/MAX.
 Workspace разрешается `TenantUIMiddleware` из `tenant_users` web membership.

@@ -3,6 +3,13 @@
 {% block title %}Чат с агентом{% endblock %}
 
 {% block extra_head %}
+{% if request.query_params.get('embedded') == '1' %}
+<style>
+    .shell-layout { display: block; }
+    .shell-sidebar, .shell-page-heading, .chat-header-hint { display: none; }
+    .chat-page { padding: 0; width: 100%; }
+</style>
+{% endif %}
 <script>
     // Pass initial server-rendered messages to Alpine
     window.__chatAwaitingConfirmation = {{ (awaiting_confirmation | default(false)) | tojson }};

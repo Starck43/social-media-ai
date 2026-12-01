@@ -17,6 +17,7 @@ import json as json_mod
 import logging
 import re
 from datetime import timezone
+from typing import Any
 
 from dateutil import parser as dateutil_parser
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
@@ -138,9 +139,9 @@ def _scope_error_page(request: Request, reason: str, is_ajax: bool):
 async def _conversation_tabs(user_id: int) -> list[dict]:
     """Conversation entries for the right sidebar.
 
-    Readable task conversations (including closed or scenario-attached history)
-    and open tasks without an attached scenario are offered when this actor may
-    read the task; the main chat is always first.
+    Readable task conversations (including closed history) and open task
+    conversations are offered when this actor may read the task; the main chat
+    is always first.
     """
     try:
         tasks = await task_chat_service.list_task_conversations()
@@ -235,7 +236,7 @@ def _enrich_message(msg) -> dict:
     from app.agent.quick_replies import split_quick_replies
 
     if msg.role == "user":
-        content, options = _strip_task_topic(msg.content), []
+        content, options = _editor_draft_display(_strip_task_topic(msg.content)), []
     else:
         content, options = split_quick_replies(msg.content)
         content = _render_assistant_content(content)
@@ -282,6 +283,76 @@ def _strip_task_topic(content: str | None) -> str | None:
         return content
     head, sep, rest = content.partition("]\n")
     return rest if sep else content
+
+
+def _editor_draft_display(content):
+    from app.services.task_editor_drafts import MARKER, draft_payload
+
+    if not content or not content.startswith(MARKER):
+        return content
+
+    labels = {
+        "title": "Задача",
+        "description": "Описание",
+        "priority": "Приоритет",
+        "due_at": "Срок",
+        "due_date": "Срок",
+        "assignee_id": "Исполнитель",
+        "visibility": "Видимость",
+        "task_type": "Тип",
+        "platform": "Платформа",
+        "source_ids": "Источники",
+        "queries": "Фразы",
+        "queries_match": "Совпадение",
+        "city": "Город",
+        "city_id": "ID города",
+        "window_type": "Период",
+        "rolling_days": "Дней",
+        "start_date": "С",
+        "end_date": "По",
+        "scenario_id": "Сценарий",
+        "schedule_type": "Запуск",
+        "schedule_time": "Время",
+        "schedule_cron": "Расписание",
+        "schedule_timezone": "Часовой пояс",
+        "digest": "Сводка",
+        "usernames": "Пользователи",
+    }
+    terms = {
+        "manual": "Вручную",
+        "social": "Мониторинг соцсетей",
+        "mail": "Почта и переписка",
+        "low": "Низкий",
+        "medium": "Обычный",
+        "high": "Высокий",
+        "critical": "Критический",
+        "private": "Только мне",
+        "shared": "Команде",
+        "workspace": "Пространству",
+        "once": "По кнопке",
+        "daily": "Ежедневно",
+        "weekdays": "По будням",
+        "rolling": "Последние дни",
+        "fixed": "Между датами",
+        "any": "Любая фраза",
+        "all": "Все фразы",
+        "no": "Нет",
+    }
+    try:
+        payload = draft_payload(content)
+        task_fields = payload.get("task") or {}
+        if not isinstance(task_fields, dict):
+            raise TypeError("invalid_editor_draft")
+        fields = {**task_fields, **payload["fields"]}
+        lines = ["Переданные агенту данные задачи:"]
+        for key, value in fields.items():
+            if key not in labels or value in (None, "", []):
+                continue
+            rendered = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+            lines.append(f"{labels[key]}: {terms.get(rendered, rendered)}")
+        return "\n".join(lines)
+    except (ValueError, KeyError, TypeError):
+        return "Переданы настройки задачи. Актуальные данные доступны в карточке."
 
 
 def _display_transcript(messages) -> list[dict]:
@@ -670,7 +741,6 @@ async def chat_send(
     except TaskChatDenied as exc:
         message = {
             "task_closed": "Задача закрыта: история сохранена, новые поручения недоступны.",
-            "scenario_attached": "К задаче привязан сценарий: история сохранена, новые поручения недоступны.",
         }.get(exc.reason, "Разговор с задачей недоступен")
         if is_ajax:
             return JSONResponse({"error": message, "code": exc.reason}, status_code=403)
@@ -683,10 +753,16 @@ async def chat_send(
     if scope.is_task:
         resolved_task_id = None
         text = (
-            f"[Разговор по задаче: {scope.title}"
+            f"[Разговор по задаче: #{scope.task_id} {scope.title}"
             + (f" | сценарий: {scope.scenario_name}" if scope.scenario_name else "")
             + (f" | шаг: {scope.step}" if scope.step else "")
-            + f"]\n{text}"
+            + " | Прочитай work_task_get для этой задачи, включая editor_draft. "
+            + "Уточняй недостающие данные и обновляй эту же задачу через work_task_edit. "
+            + "Незавершённые настройки сохраняй через work_task_editor_draft. "
+            + "Не создавай дубликат; сохраняй план через preview/publish с подтверждением. "
+            + "Подключения, оплата и запуск требуют отдельных разрешений. "
+            + "Подтверждай сохранение только после успешного ответа инструмента.]\n"
+            + text
         )
     # An explicit selection is context, never authority. Validate it again at
     # send time; keep confirmation replies unchanged for the shared runtime gate.
@@ -815,9 +891,9 @@ async def chat_send(
             messages=enriched,
             is_owner=_is_owner(request),
             awaiting_confirmation=awaiting,
-            attachment_policy=policy_dict if parsed_att_ids else {},
-            scoped_context=selected_context or scoped_context,
-            active_boundary=(selected_context or scoped_context or {}).get("boundary") or "cloud",
+            attachment_policy=policy.to_public_dict() if parsed_att_ids else {},
+            scoped_context=selected_context,
+            active_boundary=(selected_context or {}).get("boundary") or "cloud",
             connector_search=await _company_connector_search_options(user.id),
             chat_model={"label": "", "is_auto": True},
             conversation=_scope_public(scope),

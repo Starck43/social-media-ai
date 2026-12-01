@@ -17,8 +17,10 @@
     });
     frame.addEventListener("load", () => {
         if (!dialog.open) return;
-        const url = new URL(frame.contentWindow.location.href);
-        if (url.origin === window.location.origin && /^\/app\/tasks\/items\/\d+$/.test(url.pathname)) {
+        let url;
+        try { url = new URL(frame.contentWindow.location.href); }
+        catch (_) { return; }
+        if (url.origin === window.location.origin && /^\/(?:web\/|app\/)?tasks\/(?:items\/)?\d+$/.test(url.pathname)) {
             window.location.assign(url.href);
         }
     });

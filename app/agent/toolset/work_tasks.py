@@ -340,7 +340,8 @@ def register_work_task_tools() -> None:
         (
             "work_task_edit",
             work_task_edit,
-            "Изменить задачу по ожидаемой версии; устаревшая версия отклоняется.",
+            "Обновить существующую задачу (changes: expected_version, scope='occurrence', title, description, priority, status). "
+            "Используйте для заполнения понятного названия и описания задачи; устаревшая версия отклоняется.",
             WRITE,
             True,
             {

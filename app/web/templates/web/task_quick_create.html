@@ -23,7 +23,7 @@
 {% set return_href = '/web/tasks/' ~ editing_task.id if editing_task else (cancel_href | default(context.href if context else '/web/tasks')) %}
 {% set task_type = values.get('task_type', 'social' if editing_task else 'manual') %}
 <section class="task-editor task-editor--panel ui-card" aria-label="{{ 'Редактор задачи' if compose_editor else ('Выполнение задачи' if editing_task else 'Новая задача') }}" data-task-create="progressive">
-    <nav aria-label="Разделы задач"><a class="task-editor-back-link" href="{{ return_href }}"{% if embedded_editor %} target="_top"{% endif %}>← {{ 'К задаче' if editing_task else 'Назад' }}</a></nav>
+    {% if not embedded_editor %}<nav aria-label="Разделы задач"><a class="task-editor-back-link" href="{{ return_href }}">← {{ 'К задаче' if editing_task else 'Назад' }}</a></nav>{% endif %}
     {% if context %}
     <p class="task-editor-origin">Из <a href="{{ context.href }}">{{ 'переписки' if context.kind == 'message' else 'документа' }}</a></p>
     {% endif %}
@@ -143,8 +143,8 @@
     </form>
     <section class="task-editor-agent" data-editor-agent hidden aria-label="Настройка задачи с агентом">
         <div class="task-editor-footer">
-            <a class="ui-control" data-return-manual>Вернуться к форме</a>
-            <a class="ui-control" data-saved-task target="_top">Открыть сохранённую задачу</a>
+            <a class="ui-button" data-return-manual>Вернуться к форме</a>
+            <a class="ui-button" data-saved-task target="_top">Открыть сохранённую задачу</a>
         </div>
         <p class="task-editor-meta" role="status">Задача сохранена. Обсудите детали с агентом; выполнение запускается отдельно.</p>
         <iframe title="Чат по создаваемой задаче" data-editor-chat></iframe>

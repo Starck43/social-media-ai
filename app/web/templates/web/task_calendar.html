@@ -1,4 +1,5 @@
 {% extends "web/base.html" %}
+{% from "web/_macros.html" import icon %}
 {% block title %}Календарь задач — AI Assistant{% endblock %}
 {% block page_heading %}Задачи{% endblock %}
 {% block extra_head %}
@@ -12,10 +13,10 @@
   <div class="flex flex-wrap items-center justify-between gap-3"><h2 id="calendar-title" class="text-lg font-semibold">Календарь</h2></div>
   <div class="task-calendar" data-task-calendar data-year="{{ year }}" data-month="{{ month }}" data-today="{{ today }}" hidden>
     <div class="task-calendar-toolbar">
-      <button type="button" class="ui-control" data-calendar-prev aria-label="Предыдущий месяц">←</button>
+      <button type="button" class="ui-button ui-button-icon" data-calendar-prev aria-label="Предыдущий месяц" title="Предыдущий месяц">{{ icon('arrow-left') }}</button>
       <h3 data-calendar-month aria-live="polite"></h3>
-      <button type="button" class="ui-control" data-calendar-next aria-label="Следующий месяц">→</button>
-      <button type="button" class="ui-control" data-calendar-today>Сегодня</button>
+      <button type="button" class="ui-button ui-button-icon" data-calendar-next aria-label="Следующий месяц" title="Следующий месяц">{{ icon('arrow') }}</button>
+      <button type="button" class="ui-button" data-calendar-today>Сегодня</button>
     </div>
     <div class="task-calendar-scroll">
       <div class="task-calendar-grid" data-calendar-grid role="list" aria-label="Дни выбранного месяца"></div>

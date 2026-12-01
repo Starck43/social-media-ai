@@ -523,6 +523,12 @@
     box-shadow: var(--chat-surface-shadow);
 }
 
+.ui-shell .chat-panel-tab {
+    flex: none;
+    width: 44px;
+    min-height: 44px;
+}
+
 .ui-shell .chat-panel-tabs {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -563,15 +569,30 @@
     box-shadow: var(--chat-surface-shadow);
 }
 
-.chat-input-row {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: end;
+.chat-composer-bar {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
     gap: 8px;
 }
 
-.ui-shell .chat-input-row :is(.chat-attach, .chat-send) {
+.chat-composer-tools,
+.chat-suggestions {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.ui-shell .chat-composer-bar .ui-button {
+    min-height: 44px;
+}
+
+.ui-shell .chat-composer-bar :is(.chat-attach, .chat-send) {
+    flex: none;
     width: 44px;
+    height: 44px;
     min-height: 44px;
     margin: 0;
     border-radius: 12px;
@@ -582,12 +603,43 @@
     color: var(--color-surface);
 }
 
-.ui-shell .chat-suggestions button { border-radius: 999px; }
+.ui-shell .chat-send-stop {
+    border-color: #be123c;
+    background: #be123c;
+    color: #fff;
+}
+
+.ui-shell .chat-send-stop:not(:disabled):is(:hover, :active) {
+    border-color: #9f1239;
+    background: #9f1239;
+    color: #fff;
+}
+
+.ui-shell .chat-suggestions .ui-button {
+    font-size: .75rem;
+    padding: .35rem .6rem;
+    border-radius: 999px;
+}
+
+.ui-shell .chat-suggestions .ui-icon {
+    width: 15px;
+    height: 15px;
+    flex: none;
+}
+
 .ui-shell .chat-inline-card { border-radius: 14px; }
 
 @media (max-width: 639px) {
     .chat-header-hint { margin-inline: 2px; }
     .ui-shell .chat-composer { padding: 10px; }
+    .chat-composer-tools .chat-attachment-limits {
+        width: 44px;
+        padding-inline: 0;
+        justify-content: center;
+    }
+    .chat-composer-tools .chat-attachment-limits > span {
+        display: none;
+    }
 }
 /* P22-T14: the task drawer hosts the same chat page, embedded cleanly edge-to-edge. */
 dialog.shell-right-panel.chat-task-drawer {

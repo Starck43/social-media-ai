@@ -421,7 +421,7 @@ async def test_task_surface_offers_delegation_for_an_open_task(task_world, monke
     action = chat_actions[0]
     assert action["label"] == "Поручить агенту"
     assert action["conversation"] == f"task:{plain_id}"
-    assert action["href"] == f"/chat?conversation=task:{plain_id}"
+    assert action["href"] == f"/web/chat?conversation=task:{plain_id}"
     assert not action.get("scenario") and not action.get("step")
 
     # An attached scenario keeps the delegation link for the open task.

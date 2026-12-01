@@ -58,7 +58,7 @@ def test_communications_hides_boundary_filter_but_keeps_evidence_handoff():
         "citation_anchor": "message 2",
         "revision_hash": "sha256:fixture",
         "extraction_limit_note": "",
-        "chat_url": "/chat?context_type=communication&context_id=11&boundary=company",
+        "chat_url": "/web/chat?context_type=communication&context_id=11&boundary=company",
     }
     html = BeautifulSoup(render("communications", "company", rows=[row]), "html.parser")
     assert not html.select("[data-popover-select]")
@@ -77,11 +77,11 @@ def test_search_query_preserved_and_escaped():
 @pytest.mark.parametrize(
     "page,target",
     [
-        ("knowledge", "/chat"),
-        ("documents", "/knowledge"),
-        ("communications", "/chat"),
-        ("followups", "/communications"),
-        ("cases", "/documents"),
+        ("knowledge", "/web/chat"),
+        ("documents", "/web/knowledge"),
+        ("communications", "/web/chat"),
+        ("followups", "/web/communications"),
+        ("cases", "/web/documents"),
     ],
 )
 def test_return_navigation(page, target):
@@ -110,7 +110,7 @@ def test_evidence_handoff_attributes_and_escape():
         revision_hash="hash",
         extraction_limit_note="",
         unsupported_terms_note="",
-        chat_url="/chat?context_type=document&context_id=27",
+        chat_url="/web/chat?context_type=document&context_id=27",
     )
     html = BeautifulSoup(render("documents", rows=[row]), "html.parser")
     trigger = html.select_one("[data-evidence-trigger]")

@@ -258,7 +258,7 @@ async def task_page(
                 **item.model_dump(),
                 **_annotations(item, today=today, now=now_utc),
                 "scheduled_at": (cursors.get(item.id) or {}).get("next_due_at"),
-                "schedule": (cursors.get(item.id) or {}).get("cron"),
+                "schedule_cron": (cursors.get(item.id) or {}).get("cron"),
             }
             for item in items
         ]

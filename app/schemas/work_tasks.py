@@ -28,7 +28,7 @@ class WorkTaskListItem(CanonicalTaskOut):
     overdue: bool | None = None
     important: bool | None = None
     scheduled_at: datetime | None = None
-    schedule_cron: str | None = Field(default=None, alias="schedule", max_length=128)
+    schedule_cron: str | None = Field(default=None, max_length=128)
 
 
 class WorkTaskPage(BusinessPage[WorkTaskListItem]):

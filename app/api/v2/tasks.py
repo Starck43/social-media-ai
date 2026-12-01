@@ -132,7 +132,8 @@ async def list_tasks(
                 status=status,
             )
         )
-    return await invoke(task_service.list(limit=limit, before_id=before_id, status=status, view=view))
+    page = await invoke(task_service.list(limit=limit, before_id=before_id, status=status, view=view))
+    return {**page, "items": [item.model_dump() if hasattr(item, "model_dump") else item for item in page["items"]]}
 
 
 @router.get("/run-window", response_model=RunWindowPage)

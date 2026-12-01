@@ -247,8 +247,13 @@ async def calendar_view(
                                 await actor_identity(session, "plannertask"),
                                 start_utc=start_utc,
                                 end_utc=end_utc,
+                                limit=PAGE_SIZE + 1,
                             )
                             provider["pending_status"] = "available"
+                            if len(planned) > PAGE_SIZE:
+                                planned = planned[:PAGE_SIZE]
+                                provider["pending_truncated"] = True
+                                provider["range_complete"] = False
                         except PermissionError:
                             # Deadlines remain readable when pending-occurrence scope is denied,
                             # while marking the pending branch explicitly unavailable.

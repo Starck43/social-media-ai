@@ -470,7 +470,7 @@ async def test_http_filtered_list_serializes_annotations_and_keeps_status_and_nu
                     "overdue": True,
                     "important": True,
                     "scheduled_at": datetime(2026, 11, 26, 9, tzinfo=timezone.utc),
-                    "schedule": "0 9 * * *",
+                    "schedule_cron": "0 9 * * *",
                 }
             ],
             "scope": kwargs["scope"],
@@ -501,8 +501,34 @@ async def test_http_filtered_list_serializes_annotations_and_keeps_status_and_nu
     }
     assert body.scope is None and body.labels == ["Сегодня", "Важные"]
     assert body.items[0].overdue is True and body.items[0].important is True
-    assert payload["items"][0]["schedule"] == "0 9 * * *"
+    assert payload["items"][0]["schedule_cron"] == "0 9 * * *"
     assert body.items[0].schedule_cron == "0 9 * * *"
+
+
+@pytest.mark.asyncio
+async def test_http_unfiltered_list_serializes_canonical_task_instances(monkeypatch):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from app.api.v2 import tasks as api
+    from app.schemas.work_tasks import WorkTaskPage
+
+    monkeypatch.setattr(
+        api.task_service,
+        "list",
+        AsyncMock(return_value={"items": [_task(21, status="todo")], "limit": 50, "next_before_id": None}),
+    )
+    app = FastAPI()
+    app.include_router(api.router)
+    app.dependency_overrides = {dep.dependency: (lambda: None) for dep in api.router.dependencies}
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/tasks?view=mine&status=todo")
+
+    assert response.status_code == 200
+    body = WorkTaskPage.model_validate(response.json())
+    assert [item.id for item in body.items] == [21]
+    assert body.items[0].schedule_cron is None
 
 
 @pytest.mark.asyncio
@@ -608,6 +634,21 @@ async def test_calendar_exposes_denied_pending_branch_and_skips_page2_and_calend
     planner2 = next(p for p in page2["providers"] if p["kind"] == "planner")
     assert [item["key"] for item in planner2["items"]] == ["planner:1"]
     assert denied_pending.await_count == 1
+
+    many_pending = [
+        {
+            "task_id": idx,
+            "title": f"Запуск {idx}",
+            "next_due_at": datetime(2026, 11, 26, 9, tzinfo=timezone.utc),
+        }
+        for idx in range(1, 52)
+    ]
+    monkeypatch.setattr("app.services.workspace.task_queries.scheduled_in_range", AsyncMock(return_value=many_pending))
+    truncated = await surface.calendar_view(timezone_name="UTC", year=2026, month=11)
+    planner_trunc = next(p for p in truncated["providers"] if p["kind"] == "planner")
+    assert planner_trunc["pending_truncated"] is True
+    assert planner_trunc["range_complete"] is False
+    assert sum(1 for item in planner_trunc["items"] if item["key"].startswith("planner-run:")) == 50
 
 
 @pytest.mark.asyncio

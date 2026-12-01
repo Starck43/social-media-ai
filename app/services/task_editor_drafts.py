@@ -18,6 +18,18 @@ from app.services.task_chat import task_chat_service
 from app.types import ActionType
 
 MARKER = "[task-editor-draft-v1]\n"
+
+
+def draft_payload(content) -> dict:
+    """Parse a stored draft body; only a JSON object is a valid draft payload."""
+    if not isinstance(content, str) or not content.startswith(MARKER):
+        raise ValueError("invalid_editor_draft")
+    payload = json.loads(content[len(MARKER) :])
+    if not isinstance(payload, dict):
+        raise TypeError("invalid_editor_draft")
+    return payload
+
+
 FIELDS = frozenset("""
     search_everywhere task_type platform source_ids queries queries_match city city_id
     window_type rolling_days start_date end_date scenario_name scenario_prompt scenario_id
@@ -67,10 +79,13 @@ async def read_draft(task_id, *, session=None):
         return {}
     current_revision = await execution_revision(session, current_tenant_id(), task_id)
     try:
-        payload = json.loads(row.content[len(MARKER) :])
+        payload = draft_payload(row.content)
         if payload.get("plan_revision", 0) != (current_revision or 0):
             return {}
-        return clean_fields(payload["fields"])
+        fields = payload["fields"]
+        if not isinstance(fields, dict):
+            raise TypeError("invalid_editor_draft")
+        return clean_fields(fields)
     except (ValueError, KeyError, TypeError):
         return {}
 

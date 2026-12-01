@@ -48,7 +48,6 @@ DENIED_REASONS = frozenset(
         "ai_chat_denied",
         "task_unavailable",
         "task_closed",
-        "scenario_attached",
         "conversation_unavailable",
     }
 )

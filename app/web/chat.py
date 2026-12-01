@@ -286,11 +286,10 @@ def _strip_task_topic(content: str | None) -> str | None:
 
 
 def _editor_draft_display(content):
-    from app.services.task_editor_drafts import MARKER
+    from app.services.task_editor_drafts import MARKER, draft_payload
 
     if not content or not content.startswith(MARKER):
         return content
-    import json
 
     labels = {
         "title": "Задача",
@@ -340,8 +339,11 @@ def _editor_draft_display(content):
         "no": "Нет",
     }
     try:
-        payload = json.loads(content[len(MARKER) :])
-        fields = {**payload.get("task", {}), **payload["fields"]}
+        payload = draft_payload(content)
+        task_fields = payload.get("task") or {}
+        if not isinstance(task_fields, dict):
+            raise TypeError("invalid_editor_draft")
+        fields = {**task_fields, **payload["fields"]}
         lines = ["Переданные агенту данные задачи:"]
         for key, value in fields.items():
             if key not in labels or value in (None, "", []):
@@ -739,7 +741,6 @@ async def chat_send(
     except TaskChatDenied as exc:
         message = {
             "task_closed": "Задача закрыта: история сохранена, новые поручения недоступны.",
-            "scenario_attached": "К задаче привязан сценарий: история сохранена, новые поручения недоступны.",
         }.get(exc.reason, "Разговор с задачей недоступен")
         if is_ajax:
             return JSONResponse({"error": message, "code": exc.reason}, status_code=403)

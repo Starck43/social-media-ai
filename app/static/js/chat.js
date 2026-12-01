@@ -972,9 +972,7 @@ function chatApp() {
                 if (this.conversationBlocked()) {
                     this.notice = this.conversation?.reason === 'task_closed'
                         ? 'Задача закрыта: история сохранена, новые поручения недоступны.'
-                        : this.conversation?.reason === 'scenario_attached'
-                            ? 'К задаче привязан сценарий: история сохранена, новые поручения недоступны.'
-                            : 'В этом разговоре отправка недоступна: выберите другой разговор.'
+                        : 'В этом разговоре отправка недоступна: выберите другой разговор.'
                     return
                 }
                 if ((!rawText && !readyAtts.length) || this.pending || this.workspaceContextBlocked()) return

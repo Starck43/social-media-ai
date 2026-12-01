@@ -96,7 +96,6 @@ def _patch_list_dependencies(monkeypatch, session, rows):
     "kwargs",
     [
         {"scope": "everyone"},
-        {"source": "provider"},
         {"before_id": 0},
         {"before_id": True},
     ],
@@ -112,7 +111,7 @@ async def test_task_list_projects_labels_links_and_annotations(monkeypatch):
     rows = [NS(id=1), NS(id=2)]
     _patch_list_dependencies(monkeypatch, session, rows)
 
-    page = await hub.task_list(scope="mine", source="local")
+    page = await hub.task_list(scope="mine")
 
     first = page["items"][0]
     assert first["href"] == "/web/tasks/1"
@@ -121,7 +120,6 @@ async def test_task_list_projects_labels_links_and_annotations(monkeypatch):
     assert first["next_run_at"] == "2026-11-10T09:00+00:00"
     assert first["delegable"] is True
     assert page["scope"] == "mine" and page["can_manage"] is True
-    assert page["show_local"] is True and page["show_services"] is False
 
 
 @pytest.mark.asyncio
@@ -344,6 +342,37 @@ async def test_hub_refuses_a_viewer_without_any_task_permission(hub_client):
 
 
 @pytest.mark.asyncio
+async def test_removed_external_task_source_page_is_a_plain_404(hub_client):
+    assert not any(
+        getattr(route, "path", None) == "/tasks/sources" for route in hub_client.routes.router.routes
+    )
+
+    response = await hub_client.client.get("/tasks/sources")
+
+    assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_stale_source_filter_renders_the_plain_list(hub_client, monkeypatch):
+    listed = AsyncMock(
+        return_value={
+            "items": [],
+            "scope": "mine",
+            "next_before_id": None,
+            "can_team": True,
+            "can_manage": True,
+        }
+    )
+    monkeypatch.setattr(hub, "task_list", listed)
+    monkeypatch.setattr(hub, "pending_decisions", AsyncMock(return_value={"items": [], "total": 0}))
+
+    response = await hub_client.client.get("/tasks?source=services&source_cursor=page-2")
+
+    assert response.status_code == 200
+    listed.assert_awaited_once_with(scope="mine", before_id=None, status="open", priority=None)
+
+
+@pytest.mark.asyncio
 async def test_hub_creation_requires_csrf_before_any_write(hub_client, monkeypatch):
     create = AsyncMock()
     monkeypatch.setattr(hub, "create_task", create)
@@ -489,48 +518,6 @@ async def test_closure_confirm_routes_to_the_closure_service(hub_client, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_all_source_filter_includes_providers_and_passes_their_cursor(hub_client, monkeypatch):
-    hub_client.grants.add(("source", hub.ActionType.VIEW))
-    listed = AsyncMock(
-        return_value={
-            "items": [],
-            "scope": "mine",
-            "source": "all",
-            "next_before_id": None,
-            "can_team": True,
-            "can_manage": True,
-            "show_local": True,
-            "show_services": True,
-        }
-    )
-    monkeypatch.setattr(hub, "task_list", listed)
-    monkeypatch.setattr(hub, "pending_decisions", AsyncMock(return_value={"items": [], "total": 0}))
-    items = AsyncMock(return_value=({"items": []}, {"state": "available", "items": [], "next_cursor": None}))
-    monkeypatch.setattr(hub, "source_items", items)
-
-    response = await hub_client.client.get("/tasks?source=all&source_cursor=page-2")
-
-    assert response.status_code == 200
-    items.assert_awaited_once_with(cursor="page-2")
-
-
-@pytest.mark.asyncio
-async def test_services_filter_does_not_query_local_tasks(monkeypatch):
-    session = FakeSession()
-    monkeypatch.setattr(hub, "async_session_maker", lambda: session)
-    monkeypatch.setattr(hub.task_service, "action_actor", AsyncMock(return_value=(4, 8, "member")))
-    monkeypatch.setattr(hub.task_service, "visibility", staticmethod(lambda *_a: True))
-    monkeypatch.setattr(hub.task_service, "filter_list", staticmethod(lambda query, _identity, view: (query, view)[0]))
-    monkeypatch.setattr(hub.task_service, "project_for_actor", AsyncMock())
-    monkeypatch.setattr(hub, "can_manage_tasks", lambda: True)
-
-    page = await hub.task_list(source="services")
-
-    hub.task_service.project_for_actor.assert_not_awaited()
-    assert page["items"] == [] and page["show_local"] is False and page["show_services"] is True
-
-
-@pytest.mark.asyncio
 async def test_schedule_preview_and_confirmation_go_through_the_trigger_service(hub_client, monkeypatch):
     task = _task(7, version=4)
     monkeypatch.setattr(
@@ -602,16 +589,11 @@ def test_hub_template_exposes_scope_views_labels_and_decisions():
         page={
             "items": [],
             "scope": "mine",
-            "source": "all",
             "next_before_id": None,
             "can_team": True,
             "can_manage": True,
-            "show_local": True,
-            "show_services": True,
         },
         decisions={"items": [], "total": 0},
-        projection=None,
-        sources=None,
         can_create=True,
         can_delegate=False,
     )
@@ -619,43 +601,9 @@ def test_hub_template_exposes_scope_views_labels_and_decisions():
     html = env.get_template("web/task_hub.html").render(**context)
 
     assert "Ждут моего решения" in html
-    assert "scope=team" in html and "Календарь" in html and "Из сервисов" in html
+    assert "scope=team" in html and "Календарь" in html
+    assert "Из сервисов" not in html and "Подключения" not in html
     assert "/tasks/new" in html
-
-
-def test_hub_template_labels_provider_items_and_keeps_their_paging():
-    env = _templates()
-    context = _tab_context()
-    context.update(
-        page={
-            "items": [],
-            "scope": "mine",
-            "source": "services",
-            "next_before_id": None,
-            "can_team": True,
-            "can_manage": True,
-            "show_local": False,
-            "show_services": True,
-        },
-        decisions={"items": [], "total": 0},
-        sources={"selected_connection_id": 2},
-        projection={
-            "state": "available",
-            "items": [
-                {"title": "Согласовать счёт", "url": "https://portal.example/task/9", "status_label": "В работе"}
-            ],
-            "next_cursor": "page-2",
-        },
-        can_create=True,
-        can_delegate=False,
-    )
-
-    html = env.get_template("web/task_hub.html").render(**context)
-
-    assert "Согласовать счёт" in html
-    assert 'href="https://portal.example/task/9"' in html and 'rel="noopener noreferrer"' in html
-    assert "source_cursor=page-2" in html
-    assert "Задачи пока нет" not in html
 
 
 def test_detail_template_shows_steps_labels_and_confirmed_actions():

@@ -52,7 +52,6 @@ CAPABILITIES = MappingProxyType(
         "mailru_cloud.folders.list": Capability(
             "mailru_cloud", ResourceKind.DISK_FOLDER, "list_owned_folder", "webdav_password"
         ),
-        "bitrix24.tasks.list": Capability("bitrix24", ResourceKind.PORTAL, "bitrix24_task_projection"),
         "local_gateway.search": Capability(
             "local_gateway", ResourceKind.PAIRED_ROOT, "connector_gateway", pin_kind=PinKind.PATH_ONLY
         ),

@@ -85,7 +85,7 @@ async def test_read_only_and_reserved_operations_never_read_connection(monkeypat
     common = dict(tenant_id=1, actor_id=2, selection=None)
     assert (
         await resources.resolve_task_resource(
-            None, **common, capability_id="bitrix24.tasks.list", direction=Direction.WRITE
+            None, **common, capability_id="mailru_mail.headers.read", direction=Direction.WRITE
         )
         == resources.ResolutionIssue.READ_ONLY
     )

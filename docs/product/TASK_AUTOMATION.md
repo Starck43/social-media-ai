@@ -246,16 +246,16 @@ State per source on this revision:
 | Telegram bot | bot token | `telegram.bot.read`, `handler=None` | social | refused | same | `CollectedItem` |
 | Mail.ru / Yandex / Gmail / custom | app password | `*.headers.read` | mail folder | yes | `mail.read_headers`, `mail.group_by_sender` | `UnifiedMessage` |
 | Yandex Disk / Mail.ru Cloud | OAuth / WebDAV | `*.folders.list` | disk folder | yes | **none** | **none** |
-| Bitrix24 | OAuth / webhook | `bitrix24.tasks.list` | portal | yes | **none** | read-through `SourceObject` projection, no task sink |
+| Bitrix24 | OAuth / webhook | **none** | — | — | **none** | none — CRM/messaging connector, client cards planned |
 | 1C | OData credentials | **none** | — | — | **none** | none |
 | Local gateway | mTLS fingerprint | `local_gateway.search`, handler `connector_gateway` | paired root | yes, behind two off-by-default flags | **none** | **none** |
 | Web search | no connection | — | not a `ResourceKind` | — | **none** | evidence snapshots in `WebResearchService` |
 
 Two honest consequences. **1C** is a described provider with an auth method and no capability at
 all: it is not a source a task can select, and making it one is catalog, operation and sink work,
-not a schema change. **Bitrix24** is selectable as a portal by the resolver but cannot enter a
-plan, because no operation consumes `PORTAL`; today it appears in the task list as a read-time
-projection (`app/services/task_sources/bitrix24.py`), which is a browsing surface, not automation.
+not a schema change. **Bitrix24** stays a CRM/messaging connector: it is not a task source, and
+its former read-time task projection was removed as a browsing surface, not automation. The
+`PORTAL` resource kind and its resolver branch stay for a future client-card capability.
 
 `Binding.selection()` and the database check `ck_task_binding_target_kind`
 (`app/models/planner/execution_plan.py`, `BINDING_TARGET_CHECK`) both admit only `social_source`

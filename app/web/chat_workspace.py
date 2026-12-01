@@ -111,7 +111,7 @@ def task_snapshot(definition: dict, result: dict | None, *, can_view_results: bo
     }
 
 
-@router.get("/tasks/{task_id}")
+@router.get("/tasks/{task_id:int}")
 async def workspace_task(request: Request, task_id: int):
     denied = workspace_denied(request)
     if denied is not None:

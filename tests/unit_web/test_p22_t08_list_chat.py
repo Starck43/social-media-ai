@@ -45,9 +45,6 @@ def test_hub_list_renders_one_unloaded_drawer_for_eligible_card_links():
     html = env.get_template("web/task_hub.html").render(
         page={
             "scope": "mine",
-            "source": "local",
-            "show_local": True,
-            "show_services": False,
             "can_team": False,
             "next_before_id": None,
             "items": items,

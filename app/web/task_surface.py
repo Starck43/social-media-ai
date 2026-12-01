@@ -19,16 +19,11 @@ TABS = (
     ("planner", "Мои дела", "/planner"),
     ("tasks", "Поручения агенту", "/web/tasks"),
     ("calendar", "Календарь", "/web/tasks/calendar"),
-    ("sources", "Задачи из сервисов", "/web/tasks/sources"),
 )
 
 
 def _can(request: Request, resource: str) -> bool:
     return bool(has_permission(get_current_user(), resource, ActionType.VIEW))
-
-
-def _can_task_sources(request: Request) -> bool:
-    return _can(request, "plannertask") and _can(request, "source")
 
 
 def _form_checked(request: Request, form, *, repeated=()) -> None:
@@ -65,7 +60,6 @@ def task_tabs(request: Request):
         if (tab[0] != "planner" or _can(request, "plannertask"))
         and (tab[0] != "tasks" or _can(request, "agenttask"))
         and (tab[0] != "calendar" or _can(request, "plannertask") or _can(request, "agenttask"))
-        and (tab[0] != "sources" or _can_task_sources(request))
     ]
 
 
@@ -73,13 +67,11 @@ def task_tabs(request: Request):
 async def task_hub(
     request: Request,
     scope: Literal["mine", "team"] = "mine",
-    source: Literal["all", "local", "services"] = "all",
     before_id: int | None = Query(None, gt=0),
-    source_cursor: str | None = Query(None, max_length=2000),
     status: Literal["all", "open", "todo", "in_progress", "done", "cancelled"] = "open",
     priority: Literal["", "low", "medium", "high", "critical"] = "",
 ):
-    """One list over the canonical task; provider items stay a labelled filter."""
+    """One list over the canonical task."""
     if not _can(request, "plannertask"):
         # An agent-only viewer keeps the compatibility entry instead of a 403.
         if _can(request, "agenttask"):
@@ -88,32 +80,17 @@ async def task_hub(
     from app.services.workspace import task_hub as hub
 
     try:
-        page = await hub.task_list(
-            scope=scope, source=source, before_id=before_id, status=status, priority=priority or None
-        )
+        page = await hub.task_list(scope=scope, before_id=before_id, status=status, priority=priority or None)
     except PermissionError:
         raise HTTPException(403, "Tasks unavailable") from None
     except ValueError:
         raise HTTPException(422, "Invalid task query") from None
-    sources = projection = None
-    if source != "local":
-        if _can_task_sources(request):
-            try:
-                sources, projection = await hub.source_items(cursor=source_cursor)
-            except PermissionError:
-                projection = {"state": "source_unavailable", "items": [], "next_cursor": None}
-            except LookupError:
-                projection = {"state": "source_unavailable", "items": [], "next_cursor": None}
-        else:
-            projection = {"state": "denied", "items": [], "next_cursor": None}
     decisions = await hub.pending_decisions(perms=getattr(request.state, "web_perms", None))
     return render(
         request,
         "web/task_hub.html",
         section="tasks",
         page=page,
-        sources=sources,
-        projection=projection,
         decisions=decisions,
         can_create=has_permission(get_current_user(), "plannertask", ActionType.CREATE),
         can_assist=await _can_assist(),
@@ -654,84 +631,6 @@ async def task_calendar(
     )
 
 
-@router.get("/tasks/sources")
-async def task_sources_page(
-    request: Request,
-    cursor: str | None = Query(None, max_length=2000),
-):
-    if not _can_task_sources(request):
-        raise HTTPException(403, "Task source access denied")
-    from app.services.task_sources import task_source_service
-
-    try:
-        sources = await task_source_service.connections()
-    except PermissionError:
-        raise HTTPException(403, "Task source access denied") from None
-    except LookupError:
-        raise HTTPException(404, "Task source unavailable") from None
-    projection = {"state": "not_configured", "items": [], "next_cursor": None}
-    selected_id = sources.get("selected_connection_id")
-    if selected_id is not None:
-        try:
-            projection = await task_source_service.projection(connection_id=selected_id, cursor=cursor, limit=20)
-        except PermissionError:
-            raise HTTPException(403, "Task source access denied") from None
-        except LookupError:
-            raise HTTPException(404, "Task source unavailable") from None
-        except ValueError:
-            raise HTTPException(422, "Invalid task source cursor") from None
-        if isinstance(projection.get("items"), list):
-            from app.services.workspace.today import bitrix_task_status_label
-
-            projection = {
-                **projection,
-                "items": [
-                    {**item, "status_label": bitrix_task_status_label(item.get("status"))}
-                    for item in projection["items"]
-                    if isinstance(item, dict)
-                ],
-            }
-    return render(
-        request,
-        "web/task_sources.html",
-        section="tasks",
-        tabs=task_tabs(request),
-        active_tab="sources",
-        sources=sources,
-        projection=projection,
-        can_configure=has_permission(get_current_user(), "source", ActionType.CREATE),
-    )
-
-
-@router.post("/tasks/sources/{connection_id}")
-async def task_source_configure(request: Request, connection_id: int):
-    if not _can_task_sources(request) or not has_permission(get_current_user(), "source", ActionType.CREATE):
-        raise HTTPException(403, "Task source access denied")
-    form = await request.form()
-    if (
-        not ensure_csrf(request, form.get("_csrf", ""))
-        or set(form.keys()) != {"_csrf", "enabled"}
-        or len(list(form.keys())) != len(list(form.multi_items()))
-    ):
-        raise HTTPException(403, "Invalid form")
-    enabled_value = form.get("enabled")
-    if enabled_value not in {"yes", "no"}:
-        raise HTTPException(422, "Invalid task source consent")
-    from app.services.task_sources import task_source_service
-
-    try:
-        await task_source_service.configure(
-            connection_id, enabled=enabled_value == "yes", selected=enabled_value == "yes"
-        )
-    except PermissionError:
-        raise HTTPException(403, "Task source unavailable") from None
-    except LookupError:
-        raise HTTPException(404, "Task source unavailable") from None
-    except ValueError:
-        raise HTTPException(422, "Invalid task source consent") from None
-    return RedirectResponse("/web/tasks/sources", status_code=303)
-
-
 @router.get("/tasks/new")
 async def task_quick_create(
     request: Request,
@@ -1053,7 +952,7 @@ async def assignment_result_apply(
     return RedirectResponse("/planner", status_code=303)
 
 
-@router.get("/tasks/{task_id}")
+@router.get("/tasks/{task_id:int}")
 async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
     return await _render_card(request, task_id, step="summary" if request.query_params.get("edit") == "1" else None)
 

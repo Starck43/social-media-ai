@@ -1,63 +1,20 @@
-/* Tasks workspace aligned with docs/product/prototypes/workspace.html */
-html body[data-shell-section="tasks"] {
-    --color-bg: #f2f5f2;
-    --color-surface: #ffffff;
-    --color-surface-secondary: #edf1ed;
-    --color-surface-tertiary: #e3efe7;
-    --color-border: #dde4dd;
-    --color-border-strong: #c8d3c9;
-    --color-text: #1c2620;
-    --color-text-secondary: #5a6b60;
-    --ui-accent: #2e6b4e;
-    --ui-accent-soft: #e3efe7;
-    --color-success: #2e6b4e;
-    --color-success-bg: #e3efe7;
-    --color-warning: #885716;
-    --color-warning-bg: #fbefcf;
-    --color-danger: #a62626;
-    --color-danger-bg: #fdf0ef;
-    background-color: var(--color-bg);
-    color: var(--color-text);
-}
-
-html.dark body[data-shell-section="tasks"] {
-    --color-bg: #142019;
-    --color-surface: #1d2a22;
-    --color-surface-secondary: #243229;
-    --color-surface-tertiary: #2c4535;
-    --color-border: #39483d;
-    --color-border-strong: #495a4e;
-    --color-text: #eef4eb;
-    --color-text-secondary: #afc0b2;
-    --ui-accent: #a0d7ac;
-    --ui-accent-soft: #2c4535;
-    --color-success: #a0d7ac;
-    --color-success-bg: #2c4535;
-    --color-warning: #f6d58d;
-    --color-warning-bg: #453b28;
-    --color-danger: #f5a39e;
-    --color-danger-bg: #3b2020;
-    background-color: var(--color-bg);
-    color: var(--color-text);
-}
-
+/* Unified /tasks/ workspace layout using base theme.css (slate + cyan) tokens */
 body[data-shell-section="tasks"] .shell-content {
     max-width: 74rem;
     margin-inline: auto;
 }
 
 body[data-shell-section="tasks"] .shell-page-heading {
-    padding-bottom: 1.25rem;
+    padding-bottom: 1.15rem;
     margin-bottom: 1.25rem;
     border-bottom: 1px solid var(--color-border);
 }
 
 body[data-shell-section="tasks"] .shell-page-title h1 {
-    font-family: Georgia, "Fraunces", serif;
-    font-size: clamp(1.9rem, 2.8vw, 2.5rem);
-    font-weight: 500;
-    line-height: 1.12;
-    letter-spacing: -0.03em;
+    font-size: clamp(1.75rem, 2.5vw, 2.25rem);
+    font-weight: 650;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
     color: var(--color-text);
 }
 
@@ -65,24 +22,6 @@ body[data-shell-section="tasks"] .ui-button,
 body[data-shell-section="tasks"] .ui-control,
 body[data-shell-section="tasks"] .ui-segment {
     border-radius: .65rem;
-}
-
-body[data-shell-section="tasks"] .ui-button-primary {
-    background: var(--ui-accent);
-    border-color: var(--ui-accent);
-    color: #ffffff;
-}
-
-html.dark body[data-shell-section="tasks"] .ui-button-primary {
-    background: var(--ui-accent);
-    border-color: var(--ui-accent);
-    color: #142019;
-}
-
-body[data-shell-section="tasks"] .ui-button-primary:hover {
-    filter: brightness(.93);
-    background: var(--ui-accent);
-    border-color: var(--ui-accent);
 }
 
 .task-hub {
@@ -143,7 +82,6 @@ body[data-shell-section="tasks"] .ui-button-primary:hover {
     border: 1px solid var(--color-border);
     border-radius: 1rem;
     background: var(--color-surface);
-    box-shadow: 0 3px 16px rgb(33 60 42 / 0.04);
 }
 
 .task-hub-panel > h2 {

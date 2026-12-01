@@ -487,8 +487,8 @@ def test_global_chat_entry_and_compatible_app_entry_are_both_routed():
     walk(app.router.routes)
     assert "/chat" in paths
     assert "/chat/" in paths
-    # The compatible entry mounts the very same chat router under `/app`.
-    assert web_router.prefix == "/app"
+    # Pages mount at the root; the middleware redirects the legacy `/app` prefix to `/web`.
+    assert web_router.prefix == ""
     assert chat_router.prefix == "/chat"
 
 

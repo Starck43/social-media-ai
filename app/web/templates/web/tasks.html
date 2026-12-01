@@ -1,4 +1,4 @@
-{% from "web/_macros.html" import control, task_fields, task_retention_fields, task_trigger_actions, task_collection_fields, task_targets, tenant_field, switch_toggle, check_card, check_mark %}
+{% from "web/_macros.html" import control, task_fields, task_retention_fields, task_trigger_actions, task_collection_fields, task_targets, tenant_field, switch_toggle, check_card, check_mark, workspace_picker %}
 {% extends "web/base.html" %}
 {% block title %}Задачи — AI Monitor{% endblock %}
 {% block page_heading %}Задачи{% endblock %}
@@ -22,13 +22,7 @@
         <div class="flex items-center gap-3">
             {% if is_superuser and tenants %}
             <form method="get" class="flex items-center gap-2">
-                <select name="tenant_id" onchange="this.form.submit()"
-                        class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs text-slate-700 dark:text-slate-300 outline-none focus:border-cyan-500">
-                    <option value="">Все пространства</option>
-                    {% for t in tenants %}
-                    <option value="{{ t.id }}" {% if filter_tenant_id== t.id %}selected{% endif %}>{{ t.name }}</option>
-                    {% endfor %}
-                </select>
+                {{ workspace_picker('tasks-tenant-filter', tenants, filter_tenant_id) }}
             </form>
             {% endif %}
             {% if perms and perms.can('plannertask', 'create') %}

@@ -1,5 +1,5 @@
 {% extends "web/base.html" %}
-{% from "web/_macros.html" import icon %}
+{% from "web/_macros.html" import icon, work_picker %}
 {% block title %}Задачи — AI Assistant{% endblock %}
 {% block page_heading %}Задачи{% endblock %}
 {% block page_actions %}{% if can_create %}<button type="button" class="ui-button ui-button-primary" x-data @click="$dispatch('open-task-modal')">{{ icon('calendar') }}<span>Новая задача</span></button>{% endif %}{% endblock %}
@@ -32,22 +32,26 @@
             <h2 id="edit-heading" class="text-lg font-semibold">Изменить задачу №{{ editing.id }}</h2>
             <button type="button" class="ui-button ui-button-icon ui-button-quiet" @click="editOpen = false" aria-label="Свернуть форму редактирования" title="Свернуть">{{ icon('chevron-up') }}</button>
         </div>
-        {% if perms and perms.can("agenttask", "create") %}<a class="ui-control inline-flex min-h-[44px] items-center" href="/web/tasks?create=1&planner_id={{ editing.id }}">Поручить агенту</a>{% endif %}
+        {% if perms and perms.can("agenttask", "create") %}<a class="ui-button" href="/web/tasks?create=1&planner_id={{ editing.id }}">Поручить агенту</a>{% endif %}
         <form method="post" action="/web/planner/{{ editing.id }}/edit" class="space-y-4">
             <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ editing.version }}">
             <label class="block">Название<input class="ui-control w-full mt-2" name="title" maxlength="500" required value="{{ editing.title }}"></label>
             <label class="block">Описание<textarea class="ui-control w-full mt-2" name="description" maxlength="20000" rows="3">{{ editing.description }}</textarea></label>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <label class="block">Область изменения<select class="ui-control w-full mt-2" name="scope"><option value="occurrence">Только эта задача</option><option value="series">Эта и будущие задачи серии</option></select></label>
-                <label class="block">Приоритет<select class="ui-control w-full mt-2" name="priority">{% for key, label in priority_labels.items() %}<option value="{{ key }}" {% if key == editing.priority %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+                {% set edit_prio = namespace(items=[]) %}
+                {% for key, text in priority_labels.items() %}{% set edit_prio.items = edit_prio.items + [(key, text)] %}{% endfor %}
+                {% set edit_status = namespace(items=[]) %}
+                {% for key in ['todo', 'in_progress', 'cancelled'] %}{% set edit_status.items = edit_status.items + [(key, status_labels[key])] %}{% endfor %}
+                <div class="block"><label class="block mb-2" for="planner-edit-scope-trigger">Область изменения</label>{{ work_picker('scope', 'planner-edit-scope', [('occurrence', 'Только эта задача'), ('series', 'Эта и будущие задачи серии')], 'occurrence', 'Область изменения') }}</div>
+                <div class="block"><label class="block mb-2" for="planner-edit-priority-trigger">Приоритет</label>{{ work_picker('priority', 'planner-edit-priority', edit_prio.items, editing.priority, 'Приоритет') }}</div>
                 <label class="block">Исполнитель · ID пользователя<input class="ui-control w-full mt-2" type="number" min="1" name="assignee_id" value="{{ editing.assignee_id or '' }}"></label>
                 <label class="block">Родительская задача · ID<input class="ui-control w-full mt-2" type="number" min="1" name="parent_id" value="{{ editing.parent_id or '' }}"></label>
                 <label class="block">Контакт · ID<input class="ui-control w-full mt-2" type="number" min="1" name="contact_id" value="{{ editing.contact_id or '' }}"></label>
-                <label class="block">Статус<select class="ui-control w-full mt-2" name="status">{% for key in ['todo', 'in_progress', 'cancelled'] %}<option value="{{ key }}" {% if key == editing.status %}selected{% endif %}>{{ status_labels[key] }}</option>{% endfor %}</select></label>
+                <div class="block"><label class="block mb-2" for="planner-edit-status-trigger">Статус</label>{{ work_picker('status', 'planner-edit-status', edit_status.items, editing.status, 'Статус') }}</div>
                 <label class="block">Категория<input class="ui-control w-full mt-2" name="category" maxlength="100" value="{{ editing.category }}"></label>
                 <label class="block">Метки через запятую<input class="ui-control w-full mt-2" name="tags" value="{{ editing.tags|join(', ') }}"></label>
             </div>
-            <button class="ui-control min-h-[44px]" type="submit">Сохранить изменения</button>
+            <button class="ui-button ui-button-primary" type="submit">Сохранить изменения</button>
         </form>
         <form method="post" action="/web/planner/{{ editing.id }}/reschedule" class="space-y-4 border-t border-slate-200 dark:border-slate-700 pt-4">
             <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ editing.version }}">
@@ -59,7 +63,7 @@
                 <label>Время со смещением<input class="ui-control w-full mt-2" name="due_at" value="{{ editing.due_at.isoformat() if editing.due_at else '' }}" placeholder="2026-11-10T09:00:00+03:00"></label>
                 <label>Часовой пояс<input class="ui-control w-full mt-2" name="timezone" value="{{ editing.timezone }}" required></label>
             </div>
-            <button class="ui-control min-h-[44px]" type="submit">Перенести только эту задачу</button>
+            <button class="ui-button" type="submit">Перенести только эту задачу</button>
         </form>
         <form method="post" action="/web/planner/{{ editing.id }}/reschedule" class="space-y-4 border-t border-slate-200 dark:border-slate-700 pt-4">
             <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ editing.version }}">
@@ -72,19 +76,19 @@
                 <label>RRULE · пусто — без повтора<input class="ui-control w-full mt-2" name="recurrence" value="{{ editing.recurrence or '' }}" maxlength="150"></label>
             </div>
             <input type="hidden" name="scope" value="series">
-            <button class="ui-control min-h-[44px]" type="submit">Перенести эту и будущие задачи</button>
+            <button class="ui-button" type="submit">Перенести эту и будущие задачи</button>
         </form>
-        <a class="ui-control inline-flex min-h-[44px]" href="/web/planner">Вернуться к списку</a>
+        <a class="ui-button" href="/web/planner">Вернуться к списку</a>
         <section id="reminders" class="space-y-4 border-t border-slate-200 dark:border-slate-700 pt-4" aria-labelledby="reminders-heading">
             <h3 id="reminders-heading" class="font-semibold">Напоминания для вас</h3>
             <p class="ui-muted text-sm">Напоминания доставляются через общий центр уведомлений. Недоступный канал сохраняет напоминание и показывает состояние доставки.</p>
             {% if can_remind %}
             <form method="post" action="/planner-reminders/{{ editing.id }}/create" class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <label>Когда<select class="ui-control w-full mt-2" name="preset" required><option value="day">За 1 день</option><option value="week">За 1 неделю</option><option value="month">За 1 месяц</option><option value="custom">Своя дата и время</option></select></label>
+                <div><label class="block mb-2" for="planner-reminder-preset-trigger">Когда</label>{{ work_picker('preset', 'planner-reminder-preset', [('day', 'За 1 день'), ('week', 'За 1 неделю'), ('month', 'За 1 месяц'), ('custom', 'Своя дата и время')], 'day', 'Когда') }}</div>
                 <label>Своя дата и время · ISO 8601<input class="ui-control w-full mt-2" name="remind_at" placeholder="2026-11-10T09:00:00+03:00"></label>
-                <label>Канал<select class="ui-control w-full mt-2" name="channel"><option value="inbox">Центр уведомлений</option><option value="telegram">Личный Telegram · при подключении</option><option value="vk">VK · пока недоступен</option><option value="email">Email · пока недоступен</option><option value="max">MAX · пока недоступен</option></select></label>
-                <div><button class="ui-control min-h-[44px] mt-6" type="submit">Добавить напоминание</button></div>
+                <div><label class="block mb-2" for="planner-reminder-channel-trigger">Канал</label>{{ work_picker('channel', 'planner-reminder-channel', [('inbox', 'Центр уведомлений'), ('telegram', 'Личный Telegram · при подключении'), ('vk', 'VK · пока недоступен'), ('email', 'Email · пока недоступен'), ('max', 'MAX · пока недоступен')], 'inbox', 'Канал') }}</div>
+                <div><button class="ui-button ui-button-primary mt-6" type="submit">Добавить напоминание</button></div>
             </form>
             {% endif %}
             <ul class="space-y-3">
@@ -96,9 +100,9 @@
                     {% if reminder.last_error %}<p class="text-amber-700 dark:text-amber-300" role="status">Напоминание: {{ reminder_error_labels.get(reminder.last_error, 'Не удалось запланировать доставку') }}</p>{% endif %}
                     {% if can_remind and reminder.state in ['pending', 'deferred', 'delivered'] %}
                     <div class="flex flex-wrap gap-2">
-                        <form method="post" action="/planner-reminders/{{ reminder.id }}/snooze" class="flex gap-2"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ reminder.version }}"><label class="sr-only" for="snooze-{{ reminder.id }}">Отложить</label><select id="snooze-{{ reminder.id }}" class="ui-control" name="preset"><option value="hour">На 1 час</option><option value="day">На 1 день</option><option value="week">На 1 неделю</option></select><button class="ui-control min-h-[44px]" type="submit">Отложить</button></form>
-                        <form method="post" action="/planner-reminders/{{ reminder.id }}/reschedule" class="flex gap-2"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ reminder.version }}"><label class="sr-only" for="reschedule-{{ reminder.id }}">Перенести напоминание</label><input id="reschedule-{{ reminder.id }}" class="ui-control" name="remind_at" required placeholder="2026-11-10T09:00:00+03:00"><button class="ui-control min-h-[44px]" type="submit">Перенести</button></form>
-                        <form method="post" action="/planner-reminders/{{ reminder.id }}/cancel"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ reminder.version }}"><button class="ui-control min-h-[44px]" type="submit">Отменить</button></form>
+                        <form method="post" action="/planner-reminders/{{ reminder.id }}/snooze" class="flex gap-2"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ reminder.version }}"><label class="sr-only" for="snooze-{{ reminder.id }}-trigger">Отложить</label>{{ work_picker('preset', 'snooze-' ~ reminder.id, [('hour', 'На 1 час'), ('day', 'На 1 день'), ('week', 'На 1 неделю')], 'hour', 'Отложить') }}<button class="ui-button" type="submit">Отложить</button></form>
+                        <form method="post" action="/planner-reminders/{{ reminder.id }}/reschedule" class="flex gap-2"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ reminder.version }}"><label class="sr-only" for="reschedule-{{ reminder.id }}">Перенести напоминание</label><input id="reschedule-{{ reminder.id }}" class="ui-control" name="remind_at" required placeholder="2026-11-10T09:00:00+03:00"><button class="ui-button" type="submit">Перенести</button></form>
+                        <form method="post" action="/planner-reminders/{{ reminder.id }}/cancel"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="expected_version" value="{{ reminder.version }}"><button class="ui-button" type="submit">Отменить</button></form>
                     </div>
                     {% endif %}
                 </li>
@@ -159,7 +163,9 @@
                 <label class="block text-sm font-medium">Описание<textarea class="ui-control mt-2 w-full" name="description" rows="3" maxlength="20000"></textarea></label>
                 <div class="grid gap-3 sm:grid-cols-2">
                     <label class="text-sm">Срок<input class="ui-control mt-2 w-full" type="date" name="due_date"></label>
-                    <label class="text-sm">Приоритет<select class="ui-control mt-2 w-full" name="priority">{% for key, label in priority_labels.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
+                    {% set create_prio = namespace(items=[]) %}
+                    {% for key, text in priority_labels.items() %}{% set create_prio.items = create_prio.items + [(key, text)] %}{% endfor %}
+                    <div class="text-sm"><label class="block mb-2" for="planner-create-priority-trigger">Приоритет</label>{{ work_picker('priority', 'planner-create-priority', create_prio.items, (priority_labels.items() | list)[0][0] if priority_labels else '', 'Приоритет') }}</div>
                     <label x-show="taskType === 'team'" class="text-sm">ID исполнителя<input class="ui-control mt-2 w-full" type="number" min="1" name="assignee_id"></label>
                     <label class="text-sm">Часовой пояс<input class="ui-control mt-2 w-full" name="timezone" value="UTC" required></label>
                 </div>
@@ -179,22 +185,13 @@
                 <label class="block text-sm font-medium">Название<input class="ui-control mt-2 w-full" name="name" required maxlength="100" placeholder="Например, мониторинг обращений"></label>
                 <label class="block text-sm font-medium">Цель<input class="ui-control mt-2 w-full" name="task_goal" maxlength="500" placeholder="Что нужно собрать или проанализировать?"></label>
                 <div class="grid gap-3 sm:grid-cols-2">
-                    <label class="text-sm">Источники
-                        <select class="ui-control mt-2 w-full" name="source_scope" x-model="sourceScope">
-                            <option value="all">Все активные источники</option>
-                            <option value="selected">Выбранные источники</option>
-                            <option value="discovery">Найти сообщества по теме</option>
-                        </select>
-                    </label>
+                    <div class="text-sm"><label class="block mb-2" for="planner-source-scope-trigger">Источники</label>{{ work_picker('source_scope', 'planner-source-scope', [('all', 'Все активные источники'), ('selected', 'Выбранные источники'), ('discovery', 'Найти сообщества по теме')], 'all', 'Источники', model='sourceScope') }}</div>
                     <label class="text-sm" x-show="taskType === 'social' && sourceScope === 'discovery'">Фразы для поиска новых сообществ
                         <input class="ui-control mt-2 w-full" name="collection_discovery_queries" placeholder="Заполните при выборе поиска сообществ">
                     </label>
-                    <label class="text-sm" x-show="taskType === 'analytics'">Сценарий
-                        <select class="ui-control mt-2 w-full" name="scenario_id">
-                            <option value="">Сценарий workspace по умолчанию</option>
-                            {% for scenario in task_scenarios %}<option value="{{ scenario.id }}">{{ scenario.name }}</option>{% endfor %}
-                        </select>
-                    </label>
+                    {% set scen_opts = namespace(items=[('', 'Сценарий workspace по умолчанию')]) %}
+                    {% for scenario in task_scenarios %}{% set scen_opts.items = scen_opts.items + [(scenario.id, scenario.name)] %}{% endfor %}
+                    <div class="text-sm" x-show="taskType === 'analytics'"><label class="block mb-2" for="planner-scenario-id-trigger">Сценарий</label>{{ work_picker('scenario_id', 'planner-scenario-id', scen_opts.items, '', 'Сценарий') }}</div>
                 </div>
                 <fieldset>
                     <legend class="mb-2 text-sm font-semibold">Платформы</legend>

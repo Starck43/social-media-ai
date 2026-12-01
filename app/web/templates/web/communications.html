@@ -1,4 +1,5 @@
 {% extends "web/base.html" %}
+{% from "web/_macros.html" import work_picker %}
 
 {% block title %}Входящие — AI Assistant{% endblock %}
 {% block extra_head %}<script defer src="{{ static_v('js/inbox-reply-draft.js') }}"></script>{% endblock %}
@@ -78,25 +79,12 @@
                 <input id="inbox-q" type="search" name="q" value="{{ q | default('') }}" placeholder="Тема, email, телефон, имя..." class="ui-control w-full text-sm">
             </div>
             <div class="ui-filter-field">
-                <label for="inbox-triage-category">Разбор (P20-T09)</label>
-                <select id="inbox-triage-category" name="triage_category" class="ui-control text-sm" data-triage-filter>
-                    <option value="">Все категории</option>
-                    <option value="needs_reply" {% if triage_category_filter == "needs_reply" %}selected{% endif %}>Нужен ответ</option>
-                    <option value="fyi" {% if triage_category_filter == "fyi" %}selected{% endif %}>К сведению</option>
-                    <option value="can_wait" {% if triage_category_filter == "can_wait" %}selected{% endif %}>Подождёт</option>
-                    <option value="uncertain" {% if triage_category_filter == "uncertain" %}selected{% endif %}>Не уверен</option>
-                </select>
+                <label for="inbox-triage-category-trigger">Категория разбора</label>
+                {{ work_picker('triage_category', 'inbox-triage-category', [('', 'Все категории'), ('needs_reply', 'Нужен ответ'), ('fyi', 'К сведению'), ('can_wait', 'Подождёт'), ('uncertain', 'Не уверен')], triage_category_filter | default(''), 'Категория разбора', input_attrs={'data-triage-filter': ''}) }}
             </div>
             <div class="ui-filter-field">
-                <label for="inbox-channel">Канал</label>
-                <select id="inbox-channel" name="channel" class="ui-control text-sm">
-                    <option value="">Все каналы</option>
-                    <option value="email" {% if channel_filter == 'email' %}selected{% endif %}>Email</option>
-                    <option value="telegram" {% if channel_filter == 'telegram' %}selected{% endif %}>Telegram</option>
-                    <option value="max" {% if channel_filter == 'max' %}selected{% endif %}>MAX</option>
-                    <option value="phone" {% if channel_filter == 'phone' %}selected{% endif %}>Телефон</option>
-                    <option value="bitrix24" {% if channel_filter == 'bitrix24' %}selected{% endif %}>Битрикс24</option>
-                </select>
+                <label for="inbox-channel-trigger">Канал</label>
+                {{ work_picker('channel', 'inbox-channel', [('', 'Все каналы'), ('email', 'Email'), ('telegram', 'Telegram'), ('max', 'MAX'), ('phone', 'Телефон'), ('bitrix24', 'Битрикс24')], channel_filter | default(''), 'Канал') }}
             </div>
             <button type="submit" class="ui-button ui-button-primary">Найти</button>
         </form>

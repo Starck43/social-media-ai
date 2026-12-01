@@ -756,12 +756,14 @@ async def chat_send(
             f"[Разговор по задаче: #{scope.task_id} {scope.title}"
             + (f" | сценарий: {scope.scenario_name}" if scope.scenario_name else "")
             + (f" | шаг: {scope.step}" if scope.step else "")
-            + " | Прочитай work_task_get для этой задачи, включая editor_draft. "
-            + "Уточняй недостающие данные и обновляй эту же задачу через work_task_edit. "
-            + "Незавершённые настройки сохраняй через work_task_editor_draft. "
-            + "Не создавай дубликат; сохраняй план через preview/publish с подтверждением. "
-            + "Подключения, оплата и запуск требуют отдельных разрешений. "
-            + "Подтверждай сохранение только после успешного ответа инструмента.]\n"
+            + " | Сначала прочитай work_task_get для этой задачи, включая editor_draft. "
+            + "Когда пользователь описал цель или выбрал сценарий, не ограничивайся обещанием вроде «зафиксирую/уточню»: "
+            + "если название задачи ещё шаблонное («Новая задача…») или описание пустое, сразу вызови work_task_edit "
+            + "(scope='occurrence', expected_version из work_task_get), чтобы задать понятные title и description, "
+            + "и при необходимости сохрани параметры через work_task_editor_draft. "
+            + "В одном ответе сочетай вызов инструмента или конкретный следующий вопрос вместо общих обещаний; "
+            + "после work_task_edit / work_task_editor_draft / work_task_publish прямо сообщи, что именно сохранено в задаче. "
+            + "Не создавай дубликат через work_task_create; подключения, оплата и запуск требуют отдельных разрешений.]\n"
             + text
         )
     # An explicit selection is context, never authority. Validate it again at

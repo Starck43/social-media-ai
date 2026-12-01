@@ -352,9 +352,28 @@ def _human_task_update(args: dict) -> str:
     return f"изменить задачу «{args.get('name')}» — {detail}"
 
 
+def _human_work_task_edit(args: dict) -> str:
+    changes = args.get("changes") if isinstance(args.get("changes"), dict) else {}
+    parts = []
+    if changes.get("title"):
+        parts.append(f"название «{changes['title']}»")
+    if changes.get("description") is not None:
+        parts.append("описание")
+    if changes.get("priority"):
+        parts.append(f"приоритет «{changes['priority']}»")
+    if changes.get("status"):
+        parts.append(f"статус «{changes['status']}»")
+    detail = ", ".join(parts) if parts else "параметры задачи"
+    return f"обновить задачу №{args.get('task_id')} ({detail})"
+
+
 def _human_confirmation(name: str, args: dict) -> str:
     """One human sentence describing what a confirmed write tool will do."""
     renderers = {
+        "work_task_create": lambda a: f"создать задачу «{(a.get('task') or {}).get('title') or ''}»",
+        "work_task_edit": lambda a: _human_work_task_edit(a),
+        "work_task_editor_draft": lambda a: f"сохранить черновик настроек задачи №{a.get('task_id')}",
+        "work_task_publish": lambda a: f"сохранить план выполнения задачи №{a.get('task_id')}",
         "source_add": lambda a: (
             f"добавить источник «{a.get('name') or a.get('external_id')}» — "
             f"{_PLATFORM_LABELS.get(str(a.get('platform')).lower(), a.get('platform') or '?')}, "

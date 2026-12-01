@@ -79,8 +79,15 @@ def test_work_surface_controls_follow_the_compact_visual_contract():
 
 def test_dialog_composer_keeps_one_send_or_stop_control():
     chat = read("app/web/templates/web/chat.html")
-    row = chat.split('<div class="chat-input-row">', 1)[1].split("</div>", 1)[0]
+    composer = chat.split('class="chat-composer"', 1)[1].split("</form>", 1)[0]
+    editor, actions = composer.split('<div class="chat-composer-bar">', 1)
+    assert editor.index("data-chat-quick-actions") < editor.index('x-ref="input"')
+    assert 'rows="2"' in editor and "$event.shiftKey" in editor
     assert chat.count('@click="sending ? stopGeneration() : sendMessage()"') == 1
-    assert row.index('@click="handleAttachClick()"') < row.index('x-ref="input"') < row.index('class="chat-send"')
-    assert ':disabled="(pending && !sending) || workspaceContextBlocked() || isLocalOnlyBlocked()"' in row
-    assert '<input type="hidden" name="_csrf" value="{{ csrf }}">' in chat
+    assert '@click="handleAttachClick()"' in actions
+    assert '@click="sending ? stopGeneration() : sendMessage()"' in actions
+    assert (
+        ':disabled="(pending && !sending) || workspaceContextBlocked() || isLocalOnlyBlocked() || conversationBlocked()"'
+        in actions
+    )
+    assert '<input type="hidden" name="_csrf" value="{{ csrf }}">' in composer

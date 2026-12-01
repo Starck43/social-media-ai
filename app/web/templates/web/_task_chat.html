@@ -37,6 +37,13 @@
         const full = drawer.querySelector('[data-task-chat-full]');
         const frame = drawer.querySelector('[data-task-chat-frame]');
         let opener = null;
+        let hasTaskTurn = false;
+
+        window.addEventListener('message', function (event) {
+            if (event.origin === window.location.origin && event.source === frame?.contentWindow && event.data?.type === 'task-chat-turn') {
+                hasTaskTurn = true;
+            }
+        });
 
         function openDrawer(event) {
             if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -61,6 +68,10 @@
             drawer.close();
         });
         drawer.addEventListener('close', function () {
+            if (hasTaskTurn && /^\/(?:web\/)?tasks\/\d+$/.test(window.location.pathname)) {
+                window.location.reload();
+                return;
+            }
             opener?.focus();
         });
         document.querySelectorAll('[data-task-chat-open]').forEach(function (trigger) {

@@ -52,7 +52,9 @@
             options[next].focus();
         };
         const initPopovers = (root = document) => {
-            root.querySelectorAll('[data-shell-popover]').forEach(popover => {
+            const popovers = Array.from((root || document).querySelectorAll?.('[data-shell-popover]') || []);
+            if (root?.matches?.('[data-shell-popover]')) popovers.unshift(root);
+            popovers.forEach(popover => {
                 if (initializedPopovers.has(popover)) return;
                 initializedPopovers.add(popover);
                 const trigger = popover.querySelector('[data-popover-trigger]');
@@ -66,7 +68,7 @@
                     if (popover.hasAttribute('data-popover-select')) {
                         // Keep option lists inside both the viewport and a scrolling dialog.
                         const rect = trigger.getBoundingClientRect();
-                        const dialog = popover.closest('dialog')?.getBoundingClientRect();
+                        const dialog = popover.closest('dialog, [role="dialog"]')?.getBoundingClientRect();
                         const top = Math.max(8, dialog ? dialog.top + 8 : 8);
                         const bottom = Math.min(innerHeight - 8, dialog ? dialog.bottom - 8 : innerHeight - 8);
                         const above = Math.max(0, rect.top - top - 4);
@@ -148,6 +150,7 @@
             });
         };
         initPopovers();
+        document.addEventListener('shell:popover-mount', event => initPopovers(event.target));
         document.addEventListener('click', event => {
             document.querySelectorAll('[data-shell-popover]').forEach(popover => {
                 if (!popover.contains(event.target)) closePopover(popover);

@@ -1,4 +1,5 @@
 {% extends "web/base.html" %}
+{% from "web/_pickers.html" import work_picker %}
 {% block title %}Задачи — AI Assistant{% endblock %}
 {% block page_heading %}Задачи{% endblock %}
 {% block page_actions %}{% if can_create | default(false) %}<a class="ui-button ui-button-primary" href="/web/tasks/new" data-unified-task-editor>Новая задача</a>{% endif %}{% if can_create | default(false) and can_assist | default(false) %}<a class="ui-button" href="/web/tasks/new?assist=1" data-unified-task-editor>Создать с агентом</a>{% endif %}{% endblock %}
@@ -27,20 +28,14 @@
 
     <form class="task-hub-toolbar task-hub-query" method="get" action="/web/tasks" aria-label="Фильтры задач">
         <input type="hidden" name="scope" value="{{ page.scope }}">
-        <label>Статус
-            <select class="ui-control" name="status">
-                {% for value, label in [('open', 'Текущие'), ('all', 'Все'), ('todo', 'К выполнению'), ('in_progress', 'В работе'), ('done', 'Готово'), ('cancelled', 'Отменены')] %}
-                <option value="{{ value }}" {% if page.status_filter | default('open') == value %}selected{% endif %}>{{ label }}</option>
-                {% endfor %}
-            </select>
-        </label>
-        <label>Приоритет
-            <select class="ui-control" name="priority" data-priority-filter>
-                {% for value, label in [('', 'Любой'), ('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')] %}
-                <option value="{{ value }}" {% if page.priority_filter | default('') == value %}selected{% endif %}>{{ label }}</option>
-                {% endfor %}
-            </select>
-        </label>
+        <div class="task-hub-field">
+            <label for="task-hub-status-trigger">Статус</label>
+            {{ work_picker('status', 'task-hub-status', [('open', 'Текущие'), ('all', 'Все'), ('todo', 'К выполнению'), ('in_progress', 'В работе'), ('done', 'Готово'), ('cancelled', 'Отменены')], page.status_filter | default('open'), 'Статус') }}
+        </div>
+        <div class="task-hub-field">
+            <label for="task-hub-priority-trigger">Приоритет</label>
+            {{ work_picker('priority', 'task-hub-priority', [('', 'Любой'), ('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')], page.priority_filter | default(''), 'Приоритет', input_attrs={'data-priority-filter': ''}) }}
+        </div>
         <button class="ui-button" type="submit">Показать</button>
     </form>
 

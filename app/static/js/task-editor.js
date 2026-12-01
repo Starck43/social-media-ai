@@ -190,9 +190,19 @@
                     const frame = panel.querySelector("[data-editor-chat]");
                     panel.querySelector("[data-return-manual]").href = result.manual_href;
                     panel.querySelector("[data-saved-task]").href = result.card_href;
+                    let sentPrompt = false;
                     frame.addEventListener("load", () => {
-                        frame.contentWindow.postMessage({type: "task-editor-prompt", text: result.prompt}, window.location.origin);
-                    }, {once: true});
+                        let chatUrl;
+                        try { chatUrl = new URL(frame.contentWindow.location.href); } catch (_) { chatUrl = null; }
+                        if (chatUrl && chatUrl.origin === window.location.origin && chatUrl.searchParams.get("embedded") !== "1") {
+                            (window.top || window).location.assign(chatUrl.href);
+                            return;
+                        }
+                        if (!sentPrompt && result.prompt) {
+                            sentPrompt = true;
+                            frame.contentWindow.postMessage({type: "task-editor-prompt", text: result.prompt}, window.location.origin);
+                        }
+                    });
                     frame.src = result.chat_href;
                     form.hidden = true;
                     panel.hidden = false;

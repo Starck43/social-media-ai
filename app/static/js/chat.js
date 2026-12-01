@@ -32,6 +32,7 @@ function chatApp() {
             conversationTabs: window.__chatConversationTabs || [],
             conversationRequest: 0,
             conversationLoading: false,
+            isEmbedded: new URLSearchParams(window.location.search).get('embedded') === '1' || window.parent !== window,
             sendToken: 0,
             awaitingConfirmation: Boolean(window.__chatAwaitingConfirmation),
             attachmentPolicy: window.__chatAttachmentPolicy || null,
@@ -145,6 +146,10 @@ function chatApp() {
                 try { url = new URL(path, window.location.origin); } catch (_) { return; }
                 // Keep authentication and canonical page permission checks in the iframe.
                 if (url.origin !== window.location.origin || !url.pathname.startsWith('/') || url.pathname.startsWith('/web/chat')) return;
+                if (this.isEmbedded) {
+                    (window.top || window).location.assign(url.href);
+                    return;
+                }
                 url.searchParams.set('embedded', '1');
                 this.modalTitle = title;
                 this.modalLoading = true;
@@ -631,7 +636,7 @@ function chatApp() {
             },
             async uploadAttachment(file) {
                 const clientId = 'att-' + (++this.attachmentSeq) + '-' + Date.now();
-                const entry = {
+                this.attachments.push({
                     clientId,
                     id: null,
                     filename: file.name || 'file',
@@ -645,8 +650,8 @@ function chatApp() {
                     omitted_note: '',
                     confirmed: false,
                     error: '',
-                };
-                this.attachments.push(entry);
+                });
+                const entry = this.attachments[this.attachments.length - 1];
                 this.attachmentUploading = true;
                 try {
                     const formData = new FormData();
@@ -847,6 +852,10 @@ function chatApp() {
 
             conversationParam() {
                 return this.conversation?.value || 'main';
+            },
+
+            isGeneralChat() {
+                return !this.isEmbedded && this.conversationParam() === 'main';
             },
 
             conversationBlocked() {
@@ -1076,6 +1085,12 @@ ${text}`
                     if (data.conversation) this.conversation = data.conversation
                     if (data.conversation_tabs) this.conversationTabs = data.conversation_tabs
                     this.awaitingConfirmation = Boolean(data.awaiting_confirmation);
+                    if (window.parent !== window && this.conversation?.kind === 'task') {
+                        window.parent.postMessage(
+                            { type: 'task-chat-turn', conversation: this.conversationParam() },
+                            window.location.origin,
+                        );
+                    }
                     if (data.warning) this.notice = data.warning
                     else if (data.awaiting_confirmation) {
                         // A staged confirmation is a question, not a missing

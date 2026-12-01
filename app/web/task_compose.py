@@ -151,12 +151,13 @@ async def delegate_response(task, form):
         {
             "task_id": task.id,
             "version": task.version,
-            "chat_href": f"/chat?conversation=task:{task.id}&embedded=1",
+            "chat_href": f"/web/chat?conversation=task:{task.id}&embedded=1",
             "manual_href": f"/web/tasks/{task.id}/compose?embedded=1",
             "card_href": f"/web/tasks/{task.id}",
             "prompt": (
                 "Помоги завершить настройку этой задачи. "
-                "Прочитай сохранённые поля, уточни недостающее и сохрани результат."
+                "Прочитай сохранённые поля через work_task_get и если чего-то не хватает, "
+                "задай один конкретный вопрос (с вариантами ответа); когда цель ясна — обнови название и описание этой задачи."
             ),
         }
     )

@@ -31,8 +31,7 @@
         catch (_) { return; }
         if (
             url.origin === window.location.origin &&
-            url.searchParams.get("embedded") !== "1" &&
-            /^\/(?:web\/|app\/)?tasks\/(?:items\/)?\d+$/.test(url.pathname)
+            url.searchParams.get("embedded") !== "1"
         ) {
             window.location.assign(url.href);
         }

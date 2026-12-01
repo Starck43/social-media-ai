@@ -15,6 +15,12 @@
 .work-triage-tabs a { display: inline-flex; align-items: center; min-height: 40px; padding: .45rem .9rem; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-surface-secondary); color: var(--color-text-secondary); font-size: .875rem; text-decoration: none; }
 .work-triage-tabs a[aria-current] { background: var(--color-surface); border-color: var(--color-cyan-600); color: var(--color-text); font-weight: 600; }
 .work-triage-tabs a:focus-visible { outline: 2px solid var(--color-cyan-600); outline-offset: 2px; }
+.ui-button:not(:disabled):is(:hover, :active, [aria-expanded="true"], [aria-pressed="true"]) { border-color: var(--ui-accent); background: var(--ui-accent-soft); color: var(--ui-accent); }
+.ui-button:disabled { opacity: .5; cursor: not-allowed; }
+.ui-button-primary { color: var(--color-surface); }
+.ui-button-primary:not(:disabled):is(:hover, :active) { border-color: var(--ui-accent); background: var(--ui-accent); color: var(--color-surface); filter: brightness(1.12); }
+.work-picker > .ui-button { width: 100%; justify-content: space-between; text-align: left; }
+.work-picker :is([data-popover-option]:hover, [aria-selected="true"]) { background: var(--ui-accent-soft); color: var(--ui-accent); }
 [data-inbox-thread-item] { border-color: var(--color-border); border-radius: .75rem; background: var(--color-surface-secondary); }
 [data-inbox-workspace] { align-items: start; }
 @media (min-width: 1024px) { [data-inbox-workspace] { grid-template-columns: minmax(16rem, 1fr) minmax(0, 2fr); } }
@@ -210,3 +216,35 @@ html.dark .planner-priority--low { color: #93c5fd; background: #172554; }
 html.dark .planner-priority--medium { color: #fde047; background: #422006; }
 html.dark .planner-priority--high { color: #fdba74; background: #431407; }
 html.dark .planner-priority--critical { color: #fca5a5; background: #450a0a; }
+
+/* Keep the task hub and correspondence on the prototype's quiet, grouped-card
+   language while retaining the shared production shell and theme palette. */
+.work-agent-tasks tbody { gap: .75rem; }
+.work-agent-tasks tbody tr { border-radius: .75rem; }
+.work-agent-tasks td:first-child { font-size: 1rem; }
+.work-agent-tasks td[data-label="Тип"] span,
+.work-agent-tasks td[data-label="Источники"] span {
+    display: inline-flex;
+    align-items: center;
+    min-height: 1.5rem;
+    border: 1px solid var(--color-border);
+    border-radius: 999px;
+    line-height: 1.25;
+}
+.work-agent-tasks td[data-label="Действия"] > div { flex-wrap: wrap; gap: .5rem; }
+.work-agent-tasks td[data-label="Действия"] button,
+.work-agent-tasks td[data-label="Действия"] a { border-radius: .5rem; }
+.planner-page section[aria-label="Задачи"] > .ui-card { border-radius: .75rem; }
+.planner-page .planner-task { padding-block: .85rem; }
+.planner-page .planner-task-content h3 { font-size: 1rem; line-height: 1.4; }
+.planner-page .planner-priority { border-radius: 999px; padding-inline: .6rem; }
+.planner-page .planner-task-actions { gap: .75rem; }
+.communications-page { max-width: 78rem; margin-inline: auto; }
+.communications-page [data-inbox-thread-item] { border-radius: .75rem; padding: 1rem; }
+.communications-page [data-inbox-thread-item] h3 { font-size: .9375rem; }
+.communications-page [data-inbox-thread-detail] [data-unified-message] { padding: 1rem; }
+.communications-page [data-contacts-merge-panel] [data-merge-suggestion] { border-radius: .75rem; }
+@media (max-width: 767px) {
+    .communications-page { margin-inline: 0; }
+    .work-agent-tasks td[data-label="Действия"] > div { gap: .4rem; }
+}

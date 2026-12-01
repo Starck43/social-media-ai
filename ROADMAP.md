@@ -44,7 +44,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P22-T30](docs/tasks/p22-t30.md) VK search sandbox for manual query testing — **TODO** · unassigned · — · `P1` · `C3`
 - [P22-T25](docs/tasks/p22-t25.md) Make triage a plan step, and let a thread become a task — **TODO** · unassigned · — · `P1` · `C4`
 - [P22-T28](docs/tasks/p22-t28.md) Make a disk folder a task source, not a settings-only listing — **IN_PROGRESS** · free-pi executor · `free-pi resume 01a226b6-baa7-706e-839a-82d3d0ee05a6` · `P1` · `C4`
-- [P22-T34](docs/tasks/p22-t34.md) Remove the external task-source entry («Из сервисов») — **READY** · AutoClaw · `feat/p22-t34-remove-task-sources` · `P1` · `C4`
+- [P22-T34](docs/tasks/p22-t34.md) Remove the external task-source entry («Из сервисов») — **IN_PROGRESS** · AutoClaw · `feat/p22-t34-remove-task-sources` · `P1` · `C4`
 
 ### Priority P2
 

@@ -28,9 +28,6 @@
         {% for value, label in (('all', 'Все'), ('local', 'Локальные задачи'), ('services', 'Из сервисов')) %}
         <a class="ui-segment" href="{{ list_url }}&amp;source={{ value }}" {% if page.source == value %}aria-current="page"{% endif %}>{{ label }}</a>
         {% endfor %}
-        {% if perms and perms.can('plannertask', 'view') and perms.can('source', 'view') %}
-        <a class="task-hub-link task-hub-source-settings" href="/web/tasks/sources">Подключения</a>
-        {% endif %}
     </nav>
 
     {% if page.show_local %}

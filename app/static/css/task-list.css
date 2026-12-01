@@ -69,14 +69,6 @@ body[data-shell-section="tasks"] .ui-segment {
     color: var(--color-text-secondary);
 }
 
-.task-hub-source-settings {
-    display: inline-flex;
-    align-items: center;
-    min-height: 40px;
-    margin-inline-start: auto;
-    font-size: .875rem;
-}
-
 .task-hub-panel {
     padding: 0;
     border: 1px solid var(--color-border);
@@ -291,9 +283,6 @@ body[data-shell-section="tasks"] .ui-segment {
     .task-hub-toolbar .ui-segment {
         flex: 1;
         min-height: 44px;
-    }
-    .task-hub-source-settings {
-        margin-inline-start: 0;
     }
     .task-hub-row-actions {
         width: 100%;

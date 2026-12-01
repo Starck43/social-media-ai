@@ -107,7 +107,7 @@
                 <a class="ui-control" href="/web/chat?conversation=task:{{ item.id }}" aria-haspopup="dialog" aria-controls="task-chat-drawer"
                    data-task-chat-open data-task-chat-title="{{ item.title }}">Поручить агенту</a>
                 {% endif %}
-                <a class="ui-button" href="{{ item.href }}" data-unified-task-editor>Действия</a>
+                <a class="ui-button" href="{{ item.href }}" data-unified-task-editor data-unified-task-title="{{ item.title }}">Действия</a>
                 </div>
             </li>
             {% endfor %}

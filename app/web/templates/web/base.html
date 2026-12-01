@@ -48,7 +48,7 @@
 <body class="ui-shell min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased" data-shell-section="{{ section }}">
 <a class="shell-skip" href="#page-content">К содержимому</a>
 <div class="shell-layout">
-    {% if user %}
+    {% if user and request.query_params.get('embedded') != '1' %}
     <aside class="shell-sidebar" aria-label="Боковая навигация">
         {% set menu_id = 'desktop' %}{% include "web/_shell_nav.html" %}
         <div class="shell-sidebar-footer">{% set theme_id = 'desktop' %}{% include "web/_shell_theme.html" %}</div>

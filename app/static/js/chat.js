@@ -851,8 +851,8 @@ function chatApp() {
 
             conversationBlocked() {
                 if (this.conversation?.available === false) return true
-                // Closed work or an attached scenario: history stays readable,
-                // new delegation does not. The server rechecks on send.
+                // Closed work keeps its history readable; new delegation does
+                // not. The server rechecks on send.
                 return this.conversation?.kind === 'task' && this.conversation?.delegation === false
             },
 

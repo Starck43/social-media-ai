@@ -139,9 +139,9 @@ def _scope_error_page(request: Request, reason: str, is_ajax: bool):
 async def _conversation_tabs(user_id: int) -> list[dict]:
     """Conversation entries for the right sidebar.
 
-    Readable task conversations (including closed or scenario-attached history)
-    and open tasks without an attached scenario are offered when this actor may
-    read the task; the main chat is always first.
+    Readable task conversations (including closed history) and open task
+    conversations are offered when this actor may read the task; the main chat
+    is always first.
     """
     try:
         tasks = await task_chat_service.list_task_conversations()

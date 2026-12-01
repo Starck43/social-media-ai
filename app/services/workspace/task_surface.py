@@ -540,9 +540,9 @@ async def canonical_task_actions(task_id, *, perms=None, boundary="cloud"):
             and task_service._can_share(task, identity)
         ):
             actions.append({"reference": "delete", "label": "Удалить", "confirmation_required": True})
-        # «Поручить агенту» is offered for an open task without an attached
-        # scenario: the same rule the chat page and the send path run. A closed
-        # task or an attached scenario keeps its history readable, not delegable.
+        # «Поручить агенту» is offered for an open task: the same rule the chat
+        # page and the send path run. A closed task keeps its history readable,
+        # not delegable; an attached scenario no longer ends setup chat.
         chat = await task_chat_service.open_task_chat(task.id, session=session)
         if chat.available and chat.delegation:
             actions.append(

@@ -404,7 +404,7 @@ async def test_conversation_picker_caps_eligibility_checks_even_when_rows_are_sk
         assert checked == [task.id for task in reversed(bound)]
 
 
-async def test_task_surface_offers_delegation_for_an_open_task_without_scenario(task_world, monkeypatch):  # noqa: F811
+async def test_task_surface_offers_delegation_for_an_open_task(task_world, monkeypatch):  # noqa: F811
     require_isolated_schema()
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     from app.services.workspace.task_surface import canonical_task_actions
@@ -424,14 +424,16 @@ async def test_task_surface_offers_delegation_for_an_open_task_without_scenario(
     assert action["href"] == f"/chat?conversation=task:{plain_id}"
     assert not action.get("scenario") and not action.get("step")
 
-    # An attached scenario hides the delegation link, not the history.
+    # An attached scenario keeps the delegation link for the open task.
     with actor(world, 0):
         scenario = await _scenario(tenant_id)
         await task_execution_plans.execution_plan_service.publish(plain_id, plain.version, _social_plan(scenario.id))
         surface = await canonical_task_actions(plain_id)
-    assert not [a for a in surface["actions"] if a["reference"] == "open_task_chat"]
+    attached = [a for a in surface["actions"] if a["reference"] == "open_task_chat"]
+    assert len(attached) == 1, "setup chat continues after a scenario is attached"
+    assert attached[0]["conversation"] == f"task:{plain_id}"
 
-    # Closed work has no delegation link either.
+    # Closed work has no delegation link.
     with actor(world, 0):
         done = await task_service.create(CreateTask(title="Закрытая задача", visibility="workspace"))
         await task_service.complete(done.id, done.version)
@@ -515,7 +517,7 @@ def test_conversation_selector_and_in_place_switch_are_wired():
     assert "this.sendToken += 1" in script, "a switch detaches from a running turn"
     assert "Дождитесь ответа агента, чтобы сменить разговор" not in script, "a switch is never refused"
     assert "'conversation': this.conversationParam()" in script
-    assert "conversation?.delegation === false" in script, "delegation needs open, scenario-free work"
+    assert "conversation?.delegation === false" in script, "delegation needs open work"
     assert "sessionStorage.setItem(this.draftKey()" in script, "drafts are per conversation"
     assert "this.messages = [];" in script, "the old transcript leaves the view while switching"
     assert "data-chat-conversation-loading" in page, "a switch has an explicit loading state"

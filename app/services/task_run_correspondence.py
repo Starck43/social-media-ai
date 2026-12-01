@@ -139,7 +139,7 @@ async def visible_message_groups(session, run, identity):
     snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
     allowed = await permitted_accounts(session, snapshot, identity[0], identity[1])
     rows = await session.execute(
-        select(UnifiedMessage.id, MessageThread.id)
+        select(UnifiedMessage.id, MessageThread.id, UnifiedMessage.sent_at)
         .outerjoin(
             MessageThread,
             (MessageThread.tenant_id == UnifiedMessage.tenant_id)
@@ -149,11 +149,20 @@ async def visible_message_groups(session, run, identity):
         .where(*visible_messages(identity[0], allowed, {message for group in groups for message in group}))
     )
     links = {
-        message: {"id": message, **({"url": f"/communications?thread_id={thread}"} if thread is not None else {})}
-        for message, thread in rows
+        message: (
+            sent_at,
+            {"id": message, **({"url": f"/communications?thread_id={thread}"} if thread is not None else {})},
+        )
+        for message, thread, sent_at in rows
     }
+    # Chronological order is owned here as well as by the sink: the saved-metadata
+    # path groups by insertion order, so every projected group is ordered by
+    # ``sent_at`` with the message ID as the stable tiebreak.
     return [
-        {"kind": "message_group", "messages": visible}
+        {
+            "kind": "message_group",
+            "messages": [item for _, item in sorted(visible, key=lambda pair: (pair[0], pair[1]["id"]))],
+        }
         for group in groups
         if (visible := [links[message] for message in group if message in links])
     ]

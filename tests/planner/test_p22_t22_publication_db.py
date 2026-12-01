@@ -136,7 +136,7 @@ async def test_typed_mail_parameters_reach_connector_through_published_run(works
         "max_items": 25,
         "window": {"type": "fixed", "start": "2026-03-03", "end": "2026-03-04"},
     }
-    provider = MagicMock(return_value=[(42, 1, "sender@example.invalid")])
+    provider = MagicMock(return_value=[(42, 1, "sender@example.invalid", "", "S", None, None, None)])
     monkeypatch.setattr(task_run_operations, "_read_folder", provider)
 
     with workspace.scope():
@@ -165,12 +165,16 @@ async def test_publication_requires_executable_operations(workspace):
     require_isolated_schema()
     connection_id, pin = await _connection(workspace)
     plan = mail_plan(connection_id, pin)
+    # P22-T10 registered the last contract operation, so preview can no longer
+    # report an unimplemented one; an unknown name is refused by the contract
+    # before a revision is stored.
+    plan["steps"][2]["operation"] = "messages.store_groups_legacy"
     with workspace.scope():
         task = await api.create_task(WorkTaskCreate(title="Synthetic task with unavailable sink"))
-        preview = await api.preview_plan(PlanDraft(plan=plan), task.id)
-        assert not preview["runnable"]
-        assert preview["unavailable_operations"] == ["messages.store_groups"]
         state = await _task_state(task.id, workspace.tenants[0].id)
+        with pytest.raises(HTTPException) as refused_preview:
+            await api.preview_plan(PlanDraft(plan=plan), task.id)
+        assert refused_preview.value.status_code == 422
         with pytest.raises(HTTPException) as refused:
             await api.publish_plan(PlanPublication(plan=plan, expected_version=task.version), task.id)
         assert refused.value.status_code == 422

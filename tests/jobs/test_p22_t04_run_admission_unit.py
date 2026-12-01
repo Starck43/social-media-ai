@@ -19,7 +19,7 @@ def test_scheduler_uses_the_shared_admission_service():
 @pytest.mark.parametrize("same_intent", [True, False])
 async def test_manual_replay_or_conflict_without_creating_another_run(monkeypatch, same_intent):
     task_id, actor_id, revision, key = 41, 19, 2, "mock-request"
-    task = SimpleNamespace(id=task_id, tenant_id=7)
+    task = SimpleNamespace(id=task_id, tenant_id=7, status="todo")
     existing = SimpleNamespace(
         id=51,
         task_id=task_id,
@@ -67,9 +67,11 @@ async def test_active_run_creates_skip_receipt_without_enqueuing(monkeypatch):
 
     from app.services import task_run_worker
 
-    task = SimpleNamespace(id=41, tenant_id=7)
+    task = SimpleNamespace(id=41, tenant_id=7, status="todo")
     plan = SimpleNamespace(steps=[], model_dump=lambda **_: {"steps": []})
-    admitted = SimpleNamespace(plan=plan, methodology_json="{}", resources=[], reference=SimpleNamespace(revision=2))
+    admitted = SimpleNamespace(
+        plan=plan, methodology_json="{}", resources=[], reference=SimpleNamespace(revision=2), payer_user_id=None
+    )
     session = SimpleNamespace(scalar=AsyncMock(return_value=51), add=MagicMock(), flush=AsyncMock())
     monkeypatch.setattr(task_run_worker, "validate_runtime_plan", lambda plan: None)
     monkeypatch.setattr(task_run_admission, "encrypt_pii", lambda plaintext: "encrypted-mock")
@@ -129,6 +131,23 @@ async def test_stale_worker_claim_does_not_lock_or_modify_run(monkeypatch):
     lock_run.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_group_by_sender_dedupes_overlapping_reads_and_keeps_first_seen_order():
+    from app.services.task_run_operations import group_by_sender
+
+    def row(uid, sender, digest):
+        return [7, "INBOX", 4301, uid, digest, sender, "Subject", None, None, None]
+
+    anna_1 = row(1, "Anna <a@example.invalid>", "d-anna")
+    anna_2 = row(2, "Anna <a@example.invalid>", "d-anna")
+    boris_3 = row(3, "Boris <b@example.invalid>", "d-boris")
+
+    output = await group_by_sender(None, None, None, {"mail": [[anna_2, anna_1], [anna_1, boris_3, anna_2]]}, ())
+
+    assert output.count == 2
+    assert output.output == [["d-anna", [anna_2, anna_1]], ["d-boris", [boris_3]]]
+
+
 def test_result_projection_excludes_provider_bodies_and_unbounded_fields():
     raw = {
         "coverage": "partial",
@@ -156,11 +175,16 @@ async def test_paid_operation_is_rejected_before_run_or_job_creation():
     from unittest.mock import MagicMock
 
     session = SimpleNamespace(add=MagicMock(), flush=AsyncMock())
-    admitted = SimpleNamespace(plan=SimpleNamespace(steps=[SimpleNamespace(operation="social.analyze")]))
+    admitted = SimpleNamespace(
+        plan=SimpleNamespace(
+            steps=[SimpleNamespace(operation="social.analyze")], dry_run=False, pay_with_own_account=False
+        ),
+        payer_user_id=None,
+    )
     with pytest.raises(task_run_admission.TaskRunAdmissionError, match="payer_unavailable"):
         await task_run_admission._insert_run(
             session,
-            task=SimpleNamespace(id=1, tenant_id=1),
+            task=SimpleNamespace(id=1, tenant_id=1, status="todo"),
             admitted=admitted,
             principal_id=1,
             effective_at=datetime.now(timezone.utc),
@@ -170,7 +194,7 @@ async def test_paid_operation_is_rejected_before_run_or_job_creation():
     session.flush.assert_not_awaited()
 
 
-@pytest.mark.parametrize("operation", ["messages.store_groups", "social.collect", "social.cached"])
+@pytest.mark.parametrize("operation", ["messages.store_groups_legacy", "messages.send_reply"])
 def test_unsupported_provider_effects_fail_closed(operation):
     from app.services.execution_plan_contracts import ExecutionPlanError
     from app.services.task_run_worker import validate_runtime_plan
@@ -188,18 +212,86 @@ def test_mail_adapter_uses_read_only_select_and_peek(monkeypatch):
     client = MagicMock()
     client.select.return_value = ("OK", [])
     client.untagged_responses = {"UIDVALIDITY": [b"42"]}
+    header = (
+        b"From: User <user@example.invalid>\r\nSubject: Quarterly report\r\n"
+        b"Date: Mon, 23 Nov 2026 10:00:00 +0300\r\nMessage-ID: <m1@example.invalid>\r\n"
+    )
     client.uid.side_effect = [
         ("OK", [b"1"]),
-        ("OK", [(b"1 (UID 1 BODY[HEADER] {25}", b"From: user@example.invalid\r\n")]),
+        ("OK", [(f"1 (UID 1 BODY[HEADER] {{{len(header)}}}".encode(), header)]),
     ]
     monkeypatch.setattr(task_run_operations, "_open_pinned_imap_client", lambda *_: client)
     close = MagicMock()
     monkeypatch.setattr(task_run_operations, "_close_imap_client", close)
     rows = task_run_operations._read_folder("fake", "login", "password", "INBOX", 5, ("ALL",))
-    assert rows == [(42, 1, "user@example.invalid")]
+    assert rows == [
+        (
+            42,
+            1,
+            "User <user@example.invalid>",
+            "",
+            "Quarterly report",
+            datetime(2026, 11, 23, 7, 0, tzinfo=timezone.utc),
+            "<m1@example.invalid>",
+            None,
+        )
+    ]
     client.select.assert_called_once_with('"INBOX"', readonly=True)
     assert client.uid.call_args_list == [
         call("SEARCH", None, "ALL"),
-        call("FETCH", "1", "(UID BODY.PEEK[HEADER.FIELDS (FROM)]<0.4096>)"),
+        call("FETCH", "1", "(UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO)]<0.8192>)"),
     ]
     close.assert_called_once_with(client)
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ((b"From: a@example.invalid, b@example.invalid\r\nSubject: Two\r\n", ("", "", "Two", None, None, None))),
+        (
+            b"From: List <list@example.invalid>\r\nDate: Mon, 23 Nov 2026 10:00:00\r\n",
+            (
+                "List <list@example.invalid>",
+                "",
+                "",
+                datetime(2026, 11, 23, 10, 0, tzinfo=timezone.utc),
+                None,
+                None,
+            ),
+        ),
+        (
+            b"From: " + b"N" * 600 + b" <long@example.invalid>\r\nSubject: " + b"S" * 600 + b"\r\n",
+            ("N" * 512, "", "S" * 512, None, None, None),
+        ),
+        (
+            b"From: r@example.invalid\r\nMessage-ID: <R2@Example.INVALID>\r\nIn-Reply-To: <r1@example.invalid>\r\n",
+            ("r@example.invalid", "", "", None, "<R2@Example.INVALID>", "r1@example.invalid"),
+        ),
+        (
+            b"From: owner@example.invalid\r\nTo: Boris <boris@example.invalid>\r\n",
+            ("owner@example.invalid", "Boris <boris@example.invalid>", "", None, None, None),
+        ),
+    ],
+)
+def test_envelope_keeps_ambiguous_senders_apart_and_bounds_fields(header, expected):
+    from app.services.task_run_operations import _envelope
+
+    assert _envelope(header) == expected
+
+
+@pytest.mark.parametrize(
+    ("folder", "sender", "expected"),
+    [
+        ("INBOX", "Boris <boris@example.invalid>", "inbound"),
+        ("Sent", "Boris <boris@example.invalid>", "outbound"),
+        ("Отправленные", "Boris <boris@example.invalid>", "outbound"),
+        ("INBOX", "Owner <owner@example.invalid>", "outbound"),
+        ("INBOX", "", "inbound"),
+        ("Sent", "", "outbound"),
+    ],
+)
+def test_infer_direction_follows_the_sync_rule(folder, sender, expected):
+    """Folder and owner-authored detection are separate branches of one rule."""
+    from app.integrations.email.imap_sync import infer_direction
+
+    assert infer_direction(folder=folder, account_email="owner@example.invalid", sender=sender) == expected

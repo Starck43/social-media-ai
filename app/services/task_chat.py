@@ -49,6 +49,7 @@ DENIED_REASONS = frozenset(
         "task_unavailable",
         "task_closed",
         "conversation_unavailable",
+        "scenario_attached",
     }
 )
 
@@ -199,8 +200,8 @@ async def _open_task_chat(session: AsyncSession, task_id: int) -> TaskChatAction
             # Scenario metadata remains private even when setup chat is available.
             scenario_id, scenario_name, step = None, "", ""
         open_work = task.status in OPEN_STATUSES
-        delegation = open_work
-        reason = "" if delegation else "task_closed"
+        delegation = open_work and not attached
+        reason = "task_closed" if not open_work else ("scenario_attached" if attached else "")
         return TaskChatAction(
             True,
             task.id,

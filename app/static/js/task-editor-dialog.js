@@ -20,7 +20,11 @@
         let url;
         try { url = new URL(frame.contentWindow.location.href); }
         catch (_) { return; }
-        if (url.origin === window.location.origin && /^\/(?:web\/|app\/)?tasks\/(?:items\/)?\d+$/.test(url.pathname)) {
+        if (
+            url.origin === window.location.origin &&
+            url.searchParams.get("embedded") !== "1" &&
+            /^\/(?:web\/|app\/)?tasks\/(?:items\/)?\d+$/.test(url.pathname)
+        ) {
             window.location.assign(url.href);
         }
     });

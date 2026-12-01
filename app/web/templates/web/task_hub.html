@@ -103,14 +103,11 @@
                     {% if item.latest_run %}<p class="task-hub-meta">Последний запуск: {{ item.latest_run.status_label }}</p>{% endif %}
                 </div>
                 <div class="task-hub-row-actions">
-                {% if item.editable and item.status in ['todo', 'in_progress'] %}
-                <a class="ui-control" href="/web/tasks/{{ item.id }}/compose" data-unified-task-editor>Изменить</a>
-                {% endif %}
                 {% if item.delegable %}
-                <a class="ui-button" href="/web/chat?conversation=task:{{ item.id }}" aria-haspopup="dialog" aria-controls="task-chat-drawer"
+                <a class="ui-control" href="/web/chat?conversation=task:{{ item.id }}" aria-haspopup="dialog" aria-controls="task-chat-drawer"
                    data-task-chat-open data-task-chat-title="{{ item.title }}">Поручить агенту</a>
                 {% endif %}
-                <a class="ui-control" href="{{ item.href }}">{{ 'Запуск и результат' if item.latest_run or item.next_run_at else 'Открыть' }} →</a>
+                <a class="ui-button" href="{{ item.href }}" data-unified-task-editor>Действия</a>
                 </div>
             </li>
             {% endfor %}

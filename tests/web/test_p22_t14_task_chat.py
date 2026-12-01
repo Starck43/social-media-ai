@@ -140,18 +140,19 @@ async def test_attached_scenario_keeps_history_readable_and_setup_chat(task_worl
 
         action = await task_chat_service.open_task_chat(task.id)
         assert action.available is True, "authorized history stays readable"
-        assert action.delegation is True, "setup chat continues after a scenario is attached"
-        assert action.reason == ""
+        assert action.delegation is False, "delegation requires no attached scenario"
+        assert action.reason == "scenario_attached"
         assert action.scenario_id == scenario.id
         assert action.scenario_name == scenario.name
 
-        # A setup turn continues in the same private conversation.
-        assert (await task_chat_service.ensure_task_conversation(task.id)).session_id == session.session_id
+        # Existing history stays readable while new delegation stays blocked.
+        with pytest.raises(TaskChatDenied, match="scenario_attached"):
+            await task_chat_service.ensure_task_conversation(task.id)
 
         read = await task_chat_service.conversation(task.id)
         assert read.session_id == session.session_id
         tabs = await task_chat_service.list_task_conversations()
-        assert [(item["task_id"], item["delegation"]) for item in tabs] == [(task.id, True)]
+        assert [(item["task_id"], item["delegation"]) for item in tabs] == [(task.id, False)]
 
         # The same conversation survives a revision without an analysis step.
         await task_execution_plans.execution_plan_service.publish(task.id, task.version + 1, _collect_plan())
@@ -424,14 +425,13 @@ async def test_task_surface_offers_delegation_for_an_open_task(task_world, monke
     assert action["href"] == f"/web/chat?conversation=task:{plain_id}"
     assert not action.get("scenario") and not action.get("step")
 
-    # An attached scenario keeps the delegation link for the open task.
+    # Attaching a scenario hides the delegation link for the task.
     with actor(world, 0):
         scenario = await _scenario(tenant_id)
         await task_execution_plans.execution_plan_service.publish(plain_id, plain.version, _social_plan(scenario.id))
         surface = await canonical_task_actions(plain_id)
     attached = [a for a in surface["actions"] if a["reference"] == "open_task_chat"]
-    assert len(attached) == 1, "setup chat continues after a scenario is attached"
-    assert attached[0]["conversation"] == f"task:{plain_id}"
+    assert len(attached) == 0, "delegation is unavailable when a scenario is attached"
 
     # Closed work has no delegation link.
     with actor(world, 0):

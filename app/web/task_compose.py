@@ -44,7 +44,8 @@ async def compose_get(request, task_id):
     )
     values["due_date"] = values.pop("due_input")
     values["due_time"] = values.pop("due_time_input")
-    return await _render_create(request, None, None, "cloud", None, task=task, form=values, compose=True)
+    step = (getattr(request, "query_params", {}) or {}).get("step") or "main"
+    return await _render_create(request, None, None, "cloud", None, task=task, form=values, compose=True, step=step)
 
 
 async def save_existing(request, task_id):
@@ -119,6 +120,8 @@ async def save_existing(request, task_id):
                 # Reject unsupported current plans before any replacement.
                 await load_editor_task(task_id)
                 preview = await prepare_plan(session, task, form)
+    is_embedded = form.get("embedded") == "1" or (getattr(request, "query_params", {}) or {}).get("embedded") == "1"
+    close_after_save = form.get("close_after_save") == "1"
     if intent in {"preview", "publish"}:
         if intent == "preview":
             from app.web.task_surface import _render_create
@@ -126,6 +129,13 @@ async def save_existing(request, task_id):
             return await _render_create(
                 request, None, None, "cloud", None, task=task, form=form, compose=True, preview=preview, step="review"
             )
+        if is_embedded:
+            target = (
+                f"/web/tasks/{task_id}?embedded=1&close=1"
+                if close_after_save
+                else f"/web/tasks/{task_id}?embedded=1&edit=1&saved=1#task-editor-summary"
+            )
+            return RedirectResponse(target, status_code=303)
         return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
     if intent == "delegate":
         return await delegate_response(
@@ -134,6 +144,13 @@ async def save_existing(request, task_id):
             is_fresh_assist=not has_substantive_task_input(form, title=task.title, description=task.description),
         )
     # Keep manual save available without granting or requiring AI access.
+    if is_embedded:
+        target = (
+            f"/web/tasks/{task_id}?embedded=1&close=1"
+            if close_after_save
+            else f"/web/tasks/{task_id}?embedded=1&edit=1&saved=1#task-editor-summary"
+        )
+        return RedirectResponse(target, status_code=303)
     return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
 
 

@@ -300,3 +300,9 @@ html.dark .planner-priority--critical { color: #fca5a5; background: #450a0a; }
 .today-drawer-head h2 { font-size: 1.05rem; font-weight: 650; }
 .today-reply-bubble { margin-block: .75rem; padding: .75rem .9rem; border-radius: .75rem;
   background: var(--color-surface-secondary); font-size: .875rem; line-height: 1.5; white-space: pre-wrap; }
+.today-connections-list { display: grid; }
+.today-connection-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: .75rem 1.25rem; padding: .85rem 0; border-top: 1px solid var(--color-border); }
+.today-connection-row:first-child { border-top: 0; padding-top: .25rem; }
+.today-connection-body { flex: 1 1 16rem; min-width: 0; }
+.today-connection-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; flex: none; }

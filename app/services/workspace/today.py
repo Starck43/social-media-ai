@@ -758,6 +758,11 @@ class TodayRepository:
 
         return await statuses_needing_action(user_id)
 
+    async def personal_connections_overview(self, user_id: int) -> list[Any]:
+        from app.services.social.connections import connection_statuses
+
+        return await connection_statuses(user_id)
+
     async def workspace_connections(self, workspace_id: int, limit: int = PROVIDER_LIMIT) -> list[Any]:
         from app.models import WorkspaceConnection
 
@@ -1581,39 +1586,72 @@ class TodayProjection:
         items: list[dict[str, Any]] = []
         errors: list[str] = []
 
-        # 1. Personal OAuth connections needing reauthorization (strictly scoped to current user_id)
+        # 1. Social & personal connections needing setup/reauthorization
+        has_live_overview = hasattr(self.repo, "personal_connections_overview")
         try:
             platform_labels = {"vk": "ВКонтакте", "telegram": "Telegram"}
-            for status in await self.repo.personal_connections(self.user_id):
+            conn_rows = (
+                await self.repo.personal_connections_overview(self.user_id)
+                if has_live_overview
+                else await self.repo.personal_connections(self.user_id)
+            )
+            for status in conn_rows:
                 plat = getattr(status, "platform", None)
                 state = getattr(status, "state", None)
-                if (
-                    plat not in platform_labels
-                    or state not in {"reauth", "missing"}
+                if plat not in platform_labels:
+                    continue
+                if state in {"connected", "renewal_unverified"}:
+                    continue
+                if not has_live_overview and (
+                    state not in {"reauth", "missing"}
                     or not getattr(status, "needs_action", False)
                     or not getattr(status, "can_connect", False)
                 ):
                     continue
-                action_hint = "требуется повторный вход" if state == "reauth" else "подключите доступ"
+                label = platform_labels[plat]
+                if state == "reauth":
+                    title = f"{label} · требуется повторный вход"
+                    summary = "Срок авторизации истёк. Войдите повторно, чтобы возобновить сбор сообщений."
+                    status_label = "Переавторизация"
+                    action_label = "Войти повторно"
+                    action_icon = "refresh"
+                elif state == "runtime_disabled":
+                    title = f"{label} · личный сбор выключен"
+                    summary = getattr(status, "detail", "") or (
+                        "Подключите доступ или разрешённые источники пространства в разделе подключений."
+                    )
+                    status_label = "Отключено"
+                    action_label = "Настроить"
+                    action_icon = ""
+                else:
+                    title = f"{label} · не подключён"
+                    summary = getattr(status, "detail", "") or (
+                        "Соцсеть не подключена. Добавьте подключение в настройках для сбора данных."
+                    )
+                    status_label = "Не подключено"
+                    action_label = "Подключить"
+                    action_icon = ""
                 items.append(
                     {
                         "item_key": f"attention:personal_conn:{self.workspace_id}:{self.user_id}:{plat}:{state}",
                         "kind": "personal_connection",
-                        "title": f"{platform_labels[plat]}: {action_hint}",
-                        "summary": "Личное подключение требует переавторизации.",
-                        "status_label": "Переавторизация" if state == "reauth" else "Не подключено",
+                        "title": title,
+                        "summary": summary,
+                        "status_label": status_label,
+                        "action_label": action_label,
+                        "action_icon": action_icon,
                         "href": "/settings?tab=connections",
                         "chat_url": "/chat",
                         "created_at": "",
-                        "stale_or_unavailable": True,
-                        "marker_label": "Требуется повторный вход",
+                        "stale_or_unavailable": state == "reauth",
+                        "marker_label": "Требуется повторный вход" if state == "reauth" else "Требует подключения",
                     }
                 )
         except Exception:
             errors.append("personal_connections")
             logger.warning("Today personal_connections provider failed", exc_info=True)
 
-        # 2. Workspace connections needing attention (if permitted)
+        # 2. Workspace connections needing attention (and missing mail in live workspaces)
         can_ws_conn = (
             _is_manager_role(self.perms)
             or _can(self.perms, "source", "view")
@@ -1621,11 +1659,15 @@ class TodayProjection:
         )
         if can_ws_conn:
             try:
+                has_mail_conn = False
                 for conn in await self.repo.workspace_connections(self.workspace_id, limit=PROVIDER_LIMIT):
                     if getattr(conn, "tenant_id", None) != self.workspace_id or not _positive_int(
                         getattr(conn, "id", None)
                     ):
                         continue
+                    prov = str(getattr(conn, "provider_id", None) or getattr(conn, "provider_code", None) or "").lower()
+                    if "email" in prov or "mail" in prov:
+                        has_mail_conn = True
                     c_state = str(getattr(conn, "state", "verified") or "verified").lower()
                     err_code = getattr(conn, "last_error_code", None)
                     if c_state == "verified" and not err_code:
@@ -1643,11 +1685,30 @@ class TodayProjection:
                             "title": f"Подключение «{label}» требует проверки",
                             "summary": f"Состояние: {c_state}" + (f" ({err_code})" if err_code else ""),
                             "status_label": "Сбой подключения",
+                            "action_label": "Проверить",
+                            "action_icon": "refresh",
                             "href": "/settings?tab=connections",
                             "chat_url": "/chat",
                             "created_at": _iso_or_empty(getattr(conn, "updated_at", None)),
                             "stale_or_unavailable": True,
                             "marker_label": "Интеграция недоступна",
+                        }
+                    )
+                if has_live_overview and not has_mail_conn:
+                    items.append(
+                        {
+                            "item_key": f"attention:ws_mail_missing:{self.workspace_id}",
+                            "kind": "workspace_connection",
+                            "title": "Почта · не подключена",
+                            "summary": "Рабочая почта или разрешённые папки не подключены. Добавьте подключение в настройках.",
+                            "status_label": "Не подключено",
+                            "action_label": "Подключить почту",
+                            "action_icon": "",
+                            "href": "/settings?tab=connections#conn-ws-email",
+                            "chat_url": "/chat",
+                            "created_at": "",
+                            "stale_or_unavailable": False,
+                            "marker_label": "Почта не подключена",
                         }
                     )
             except Exception:

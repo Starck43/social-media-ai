@@ -32,11 +32,10 @@
                 </span>
                 {% endif %}
             </div>
-            <a class="task-hub-title" href="{{ item.href }}?edit=1#task-editor-summary"
-               data-unified-task-editor data-unified-task-title="{{ item.title }}"
-               title="Нажмите, чтобы сразу редактировать задачу">
+            <a class="task-hub-title" href="{{ item.href }}"
+               {% if _modal %}target="_top"{% endif %}
+               title="Открыть карточку задачи">
                 <span>{{ item.title }}</span>
-                {{ icon('edit', 'task-hub-title-edit-icon') }}
             </a>
         </div>
         <div class="task-hub-row-actions">
@@ -58,7 +57,7 @@
                 {% endif %}
             {% endif %}
 
-            {% if item.delegable %}
+            {% if item.delegable and not (item.get('has_scenario') or item.get('scenario_name')) %}
             <a class="ui-control task-hub-delegate-btn" href="/web/chat?conversation=task:{{ item.id }}" aria-haspopup="dialog" aria-controls="task-chat-drawer"
                data-task-chat-open data-task-chat-title="{{ item.title }}">
                 {{ icon('chat') }}<span>Поручить агенту</span>
@@ -154,12 +153,11 @@
                data-unified-task-editor data-unified-task-title="{{ item.title }}">
                 {{ icon('edit') }}<span>Редактировать параметры</span>
             </a>
-            <a class="task-hub-detail-link" href="{{ item.href }}#task-editor-automation"
+            <a class="task-hub-detail-link" href="{{ item.href }}/automation?step=type"
                data-unified-task-editor data-unified-task-title="{{ item.title }}">
-                {{ icon('bolt') }}<span>Сценарий и расписание</span>
+                {{ icon('sliders') }}<span>Мастер настройки</span>
             </a>
-            <a class="task-hub-detail-link" href="{{ item.href }}"
-               data-unified-task-editor data-unified-task-title="{{ item.title }}">
+            <a class="task-hub-detail-link" href="{{ item.href }}">
                 {{ icon('arrow-right') }}<span>Открыть карточку задачи</span>
             </a>
         </div>

@@ -34,6 +34,34 @@ def _form_checked(request: Request, form, *, repeated=()) -> None:
         raise HTTPException(403, "Invalid form")
 
 
+def _is_embedded(request: Request, form=None) -> bool:
+    if form is not None and form.get("embedded") == "1":
+        return True
+    return (getattr(request, "query_params", None) or {}).get("embedded") == "1"
+
+
+def _task_redirect(
+    task_id: int,
+    *,
+    embedded: bool = False,
+    edit: bool = False,
+    saved: bool = False,
+    close: bool = False,
+) -> RedirectResponse:
+    if not embedded:
+        return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+    params = ["embedded=1"]
+    if close:
+        params.append("close=1")
+    else:
+        if edit:
+            params.append("edit=1")
+        if saved:
+            params.append("saved=1")
+    anchor = "#task-editor-summary" if edit and not close else ""
+    return RedirectResponse(f"/web/tasks/{task_id}?{'&'.join(params)}{anchor}", status_code=303)
+
+
 def _deadline(due_date: str, due_time: str, timezone_name: str):
     """Date-only stays all-day; a time becomes an aware instant in the workspace zone."""
     from datetime import date, datetime
@@ -217,12 +245,16 @@ async def task_hub_edit(
             request, task_id, form=form, error="Проверьте название, дату и параметры задачи.", step="main", status=422
         )
     add_flash(request, "success", "✓ Изменения сохранены.")
-    is_embedded = embedded == "1" or getattr(request, "query_params", {}).get("embedded") == "1"
+    is_embedded = _is_embedded(request, form)
     if return_to and return_to.startswith("/web/tasks"):
         return RedirectResponse(return_to, status_code=303)
-    if is_embedded:
-        return RedirectResponse("/web/tasks", status_code=303)
-    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+    return _task_redirect(
+        task_id,
+        embedded=is_embedded,
+        edit=True,
+        saved=True,
+        close=form.get("close_after_save") == "1",
+    )
 
 
 @router.post("/tasks/{task_id}/deadline")
@@ -291,7 +323,7 @@ async def task_hub_run(
     except (PlannerUnavailable, PlannerConflict, TaskRunAdmissionError, ValueError):
         raise HTTPException(409, "Запуск недоступен; обновите страницу") from None
     add_flash(request, "success", f"Запуск №{getattr(run, 'run_id', '')} принят")
-    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
 
 
 @router.post("/tasks/{task_id}/complete")
@@ -309,10 +341,11 @@ async def task_hub_complete(request: Request, task_id: int = Path(gt=0), expecte
     except (PlannerConflict, ValueError):
         raise HTTPException(409, "Task changed; reload before completing") from None
     add_flash(request, "success", "✓ Задача закрыта")
-    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
 
 
 def _confirm_page(request, task_id, kind, heading, description, lines, action, confirmation, submit, **extra):
+    embedded_editor = bool(extra.pop("embedded_editor", False) or _is_embedded(request))
     return render(
         request,
         "web/task_hub_confirm.html",
@@ -325,6 +358,7 @@ def _confirm_page(request, task_id, kind, heading, description, lines, action, c
         action=action,
         confirmation=confirmation,
         submit=submit,
+        embedded_editor=embedded_editor,
         **extra,
     )
 
@@ -361,6 +395,7 @@ async def task_hub_delete_preview(request: Request, task_id: int = Path(gt=0), s
         preview.confirmation,
         "Удалить задачу",
         delete_scope=scope,
+        embedded_editor=_is_embedded(request, form),
     )
 
 
@@ -430,6 +465,7 @@ async def task_hub_schedule_preview(
         schedule_revision=revision,
         schedule_enabled=enabled,
         expected_version=card["task"]["version"],
+        embedded_editor=_is_embedded(request, form),
     )
 
 
@@ -458,7 +494,7 @@ async def task_hub_schedule_confirm(
     except (PlannerConflict, ValueError):
         raise HTTPException(409, "Задача изменилась; обновите страницу") from None
     add_flash(request, "success", "Расписание включено" if enabling else "Расписание выключено")
-    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
 
 
 @router.post("/tasks/{task_id}/decisions/preview")
@@ -498,6 +534,7 @@ async def task_hub_decision_preview(
         target_revision=preview.get("target_revision"),
         source=preview.get("source"),
         reason_text=preview.get("reason"),
+        embedded_editor=_is_embedded(request, form),
     )
 
 
@@ -526,7 +563,7 @@ async def task_hub_decision_confirm(
     except (PlannerConflict, ValueError):
         raise HTTPException(409, "Подтверждение устарело; повторите решение") from None
     add_flash(request, "success", f"Решение сохранено: {outcome.get('outcome', '')}")
-    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
 
 
 @router.get("/tasks/{task_id}/automation")
@@ -534,7 +571,8 @@ async def task_automation_editor(request: Request, task_id: int = Path(gt=0)):
     from app.web.task_editor import load_editor_task
 
     task, values = await _editor_target(load_editor_task(task_id))
-    return await _render_create(request, None, None, "cloud", None, task=task, form=values)
+    step = (getattr(request, "query_params", None) or {}).get("step") or "type"
+    return await _render_create(request, None, None, "cloud", None, task=task, form=values, step=step)
 
 
 async def _editor_target(operation):
@@ -594,7 +632,7 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
             request, None, None, "cloud", None, form=form, task=task, preview=preview, step="review"
         )
     add_flash(request, "success", "Настройки выполнения сохранены.")
-    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
 
 
 @router.get("/tasks/discovery")
@@ -948,7 +986,13 @@ async def task_quick_create_post(
             is_fresh_assist=not has_substantive_task_input(form, title=title, description=description),
         )
     add_flash(request, "success", "Задача создана. Запуск не начат.")
-    return RedirectResponse(f"/web/tasks/{task.id}", status_code=303)
+    return _task_redirect(
+        task.id,
+        embedded=_is_embedded(request, form),
+        edit=True,
+        saved=True,
+        close=form.get("close_after_save") == "1",
+    )
 
 
 def _editor_error(error):
@@ -1192,6 +1236,7 @@ async def task_hub_closure_preview(
         preview.confirmation,
         "Закрыть задачу" if closing else "Открыть заново",
         reactivate=reactivate if not closing else False,
+        embedded_editor=_is_embedded(request, form),
     )
 
 
@@ -1224,4 +1269,4 @@ async def task_hub_closure_confirm(
     except (PlannerConflict, ValueError):
         raise HTTPException(409, "Подтверждение устарело; повторите действие") from None
     add_flash(request, "success", "✓ Задача закрыта" if operation == "close" else "✓ Задача открыта заново")
-    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)

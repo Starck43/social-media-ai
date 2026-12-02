@@ -28,7 +28,18 @@
 {% endif %}
 {% set values = form_values | default({}, true) %}
 {% set return_href = '/web/tasks/' ~ editing_task.id if editing_task else (cancel_href | default(context.href if context else '/web/tasks')) %}
-{% set task_type = values.get('task_type', 'social' if editing_task else 'manual') %}
+{% set card_return_href = '/web/tasks/' ~ editing_task.id ~ ('?embedded=1&edit=1#task-editor-summary' if embedded_editor else '?edit=1#task-editor-summary') if editing_task else return_href %}
+{% set task_type = values.get('task_type', 'manual') %}
+{% set has_scenario = ((editing_task.get('has_scenario') if editing_task is mapping else (editing_task.has_scenario | default(false))) if editing_task else false) or ((values.get('scenario_id') | default('', true) | string | trim) != '') %}
+{% if not embedded_editor and not editing_task %}
+<div class="task-drawer-top-bar task-drawer-top-bar--create">
+    <div class="task-hub-pills task-editor-tags">
+        <span class="task-hub-pill task-hub-status task-hub-status--todo">{{ icon('clock') }}<span>К выполнению</span></span>
+        <span class="task-hub-pill task-hub-priority task-hub-priority--medium">{{ icon('flag') }}<span>Обычный приоритет</span></span>
+        <span class="task-hub-pill">{{ icon('users') }}<span>Личная</span></span>
+    </div>
+</div>
+{% endif %}
 <section class="task-editor task-editor--panel task-drawer-shell ui-card" aria-label="{{ 'Редактор задачи' if compose_editor else ('Выполнение задачи' if editing_task else 'Новая задача') }}" data-task-create="progressive">
     {% if not embedded_editor %}<nav aria-label="Разделы задач"><a class="task-editor-back-link" href="{{ return_href }}">← {{ 'К задаче' if editing_task else 'Назад' }}</a></nav>{% endif %}
 
@@ -39,9 +50,10 @@
     {% if form_error | default(false) %}<p class="task-editor-error" role="alert">{{ form_error }}</p>{% endif %}
     {% if form_notice | default(false) %}<p class="task-editor-meta" role="status">{{ form_notice }}</p>{% endif %}
 
-    <form method="post" action="{{ (return_href ~ ('/compose' if compose_editor else '/automation') if editing_task else '/web/tasks/new') ~ (editor_query | default('')) }}" data-task-editor data-task-id="{{ editing_task.id if editing_task else '' }}" data-initial-step="{{ edit_step | default('main', true) }}">
+    <form method="post" action="{{ (return_href ~ ('/compose' if compose_editor else '/automation') if editing_task else '/web/tasks/new') ~ (editor_query | default('')) }}" data-task-editor data-task-id="{{ editing_task.id if editing_task else '' }}" data-initial-step="{{ edit_step | default('main', true) }}" data-task-return-card="{{ card_return_href }}"{% if human_fields %} data-track-dirty{% endif %}>
         {% if editing_task %}<input type="hidden" name="expected_version" value="{{ editing_task.version }}">{% endif %}
         {% if plan_preview %}<input type="hidden" name="confirmation" value="{{ plan_preview.confirmation }}">{% endif %}
+        <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         {% if origin %}<input type="hidden" name="origin" value="{{ origin }}"><input type="hidden" name="origin_id" value="{{ origin_id }}">{% endif %}
         {% if boundary %}<input type="hidden" name="boundary" value="{{ boundary }}">{% endif %}
@@ -126,11 +138,11 @@
                 {% endif %}
                 <div class="task-drawer-automation-actions">
                     {% if (automation.platforms or editing_task) and not values.get('plan_readonly') %}
-                    <button class="ui-control" type="button" data-task-go="{{ 'platform' if editing_task and not compose_editor else 'type' }}" aria-label="Настроить выполнение">
-                        {{ icon('bolt') }}<span>Настроить выполнение</span>
+                    <button class="ui-control" type="button" data-task-go="{{ 'platform' if editing_task and not compose_editor else 'type' }}" aria-label="Мастер настройки">
+                        {{ icon('sliders') }}<span>Мастер настройки</span>
                     </button>
                     {% endif %}
-                    {% if (can_assist | default(false)) and human_fields %}
+                    {% if (can_assist | default(false)) and human_fields and not has_scenario %}
                     <button type="submit" name="intent" value="delegate" class="ui-control task-hub-delegate-btn" formnovalidate data-task-delegate>
                         {{ icon('chat') }}<span>Поручить агенту</span>
                     </button>
@@ -154,9 +166,22 @@
         <p class="task-editor-meta">{{ 'Изменения сохраняются в эту же задачу.' if editing_task else 'Дата создания сохранится автоматически. Исполнитель — вы.' }} Сохранение не запускает выполнение.</p>
         <p class="task-editor-error" data-assist-error role="alert" hidden></p>
 
+        <div class="task-drawer-unsaved-prompt" data-unsaved-close-prompt hidden role="alertdialog" aria-label="Несохранённые изменения">
+            <span class="text-sm font-medium">Есть несохранённые изменения. Сохранить перед закрытием?</span>
+            <div class="task-drawer-unsaved-actions">
+                <button type="button" class="ui-button ui-button-primary ui-button-small" data-unsaved-save-close>Сохранить и закрыть</button>
+                <button type="button" class="ui-control ui-button-small" data-unsaved-discard-close>Выйти без сохранения</button>
+                <button type="button" class="ui-button ui-button-quiet ui-button-small" data-unsaved-stay>Остаться</button>
+            </div>
+        </div>
+
         <footer class="task-editor-footer" data-task-step="main">
-            {% if human_fields %}<button class="ui-button ui-button-primary" type="submit" name="intent" value="save" data-task-save aria-label="Сохранить · Создать задачу">{{ icon('check') }}<span>{{ 'Сохранить изменения' if editing_task else 'Создать задачу' }}</span></button>{% endif %}
-            <a class="ui-control" href="{{ return_href }}"{% if embedded_editor %} target="_top"{% endif %}>Отмена</a>
+            {% if human_fields %}<button class="ui-button ui-button-primary" type="submit" name="intent" value="save" data-task-save aria-label="Сохранить · Создать задачу">{{ icon('check') }}<span>{{ 'Сохранить изменения' if editing_task else 'Сохранить' }}</span></button>{% endif %}
+            {% if embedded_editor %}
+            <button type="button" class="ui-control" data-drawer-close>Закрыть</button>
+            {% else %}
+            <a class="ui-control" href="{{ return_href }}" data-drawer-close>Закрыть</a>
+            {% endif %}
         </footer>
         <footer class="task-editor-footer" data-task-step="options" hidden>
             <button class="ui-button ui-button-primary" type="button" data-task-go="main" data-task-done>Готово</button>

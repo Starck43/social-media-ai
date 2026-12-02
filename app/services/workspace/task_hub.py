@@ -211,8 +211,15 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
     ids = [item.id for item in items]
     latest = await _latest_runs(session, ids)
     next_runs = await _next_runs(session, ids)
-    delegable = await _delegable(session, [item.id for item in items if item.status in OPEN_STATUSES])
     scenarios = await _task_scenarios(session, identity, ids)
+    delegable = await _delegable(
+        session,
+        [
+            item.id
+            for item in items
+            if item.status in OPEN_STATUSES and not scenarios.get(item.id, {}).get("has_scenario", False)
+        ],
+    )
     editable = {row.id for row in rows if await task_service._can_edit(session, row, identity)}
     return [
         {
@@ -386,11 +393,16 @@ async def card(task_id, *, perms=None, boundary="cloud"):
                 .order_by(TaskParticipant.role, User.id)
             )
         )
+        scenarios = await _task_scenarios(session, identity, [item.id])
+        sc_info = scenarios.get(item.id, {})
         summary = {
             **item.model_dump(),
             **_labels(item),
             "href": f"/web/tasks/{item.id}",
             "can_share": task_service._can_share(row, identity),
+            "has_scenario": sc_info.get("has_scenario", False),
+            "scenario_name": sc_info.get("scenario_name", ""),
+            "run_revision": sc_info.get("run_revision"),
             "trigger": (
                 {
                     "enabled": trigger.enabled,

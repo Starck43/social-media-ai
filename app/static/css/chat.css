@@ -673,6 +673,23 @@ dialog.shell-right-panel.chat-task-drawer[open] {
     margin: 0;
     background: var(--color-surface);
 }
+.chat-task-saved {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 18px;
+    border-bottom: 1px solid var(--color-border);
+    background: var(--ui-accent-soft);
+    color: var(--color-text);
+    font-size: 13px;
+}
+.chat-task-saved[hidden] {
+    display: none;
+}
+.chat-task-saved span {
+    margin-right: auto;
+}
 .chat-task-drawer-frame {
     width: 100%;
     flex: 1 1 auto;

@@ -264,6 +264,41 @@ async def _confirmation_pending(session_id: int | None) -> bool:
     )
 
 
+async def _clear_saved_task_marker(session_id: int | None) -> None:
+    """Drop an unconsumed receipt from an earlier, interrupted response."""
+    if session_id is None:
+        return
+    from app.models.managers.agent_session_manager import agent_sessions
+
+    await agent_sessions.patch_state(session_id, {"task_saved": None})
+
+
+async def _consume_saved_task(scope: ChatScope) -> dict | None:
+    """Read-and-clear the receipt of a task write that just committed.
+
+    The runtime writes it only after a confirmed task tool succeeds; the drawer
+    uses it for one offer to return to the card. It carries no authority and is
+    removed by the read, so a reload cannot replay the prompt.
+    """
+    if not scope.is_task or scope.session_id is None:
+        return None
+    from app.models import AgentSession
+    from app.models.managers.agent_session_manager import agent_sessions
+
+    row = await AgentSession.objects.get(id=scope.session_id)
+    marker = (row.state or {}).get("task_saved") if row is not None else None
+    if not isinstance(marker, dict):
+        return None
+    await agent_sessions.patch_state(scope.session_id, {"task_saved": None})
+    if marker.get("task_id") != scope.task_id:
+        return None
+    return {
+        "task_id": scope.task_id,
+        "title": scope.title,
+        "href": f"/web/tasks/{scope.task_id}",
+    }
+
+
 def _valid_chat_actor(request: Request) -> tuple[Any, int] | None:
     """Verify concrete integer user.id and tenant_id on the request state."""
     user = getattr(request.state, "web_user", None)
@@ -765,6 +800,8 @@ async def chat_send(
                 + "(scope='occurrence', expected_version из work_task_get), чтобы задать понятные title и description, "
                 + "и сохрани параметры через work_task_editor_draft. "
                 + "После work_task_edit / work_task_editor_draft / work_task_publish прямо сообщи, что именно сохранено в задаче. "
+                + "Не показывай в ответе служебные имена инструментов и коды статусов "
+                + "(todo, in_progress): говори по-русски о результате. "
                 + "Не создавай дубликат через work_task_create; подключения, оплата и запуск требуют отдельных разрешений.]\n"
                 + text
             )
@@ -824,6 +861,12 @@ async def chat_send(
 
     from app.agent.runtime import LIMIT_REACHED_PREFIX, handle_web_message
 
+    # A receipt left by an interrupted response must not reappear later. The
+    # runtime writes a fresh one during this turn when a task write commits.
+    saved_task = None
+    if scope.is_task:
+        await _clear_saved_task_marker(scope.session_id)
+
     # The runtime reloads the owner membership before it admits a paid turn.
     try:
         extra_kwargs: dict = {}
@@ -870,6 +913,8 @@ async def chat_send(
         # "A waiting confirmation" is a question the owner must answer, not a
         # missing answer: the client must not add the "no text" notice on top.
         awaiting = await _confirmation_pending(scope.session_id)
+        if scope.is_task:
+            saved_task = await _consume_saved_task(scope)
         if is_ajax:
             return JSONResponse(
                 {
@@ -877,6 +922,7 @@ async def chat_send(
                     "conversation": _scope_public(scope),
                     "conversation_value": _conversation_value(scope),
                     "conversation_tabs": await _conversation_tabs(user.id),
+                    "saved_task": saved_task,
                     "warning": (
                         "Агент завершил обработку без текстового ответа. "
                         "Проверьте результат действия или уточните запрос."

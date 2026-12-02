@@ -220,6 +220,99 @@ def _format_tool_result(name: str, result: Any) -> str:
         return str(result)
 
 
+# Confirmed task writes name their outcome in one owner-facing sentence. The
+# task row carries its own `status` (todo/in_progress/done) and a tool name;
+# neither belongs in the chat next to a completed action.
+_WORK_TASK_RECEIPTS = {
+    "work_task_create": "задача создана",
+    "work_task_edit": "задача обновлена",
+    "work_task_editor_draft": "черновик настроек сохранён",
+    "work_task_publish": "план выполнения сохранён",
+    "work_task_complete": "работа по задаче завершена",
+    "work_task_close": "задача закрыта",
+    "work_task_reopen": "задача открыта",
+    "work_task_schedule": "расписание обновлено",
+    "work_task_delete": "задача удалена",
+    "work_task_decide": "решение сохранено",
+    "work_task_run": "запуск запрошен",
+}
+# A confirmed write that leaves a task card worth returning to; a launch or a
+# deletion does not, so neither offers the return.
+TASK_SAVE_TOOLS = frozenset(_WORK_TASK_RECEIPTS) - {"work_task_run", "work_task_delete"}
+_WORK_TASK_ACTIONS = {
+    "work_task_get": "прочитать задачу",
+    "work_task_preview": "проверить план задачи",
+    "work_task_create": "создать задачу",
+    "work_task_edit": "обновить задачу",
+    "work_task_editor_draft": "сохранить черновик настроек",
+    "work_task_publish": "сохранить план выполнения",
+    "work_task_complete": "завершить задачу",
+    "work_task_close": "закрыть задачу",
+    "work_task_reopen": "открыть задачу",
+    "work_task_schedule": "изменить расписание",
+    "work_task_delete": "удалить задачу",
+    "work_task_decide": "сохранить решение",
+    "work_task_run": "запустить задачу",
+}
+_WORK_TASK_ERROR_REASONS = {
+    "work_task_unavailable": "задача недоступна",
+    "work_task_denied": "нет прав на изменение этой задачи",
+    "work_task_stale": "задача изменилась — обновите данные и повторите",
+    "work_task_invalid_request": "проверьте поля и повторите",
+}
+# `call_tool` re-raises the toolset's English envelope; map it back to its code.
+_WORK_TASK_ERRORS_BY_MESSAGE = {
+    "Work task unavailable": "work_task_unavailable",
+    "Permission denied": "work_task_denied",
+    "The task changed; reload it": "work_task_stale",
+    "Invalid work task request": "work_task_invalid_request",
+}
+
+
+def _work_task_done_line(name: str, result: dict) -> str:
+    receipt = _WORK_TASK_RECEIPTS.get(name, "действие по задаче выполнено")
+    title = result.get("title")
+    if name in {"work_task_create", "work_task_edit"} and isinstance(title, str) and title.strip():
+        return f"Готово · {receipt}: «{title.strip()}»"
+    return f"Готово · {receipt}"
+
+
+def _work_task_error_line(name: str, result: dict) -> str:
+    action = _WORK_TASK_ACTIONS.get(name, "выполнить действие")
+    reason = _WORK_TASK_ERROR_REASONS.get(str(result.get("code") or ""), "повторите действие или уточните запрос")
+    return f"Не удалось · {action}: {reason}"
+
+
+def _tool_failure_line(name: str, error: BaseException) -> str:
+    """A task tool's bounded error, without the tool id in the transcript.
+
+    `call_tool` turns a handler's `{error, code}` envelope into a `ToolError`
+    whose text is the English message. For task tools that text already has a
+    Russian owner-facing equivalent; other tools keep their existing line.
+    """
+    if name.startswith("work_task_"):
+        code = _WORK_TASK_ERRORS_BY_MESSAGE.get(str(error))
+        return _work_task_error_line(name, {"code": code} if code else {})
+    return f"Ошибка выполнения {name}: {error}"
+
+
+def _saved_task_marker(name: str, args: dict, result: Any) -> dict | None:
+    """What the drawer needs to offer the task card after one successful write."""
+    if name not in TASK_SAVE_TOOLS or not isinstance(result, dict) or result.get("error"):
+        return None
+    # A create names the new task in its result; every other write names it in
+    # its arguments. Neither value is trusted for authorization, only for the
+    # link the owner already owns.
+    candidate = args.get("task_id", result.get("task_id", result.get("id")))
+    try:
+        task_id = int(candidate)
+    except (TypeError, ValueError):
+        return None
+    if task_id <= 0:
+        return None
+    return {"task_id": task_id, "at": datetime.now(timezone.utc).isoformat()}
+
+
 def _done_line(name: str, result: Any, body: str) -> str:
     """One line for a confirmed action: what happened, or the error itself.
 
@@ -227,6 +320,10 @@ def _done_line(name: str, result: Any, body: str) -> str:
     model as the tool row, so the answer can build on it without the owner
     reading the payload first.
     """
+    if isinstance(result, dict) and name.startswith("work_task_"):
+        if result.get("error"):
+            return _work_task_error_line(name, result)
+        return _work_task_done_line(name, result)
     status = result.get("status") if isinstance(result, dict) else None
     if isinstance(status, str) and status:
         labels = {
@@ -784,10 +881,16 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
                 # The owner pressed a button; they do not need the tool's raw
                 # JSON echoed back as a message before the model's answer.
                 seed = _done_line(pending["name"], result, body)
+                marker = _saved_task_marker(pending["name"], pending.get("args") or {}, result)
+                if marker is not None:
+                    # The task conversation reads this once after the turn and
+                    # offers the return to the task card. It is not an authority
+                    # for anything else, so a stale marker changes no data.
+                    await _patch_session_state(session, {"task_saved": marker})
             except Exception as e:  # noqa: BLE001
                 _log_runtime_failure(logging.WARNING, "agent_confirmed_tool_failed", e)
                 body = str(e)
-                seed = f"Ошибка выполнения {pending['name']}: {e}"
+                seed = _tool_failure_line(pending["name"], e)
             # Overwrite the staged «Требуется подтверждение» tool row so a
             # resumed model loop sees the tool as executed, not still pending.
             await _write_tool_result(session, pending, body)
@@ -1083,6 +1186,8 @@ async def _dispatch_or_stage(
             return _format_tool_result(name, result), False
         except Exception as e:  # existing handler-error semantics; global redaction is separate
             _log_runtime_failure(logging.WARNING, "agent_tool_failed", e)
+            if name.startswith("work_task_"):
+                return _tool_failure_line(name, e), False
             return f"Tool error: {e}", False
 
 

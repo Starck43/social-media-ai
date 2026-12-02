@@ -5,6 +5,7 @@ unfinished automation input. They confer neither connector access nor run consen
 """
 
 import json
+from collections.abc import Mapping
 
 from sqlalchemy import select
 
@@ -37,20 +38,48 @@ FIELDS = frozenset("""
     """.split())
 
 
+def _draft_value(value):
+    """One form value from a browser form or the agent's JSON arguments.
+
+    A form sends strings; the model sends the same values as JSON, where a
+    scenario id or a day count is a number. Both describe one draft, so a
+    scalar is coerced to its form text instead of rejecting the whole request.
+    Containers and other objects stay invalid.
+    """
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return str(int(value)) if value.is_integer() else str(value)
+    return value
+
+
 def clean_fields(form):
-    fields = {key: form[key] for key in sorted(FIELDS) if key in form}
-    if hasattr(form, "getlist"):
-        fields["source_ids"] = form.getlist("source_ids")
-    raw = json.dumps(fields, ensure_ascii=False)
-    if len(raw.encode()) > 24000 or any(
-        not isinstance(value, (str, list))
-        or (isinstance(value, list) and (len(value) > 100 or any(not isinstance(x, str) for x in value)))
-        for value in fields.values()
-    ):
+    if not isinstance(form, Mapping):
         raise ValueError("invalid_editor_draft")
-    for key, value in list(fields.items()):
+    raw_fields = {key: form[key] for key in sorted(FIELDS) if key in form}
+    if hasattr(form, "getlist"):
+        raw_fields["source_ids"] = form.getlist("source_ids")
+    fields: dict[str, str | list[str]] = {}
+    for key, value in raw_fields.items():
+        if value is None:
+            continue
         if isinstance(value, list):
-            fields[key] = [str(item) for item in value]
+            if len(value) > 100:
+                raise ValueError("invalid_editor_draft")
+            items = [_draft_value(item) for item in value]
+            if any(not isinstance(item, str) for item in items):
+                raise ValueError("invalid_editor_draft")
+            fields[key] = items
+            continue
+        value = _draft_value(value)
+        if not isinstance(value, str):
+            raise ValueError("invalid_editor_draft")
+        fields[key] = value
+    raw = json.dumps(fields, ensure_ascii=False)
+    if len(raw.encode()) > 24000:
+        raise ValueError("invalid_editor_draft")
     # Payment consent is deliberately excluded. A draft can never restore it.
     return fields
 

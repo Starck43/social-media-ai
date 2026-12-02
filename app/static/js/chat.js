@@ -32,6 +32,7 @@ function chatApp() {
             conversationTabs: window.__chatConversationTabs || [],
             conversationRequest: 0,
             conversationLoading: false,
+            savedTask: null,
             isEmbedded: new URLSearchParams(window.location.search).get('embedded') === '1' || window.parent !== window,
             sendToken: 0,
             awaitingConfirmation: Boolean(window.__chatAwaitingConfirmation),
@@ -914,6 +915,7 @@ function chatApp() {
                 this.messages = [];
                 this.awaitingConfirmation = false;
                 this.confirmation = null;
+                this.savedTask = null;
                 const url = next === 'main' ? '/web/chat' : '/web/chat?conversation=' + encodeURIComponent(next);
                 try {
                     const response = await fetch(url, {
@@ -940,6 +942,10 @@ function chatApp() {
                     this.awaitingConfirmation = Boolean(data.awaiting_confirmation);
                     this.attachments = [];
                     this.confirmation = null;
+                    this.savedTask = null;
+                    if (window.parent !== window) {
+                        window.parent.postMessage({ type: 'task-chat-clear-saved' }, window.location.origin);
+                    }
                     this.notice = data.conversation.available === false ? (data.conversation.reason || 'Разговор недоступен.') : '';
                     window.history.replaceState({}, '', url);
                     this.restoreDraft();
@@ -1085,11 +1091,20 @@ ${text}`
                     if (data.conversation) this.conversation = data.conversation
                     if (data.conversation_tabs) this.conversationTabs = data.conversation_tabs
                     this.awaitingConfirmation = Boolean(data.awaiting_confirmation);
+                    this.savedTask = data.saved_task || null;
                     if (window.parent !== window && this.conversation?.kind === 'task') {
                         window.parent.postMessage(
                             { type: 'task-chat-turn', conversation: this.conversationParam() },
                             window.location.origin,
                         );
+                        if (this.savedTask) {
+                            // The drawer owns the dialog: it offers the return to
+                            // the task card and closes itself on acceptance.
+                            window.parent.postMessage(
+                                { type: 'task-chat-saved', ...this.savedTask },
+                                window.location.origin,
+                            );
+                        }
                     }
                     if (data.warning) this.notice = data.warning
                     else if (data.awaiting_confirmation) {

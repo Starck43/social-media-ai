@@ -340,6 +340,11 @@
             <button type="button" @click="performConfirmation()" :disabled="pending">Подтвердить</button>
             <button type="button" @click="confirmation = null">Отмена</button>
         </div>
+        <p x-show="savedTask && !isEmbedded" x-cloak class="chat-notice" role="status" data-chat-saved-task>
+            <span>Задача сохранена.</span>
+            <a :href="savedTask?.href || '/web/tasks'">Вернуться к задаче</a>
+            <button type="button" @click="savedTask = null" aria-label="Скрыть сообщение">×</button>
+        </p>
         <p x-show="awaitingConfirmation" x-cloak class="chat-notice" role="status">Помощник ждёт подтверждения. Ответьте на его вопрос перед сменой задачи.</p>
         <p x-show="draftNotice" x-cloak class="chat-notice" role="status" x-text="draftNotice"></p>
         <!-- Composer -->

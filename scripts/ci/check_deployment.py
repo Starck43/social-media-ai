@@ -458,6 +458,7 @@ def staging_env(password: str | None = None, database_host: str = "db", placehol
         "ENVIRONMENT": "production",
         "DEBUG": "false",
         "SECRET_KEY": signing_key,
+        "PUBLIC_BASE_URL": "https://staging.example.com",
         "CREDENTIALS_KEY": key,
         "BACKEND_CORS_ORIGINS": "[]",
         "POSTGRES_USER": "staging",

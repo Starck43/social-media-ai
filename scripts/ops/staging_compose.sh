@@ -32,7 +32,7 @@ for raw in Path(sys.argv[1]).read_text().splitlines():
         raise SystemExit("Invalid .env.staging assignment; refusing to start.")
     values[key.strip()] = value.strip()
 required = {
-    "ENVIRONMENT", "DEBUG", "SECRET_KEY", "CREDENTIALS_KEY",
+    "ENVIRONMENT", "DEBUG", "SECRET_KEY", "PUBLIC_BASE_URL", "CREDENTIALS_KEY",
     "BACKEND_CORS_ORIGINS", "POSTGRES_USER", "POSTGRES_PASSWORD",
     "POSTGRES_DB", "POSTGRES_URL", "DB_SCHEMA", "DB_POOL", "REDIS_URL",
     "DOCKER_SUBNET", "NGINX_CONTAINER_IP", "SCHEDULER_ENABLED",

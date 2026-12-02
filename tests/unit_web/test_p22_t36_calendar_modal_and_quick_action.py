@@ -262,7 +262,8 @@ def test_list_and_calendar_share_chrome_and_calendar_reuses_list_item_card_in_mo
     for html in (list_html, cal_html):
         assert "data-unified-task-editor" in html
         assert "Новая задача" in html
-        assert "Создать с агентом" in html
+        assert "Создать с агентом" not in html
+        assert "/web/tasks/new?assist=1" not in html
         assert "Список" in html and "Календарь" in html
         assert "Мои" in html and "Команда" in html
         assert 'name="status"' in html and 'name="priority"' in html

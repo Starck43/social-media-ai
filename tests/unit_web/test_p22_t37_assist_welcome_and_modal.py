@@ -128,7 +128,7 @@ def test_modal_header_icon_only_back_no_premature_saved_task_and_no_bloat_paddin
     assert "Задача сохранена. Обсудите детали с агентом" not in create_tpl
     assert "Открыть сохранённую задачу" not in create_tpl
     assert (
-        '<a class="ui-button" data-saved-task target="_top" {% if not editing_task %}hidden{% endif %}>Открыть задачу</a>'
+        '<a class="ui-button" data-saved-task target="_top" {% if not _has_real_saved_task %}hidden{% endif %}>Открыть задачу</a>'
         in create_tpl
     )
 

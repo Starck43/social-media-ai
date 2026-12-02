@@ -254,10 +254,6 @@
             input?.addEventListener("input", () => time.setCustomValidity(""));
         }
         showStep(form.dataset.initialStep, form.dataset.initialStep !== "main");
-        if (new URL(window.location.href).searchParams.get("assist") === "1") {
-            const delegate = form.querySelector("[data-task-delegate]");
-            if (delegate) form.requestSubmit(delegate);
-        }
     }
 })();
 

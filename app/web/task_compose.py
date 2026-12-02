@@ -128,9 +128,29 @@ async def save_existing(request, task_id):
             )
         return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
     if intent == "delegate":
-        return await delegate_response(task, form)
+        return await delegate_response(
+            task,
+            form,
+            is_fresh_assist=not has_substantive_task_input(form, title=task.title, description=task.description),
+        )
     # Keep manual save available without granting or requiring AI access.
     return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+
+
+PLACEHOLDER_ASSIST_TITLES = ("Новая задача — уточнить с агентом", "Новая задача")
+
+
+def has_substantive_task_input(form, *, title: str | None = None, description: str | None = None) -> bool:
+    """Return True only when title, description, or execution settings carry real intent (ignoring metadata defaults)."""
+    raw_title = (form.get("title", "") if title is None else title) or ""
+    clean_title = raw_title.strip()
+    if clean_title and clean_title not in PLACEHOLDER_ASSIST_TITLES:
+        return True
+    raw_desc = (form.get("description", "") if description is None else description) or ""
+    if raw_desc.strip():
+        return True
+    has_sources = bool(form.getlist("source_ids")) if hasattr(form, "getlist") else bool(form.get("source_ids"))
+    return bool((form.get("queries") or "").strip() or (form.get("scenario_id") or "").strip() or has_sources)
 
 
 async def _workspace_assist_experience(current_task_id: int) -> dict[str, list[str]]:
@@ -250,6 +270,17 @@ async def delegate_response(task, form, *, is_fresh_assist: bool = False):
     if is_fresh_assist:
         welcome = _build_assist_welcome(await _workspace_assist_experience(task.id))
         await seed_assist_welcome(task.id, welcome)
+    raw_title = (getattr(task, "title", "") or "").strip()
+    raw_desc = (getattr(task, "description", "") or "").strip()
+    if raw_title and raw_title not in PLACEHOLDER_ASSIST_TITLES:
+        substantive_prompt = f"Помоги проработать и настроить задачу «{raw_title[:200]}»."
+        if raw_desc:
+            substantive_prompt += f" Описание: {raw_desc[:400]}"
+    elif raw_desc:
+        substantive_prompt = f"Помоги оформить и настроить задачу по описанию: {raw_desc[:400]}"
+    else:
+        substantive_prompt = "Помоги завершить настройку этой задачи на основе выбранных параметров."
+
     return JSONResponse(
         {
             "task_id": task.id,
@@ -258,14 +289,6 @@ async def delegate_response(task, form, *, is_fresh_assist: bool = False):
             "manual_href": f"/web/tasks/{task.id}/compose?embedded=1",
             "card_href": f"/web/tasks/{task.id}",
             "is_fresh_assist": is_fresh_assist,
-            "prompt": (
-                ""
-                if is_fresh_assist
-                else (
-                    "Помоги завершить настройку этой задачи. "
-                    "Прочитай сохранённые поля через work_task_get и если чего-то не хватает, "
-                    "задай один конкретный вопрос (с вариантами ответа); когда цель ясна — обнови название и описание этой задачи."
-                )
-            ),
+            "prompt": "" if is_fresh_assist else substantive_prompt,
         }
     )

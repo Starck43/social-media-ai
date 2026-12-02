@@ -313,6 +313,67 @@ provider availability: it returns an empty list only when the provider confirms
 the calendar is empty, reports `sync_required` when events need initial indexing,
 and reports the source unavailable when it cannot verify the provider.
 
+Yandex Disk browser authorization is available in Settings → My connections when
+the deployment supplies `YANDEX_DISK_CLIENT_ID` and `YANDEX_DISK_CLIENT_SECRET`
+for a Yandex OAuth application registered for `cloud_api:disk.read` only.
+Register the exact callback `<PUBLIC_BASE_URL>/app/settings/yandex-connections/oauth/callback`.
+Use an HTTPS origin, or a registered loopback HTTP origin for local development.
+The app asks for explicit consent, verifies the selected folder and stores the
+access token encrypted using the existing credentials key. The permission at
+Yandex can cover the disk. The app applies its read-only policy to the selected
+folder. A successful folder check records access at setup time. When the access
+token expires, connect again and disconnect the previous entry. Disconnecting
+deletes the local token; the account holder can revoke the grant in Yandex ID.
+OAuth authorization and folder selection must finish in the same application
+process and browser session within ten minutes of starting OAuth. The access
+token lives in that process until selection, cancellation, failure or expiry.
+A restart requires starting setup again.
+
+Mail.ru Cloud uses the fixed HTTPS authority `webdav.cloud.mail.ru`. Users
+enter their account and an external app password, verify access, then confirm a
+folder. Choose `Полный доступ к Облаку (WebDAV)` in Mail.ru's app-password
+settings. If a newly issued WebDAV password is still refused, full access to
+mail, cloud and calendar is an optional fallback that grants additional rights.
+The connector sends only bounded WebDAV metadata requests. If a folder response
+exceeds 256 KiB, select another folder or split its contents into subfolders in
+Mail.ru Cloud. The app
+password is held in process memory during selection (ten minutes maximum), then
+stored encrypted only after confirmation. Disconnecting deletes the local
+credential; the account holder can revoke it in Mail.ru. Both pickers require
+a single application process or routing that keeps the whole setup on one
+process.
+
+### Registering the Yandex application
+
+The flow refuses to start unless all three values are present, so the Settings
+button appears only after the application exists:
+
+1. Open <https://oauth.yandex.ru/client/new/> (not the `/client/new/id/` link: that
+   creates the API-only type and offers no user permissions). Choose the type
+   **Для авторизации пользователей**; the type cannot be changed later.
+2. Name: the product name a user recognises on the consent screen, plus icon and a
+   reachable contact email.
+3. Platform **Веб-сервисы**, Redirect URI exactly
+   `<PUBLIC_BASE_URL>/app/settings/yandex-connections/oauth/callback`. Scheme,
+   host, port and path must match; query and fragment are ignored. Add a separate
+   local-development URI if needed — the console may reject plain loopback HTTP, and
+   in that case test locally with a manually issued token instead.
+4. Доступ к данным: tick only **«Чтение всего Диска»** (`cloud_api:disk.read`).
+   The application compares the granted scope to that exact single value and
+   refuses any additional permission, so `cloud_api:disk.info`, `write` or
+   `app_folder` break the connection with «Яндекс не подтвердил доступ на чтение».
+5. Create the application and copy **ClientID** and **ClientSecret** into
+   `YANDEX_DISK_CLIENT_ID` / `YANDEX_DISK_CLIENT_SECRET`, with `PUBLIC_BASE_URL` set
+   to the bare origin (scheme + host + optional port, no path — a path silently
+   disables the OAuth form). Restart the runtime.
+6. Unverified services show users a warning on the consent screen and have
+   verification requirements; check the application's status in the console before
+   promising the one-button experience to real users.
+
+The access token is not refreshed: when it expires, the user connects again and
+disables the previous entry. Rotating the application secret requires no user
+action; existing tokens stay valid until the user revokes the grant.
+
 Planner-to-calendar writes use the existing `calendar.event_write.v1` business
 capability, which is disabled by default. Set
 `CALENDAR_EVENT_WRITE_ENABLED=true` to enable it after review. Set

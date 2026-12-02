@@ -100,7 +100,7 @@ class JobReplayRouteTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_replay_enqueues_new_job_and_launches_without_waiting(self):
         response = await self.source.job_run(self.request, 7, token="csrf", tenant_id=31)
-        self.assertEqual((response.url, response.status_code), ("/app/jobs", 302))
+        self.assertEqual((response.url, response.status_code), ("/jobs", 302))
         self.enqueue.assert_awaited_once_with(7, initiated_by_user_id=9)
         self.launch.assert_called_once_with(8, allow_retry=False)
         self.assertIn("исходный job #7 сохранён", self.flashes[-1][1])

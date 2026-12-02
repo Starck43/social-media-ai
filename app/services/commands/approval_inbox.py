@@ -563,7 +563,7 @@ def format_bot_decision_link(command_id: int, *, capability: str | None = None) 
     """Return the web decision link structure for bot notifications (no in-bot approve buttons)."""
     cid = int(command_id)
     label = CAPABILITY_LABELS_RU.get(capability or "", "Команда записи")
-    url = f"/app/commands/{cid}"
+    url = f"/commands/{cid}"
     return {
         "command_id": cid,
         "url": url,
@@ -866,7 +866,7 @@ class ApprovalInboxService:
             reconcile_hint=_get_field(cmd, "reconcile_hint"),
             outcome_summary=outcome_summary,
             targets=projected_targets,
-            authoritative_url=f"/app/commands/{cmd_id}",
+            authoritative_url=f"/commands/{cmd_id}",
             api_url=f"/api/v1/commands/{cmd_id}",
             bot_decision_link=format_bot_decision_link(cmd_id, capability=capability),
         )

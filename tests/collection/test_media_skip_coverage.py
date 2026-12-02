@@ -1,4 +1,4 @@
-"""Actual media/analyzer/storage/dedup with local doubles; no DB/app/providers.
+"""Actual media/analyzer/storage/dedup with local doubles; no DB/providers.
 
 Run: python tests/test_media_skip_coverage.py
 Historical modules supply fixture setup only; no historical test discovery.

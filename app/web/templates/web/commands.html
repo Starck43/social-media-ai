@@ -25,7 +25,7 @@
         ('failed', 'Ошибка'),
         ('unknown', 'Требуют сверки')
       ] %}
-      <a href="/app/commands{% if key != 'all' %}?status={{ key }}{% endif %}"
+      <a href="/commands{% if key != 'all' %}?status={{ key }}{% endif %}"
          {% if current_filter == key %}aria-current="page"{% endif %}
          class="rounded-md px-2.5 py-1 font-medium border {% if current_filter == key %}border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-200{% else %}border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300{% endif %}">
         {{ label }}
@@ -45,7 +45,7 @@
           Источник: {{ selected_item.source_label }} · Инициатор: {{ selected_item.requester_label }} · Версия: v{{ selected_item.capability_version }}
         </p>
       </div>
-      <a href="/app/commands" class="text-xs font-medium text-cyan-700 dark:text-cyan-400 hover:underline">← Ко всем командам</a>
+      <a href="/commands" class="text-xs font-medium text-cyan-700 dark:text-cyan-400 hover:underline">← Ко всем командам</a>
     </div>
 
     <dl class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
@@ -86,7 +86,7 @@
 
     <div class="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
       {% if selected_item.can_approve %}
-      <form method="post" action="/app/commands/{{ selected_item.id }}/approve" class="inline-flex items-center gap-2" data-approve-form>
+      <form method="post" action="/commands/{{ selected_item.id }}/approve" class="inline-flex items-center gap-2" data-approve-form>
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="expected_payload_hash" value="{{ selected_item.payload_hash }}">
         <button type="submit"
@@ -97,7 +97,7 @@
       </form>
       {% endif %}
       {% if selected_item.can_reject %}
-      <form method="post" action="/app/commands/{{ selected_item.id }}/reject" class="inline-flex items-center gap-2" data-reject-form>
+      <form method="post" action="/commands/{{ selected_item.id }}/reject" class="inline-flex items-center gap-2" data-reject-form>
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="expected_payload_hash" value="{{ selected_item.payload_hash }}">
         <input type="hidden" name="reason" value="user_rejected">
@@ -128,7 +128,7 @@
         {% for item in items %}
         <tr data-approval-row="command:{{ item.id }}" data-status="{{ item.status | default(item.state) }}">
           <td class="px-4 py-3 align-top font-mono text-xs">
-            <a href="{{ item.authoritative_url | default('/app/commands/' ~ item.id) }}"
+            <a href="{{ item.authoritative_url | default('/commands/' ~ item.id) }}"
                class="font-semibold text-cyan-700 dark:text-cyan-400 hover:underline"
                aria-label="Открыть карточку решения #{{ item.id }}">
               #{{ item.id }}
@@ -168,7 +168,7 @@
           <td class="px-4 py-3 align-top text-xs">
             <div class="flex flex-wrap items-center gap-1.5">
               {% if item.can_approve %}
-              <form method="post" action="/app/commands/{{ item.id }}/approve" class="inline">
+              <form method="post" action="/commands/{{ item.id }}/approve" class="inline">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <input type="hidden" name="expected_payload_hash" value="{{ item.payload_hash }}">
                 <button type="submit"
@@ -179,7 +179,7 @@
               </form>
               {% endif %}
               {% if item.can_reject %}
-              <form method="post" action="/app/commands/{{ item.id }}/reject" class="inline">
+              <form method="post" action="/commands/{{ item.id }}/reject" class="inline">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <input type="hidden" name="expected_payload_hash" value="{{ item.payload_hash }}">
                 <input type="hidden" name="reason" value="user_rejected">
@@ -190,7 +190,7 @@
                 </button>
               </form>
               {% endif %}
-              <a href="{{ item.authoritative_url | default('/app/commands/' ~ item.id) }}"
+              <a href="{{ item.authoritative_url | default('/commands/' ~ item.id) }}"
                  class="rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800">
                 Открыть
               </a>

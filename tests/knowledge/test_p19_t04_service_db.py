@@ -452,7 +452,7 @@ async def test_real_web_session_csrf_and_approval_forms(approval_world):
         transport=ASGITransport(app=app), base_url="https://testserver.invalid", follow_redirects=False
     ) as client:
         client.cookies.set("session", session_cookie(world.users[0], world.tenants[0].id), domain="testserver.invalid")
-        page = await client.get(f"/app/documents/manage/{doc.id}?boundary=cloud")
+        page = await client.get(f"/documents/manage/{doc.id}?boundary=cloud")
         assert page.status_code == 200, page.text
         assert "не является электронной подписью" in page.text
         key = re.search(r'name="idempotency_key" value="([^"]+)"', page.text).group(1)
@@ -464,16 +464,16 @@ async def test_real_web_session_csrf_and_approval_forms(approval_world):
             "idempotency_key": key,
             "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
         }
-        url = f"/app/documents/manage/{doc.id}/request-approval"
+        url = f"/documents/manage/{doc.id}/request-approval"
         assert (await client.post(url, data={**payload, "_csrf": "bad"})).status_code == 403
         response = await client.post(url, data={**payload, "_csrf": app.state.csrf_manager.generate_token()})
         assert response.status_code == 303, response.text
         client.cookies.set("session", session_cookie(world.users[1], world.tenants[0].id), domain="testserver.invalid")
-        inbox = await client.get("/app/documents/manage?boundary=cloud")
+        inbox = await client.get("/documents/manage?boundary=cloud")
         assert inbox.status_code == 200, inbox.text
-        match = re.search(rf"/app/documents/manage/{doc.id}/approvals/(\d+)/decision", inbox.text)
+        match = re.search(rf"/documents/manage/{doc.id}/approvals/(\d+)/decision", inbox.text)
         assert match is not None
-        decision_url = f"/app/documents/manage/{doc.id}/approvals/{match.group(1)}/decision"
+        decision_url = f"/documents/manage/{doc.id}/approvals/{match.group(1)}/decision"
         assert (
             await client.post(decision_url, data={"boundary": "cloud", "decision": "approved", "_csrf": "bad"})
         ).status_code == 403
@@ -613,7 +613,7 @@ async def test_inbox_links_recheck_document_rights(approval_world):
         inbox = PersonalInbox(world.users[1])
         entries = await inbox.entries()
         event = next(e for e in entries if e.event.dedup_key == f"document-approval:{row['id']}:requested")
-        assert event.destination == f"/app/documents/manage/{doc.id}?boundary=cloud"
+        assert event.destination == f"/documents/manage/{doc.id}?boundary=cloud"
     async with async_session_maker() as session, session.begin():
         await session.execute(
             update(TenantUser).where(TenantUser.id == world.memberships[2].id).values(is_active=False)

@@ -11,8 +11,12 @@ work are separate facts; see [P8-T29 history](../audit/p8/p8-t29-history.md).
 
 **Plan — universal social milestone (ordered):**
 
-1. [P8-T29](../tasks/p8-t29.md) — shared task foundation and bounded VK collection;
-   its open method/profile evidence gate is recorded in Q-5 and its own card.
+1. [P8-T29](../audit/p8/p8-t29.md) — **DONE 2026-11-18**: shared task foundation,
+   five-surface parity and bounded VK collection accepted at
+   `0796ca7492043f186fe905994c084ddfee2b6001`; one live `newsfeed.search`
+   reached staging/analysis with provenance. Profile/method evidence is
+   [Q-5](../audit/q/q-5.md); collection-path evidence is in the
+   [live gate note](../audit/p8/p8-t29-live-gate.md).
 2. [P8-T38](../audit/p8/p8-t38.md) — DONE 2026-10-27: selected VK connections, fresh request access checks and safe catalogs; accepted `c0aa1c9de18962b6fe86405daedbdb4bf5a01bda`.
    The isolated selection-policy increment was pre-integrated into dev on
    2026-10-27 (PR #258, merge `5848c216`) with acceptance deferred — its six
@@ -25,8 +29,11 @@ work are separate facts; see [P8-T29 history](../audit/p8/p8-t29-history.md).
 4. [P8-T40](../audit/p8/p8-t40.md) — DONE 2026-10-28: composed collect/analyze/digest
    runs and schedules, separate report windows and confirmed frozen-report delivery;
    accepted `f66795cf0242200a53853bb2b1e9b01da595394d`, PR #271.
-5. [P8-T41](../tasks/p8-t41.md) — accept one bounded, evidence-linked
-   VK research-to-digest journey at the exact integrated revision.
+5. [P8-T41](../audit/p8/p8-t41.md) — **DONE 2026-11-18**: one bounded,
+   evidence-linked VK research-to-digest journey accepted at the re-baselined
+   integrated revision `fd88af42` (delivered source `aa470623`, direct merge
+   `e6767991`); digest preview only, no send. Contract-test refresh support task
+   [P8-T54](../audit/p8/p8-t54.md) closed with it.
 6. **VK search-result categories — mocked slice accepted 2026-11-11**
    ([audit](../audit/p8/p8-t33-search-categories.md), [#295](https://github.com/Starck43/social-media-ai/pull/295)
    `9857f411` + [#298](https://github.com/Starck43/social-media-ai/pull/298) `8a687f4f`):
@@ -34,15 +41,18 @@ work are separate facts; see [P8-T29 history](../audit/p8/p8-t29-history.md).
    P8-T47 apps/games, P8-T48 owner-scoped market —
    all `mocked`, 217 contract checks passed. P8-T49 music is `unsupported`
    ([audit](../audit/p8/p8-t49.md), #469): no public search method since the 2016 audio API shutdown.
-   Clips and channels stay `unsupported`. Live enablement of the four `mocked` categories is
-   [Q-5](../tasks/q-5.md) and nothing else; no category is user-available today.
+   Clips and channels stay `unsupported`. Live enablement of the four `mocked`
+   categories waited on [Q-5](../audit/q/q-5.md), now closed; per-category
+   enablement is a separate decision and change — `people` is `enabled` since
+   2026-11-18 ([P8-T50](../audit/p8/p8-t50.md)) on the Q-5 live evidence, while
+   video, apps and market stay `mocked`.
 
 T38 can proceed from the integrated T29 foundation without waiting for the
 live VK gate. T39 reuses the accepted shared execution-scope/mutation policy in
 P8-T37. T40 depends on T39, uses
 existing payer/quota controls, applies P2-T15 entitlements if available, and
 can build against mocked VK data while Q-5 is open. T41's live method evidence
-waits on Q-5. T41 is the integrated
+came from Q-5, now closed. T41 was the integrated
 journey gate, not a way to rename or retroactively accept P8-T29.
 
 7. [P8-T42](../audit/p8/p8-t42.md) — DONE 2026-10-31: contextual chat actions,
@@ -102,6 +112,11 @@ Yandex Disk read-only pilot. It is not a P8 social release gate.
 - [P8-T31](../audit/p8/p8-t31.md) — configurable paginated admin reverse-FK inlines · 2026-10-25 · `008df07`
 
 - [P8-T32](../audit/p8/p8-t32.md) — collapsed related rows and permission-aware links; accepted; date not recorded; source `9534f9a`.
+
+- [P8-T51](../audit/p8/p8-t51.md) — widen `job_type` to `varchar(64)` so the bootstrap creates every default task · 2026-11-18 · `f1efe064`
+- [P8-T52](../audit/p8/p8-t52.md) — VK wall photos keep a fetchable provider CDN reference (owner choice B); live A/B 0/8 → 8/8 · 2026-11-18 · `6cd2b02b` (PR #509, merge `1db32e48`)
+- [P8-T53](../audit/p8/p8-t53.md) — reviewed rotation-head layout for the widened `job_type` head; offline lane green · 2026-11-18 · `40dd11b3` (PR #510, merge `49859ca8`)
+- [P8-T54](../audit/p8/p8-t54.md) — contract-test refresh supporting the P8-T41 acceptance gate · 2026-11-18 · `eb591b0d` (direct merge `8267b8e3`)
 
 **Phase status:** Active phase; close only after active plan items are accepted.
 P8-T34 was transferred to P12 by owner selection; existing diagnostic/support

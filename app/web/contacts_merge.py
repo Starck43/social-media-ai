@@ -17,7 +17,7 @@ async def contacts_merge_page(
     request: Request,
     limit: int = Query(50, ge=1, le=100),
 ):
-    """Render `/app/contacts/merge` candidate suggestions and manual merge/unmerge controls."""
+    """Render `/contacts/merge` candidate suggestions and manual merge/unmerge controls."""
     suggestions = []
     if current_tenant_id() is not None:
         try:

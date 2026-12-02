@@ -31,7 +31,7 @@ from tests.shared.connector_accounts import connector_actor as actor
 from tests.shared.connector_accounts import connector_data  # noqa: F401
 
 pytestmark = pytest.mark.tenancy
-ROOT = "/app/settings/telegram-accounts/workspace"
+ROOT = "/settings/telegram-accounts/workspace"
 FAILURE = "SYNTHETIC-INTERNAL-FAILURE-MUST-NOT-LEAK"
 
 
@@ -168,9 +168,9 @@ async def test_workspace_switch_invalidates_old_consent_without_writing(connecto
     async with browser(connector_data) as client:
         page = await forms(client)
         old_selection = page[attach_path(account)]
-        switch = page["/app/workspaces/select"]
+        switch = page["/workspaces/select"]
         switch["tenant_id"] = str(connector_data.tenants[1].id)
-        assert (await client.post("/app/workspaces/select", data=switch)).status_code == 302
+        assert (await client.post("/workspaces/select", data=switch)).status_code == 302
         rejected = await client.post(attach_path(account), data=old_selection)
         assert rejected.status_code == 403
         assert await grants_for(connector_data) == []

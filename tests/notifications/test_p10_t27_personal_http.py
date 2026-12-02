@@ -82,32 +82,32 @@ async def test_web_open_switches_only_after_csrf_and_fresh_ownership_check(perso
         transport=ASGITransport(app=app), base_url="https://testserver.invalid", follow_redirects=False
     ) as client:
         client.cookies.set("session", cookie(w.users[0], w.tenants[0].id), domain="testserver.invalid")
-        response = await client.get("/app/notifications")
+        response = await client.get("/notifications")
         assert response.status_code == 200, response.text
         assert (
             next(n for n in response.json()["notifications"] if n["kind"] == "notification")["workspace_id"]
             == w.tenants[1].id
         )
-        assert (await client.get("/app/notifications/inbox")).status_code == 200
-        assert (await client.get(f"/app/notifications/open/{event.id}")).status_code == 200
+        assert (await client.get("/notifications/inbox")).status_code == 200
+        assert (await client.get(f"/notifications/open/{event.id}")).status_code == 200
         session = json.loads(
             base64.b64decode(TimestampSigner(settings.SECRET_KEY).unsign(client.cookies.get("session")))
         )
         assert session["app_tenant_id"] == w.tenants[0].id
-        assert (await client.post(f"/app/notifications/open/{event.id}", data={"_csrf": "bad"})).status_code == 403
+        assert (await client.post(f"/notifications/open/{event.id}", data={"_csrf": "bad"})).status_code == 403
         csrf = app.state.csrf_manager.generate_token()
         response = await client.post(
-            f"/app/notifications/open/{event.id}",
+            f"/notifications/open/{event.id}",
             data={"_csrf": csrf, "tenant_id": w.tenants[0].id, "next": "https://evil.invalid"},
         )
-        assert response.status_code == 303 and response.headers["location"] == f"/app/tasks/{task.id}"
+        assert response.status_code == 303 and response.headers["location"] == f"/tasks/{task.id}"
         session = json.loads(
             base64.b64decode(TimestampSigner(settings.SECRET_KEY).unsign(client.cookies.get("session")))
         )
         assert session["app_tenant_id"] == w.tenants[1].id
         with tenant_scope(w.tenants[1].id):
             await TenantUser.objects.update_by_id(w.memberships[1].id, is_active=False)
-        assert (await client.post(f"/app/notifications/open/{event.id}", data={"_csrf": csrf})).status_code == 404
+        assert (await client.post(f"/notifications/open/{event.id}", data={"_csrf": csrf})).status_code == 404
 
 
 async def test_another_user_and_no_membership_cannot_open_or_read(personal_world):
@@ -124,17 +124,17 @@ async def test_another_user_and_no_membership_cannot_open_or_read(personal_world
         for user in (w.users[1], w.users[3]):
             client.cookies.clear()
             client.cookies.set("session", cookie(user, w.tenants[0].id), domain="testserver.invalid")
-            response = await client.get("/app/notifications")
+            response = await client.get("/notifications")
             assert response.status_code == 200, response.text
             assert not [n for n in response.json()["notifications"] if n["kind"] == "notification"]
             assert (
                 await client.post(
-                    f"/app/notifications/open/{event.id}", data={"_csrf": app.state.csrf_manager.generate_token()}
+                    f"/notifications/open/{event.id}", data={"_csrf": app.state.csrf_manager.generate_token()}
                 )
             ).status_code == 404
             assert not (
                 await client.post(
-                    f"/app/notifications/read/{event.id}", data={"_csrf": app.state.csrf_manager.generate_token()}
+                    f"/notifications/read/{event.id}", data={"_csrf": app.state.csrf_manager.generate_token()}
                 )
             ).json()["ok"]
 
@@ -156,14 +156,14 @@ async def test_signed_navigation_is_user_bound_and_not_an_acknowledgement(person
         transport=ASGITransport(app=app), base_url="https://testserver.invalid", follow_redirects=False
     ) as client:
         client.cookies.set("session", cookie(w.users[0], w.tenants[0].id), domain="testserver.invalid")
-        assert (await client.get(f"/app/notifications/open/{event.id}?intent=invalid")).status_code == 403
+        assert (await client.get(f"/notifications/open/{event.id}?intent=invalid")).status_code == 403
         response = await client.get(link)
-        assert response.status_code == 303 and response.headers["location"] == "/app/"
+        assert response.status_code == 303 and response.headers["location"] == "/"
         session = json.loads(
             base64.b64decode(TimestampSigner(settings.SECRET_KEY).unsign(client.cookies.get("session")))
         )
         assert session["app_tenant_id"] == w.tenants[1].id
-        snapshot = (await client.get("/app/notifications")).json()
+        snapshot = (await client.get("/notifications")).json()
         assert any(n.get("id") == event.id for n in snapshot["notifications"])
         client.cookies.clear()
         client.cookies.set("session", cookie(w.users[2], w.tenants[1].id), domain="testserver.invalid")

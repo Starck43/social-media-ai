@@ -4,7 +4,7 @@
 {% block lead %}Саморегистрация создаёт новый workspace, где вы — владелец.{% endblock %}
 {% block card %}
     {% set form = form if form is defined and form else {} %}
-    <form method="post" action="/app/register" class="mt-5 space-y-4">
+    <form method="post" action="/web/register" class="mt-5 space-y-4">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <div>
             <label for="username" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Имя пользователя</label>
@@ -35,5 +35,5 @@
     </form>
 {% endblock %}
 {% block footnote %}
-    Уже есть аккаунт? <a href="/app/login" class="text-cyan-700 dark:text-cyan-400 hover:underline">Войти</a>
+    Уже есть аккаунт? <a href="/web/login" class="text-cyan-700 dark:text-cyan-400 hover:underline">Войти</a>
 {% endblock %}

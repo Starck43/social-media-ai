@@ -3,18 +3,17 @@
 Invariants (`docs/product/WORKSPACE_UX.md#today-page`, `docs/tasks/p20-t07.md`):
 - Read-time projection over owning modules: no duplicate task/action/message tables.
 - Section order is fixed:
-  1. `brief` («Утренняя сводка»)
-  2. `decisions` («Ждут решения»)
+  1. `brief` («Сводка дня», full-width deterministic brief)
+  2. `needs_action` («Требуют действий», decisions and replies in one card)
   3. `today_plan` («По плану на сегодня»)
-  4. `awaiting_reply` («Ждут ответа»)
-  5. `attention` («Требует внимания»)
-  6. `recent_results` («Последние результаты»)
+  4. `attention` («Требует внимания»)
+  5. `recent_results` («Последние результаты»)
 - Every provider is optional, tenant-isolated, permission-filtered, and bounded.
 - One failing provider reports `status="unavailable"` with a clear reason and never blanks the page.
 - «Моё / Команда» (`scope="mine" | "team"`, default `"mine"`) widens only within the caller's role and permissions.
 - Per-actor dismiss/snooze/seen state stores only `{item_key, state, until_iso, updated_at_iso}`,
   never copying module rows, bodies, or approval state (`D11`, `D23/D24`).
-- Start-page preference (`O-2`) defaults to `/app/` («Сегодня») and falls back safely to `/app/`
+- Start-page preference (`O-2`) defaults to `/` («Сегодня») and falls back safely to `/`
   whenever a chosen section is unavailable or unpermitted for the active workspace.
 """
 
@@ -25,6 +24,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.web.nav import START_PAGE_ITEMS, allows
 
@@ -36,20 +36,60 @@ PROVIDER_LIMIT = 5
 DECISIONS_LIMIT = 7
 TODAY_SECTION_ORDER: tuple[str, ...] = (
     "brief",
-    "decisions",
+    "needs_action",
     "today_plan",
-    "awaiting_reply",
     "attention",
     "recent_results",
 )
 TODAY_SECTION_TITLES: dict[str, str] = {
-    "brief": "Утренняя сводка",
+    "brief": "Пока вас не было",
+    "needs_action": "Требуют действий",
     "decisions": "Ждут решения",
-    "today_plan": "По плану на сегодня",
+    "today_plan": "План на сегодня",
     "awaiting_reply": "Ждут ответа",
     "attention": "Требует внимания",
     "recent_results": "Последние результаты",
 }
+# Presentation-only tone per item status, so the home page can colour a label without
+# duplicating a mapping in every provider. Ordered: the first matching tone wins.
+STATUS_TONE_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "bad",
+        (
+            "сбой",
+            "ошибк",
+            "недоступ",
+            "переавторизац",
+            "не подключ",
+            "исчерпан",
+            "заблокирован",
+            "ограничена частота",
+            "просроч",
+        ),
+    ),
+    (
+        "warn",
+        (
+            "частично",
+            "не подтвержд",
+            "почти",
+            "подождёт",
+            "ждёт подтверждения",
+            "ожида",
+            "нужно переподключение",
+            "нужно разрешение",
+            "не уверен",
+        ),
+    ),
+    (
+        "ok",
+        ("успех", "готово", "доставлен", "выполнен", "свежесть", "в работе"),
+    ),
+    (
+        "accent",
+        ("нужен ответ", "ждёт решения", "на согласовании"),
+    ),
+)
 VALID_SCOPES = frozenset({"mine", "team"})
 VALID_ITEM_OPERATIONS = frozenset({"seen", "snooze", "dismiss", "restore"})
 MANAGER_ROLES = frozenset({"owner", "admin", "manager", "OWNER", "ADMIN", "MANAGER"})
@@ -57,6 +97,19 @@ MANAGER_ROLES = frozenset({"owner", "admin", "manager", "OWNER", "ADMIN", "MANAG
 # Per-user start page and per-actor Today item state (process-level + session-backed; no schema migration).
 _USER_START_PAGES: dict[int, str] = {}
 _ACTOR_ITEM_STATES: dict[tuple[int, int], dict[str, dict[str, str | None]]] = {}
+
+
+def status_tone(label: Any) -> str:
+    """Map a human status label to a colour tone; unknown labels stay neutral."""
+    text = str(label or "").strip().casefold()
+    if not text:
+        return ""
+    if "почти исчерпан" in text:
+        return "warn"
+    for tone, markers in STATUS_TONE_MARKERS:
+        if any(marker in text for marker in markers):
+            return tone
+    return "neutral"
 
 
 def _positive_int(value: Any) -> bool:
@@ -100,47 +153,111 @@ def _iso_or_empty(value: Any) -> str:
     return str(value or "")
 
 
-BITRIX_TASK_STATUS_LABELS = {
-    2: "Ожидает выполнения",
-    3: "В работе",
-    4: "Ожидает контроля",
-    5: "Завершена",
-    6: "Отложена",
-    7: "Отклонена",
+def _to_local_dt(value: Any, local_tz: Any) -> datetime | None:
+    if not isinstance(value, datetime):
+        return None
+    aware = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    return aware.astimezone(local_tz) if local_tz is not None else aware
+
+
+def _format_local_time(value: Any, local_tz: Any, *, today_date: date | None = None) -> str:
+    dt = _to_local_dt(value, local_tz)
+    if dt is None:
+        return ""
+    if today_date is not None and dt.date() != today_date:
+        return dt.strftime("%d.%m")
+    return dt.strftime("%H:%M")
+
+
+def _initials(name: str | None) -> str:
+    parts = [part for part in str(name or "").strip().split() if part]
+    if not parts:
+        return "?"
+    if len(parts) == 1:
+        return parts[0][:2].upper()
+    return (parts[0][0] + parts[1][0]).upper()
+
+
+CHANNEL_LABELS: dict[str, str] = {
+    "email": "Почта",
+    "telegram": "Telegram",
+    "max": "MAX",
+    "phone": "Телефон",
+    "bitrix24": "Битрикс24",
 }
 
 
-def bitrix_task_status_label(value: Any) -> str:
-    """Map known Bitrix24 statuses to short UI text without echoing unknown values."""
-    if isinstance(value, bool):
-        return "Статус Bitrix24"
-    try:
-        status = int(value)
-    except (TypeError, ValueError):
-        return "Статус Bitrix24"
-    return BITRIX_TASK_STATUS_LABELS.get(status, "Статус Bitrix24")
+def _today_brief_lines(brief_data: dict[str, Any], context: dict[str, Any]) -> list[dict[str, str]]:
+    """Build a deterministic, evidence-backed brief from already authorized sections."""
+    lines: list[dict[str, str]] = []
 
+    social_count = brief_data.get("social_results")
+    if not isinstance(social_count, int):
+        social_count = 0
+    window = str(brief_data.get("window") or "").strip()
+    social_text = (
+        f"Соцмониторинг за {window}: доступных результатов — {social_count}."
+        if window
+        else f"Доступных результатов соцмониторинга: {social_count}."
+    )
+    top = brief_data.get("social_top")
+    if isinstance(top, list):
+        titles = [
+            str(row.get("title") or "").strip()
+            for row in top[:2]
+            if isinstance(row, dict) and str(row.get("title") or "").strip()
+        ]
+        if titles:
+            social_text += " Ключевое: " + "; ".join(titles) + "."
+    lines.append({"icon": "chart", "label": "Соцданные", "text": social_text})
 
-def _bitrix_due_day(value: Any, reference: datetime) -> date | None:
-    """Parse a due day without assigning a timezone to a naive provider timestamp."""
-    if isinstance(value, datetime):
-        parsed = value
-    elif isinstance(value, date):
-        return value
-    elif isinstance(value, str) and value:
-        try:
-            return date.fromisoformat(value)
-        except ValueError:
-            try:
-                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-            except ValueError:
-                return None
-    else:
-        return None
-    if parsed.tzinfo is None:
-        return None
-    target_tz = reference.tzinfo or timezone.utc
-    return parsed.astimezone(target_tz).date()
+    plan_items = context.get("today_plan") or []
+    action_items = context.get("needs_action") or []
+    plan_count = len(plan_items) if isinstance(plan_items, list) else 0
+    overdue = (
+        sum(
+            1
+            for item in plan_items
+            if isinstance(item, dict) and "просроч" in str(item.get("status_label") or "").casefold()
+        )
+        if isinstance(plan_items, list)
+        else 0
+    )
+    plan_text = f"В плане на сегодня: {plan_count} задач"
+    if overdue:
+        plan_text += f", из них просрочено: {overdue}"
+    plan_text += "."
+    lines.append({"icon": "calendar-check", "label": "Задачи", "text": plan_text})
+
+    decisions = (
+        sum(1 for item in action_items if isinstance(item, dict) and item.get("action_kind") == "decision")
+        if isinstance(action_items, list)
+        else 0
+    )
+    replies = (
+        sum(1 for item in action_items if isinstance(item, dict) and item.get("action_kind") == "reply")
+        if isinstance(action_items, list)
+        else 0
+    )
+    lines.append(
+        {
+            "icon": "chat-check",
+            "label": "Действия",
+            "text": f"Требуют решения: {decisions}. Требуют ответа: {replies}.",
+        }
+    )
+
+    attention_items = context.get("attention") or []
+    attention_count = len(attention_items) if isinstance(attention_items, list) else 0
+    if attention_count:
+        lines.append(
+            {
+                "icon": "alert",
+                "label": "Внимание",
+                "text": f"Элементов, требующих внимания: {attention_count}.",
+            }
+        )
+    return lines
 
 
 # ------------------------------------------------ Start-page preference (O-2) ----
@@ -163,7 +280,7 @@ def available_start_pages(perms: Any, nav_items=START_PAGE_ITEMS) -> list[dict[s
                 }
             )
     if not any(opt["key"] == "dashboard" for opt in options):
-        options.insert(0, {"key": "dashboard", "label": "Сегодня (по умолчанию)", "href": "/app/"})
+        options.insert(0, {"key": "dashboard", "label": "Сегодня (по умолчанию)", "href": "/"})
     return options
 
 
@@ -203,7 +320,7 @@ def resolve_start_page(
     session: dict[str, Any] | None = None,
     nav_items=START_PAGE_ITEMS,
 ) -> dict[str, Any]:
-    """Resolve user's preferred start page with safe fallback to '/app/' ('Сегодня')."""
+    """Resolve user's preferred start page with safe fallback to '/' ('Сегодня')."""
     preferred_key = get_user_start_page(user_id, session=session)
     by_key = {item.key: item for item in nav_items}
     item = by_key.get(preferred_key)
@@ -211,14 +328,14 @@ def resolve_start_page(
         return {
             "preferred_key": "dashboard",
             "effective_key": "dashboard",
-            "href": "/app/",
+            "href": "/",
             "fell_back": False,
         }
     if item is None or not item.ready or not allows(item, perms):
         return {
             "preferred_key": preferred_key,
             "effective_key": "dashboard",
-            "href": "/app/",
+            "href": "/",
             "fell_back": True,
         }
     return {
@@ -349,6 +466,8 @@ class TodaySection:
     reason: str = ""
     items: list[dict[str, Any]] = field(default_factory=list)
     hidden_count: int = 0
+    brief: dict[str, Any] | None = None
+    meta: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -359,6 +478,8 @@ class TodaySection:
             "items": list(self.items),
             "count": len(self.items),
             "hidden_count": self.hidden_count,
+            "brief": dict(self.brief) if self.brief is not None else None,
+            "meta": dict(self.meta) if self.meta is not None else None,
         }
 
 
@@ -369,12 +490,25 @@ class TodayRepository:
         from app.services.social.morning_brief import preview
 
         brief = await preview(workspace_id, user_id)
+        top = [
+            {
+                "title": item.title,
+                "category": item.category,
+                "reason": item.reason,
+                "ref": item.authoritative_ref,
+            }
+            for item in brief.top
+        ]
         return {
             "tenant_id": workspace_id,
             "id": brief.generated_at.date().isoformat(),
-            "title": "Утренняя сводка",
-            "summary": f"Социальных результатов: {len(brief.items)}. Рекомендации требуют проверки. Другие источники пока не подключены.",
-            "href": "/app/digests/morning",
+            "title": "Сводка дня",
+            "summary": f"Социальных результатов: {len(brief.items)}. Рекомендации требуют проверки.",
+            "social_results": len(brief.items),
+            "social_top": top,
+            "window": f"{brief.start.isoformat()} — {brief.end.isoformat()}",
+            "notices": list(brief.notices),
+            "href": "/digests/morning",
             "created_at": brief.generated_at,
             "stale_or_unavailable": True,
             "marker_label": "Ограниченный охват сохранённых результатов",
@@ -438,36 +572,26 @@ class TodayRepository:
         )
 
     async def planner_tasks(self, workspace_id: int, limit: int = PROVIDER_LIMIT) -> list[Any]:
-        from app.models import PlannerTask
+        from types import SimpleNamespace
 
-        return (
-            await PlannerTask.objects.filter(
-                tenant_id=workspace_id,
-                status__in=["todo", "in_progress"],
-            )
-            .order_by(PlannerTask.id.desc())
-            .limit(limit * 3)
-        )
+        from app.core.tenant_context import current_tenant_id, is_bypass
+        from app.services.planner.tasks import planner_service
+
+        if is_bypass() or current_tenant_id() != workspace_id:
+            raise PermissionError("planner_scope_denied")
+        page_limit = min(limit * 3, 100)
+        todo = await planner_service.list(limit=page_limit, status="todo")
+        in_progress = await planner_service.list(limit=page_limit, status="in_progress")
+        done = await planner_service.list(limit=page_limit, status="done")
+        # Slice active and completed separately so recently closed items never crowd out active work.
+        active = sorted(todo["items"] + in_progress["items"], key=lambda item: item.id, reverse=True)[:page_limit]
+        completed = sorted(done["items"], key=lambda item: item.id, reverse=True)[:page_limit]
+        return [SimpleNamespace(tenant_id=workspace_id, **task.model_dump()) for task in active + completed]
 
     async def planner_schedule(self, task_id: int):
         from app.services.planner.tasks import planner_service
 
         return await planner_service.get(task_id)
-
-    async def external_tasks(self, workspace_id: int, user_id: int, limit: int = PROVIDER_LIMIT) -> dict[str, Any]:
-        """Read the selected task source for the authenticated connection owner."""
-        from app.core.permissions import get_current_user
-        from app.core.tenant_context import current_tenant_id, is_bypass
-        from app.services.task_sources import task_source_service
-
-        actor = get_current_user()
-        if is_bypass() or current_tenant_id() != workspace_id or actor is None or getattr(actor, "id", None) != user_id:
-            return {"state": "denied", "items": [], "next_cursor": None}
-        return await task_source_service.projection(
-            expected_tenant_id=workspace_id,
-            expected_user_id=user_id,
-            limit=min(max(int(limit), 1), PROVIDER_LIMIT),
-        )
 
     async def followups(self, workspace_id: int, limit: int = PROVIDER_LIMIT) -> list[Any]:
         from app.models import KnowledgeSnippet
@@ -481,12 +605,15 @@ class TodayRepository:
             .limit(limit * 2)
         )
 
-    async def upcoming_agent_tasks(
-        self, workspace_id: int, show_sources: bool = False, limit: int = 3
-    ) -> list[dict[str, Any]]:
-        from app.models.managers.agent_task_manager import tasks as task_manager
+    async def upcoming_agent_tasks(self, workspace_id: int, show_sources: bool = False, limit: int = 3) -> list[Any]:
+        from app.core.tenant_context import current_tenant_id, is_bypass
+        from app.models.managers.agent_task_manager import AgentTaskManager
 
-        return await task_manager.dashboard_upcoming(workspace_id, limit=limit, include_sources=show_sources)
+        if is_bypass() or current_tenant_id() != workspace_id:
+            raise PermissionError("agent_task_scope_denied")
+        return await AgentTaskManager().upcoming_effective(
+            now=datetime.now(timezone.utc), include_source_based=show_sources, limit=limit
+        )
 
     async def unread_threads(
         self,
@@ -495,16 +622,56 @@ class TodayRepository:
         *,
         user_id: int | None = None,
     ) -> list[Any]:
-        from app.models import MessageThread, ThreadTriageDecision
+        from app.models import MessageThread, ThreadTriageDecision, UnifiedMessage
 
         threads = list(
             await MessageThread.objects.filter(
                 tenant_id=workspace_id,
                 is_archived=False,
+                unread_count__gt=0,
             )
-            .order_by(MessageThread.id.desc())
-            .limit(limit * 3)
+            .order_by(MessageThread.last_message_at.desc(), MessageThread.id.desc())
+            .limit(limit * 4)
         )
+        if threads:
+            thread_ids = [int(th.id) for th in threads if _positive_int(getattr(th, "id", None))]
+            if thread_ids:
+                try:
+                    latest_all = (
+                        await UnifiedMessage.objects.filter(
+                            tenant_id=workspace_id,
+                            thread_id__in=thread_ids,
+                        )
+                        .order_by(UnifiedMessage.id.desc())
+                        .limit(limit * 8)
+                    )
+                    latest_dir_by_thread: dict[int, str] = {}
+                    latest_by_thread: dict[int, Any] = {}
+                    for msg in latest_all:
+                        tid = getattr(msg, "thread_id", None)
+                        if not _positive_int(tid):
+                            continue
+                        itid = int(tid)
+                        if itid not in latest_dir_by_thread:
+                            latest_dir_by_thread[itid] = str(getattr(msg, "direction", "") or "")
+                        if getattr(msg, "direction", None) == "inbound" and itid not in latest_by_thread:
+                            latest_by_thread[itid] = msg
+                    for th in threads:
+                        tid = getattr(th, "id", None)
+                        if not _positive_int(tid):
+                            continue
+                        itid = int(tid)
+                        if itid in latest_dir_by_thread:
+                            th.last_direction = latest_dir_by_thread[itid]
+                        if itid in latest_by_thread:
+                            msg = latest_by_thread[itid]
+                            th.latest_inbound_message_id = getattr(msg, "id", None)
+                            th.latest_inbound_sender = getattr(msg, "sender_encrypted", None) or ""
+                            th.latest_inbound_text = (
+                                getattr(msg, "body_encrypted", None) or getattr(msg, "body_preview", None) or ""
+                            )[:400]
+                except Exception:
+                    logger.warning("Today inbound message enrichment failed", exc_info=True)
         if threads and _positive_int(user_id):
             try:
                 uid = int(user_id)
@@ -526,6 +693,65 @@ class TodayRepository:
             except Exception:
                 pass
         return threads
+
+    async def today_calendar_events(
+        self,
+        workspace_id: int,
+        start_utc: datetime,
+        end_utc: datetime,
+        *,
+        tz_name: str = "Europe/Moscow",
+    ) -> list[dict[str, Any]]:
+        """Read-only projection of today's calendar events when a calendar connection is active."""
+        from app.core.database import async_session_maker
+        from app.core.permissions import get_current_user
+        from app.core.tenant_context import current_tenant_id, is_bypass
+        from app.services.calendar.service import calendar_service
+        from app.services.workspace.task_surface import calendar_schedule, event_schedule
+
+        if is_bypass() or current_tenant_id() != workspace_id or get_current_user() is None:
+            return []
+        try:
+            zone = ZoneInfo(tz_name)
+        except (ZoneInfoNotFoundError, ValueError):
+            zone = timezone.utc
+        today_str = start_utc.astimezone(zone).date().isoformat()
+        results: list[dict[str, Any]] = []
+        try:
+            async with async_session_maker() as session, session.begin():
+                page = await calendar_service.events_range(session=session, start=start_utc, end=end_utc)
+                if page.get("state") == "available":
+                    for idx, row in enumerate(page.get("items") or []):
+                        sched = calendar_schedule(row["when"], zone)
+                        if sched["date"] == today_str:
+                            results.append(
+                                {
+                                    "id": row.get("id") or f"range-{idx}",
+                                    "title": str(row.get("title") or "Событие")[:140],
+                                    "time": sched["time"],
+                                    "provider": "Календарь",
+                                }
+                            )
+                elif page.get("state") == "range_unavailable":
+                    page = await calendar_service.events(session=session, limit=20)
+                    if page.get("state") == "available":
+                        for row in page.get("items") or []:
+                            if row.get("source", {}).get("deleted"):
+                                continue
+                            title, when = event_schedule(row)
+                            sched = calendar_schedule(when, zone)
+                            if sched["date"] == today_str:
+                                results.append(
+                                    {
+                                        "id": row["id"],
+                                        "title": str(title or "Событие")[:140],
+                                        "time": sched["time"],
+                                        "provider": "Календарь",
+                                    }
+                                )
+        except Exception:
+            return []
+        return results[:PROVIDER_LIMIT]
 
     async def personal_connections(self, user_id: int) -> list[Any]:
         from app.services.social.connections import statuses_needing_action
@@ -588,6 +814,7 @@ class TodayProjection:
         actor_states: dict[str, dict[str, str | None]] | None = None,
         include_dismissed: bool = False,
         now: datetime | None = None,
+        tz: str | None = None,
     ):
         self.workspace_id = workspace_id if _positive_int(workspace_id) else None
         self.user_id = user_id if _positive_int(user_id) else None
@@ -597,6 +824,18 @@ class TodayProjection:
         self.actor_states = actor_states or {}
         self.include_dismissed = bool(include_dismissed)
         self.now = now or _utc_now()
+        self.tz_name = str(tz or "").strip() or None
+
+    def _local_now(self) -> datetime:
+        if not self.tz_name:
+            return self.now
+        try:
+            zone = ZoneInfo(self.tz_name)
+        except (ZoneInfoNotFoundError, ValueError):
+            return self.now
+        if self.now.tzinfo is not None:
+            return self.now.astimezone(zone)
+        return self.now.replace(tzinfo=timezone.utc).astimezone(zone)
 
     def _apply_actor_state(
         self, items: list[dict[str, Any]], *, limit: int = PROVIDER_LIMIT
@@ -608,42 +847,106 @@ class TodayProjection:
             meta = self.actor_states.get(key)
             state = meta.get("state") if isinstance(meta, dict) else None
             item["actor_state"] = state
+            if not item.get("status_tone"):
+                item["status_tone"] = status_tone(item.get("status_label"))
             if state in {"dismissed", "snoozed"} and not self.include_dismissed:
                 hidden_count += 1
                 continue
             visible.append(item)
         return visible[:limit], hidden_count
 
-    async def build_brief_section(self) -> TodaySection:
+    async def build_brief_section(self, context: dict[str, Any] | None = None) -> TodaySection:
         section = TodaySection(key="brief", title=TODAY_SECTION_TITLES["brief"])
+        payload: dict[str, Any] = {
+            "lines": [],
+            "notices": [],
+            "warnings": [],
+            "chat_url": "/chat",
+            "digests_url": "/digests/morning",
+            "generated_at": "",
+            "coverage": "Охват ограничен сохранёнными результатами.",
+        }
+
+        def finish() -> TodaySection:
+            payload["status"] = section.status
+            payload["reason"] = section.reason
+            section.brief = payload
+            return section
+
         if self.workspace_id is None or self.user_id is None:
             section.status = "not_configured"
-            section.reason = "Выберите рабочее пространство для просмотра утренней сводки."
-            return section
+            section.reason = "Выберите рабочее пространство для просмотра сводки дня."
+            return finish()
         try:
             brief_data = await self.repo.brief(self.workspace_id, self.user_id, self.scope)
         except Exception:
             logger.warning("Today brief provider failed", exc_info=True)
             section.status = "unavailable"
-            section.reason = "Утренняя сводка временно недоступна."
-            return section
+            section.reason = "Сводка дня временно недоступна."
+            return finish()
         if not brief_data or not isinstance(brief_data, dict) or brief_data.get("tenant_id") != self.workspace_id:
             section.status = "not_configured"
-            section.reason = "Утренняя сводка появится после настройки расписания брифа."
-            return section
+            section.reason = "Сводка дня появится после появления доступных данных пространства."
+            return finish()
+
+        payload["generated_at"] = _iso_or_empty(brief_data.get("created_at"))
+        payload["time_label"] = _format_local_time(
+            brief_data.get("created_at") or self.now,
+            self._local_now().tzinfo,
+        )
+        payload["chat_url"] = "/chat"
+        payload["digests_url"] = str(brief_data.get("href") or "/digests/morning")
+        payload["lines"] = _today_brief_lines(brief_data, context or {})
+        ctx = context or {}
+        plan_items = ctx.get("today_plan") or []
+        action_items = ctx.get("needs_action") or []
+        social_count = int(brief_data.get("social_results") or 0)
+        decisions_cnt = sum(1 for row in action_items if isinstance(row, dict) and row.get("action_kind") == "decision")
+        replies_cnt = sum(1 for row in action_items if isinstance(row, dict) and row.get("action_kind") == "reply")
+        active_plan_cnt = sum(1 for row in plan_items if isinstance(row, dict) and not row.get("is_done"))
+        parts: list[str] = []
+        if social_count:
+            parts.append(f"собрано результатов соцмониторинга: {social_count}")
+        if active_plan_cnt:
+            parts.append(f"в плане на сегодня: {active_plan_cnt}")
+        if replies_cnt:
+            parts.append(f"ждут ответа: {replies_cnt}")
+        if decisions_cnt:
+            parts.append(f"на согласовании: {decisions_cnt}")
+        if parts:
+            joined = ", ".join(parts)
+            payload["headline"] = joined[0].upper() + joined[1:] + "."
+        else:
+            payload["headline"] = str(brief_data.get("summary") or "Срочных событий за время вашего отсутствия нет.")
+        notices = brief_data.get("notices")
+        payload["notices"] = (
+            [str(row) for row in notices if isinstance(row, str)][:3] if isinstance(notices, list) else []
+        )
+        attention_items = (context or {}).get("attention") or []
+        payload["warnings"] = [
+            {
+                "label": str(item.get("title") or "Требуется внимание"),
+                "href": "#today-attention",
+                "item_key": str(item.get("item_key") or ""),
+            }
+            for item in attention_items
+            if isinstance(item, dict) and item.get("kind") in {"personal_connection", "workspace_connection"}
+        ][:4]
+        payload["coverage"] = str(brief_data.get("marker_label") or "Охват ограничен сохранёнными результатами.")
+
         item = {
             "item_key": f"brief:{self.workspace_id}:{brief_data.get('id', 'today')}",
             "kind": "brief",
-            "title": str(brief_data.get("title") or "Утренняя сводка"),
+            "title": str(brief_data.get("title") or "Сводка дня"),
             "summary": str(brief_data.get("summary") or "")[:240],
-            "href": str(brief_data.get("href") or "/app/digests"),
-            "chat_url": "/app/chat",
-            "created_at": _iso_or_empty(brief_data.get("created_at")),
+            "href": payload["digests_url"],
+            "chat_url": payload["chat_url"],
+            "created_at": payload["generated_at"],
             "stale_or_unavailable": bool(brief_data.get("stale_or_unavailable", False)),
             "marker_label": str(brief_data.get("marker_label") or ""),
         }
         section.items, section.hidden_count = self._apply_actor_state([item])
-        return section
+        return finish()
 
     async def build_decisions_section(self) -> TodaySection:
         section = TodaySection(key="decisions", title=TODAY_SECTION_TITLES["decisions"])
@@ -676,6 +979,20 @@ class TodayProjection:
                     if status_name not in {"PENDING", "APPROVED"}:
                         continue
                     cap = str(getattr(row, "capability", None) or "social.legacy")
+                    raw_payload = getattr(row, "payload", None)
+                    payload_dict = raw_payload if isinstance(raw_payload, dict) else {}
+                    recipient = str(
+                        payload_dict.get("destination_id")
+                        or payload_dict.get("recipient")
+                        or ("Рабочий чат" if "telegram" in cap else "Рабочее пространство")
+                    )[:120]
+                    preview_text = str(payload_dict.get("text") or "")[:300]
+                    can_update_action = (
+                        _can(self.perms, "botaction", "update")
+                        or _can(self.perms, "scheduling.action", "update")
+                        or _is_manager_role(self.perms)
+                    )
+                    can_direct_action = status_name == "PENDING" and can_update_action
                     action_items.append(
                         {
                             "item_key": f"decision:action:{self.workspace_id}:{row.id}",
@@ -687,9 +1004,16 @@ class TodayProjection:
                                 if status_name == "PENDING"
                                 else "Подтверждено, ожидает запуска"
                             ),
+                            "origin_label": f"Результат агента · {cap}",
+                            "recipient": recipient,
+                            "preview_text": preview_text,
+                            "payload_hash": str(getattr(row, "payload_hash", None) or ""),
+                            "hash_field_name": "payload_hash",
+                            "approve_url": f"/web/actions/{row.id}/approve" if can_direct_action else "",
+                            "reject_url": f"/web/actions/{row.id}/reject" if can_direct_action else "",
                             "status_label": "Ждёт подтверждения" if status_name == "PENDING" else "Готово к запуску",
-                            "href": f"/app/actions/{row.id}",
-                            "chat_url": "/app/chat?" + urlencode({"action_id": row.id}),
+                            "href": f"/actions/{row.id}",
+                            "chat_url": "/chat?" + urlencode({"action_id": row.id}),
                             "created_at": _iso_or_empty(getattr(row, "created_at", None)),
                             "stale_or_unavailable": False,
                             "marker_label": "",
@@ -718,6 +1042,16 @@ class TodayProjection:
                         continue
                     if self.scope == "mine" and decision.get("requester_user_id") != self.user_id:
                         continue
+                    cmd_hash = str(decision.get("payload_hash") or "")
+                    can_direct_command = bool(
+                        cmd_hash
+                        and decision.get("status") in {"pending", "unknown"}
+                        and (
+                            _can(self.perms, "botaction", "update")
+                            or _can(self.perms, "scheduling.action", "update")
+                            or _is_manager_role(self.perms)
+                        )
+                    )
                     command_items.append(
                         {
                             "item_key": f"decision:command:{self.workspace_id}:{decision['id']}",
@@ -725,10 +1059,18 @@ class TodayProjection:
                             "id": decision["id"],
                             "title": decision["title"],
                             "summary": decision["summary"],
+                            "origin_label": "Запрос на согласование",
+                            "recipient": str(
+                                decision.get("target_label") or decision.get("channel") or "Рабочее пространство"
+                            )[:120],
+                            "preview_text": str(decision.get("summary") or "")[:300],
+                            "hash_field_name": "expected_payload_hash",
+                            "approve_url": f"/web/commands/{decision['id']}/approve" if can_direct_command else "",
+                            "reject_url": f"/web/commands/{decision['id']}/reject" if can_direct_command else "",
                             "status_label": decision["status_label"],
-                            "href": "/app/commands",
+                            "href": "/commands",
                             "authoritative_url": decision["authoritative_url"],
-                            "chat_url": "/app/chat",
+                            "chat_url": "/chat",
                             "created_at": decision["freshness"]["updated_at"],
                             "stale_or_unavailable": decision["status"] == "unknown",
                             "marker_label": "Статус не подтверждён" if decision["status"] == "unknown" else "",
@@ -765,9 +1107,12 @@ class TodayProjection:
                             "id": out.id,
                             "title": subj,
                             "summary": "Подготовлено к отправке — ожидает проверки и одобрения",
+                            "origin_label": "Исходящее сообщение",
+                            "recipient": str(getattr(out, "recipient_encrypted", None) or "Получатель")[:120],
+                            "preview_text": "",
                             "status_label": "Черновик исходящего",
-                            "href": "/app/communications?tab=outbox",
-                            "chat_url": "/app/chat",
+                            "href": "/communications?tab=outbox",
+                            "chat_url": "/chat",
                             "created_at": _iso_or_empty(getattr(out, "created_at", None)),
                             "stale_or_unavailable": False,
                             "marker_label": "",
@@ -801,7 +1146,8 @@ class TodayProjection:
 
         items: list[dict[str, Any]] = []
         errors: list[str] = []
-        today_date = self.now.date()
+        local_now = self._local_now()
+        today_date = local_now.date()
         is_mgr = _is_manager_role(self.perms)
 
         if can_planner:
@@ -817,8 +1163,23 @@ class TodayProjection:
                     if not is_own and (self.scope == "mine" or not is_mgr):
                         continue
                     status = str(getattr(ptask, "status", "todo")).lower()
-                    if status not in {"todo", "in_progress"}:
+                    if status not in {"todo", "in_progress", "done"}:
                         continue
+                    is_done = status == "done"
+                    completed_dt = None
+                    if is_done:
+                        if not is_own:
+                            continue
+                        completed_raw = getattr(ptask, "completed_at", None) or getattr(ptask, "updated_at", None)
+                        if isinstance(completed_raw, datetime):
+                            completed_dt = _to_local_dt(completed_raw, local_now.tzinfo)
+                            completed_day = completed_dt.date() if completed_dt else None
+                        elif isinstance(completed_raw, date):
+                            completed_day = completed_raw
+                        else:
+                            completed_day = None
+                        if completed_day != today_date:
+                            continue
                     source_unavail = False
                     schedule = ptask
                     if getattr(ptask, "recurrence_source", "planner") != "planner":
@@ -828,12 +1189,25 @@ class TodayProjection:
                         except Exception:
                             schedule = None
                         source_unavail = schedule is None
-                    due_d = getattr(schedule, "due_date", None)
-                    due_at = getattr(schedule, "due_at", None)
-                    due_day = due_d or (due_at.date() if isinstance(due_at, datetime) else None)
-                    if due_day is not None and due_day > today_date:
+                    due_d = (
+                        getattr(schedule, "due_date", None)
+                        if schedule is not None
+                        else getattr(ptask, "due_date", None)
+                    )
+                    due_at = (
+                        getattr(schedule, "due_at", None) if schedule is not None else getattr(ptask, "due_at", None)
+                    )
+                    due_at_local = _to_local_dt(due_at, local_now.tzinfo) if isinstance(due_at, datetime) else None
+                    due_day = due_d or (due_at_local.date() if due_at_local is not None else None)
+                    if not is_done and not source_unavail and (due_day is None or due_day > today_date):
                         continue
-                    is_overdue = due_day is not None and due_day < today_date
+                    is_overdue = not is_done and due_day is not None and due_day < today_date
+                    if is_done:
+                        time_label = completed_dt.strftime("%H:%M") if completed_dt is not None else "—"
+                    elif due_day == today_date and due_at_local is not None:
+                        time_label = due_at_local.strftime("%H:%M")
+                    else:
+                        time_label = "—"
                     title = str(
                         getattr(ptask, "title_encrypted", None)
                         or getattr(ptask, "title", None)
@@ -845,18 +1219,25 @@ class TodayProjection:
                             "kind": "planner_task",
                             "id": ptask.id,
                             "title": title,
+                            "time_label": time_label,
+                            "is_done": is_done,
                             "summary": (
-                                f"Просрочено ({due_day.isoformat()})"
-                                if is_overdue
-                                else ("Срок сегодня" if due_day == today_date else "В плане к выполнению")
+                                "✓ Закрыта сегодня"
+                                if is_done
+                                else (f"Просрочено · {due_day.strftime('%d.%m')}" if is_overdue else "Срок задачи")
                             ),
                             "status_label": (
-                                "Источник недоступен"
-                                if source_unavail
-                                else ("Просрочено" if is_overdue else "На сегодня")
+                                "Закрыта сегодня"
+                                if is_done
+                                else (
+                                    "Источник недоступен"
+                                    if source_unavail
+                                    else ("Просрочено" if is_overdue else "В работе")
+                                )
                             ),
-                            "href": f"/app/planner/{ptask.id}/edit",
-                            "chat_url": "/app/chat",
+                            "action_label": "Открыть →",
+                            "href": f"/planner/{ptask.id}/edit",
+                            "chat_url": "/chat",
                             "created_at": _iso_or_empty(due_at or due_d),
                             "stale_or_unavailable": source_unavail,
                             "marker_label": "Внешний источник повторения недоступен" if source_unavail else "",
@@ -866,140 +1247,40 @@ class TodayProjection:
                 errors.append("planner")
                 logger.warning("Today planner_tasks provider failed", exc_info=True)
 
-            task_source_reader = getattr(self.repo, "external_tasks", None)
-            if task_source_reader is not None and _can(self.perms, "source", "view"):
+            cal_reader = getattr(self.repo, "today_calendar_events", None)
+            if callable(cal_reader):
                 try:
-                    source_result = await task_source_reader(self.workspace_id, self.user_id, limit=PROVIDER_LIMIT)
-                    source_state = str(source_result.get("state", "source_unavailable"))
-                    if source_state in {"denied", "not_configured", "consent_required", "not_enabled"}:
-                        pass
-                    elif source_state in {
-                        "source_unavailable",
-                        "unavailable",
-                        "reauth",
-                        "reauth_required",
-                        "task_scope_required",
-                        "rate_limited",
-                    }:
-                        if source_state == "task_scope_required":
-                            unavailable = "Bitrix24 требует повторного подключения с доступом к задачам."
-                        elif source_state in {"reauth", "reauth_required"}:
-                            unavailable = "Bitrix24 требует повторного подключения."
-                        elif source_state == "rate_limited":
-                            unavailable = "Bitrix24 временно ограничил частоту запросов."
-                        else:
-                            unavailable = "Задачи Bitrix24 временно недоступны."
-                        source_status_label = {
-                            "task_scope_required": "Нужно разрешение Bitrix24",
-                            "reauth": "Нужно переподключение",
-                            "reauth_required": "Нужно переподключение",
-                            "rate_limited": "Ограничена частота запросов",
-                        }.get(source_state, "Источник недоступен")
+                    zone = local_now.tzinfo or timezone.utc
+                    day_start = datetime.combine(today_date, datetime.min.time(), tzinfo=zone).astimezone(timezone.utc)
+                    day_end = day_start + timedelta(days=1)
+                    for ev in await cal_reader(
+                        self.workspace_id,
+                        day_start,
+                        day_end,
+                        tz_name=self.tz_name or "Europe/Moscow",
+                    ):
+                        ev_time = str(ev.get("time") or "").strip() or "—"
+                        ev_provider = str(ev.get("provider") or "Календарь")
                         items.append(
                             {
-                                "item_key": f"plan:task-source:{self.workspace_id}:{self.user_id}",
-                                "kind": "external_task_source",
-                                "id": "bitrix24",
-                                "title": unavailable,
-                                "summary": "Источник не считается пустым; проверьте подключение.",
-                                "status_label": source_status_label,
-                                "href": "/app/task-hub/sources",
-                                "chat_url": "/app/chat",
-                                "created_at": "",
-                                "stale_or_unavailable": True,
-                                "marker_label": unavailable,
+                                "item_key": f"plan:calendar:{self.workspace_id}:{ev.get('id', 'ev')}",
+                                "kind": "calendar_event",
+                                "id": ev.get("id"),
+                                "title": str(ev.get("title") or "Событие")[:140],
+                                "time_label": ev_time,
+                                "is_done": False,
+                                "summary": f"Событие · {ev_provider}",
+                                "status_label": "Событие",
+                                "action_label": "Открыть →",
+                                "href": "/tasks/calendar",
+                                "chat_url": "/chat",
+                                "created_at": today_date.isoformat(),
+                                "stale_or_unavailable": False,
+                                "marker_label": "",
                             }
                         )
-                    elif source_state in {"available", "ok", "synced"}:
-                        for external in source_result.get("items", [])[:PROVIDER_LIMIT]:
-                            if not isinstance(external, dict):
-                                continue
-                            source_ref = str(external.get("source_ref") or external.get("id") or "")
-                            if not source_ref or len(source_ref) > 300 or any(ch.isspace() for ch in source_ref):
-                                continue
-                            title = str(external.get("title") or "Задача Bitrix24")[:140]
-                            raw_status = external.get("status")
-                            if isinstance(raw_status, bool) or raw_status not in (2, 3, 4):
-                                continue
-                            status_label = bitrix_task_status_label(raw_status)
-                            due_at = external.get("due_at")
-                            due_text = _iso_or_empty(due_at)
-                            due_day = _bitrix_due_day(due_at, self.now)
-                            if due_day is not None and due_day > today_date:
-                                continue
-                            timing = (
-                                f"Просрочено ({due_day.isoformat()})"
-                                if due_day is not None and due_day < today_date
-                                else (
-                                    "Срок сегодня"
-                                    if due_day == today_date
-                                    else ("Без срока" if due_at is None else "Срок указан")
-                                )
-                            )
-                            items.append(
-                                {
-                                    "item_key": (
-                                        f"plan:bitrix24:{self.workspace_id}:{self.user_id}:"
-                                        f"{external.get('connection_id', '')}:{source_ref}"
-                                    ),
-                                    "kind": "external_task",
-                                    "id": source_ref,
-                                    "title": title,
-                                    "summary": " · ".join(
-                                        part
-                                        for part in (
-                                            "Bitrix24",
-                                            status_label,
-                                            timing,
-                                            f"Срок {due_text}" if due_text else "",
-                                        )
-                                        if part
-                                    ),
-                                    "status_label": status_label,
-                                    "href": str(external.get("url") or "/app/task-hub/sources"),
-                                    "chat_url": "/app/chat",
-                                    "created_at": due_text,
-                                    "stale_or_unavailable": False,
-                                    "marker_label": "",
-                                }
-                            )
-                        if source_result.get("next_cursor"):
-                            items.append(
-                                {
-                                    "item_key": f"plan:task-source-more:{self.workspace_id}:{self.user_id}",
-                                    "kind": "external_task_source",
-                                    "id": "bitrix24-more",
-                                    "title": "Есть ещё задачи Bitrix24",
-                                    "summary": "Откройте источник, чтобы просмотреть следующие страницы.",
-                                    "status_label": "Есть продолжение",
-                                    "href": "/app/task-hub/sources",
-                                    "chat_url": "/app/chat",
-                                    "created_at": "",
-                                    "stale_or_unavailable": False,
-                                    "marker_label": "",
-                                }
-                            )
-                except PermissionError:
-                    # A provider/tenant grant revoked after the page gate is a
-                    # denial, not a source outage visible to this actor.
-                    pass
                 except Exception:
-                    logger.warning("Today connected task source failed")
-                    items.append(
-                        {
-                            "item_key": f"plan:task-source:{self.workspace_id}:{self.user_id}",
-                            "kind": "external_task_source",
-                            "id": "bitrix24",
-                            "title": "Задачи Bitrix24 временно недоступны.",
-                            "summary": "Источник не считается пустым; проверьте подключение.",
-                            "status_label": "Источник недоступен",
-                            "href": "/app/task-hub/sources",
-                            "chat_url": "/app/chat",
-                            "created_at": "",
-                            "stale_or_unavailable": True,
-                            "marker_label": "Проверьте подключение Bitrix24.",
-                        }
-                    )
+                    logger.warning("Today calendar_events provider failed", exc_info=True)
 
         if can_tasks:
             try:
@@ -1017,10 +1298,13 @@ class TodayProjection:
                             "kind": "followup",
                             "id": fup.id,
                             "title": title,
+                            "time_label": "—",
+                            "is_done": False,
                             "summary": str(getattr(fup, "excerpt", None) or "Контроль договорённости")[:180],
                             "status_label": "Договорённость",
-                            "href": "/app/followups",
-                            "chat_url": "/app/chat?"
+                            "action_label": "Открыть →",
+                            "href": "/followups",
+                            "chat_url": "/chat?"
                             + urlencode(
                                 {
                                     "context_type": "followup",
@@ -1056,20 +1340,35 @@ class TodayProjection:
                         (atask.get("name") if isinstance(atask, dict) else getattr(atask, "name", ""))
                         or f"Запуск #{tid}"
                     )[:120]
-                    is_due = bool(atask.get("is_due") if isinstance(atask, dict) else getattr(atask, "is_due", False))
                     next_run = (
                         atask.get("next_run_at") if isinstance(atask, dict) else getattr(atask, "next_run_at", None)
                     )
+                    next_run_local = (
+                        _to_local_dt(next_run, local_now.tzinfo) if isinstance(next_run, datetime) else None
+                    )
+                    is_due = (
+                        bool(atask.get("is_due"))
+                        if isinstance(atask, dict)
+                        else (isinstance(next_run, datetime) and next_run.tzinfo is not None and next_run <= self.now)
+                    )
+                    if not is_due and (next_run_local is None or next_run_local.date() > today_date):
+                        continue
+                    run_time = next_run_local.strftime("%H:%M") if next_run_local is not None else "—"
                     items.append(
                         {
                             "item_key": f"plan:agenttask:{self.workspace_id}:{tid}",
                             "kind": "agent_task",
                             "id": tid,
                             "title": name,
-                            "summary": "Ожидает запуска" if is_due else f"Следующий запуск: {_iso_or_empty(next_run)}",
+                            "time_label": run_time,
+                            "is_done": False,
+                            "summary": (
+                                "По расписанию · ожидает запуска" if is_due else f"По расписанию · запуск в {run_time}"
+                            ),
                             "status_label": "Ожидает запуска" if is_due else "По расписанию",
-                            "href": f"/app/tasks/{tid}",
-                            "chat_url": "/app/chat?"
+                            "action_label": "Открыть →",
+                            "href": f"/tasks/{tid}",
+                            "chat_url": "/chat?"
                             + urlencode({"context_type": "task", "context_id": str(tid), "boundary": "cloud"}),
                             "created_at": _iso_or_empty(next_run),
                             "stale_or_unavailable": False,
@@ -1080,6 +1379,13 @@ class TodayProjection:
                 errors.append("agent_tasks")
                 logger.warning("Today upcoming_agent_tasks provider failed", exc_info=True)
 
+        items.sort(
+            key=lambda row: (
+                bool(row.get("is_done")),
+                (row.get("time_label") in (None, "", "—")),
+                str(row.get("time_label") or "99:99"),
+            )
+        )
         section.items, section.hidden_count = self._apply_actor_state(items)
         if errors and not section.items:
             section.status = "unavailable"
@@ -1125,6 +1431,8 @@ class TodayProjection:
 
         from app.services.communications.triage import InboxItemUnavailable, triage_thread_record
 
+        local_now = self._local_now()
+        today_date = local_now.date()
         can_view_contact = _can(self.perms, "contact", "view")
         items: list[dict[str, Any]] = []
         for th in rows:
@@ -1136,16 +1444,34 @@ class TodayProjection:
                 unread = int(getattr(th, "unread_count", 0) or 0)
                 if unread <= 0:
                     continue
+                if getattr(th, "last_direction", None) == "outbound":
+                    continue
                 triaged = triage_thread_record(
                     th,
                     tenant_id=self.workspace_id,
                     user_id=self.user_id,
                     can_view_contact=can_view_contact,
                 )
+                if triaged.category == "fyi":
+                    continue
+                if triaged.basis == "user_override" and triaged.category in {"fyi", "can_wait"}:
+                    continue
                 channel = str(getattr(th, "channel", "email") or "email")
+                channel_label = CHANNEL_LABELS.get(channel, channel.upper())
                 subject = str(
                     getattr(th, "subject_encrypted", None) or getattr(th, "subject", None) or f"Диалог #{th.id}"
                 )[:120]
+                sender_name = str(
+                    getattr(th, "sender_display", None)
+                    or (triaged.contact_display_name if can_view_contact else None)
+                    or getattr(th, "latest_inbound_sender", None)
+                    or subject
+                )[:120]
+                last_msg_at = getattr(th, "last_message_at", None)
+                time_label = _format_local_time(last_msg_at, local_now.tzinfo, today_date=today_date)
+                meta_parts = [
+                    part for part in (subject if sender_name != subject else "", channel_label, time_label) if part
+                ]
                 unavail = bool(getattr(th, "is_unavailable", False) or getattr(th, "unavailable_at", None) is not None)
                 items.append(
                     {
@@ -1154,9 +1480,25 @@ class TodayProjection:
                         "kind": "thread",
                         "id": th.id,
                         "channel": channel,
+                        "channel_label": channel_label,
+                        "time_label": time_label,
                         "title": subject,
-                        "summary": f"Канал: {channel.upper()} · Непрочитанных: {unread} · {triaged.category_label}: {triaged.reason}",
-                        "status_label": f"{unread} непрочит.",
+                        "sender_name": sender_name,
+                        "avatar_initials": _initials(sender_name),
+                        "inbound_message_id": getattr(th, "latest_inbound_message_id", None)
+                        or getattr(th, "inbound_message_id", None),
+                        "inbound_text": str(
+                            getattr(th, "latest_inbound_text", None) or getattr(th, "inbound_text", None) or ""
+                        )[:400],
+                        "reply_url": "/web/communications/reply",
+                        "action_label": "Ответить",
+                        "summary": " · ".join(meta_parts) if meta_parts else f"{channel_label} · {unread} непрочит.",
+                        "status_label": triaged.category_label,
+                        "status_tone": {
+                            "needs_reply": "accent",
+                            "can_wait": "warn",
+                            "uncertain": "warn",
+                        }.get(triaged.category, "neutral"),
                         "triage_category": triaged.category,
                         "triage_label": triaged.category_label,
                         "triage_reason": triaged.reason,
@@ -1167,8 +1509,8 @@ class TodayProjection:
                         "data_boundary": triaged.data_boundary,
                         "authoritative_ref": triaged.authoritative_ref,
                         "proposals": [p.to_dict() for p in triaged.proposals],
-                        "href": f"/app/communications?thread_id={th.id}",
-                        "chat_url": "/app/chat?"
+                        "href": f"/communications?thread_id={th.id}",
+                        "chat_url": "/chat?"
                         + urlencode(
                             {
                                 "context_type": "communication",
@@ -1176,7 +1518,7 @@ class TodayProjection:
                                 "boundary": "cloud",
                             }
                         ),
-                        "created_at": _iso_or_empty(getattr(th, "last_message_at", None)),
+                        "created_at": _iso_or_empty(last_msg_at),
                         "stale_or_unavailable": unavail,
                         "marker_label": "Источник недоступен (только метаданные)" if unavail else "",
                     }
@@ -1191,6 +1533,44 @@ class TodayProjection:
                 )
                 continue
         section.items, section.hidden_count = self._apply_actor_state(items)
+        return section
+
+    async def build_needs_action_section(self) -> TodaySection:
+        """One card for two similar queues: approvals/decisions and incoming replies."""
+        decisions = await self.build_decisions_section()
+        replies = await self.build_awaiting_reply_section()
+        section = TodaySection(key="needs_action", title=TODAY_SECTION_TITLES["needs_action"])
+
+        items: list[dict[str, Any]] = []
+        for source, action_kind, action_label in (
+            (decisions, "decision", "Решить"),
+            (replies, "reply", "Ответить"),
+        ):
+            for raw in source.items:
+                item = dict(raw)
+                item["action_kind"] = action_kind
+                item["action_label"] = action_label
+                items.append(item)
+
+        section.items = items[: DECISIONS_LIMIT + PROVIDER_LIMIT]
+        section.hidden_count = decisions.hidden_count + replies.hidden_count
+        section.meta = {
+            "decisions_hidden_count": decisions.hidden_count,
+            "replies_hidden_count": replies.hidden_count,
+            "decisions_status": decisions.status,
+            "replies_status": replies.status,
+            "decisions_reason": decisions.reason,
+            "replies_reason": replies.reason,
+        }
+        reasons = [row.reason for row in (decisions, replies) if row.reason]
+        if decisions.status == "denied" and replies.status == "denied":
+            section.status = "denied"
+            section.reason = "Для вашей роли просмотр действий и входящих запросов не разрешён."
+        elif not section.items and decisions.status == "unavailable" and replies.status == "unavailable":
+            section.status = "unavailable"
+            section.reason = "Не удалось загрузить запросы на действия. Повторите попытку позже."
+        elif reasons:
+            section.reason = " ".join(reasons)
         return section
 
     async def build_attention_section(self) -> TodaySection:
@@ -1222,8 +1602,8 @@ class TodayProjection:
                         "title": f"{platform_labels[plat]}: {action_hint}",
                         "summary": "Личное подключение требует переавторизации.",
                         "status_label": "Переавторизация" if state == "reauth" else "Не подключено",
-                        "href": "/app/settings?tab=connections",
-                        "chat_url": "/app/chat",
+                        "href": "/settings?tab=connections",
+                        "chat_url": "/chat",
                         "created_at": "",
                         "stale_or_unavailable": True,
                         "marker_label": "Требуется повторный вход",
@@ -1263,8 +1643,8 @@ class TodayProjection:
                             "title": f"Подключение «{label}» требует проверки",
                             "summary": f"Состояние: {c_state}" + (f" ({err_code})" if err_code else ""),
                             "status_label": "Сбой подключения",
-                            "href": "/app/settings?tab=connections",
-                            "chat_url": "/app/chat",
+                            "href": "/settings?tab=connections",
+                            "chat_url": "/chat",
                             "created_at": _iso_or_empty(getattr(conn, "updated_at", None)),
                             "stale_or_unavailable": True,
                             "marker_label": "Интеграция недоступна",
@@ -1313,8 +1693,8 @@ class TodayProjection:
                                 else ("Доставлен частично" if d_status == "partial" else "Ошибка доставки дайджеста")
                             ),
                             "status_label": "Не подтверждено" if d_status == "unknown" else "Сбой доставки",
-                            "href": "/app/digests#delivery",
-                            "chat_url": "/app/chat",
+                            "href": "/digests#delivery",
+                            "chat_url": "/chat",
                             "created_at": _iso_or_empty(getattr(run, "created_at", None)),
                             "stale_or_unavailable": True,
                             "marker_label": "Требует проверки доставки",
@@ -1351,8 +1731,8 @@ class TodayProjection:
                                 else "Отправка завершилась с ошибкой"
                             ),
                             "status_label": "Не подтверждено" if state == "uncertain_delivery" else "Ошибка отправки",
-                            "href": "/app/communications?tab=outbox",
-                            "chat_url": "/app/chat",
+                            "href": "/communications?tab=outbox",
+                            "chat_url": "/chat",
                             "created_at": _iso_or_empty(
                                 getattr(out, "updated_at", None) or getattr(out, "created_at", None)
                             ),
@@ -1386,8 +1766,8 @@ class TodayProjection:
                                 ),
                                 "summary": f"Использовано ${spent_usd:.2f} из ${limit_usd:.2f}",
                                 "status_label": "Лимит исчерпан" if reached else "Почти исчерпан",
-                                "href": "/app/settings?tab=llm",
-                                "chat_url": "/app/chat",
+                                "href": "/settings?tab=llm",
+                                "chat_url": "/chat",
                                 "created_at": self.now.date().isoformat(),
                                 "stale_or_unavailable": reached,
                                 "marker_label": "Лимит бюджета",
@@ -1428,10 +1808,8 @@ class TodayProjection:
                     "id": rid,
                     "title": str(res.get("title") or "Результат"),
                     "summary": str(res.get("summary") or ""),
-                    "href": str(res.get("href") or ("/app/digests" if kind == "digest" else f"/app/analytics/{rid}")),
-                    "chat_url": (
-                        "/app/chat?" + urlencode({"result_id": str(rid)}) if kind == "analysis" else "/app/chat"
-                    ),
+                    "href": str(res.get("href") or ("/digests" if kind == "digest" else f"/analytics/{rid}")),
+                    "chat_url": ("/chat?" + urlencode({"result_id": str(rid)}) if kind == "analysis" else "/chat"),
                     "created_at": _iso_or_empty(res.get("created_at")),
                     "source_name": res.get("source_name"),
                     "period_label": res.get("period_label"),
@@ -1446,16 +1824,56 @@ class TodayProjection:
         return section
 
     async def snapshot(self, *, merged_results: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-        """Compute all 6 Today sections in canonical order with per-provider failure isolation."""
-        brief = await self.build_brief_section()
-        decisions = await self.build_decisions_section()
+        """Compute all five Today sections in canonical order with per-provider failure isolation."""
+        needs_action = await self.build_needs_action_section()
         today_plan = await self.build_today_plan_section()
-        awaiting_reply = await self.build_awaiting_reply_section()
         attention = await self.build_attention_section()
+        brief = await self.build_brief_section(
+            context={
+                "needs_action": needs_action.items,
+                "today_plan": today_plan.items,
+                "attention": attention.items,
+            }
+        )
         recent_results = await self.build_recent_results_section(merged_results=merged_results)
 
-        ordered = [brief, decisions, today_plan, awaiting_reply, attention, recent_results]
+        ordered = [brief, needs_action, today_plan, attention, recent_results]
         sections_by_key = {sec.key: sec.to_dict() for sec in ordered}
+        # Read-only aliases keep the former decisions/replies contracts available to
+        # callers that still read by_key, while the UI serves one combined card.
+        combined = needs_action.to_dict()
+        meta = needs_action.meta or {}
+        decisions_hidden = int(meta.get("decisions_hidden_count") or 0)
+        replies_hidden = int(meta.get("replies_hidden_count") or 0)
+        for alias, kind, title, status_key, reason_key, hidden in (
+            (
+                "decisions",
+                "decision",
+                TODAY_SECTION_TITLES["decisions"],
+                "decisions_status",
+                "decisions_reason",
+                decisions_hidden,
+            ),
+            (
+                "awaiting_reply",
+                "reply",
+                TODAY_SECTION_TITLES["awaiting_reply"],
+                "replies_status",
+                "replies_reason",
+                replies_hidden,
+            ),
+        ):
+            items = [item for item in needs_action.items if item.get("action_kind") == kind]
+            sections_by_key[alias] = {
+                **combined,
+                "key": alias,
+                "title": title,
+                "items": items,
+                "count": len(items),
+                "hidden_count": hidden,
+                "status": meta.get(status_key) or combined["status"],
+                "reason": meta.get(reason_key) or combined["reason"],
+            }
         return {
             "workspace_id": self.workspace_id,
             "user_id": self.user_id,
@@ -1465,3 +1883,133 @@ class TodayProjection:
             "sections": [sec.to_dict() for sec in ordered],
             "by_key": sections_by_key,
         }
+
+
+def build_today_dock_context(
+    snapshot: dict[str, Any] | None,
+    recent_runs_24h: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build safe, permission-filtered question suggestions for the global Ask Agent dock on Today."""
+    by_key = (snapshot or {}).get("by_key") or {}
+    plan_items = [row for row in (by_key.get("today_plan") or {}).get("items") or [] if not row.get("is_done")]
+    reply_items = list((by_key.get("awaiting_reply") or {}).get("items") or [])
+    decision_items = list((by_key.get("decisions") or {}).get("items") or [])
+    attention_items = list((by_key.get("attention") or {}).get("items") or [])
+    runs = list(recent_runs_24h or [])
+
+    suggestions: list[dict[str, str]] = []
+
+    problem_run = next((r for r in runs if r.get("outcome") in {"failed", "partial"}), None)
+    if problem_run:
+        r_title = str(problem_run.get("title") or "Запуск")[:36]
+        r_status = str(problem_run.get("outcome_label") or "с ограничением")
+        suggestions.append(
+            {
+                "label": f"Разобрать сбой: {r_title}",
+                "prompt": (
+                    f"На странице «Сегодня» запуск «{problem_run.get('title', r_title)}» за последние 24 часа "
+                    f"завершился со статусом «{r_status}». Объясни вероятную причину по доступным данным и предложи следующий шаг."
+                ),
+            }
+        )
+
+    if decision_items:
+        dec = decision_items[0]
+        d_title = str(dec.get("title") or "Решение")[:32]
+        recipient = str(dec.get("recipient") or "рабочее пространство")
+        suggestions.append(
+            {
+                "label": f"Проверить решение: {d_title}",
+                "prompt": (
+                    f"На странице «Сегодня» ждёт согласования «{dec.get('title', d_title)}» (получатель: {recipient}). "
+                    "Поясни, что именно будет сделано при подтверждении и на что стоит обратить внимание перед решением."
+                ),
+            }
+        )
+
+    if reply_items:
+        rep = reply_items[0]
+        who = str(rep.get("sender_name") or rep.get("title") or "клиент")[:28]
+        chan = str(rep.get("channel_label") or rep.get("channel") or "")
+        subj = str(rep.get("title") or "")
+        suggestions.append(
+            {
+                "label": f"Черновик ответа: {who}",
+                "prompt": (
+                    f"На дашборде «Сегодня» ждёт ответа обращение от «{who}»"
+                    + (f" ({chan})" if chan else "")
+                    + (f" по теме «{subj}»" if subj and subj != who else "")
+                    + ". Предложи 2 коротких варианта ответа: деловой и нейтрально-уточняющий."
+                ),
+            }
+        )
+
+    overdue_items = [row for row in plan_items if "просроч" in str(row.get("status_label") or "").casefold()]
+    if overdue_items:
+        titles = "; ".join(str(row.get("title") or "")[:40] for row in overdue_items[:3])
+        suggestions.append(
+            {
+                "label": "Разобрать просроченные задачи",
+                "prompt": (
+                    f"На странице «Сегодня» есть просроченные задачи ({len(overdue_items)}): {titles}. "
+                    "Помоги расставить приоритеты и предложи, что закрыть первым или перенести."
+                ),
+            }
+        )
+    elif plan_items:
+        titles = "; ".join(str(row.get("title") or "")[:40] for row in plan_items[:3])
+        suggestions.append(
+            {
+                "label": "Приоритеты плана на сегодня",
+                "prompt": (
+                    f"В моём плане на сегодня ({len(plan_items)}): {titles}. "
+                    "Предложи оптимальный порядок действий на день."
+                ),
+            }
+        )
+
+    if attention_items:
+        att = attention_items[0]
+        a_title = str(att.get("title") or "Подключение")[:32]
+        suggestions.append(
+            {
+                "label": f"Исправить: {a_title}",
+                "prompt": (
+                    f"На странице «Сегодня» показано предупреждение: «{att.get('title', a_title)}». "
+                    "Подскажи пошагово, что проверить и как восстановить работу."
+                ),
+            }
+        )
+
+    if len(suggestions) < 4:
+        suggestions.append(
+            {
+                "label": "Краткая выжимка дня",
+                "prompt": (
+                    "Сделай короткую практическую выжимку по странице «Сегодня»: "
+                    f"в плане — {len(plan_items)}, ждут ответа — {len(reply_items)}, "
+                    f"ждут решения — {len(decision_items)}, предупреждений — {len(attention_items)}. "
+                    "С чего лучше начать прямо сейчас?"
+                ),
+            }
+        )
+
+    summary_parts = []
+    if plan_items:
+        summary_parts.append(f"план: {len(plan_items)}")
+    if reply_items:
+        summary_parts.append(f"ждут ответа: {len(reply_items)}")
+    if decision_items:
+        summary_parts.append(f"ждут решения: {len(decision_items)}")
+    if attention_items:
+        summary_parts.append(f"внимание: {len(attention_items)}")
+    summary = " · ".join(summary_parts) if summary_parts else "Сегодня открытых срочных сигналов нет"
+
+    return {
+        "title": "Сегодня",
+        "context_type": "page",
+        "context_id": "today",
+        "boundary": "cloud",
+        "summary": summary,
+        "suggestions": suggestions[:5],
+    }

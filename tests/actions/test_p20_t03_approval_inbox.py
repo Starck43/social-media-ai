@@ -11,7 +11,7 @@ Covers:
 - Concurrent and repeated approval clicks serialized per (tenant_id, command_id).
 - Prohibition of persistent `always allow`, bulk approval, and automatic execution on approve.
 - Separate execution and `unknown` outcome reconciliation without blind retry.
-- Web routes (`/app/commands`, `/app/commands/{id}`, approve/reject POST), CSRF enforcement,
+- Web routes (`/commands`, `/commands/{id}`, approve/reject POST), CSRF enforcement,
   header/nav badge rendering, and accessibility attributes.
 - Unified projection feeding Inbox, Today (`decisions`), Header badge, Chat (`decisions` tab
   and inline decision cards), and bot web decision links.
@@ -209,7 +209,7 @@ class FakeWebPerms:
 
 
 def _make_web_request(
-    path: str = "/app/commands",
+    path: str = "/commands",
     *,
     method: str = "GET",
     tenant_id: int = 10,
@@ -298,9 +298,9 @@ def test_p20_t03_scope_boundaries_and_bot_link_contract() -> None:
     }
 
     bot_link = format_bot_decision_link(42, capability="crm.greeting_send.v1")
-    assert bot_link["url"] == "/app/commands/42"
+    assert bot_link["url"] == "/commands/42"
     assert bot_link["in_bot_buttons_allowed"] is False
-    assert "/app/commands/42" in bot_link["message"]
+    assert "/commands/42" in bot_link["message"]
 
 
 @pytest.mark.asyncio
@@ -728,7 +728,7 @@ async def test_concurrent_repeated_clicks_rejected_and_unknown_reconciliation() 
 
 @pytest.mark.asyncio
 async def test_web_commands_csrf_accessibility_and_unified_surfaces(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify /app/commands web routes, CSRF protection, accessibility markup, header badge, Today, and Chat."""
+    """Verify /commands web routes, CSRF protection, accessibility markup, header badge, Today, and Chat."""
     from app.services.workspace.today import TodayProjection
     from app.web import chat_workspace as chat_ws_mod
     from app.web import commands as web_commands_mod
@@ -779,8 +779,8 @@ async def test_web_commands_csrf_accessibility_and_unified_surfaces(monkeypatch:
         monkeypatch.setattr(approval_inbox, "project_for_chat_decisions", _project_chat)
         monkeypatch.setattr(approval_inbox, "get_item", _get_item)
 
-        # 1. Surface 1 & 3: GET /app/commands renders accessible table + header & nav pending badge
-        req_list = _make_web_request("/app/commands")
+        # 1. Surface 1 & 3: GET /commands renders accessible table + header & nav pending badge
+        req_list = _make_web_request("/commands")
         # The shared dependency populates the badge on every authenticated page.
         await web_deps_mod.pending_approvals_badge(req_list)
         resp_list = await web_commands_mod.commands_page(req_list, before_id=None, status=None)
@@ -795,8 +795,8 @@ async def test_web_commands_csrf_accessibility_and_unified_surfaces(monkeypatch:
         assert 'aria-label="На согласовании: 1"' in html_list
         assert "data-nav-approvals-badge" in html_list
 
-        # Single-item detail view GET /app/commands/{id}
-        req_detail = _make_web_request(f"/app/commands/{cmd_id}")
+        # Single-item detail view GET /commands/{id}
+        req_detail = _make_web_request(f"/commands/{cmd_id}")
         resp_detail = await web_commands_mod.command_detail_page(req_detail, command_id=cmd_id)
         html_detail = resp_detail.body.decode("utf-8")
         assert resp_detail.status_code == 200
@@ -833,17 +833,17 @@ async def test_web_commands_csrf_accessibility_and_unified_surfaces(monkeypatch:
         decisions_sec = await today_proj.build_decisions_section()
         assert len(decisions_sec.items) == 1
         assert decisions_sec.items[0]["kind"] == "command"
-        assert decisions_sec.items[0]["authoritative_url"] == f"/app/commands/{cmd_id}"
+        assert decisions_sec.items[0]["authoritative_url"] == f"/commands/{cmd_id}"
         assert decisions_sec.items[0]["payload_hash"] == phash
 
         # 3. Surface 4: Chat 'Ждут решения' tab and inline decision card
-        req_chat = _make_web_request("/app/chat/workspace/panel", accept="application/json")
+        req_chat = _make_web_request("/chat/workspace/panel", accept="application/json")
         panel_resp = await chat_ws_mod.workspace_panel(
             req_chat, task_id=None, context_type=None, context_id=None, boundary=None
         )
         panel_data = json.loads(panel_resp.body.decode("utf-8"))
         assert len(panel_data["decisions"]) == 1
-        assert panel_data["decisions"][0]["authoritative_url"] == f"/app/commands/{cmd_id}"
+        assert panel_data["decisions"][0]["authoritative_url"] == f"/commands/{cmd_id}"
         assert panel_data["decisions"][0]["payload_hash"] == phash
 
         cards_resp = await chat_ws_mod.workspace_cards(
@@ -856,7 +856,7 @@ async def test_web_commands_csrf_accessibility_and_unified_surfaces(monkeypatch:
         cards_data = json.loads(cards_resp.body.decode("utf-8"))
         assert len(cards_data["cards"]) == 1
         assert cards_data["cards"][0]["card_type"] == "decision"
-        assert cards_data["cards"][0]["authoritative_url"] == f"/app/commands/{cmd_id}"
+        assert cards_data["cards"][0]["authoritative_url"] == f"/commands/{cmd_id}"
 
         # Command context cannot bypass the cloud boundary or omit its id.
         get_item_calls = 0
@@ -882,9 +882,9 @@ async def test_web_commands_csrf_accessibility_and_unified_surfaces(monkeypatch:
             assert bad_context.status_code == 404
         assert get_item_calls == 0
 
-        # 4. CSRF protection on POST /app/commands/{id}/approve and /reject
+        # 4. CSRF protection on POST /commands/{id}/approve and /reject
         req_bad_csrf = _make_web_request(
-            f"/app/commands/{cmd_id}/approve",
+            f"/commands/{cmd_id}/approve",
             method="POST",
             csrf="expected-csrf",
             accept="application/json",
@@ -900,7 +900,7 @@ async def test_web_commands_csrf_accessibility_and_unified_surfaces(monkeypatch:
 
         # Prohibited always_allow via web POST returns 403
         req_ok_csrf = _make_web_request(
-            f"/app/commands/{cmd_id}/approve",
+            f"/commands/{cmd_id}/approve",
             method="POST",
             csrf="valid-csrf",
             accept="application/json",
@@ -1154,7 +1154,7 @@ async def test_badge_counts_every_authorized_page_and_never_leaks_to_anonymous(m
         assert await inbox.count_pending(session=session) == 3
 
         # The shared dependency sets the count for an authenticated page.
-        req = _make_web_request("/app/dashboard")
+        req = _make_web_request("/dashboard")
 
         async def _count_pending(**kwargs: Any) -> int:
             return await inbox.count_pending(session=session, **kwargs)
@@ -1163,15 +1163,15 @@ async def test_badge_counts_every_authorized_page_and_never_leaks_to_anonymous(m
         await web_deps_mod.pending_approvals_badge(req)
         assert req.state.pending_approvals_count == 3
 
-        json_req = _make_web_request("/app/chat/workspace/panel", accept="application/json")
+        json_req = _make_web_request("/chat/workspace/panel", accept="application/json")
         await web_deps_mod.pending_approvals_badge(json_req)
         assert json_req.state.pending_approvals_count == 0
-        post_req = _make_web_request("/app/commands/1/approve", method="POST", accept="text/html")
+        post_req = _make_web_request("/commands/1/approve", method="POST", accept="text/html")
         await web_deps_mod.pending_approvals_badge(post_req)
         assert post_req.state.pending_approvals_count == 0
 
         # Anonymous requests never reach the projection and keep a zero badge.
-        anon = _make_web_request("/app/login")
+        anon = _make_web_request("/login")
         anon.state.web_user = None
         anon.state.web_perms = None
         await web_deps_mod.pending_approvals_badge(anon)
@@ -1179,7 +1179,7 @@ async def test_badge_counts_every_authorized_page_and_never_leaks_to_anonymous(m
 
         # A viewer without the capability grant sees no count either.
         session.memberships[(10, 101)] = (True, 2)
-        restricted = _make_web_request("/app/dashboard", perms=FakeWebPerms(grants=set(), is_owner=False))
+        restricted = _make_web_request("/dashboard", perms=FakeWebPerms(grants=set(), is_owner=False))
         await web_deps_mod.pending_approvals_badge(restricted)
         assert restricted.state.pending_approvals_count == 0
 

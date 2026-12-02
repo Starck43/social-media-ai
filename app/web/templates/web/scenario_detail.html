@@ -7,7 +7,7 @@
 <div class="mx-auto max-w-4xl">
     <div class="mb-6 flex flex-wrap items-start justify-between gap-3">
         <div>
-            <a href="/app/scenarios" class="text-sm text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200">← Все сценарии</a>
+            <a href="/web/scenarios" class="text-sm text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200">← Все сценарии</a>
 
             <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">
                 {% if scenario.is_default %}
@@ -32,7 +32,7 @@
     {% endif %}
 
     {% set ro = '' if editable else 'pointer-events-none opacity-60' %}
-    <form id="scenario-form" method="post" action="/app/scenarios/{{ scenario.id }}" class="space-y-8">
+    <form id="scenario-form" method="post" action="/web/scenarios/{{ scenario.id }}" class="space-y-8">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
 
         <!-- Основное ─────────────────────────────────────────────────── -->
@@ -122,7 +122,7 @@
                 <label for="sc-strategy" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Стратегия выбора</label>
                 <select id="sc-strategy" name="llm_strategy" {{ ro }}
                         class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm outline-none focus:border-cyan-500">
-                    <option value="">Автовыбор (флот платформы)</option>
+                    <option value="">Автовыбор</option>
                     {% for value, label in llm_strategies %}
                         <option value="{{ value }}"
                                 {% if scenario.llm_strategy and scenario.llm_strategy.value == value %}selected{% endif %}>{{ label }}</option>
@@ -161,7 +161,7 @@
         </div>
 
 <div class="flex justify-end gap-3">
-            <a href="/app/scenarios" class="rounded-lg border border-slate-300 dark:border-slate-700 px-5 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900">
+            <a href="/web/scenarios" class="rounded-lg border border-slate-300 dark:border-slate-700 px-5 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900">
                 Отмена
             </a>
             {% if editable %}
@@ -181,7 +181,7 @@
                 Текст идёт через тот же <code class="text-slate-600 dark:text-slate-400">TriggerEvaluator</code>, что и конвейер.
                 Модель не вызывается, ничего не записывается.
             </p>
-            <form method="post" action="/app/scenarios/{{ scenario.id }}/test-trigger" class="mt-4 space-y-3">
+            <form method="post" action="/web/scenarios/{{ scenario.id }}/test-trigger" class="mt-4 space-y-3">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <div>
                     <label for="tt-sample" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Текст поста</label>

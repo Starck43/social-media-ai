@@ -370,6 +370,7 @@ def price_attempt(record: dict[str, Any], tariff: Optional[dict[str, Any]]) -> d
     from app.services.ai.cache_pricing import cache_price_usd, pricing_token_unit, validate_cache_usage
 
     priced = dict(record)
+    priced.pop("model_row_id", None)  # Used to resolve the tariff, not persisted as attempt evidence.
     reported = _reported_usd(priced.pop("_reported_cost_usd", None))
     unresolved_report = priced.pop("_unresolved_cost_report", False)
     tariff_missing = not isinstance(tariff, dict)

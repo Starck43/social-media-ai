@@ -11,7 +11,7 @@
     </div>
     <div class="flex items-center gap-2">
         {% if perms and perms.is_superuser_role %}
-            <a href="/app/billing/exposure"
+            <a href="/web/billing/exposure"
                class="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900">
                 Финансовая экспозиция
             </a>
@@ -34,7 +34,7 @@
            Hidden while the list is empty so the destructive control is not the
            most eye-catching thing on an idle page. #}
         {% if jobs and perms and perms.can('agenttask', 'delete') %}
-            <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><form method="post" action="/app/jobs/clear"
+            <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><form method="post" action="/web/jobs/clear"
                   data-confirm="Удалить безопасную завершённую историю? Ожидающие, выполняющиеся и требующие проверки задания останутся."
                   data-confirm-title="Очистить историю?" data-confirm-label="Очистить историю">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -57,7 +57,7 @@
     {% else %}
     <p class="mt-1">Срок можно изменить в задаче «Хранение истории Jobs». Настройка действует независимо от её расписания.</p>
     {% endif %}
-    <a href="/app/tasks?create=1&amp;job_type=prune" class="mt-2 inline-block text-cyan-700 dark:text-cyan-400 hover:underline">Настроить срок хранения</a>
+    <a href="/web/tasks?create=1&amp;job_type=prune" class="mt-2 inline-block text-cyan-700 dark:text-cyan-400 hover:underline">Настроить срок хранения</a>
     {% endif %}
 </div>
 
@@ -104,7 +104,7 @@
 {% endif %}
 <nav class="mt-5 flex flex-wrap items-center gap-2" aria-label="Фильтр истории заданий">
     {% for key, label in [('active', 'Активные и требуют внимания'), ('history', 'История без требующих внимания'), ('all', 'Все') ] %}
-        <a href="/app/jobs?view={{ key }}" class="rounded-lg border px-3 py-1.5 text-sm {% if view == key %}border-cyan-500 text-cyan-700 dark:text-cyan-300{% else %}border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300{% endif %}">{{ label }}</a>
+        <a href="/web/jobs?view={{ key }}" class="rounded-lg border px-3 py-1.5 text-sm {% if view == key %}border-cyan-500 text-cyan-700 dark:text-cyan-300{% else %}border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300{% endif %}">{{ label }}</a>
     {% endfor %}
     <span class="ml-auto text-xs text-slate-500">{{ total_filtered }} запусков</span>
 </nav>
@@ -132,7 +132,7 @@
                            is the answer to "which task ran and what happened", so
                            the link has to land on that task. `from=jobs` lets the
                            card send the reader back where they came from. #}
-                        <a href="/app/tasks/{{ job.agent_task_id }}?from=jobs"
+                        <a href="/web/tasks/{{ job.agent_task_id }}?from=jobs"
                            class="text-xs text-cyan-700 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300">
                             Задача #{{ job.agent_task_id }}
                         </a>
@@ -142,7 +142,7 @@
                     {% if sources_map.get(job.id) %}
                         <div class="mt-1 flex flex-wrap gap-1">
                             {% for s in sources_map[job.id] %}
-                                <a href="/app/sources/{{ s.source_id }}"
+                                <a href="/web/sources/{{ s.source_id }}"
                                    class="rounded bg-slate-100 dark:bg-slate-800/80 px-1.5 py-0.5 text-[11px] text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-cyan-700 dark:hover:text-cyan-300"
                                    title="Источник этого запуска">{{ s.name }}</a>
                             {% endfor %}
@@ -184,7 +184,7 @@
                 <td class="px-4 py-3">
                     <div class="flex items-center justify-end gap-2">
                         {% if job.id in retryable and perms and perms.can('agenttask', 'update') %}
-                            <form method="post" action="/app/jobs/{{ job.id }}/run">
+                            <form method="post" action="/web/jobs/{{ job.id }}/run">
                                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                                 {% if is_superuser and filter_tenant_id %}
                                     <input type="hidden" name="tenant_id" value="{{ filter_tenant_id }}">
@@ -195,7 +195,7 @@
                             </form>
                         {% endif %}
                         {% if job.status in cancellable and perms and perms.can('agenttask', 'delete') %}
-                            <form method="post" action="/app/jobs/{{ job.id }}/cancel"
+                            <form method="post" action="/web/jobs/{{ job.id }}/cancel"
                                   data-confirm="Записать отмену задания #{{ job.id }}? Внешние действия могли продолжиться — проверьте результат вручную."
                                   data-confirm-title="Прервать задание?" data-confirm-label="Прервать">
                                 <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -212,7 +212,7 @@
                            The confirm is what makes an icon-only control safe:
                            without it a stray click is an unrecoverable delete. #}
                         {% if job.status in deletable and perms and perms.can('agenttask', 'delete') %}
-                            <form method="post" action="/app/jobs/{{ job.id }}/delete"
+                            <form method="post" action="/web/jobs/{{ job.id }}/delete"
                                   data-confirm="{% if job.id in unconfirmed_jobs %}Job #{{ job.id }} содержит результат, требующий ручной проверки. Удаление безвозвратно сотрёт это свидетельство. Продолжить?{% else %}Задание #{{ job.id }} будет удалено безвозвратно.{% endif %}"
                                   data-confirm-title="Удалить задание?" data-confirm-label="Удалить">
                                 <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -249,7 +249,7 @@
                 <tr>
                     <td colspan="{{ 7 if is_superuser else 6 }}" class="px-4 pb-3 text-xs text-slate-600 dark:text-slate-400">
                         Повтор из истории недоступен: {{ replay_block_reasons[job.id] }}
-                        {% if job.agent_task_id %}<a href="/app/tasks/{{ job.agent_task_id }}?from=jobs" class="text-cyan-700 dark:text-cyan-400 hover:underline">Открыть задачу</a>{% endif %}
+                        {% if job.agent_task_id %}<a href="/web/tasks/{{ job.agent_task_id }}?from=jobs" class="text-cyan-700 dark:text-cyan-400 hover:underline">Открыть задачу</a>{% endif %}
                     </td>
                 </tr>
             {% endif %}
@@ -267,8 +267,8 @@
 <nav class="mt-4 flex items-center justify-between text-sm" aria-label="Страницы истории заданий">
     <span class="text-slate-500">Страница {{ page }} из {{ total_pages }}</span>
     <div class="flex gap-2">
-        {% if page > 1 %}<a class="rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5" href="/app/jobs?view={{ view }}&amp;page={{ page - 1 }}">Назад</a>{% endif %}
-        {% if page < total_pages %}<a class="rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5" href="/app/jobs?view={{ view }}&amp;page={{ page + 1 }}">Дальше</a>{% endif %}
+        {% if page > 1 %}<a class="rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5" href="/web/jobs?view={{ view }}&amp;page={{ page - 1 }}">Назад</a>{% endif %}
+        {% if page < total_pages %}<a class="rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5" href="/web/jobs?view={{ view }}&amp;page={{ page + 1 }}">Дальше</a>{% endif %}
     </div>
 </nav>
 {% endif %}

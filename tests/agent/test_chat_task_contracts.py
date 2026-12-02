@@ -278,7 +278,7 @@ async def test_task_list_reads_the_model_and_formats_rows(install) -> None:
     assert await tasks.task_list() == [
         {
             "id": 17,
-            "task_url": "/app/tasks/17",
+            "task_url": "/tasks/17",
             "name": "digest",
             "cron": "0 8 * * *",
             "job_type": "digest",

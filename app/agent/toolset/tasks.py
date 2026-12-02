@@ -40,6 +40,22 @@ def _task_read_error(code: str) -> dict[str, str]:
     return {"error": _TASK_READ_ERRORS[code], "code": code}
 
 
+def _json_preview(preview: Any) -> Any:
+    """Entitlement previews are dataclass dicts whose sequences are tuples.
+
+    Tool results are validated against a JSON schema, and a tuple fails it,
+    which surfaced as "Invalid tool result" for every valid plan.
+    """
+    if not isinstance(preview, dict):
+        return preview
+    result = dict(preview)
+    for key in ("required", "denials"):
+        value = result.get(key)
+        if isinstance(value, tuple):
+            result[key] = list(value)
+    return result
+
+
 def _missing_task_fields(
     *,
     cron: str,
@@ -86,7 +102,7 @@ async def task_list() -> list[dict[str, Any]]:
         {
             "name": t.name,
             "id": t.id,
-            "task_url": f"/app/tasks/{t.id}",
+            "task_url": f"/tasks/{t.id}",
             "cron": t.cron_expr,
             "job_type": t.job_type,
             "active": t.is_active,
@@ -385,6 +401,7 @@ async def task_add(
             type(value) is not int or not 0 < value <= _MAX_PG_INTEGER for value in source_ids
         ):
             return {"error": "Source ids must be positive PostgreSQL INTEGER values"}
+        from app.core.permissions import get_current_user
         from app.services.task_creation import create_task_with_sources
 
         task = await create_task_with_sources(
@@ -399,13 +416,14 @@ async def task_add(
             },
             source_ids=source_ids,
             tenant_id=current_tenant_id(),
+            canonical_owner_id=getattr(get_current_user(), "id", None),
         )
     except ValueError as error:
         return {"error": str(error)}
     result: dict[str, Any] = {
         "status": "created",
         "id": task.id,
-        "task_url": f"/app/tasks/{task.id}",
+        "task_url": f"/tasks/{task.id}",
         "name": task.name,
         "next_run_at": (
             task.next_run_at.astimezone(ZoneInfo(tz)).strftime("%d.%m.%Y %H:%M") if task.next_run_at else None
@@ -814,7 +832,7 @@ async def task_update(
             changes: dict[str, Any] = {
                 "status": "updated",
                 "id": task.id,
-                "task_url": f"/app/tasks/{task.id}",
+                "task_url": f"/tasks/{task.id}",
                 "name": task.name,
             }
             if job_type:
@@ -1047,16 +1065,18 @@ async def search_plan(
             return {"error": "Некорректный выбор подключения ВКонтакте", "code": "vk_access_selection_invalid"}
     from app.services.collection.entitlement_policy import preview_entitlements
 
-    entitlement_preview = await preview_entitlements(
-        {
-            "task_plan": {
-                "platforms": [platform],
-                "source_scope": source_scope,
-                "source_ids": ids,
+    entitlement_preview = _json_preview(
+        await preview_entitlements(
+            {
+                "task_plan": {
+                    "platforms": [platform],
+                    "source_scope": source_scope,
+                    "source_ids": ids,
+                    "collection": {"queries": queries},
+                },
                 "collection": {"queries": queries},
-            },
-            "collection": {"queries": queries},
-        }
+            }
+        )
     )
     from app.services.social.vk_task_access import preview_vk_access
 
@@ -1128,7 +1148,7 @@ async def task_vk_search_categories() -> dict[str, Any]:
     """
     from app.services.collection.search_categories import category_catalog
 
-    return {"categories": category_catalog(), "gate": "docs/tasks/q-5.md"}
+    return {"categories": category_catalog(), "gate": "docs/audit/q/q-5.md"}
 
 
 @tool(
@@ -1186,7 +1206,9 @@ async def task_plan(plan: dict[str, Any]) -> dict[str, Any]:
             return {"error": "Сценарий не найден или отключён в этом workspace", "code": "scenario_unavailable"}
     from app.services.collection.entitlement_policy import preview_entitlements
 
-    entitlements = await preview_entitlements({"task_plan": normalized, "collection": normalized.get("collection", {})})
+    entitlements = _json_preview(
+        await preview_entitlements({"task_plan": normalized, "collection": normalized.get("collection", {})})
+    )
     from app.services.social.vk_task_access import preview_vk_access
 
     vk_access_preview = await preview_vk_access(normalized)

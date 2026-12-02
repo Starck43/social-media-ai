@@ -1,4 +1,4 @@
-{% from "web/_macros.html" import control, task_fields, task_retention_fields, task_trigger_actions, task_collection_fields, task_targets, tenant_field, switch_toggle, check_card, check_mark %}
+{% from "web/_macros.html" import control, task_fields, task_retention_fields, task_trigger_actions, task_collection_fields, task_targets, tenant_field, switch_toggle, check_card, check_mark, workspace_picker %}
 {% extends "web/base.html" %}
 {% block title %}Задачи — AI Monitor{% endblock %}
 {% block page_heading %}Задачи{% endblock %}
@@ -6,35 +6,35 @@
 {% block content %}
 <div x-data="tasksPage()">
     {% include "web/_task_tabs.html" %}
+    {% if scenario_context | default(none) %}
+    <div class="ui-card mb-4 flex flex-wrap items-center justify-between gap-2">
+        <p class="text-sm">Задачи по сценарию <a href="/web/scenarios/{{ scenario_context.id }}" class="underline">«{{ scenario_context.name }}»</a></p>
+        <a href="/web/tasks" class="text-sm text-cyan-700 underline dark:text-cyan-400">Все задачи</a>
+    </div>
+    {% else %}
     <div class="ui-card mb-4">
         <p class="text-sm font-medium text-slate-800 dark:text-slate-200">Источники → Сценарий → Задача → Результаты</p>
         <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">Добавьте источники и настройте сценарий, затем создайте анализ соцсетей. Запуск можно выполнить сразу или сохранить задачу для очереди и расписания.</p>
     </div>
+    {% endif %}
     <div class="mb-6 flex items-center justify-between">
 
         <div class="flex items-center gap-3">
             {% if is_superuser and tenants %}
             <form method="get" class="flex items-center gap-2">
-                <select name="tenant_id" onchange="this.form.submit()"
-                        class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs text-slate-700 dark:text-slate-300 outline-none focus:border-cyan-500">
-                    <option value="">Все пространства</option>
-                    {% for t in tenants %}
-                    <option value="{{ t.id }}" {% if filter_tenant_id== t.id %}selected{% endif %}>{{ t.name }}</option>
-                    {% endfor %}
-                </select>
+                {{ workspace_picker('tasks-tenant-filter', tenants, filter_tenant_id) }}
             </form>
             {% endif %}
-            {% if perms and perms.can('agenttask', 'create') %}
-            <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><button @click="openAdd = true"
-                    class="rounded-lg bg-cyan-500 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-cyan-400">
-                Создать задачу
-            </button></div></template>
+            {% if perms and perms.can('plannertask', 'create') %}
+            <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><a href="/web/planner" class="ui-button ui-button-primary">Новая задача</a></div></template>
+            {% elif perms and perms.can('agenttask', 'create') %}
+            <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><a href="/web/tasks/new" class="ui-button ui-button-primary">Новая задача</a></div></template>
             {% endif %}
         </div>
     </div>
 
     {% if tasks %}
-    <div class="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50">
+    <div class="work-agent-tasks">
         <table class="w-full text-sm">
             <thead
                 class="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-left text-xs uppercase tracking-wider text-slate-600 dark:text-slate-400">
@@ -55,21 +55,26 @@
             <tbody class="divide-y divide-slate-200 dark:divide-slate-800">
             {% for task in tasks %}
             <tr class="hover:bg-slate-50 dark:hover:bg-slate-900/80">
-                <td class="px-4 py-3 font-medium">
+                <td data-label="Название" class="px-4 py-3 font-medium">
+                    {% set progress = running_jobs.get(task.id, {}).get('progress_percent') %}
+                    {% set progress_label = 'Обработано источников: ' ~ progress ~ '%' if progress is not none else 'Прогресс запуска недоступен' %}
+                    <span class="work-task-ring" title="{{ progress_label }}" aria-label="{{ progress_label }}">
+                        {% if progress is not none %}<svg class="work-task-ring-progress" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21" pathLength="100" fill="none" stroke="currentColor" stroke-width="4" stroke-dasharray="100" stroke-dashoffset="{{ 100 - progress }}" transform="rotate(-90 24 24)"/></svg>{{ progress }}%{% else %}—{% endif %}
+                    </span>
                     {% if perms and perms.can('agenttask', 'view') %}
-                        <a href="/app/tasks/{{ task.id }}"
+                        <a href="/web/tasks/{{ task.id }}"
                            class="text-left hover:text-cyan-700 dark:hover:text-cyan-400 hover:underline">{{ task.name|e }}</a>
                     {% else %}
                         {{ task.name|e }}
                     {% endif %}
                 </td>
-                <td class="px-4 py-3">
+                <td data-label="Тип" class="px-4 py-3">
                                 <span class="rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs text-slate-700 dark:text-slate-300">
                                     {% if task.job_type == 'collect' %}Сбор данных{% elif task.job_type == 'analyze' %}Анализ соцсетей{% else %}{{ task.job_type }}{% endif %}
                                 </span>
                 </td>
-                <td class="px-4 py-3 text-slate-700 dark:text-slate-300">{{ cron_to_human(task.cron_expr) }}</td>
-                <td class="px-4 py-3 text-slate-600 dark:text-slate-400">
+                <td data-label="Расписание" class="px-4 py-3 text-slate-700 dark:text-slate-300">{{ cron_to_human(task.cron_expr) }}</td>
+                <td data-label="Источники" class="px-4 py-3 text-slate-600 dark:text-slate-400">
                     {% if task.sources %}
                     <span class="rounded-full bg-cyan-50 dark:bg-cyan-950 px-2 py-0.5 text-xs text-cyan-700 dark:text-cyan-400">
                                         {{ task.sources|length }} источников
@@ -78,7 +83,7 @@
                     <span class="text-slate-600 dark:text-slate-400">все</span>
                     {% endif %}
                 </td>
-                <td class="px-4 py-3">
+                <td data-label="Статус" class="px-4 py-3">
                     {% if task.id in effective_active %}
                     <span class="rounded-full bg-emerald-50 dark:bg-emerald-950 px-2 py-0.5 text-xs text-emerald-700 dark:text-emerald-400">активна</span>
                     {% else %}
@@ -101,14 +106,14 @@
                     <span class="ml-1 rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs text-slate-600 dark:text-slate-400">пропущено</span>
                     {% endif %}
                 </td>
-                <td class="px-4 py-3 text-slate-600 dark:text-slate-400">
+                <td data-label="Последний запуск" class="px-4 py-3 text-slate-600 dark:text-slate-400">
                     {% if task.last_run_at %}
                     {{ task.last_run_at|human_dt(tz=_tz) }}
                     {% else %}
                     <span class="text-slate-600 dark:text-slate-400">—</span>
                     {% endif %}
                 </td>
-                <td class="px-4 py-3 text-slate-600 dark:text-slate-400">
+                <td data-label="Следующий запуск" class="px-4 py-3 text-slate-600 dark:text-slate-400">
                     {% if task.cron_expr == '@once' and task.last_run_at %}
                     <span class="text-slate-600 dark:text-slate-400">—</span>
                     {% elif task.next_run_at %}
@@ -118,9 +123,9 @@
                     {% endif %}
                 </td>
                 {% if is_superuser %}
-                <td class="px-4 py-3 text-xs text-slate-600 dark:text-slate-400">{{ task.tenant.name }}</td>
+                <td data-label="Пространство" class="px-4 py-3 text-xs text-slate-600 dark:text-slate-400">{{ task.tenant.name }}</td>
                 {% endif %}
-                <td class="px-4 py-3">
+                <td data-label="Действия" class="px-4 py-3">
                     {# Both remaining controls are `agenttask.update`; delete moved
                        into the edit form, where it sits beside the other
                        destructive action instead of competing with «run now» for
@@ -130,7 +135,7 @@
                         {# Show a running indicator if a job is already in progress #}
                          {% if task.id in running_jobs %}
                          {% set rj = running_jobs[task.id] %}
-                         <a href="/app/tasks?job_id={{ rj.id }}"
+                         <a href="/web/tasks?job_id={{ rj.id }}"
                             title="Job #{{ rj.id }} {% if rj.status == 'pending' %}в очереди{% else %}выполняется{% endif %}"
                             class="flex items-center justify-center rounded-md border border-amber-700 p-1.5 text-amber-800 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950"
                             aria-label="Job {% if rj.status == 'pending' %}в очереди{% else %}выполняется{% endif %}">
@@ -141,7 +146,7 @@
                              </svg>
                          </a>
                          {% else %}
-                        <form method="post" action="/app/tasks/{{ task.id }}/run-now" class="inline" x-data="{ sending: false }" @submit="if (sending) { $event.preventDefault(); return }; sending = true">
+                        <form method="post" action="/web/tasks/{{ task.id }}/run-now" class="inline" x-data="{ sending: false }" @submit="if (sending) { $event.preventDefault(); return }; sending = true">
                             <input type="hidden" name="_csrf" value="{{ csrf }}">
                             {% if is_superuser and filter_tenant_id %}<input type="hidden" name="tenant_id"
                                                                              value="{{ filter_tenant_id }}">{% endif %}
@@ -150,7 +155,7 @@
                                  <svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24"
                                       stroke-width="1.5" stroke="currentColor" class="h-4 w-4">
                                      <path stroke-linecap="round" stroke-linejoin="round" d="M8 5v14l11-7z" />
-                                 </svg>
+                                 </svg><span>Запустить</span>
                              </button>
                         </form>
                         {% endif %}
@@ -159,7 +164,7 @@
                            identical glyphs side by side meant the eye had to read
                            the tooltips to tell "run this once" from "switch it
                            back on". #}
-                        <form method="post" action="/app/tasks/{{ task.id }}/toggle" class="inline">
+                        <form method="post" action="/web/tasks/{{ task.id }}/toggle" class="inline">
                             <input type="hidden" name="_csrf" value="{{ csrf }}">
                             {% if is_superuser and filter_tenant_id %}<input type="hidden" name="tenant_id"
                                                                              value="{{ filter_tenant_id }}">{% endif %}
@@ -179,6 +184,7 @@
                                            d="M5.636 5.636a9 9 0 1 0 12.728 0M12 3v9" />
                                  </svg>
                                  {% endif %}
+                                 <span>{% if task.id in effective_active %}Деактивировать{% else %}Активировать{% endif %}</span>
                              </button>
                         </form>
                     </div>
@@ -195,748 +201,10 @@
     {{ empty_state_cta(
     "Пока нет задач.",
     "Создайте первую" if may_create else "",
-    "/app/onboarding",
+    "/web/onboarding",
     hint="для автоматического сбора или анализа данных." if may_create else "Первую задачу создаёт владелец workspace.",
     ) }}
     {% endif %}
-
-    <!-- Add modal -->
-    <div x-show="openAdd" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 dark:bg-slate-950/80 p-4"
-         @keydown.escape.window="openAdd = false">
-        <div class="w-[95%] max-w-4xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl">
-            <div class="mb-5 flex items-center justify-between">
-                <div>
-                    <h2 class="text-lg font-semibold">Создать задачу</h2>
-                    <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">Настройте название, источники и расписание.</p>
-                </div>
-                <button type="button" @click="openAdd = false" aria-label="Закрыть"
-                        class="flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 p-1.5 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white">
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
-                         stroke="currentColor" class="h-5 w-5">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
-                    </svg>
-                </button>
-            </div>
-
-            <form method="post" action="/app/tasks" class="mt-5 space-y-4"
-                  x-data="addTaskForm()"
-                  x-on:schedule-once.window="schedOnce = $event.detail"
-                  x-on:submit="if (sending) { $event.preventDefault() } else { sending = true }">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                {% if planner_reference %}<input type="hidden" name="planner_id" value="{{ planner_reference.id }}"><input type="hidden" name="planner_version" value="{{ planner_reference.version }}"><p class="ui-muted">Связать поручение с делом: <a class="underline" href="/app/planner/{{ planner_reference.id }}/edit">{{ planner_reference.title }}</a></p>{% endif %}
-                <input type="hidden" name="trigger_timezone" value="">
-                {{ tenant_field(is_superuser, filter_tenant_id) }}
-                {{ task_fields(job_types, "add", "task.job_type", "Хранение истории Jobs" if prefill_retention else "") }}
-                {{ task_retention_fields("add", "task.job_type") }}
-                {{ task_collection_fields(collection_defaults, "add", "task.job_type", collection_defaults.start_date, collection_defaults.end_date) }}
-
-                <div x-show="task.job_type === 'collect' || task.job_type === 'analyze'" x-cloak
-                     class="space-y-3 rounded-lg border border-slate-200 dark:border-slate-800 p-3">
-                    <label for="add-task_goal" class="block text-sm text-slate-700 dark:text-slate-300">Цель задачи</label>
-                    <input id="add-task_goal" name="task_goal" type="text" maxlength="500" placeholder="Например: найти свежие обращения по ремонту квартир"
-                           class="{{ control() }}">
-                    <div class="grid gap-3 sm:grid-cols-2">
-                        <label class="block text-sm text-slate-700 dark:text-slate-300">Область источников
-                            <select id="add-source_scope" name="source_scope" x-model="task.source_scope" class="{{ control() }} mt-1">
-                                <option value="selected">Выбранные источники</option>
-                                <option value="discovery">Найти сообщества по теме</option>
-                                <option value="all">Все активные источники</option>
-                            </select>
-                        </label>
-                        <label class="block text-sm text-slate-700 dark:text-slate-300">Окно данных
-                            <select id="add-window_type" name="window_type" x-model="task.window_type" class="{{ control() }} mt-1">
-                                <option value="fixed">Фиксированный период</option>
-                                <option value="rolling">Последние N дней (обновлять при запуске)</option>
-                            </select>
-                        </label>
-                    </div>
-                    <label class="block text-sm text-slate-700 dark:text-slate-300">Дней для скользящего окна
-                        <input id="add-rolling_days" name="rolling_days" type="number" min="1" max="365" value="1" class="{{ control() }} mt-1">
-                    </label>
-                    <fieldset>
-                        <legend class="mb-1 text-sm text-slate-700 dark:text-slate-300">Платформы</legend>
-                        <label class="mr-4 text-sm"><input type="checkbox" name="platforms" value="vk" checked> VK</label>
-                        <label class="text-sm"><input type="checkbox" name="platforms" value="telegram"> Telegram</label>
-                    </fieldset>
-                    <label class="block text-sm text-slate-700 dark:text-slate-300">Подключение ВКонтакте
-                        <select id="add-vk_access" name="vk_access" x-model="task.vk_access_json" class="{{ control() }} mt-1">
-                            <option value="">Сохранить текущий выбор (для новой задачи — режим источника)</option>
-                            <template x-if="task.vk_access_json && !vkConnections.some((item) => JSON.stringify(item.selection) === task.vk_access_json)">
-                                <option :value="task.vk_access_json" x-text="'Сохранённое подключение ' + task.vk_access_json + ' (состояние недоступно)'" selected></option>
-                            </template>
-                            <template x-for="connection in vkConnections" :key="connection.mode + ':' + (connection.credential_id || '')">
-                                <option :value="JSON.stringify(connection.selection)"
-                                        x-text="connection.label + ' · ' + connection.state_label"></option>
-                            </template>
-                        </select>
-                        <span class="mt-1 block text-xs text-slate-500">Явный выбор закрепляет способ доступа за задачей; доступ проверяется при каждом запуске.</span>
-                    </label>
-                </div>
-
-                <div x-show="task.job_type === 'analyze'" x-cloak class="rounded-lg border border-cyan-200 dark:border-cyan-900 p-3 space-y-3">
-                    <label class="flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
-                        <input type="checkbox" name="compose_digest" value="true" x-model="task.compose_digest" class="mt-1">
-                        <span>После сбора и анализа подготовить дайджест. Текст появится в результатах; отправка потребует отдельного подтверждённого действия.</span>
-                    </label>
-                    <div x-show="task.compose_digest" class="space-y-3">
-                        <label class="text-sm"><input type="checkbox" name="include_collection" value="true" checked x-model="task.include_collection"> Собирать новые публикации перед анализом</label>
-                        <label class="block text-sm">Период отчёта
-                            <select id="add-digest_window_type" name="digest_window_type" x-model="task.digest_window_type" class="{{ control() }} mt-1">
-                                <option value="rolling">Скользящий период</option>
-                                <option value="fixed">Фиксированные даты</option>
-                            </select>
-                        </label>
-                        <label x-show="task.digest_window_type === 'rolling'" class="block text-sm">Дней в отчёте
-                            <input id="add-digest_rolling_days" name="digest_rolling_days" type="number" min="1" max="365" x-model="task.digest_rolling_days" class="{{ control() }} mt-1">
-                        </label>
-                        <div x-show="task.digest_window_type === 'fixed'" class="grid gap-3 sm:grid-cols-2">
-                            <label class="block text-sm">Начало отчёта<input id="add-digest_start_date" name="digest_start_date" type="date" x-model="task.digest_start_date" class="{{ control() }} mt-1"></label>
-                            <label class="block text-sm">Конец отчёта<input id="add-digest_end_date" name="digest_end_date" type="date" x-model="task.digest_end_date" class="{{ control() }} mt-1"></label>
-                        </div>
-                        <label class="block text-sm">Группировка
-                            <select id="add-digest_report_group_by" name="digest_group_by" x-model="task.digest_group_by" class="{{ control() }} mt-1">
-                                <option value="themes">По темам</option><option value="sources">По источникам</option>
-                                <option value="entities">По упоминаниям</option><option value="intent">По намерению</option>
-                                <option value="topic_chains">Тематические цепочки</option>
-                            </select>
-                        </label>
-                        <label class="text-sm"><input type="checkbox" name="digest_time_breakdown" value="true" x-model="task.digest_report_time_breakdown"> Разбивка групп по дням</label>
-                    </div>
-                </div>
-
-                <div>
-                    <label class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Расписание</label>
-                    <div x-data="scheduleBuilder()"
-                         x-init="$data.schedNotifyEl = $el.closest('form'); $data.notifyOnce()"
-                         class="space-y-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-3">
-                        <div class="flex flex-wrap gap-2">
-                            <button type="button" @click="applyPreset('daily')"
-                                    class="rounded-lg border px-3 py-1.5 text-sm"
-                                    :class="isPreset('daily') ? 'border-cyan-500 text-cyan-700 dark:text-cyan-400' : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'">
-                                Ежедневно 9:00
-                            </button>
-                            <button type="button" @click="applyPreset('weekly')"
-                                    class="rounded-lg border px-3 py-1.5 text-sm"
-                                    :class="isPreset('weekly') ? 'border-cyan-500 text-cyan-700 dark:text-cyan-400' : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'">
-                                Еженедельно (пн 9:00)
-                            </button>
-                            <button type="button" @click="applyPreset('every_6_hours')"
-                                    class="rounded-lg border px-3 py-1.5 text-sm"
-                                    :class="isPreset('every_6_hours') ? 'border-cyan-500 text-cyan-700 dark:text-cyan-400' : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'">
-                                Каждые 6 часов
-                            </button>
-                            <button type="button" @click="applyPreset('once')"
-                                    class="rounded-lg border px-3 py-1.5 text-sm"
-                                    :class="isPreset('once') ? 'border-cyan-500 text-cyan-700 dark:text-cyan-400' : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'">
-                                Разово
-                            </button>
-                        </div>
-
-                        <template x-if="!isOnce">
-                            <div>
-                                <div class="grid grid-cols-2 gap-3">
-                                    <div>
-                                        <label for="add-sched_time" class="mb-1 block text-xs text-slate-600 dark:text-slate-400">Время</label>
-                                        <input id="add-sched_time" type="time" name="sched_time" x-model="time" @input="markChanged()" value="09:00"
-                                               class="{{ control() }}">
-                                    </div>
-                                    <div>
-                                        <label for="add-sched-freq" class="mb-1 block text-xs text-slate-600 dark:text-slate-400">Периодичность</label>
-                                        <select id="add-sched-freq" x-model="freq" @change="markChanged()"
-                                                class="{{ control() }}">
-                                            <option value="daily">Каждый день</option>
-                                            <option value="weekly">По дням недели</option>
-                                            <option value="monthly">Каждый месяц</option>
-                                            <option value="interval">Каждые N часов</option>
-                                        </select>
-                                    </div>
-                                </div>
-
-                                <template x-if="freq === 'weekly'">
-                                    <div>
-                                        <label class="mb-1 block text-xs text-slate-600 dark:text-slate-400">Дни недели</label>
-                                        <div class="flex gap-2">
-                                            <template x-for="d in days" :key="d.value">
-                                                <button type="button" @click="toggleDay(d.value)"
-                                                        class="h-9 w-9 rounded-lg text-sm font-medium"
-                                                        :class="weekdays.includes(d.value) ? 'bg-cyan-500 text-slate-950' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'">
-                                                    <span x-text="d.label"></span>
-                                                </button>
-                                            </template>
-                                        </div>
-                                    </div>
-                                </template>
-
-                                <template x-if="freq === 'monthly'">
-                                    <div>
-                                        <label for="add-sched-monthday" class="mb-1 block text-xs text-slate-600 dark:text-slate-400">День месяца</label>
-                                        <select id="add-sched-monthday" x-model.number="monthday" @change="markChanged()"
-                                                class="{{ control() }}">
-                                            <template x-for="d in 31" :key="d">
-                                                <option :value="d" x-text="d"></option>
-                                            </template>
-                                        </select>
-                                    </div>
-                                </template>
-
-                                <template x-if="freq === 'interval'">
-                                    <div>
-                                        <label for="add-sched-every-hours" class="mb-1 block text-xs text-slate-600 dark:text-slate-400">Интервал</label>
-                                        <select id="add-sched-every-hours" x-model.number="everyHours" @change="markChanged()"
-                                                class="{{ control() }}">
-                                            <template x-for="h in intervalOptions" :key="h">
-                                                <option :value="h" x-text="h + ' ч'"></option>
-                                            </template>
-                                        </select>
-                                    </div>
-                                </template>
-                            </div>
-                        </template>
-
-                        <input type="hidden" name="cron_custom" :value="cron">
-                    </div>
-                </div>
-
-                {% if sources %}
-                <div x-show="(task.job_type === 'collect' || task.job_type === 'analyze') && task.source_scope === 'selected'" x-cloak>
-                    <label class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Источники</label>
-                    <div class="space-y-2 max-h-40 overflow-y-auto rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-2">
-                        {% for group in source_groups %}
-                        <p class="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ group.label }}</p>
-                        <ul class="grid grid-cols-1 gap-2">
-                            {% for source in group.sources %}
-                            {% set source_label %}<a href="/app/sources/{{ source.id }}"
-                                class="pointer-events-auto relative z-10 hover:text-cyan-500 hover:underline">{{ source.name|e }}</a>{% endset %}
-                            {{ check_card(
-                                cid="add-src-" ~ source.id,
-                                name="source_ids",
-                                value=source.id,
-                                content=source_label,
-                                checked=false,
-                                cls="content-cb",
-                                attrs={':checked': 'task.source_ids.includes(' ~ source.id ~ ')'}
-                            ) }}
-                            {% endfor %}
-                        </ul>
-                        {% endfor %}
-                    </div>
-                    <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">Выберите минимум один источник. Отметка деактивированного источника активирует его.</p>
-                </div>
-                {% endif %}
-
-                <div x-show="task.job_type !== 'prune'" x-cloak>
-                    <label for="add-scenario_id" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Сценарий для агента</label>
-                    <select id="add-scenario_id" name="scenario_id" x-model="task.scenario_id"
-                            class="{{ control() }}">
-                        <option value="">Сценарий workspace по умолчанию</option>
-                        {% for scenario in scenarios %}
-                        <option value="{{ scenario.id }}" {% if scenario.id == prefill_scenario_id %}selected{% endif %}>{{ scenario.name }}</option>
-                        {% endfor %}
-                    </select>
-                    <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">Методология анализа. Для анализа нужен выбранный активный сценарий или активный сценарий по умолчанию.
-                        {% if not scenarios and perms and perms.can('agentscenario', 'create') %}<a class="text-cyan-700 underline dark:text-cyan-300" href="/app/scenarios/new">Создать сценарий</a>{% endif %}</p>
-                </div>
-
-                {# The same conditional targets as on the edit page: the
-                   scenario's analysis types pick which payload keys the form
-                   asks for (param_registry.PAYLOAD_PARAMS); the one hint line
-                   names the fields the current scenario uses. The inputs stay
-                   in the DOM so switching the scenario keeps what was typed. #}
-                <div class="space-y-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-3"
-                     x-show="targetFields.length > 0" x-cloak>
-                    <p class="text-sm text-slate-700 dark:text-slate-300">Цели анализа
-                        <span class="text-xs text-slate-600 dark:text-slate-400"
-                              x-text="targetsHint()">— какие данные искать, определяет выбранный сценарий</span>
-                    </p>
-                    <div class="grid grid-cols-2 gap-3">
-                        {{ task_targets(target_fields, {}) }}
-                    </div>
-                </div>
-
-                <template x-if="task.job_type === 'digest'">
-                    <div class="ui-card space-y-4">
-                        <h3 class="text-sm font-medium text-slate-700 dark:text-slate-300">Параметры дайджеста</h3>
-                        <div class="grid grid-cols-2 gap-3">
-                            <div>
-                                <label for="add-digest_period" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Период</label>
-                                <select id="add-digest_period" name="digest_period" x-model="task.digest_period"
-                                        class="{{ control() }}">
-                                    <option value="day">День</option>
-                                    <option value="week">Неделя</option>
-                                    <option value="month">Месяц</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label for="add-digest_group_by" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Ось группировки</label>
-                                <select id="add-digest_group_by" name="digest_group_by" x-model="task.digest_group_by"
-                                        class="{{ control() }}">
-                                    <option value="themes">По темам</option>
-                                    <option value="sources">По источникам</option>
-                                    <option value="entities">По упоминаниям</option>
-                                    <option value="sentiment">По тональности</option>
-                                    <option value="content_type">По типу контента</option>
-                                    <option value="intent">По намерению</option>
-                                    <option value="topic_chains">Тематические цепочки</option>
-                                </select>
-                            </div>
-                        </div>
-                        {{ switch_toggle("digest_time_breakdown", "Разбивка по дням внутри групп", checked=False, attrs={'x-model': 'task.digest_time_breakdown'}) }}
-                    </div>
-                </template>
-
-                {# `x-if`, not `x-show`: these inputs belong to one job type and
-                   must not reach the POST for the others — `_payload_from_form`
-                   does not gate them by type. The selection part is the same
-                   trio as on the edit page: tracked users, the post-text
-                   phrases and their match mode. #}
-                <template x-if="task.job_type === 'analyze'">
-                    <div class="grid grid-cols-2 gap-3">
-                        <div>
-                            <label for="add-tracked" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Отслеживаемые
-                                авторы</label>
-                            <input id="add-tracked" name="tracked_users" x-model="task.tracked_users"
-                                   placeholder="vk:123456, vk:7890"
-                                   class="{{ control() }}">
-                            <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">Только их материалы из выбранных
-                                источников: платформа:id. Пусто — материалы самих источников.</p>
-                        </div>
-                        <div>
-                            <label for="add-keywords" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Фразы
-                                в тексте поста</label>
-                            <input id="add-keywords" name="keywords_list" x-model="task.keywords_list"
-                                   placeholder="отчёт, дизайн интерьера"
-                                   class="{{ control() }}">
-                            <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">Анализируются только записи, где есть
-                                эти фразы; на сбор не влияют.</p>
-                        </div>
-                        <div>
-                            <label for="add-keywords-match" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Совпадение
-                                фраз</label>
-                            <select id="add-keywords-match" name="keywords_match" x-model="task.keywords_match"
-                                    class="{{ control() }}">
-                                <option value="any">Любая из фраз</option>
-                                <option value="all">Все фразы</option>
-                            </select>
-                            <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">Применяется к «Фразам в тексте поста»;
-                                без фраз ничего не отсекает.</p>
-                        </div>
-                    </div>
-                </template>
-
-                {% if perms and (perms.is_owner or perms.workspace_role in ['owner', 'admin']) %}
-                <template x-if="task.job_type === 'analyze'">
-                    <label class="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
-                        <input type="checkbox" name="dry_run" value="on" x-model="task.dry_run"
-                               class="h-4 w-4 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500">
-                        <span>Тестовый прогон (dry-run): собрать и показать выборку, ничего не сохранять и не звать модель</span>
-                    </label>
-                </template>
-                {% endif %}
-
-                {{ task_trigger_actions("task", "task.job_type", trigger_types, action_types) }}
-
-                <p class="text-xs text-slate-600 dark:text-slate-400">Сохранение добавит задачу в список; второй вариант сохранит её и сразу поставит запуск в очередь.</p>
-                <div class="flex gap-2 pt-2">
-                    <button type="button" @click="openAdd = false"
-                            class="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
-                        Отмена
-                    </button>
-                    <button type="submit"
-                            class="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
-                        Сохранить
-                    </button>
-                    <button type="submit" name="run_now" value="on"
-                            class="flex-1 rounded-lg bg-cyan-500 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-cyan-400"
-                            x-text="schedOnce ? 'Сохранить и выполнить' : 'Сохранить и поставить в очередь'">
-                        Сохранить и поставить в очередь
-                    </button>
-                </div>
-            </form>
-        </div>
-    </div>
-
-    <!-- Run-now result modal -->
-    <div x-show="runModal.open" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 dark:bg-slate-950/80 p-4">
-        <div class="w-[95%] max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl max-w-xl lg:max-w-3xl"
-             role="dialog" aria-modal="true">
-            <div class="flex items-start justify-between gap-4">
-                <div>
-                    <p class="text-xs uppercase tracking-wider text-slate-600 dark:text-slate-400"
-                       x-text="runModal.data.title || 'Задание'"></p>
-                    <h2 class="text-lg font-semibold text-slate-900 dark:text-slate-100" x-text="runModal.data.label || 'Запуск…'"></h2>
-                    <template x-if="runModal.data.task_name">
-                        <p class="mt-0.5 text-xs text-slate-600 dark:text-slate-400" x-text="runModal.data.task_name"></p>
-                    </template>
-                </div>
-                <button type="button" @click="closeRunModal()" aria-label="Закрыть"
-                        class="flex shrink-0 items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 p-1.5 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white">
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
-                         stroke="currentColor" class="h-5 w-5">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
-                    </svg>
-                </button>
-            </div>
-
-            <template x-if="runModal.data.run_progress_html"><div x-html="runModal.data.run_progress_html"></div></template>
-            <template x-if="runModal.data.run_progress_html && runModal.data.outcome === 'partial'"><p class="mt-4 text-sm text-amber-700 dark:text-amber-300">Выполнено частично. Подробности у источников на странице задачи.</p></template>
-            {# Collected, but only through the deployment credential: the numbers
-               are real and narrower than a personal account would show. The fix
-               is offered here, so nobody has to hunt for the right settings page. #}
-            <template x-if="runModal.data.narrowed_platforms && runModal.data.narrowed_platforms.length">
-                <div class="mt-4 space-y-2">
-                    <template x-for="item in runModal.data.narrowed_platforms" :key="item.platform">
-                        <div class="rounded-xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-950/40">
-                            <p class="text-sm text-amber-900 dark:text-amber-200">
-                                <span class="font-medium">Собрано узко · <span x-text="item.sources.length"></span> источник(ов)</span>
-                                <span x-text="' — ' + (item.hint || 'личный доступ не подключён, часть записей могла быть не видна')"></span>
-                            </p>
-                            <a :href="item.destination"
-                               class="mt-2 inline-block rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700"
-                               x-text="'Подключить личный доступ и собрать полнее →'"></a>
-                        </div>
-                    </template>
-                </div>
-            </template>
-            <template x-if="runModal.data.run_progress_html && runModal.data.status === 'failed'"><p class="mt-4 text-sm text-rose-700 dark:text-rose-300" x-text="runModal.data.error"></p></template>
-            <template x-if="runModal.data.task_url"><a :href="runModal.data.task_url" class="mt-4 inline-block rounded-lg bg-cyan-600 px-4 py-3 text-sm text-white">Открыть задачу →</a></template>
-            <template x-if="runModal.loading">
-                <div class="mt-5">
-                    <div class="flex items-center gap-3 text-sm text-slate-700 dark:text-slate-300">
-                        <svg x-show="runModal.data.status === 'running' && !runModal.networkError && !runModal.data.heartbeat_unconfirmed && !(runModal.data.progress && runModal.data.progress.raw_progress && runModal.data.progress.raw_progress.status === 'unconfirmed')" class="h-5 w-5 animate-spin motion-reduce:animate-none text-cyan-700 dark:text-cyan-400" xmlns="http://www.w3.org/2000/svg" fill="none"
-                             viewBox="0 0 24 24">
-                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor"
-                                    stroke-width="4"></circle>
-                            <path class="opacity-75" fill="currentColor"
-                                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                        </svg>
-                        {# "Queued" and "running" are different facts: a pending
-                           job has not been claimed by any worker yet. #}
-                        <template x-if="runModal.networkError || runModal.data.heartbeat_unconfirmed || (runModal.data.progress && runModal.data.progress.raw_progress && runModal.data.progress.raw_progress.status === 'unconfirmed')"><span class="text-amber-700 dark:text-amber-300" x-text="runModal.networkError ? 'Нет связи — проверяем снова…' : 'Статус не подтверждён, проверяем связь…'"></span></template>
-                        <template x-if="!(runModal.networkError || runModal.data.heartbeat_unconfirmed || (runModal.data.progress && runModal.data.progress.raw_progress && runModal.data.progress.raw_progress.status === 'unconfirmed'))"><span x-text="runModal.data.status === 'pending' ? 'Задача в очереди…' : 'Задача выполняется…'"></span></template>
-                        <span class="ml-auto shrink-0 text-xs text-slate-600 dark:text-slate-400"
-                              x-text="runModal.elapsedLabel"></span>
-                    </div>
-                    <template x-if="!runModal.data.run_progress_html && runModal.data.activity">
-                        <p class="mt-2 text-sm text-slate-600 dark:text-slate-400" x-text="runModal.data.activity"></p>
-                    </template>
-                    <template x-if="runModal.data.hint">
-                        <p class="mt-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-2 text-xs text-amber-800 dark:text-amber-300"
-                           x-text="runModal.data.hint"></p>
-                    </template>
-                    {# Real per-source progress of long collect/analyze runs. #}
-                    <template x-if="!runModal.data.run_progress_html && runModal.data.progress">
-                        <div class="mt-4">
-                        <template x-if="runModal.data.progress.raw_progress">
-                            <div class="mb-3 rounded-lg bg-slate-50 dark:bg-slate-950/60 p-3">
-                                <div class="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
-                                    <span x-text="runModal.data.progress.raw_progress.label === 'Выполняется' ? 'Сырой контент текущего источника' : runModal.data.progress.raw_progress.label"></span>
-                                    <span x-text="runModal.data.progress.raw_progress.percent === null ? '—' : `${runModal.data.progress.raw_progress.percent}%`"></span>
-                                </div>
-                                <template x-if="runModal.data.progress.raw_progress.percent !== null">
-                                    <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"><div class="h-full bg-emerald-600 dark:bg-emerald-500" :style="`width: ${runModal.data.progress.raw_progress.percent}%`"></div></div>
-                                </template>
-                                <p class="mt-1 text-xs text-slate-500" x-text="runModal.data.progress.raw_progress.total === null ? 'Объём данных пока неизвестен' : `${runModal.data.progress.raw_progress.processed === null ? '—' : runModal.data.progress.raw_progress.processed} из ${runModal.data.progress.raw_progress.total} записей`"></p>
-                            </div>
-                        </template>
-                        <div class="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
-                            <span x-text="`${runModal.data.progress.phase || 'Обработка источников'}: ${runModal.data.progress.completed} из ${runModal.data.progress.total} источников`"></span>
-                            <span x-text="`${runModal.data.progress.percent}%`"></span>
-                        </div>
-                        <div class="mt-1 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                            <div class="h-full rounded-full bg-cyan-600 dark:bg-cyan-500 transition-all duration-500"
-                                 :style="`width: ${Math.max(2, runModal.data.progress.percent)}%`"></div>
-                        </div>
-                        <template x-if="runModal.data.progress.current">
-                            <p class="mt-2 text-xs text-slate-600 dark:text-slate-400">Сейчас: <span class="font-medium text-slate-800 dark:text-slate-200" x-text="runModal.data.progress.current"></span></p>
-                        </template>
-                        <ul class="mt-3 max-h-64 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800 divide-y divide-slate-200 dark:divide-slate-800">
-                            <template x-if="runModal.data.progress.hidden_before">
-                                <li class="px-3 py-1.5 text-xs text-slate-500 dark:text-slate-400" x-text="`…ещё ${runModal.data.progress.hidden_before} выше`"></li>
-                            </template>
-                            <template x-for="(st, i) in runModal.data.progress.steps" :key="i">
-                                <li class="flex items-center gap-2 px-3 py-1.5 text-sm">
-                                    <template x-if="st.state === 'running'">
-                                        <svg class="h-4 w-4 shrink-0 animate-spin text-cyan-700 dark:text-cyan-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-                                        </svg>
-                                    </template>
-                                    <template x-if="st.state !== 'running'">
-                                        <span class="w-4 shrink-0 text-center text-xs" :class="stepTone(st)" x-text="stepIcon(st)"></span>
-                                    </template>
-                                    <template x-if="st.source_id && st.state === 'done'">
-                                        <a :href="`/app/sources/${st.source_id}`" class="min-w-0 flex-1 truncate text-slate-800 dark:text-slate-200 hover:text-cyan-700 dark:hover:text-cyan-300" x-text="st.name"></a>
-                                    </template>
-                                    <template x-if="!(st.source_id && st.state === 'done')">
-                                        <span class="min-w-0 flex-1 truncate" :class="st.state === 'waiting' ? 'text-slate-500 dark:text-slate-400' : 'text-slate-800 dark:text-slate-200'" x-text="st.name"></span>
-                                    </template>
-                                    <span class="shrink-0 text-xs" :class="st.error ? 'text-rose-700 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'" x-text="st.note"></span>
-                                </li>
-                            </template>
-                            <template x-if="runModal.data.progress.hidden_after">
-                                <li class="px-3 py-1.5 text-xs text-slate-500 dark:text-slate-400" x-text="`…и ещё ${runModal.data.progress.hidden_after}`"></li>
-                            </template>
-                        </ul>
-                        </div>
-                    </template>
-
-                    <div class="mt-5 border-t border-slate-200 dark:border-slate-800 pt-4">
-                        <template x-if="!runModal.confirming">
-                            <div>
-                                <p class="text-xs text-slate-600 dark:text-slate-400">
-                                    Окно можно закрыть — задача продолжит выполняться на сервере. Когда она завершится,
-                                    придёт уведомление в колокольчике, а результат появится в строке задачи.
-                                </p>
-                                <template x-if="runModal.data.cancel && runModal.data.cancel.kind === 'unavailable'">
-                                    <p class="mt-2 text-xs text-slate-500 dark:text-slate-400" x-text="runModal.data.cancel.reason"></p>
-                                </template>
-                                <div class="mt-3 flex flex-wrap justify-end gap-2">
-                                    <template x-if="runModal.canCancel">
-                                        <button type="button" @click="runModal.askCancel()"
-                                                class="rounded-lg border border-rose-300 dark:border-rose-800 px-4 py-2 text-sm text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40">
-                                            Отменить задачу
-                                        </button>
-                                    </template>
-                                    <button type="button" @click="runInBackground()"
-                                            class="rounded-lg bg-cyan-600 px-4 py-2 text-sm font-medium text-white hover:bg-cyan-500">
-                                        Продолжить в фоновом режиме
-                                    </button>
-                                </div>
-                            </div>
-                        </template>
-                        <template x-if="runModal.confirming && runModal.data.cancel">
-                            <div class="rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-4">
-                                <p class="text-sm font-semibold text-rose-800 dark:text-rose-200" x-text="runModal.data.cancel.title"></p>
-                                <ul class="mt-2 list-disc space-y-1 pl-5 text-xs text-rose-800 dark:text-rose-200/80">
-                                    <template x-for="(note, i) in (runModal.data.cancel.notes || [])" :key="i">
-                                        <li x-text="note"></li>
-                                    </template>
-                                </ul>
-                                <template x-if="runModal.data.cancel.content_choices">
-                                    <fieldset class="mt-3">
-                                        <legend class="text-xs font-medium text-slate-800 dark:text-slate-200" x-text="runModal.data.cancel.content_question"></legend>
-                                        <template x-for="c in runModal.data.cancel.content_choices" :key="c.value">
-                                            <label class="mt-2 flex cursor-pointer items-start gap-2 text-sm">
-                                                <input type="radio" name="run-cancel-content" class="mt-1" :value="c.value" x-model="runModal.content">
-                                                <span>
-                                                    <span class="block text-slate-800 dark:text-slate-200" x-text="c.label"></span>
-                                                    <span class="block text-xs text-slate-600 dark:text-slate-400" x-text="c.hint"></span>
-                                                </span>
-
-                            </select>
-                            <span class="mt-1 block text-xs text-slate-500">Выбор закрепляется за задачей. Перед каждым запуском заново проверяются участник, разрешённые методы и scopes. Вход OAuth сам по себе не подтверждает доступность методов VK.</span>
-                            <div x-show="task.vk_access_json" x-cloak class="mt-2 rounded border p-2 text-xs">
-                                <template x-if="selectedVkConnection()">
-                                    <div>
-                                        <p x-text="'Состояние: ' + selectedVkConnection().state_label"></p>
-                                        <p x-text="'Аккаунт VK ID: ' + (selectedVkConnection().account_id || 'не определён')"></p>
-                                        <p x-text="'Выданные scopes: ' + (selectedVkConnection().scopes || []).join(', ')"></p>
-                                        <p x-text="'Разрешённые методы: ' + (selectedVkConnection().allowed_methods || []).join(', ')"></p>
-                                        <p x-text="'Требования к scopes методов: ' + JSON.stringify(selectedVkConnection().method_scopes)"></p>
-                                        <p x-text="'Срок действия: ' + (selectedVkConnection().expires_at || 'не задан')"></p>
-                                        <a x-show="selectedVkConnection().reauthorization_required || ['renewal_available', 'renewal_unverified'].includes(selectedVkConnection().state)"
-                                           href="/app/connections/vk/authorize?next=/app/tasks" class="text-cyan-700 underline">Продлить или подключить VK заново</a>
-                                    </div>
-                                </template>
-                                <p x-show="!selectedVkConnection()" class="text-amber-700">Подключение не найдено; запуск будет запрещён до восстановления доступа.</p>
-                                <p class="mt-1">Матрица показывает поддерживаемые маршруты клиента; фактическая доступность VK зависит от профиля приложения и проверок Q-5.</p>
-                                <template x-for="row in vkMethodRows()" :key="row.method">
-                                    <p x-text="row.method + ': ' + row.modes.join(', ')"></p>
-                                </template>
-                            </div>
-                            </label>
-                                        </template>
-                                    </fieldset>
-                                </template>
-                                <template x-if="runModal.cancelError">
-                                    <p class="mt-3 text-xs text-rose-700 dark:text-rose-300" x-text="runModal.cancelError"></p>
-                                </template>
-                                <div class="mt-4 flex flex-wrap justify-end gap-2">
-                                    <button type="button" @click="runModal.confirming = false" :disabled="runModal.cancelling"
-                                            class="rounded-lg bg-slate-100 dark:bg-slate-800 px-4 py-2 text-sm text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-60">
-                                        Не отменять
-                                    </button>
-                                    <button type="button" @click="cancelRun()" :disabled="runModal.cancelling"
-                                            class="rounded-lg bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-500 disabled:opacity-60"
-                                            x-text="runModal.cancelling ? 'Останавливаем…' : runModal.data.cancel.confirm"></button>
-                                </div>
-                            </div>
-                        </template>
-                    </div>
-                </div>
-            </template>
-
-            <template x-if="!runModal.loading && runModal.data.run_progress_html"><div class="mt-4 flex justify-end"><button @click="closeRunModal()" class="rounded-lg border px-4 py-3 text-sm">Закрыть</button></div></template>
-            {# Raw diagnostics are admin-only noise once the run has ended: the
-               outcome box carries the useful statistics. Keep them visible only
-               while the job is in flight, and render just the rows that carry
-               information, with relative times instead of raw ISO stamps. #}
-            <template x-if="(runModal.data.status === 'pending' || runModal.data.status === 'running') && runModal.diagRows.length">
-                <div class="mt-4">
-                    <details :open="runModal.diagOpen" @toggle="runModal.diagOpen = $event.target.open"
-                             class="rounded-lg border border-slate-200 dark:border-slate-800">
-                        <summary class="cursor-pointer px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-400">Диагностика</summary>
-                        <ul class="space-y-1 px-3 pb-3 text-xs text-slate-500 dark:text-slate-400">
-                            <template x-for="row in runModal.diagRows" :key="row.label">
-                                <li x-text="`${row.label}: ${row.value}`"></li>
-                            </template>
-                        </ul>
-                    </details>
-                </div>
-            </template>
-
-            <template x-if="!runModal.loading && !runModal.data.run_progress_html">
-                <div class="mt-5">
-                    <template x-if="runModal.data.status === 'done'">
-                        {# The tone follows the outcome, not the status: a clean run,
-                           a run that found nothing new and a run where part of the
-                           sources failed are three different facts, and a single
-                           green box told all three as "Готово". #}
-                        <div class="rounded-lg border p-4"
-                             :class="runModal.outcomeTone.box">
-                            <!-- Headline: the one number that answers "did it work?" -->
-                            <template x-if="runModal.data.headline">
-                                <div>
-                                    <div class="flex items-baseline gap-2">
-                                        <span class="text-3xl font-semibold" :class="runModal.outcomeTone.num"
-                                              x-text="runModal.data.headline.value"></span>
-                                        <span class="text-sm" :class="runModal.outcomeTone.sub"
-                                              x-text="runModal.data.headline.noun"></span>
-                                    </div>
-                                    <p class="mt-1 text-xs" :class="runModal.outcomeTone.faint"
-                                       x-text="runModal.data.headline.label"></p>
-                                </div>
-                            </template>
-                            <template x-if="!runModal.data.headline">
-                                <p class="text-sm" :class="runModal.outcomeTone.sub"
-                                   x-text="runModal.data.outcome_label || 'Готово'"></p>
-                            </template>
-
-                            <!-- What the outcome means, when it is not a plain success -->
-                            <template x-if="runModal.data.outcome_note">
-                                <p class="mt-2 text-xs" :class="runModal.outcomeTone.faint"
-                                   x-text="runModal.data.outcome_note"></p>
-                            </template>
-
-                            <template x-if="(runModal.data.raw_coverage || []).length">
-                                <div class="mt-3 border-t pt-3" :class="runModal.outcomeTone.line">
-                                    <p class="text-xs" :class="runModal.outcomeTone.faint">Сырой контент</p>
-                                    <div class="mt-2 space-y-2">
-                                        <template x-for="item in runModal.data.raw_coverage" :key="item.source_id">
-                                            <div>
-                                                <div class="flex justify-between gap-3 text-xs"><span class="truncate" x-text="item.name"></span><span x-text="item.percent === null ? '—' : `${item.percent}%`"></span></div>
-                                                <div class="mt-1 h-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"><div class="h-full bg-emerald-600 dark:bg-emerald-500" :style="`width: ${item.percent === null ? 0 : item.percent}%`"></div></div>
-                                                <p class="mt-0.5 text-xs opacity-70" x-text="item.total === null ? 'Объём данных неизвестен' : `${item.processed === null ? '—' : item.processed} из ${item.total} записей`"></p>
-                                            </div>
-                                        </template>
-                                    </div>
-                                </div>
-                            </template>
-
-                            <!-- Supporting stats: every number keeps its own noun -->
-                            <dl class="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-t pt-3"
-                                :class="runModal.outcomeTone.line"
-                                x-show="(runModal.data.stats || []).length > 0">
-                                <template x-for="s in (runModal.data.stats || [])" :key="s.label">
-                                    <div>
-                                        <dt class="text-xs" :class="runModal.outcomeTone.faint" x-text="s.label"></dt>
-                                        <dd class="text-lg font-medium" :class="runModal.outcomeTone.sub" x-text="s.value"></dd>
-                                    </div>
-                                </template>
-                            </dl>
-
-                            <!-- Jump straight to the data: collect → what was gathered,
-                                 analyze → what the agent concluded for that source. -->
-                            <template x-if="(runModal.data.sources || []).length > 0">
-                                <div class="mt-4 border-t pt-3" :class="runModal.outcomeTone.line">
-                                    <p class="text-xs" :class="runModal.outcomeTone.faint">Результат по источникам</p>
-                                    <div class="mt-2 flex flex-wrap gap-2">
-                                        <template x-for="src in runModal.data.sources" :key="src.source_id">
-                                            <a :href="`/app/sources/${src.source_id}`"
-                                               class="inline-flex items-center gap-1.5 rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 px-2.5 py-1 text-xs text-slate-800 dark:text-slate-200 hover:border-cyan-500 hover:text-cyan-700 dark:hover:text-cyan-300">
-                                                <span class="max-w-[10rem] truncate" x-text="src.name"></span>
-                                                <span :class="src.error ? 'text-rose-700 dark:text-rose-400' : 'text-slate-600 dark:text-slate-400'"
-                                                      x-text="src.note"></span>
-                                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
-                                                     stroke-width="2" stroke="currentColor" class="h-3 w-3">
-                                                    <path stroke-linecap="round" stroke-linejoin="round"
-                                                          d="M13 5l7 7-7 7M11 5l-7 7 7 7" />
-                                                </svg>
-                                            </a>
-                                        </template>
-                                    </div>
-                                </div>
-                            </template>
-                        </div>
-                    </template>
-                    <template x-if="runModal.data.status === 'failed'">
-                        <div class="rounded-lg border border-rose-700 bg-rose-50 dark:bg-rose-950 p-4 text-sm text-rose-200">
-                            <p x-text="runModal.data.error || 'Ошибка выполнения'"></p>
-                            <template x-if="runModal.data.progress && runModal.data.progress.raw_progress"><p class="mt-3 text-xs" x-text="`Сырой контент: ${runModal.data.progress.raw_progress.processed === null ? '—' : runModal.data.progress.raw_progress.processed} из ${runModal.data.progress.raw_progress.total === null ? '—' : runModal.data.progress.raw_progress.total} записей · ${runModal.data.progress.raw_progress.percent === null ? '—' : `${runModal.data.progress.raw_progress.percent}%`}`"></p></template>
-                            <template x-if="(runModal.data.raw_coverage || []).length"><div class="mt-3 space-y-2"><template x-for="item in runModal.data.raw_coverage" :key="item.source_id"><div><div class="flex justify-between text-xs"><span x-text="item.name"></span><span x-text="item.percent === null ? '—' : `${item.percent}%`"></span></div><div class="mt-1 h-1 overflow-hidden rounded-full bg-slate-800"><div class="h-full bg-emerald-500" :style="`width: ${item.percent === null ? 0 : item.percent}%`"></div></div></div></template></div></template>
-                        </div>
-                    </template>
-                    <template x-if="runModal.data.status === 'cancelled'">
-                        <div class="rounded-lg border border-amber-700 bg-amber-50 dark:bg-amber-950/40 p-4">
-                            <ul class="space-y-1 text-sm text-amber-800 dark:text-amber-200">
-                                <template x-for="(note, i) in (runModal.data.notes || [])" :key="i">
-                                    <li x-text="note"></li>
-                                </template>
-                            </ul>
-                            <template x-if="runModal.data.progress && runModal.data.progress.raw_progress"><p class="mt-3 text-xs text-amber-800 dark:text-amber-300" x-text="`Сырой контент текущего источника: ${runModal.data.progress.raw_progress.processed === null ? '—' : runModal.data.progress.raw_progress.processed} из ${runModal.data.progress.raw_progress.total === null ? '—' : runModal.data.progress.raw_progress.total} записей · ${runModal.data.progress.raw_progress.percent === null ? '—' : `${runModal.data.progress.raw_progress.percent}%`}`"></p></template>
-                            <template x-if="(runModal.data.raw_coverage || []).length"><div class="mt-3 space-y-2"><template x-for="item in runModal.data.raw_coverage" :key="item.source_id"><div><div class="flex justify-between text-xs"><span x-text="item.name"></span><span x-text="item.percent === null ? '—' : `${item.percent}%`"></span></div><div class="mt-1 h-1 overflow-hidden rounded-full bg-slate-800"><div class="h-full bg-emerald-500" :style="`width: ${item.percent === null ? 0 : item.percent}%`"></div></div></div></template></div></template>
-                            <template x-if="!runModal.data.run_progress_html && runModal.data.progress">
-                                <div class="mt-3">
-                                    <p class="text-xs text-amber-800 dark:text-amber-300"
-                                       x-text="`Обработано до остановки: ${runModal.data.progress.completed} из ${runModal.data.progress.total}`"></p>
-                                    <ul class="mt-3 max-h-64 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800 divide-y divide-slate-200 dark:divide-slate-800">
-                            <template x-if="runModal.data.progress.hidden_before">
-                                <li class="px-3 py-1.5 text-xs text-slate-500 dark:text-slate-400" x-text="`…ещё ${runModal.data.progress.hidden_before} выше`"></li>
-                            </template>
-                            <template x-for="(st, i) in runModal.data.progress.steps" :key="i">
-                                <li class="flex items-center gap-2 px-3 py-1.5 text-sm">
-                                    <template x-if="st.state === 'running'">
-                                        <svg class="h-4 w-4 shrink-0 animate-spin text-cyan-700 dark:text-cyan-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-                                        </svg>
-                                    </template>
-                                    <template x-if="st.state !== 'running'">
-                                        <span class="w-4 shrink-0 text-center text-xs" :class="stepTone(st)" x-text="stepIcon(st)"></span>
-                                    </template>
-                                    <template x-if="st.source_id && st.state === 'done'">
-                                        <a :href="`/app/sources/${st.source_id}`" class="min-w-0 flex-1 truncate text-slate-800 dark:text-slate-200 hover:text-cyan-700 dark:hover:text-cyan-300" x-text="st.name"></a>
-                                    </template>
-                                    <template x-if="!(st.source_id && st.state === 'done')">
-                                        <span class="min-w-0 flex-1 truncate" :class="st.state === 'waiting' ? 'text-slate-500 dark:text-slate-400' : 'text-slate-800 dark:text-slate-200'" x-text="st.name"></span>
-                                    </template>
-                                    <span class="shrink-0 text-xs" :class="st.error ? 'text-rose-700 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'" x-text="st.note"></span>
-                                </li>
-                            </template>
-                            <template x-if="runModal.data.progress.hidden_after">
-                                <li class="px-3 py-1.5 text-xs text-slate-500 dark:text-slate-400" x-text="`…и ещё ${runModal.data.progress.hidden_after}`"></li>
-                            </template>
-                        </ul>
-                                </div>
-                            </template>
-                        </div>
-                    </template>
-                    <template x-if="runModal.data.status === 'not_found'">
-                        <div class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 text-sm text-slate-700 dark:text-slate-300">
-                            Задача не найдена.
-                        </div>
-                    </template>
-                    <div class="mt-4 flex justify-end">
-                        <button @click="closeRunModal()"
-                                class="rounded-lg bg-slate-100 dark:bg-slate-800 px-4 py-2 text-sm text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700">
-                            Закрыть
-                        </button>
-                    </div>
-                </div>
-            </template>
-        </div>
-    </div>
-</div>
 
 <script src="{{ static_v('js/task-schedule.js') }}"></script>
 <script>
@@ -951,7 +219,6 @@
     const SCENARIO_ANALYSIS = {{ scenario_analysis|tojson }};
     const TARGET_FIELDS = {{ target_fields|tojson }};
 
-    function addTaskForm() {
         return {
             sending: false,
             vkConnections: [],
@@ -1166,7 +433,7 @@
                 if (this.runModal.data.cancel && this.runModal.data.cancel.content_choices) {
                     body.append("content", this.runModal.content)
                 }
-                fetch(`/app/tasks/job/${RUN_JOB_ID}/cancel`, { method: "POST", body, headers: { "Accept": "application/json" } })
+                fetch(`/tasks/job/${RUN_JOB_ID}/cancel`, { method: "POST", body, headers: { "Accept": "application/json" } })
                     .then((r) => r.json().catch(() => ({ ok: false, message: "Не удалось отменить задачу." })))
                     .then((res) => {
                         this.runModal.cancelling = false
@@ -1192,7 +459,7 @@
                 return Object.entries((this.vkCatalog || {}).method_modes || {}).map(([method, modes]) => ({ method, modes }));
             },
             init() {
-                fetch('/app/tasks/vk-connections', { headers: { "Accept": "application/json" } })
+                fetch('/web/tasks/vk-connections', { headers: { "Accept": "application/json" } })
                     .then(response => response.ok ? response.json() : null)
                     .then(data => { if (data && Array.isArray(data.connections)) { this.vkConnections = data.connections; this.vkCatalog = data } })
                     .catch(() => {});
@@ -1214,7 +481,7 @@
                     const requestSeq = ++this.runModal.fetchSequence
                     const controller = new AbortController()
                     const requestTimeout = setTimeout(() => controller.abort(), 10000)
-                    fetch(`/app/tasks/job/${RUN_JOB_ID}/status`, { headers: { "Accept": "application/json" }, signal: controller.signal })
+                    fetch(`/tasks/job/${RUN_JOB_ID}/status`, { headers: { "Accept": "application/json" }, signal: controller.signal })
                         .then(r => { if (!r.ok) throw new Error(`http_${r.status}`); return r.json() })
                         .then((data) => {
                             if (requestSeq !== this.runModal.fetchSequence) return
@@ -1243,7 +510,7 @@
                 const check = () => {
                     Promise.all(
                         ids.map((id) =>
-                            fetch(`/app/tasks/job/${id}/status`, { headers: { "Accept": "application/json" } })
+                            fetch(`/tasks/job/${id}/status`, { headers: { "Accept": "application/json" } })
                                 .then((r) => r.json())
                                 .then((d) => d.status)
                                 .catch(() => "running")

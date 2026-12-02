@@ -116,8 +116,11 @@ Draft Jinja2 templates for all expansion views are already checked into `app/web
   Folder-level restrictions and mutation safety are required; no provider writes
   or delete operation in this pilot.
 
-- [P12-T15](../tasks/p12-t15.md): user-managed per-folder restrictions and
-  separately gated, explicitly approved file mutations after the read-only pilot.
+- [P12-T15 audit](../audit/p12/p12-t15.md): **DONE 2026-11-17**, accepted read-only stage at
+  PR #500 source `3a1a8cfe788f4fe7556f15f3426b242e3c44385c`, merged as
+  `61d9d651da5c804b174de368c19f6039bb6adec5`; user-managed per-folder restrictions only, default
+  off. Separately gated, explicitly approved file mutations stay in the write stage and are not
+  part of this acceptance.
 
 - [P12-T17](../audit/p12/p12-t17.md): improve navigation, spacing and clarity across the existing evidence workspaces. **DONE 2026-11-02**, accepted PR head `ed49ad8c` (PR #316, recovers #310). Template-level evidence only; DB/ASGI and authenticated-browser checks remain a follow-up handoff.
 
@@ -131,3 +134,10 @@ catalog descriptors, a persistent outbox and inbox on top of P12-T04, document
 management extending the P12-T03/T11 document store, and a local file connector
 reusing the P12-T12 file-workspace contracts once [PR #327](https://github.com/Starck43/social-media-ai/pull/327)
 is integrated. P12 tasks keep their own scope and status.
+
+- [P12-T19](../archive/tasks/p12-t19.md) DONE 2026-11-20: cloud disk connections
+  with provider folder pickers — Yandex consent now ends in a click-through folder
+  selection instead of a hand-typed path, and Mail.ru Cloud joins as a read-only
+  WebDAV provider behind the same picker. Accepted `1517d45b`, merged `54369334`;
+  [audit](../audit/p12/p12-t19.md). Live provider connection remains the owner's
+  own step.

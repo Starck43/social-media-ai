@@ -1,11 +1,11 @@
-"""Analytics `/app/analytics` — the workspace's full analytical view.
+"""Analytics `/analytics` — the workspace's full analytical view.
 
 Read-only (docs/business/ANALYTICS_AGGREGATION_SYSTEM.md): sentiment trend, top topics, engagement,
 content mix, per-provider LLM cost and per-day user activity. Everything is
 aggregated from stored `ai_analytics` rows by `ReportAggregator` — no LLM calls,
 so this page is cheap even over a long window.
 
-The theme chains pages (`/app/analytics/chains`) add the one destructive
+The theme chains pages (`/analytics/chains`) add the one destructive
 affordance the rest of `/app` has: deleting an analysis or a whole chain is
 `aianalytics.delete` — the same structured role/permission rule every other
 mutation uses (`guard_web` + `perms.can`), never open to a plain viewer.
@@ -85,9 +85,9 @@ def _safe_analytics_return(value: str | None) -> str | None:
     path = unquote(parsed.path)
     if "\\" in path or any(ord(char) < 32 for char in path):
         return None
-    static = {"/app", "/app/analytics", "/app/analytics/", "/app/analytics/group", "/app/analytics/chains"}
+    static = {"/app", "/analytics", "/analytics/", "/analytics/group", "/analytics/chains"}
     if path not in static and not re.fullmatch(
-        r"/app/(?:analytics/[0-9]+|sources/[0-9]+|tasks/[0-9]+|analytics/chains/[\w-]+)", path
+        r"/(?:analytics/[0-9]+|sources/[0-9]+|tasks/[0-9]+|analytics/chains/[\w-]+)", path
     ):
         return None
     return value
@@ -95,13 +95,13 @@ def _safe_analytics_return(value: str | None) -> str | None:
 
 def _analysis_back_label(url: str, fallback: str = "К списку анализов") -> str:
     path = urlsplit(url).path
-    if re.fullmatch(r"/app/analytics/[0-9]+", path):
+    if re.fullmatch(r"/analytics/[0-9]+", path):
         return "К анализу"
-    if path.startswith("/app/analytics/chains/"):
+    if path.startswith("/analytics/chains/"):
         return "К цепочке"
-    if re.fullmatch(r"/app/sources/[0-9]+", path):
+    if re.fullmatch(r"/sources/[0-9]+", path):
         return "К источнику"
-    if re.fullmatch(r"/app/tasks/[0-9]+", path):
+    if re.fullmatch(r"/tasks/[0-9]+", path):
         return "К задаче"
     if path == "/app":
         return "На главную"
@@ -348,7 +348,7 @@ async def analytics_page(request: Request):
     for chain in data.get("chains", []):
         chain["url"] = _analytics_url(
             request,
-            "/app/analytics/chains/" + quote(chain["chain_id"], safe=""),
+            "/analytics/chains/" + quote(chain["chain_id"], safe=""),
             days_key=days_key,
             return_to=_analytics_origin(request, days_key),
         )
@@ -364,7 +364,7 @@ async def analytics_page(request: Request):
         tenants=tenants,
         filter_tenant_id=filter_tenant_id,
         grouped_data=grouped,
-        chains_url=_analytics_url(request, "/app/analytics/chains", days_key=days_key),
+        chains_url=_analytics_url(request, "/analytics/chains", days_key=days_key),
     )
 
 
@@ -421,7 +421,7 @@ async def analytics_group(request: Request, axis: str, value: str, entity_type: 
         items.append(
             {
                 "id": row.id,
-                "url": _analytics_url(request, f"/app/analytics/{row.id}", days_key=days_key, return_to=group_origin),
+                "url": _analytics_url(request, f"/analytics/{row.id}", days_key=days_key, return_to=group_origin),
                 "date": row.analysis_date,
                 "source_name": names.get(row.source_id, f"Источник #{row.source_id}"),
                 "title": display["display_title"],
@@ -431,7 +431,7 @@ async def analytics_group(request: Request, axis: str, value: str, entity_type: 
                 "chain_url": (
                     _analytics_url(
                         request,
-                        "/app/analytics/chains/" + quote(row.topic_chain_id, safe=""),
+                        "/analytics/chains/" + quote(row.topic_chain_id, safe=""),
                         days_key=days_key,
                         return_to=group_origin,
                     )
@@ -451,13 +451,13 @@ async def analytics_group(request: Request, axis: str, value: str, entity_type: 
         section="analytics",
         items=items,
         back_label=_analysis_back_label(
-            _safe_analytics_return(request.query_params.get("return_to")) or "/app/analytics", "К группам"
+            _safe_analytics_return(request.query_params.get("return_to")) or "/analytics", "К группам"
         ),
         filter_return_to=_safe_analytics_return(request.query_params.get("return_to")),
         axis_label=DRILL_LABELS[axis],
         value=names.get(int(value), value) if axis == "sources" else value,
         back_url=_safe_analytics_return(request.query_params.get("return_to"))
-        or _analytics_url(request, "/app/analytics", days_key=days_key, group_by=back_axis),
+        or _analytics_url(request, "/analytics", days_key=days_key, group_by=back_axis),
     )
 
 
@@ -484,7 +484,7 @@ async def _fetch_grouped(
     if group_by in REMOVED_GROUPING_AXES:
         raise HTTPException(
             status_code=400,
-            detail="Use: days, themes, sources, entities, intent; topic_chains has its own /app/analytics/chains page",
+            detail="Use: days, themes, sources, entities, intent; topic_chains has its own /analytics/chains page",
         )
     sentiment = request.query_params.get("sentiment") or None
     media = request.query_params.get("media") or None
@@ -565,7 +565,7 @@ async def _fetch_grouped(
         if axis == GroupingAxis.TOPIC_CHAINS:
             group["url"] = _analytics_url(
                 request,
-                "/app/analytics/chains/" + quote(str(group["chain_id"]), safe=""),
+                "/analytics/chains/" + quote(str(group["chain_id"]), safe=""),
                 days_key=days_key,
                 return_to=_analytics_origin(request, days_key),
             )
@@ -573,7 +573,7 @@ async def _fetch_grouped(
             value = group["source_id"] if axis == GroupingAxis.SOURCES else group["key"]
             group["url"] = _analytics_url(
                 request,
-                "/app/analytics/group",
+                "/analytics/group",
                 days_key=days_key,
                 axis=axis.value,
                 value=value,
@@ -591,7 +591,7 @@ async def _fetch_grouped(
                 entry["analysis_incomplete"] = entry_display["coverage"]["incomplete"]
                 entry["url"] = _analytics_url(
                     request,
-                    f"/app/analytics/{entry['id']}",
+                    f"/analytics/{entry['id']}",
                     days_key=days_key,
                     return_to=_analytics_origin(request, days_key),
                 )
@@ -762,7 +762,7 @@ async def analytics_chains(request: Request):
     for chain in chains:
         chain["url"] = _analytics_url(
             request,
-            "/app/analytics/chains/" + quote(chain["chain_id"], safe=""),
+            "/analytics/chains/" + quote(chain["chain_id"], safe=""),
             days_key=days_key,
             return_to=_analytics_origin(request, days_key),
         )
@@ -796,7 +796,7 @@ async def analytics_chains(request: Request):
         sort=sort,
         sorts=CHAIN_SORTS,
         chain_filters=chain_filters,
-        analytics_url=_analytics_url(request, "/app/analytics", days_key=days_key),
+        analytics_url=_analytics_url(request, "/analytics", days_key=days_key),
         perms_can=perms_can,
     )
 
@@ -835,22 +835,22 @@ async def analytics_chain_detail(request: Request, chain_id: str):
             step["analysis_summary"] = display["analysis_summary"]
             step["display_sentiment"] = display["sentiment"]["score"]
 
-    chains_url = _analytics_url(request, "/app/analytics/chains", days_key=days_key)
+    chains_url = _analytics_url(request, "/analytics/chains", days_key=days_key)
     back_url = _safe_analytics_return(request.query_params.get("return_to")) or chains_url
     back_label = {
-        "/app/analytics/group": "К группе",
-        "/app/analytics": "К аналитике",
-        "/app/analytics/": "К аналитике",
-        "/app/analytics/chains": "Все цепочки",
+        "/analytics/group": "К группе",
+        "/analytics": "К аналитике",
+        "/analytics/": "К аналитике",
+        "/analytics/chains": "Все цепочки",
     }.get(urlsplit(back_url).path, "Все цепочки")
 
-    if re.fullmatch(r"/app/analytics/[0-9]+", urlsplit(back_url).path):
+    if re.fullmatch(r"/analytics/[0-9]+", urlsplit(back_url).path):
         back_label = "К анализу"
     for step in chain_data.get("evolution", []):
         if step.get("id"):
             step["analysis_url"] = _analytics_url(
                 request,
-                f"/app/analytics/{step['id']}",
+                f"/analytics/{step['id']}",
                 days_key=days_key,
                 return_to=_analytics_origin(request, days_key),
             )
@@ -883,11 +883,11 @@ async def analytics_chain_delete(
     """
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/app/analytics/chains", status_code=302)
+        return RedirectResponse("/analytics/chains", status_code=302)
 
     tenant_id = action_tenant_id(request, tenant_id)
 
-    denied = guard_web(request, "aianalytics", "delete", back="/app/analytics/chains")
+    denied = guard_web(request, "aianalytics", "delete", back="/analytics/chains")
     if denied is not None:
         return denied
 
@@ -901,7 +901,7 @@ async def analytics_chain_delete(
         add_flash(request, "success", f"Цепочка удалена: {count} анализ(ов)")
     else:
         add_flash(request, "error", "Цепочка не найдена")
-    return RedirectResponse("/app/analytics/chains", status_code=302)
+    return RedirectResponse("/analytics/chains", status_code=302)
 
 
 # Registered last so the static `/chains` routes win over the dynamic
@@ -922,11 +922,11 @@ async def analytics_delete(
     """
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/app/analytics/chains", status_code=302)
+        return RedirectResponse("/analytics/chains", status_code=302)
 
     tenant_id = action_tenant_id(request, tenant_id)
 
-    denied = guard_web(request, "aianalytics", "delete", back="/app/analytics/chains")
+    denied = guard_web(request, "aianalytics", "delete", back="/analytics/chains")
     if denied is not None:
         return denied
 
@@ -937,7 +937,7 @@ async def analytics_delete(
         row = await AIAnalytics.objects.get(id=analysis_id)
         if row is None:
             add_flash(request, "error", "Анализ не найден")
-            return RedirectResponse("/app/analytics/chains", status_code=302)
+            return RedirectResponse("/analytics/chains", status_code=302)
         chain_id = row.topic_chain_id
         await AIAnalytics.objects.delete(id=analysis_id)
         # The chain detail page 404s once its last analysis is gone, so "back"
@@ -949,7 +949,7 @@ async def analytics_delete(
         "success",
         f"Анализ #{analysis_id} удалён" + (" — цепочка опустела и удалена из списка" if chain_emptied else ""),
     )
-    back = f"/app/analytics/chains/{chain_id}" if chain_id and not chain_emptied else "/app/analytics/chains"
+    back = f"/analytics/chains/{chain_id}" if chain_id and not chain_emptied else "/analytics/chains"
     return RedirectResponse(back, status_code=302)
 
 
@@ -964,7 +964,7 @@ async def analytics_retry(
     tenant_id: int | None = Form(default=None),
 ):
     """Retry only raw inputs still staged inside this row's stored time range."""
-    back = f"/app/analytics/{analysis_id}"
+    back = f"/analytics/{analysis_id}"
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
         return RedirectResponse(back, status_code=302)
@@ -978,8 +978,8 @@ async def analytics_retry(
     from app.core.tenant_context import tenant_scope
     from app.jobs.source_activity import SourceJobBusy
     from app.models import AIAnalytics, CollectedItem
-    from app.models.managers.job_manager import JobManager
     from app.models.managers.agent_scenario_manager import AgentScenarioManager
+    from app.models.managers.job_manager import JobManager
     from app.services.ai.analysis_retry import parse_staged_window
     from app.web.sources import _source_has_running_job
 
@@ -1007,9 +1007,7 @@ async def analytics_retry(
                 {"start_date": display["content_window_start"], "end_date": display["content_window_end"]}
             )
         except ValueError:
-            add_flash(
-                request, "info", "Период анализа не сохранён. Проверьте период задачи анализа."
-            )
+            add_flash(request, "info", "Период анализа не сохранён. Проверьте период задачи анализа.")
             return RedirectResponse(back, status_code=302)
         running = await _source_has_running_job(row.source_id)
         if running["collect"] or running["analyze"]:
@@ -1194,22 +1192,20 @@ async def _analysis_retry_context(
         context["status"] = state
         context["progress"] = progress
         if selected_job.status in ("pending", "running"):
-            context["poll_url"] = f"/app/analytics/{row.id}/retry-status?retry_job_id={selected_job.id}"
+            context["poll_url"] = f"/analytics/{row.id}/retry-status?retry_job_id={selected_job.id}"
 
     inspect_source_activity = context["needed"] or retry_job_id is not None
     with tenant_scope(tenant_id):
         if inspect_source_activity:
             if window is not None and context["can_retry"]:
-                context["available"] = bool(
-                    await CollectedItem.objects.count_for_source(row.source_id, **window)
-                )
+                context["available"] = bool(await CollectedItem.objects.count_for_source(row.source_id, **window))
             active_jobs = await JobManager().source_progress_jobs(row.source_id, limit=20)
             manager = JobManager()
             for job in active_jobs:
                 if job.status not in ("pending", "running") or (selected_job is not None and job.id == selected_job.id):
                     continue
                 if retry_job_id is None:
-                    context["poll_url"] = f"/app/analytics/{row.id}/retry-status?watch_active=1"
+                    context["poll_url"] = f"/analytics/{row.id}/retry-status?watch_active=1"
                 user = getattr(request.state, "web_user", None)
                 actor_id = getattr(user, "id", None)
                 if (
@@ -1241,12 +1237,12 @@ async def _analysis_retry_context(
                 tenant_id,
                 source_is_active=bool(getattr(row.source, "is_active", True)),
             )
-            origin = _safe_analytics_return(origin_url) or f"/app/analytics/{row.id}"
+            origin = _safe_analytics_return(origin_url) or f"/analytics/{row.id}"
             context["task_links"] = [
                 {
                     "id": task.id,
                     "name": task.name,
-                    "url": _analytics_url(request, f"/app/tasks/{task.id}", return_to=origin),
+                    "url": _analytics_url(request, f"/tasks/{task.id}", return_to=origin),
                 }
                 for task in tasks
             ]
@@ -1267,7 +1263,7 @@ async def _analysis_retry_context(
                     id__in=list(dict.fromkeys(ids)), tenant_id=tenant_id, source_id=row.source_id
                 )
             by_id = {entry.id: entry for entry in saved}
-            origin = _safe_analytics_return(origin_url) or f"/app/analytics/{row.id}"
+            origin = _safe_analytics_return(origin_url) or f"/analytics/{row.id}"
             for analytics_id in dict.fromkeys(ids):
                 entry = by_id.get(analytics_id)
                 if entry is None:
@@ -1295,9 +1291,7 @@ async def _analysis_retry_context(
                             and entry.period_type == row.period_type
                             and entry_window == window
                         ),
-                        "url": _analytics_url(
-                            request, f"/app/analytics/{entry.id}", days_key="all", return_to=origin
-                        ),
+                        "url": _analytics_url(request, f"/analytics/{entry.id}", days_key="all", return_to=origin),
                     }
                 )
     return context
@@ -1307,6 +1301,7 @@ async def _analysis_retry_context(
 async def analytics_retry_status(request: Request, analysis_id: int, retry_job_id: int | None = None):
     """Poll one exact retry Job or the current active source run, without side effects."""
     from fastapi.responses import HTMLResponse
+
     from app.core.tenant_context import tenant_scope
     from app.models import AIAnalytics
 
@@ -1325,15 +1320,20 @@ async def analytics_retry_status(request: Request, analysis_id: int, retry_job_i
             row,
             render_analysis(row.summary_data, source_name=row.source.name),
             retry_job_id=retry_job_id,
-            origin_url=f"/app/analytics/{row.id}",
+            origin_url=f"/analytics/{row.id}",
         )
     except LookupError:
         return HTMLResponse("", status_code=404)
     response = render(request, "web/analytics_retry_status.html", analysis=row, retry=retry)
-    active = bool(retry["poll_url"]) if retry_job_id is None else retry["status"] in (
-        "pending",
-        "running",
-        "unconfirmed",
+    active = (
+        bool(retry["poll_url"])
+        if retry_job_id is None
+        else retry["status"]
+        in (
+            "pending",
+            "running",
+            "unconfirmed",
+        )
     )
     if not active:
         saved = retry.get("saved_analyses") or []
@@ -1359,7 +1359,7 @@ async def analytics_resume_pending_retry(
     tenant_id: int | None = Form(default=None),
 ):
     """Explicitly resume one exact taskless legacy retry after its transaction committed."""
-    back = f"/app/analytics/{analysis_id}"
+    back = f"/analytics/{analysis_id}"
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
         return RedirectResponse(back, status_code=302)
@@ -1371,7 +1371,7 @@ async def analytics_resume_pending_retry(
     if type(tenant_id) is not int or tenant_id <= 0:
         return render(request, "web/not_found.html", status_code=404)
     from app.core.permissions import get_current_user
-    from app.core.tenant_context import is_bypass, current_tenant_id, tenant_scope
+    from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
     from app.models import AIAnalytics
     from app.models.managers.job_manager import JobManager
     from app.services.ai.analysis_retry import parse_staged_window
@@ -1449,7 +1449,7 @@ async def analytics_detail(request: Request, analysis_id: int):
     origin = _analytics_origin(request, days_key)
     explicit_return = _safe_analytics_return(request.query_params.get("return_to"))
     back_url = explicit_return or _analytics_url(
-        request, "/app/analytics/group", days_key=days_key, axis="sources", value=row.source_id, tenant_id=row.tenant_id
+        request, "/analytics/group", days_key=days_key, axis="sources", value=row.source_id, tenant_id=row.tenant_id
     )
     chain = []
     if row.topic_chain_id:
@@ -1462,13 +1462,13 @@ async def analytics_detail(request: Request, analysis_id: int):
                     "id": entry.id,
                     "analysis_date": entry.analysis_date,
                     "title": rendered["display_title"],
-                    "url": _analytics_url(request, f"/app/analytics/{entry.id}", days_key=days_key, return_to=origin),
+                    "url": _analytics_url(request, f"/analytics/{entry.id}", days_key=days_key, return_to=origin),
                 }
             )
     chain_url = (
         _analytics_url(
             request,
-            "/app/analytics/chains/" + quote(row.topic_chain_id, safe=""),
+            "/analytics/chains/" + quote(row.topic_chain_id, safe=""),
             days_key=days_key,
             tenant_id=row.tenant_id,
             return_to=origin,
@@ -1491,7 +1491,7 @@ async def analytics_detail(request: Request, analysis_id: int):
             "label": topic,
             "url": _analytics_url(
                 request,
-                "/app/analytics/group",
+                "/analytics/group",
                 days_key=days_key,
                 axis="themes",
                 value=topic,
@@ -1548,7 +1548,7 @@ async def analytics_detail(request: Request, analysis_id: int):
         topics=topics,
         back_label=_analysis_back_label(
             back_url,
-            "К аналитике" if urlsplit(back_url).path in ("/app/analytics", "/app/analytics/") else "К списку анализов",
+            "К аналитике" if urlsplit(back_url).path in ("/analytics", "/analytics/") else "К списку анализов",
         ),
         platform_name=platform_name or "Не сохранена",
         vk_reactions=vk_reactions,

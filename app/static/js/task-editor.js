@@ -1,0 +1,319 @@
+(() => {
+    for (const form of document.querySelectorAll("[data-task-editor]")) {
+        const panels = Array.from(form.querySelectorAll("[data-task-step]"));
+        const controls = form.querySelector("[data-task-step-controls]");
+        const summary = form.querySelector("[data-task-summary]");
+        const field = (name) => form.elements.namedItem(name);
+        const value = (name) => field(name)?.value || "";
+        const date = field("due_date");
+        const time = field("due_time");
+        const assignee = field("assignee_id");
+        const sourceChoices = Array.from(form.querySelectorAll("[data-source-platform]"));
+        let active = "main";
+
+        function updateChoices() {
+            const platform = value("platform");
+            for (const choice of sourceChoices) {
+                const input = choice.querySelector("input");
+                choice.hidden = choice.dataset.sourcePlatform !== platform;
+                input.disabled = choice.hidden;
+            }
+            const discovery = form.querySelector("[data-vk-discovery]");
+            const selectedSources = sourceChoices.filter((choice) => !choice.hidden && choice.querySelector("input").checked);
+            const globalSearch = (!selectedSources.length && !value("usernames").trim()) ||
+                selectedSources.some((choice) => choice.dataset.queryAnchor === "yes") || field("search_everywhere")?.checked;
+            if (discovery) discovery.hidden = discovery.disabled = platform !== "vk" || !globalSearch;
+            const broader = form.querySelector("[data-vk-broader]");
+            if (broader) broader.hidden = platform !== "vk";
+            const fixedWindow = form.querySelector("[data-window-fields]");
+            if (fixedWindow) fixedWindow.hidden = value("window_type") !== "fixed";
+            const rolling = form.querySelector("[data-rolling-days]");
+            if (rolling) rolling.hidden = value("window_type") !== "rolling";
+            const save = form.querySelector("[data-task-save]");
+            if (save) save.value = ["social", "mail"].includes(value("task_type")) ? "preview" : "save";
+            const schedule = form.querySelector("[data-schedule-fields]");
+            if (!schedule) return;
+            const scheduleType = value("schedule_type");
+            schedule.hidden = scheduleType === "once";
+            schedule.querySelector("[data-schedule-time]").hidden = scheduleType === "cron";
+            schedule.querySelector("[data-schedule-cron]").hidden = scheduleType !== "cron";
+            const scenario = Boolean(value("scenario_id"));
+            const payer = form.querySelector("[data-analysis-only]");
+            payer.hidden = !scenario;
+            field("pay_with_own_account").disabled = !scenario;
+            const digest = field("digest");
+            if (!scenario) digest.value = "no";
+            digest.querySelector('option[value="yes"]')?.toggleAttribute("disabled", !scenario);
+            form.querySelector("[data-digest-note]").hidden = scenario;
+        }
+
+        function showStep(step, focus = true) {
+            const previous = active;
+            active = panels.some((panel) => panel.dataset.taskStep === step) ? step : "main";
+            for (const panel of panels) {
+                panel.hidden = panel.dataset.taskStep !== active && !(panel.dataset.taskStep === "options" &&
+                    ["timing", "people"].includes(active));
+            }
+            const details = [];
+            if (date?.value) {
+                const [year, month, day] = date.value.split("-");
+                details.push([day, month, year].join(".") + (time.value ? " " + time.value : ""));
+            }
+            if (assignee?.value) details.push(assignee.selectedOptions[0].label);
+            if (value("task_type") === "social" && value("platform")) details.push("Мониторинг соцсетей");
+            if (value("task_type") === "mail") details.push("Почта и переписка");
+            summary.textContent = details.join(" · ");
+            summary.hidden = !details.length;
+            updateChoices();
+            if (focus) {
+                const target = active === "main"
+                    ? controls.querySelector('[data-task-go="' + previous + '"]') || field("title")
+                    : panels.find((panel) => panel.dataset.taskStep === active)?.querySelector("h2");
+                target?.focus();
+            }
+        }
+
+        function validateDeadline() {
+            if (!time) return true;
+            time.setCustomValidity(time.value && !date.value ? "Укажите дату или уберите время." : "");
+            return time.reportValidity();
+        }
+
+        function validateSelection() {
+            if (active === "platform" && !value("platform")) {
+                const first = form.querySelector('input[name="platform"]');
+                if (first) {
+                    first.setCustomValidity("Выберите платформу.");
+                    first.reportValidity();
+                }
+                return false;
+            }
+            if (active === "sources" && value("platform") !== "vk" && !value("usernames").trim()) {
+                const inputs = sourceChoices.map((choice) => choice.querySelector("input")).filter((input) => !input.disabled);
+                if (!inputs.some((input) => input.checked)) {
+                    inputs[0]?.setCustomValidity("Выберите хотя бы один источник.");
+                    inputs[0]?.reportValidity();
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        controls.hidden = false;
+        for (const back of form.querySelectorAll(".task-editor-back")) back.hidden = false;
+
+        form.addEventListener("click", (event) => {
+            const button = event.target.closest("[data-task-go]");
+            if (!button) return;
+            if (button.hasAttribute("data-task-done") && active === "timing" && !validateDeadline()) return;
+            if (button.hasAttribute("data-task-next") && !validateSelection()) return;
+            let target = button.dataset.taskGo;
+            if (active === "type" && button.hasAttribute("data-task-next")) {
+                target = {manual: "main", mail: "mail", social: "platform"}[value("task_type")] || "main";
+            }
+            if (active === "sources" && target === "location" && form.querySelector("[data-vk-discovery]")?.disabled) target = "period";
+            if (active === "period" && target === "location" && form.querySelector("[data-vk-discovery]")?.disabled) target = "sources";
+            if (active === "schedule" && value("task_type") === "mail" && !button.hasAttribute("data-task-next")) {
+                target = "mail";
+            }
+            if (active === "schedule" && value("task_type") === "mail" && button.hasAttribute("data-task-next")) {
+                form.requestSubmit(form.querySelector('[name="intent"][value="preview"]'));
+                return;
+            }
+            showStep(target);
+        });
+        form.addEventListener("change", (event) => {
+            const name = event.target.name;
+            if (name === "platform" || name === "task_type") {
+                for (const choice of sourceChoices) choice.querySelector("input").checked = false;
+            }
+            for (const input of form.querySelectorAll('input[name="platform"], input[name="source_ids"]')) {
+                input.setCustomValidity("");
+            }
+            updateChoices();
+        });
+        form.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" && active === "main" && event.target === field("title")) {
+                const save = form.querySelector("[data-task-save]");
+                if (save) {
+                    event.preventDefault();
+                    form.requestSubmit(save);
+                }
+                return;
+            }
+            if (event.key === "Enter" && active !== "main" && event.target.tagName === "INPUT") {
+                event.preventDefault();
+            }
+        });
+        form.addEventListener("invalid", (event) => {
+            showStep(event.target.closest("[data-task-step]")?.dataset.taskStep || "main", false);
+        }, true);
+        form.addEventListener("submit", async (event) => {
+            if (event.submitter?.value === "delegate") {
+                event.preventDefault();
+                if (time?.value && !date.value) {
+                    showStep("timing");
+                    validateDeadline();
+                    return;
+                }
+                const error = form.querySelector("[data-assist-error]");
+                const button = event.submitter;
+                if (form.dataset.assisting === "yes") return;
+                form.dataset.assisting = "yes";
+                button.disabled = true;
+                error.hidden = true;
+                const data = new FormData(form);
+                data.set("intent", "delegate");
+                try {
+                    const response = await fetch(form.action, {method: "POST", body: data,
+                        headers: {Accept: "application/json"}});
+                    if (!(response.headers.get("content-type") || "").includes("application/json")) {
+                        throw new Error("Не удалось передать задачу агенту. Проверьте поля и доступ к чату; введённые данные сохранены в форме.");
+                    }
+                    const result = await response.json();
+                    if (result.task_id && result.manual_href) {
+                        form.action = result.manual_href;
+                        form.dataset.taskId = String(result.task_id);
+                        let version = field("expected_version");
+                        if (!version) {
+                            version = document.createElement("input");
+                            version.type = "hidden";
+                            version.name = "expected_version";
+                            form.append(version);
+                        }
+                        version.value = result.version;
+                    }
+                    if (!response.ok || !result.chat_href || !result.manual_href) {
+                        throw new Error(result.error || "Не удалось открыть разговор. Проверьте поля и доступ к чату.");
+                    }
+                    const panel = form.parentElement.querySelector("[data-editor-agent]");
+                    const frame = panel.querySelector("[data-editor-chat]");
+                    panel.querySelector("[data-return-manual]").href = result.manual_href;
+                    panel.querySelector("[data-saved-task]").href = result.card_href;
+                    let sentPrompt = false;
+                    frame.addEventListener("load", () => {
+                        let chatUrl;
+                        try { chatUrl = new URL(frame.contentWindow.location.href); } catch (_) { chatUrl = null; }
+                        if (chatUrl && chatUrl.origin === window.location.origin && chatUrl.searchParams.get("embedded") !== "1") {
+                            (window.top || window).location.assign(chatUrl.href);
+                            return;
+                        }
+                        if (!sentPrompt && result.prompt) {
+                            sentPrompt = true;
+                            frame.contentWindow.postMessage({type: "task-editor-prompt", text: result.prompt}, window.location.origin);
+                        }
+                    });
+                    frame.src = result.chat_href;
+                    form.hidden = true;
+                    panel.hidden = false;
+                    frame.focus();
+                } catch (failure) {
+                    error.textContent = failure.message || "Разговор недоступен. Попробуйте ещё раз.";
+                    error.hidden = false;
+                } finally {
+                    form.dataset.assisting = "no";
+                    button.disabled = false;
+                }
+                return;
+            }
+            if (event.submitter?.value === "scenario") return;
+            if (time?.value && !date.value) {
+                event.preventDefault();
+                showStep("timing");
+                validateDeadline();
+            }
+        });
+        for (const input of [date, time]) {
+            input?.addEventListener("input", () => time.setCustomValidity(""));
+        }
+        showStep(form.dataset.initialStep, form.dataset.initialStep !== "main");
+        if (new URL(window.location.href).searchParams.get("assist") === "1") {
+            const delegate = form.querySelector("[data-task-delegate]");
+            if (delegate) form.requestSubmit(delegate);
+        }
+    }
+})();
+
+function bindDiscovery(form) {
+    const button = form.querySelector("[data-discovery-check]");
+    if (!button) return;
+    const field = (name) => form.elements.namedItem(name);
+    const output = form.querySelector("[data-discovery-result]");
+    let current;
+    function reset() {
+        current?.abort();
+        output.replaceChildren();
+        button.disabled = false;
+    }
+    form.addEventListener("input", (event) => {
+        if (!["platform", "source_ids", "queries", "queries_match", "city"].includes(event.target.name)) return;
+        if (event.target.name === "city" || event.target.name === "platform") field("city_id").value = "";
+        reset();
+    });
+    async function preview() {
+        reset();
+        const source = form.querySelector('[name="source_ids"]:checked:enabled');
+        const queries = field("queries").value.trim();
+        if (!queries) {
+            output.textContent = "Введите хотя бы одну фразу.";
+            return;
+        }
+        const request = new AbortController();
+        current = request;
+        button.disabled = true;
+        output.textContent = "Идёт поиск…";
+        const params = new URLSearchParams({
+            queries, queries_match: field("queries_match").value, city: field("city").value,
+        });
+        if (source) params.set("source_id", source.value);
+        if (field("city_id").value) params.set("city_id", field("city_id").value);
+        try {
+            const response = await fetch(output.dataset.discoveryEndpoint + "?" + params, { signal: request.signal });
+            const data = await response.json();
+            if (request.signal.aborted) return;
+            if (!response.ok) {
+                output.textContent = data.hint || data.detail || "Поиск недоступен.";
+                return;
+            }
+            field("city_id").value = data.city_id || "";
+            if (data.city_ambiguous) {
+                const label = document.createElement("label");
+                label.className = "task-editor-label";
+                label.textContent = "Найдено несколько городов. Уточните регион";
+                const select = document.createElement("select");
+                select.className = "ui-control task-editor-input";
+                select.add(new Option("Выберите город", ""));
+                for (const city of data.cities) {
+                    select.add(new Option([city.title, city.region, city.country].filter(Boolean).join(", "), city.id));
+                }
+                select.addEventListener("change", () => {
+                    field("city_id").value = select.value;
+                    if (select.value) preview();
+                });
+                label.append(select);
+                output.replaceChildren(label);
+                select.focus();
+                return;
+            }
+            const list = document.createElement("ul");
+            for (const item of data.entities) {
+                const li = document.createElement("li");
+                const a = document.createElement("a");
+                a.href = item.href;
+                a.target = "_blank";
+                a.rel = "noopener noreferrer";
+                a.textContent = (item.kind === "person" ? "Человек · " : "Сообщество · ") + (item.name || item.external_id);
+                li.append(a);
+                list.append(li);
+            }
+            output.textContent = data.entities.length ? (data.limited ? "Первые совпадения" : "Совпадения") : "Совпадений нет.";
+            output.append(list);
+        } catch {
+            if (!request.signal.aborted) output.textContent = "Поиск недоступен. Попробуйте ещё раз.";
+        } finally {
+            if (!request.signal.aborted) button.disabled = false;
+        }
+    }
+    button.addEventListener("click", preview);
+}
+document.querySelectorAll("[data-task-editor]").forEach(bindDiscovery);

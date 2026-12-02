@@ -1,9 +1,9 @@
 """Onboarding and navigation for a workspace that starts empty (docs/platform/API.md).
 
 A fresh sign-up lands on an empty dashboard, which is where the product used to
-lose people: the only hint was a flash message. `/app/onboarding` turns that
+lose people: the only hint was a flash message. `/onboarding` turns that
 into a two-step checklist whose forms POST to the *existing* create endpoints
-with `next=/app/onboarding`, so there is one implementation of "create" and the
+with `next=/onboarding`, so there is one implementation of "create" and the
 wizard cannot drift from the list pages.
 
 The navigation half pins the two invariants the old template violated: sections
@@ -28,10 +28,12 @@ from httpx import ASGITransport, AsyncClient
 from app.core.tenant_context import tenant_scope
 from app.main import create_application
 from app.models import AgentTask, Platform, Role, Source, User
-from app.models.managers.tenant_manager import TenantUserManager, tenants
+from app.models.managers.tenant_manager import TenantUserManager
 from app.types import JobType, PlatformRoleType, WorkspaceRoleType
 from app.web.nav import MOBILE_NAV_ITEMS, NAV_ITEMS
 from app.web.onboarding import SCHEDULE_PRESETS
+from app.web.task_forms import TARGET_FIELD_DEFS, _collection_edit
+from tests.shared.account_cleanup import purge_account  # noqa: E402
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 DENIED = "Недостаточно прав для этого действия"
@@ -39,7 +41,7 @@ DONE = "готово"
 TODO = "не сделано"
 # Both wizard forms carry this hidden field; its presence is how a test tells
 # "the member got the form" from "the member got the read-only note".
-WIZARD_MARKER = 'name="next" value="/app/onboarding"'
+WIZARD_MARKER = 'name="next" value="/onboarding"'
 # The control class as it was written out by hand, 80 times across the
 # templates. One macro (`_macros.control`) owns it now; a template that spells
 # it out again has reintroduced the drift that macro removed.
@@ -101,7 +103,7 @@ def _render(name: str, **extra) -> str:
             "type": "http",
             "app": application,
             "router": application.router,
-            "path": "/app/",
+            "path": "/",
             "root_path": "",
             "headers": [],
             "scheme": "http",
@@ -120,7 +122,7 @@ def _render(name: str, **extra) -> str:
         "perms": _Perms(),
         "csrf": "test-csrf",
         "flashes": [],
-        "path": "/app/",
+        "path": "/",
         "section": "",
         # Shared by both pages under test.
         "platforms": platforms,
@@ -157,6 +159,10 @@ def _render(name: str, **extra) -> str:
         "source_connections": {},
         "connection_banners": [],
         "user_sources_json": [],
+        # The routes pass the parser's defaults for the collection block.
+        "collection_defaults": _collection_edit({}),
+        # The task list page ships its target field definitions to inline JS.
+        "target_fields": TARGET_FIELD_DEFS,
         "filter_scenario_id": None,
         # The wizard: a workspace that has neither yet.
         "has_source": False,
@@ -218,9 +224,9 @@ def _name(prefix: str) -> str:
 async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
     """Sign up: the new user owns a fresh workspace (membership role `owner`)."""
     username = _name(prefix)
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -237,8 +243,8 @@ async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
 
 
 async def _login(client: AsyncClient, username: str, password: str = "secret-password-1") -> None:
-    token = await _csrf(client, "/app/login")
-    resp = await client.post("/app/login", data={"username": username, "password": password, "_csrf": token})
+    token = await _csrf(client, "/login")
+    resp = await client.post("/login", data={"username": username, "password": password, "_csrf": token})
     assert resp.status_code == 200
 
 
@@ -250,9 +256,10 @@ async def _platform_value() -> str:
 
 async def _drop(user: User | None, tenant_id: int | None) -> None:
     if user is not None:
-        await User.objects.delete_user(user.id)
-    if tenant_id is not None:
-        await tenants.delete_by_id(tenant_id)
+        # Fixture accounts sponsor their workspace; purge_account follows the
+        # accepted teardown order (payer consents, audit events, tenant,
+        # tariff, account).
+        await purge_account(user.id)
 
 
 async def _invitee(prefix: str, workspace_role: WorkspaceRoleType, tenant_id: int, password: str) -> User:
@@ -275,7 +282,7 @@ async def test_owner_gets_a_form_for_every_step_that_is_not_done() -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "OnbFresh")
         try:
-            page = await client.get("/app/onboarding")
+            page = await client.get("/onboarding")
             assert page.status_code == 200
             assert "Начало работы" in page.text
             assert page.text.count(WIZARD_MARKER) == page.text.count(TODO)
@@ -291,21 +298,21 @@ async def test_wizard_creates_a_source_and_returns_to_the_wizard() -> None:
         source_id = None
         try:
             platform = await _platform_value()
-            token = await _csrf(client, "/app/onboarding")
+            token = await _csrf(client, "/onboarding")
             resp = await client.post(
-                "/app/sources",
+                "/sources",
                 data={
                     "name": "Wizard source",
                     "platform": platform,
                     "external_id": external_id,
                     "source_type": "user",
-                    "next": "/app/onboarding",
+                    "next": "/onboarding",
                     "_csrf": token,
                 },
             )
             # It landed back on the wizard, not on the list page.
             assert resp.status_code == 200
-            assert resp.url.path == "/app/onboarding"
+            assert resp.url.path == "/onboarding"
             assert "добавлен" in resp.text
 
             with tenant_scope(bypass=True):
@@ -316,9 +323,9 @@ async def test_wizard_creates_a_source_and_returns_to_the_wizard() -> None:
             # The step reads as done for everyone the wizard is shown to: the
             # source form is gone, the schedule form legitimately keeps its
             # return-to-wizard marker until a schedule exists.
-            page = await client.get("/app/onboarding")
+            page = await client.get("/onboarding")
             assert DONE in page.text
-            assert 'action="/app/sources"' not in page.text, "the completed source step has no form"
+            assert 'action="/sources"' not in page.text, "the completed source step has no form"
             assert page.text.count(WIZARD_MARKER) == page.text.count(TODO)
             # With bypass, another workspace's task may make the schedule step
             # done as well; its form is checked independently by _render().
@@ -343,21 +350,21 @@ async def test_wizard_creates_a_schedule() -> None:
         name = _name("wizard-task")
         task_id = None
         try:
-            token = await _csrf(client, "/app/onboarding")
+            token = await _csrf(client, "/onboarding")
             resp = await client.post(
-                "/app/tasks",
+                "/tasks",
                 data={
                     "name": name,
                     "job_type": "analyze",
                     "scenario_id": str(scenario.id),
                     "cron_custom": "0 9 * * *",
-                    "next": "/app/onboarding",
+                    "next": "/onboarding",
                     "start_date": "2026-09-01",
                     "_csrf": token,
                 },
             )
             assert resp.status_code == 200
-            assert resp.url.path == "/app/onboarding"
+            assert resp.url.path == "/onboarding"
             assert "создана" in resp.text
 
             with tenant_scope(bypass=True):
@@ -386,7 +393,7 @@ async def test_read_only_member_gets_no_wizard_form_and_cannot_create() -> None:
         async with await _client() as m:
             await _login(m, member.username)
 
-            page = await m.get("/app/onboarding")
+            page = await m.get("/onboarding")
             assert page.status_code == 200
             assert WIZARD_MARKER not in page.text, "a read-only member must not get the wizard forms"
 
@@ -394,13 +401,13 @@ async def test_read_only_member_gets_no_wizard_form_and_cannot_create() -> None:
             # nothing is written.
             token = CSRF_RE.search(page.text).group(1)
             resp = await m.post(
-                "/app/sources",
+                "/sources",
                 data={
                     "name": "Sneaky source",
                     "platform": platform,
                     "external_id": external_id,
                     "source_type": "user",
-                    "next": "/app/onboarding",
+                    "next": "/onboarding",
                     "_csrf": token,
                 },
             )
@@ -417,9 +424,9 @@ async def test_next_cannot_be_an_open_redirect() -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "OnbRedir")
         try:
-            token = await _csrf(client, "/app/onboarding")
+            token = await _csrf(client, "/onboarding")
             resp = await client.post(
-                "/app/sources",
+                "/sources",
                 data={
                     "name": "Redirect probe",
                     "platform": await _platform_value(),
@@ -431,7 +438,7 @@ async def test_next_cannot_be_an_open_redirect() -> None:
             )
             # A rejected `next` falls back to the list page — still ours.
             assert resp.url.host == "testserver"
-            assert str(resp.url) in ("http://testserver/app/sources",)
+            assert str(resp.url) in ("http://testserver/sources",)
         finally:
             with tenant_scope(bypass=True):
                 for source in await Source.objects.filter(name="Redirect probe").all():
@@ -445,7 +452,7 @@ async def test_next_cannot_be_an_open_redirect() -> None:
 async def test_wizard_posts_exactly_the_fields_the_list_pages_expose() -> None:
     """The regression this refactor exists to prevent.
 
-    The wizard step and the list-page modal post to `/app/sources`, and both
+    The wizard step and the list-page modal post to `/sources`, and both
     draw their fields from `_macros.source_fields`. The wizard's fields must
     therefore be a *subset* of the list page's — if someone adds a field to the
     modal and forgets the wizard (or renames one), the fresh-workspace path
@@ -456,16 +463,16 @@ async def test_wizard_posts_exactly_the_fields_the_list_pages_expose() -> None:
     """
     wizard = _render("web/onboarding.html")
 
-    wizard_source = _form_fields(wizard, "/app/sources")
-    list_source = _form_fields(_render("web/sources.html"), "/app/sources")
+    wizard_source = _form_fields(wizard, "/sources")
+    list_source = _form_fields(_render("web/sources.html"), "/sources")
     # `next` is the wizard's own addition — it is what sends the POST back here
     # instead of to the list page — so it is the one field allowed to exist
     # only in the wizard.
     assert wizard_source - {"next"} <= list_source, f"wizard-only fields: {wizard_source - list_source}"
     assert list_source - wizard_source == {"mode", "token_owner"}
 
-    wizard_task = _form_fields(wizard, "/app/tasks")
-    list_task = _form_fields(_render("web/tasks.html"), "/app/tasks")
+    wizard_task = _form_fields(wizard, "/tasks")
+    list_task = _form_fields(_render("web/tasks.html"), "/tasks")
     assert wizard_task - {"next"} <= list_task, f"wizard-only task fields: {wizard_task - list_task}"
     # The schedule widget differs by design (a preset select vs. the
     # interactive builder), but both post the same field name.
@@ -538,5 +545,3 @@ def _dashboard(kpis, *, show_welcome: bool, scenarios_count: int) -> str:
             ("sources", "add_source", "add_scenario", "tasks", "add_task", "digests", "analytics"), True
         ),
     )
-
-

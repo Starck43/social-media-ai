@@ -3,7 +3,7 @@
 Covers:
 1. Chat page layout per WORKSPACE_UX.md#chat-page: boundary badge, removable context chips,
    quick actions, and 4-tab right panel («Контекст», «Ждут решения», «В работе», «Материалы»).
-2. Context revalidation on every send, chip removal (POST /app/chat/context/clear),
+2. Context revalidation on every send, chip removal (POST /chat/context/clear),
    denied/changed access, and local_only refusal before send.
 3. Extended resolve_context readers for 'contact' and 'task' with permission and tenant checks.
 4. Typed inline cards (plan_preview, decision, progress, result, draft, brief) refreshed from
@@ -240,6 +240,7 @@ def test_chat_template_renders_boundary_badge_chips_quick_actions_and_four_tabs(
         is_owner=True,
         awaiting_confirmation=False,
         attachment_policy=None,
+        chat_model={"label": "ZRO/deepseek-v4.1-flash", "is_auto": True},
         active_boundary="company",
         scoped_context={
             "type": "contact",
@@ -252,20 +253,25 @@ def test_chat_template_renders_boundary_badge_chips_quick_actions_and_four_tabs(
         },
         csrf="csrf-token",
         nav=[
-            NS(key="sources", label="Источники", href="/app/sources", ready=True),
-            NS(key="scenarios", label="Сценарии", href="/app/scenarios", ready=True),
-            NS(key="tasks", label="Задачи", href="/app/tasks", ready=True),
+            NS(key="sources", label="Источники", href="/sources", ready=True),
+            NS(key="scenarios", label="Сценарии", href="/scenarios", ready=True),
+            NS(key="tasks", label="Задачи", href="/tasks", ready=True),
         ],
         request=NS(query_params={}),
     )
 
-    assert "data-chat-boundary-badge" in rendered
+    assert "data-chat-model" in rendered
+    assert "Модель: ZRO/deepseek-v4.1-flash (автовыбор)" in rendered
+    # No routing jargon in the heading: only a restricted route is labelled, in plain words.
+    assert "data-chat-boundary-badge" not in rendered
+    assert "Контур:" not in rendered
     assert "data-chat-context-chips" in rendered
     assert "data-remove-context-chip" in rendered
     assert "data-chat-inline-cards" in rendered
     assert "Подготовить задачу" in rendered
     assert "Разобрать результат" in rendered
     assert "Что дальше?" in rendered
+    assert '@keydown="handleWorkspaceTabKey($event)"' in rendered
 
     for tab_key, tab_label in (
         ("context", "Контекст"),
@@ -312,7 +318,11 @@ def test_object_page_renders_ask_agent_dock_with_boundary_refusal_and_escape():
     assert "initChatDock" in js_src
     assert "event.key === 'Escape'" in js_src
     assert "boundary !== 'cloud'" in js_src
-    assert "(activeLauncher || toggleBtn)?.focus()" in js_src
+    # The dock hands focus into the dock itself on open: the chat input when
+    # sending is enabled, otherwise the close button as the first stop.
+    assert "if (inputEl && !sendBtn?.disabled)" in js_src
+    assert "inputEl.focus()" in js_src
+    assert "dock.querySelector('[data-chat-dock-close]')?.focus()" in js_src
 
 
 @pytest.mark.asyncio
@@ -421,7 +431,7 @@ async def test_local_only_boundary_refused_before_send():
 
 @pytest.mark.asyncio
 async def test_chip_removal_clears_session_context_and_allows_normal_send():
-    """Removing a context chip via POST /app/chat/context/clear clears session state."""
+    """Removing a context chip via POST /chat/context/clear clears session state."""
     chat_mod, turns = _load_chat_module()
     req = NS(
         headers={"x-requested-with": "XMLHttpRequest", "accept": "application/json"},
@@ -507,7 +517,7 @@ async def test_inline_cards_refresh_from_owning_services_and_strip_credentials()
     card_types = [c["card_type"] for c in data["cards"]]
     assert card_types == ["plan_preview", "progress", "result"]
     for card in data["cards"]:
-        assert card["authoritative_url"] == "/app/tasks/55"
+        assert card["authoritative_url"] == "/tasks/55"
         assert card["authoritative_ref"] == "agent_task:55"
         for action in card.get("actions", []):
             assert action["kind"] in {"link", "draft"}
@@ -582,7 +592,7 @@ async def test_resolve_context_supports_contact_and_task_with_permission_checks(
     resolved_contact = await kw_ws.resolve_context("contact", "10", "cloud")
     assert resolved_contact["type"] == "contact"
     assert resolved_contact["title"] == "Мария Соколова"
-    assert resolved_contact["href"] == "/app/contacts/10"
+    assert resolved_contact["href"] == "/contacts/10"
     assert "СЕКРЕТНАЯ ЗАМЕТКА" not in json.dumps(resolved_contact, ensure_ascii=False)
 
     import app.services.task_results as task_results_mod
@@ -602,7 +612,7 @@ async def test_resolve_context_supports_contact_and_task_with_permission_checks(
     resolved_task = await kw_ws.resolve_context("task", "20", "cloud")
     assert resolved_task["type"] == "task"
     assert resolved_task["title"] == "Анализ рынка"
-    assert resolved_task["href"] == "/app/tasks/20"
+    assert resolved_task["href"] == "/tasks/20"
     assert resolved_task["excerpt"] == "Собрать тренды за неделю"
 
 

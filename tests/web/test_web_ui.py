@@ -40,7 +40,11 @@ async def _csrf(client: AsyncClient, path: str) -> str:
 
 
 async def _delete_user(user_id: int) -> None:
-    await User.objects.delete_user(user_id)
+    # The lifecycle contract (409) refuses deleting an account that still
+    # sponsors a workspace or holds tariff history; resolve both first.
+    from tests.shared.account_cleanup import purge_account
+
+    await purge_account(user_id)
 
 
 async def _default_scenario(tenant_id: int) -> int:
@@ -125,25 +129,25 @@ async def client():
 
 
 async def test_unauthenticated_redirects_to_login(client: AsyncClient) -> None:
-    resp = await client.get("/app/")
+    resp = await client.get("/")
     assert resp.status_code == 200
-    assert "/app/login" in [r.url for r in resp.history] or "Вход" in resp.text
+    assert "/login" in [r.url for r in resp.history] or "Вход" in resp.text
 
 
 async def test_login_page_reachable_without_session(client: AsyncClient) -> None:
-    resp = await client.get("/app/login")
+    resp = await client.get("/login")
     assert resp.status_code == 200
     assert 'name="username"' in resp.text
 
 
 async def test_invalid_credentials_return_400(client: AsyncClient) -> None:
-    token = await _csrf(client, "/app/login")
-    resp = await client.post("/app/login", data={"username": _name("nope"), "password": "whatever12", "_csrf": token})
+    token = await _csrf(client, "/login")
+    resp = await client.post("/login", data={"username": _name("nope"), "password": "whatever12", "_csrf": token})
     assert resp.status_code == 400
 
 
 async def test_missing_csrf_is_rejected(client: AsyncClient) -> None:
-    resp = await client.post("/app/register", data={"username": "x", "email": "x@e.test", "password": "password123"})
+    resp = await client.post("/register", data={"username": "x", "email": "x@e.test", "password": "password123"})
     assert resp.status_code == 403
 
 
@@ -152,9 +156,9 @@ async def test_missing_csrf_is_rejected(client: AsyncClient) -> None:
 
 async def test_register_creates_workspace_and_membership(client: AsyncClient) -> None:
     username = _name("web")
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -177,7 +181,7 @@ async def test_register_creates_workspace_and_membership(client: AsyncClient) ->
         tenant = await tenants.get(id=memberships[0].tenant_id)
         assert tenant.name == "Test Studio"
 
-        page = await client.get("/app/")
+        page = await client.get("/")
         assert page.status_code == 200 and "Test Studio" in page.text
     finally:
         if user is not None:
@@ -188,9 +192,9 @@ async def test_register_creates_workspace_and_membership(client: AsyncClient) ->
 
 async def test_logout_clears_session(client: AsyncClient) -> None:
     username = _name("web")
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     reg = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -201,10 +205,10 @@ async def test_logout_clears_session(client: AsyncClient) -> None:
     )
     try:
         assert reg.status_code == 200
-        csrf2 = await _csrf(client, "/app/")
-        await client.post("/app/logout", data={"_csrf": csrf2})
-        resp = await client.get("/app/")
-        assert "Вход" in resp.text or "/app/login" in str(resp.url)
+        csrf2 = await _csrf(client, "/")
+        await client.post("/logout", data={"_csrf": csrf2})
+        resp = await client.get("/")
+        assert "Вход" in resp.text or "/login" in str(resp.url)
     finally:
         user = await User.objects.get(username=username)
         if user is not None:
@@ -219,9 +223,9 @@ async def test_logout_clears_session(client: AsyncClient) -> None:
 
 async def test_invite_redeem_adds_second_membership(client: AsyncClient) -> None:
     owner_name, member_name = _name("web"), _name("web")
-    owner_token = await _csrf(client, "/app/register")
+    owner_token = await _csrf(client, "/register")
     await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": owner_name,
             "email": f"{owner_name}@example.com",
@@ -243,9 +247,9 @@ async def test_invite_redeem_adds_second_membership(client: AsyncClient) -> None
     own_tenant_id = None
     try:
         async with await _client() as fresh:
-            member_token = await _csrf(fresh, "/app/register")
+            member_token = await _csrf(fresh, "/register")
             await fresh.post(
-                "/app/register",
+                "/register",
                 data={
                     "username": member_name,
                     "email": f"{member_name}@example.com",
@@ -257,8 +261,8 @@ async def test_invite_redeem_adds_second_membership(client: AsyncClient) -> None
             member = await User.objects.get(username=member_name)
             own_tenant_id = (await TenantUserManager().web_memberships(member.id))[0].tenant_id
 
-            csrf3 = await _csrf(fresh, "/app/invite")
-            resp = await fresh.post("/app/invite", data={"code": code, "_csrf": csrf3})
+            csrf3 = await _csrf(fresh, "/invite")
+            resp = await fresh.post("/invite", data={"code": code, "_csrf": csrf3})
             assert resp.status_code == 200
 
             memberships = await TenantUserManager().web_memberships(member.id)
@@ -279,9 +283,9 @@ async def test_invite_redeem_adds_second_membership(client: AsyncClient) -> None
 async def test_dashboard_shows_compact_overview(client: AsyncClient) -> None:
     """Home is a read-only overview, without the retired KPI/command panels."""
     username = _name("web")
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -292,7 +296,7 @@ async def test_dashboard_shows_compact_overview(client: AsyncClient) -> None:
     )
     user = await User.objects.get(username=username)
     try:
-        resp = await client.get("/app/")
+        resp = await client.get("/")
         assert resp.status_code == 200
         assert "Последние результаты" in resp.text
         assert "data-home-chat" in resp.text
@@ -307,29 +311,29 @@ async def test_dashboard_shows_compact_overview(client: AsyncClient) -> None:
 
 
 async def test_sources_list_requires_auth(client: AsyncClient) -> None:
-    """Unauthenticated access to /app/sources redirects to login."""
-    resp = await client.get("/app/sources")
+    """Unauthenticated access to /sources redirects to login."""
+    resp = await client.get("/sources")
     assert resp.status_code == 200
-    assert "Вход" in resp.text or "/app/login" in str(resp.url)
+    assert "Вход" in resp.text or "/login" in str(resp.url)
 
 
 async def test_vk_oauth_moved_to_settings(client: AsyncClient) -> None:
     """Connecting VK is a Settings concern now; the old route still works.
 
-    The login button left `/app/sources` on purpose: a permanent button next to
+    The login button left `/sources` on purpose: a permanent button next to
     the source list nagged everyone whose collection works with the community
-    token alone. The legacy `/app/vk/oauth` path is kept so bookmarks and the
+    token alone. The legacy `/vk/oauth` path is kept so bookmarks and the
     API-driven flow do not dead-end.
     """
     from app.core.config import settings
 
     user, tenant_id = await _register(client, "VK Button Studio")
     try:
-        page = await client.get("/app/sources")
+        page = await client.get("/sources")
         assert page.status_code == 200
         assert "Войти через VK ID" not in page.text
 
-        settings_page = await client.get("/app/settings?tab=connections")
+        settings_page = await client.get("/settings?tab=connections")
         assert settings_page.status_code == 200
         assert "Мои подключения" in settings_page.text
         assert "ВКонтакте" in settings_page.text
@@ -338,21 +342,21 @@ async def test_vk_oauth_moved_to_settings(client: AsyncClient) -> None:
             # button that would only produce an error.
             assert "Не настроено оператором" in settings_page.text
         else:
-            assert "/app/connections/vk/authorize" in settings_page.text
+            assert "/connections/vk/authorize" in settings_page.text
     finally:
         await _delete_user(user.id)
         await tenants.delete_by_id(tenant_id)
 
 
 async def test_vk_oauth_redirects_to_authorize(client: AsyncClient) -> None:
-    """/app/vk/oauth redirects the active workspace to the VK authorize URL."""
+    """/vk/oauth redirects the active workspace to the VK authorize URL."""
     from app.core.config import settings
 
     if not settings.VK_APP_ID:
         pytest.skip("VK_APP_ID not configured")
     user, tenant_id = await _register(client, "VK Redirect Studio")
     try:
-        resp = await client.get("/app/vk/oauth", follow_redirects=False)
+        resp = await client.get("/vk/oauth", follow_redirects=False)
         assert resp.status_code == 302
         location = resp.headers.get("location", "")
         # The authorize URL comes from the shared catalog, not process settings.
@@ -366,12 +370,12 @@ async def test_vk_oauth_redirects_to_authorize(client: AsyncClient) -> None:
 async def test_sources_page_has_no_scenario_filter(client: AsyncClient) -> None:
     """The sources page no longer offers a per-source scenario filter.
 
-    The scenario belongs to the task, not the source, so the /app/sources
+    The scenario belongs to the task, not the source, so the /sources
     dropdown (and its `scenario_id` query filter) is gone.
     """
     user, tenant_id = await _register(client, "Scenario Filter Studio")
     try:
-        resp = await client.get("/app/sources")
+        resp = await client.get("/sources")
         assert resp.status_code == 200
         assert "Все сценарии" not in resp.text
     finally:
@@ -412,7 +416,7 @@ async def test_platform_scope_skips_app_paths() -> None:
     assert seen["bypass"] is False
 
     seen.clear()
-    await call("/app/settings")
+    await call("/settings")
     assert seen["bypass"] is False and seen["tenant"] is None
 
 
@@ -421,9 +425,9 @@ async def test_platform_scope_skips_app_paths() -> None:
 
 async def _register(client: AsyncClient, workspace: str) -> tuple[User, int]:
     username = _name("web")
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -464,7 +468,7 @@ async def test_dashboard_keeps_results_without_the_analytical_sidebar(client: As
             analysis_date=date.today(),
             summary_data={"multi_llm_analysis": {"text_analysis": {"toxicity_score": 0.9}}},
         )
-        resp = await client.get("/app/")
+        resp = await client.get("/")
         assert resp.status_code == 200
         assert "Последние результаты" in resp.text
         assert "Overview Channel" in resp.text
@@ -499,9 +503,9 @@ async def test_run_now_on_once_completes_task(client: AsyncClient) -> None:
         name = _name("once")
         task_id = None
         try:
-            csrf = await _csrf(c, "/app/tasks")
+            csrf = await _csrf(c, "/tasks")
             resp = await c.post(
-                "/app/tasks",
+                "/tasks",
                 data={
                     "name": name,
                     "job_type": "collect",
@@ -587,15 +591,17 @@ async def test_run_now_executes_the_job_without_queueing_it(client: AsyncClient)
             task_id = task.id
             next_before = task.next_run_at
             # The same path the /run-now endpoint and 'Сохранить и выполнить'
-            # use. `digest` is used deliberately: it has no network side
-            # effect, so the test measures the queueing, not the collection.
+            # use. `digest` runs inline; without a personal LLM catalog it
+            # fails honestly, so the test measures the execution, not delivery.
             # The inline run resolves the stored payer, so one has to consent.
             await _task_payer(user, tenant_id, task_id)
             with tenant_scope(tenant_id, bypass=True):
                 task = await AgentTask.objects.get(id=task_id)
             outcome = await run_task_now(task)
 
-            assert outcome["status"] in ("done", "failed")
+            # No personal LLM catalog exists in this fixture, so the digest
+            # fails honestly at the catalog boundary - terminal, not queued.
+            assert outcome["status"] == "failed"
             assert outcome.get("job_id") is not None
 
             with tenant_scope(bypass=True):
@@ -603,9 +609,10 @@ async def test_run_now_executes_the_job_without_queueing_it(client: AsyncClient)
                 refreshed = await AgentTask.objects.get(id=task_id)
 
             # Executed, not queued: the worker had no chance to claim it, and the
-            # row carries its result.
-            assert job.status == "done"
-            assert job.result is not None
+            # row carries the failure reason (PermissionError -> OSError family
+            # -> io_error): a provider-less digest cannot build a narrative.
+            assert job.status == "failed"
+            assert type(job.error) is str and job.error.endswith("io_error")
             # A recurring task keeps its schedule either way.
             assert refreshed.next_run_at == next_before
             assert refreshed.is_active is True

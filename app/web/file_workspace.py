@@ -66,7 +66,7 @@ def _content():
 
 
 def _url(args):
-    return f'/app/knowledge/files/{args["object_id"]}/workspace?' + urlencode({"connection_id": args["connection_id"]})
+    return f'/knowledge/files/{args["object_id"]}/workspace?' + urlencode({"connection_id": args["connection_id"]})
 
 
 def _mount_args(args):

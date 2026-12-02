@@ -3,6 +3,8 @@ function chatApp() {
             panelOpen: true,
             workspaceTab: 'context',
             panelLoading: false,
+            panelError: '',
+            panelRequest: 0,
             panelData: { decisions: [], runs: [], materials: [] },
             evidenceContext: window.__chatEvidenceContext || null,
             workspaceCards: [],
@@ -24,6 +26,15 @@ function chatApp() {
             workspaceCheckedAt: '',
             workspaceListRequest: 0,
             workspaceTaskRequest: 0,
+            // P22-T14: the selected conversation. The client only names it; the
+            // server decides whether it exists and what its transcript is.
+            conversation: window.__chatConversation || {value: 'main', title: 'Основной чат', available: true},
+            conversationTabs: window.__chatConversationTabs || [],
+            conversationRequest: 0,
+            conversationLoading: false,
+            savedTask: window.__chatSavedTask || null,
+            isEmbedded: new URLSearchParams(window.location.search).get('embedded') === '1' || window.parent !== window,
+            sendToken: 0,
             awaitingConfirmation: Boolean(window.__chatAwaitingConfirmation),
             attachmentPolicy: window.__chatAttachmentPolicy || null,
             attachments: [],
@@ -61,8 +72,23 @@ function chatApp() {
                     const savedTab = sessionStorage.getItem('chat.workspace.tab');
                     if (['context', 'decisions', 'runs', 'materials'].includes(savedTab)) this.workspaceTab = savedTab;
                 } catch (_) { /* Storage may be unavailable in private sessions. */ }
+                if (window.parent !== window) {
+                    this.panelOpen = false;
+                    window.addEventListener('message', (event) => {
+                        if (event.origin !== window.location.origin || event.source !== window.parent ||
+                            event.data?.type !== 'task-editor-prompt' || typeof event.data.text !== 'string') return;
+                        if (this.conversation?.kind !== 'task' || this.pending || this.awaitingConfirmation) return;
+                        this.$nextTick(() => {
+                            if (this.$refs.input?.value.trim()) return;
+                            this.$refs.input.value = event.data.text.slice(0, 1000);
+                            this.resizeInput();
+                            this.sendMessage();
+                        });
+                    });
+                }
                 this.syncCardsFromState();
                 this.loadWorkspaceTasks();
+                if (this.workspaceTab !== 'context') this.loadWorkspacePanel();
                 // Event delegation for JSON copy buttons (added via x-html)
                 document.addEventListener('click', (e) => {
                     const btn = e.target.closest('[data-copy-json]')
@@ -109,7 +135,7 @@ function chatApp() {
                 try { sessionStorage.setItem('chat.workspace.panel', this.panelOpen ? 'open' : 'closed'); } catch (_) { /* Keep the panel usable without storage. */ }
                 this.$nextTick(() => requestAnimationFrame(() => {
                     // Alpine's x-show schedules visibility in a frame. Focus only
-                    // after the tab/panel is visible, including in Safari.
+                    // after the panel has entered or the stable toggle is available.
                     const target = this.panelOpen ? this.$refs.workspacePanel : this.$refs.panelToggle;
                     target?.focus();
                     this.onScroll();
@@ -120,7 +146,11 @@ function chatApp() {
                 let url;
                 try { url = new URL(path, window.location.origin); } catch (_) { return; }
                 // Keep authentication and canonical page permission checks in the iframe.
-                if (url.origin !== window.location.origin || !url.pathname.startsWith('/app/') || url.pathname.startsWith('/app/chat')) return;
+                if (url.origin !== window.location.origin || !url.pathname.startsWith('/') || url.pathname.startsWith('/web/chat')) return;
+                if (this.isEmbedded) {
+                    (window.top || window).location.assign(url.href);
+                    return;
+                }
                 url.searchParams.set('embedded', '1');
                 this.modalTitle = title;
                 this.modalLoading = true;
@@ -135,14 +165,14 @@ function chatApp() {
                 this.modalLoading = false;
                 try {
                     const doc = frame.contentDocument;
-                    if (!doc || !frame.contentWindow.location.pathname.startsWith('/app/')) {
+                    if (!doc || !frame.contentWindow.location.pathname.startsWith('/')) {
                         this.modalError = 'Страница недоступна. Проверьте вход и доступ к данным.';
                         return;
                     }
                     // Existing pages keep their scripts, forms, CSRF and permission checks.
                     // Hide only duplicate shell navigation inside this embedded document.
                     const style = doc.createElement('style');
-                    style.textContent = '.shell-sidebar,.shell-drawer,.shell-navbar,.shell-skip,.shell-guest-theme{display:none!important}.shell-layout{display:block!important}.shell-page{margin:0!important;min-width:0}.shell-content{padding:16px!important}';
+                    style.textContent = '.shell-sidebar,.shell-drawer,.shell-page-heading,.shell-skip,.shell-guest-theme{display:none!important}.shell-layout{display:block!important}.shell-page{margin:0!important;min-width:0}.shell-content{padding:16px!important}';
                     doc.head.append(style);
                     doc.addEventListener('keydown', event => {
                         if (event.key === 'Escape' && !doc.querySelector('dialog[open]')) {
@@ -189,7 +219,7 @@ function chatApp() {
                 this.workspaceTasks = [];
                 this.workspaceNextOffset = null;
                 try {
-                    const data = await this.workspaceRead('/app/chat/workspace/tasks?' + new URLSearchParams({search: this.workspaceSearch, offset}));
+                    const data = await this.workspaceRead('/web/chat/workspace/tasks?' + new URLSearchParams({search: this.workspaceSearch, offset}));
                     if (request !== this.workspaceListRequest) return;
                     this.workspaceTasks = data.tasks || [];
                     this.workspaceOffset = offset;
@@ -230,7 +260,7 @@ function chatApp() {
                 this.workspaceCheckedAt = '';
                 this.syncCardsFromState();
                 try {
-                    const data = await this.workspaceRead('/app/chat/workspace/tasks/' + id);
+                    const data = await this.workspaceRead('/web/chat/workspace/tasks/' + id);
                     if (request !== this.workspaceTaskRequest || id !== this.workspaceTaskId) return;
                     this.workspaceTask = data;
                     this.workspaceCheckedAt = new Date().toLocaleTimeString('ru-RU');
@@ -245,14 +275,37 @@ function chatApp() {
                     if (request === this.workspaceTaskRequest) this.workspaceTaskLoading = false;
                 }
             },
+            handleWorkspaceTabKey(event) {
+                const tabs = Array.from(event.currentTarget.querySelectorAll('[data-workspace-tab]'));
+                const current = tabs.indexOf(event.target);
+                if (current < 0) return;
+                const nextIndex = {
+                    ArrowLeft: (current + tabs.length - 1) % tabs.length,
+                    ArrowRight: (current + 1) % tabs.length,
+                    Home: 0,
+                    End: tabs.length - 1,
+                }[event.key];
+                if (!Number.isInteger(nextIndex)) return;
+                event.preventDefault();
+                tabs[nextIndex].focus();
+            },
             selectWorkspaceTab(tab) {
                 if (!['context', 'decisions', 'runs', 'materials'].includes(tab)) return;
                 this.workspaceTab = tab;
                 try { sessionStorage.setItem('chat.workspace.tab', tab); } catch (_) {}
                 if (tab !== 'context') this.loadWorkspacePanel();
+                else {
+                    ++this.panelRequest;
+                    this.panelLoading = false;
+                    this.panelError = '';
+                    this.panelData = { decisions: [], runs: [], materials: [] };
+                }
             },
             async loadWorkspacePanel() {
+                const request = ++this.panelRequest;
                 this.panelLoading = true;
+                this.panelError = '';
+                this.panelData = { decisions: [], runs: [], materials: [] };
                 try {
                     const params = new URLSearchParams();
                     if (this.workspaceTaskId) params.set('task_id', String(this.workspaceTaskId));
@@ -261,16 +314,20 @@ function chatApp() {
                         params.set('context_id', String(this.evidenceContext.context_id || this.evidenceContext.id || ''));
                         params.set('boundary', this.evidenceContext.boundary || 'cloud');
                     }
-                    const data = await this.workspaceRead('/app/chat/workspace/panel?' + params.toString());
+                    const data = await this.workspaceRead('/web/chat/workspace/panel?' + params.toString());
+                    if (request !== this.panelRequest) return;
                     this.panelData = {
                         decisions: data.decisions || [],
                         runs: data.runs || [],
                         materials: data.materials || [],
                     };
-                } catch (_) {
-                    // Panel fallback uses local state
+                } catch (error) {
+                    if (request !== this.panelRequest) return;
+                    this.panelError = [403, 404].includes(error.status)
+                        ? 'Доступ к рабочему контексту изменился.'
+                        : 'Не удалось загрузить рабочий контекст.';
                 } finally {
-                    this.panelLoading = false;
+                    if (request === this.panelRequest) this.panelLoading = false;
                 }
             },
             syncCardsFromState() {
@@ -284,9 +341,9 @@ function chatApp() {
                         status: snap.plan_status || 'unavailable',
                         summary: snap.plan?.goal || 'План задачи',
                         authoritative_ref: 'agent_task:' + snap.id,
-                        authoritative_url: snap.task_url || ('/app/tasks/' + snap.id),
+                        authoritative_url: snap.task_url || ('/web/tasks/' + snap.id),
                         actions: [
-                            { kind: 'link', label: 'Открыть страницу задачи', href: snap.task_url || ('/app/tasks/' + snap.id) },
+                            { kind: 'link', label: 'Открыть страницу задачи', href: snap.task_url || ('/web/tasks/' + snap.id) },
                         ],
                     });
                     if (snap.latest) {
@@ -298,9 +355,9 @@ function chatApp() {
                                 status: snap.latest.status || 'running',
                                 progress: snap.latest.progress || null,
                                 authoritative_ref: 'agent_task:' + snap.id,
-                                authoritative_url: snap.task_url || ('/app/tasks/' + snap.id),
+                                authoritative_url: snap.task_url || ('/web/tasks/' + snap.id),
                                 actions: [
-                                    { kind: 'link', label: 'Управление запуском', href: snap.task_url || ('/app/tasks/' + snap.id) },
+                                    { kind: 'link', label: 'Управление запуском', href: snap.task_url || ('/web/tasks/' + snap.id) },
                                 ],
                             });
                         }
@@ -308,12 +365,12 @@ function chatApp() {
                             id: 'result:task:' + snap.id,
                             card_type: 'result',
                             title: 'Результат: ' + snap.name,
-                            status: snap.latest.status || 'done',
+                            status: snap.latest.status || 'unknown',
                             limitations: snap.latest.coverage === 'partial_or_bounded' ? 'Охват ограничен параметрами запуска; полнота данных не подтверждена.' : '',
                             authoritative_ref: 'agent_task:' + snap.id,
-                            authoritative_url: snap.task_url || ('/app/tasks/' + snap.id),
+                            authoritative_url: snap.task_url || ('/web/tasks/' + snap.id),
                             actions: [
-                                { kind: 'link', label: 'Открыть результаты', href: snap.task_url || ('/app/tasks/' + snap.id) },
+                                { kind: 'link', label: 'Открыть результаты', href: snap.task_url || ('/web/tasks/' + snap.id) },
                             ],
                         });
                     }
@@ -323,7 +380,7 @@ function chatApp() {
                     const kind = ctx.type || ctx.context_type || 'knowledge';
                     const cid = ctx.context_id || ctx.id || '';
                     const cardType = ['document', 'communication'].includes(kind) ? 'draft' : 'result';
-                    const authUrl = this.evidenceContextPageUrl() || '/app/knowledge';
+                    const authUrl = this.evidenceContextPageUrl() || '/knowledge';
                     cards.push({
                         id: cardType + ':' + kind + ':' + cid,
                         card_type: cardType,
@@ -351,7 +408,7 @@ function chatApp() {
                         params.set('context_id', String(this.evidenceContext.context_id || this.evidenceContext.id || ''));
                         params.set('boundary', this.evidenceContext.boundary || 'cloud');
                     }
-                    const data = await this.workspaceRead('/app/chat/workspace/cards?' + params.toString());
+                    const data = await this.workspaceRead('/web/chat/workspace/cards?' + params.toString());
                     this.workspaceCards = data.cards || [];
                 } catch (error) {
                     this.workspaceCards = [];
@@ -369,7 +426,7 @@ function chatApp() {
                 this.workspaceCardsError = '';
                 this.syncCardsFromState();
                 try {
-                    await fetch('/app/chat/context/clear', {
+                    await fetch('/web/chat/context/clear', {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/x-www-form-urlencoded',
@@ -384,12 +441,6 @@ function chatApp() {
             },
             activeBoundary() {
                 return this.evidenceContext?.boundary || 'cloud';
-            },
-            boundaryBadgeLabel() {
-                const b = this.activeBoundary();
-                if (b === 'local_only') return 'Контур: local_only (облако заблокировано)';
-                if (b === 'company') return 'Контур: company (корпоративный)';
-                return 'Контур: cloud (облачная модель)';
             },
             isLocalOnlyBlocked() {
                 if (this.awaitingConfirmation) return false;
@@ -412,13 +463,13 @@ function chatApp() {
                 const kind = this.evidenceContext.type || this.evidenceContext.context_type || '';
                 const id = this.evidenceContext.id || this.evidenceContext.context_id || '';
                 if (this.evidenceContext.href) return this.evidenceContext.href;
-                if (kind === 'document' && id) return '/app/documents/' + id;
-                if (kind === 'contact' && id) return '/app/contacts/' + id;
-                if (kind === 'task' && id) return '/app/tasks/' + id;
-                if (kind === 'communication') return '/app/communications';
-                if (kind === 'case') return '/app/cases';
-                if (kind === 'followup') return '/app/followups';
-                return '/app/knowledge';
+                if (kind === 'document' && id) return '/documents/' + id;
+                if (kind === 'contact' && id) return '/contacts/' + id;
+                if (kind === 'task' && id) return '/web/tasks/' + id;
+                if (kind === 'communication') return '/web/communications';
+                if (kind === 'case') return '/cases';
+                if (kind === 'followup') return '/followups';
+                return '/knowledge';
             },
             cardTypeLabel(cardType) {
                 return ({
@@ -440,6 +491,7 @@ function chatApp() {
                     failed: 'Ошибка',
                     local_only: 'Только локально',
                     unavailable: 'Недоступно',
+                    unknown: 'Неизвестно',
                 })[status] || status || '';
             },
             workspaceContextBlocked() {
@@ -497,7 +549,7 @@ function chatApp() {
                         'device_id': this.connectorDeviceId,
                     });
                     selectedRoots.forEach((root) => body.append('roots', root));
-                    const response = await fetch('/app/chat/connector-search', {
+                    const response = await fetch('/web/chat/connector-search', {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/x-www-form-urlencoded',
@@ -585,7 +637,7 @@ function chatApp() {
             },
             async uploadAttachment(file) {
                 const clientId = 'att-' + (++this.attachmentSeq) + '-' + Date.now();
-                const entry = {
+                this.attachments.push({
                     clientId,
                     id: null,
                     filename: file.name || 'file',
@@ -599,8 +651,8 @@ function chatApp() {
                     omitted_note: '',
                     confirmed: false,
                     error: '',
-                };
-                this.attachments.push(entry);
+                });
+                const entry = this.attachments[this.attachments.length - 1];
                 this.attachmentUploading = true;
                 try {
                     const formData = new FormData();
@@ -609,7 +661,7 @@ function chatApp() {
                     if (this.workspaceTaskId) {
                         formData.append('task_id', String(this.workspaceTaskId));
                     }
-                    const response = await fetch('/app/chat/attachments', {
+                    const response = await fetch('/web/chat/attachments', {
                         method: 'POST',
                         headers: {
                             'X-Requested-With': 'XMLHttpRequest',
@@ -654,7 +706,7 @@ function chatApp() {
                 const [removed] = this.attachments.splice(idx, 1);
                 if (removed?.id) {
                     try {
-                        await fetch(`/app/chat/attachments/${encodeURIComponent(removed.id)}/delete`, {
+                        await fetch(`/chat/attachments/${encodeURIComponent(removed.id)}/delete`, {
                             method: 'POST',
                             headers: {
                                 'Content-Type': 'application/x-www-form-urlencoded',
@@ -673,7 +725,7 @@ function chatApp() {
                 this.attachments = [];
                 if (!staged.length) return;
                 try {
-                    await fetch('/app/chat/attachments/cleanup', {
+                    await fetch('/web/chat/attachments/cleanup', {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/x-www-form-urlencoded',
@@ -799,8 +851,119 @@ function chatApp() {
                 return this.safeMarkdown(html)
             },
 
+            conversationParam() {
+                return this.conversation?.value || 'main';
+            },
+
+            isGeneralChat() {
+                return !this.isEmbedded && this.conversationParam() === 'main';
+            },
+
+            conversationBlocked() {
+                if (this.conversation?.available === false) return true
+                // Closed work keeps its history readable; new delegation does
+                // not. The server rechecks on send.
+                return this.conversation?.kind === 'task' && this.conversation?.delegation === false
+            },
+
+            draftKey() {
+                return 'chat.draft:' + this.conversationParam();
+            },
+
+            stashDraft() {
+                const textarea = this.$refs.input;
+                if (!textarea) return;
+                try {
+                    const text = textarea.value || '';
+                    if (text) sessionStorage.setItem(this.draftKey(), text);
+                    else sessionStorage.removeItem(this.draftKey());
+                } catch (_) { /* Drafts are a convenience, not a guarantee. */ }
+            },
+
+            restoreDraft() {
+                const textarea = this.$refs.input;
+                if (!textarea) return;
+                let text = '';
+                try { text = sessionStorage.getItem(this.draftKey()) || ''; } catch (_) { /* no storage */ }
+                textarea.value = text;
+                this.resizeInput();
+            },
+
+            async selectConversation(value) {
+                const next = value || 'main';
+                if (next === this.conversationParam()) return;
+                // A turn or a pending confirmation belongs to its own session.
+                // Switching detaches from the turn: its late answer is dropped
+                // below, and the confirmation is still there on the way back.
+                if (this.pending) {
+                    this.sendToken += 1;
+                    this.pending = false;
+                    this.sending = false;
+                    this.stopThinking();
+                }
+                const token = ++this.conversationRequest;
+                // The old transcript must leave the view at once: showing it under
+                // the new title would attribute one conversation's messages to
+                // another while the fetch is in flight.
+                const previous = {
+                    conversation: this.conversation,
+                    messages: this.messages,
+                    awaitingConfirmation: this.awaitingConfirmation,
+                };
+                this.stashDraft();
+                this.conversationLoading = true;
+                this.messages = [];
+                this.awaitingConfirmation = false;
+                this.confirmation = null;
+                this.savedTask = null;
+                const url = next === 'main' ? '/web/chat' : '/web/chat?conversation=' + encodeURIComponent(next);
+                try {
+                    const response = await fetch(url, {
+                        headers: {'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json'},
+                        cache: 'no-store',
+                    })
+                    let data = {}
+                    try { data = await response.json() } catch (parseError) { if (response.ok) throw parseError }
+                    // A late answer for an older selection must not overwrite the
+                    // transcript the user is looking at now.
+                    if (token !== this.conversationRequest) return;
+                    if (!response.ok || !data.conversation) {
+                        // A denied selection has no composer target; the previous
+                        // view comes back instead of an empty page.
+                        this.conversation = previous.conversation;
+                        this.messages = previous.messages;
+                        this.awaitingConfirmation = previous.awaitingConfirmation;
+                        this.notice = data.error || 'Разговор недоступен.'
+                        return
+                    }
+                    this.conversation = data.conversation;
+                    this.conversationTabs = data.conversation_tabs || this.conversationTabs;
+                    this.messages = this.visibleMessages(data.messages || []);
+                    this.awaitingConfirmation = Boolean(data.awaiting_confirmation);
+                    this.attachments = [];
+                    this.confirmation = null;
+                    this.savedTask = null;
+                    if (window.parent !== window) {
+                        window.parent.postMessage({ type: 'task-chat-clear-saved' }, window.location.origin);
+                    }
+                    this.notice = data.conversation.available === false ? (data.conversation.reason || 'Разговор недоступен.') : '';
+                    window.history.replaceState({}, '', url);
+                    this.restoreDraft();
+                    this.$nextTick(() => { this.scrollToBottom(); this.onScroll(); });
+                } catch (err) {
+                    if (token !== this.conversationRequest) return;
+                    console.error('Conversation switch error:', err)
+                    this.conversation = previous.conversation;
+                    this.messages = previous.messages;
+                    this.awaitingConfirmation = previous.awaitingConfirmation;
+                    this.notice = 'Не удалось открыть разговор.'
+                } finally {
+                    if (token === this.conversationRequest) this.conversationLoading = false;
+                }
+            },
+
             async loadTranscript() {
-                const response = await fetch('/app/chat', {
+                const response = await fetch('/web/chat?conversation=' + encodeURIComponent(this.conversationParam()), {
                     headers: {
                         'X-Requested-With': 'XMLHttpRequest',
                         'Accept': 'application/json, text/plain, */*',
@@ -819,6 +982,12 @@ function chatApp() {
                 const readyAtts = this.readyAttachments()
                 if (this.isLocalOnlyBlocked()) {
                     this.notice = 'Этот контекст нельзя передавать в облачный чат. Локальный маршрут не настроен.'
+                    return
+                }
+                if (this.conversationBlocked()) {
+                    this.notice = this.conversation?.reason === 'task_closed'
+                        ? 'Задача закрыта: история сохранена, новые поручения недоступны.'
+                        : 'В этом разговоре отправка недоступна: выберите другой разговор.'
                     return
                 }
                 if ((!rawText && !readyAtts.length) || this.pending || this.workspaceContextBlocked()) return
@@ -849,6 +1018,8 @@ function chatApp() {
                 this.draftNotice = '';
                 const selectedId = this.workspaceTaskId;
                 const activeContext = this.evidenceContext;
+                const sendToken = ++this.sendToken;
+                const stillCurrent = () => sendToken === this.sendToken;
 
                 this.pending = true
                 this.sending = true
@@ -873,7 +1044,7 @@ ${text}`
                 this.$nextTick(() => this.scrollToBottom())
 
                 try {
-                    const response = await fetch('/app/chat', {
+                    const response = await fetch('/web/chat', {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/x-www-form-urlencoded',
@@ -883,6 +1054,7 @@ ${text}`
                         body: new URLSearchParams({
                             '_csrf': this.csrf,
                             'text': text,
+                            'conversation': this.conversationParam(),
                             ...(selectedId ? {task_id: selectedId} : {}),
                             ...(activeContext ? {context_type: activeContext.type, context_id: activeContext.context_id, boundary: activeContext.boundary} : {}),
                             ...(attachmentIds ? {attachment_ids: attachmentIds} : {}),
@@ -899,6 +1071,9 @@ ${text}`
                         // status code, not "the server said nothing".
                         if (response.ok) throw parseError
                     }
+                    // The reader moved to another conversation: this turn's
+                    // transcript and notices belong to the old one.
+                    if (!stillCurrent()) return
 
                     if (!response.ok || data.error) {
                         const error = new Error(data.error || `Ошибка отправки (${response.status})`)
@@ -913,7 +1088,30 @@ ${text}`
 
                     // Replace with full transcript from server (includes user msg + assistant replies)
                     this.messages = this.visibleMessages(data.messages || [])
+                    if (data.conversation) this.conversation = data.conversation
+                    if (data.conversation_tabs) this.conversationTabs = data.conversation_tabs
                     this.awaitingConfirmation = Boolean(data.awaiting_confirmation);
+                    this.savedTask = data.saved_task || null;
+                    if (window.parent !== window && this.conversation?.kind === 'task') {
+                        window.parent.postMessage(
+                            { type: 'task-chat-turn', conversation: this.conversationParam() },
+                            window.location.origin,
+                        );
+                        // This answer replaces the previous one: a stale offer
+                        // must not survive a later read or failed write.
+                        window.parent.postMessage(
+                            { type: 'task-chat-clear-saved' },
+                            window.location.origin,
+                        );
+                        if (this.savedTask) {
+                            // The drawer owns the dialog: it offers the return to
+                            // the task card and closes itself on acceptance.
+                            window.parent.postMessage(
+                                { type: 'task-chat-saved', ...this.savedTask },
+                                window.location.origin,
+                            );
+                        }
+                    }
                     if (data.warning) this.notice = data.warning
                     else if (data.awaiting_confirmation) {
                         // A staged confirmation is a question, not a missing
@@ -924,6 +1122,7 @@ ${text}`
                     else if (this.messages.at(-1)?.role !== 'assistant') this.notice = 'Ответ без текста. Проверьте результат действия или уточните запрос.'
                     this.$nextTick(() => this.scrollToBottom())
                 } catch (err) {
+                    if (!stillCurrent()) return
                     if (err.name === 'AbortError') {
                         this.notice = 'Генерация остановлена.'
                         this.loadTranscript().catch(() => { })
@@ -940,10 +1139,12 @@ ${text}`
                         (err.message || 'Не удалось отправить сообщение.')
                     this.$nextTick(() => this.scrollToBottom())
                 } finally {
-                    this.pending = false
-                    this.sending = false
-                    this.abortController = null
-                    this.stopThinking()
+                    if (stillCurrent()) {
+                        this.pending = false
+                        this.sending = false
+                        this.abortController = null
+                        this.stopThinking()
+                    }
                     if (this.workspaceTaskId) this.refreshWorkspaceTask();
                 }
             },
@@ -952,7 +1153,7 @@ ${text}`
                 if (this.pending) return
                 this.pending = true
                 try {
-                    const response = await fetch('/app/chat', {
+                    const response = await fetch('/web/chat', {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/x-www-form-urlencoded',
@@ -962,6 +1163,7 @@ ${text}`
                         body: new URLSearchParams({
                             '_csrf': this.csrf,
                             'text': '/stop',
+                            'conversation': this.conversationParam(),
                         }),
                     })
                     const data = await response.json()
@@ -970,7 +1172,7 @@ ${text}`
                     this.awaitingConfirmation = Boolean(data.awaiting_confirmation);
                     this.attachments = [];
                     this.pending = false;
-                    this.clearWorkspaceTask();
+                    if (this.conversation.kind !== 'task') this.clearWorkspaceTask();
                     if (data.warning) this.notice = data.warning
                     this.$nextTick(() => this.scrollToBottom())
                 } catch (err) {
@@ -985,7 +1187,7 @@ ${text}`
                 if (this.pending) return
                 this.pending = true
                 try {
-                    const response = await fetch(`/app/chat/message/${messageId}/delete`, {
+                    const response = await fetch(`/chat/message/${messageId}/delete`, {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/x-www-form-urlencoded',
@@ -994,6 +1196,7 @@ ${text}`
                         },
                         body: new URLSearchParams({
                             '_csrf': this.csrf,
+                            'conversation': this.conversationParam(),
                         }),
                     })
                     const data = await response.json()

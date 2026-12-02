@@ -161,7 +161,7 @@ async def notification_read_one(
         return _unavailable(403)
     ok = positive_id(notification_id) and await PersonalInbox(user).read(notification_id)
     if "text/html" in request.headers.get("accept", "") and ok:
-        return RedirectResponse("/app/notifications/inbox", status_code=303)
+        return RedirectResponse("/notifications/inbox", status_code=303)
     return JSONResponse(
         {"ok": bool(ok), "context": {"user_id": user.id, "workspace_id": getattr(request.state, "tenant_id", None)}},
         headers={"Cache-Control": "no-store"},
@@ -209,7 +209,7 @@ async def notification_open(request: Request, notification_id: int, token: str =
     return RedirectResponse(entry.destination, status_code=303, headers={"Cache-Control": "no-store"})
 
 
-DELIVERY_DESTINATION = "/app/digests#delivery"
+DELIVERY_DESTINATION = "/digests#delivery"
 
 
 @router.get("/delivery/{workspace_id}")

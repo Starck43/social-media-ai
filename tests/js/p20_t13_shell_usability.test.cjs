@@ -701,3 +701,63 @@ test('chat dock: local_only context keeps the refusal boundary and disables send
     assert.equal(d.refusal.hidden, false);
     assert.equal(d.document.activeElement, d.close, 'blocked dock focuses its close control');
 });
+
+test('chat dock: page context exposes suggestions without sending invalid page entity type', () => {
+    const env = build();
+    const { document } = env;
+    const dock = new FakeDialog('chat-dock-drawer', 'shell-right-panel w-full');
+    dock.dataset.chatDock = '';
+    dock.setAttribute('data-dock-default-section', 'dashboard');
+    const close = new Node_('button'); close.setAttribute('data-chat-dock-close', '');
+    const input = new Node_('input'); input.setAttribute('data-dock-input', '');
+    const send = new Node_('button'); send.setAttribute('data-dock-send', '');
+    const typeInput = new Node_('input'); typeInput.setAttribute('data-dock-input-type', '');
+    const idInput = new Node_('input'); idInput.setAttribute('data-dock-input-id', '');
+    const boundaryInput = new Node_('input'); boundaryInput.setAttribute('data-dock-input-boundary', '');
+    const refusal = new Node_('p'); refusal.setAttribute('data-dock-local-only-refusal', ''); refusal.hidden = true;
+    const chip = new Node_('div'); chip.setAttribute('data-dock-context-chip', '');
+    const chipTitle = new Node_('span'); chipTitle.setAttribute('data-dock-chip-title', '');
+    const sugWrap = new Node_('div'); sugWrap.setAttribute('data-dock-suggestions-wrap', ''); sugWrap.hidden = true;
+    const sugList = new Node_('div'); sugList.setAttribute('data-dock-suggestions', '');
+    sugList.replaceChildren = () => { sugList.children = []; };
+    const defaultsScript = new Node_('script');
+    defaultsScript.setAttribute('data-dock-section-defaults', '');
+    defaultsScript.textContent = JSON.stringify({ dashboard: [{ label: 'Выжимка дня', prompt: 'Сделай выжимку' }] });
+    const toggle = new Node_('button'); toggle.id = 'chat-dock-toggle';
+    dock.append(close, input, send, typeInput, idInput, boundaryInput, refusal, chip, chipTitle, sugWrap, sugList, defaultsScript);
+    env.body.append(dock);
+
+    const pageSource = new Node_('div');
+    pageSource.setAttribute('data-object-context', '');
+    pageSource.setAttribute('data-context-type', 'page');
+    pageSource.setAttribute('data-context-id', 'today');
+    pageSource.setAttribute('data-boundary', 'cloud');
+    pageSource.setAttribute('data-context-title', 'Сегодня');
+    const dataScript = new Node_('script');
+    dataScript.setAttribute('data-dock-context-data', '');
+    dataScript.textContent = JSON.stringify({
+        title: 'Сегодня',
+        summary: 'план: 2 · ждут ответа: 1',
+        suggestions: [{ label: 'Разобрать просроченные', prompt: 'Помоги разобрать просроченные задачи' }],
+    });
+
+    document.querySelector = selector => {
+        if (selector === '[data-dock-context-data]') return dataScript;
+        if (selector.startsWith('[data-object-context]')) return pageSource;
+        return null;
+    };
+    document.getElementById = id => ({ 'chat-dock-drawer': dock, 'chat-dock-toggle': toggle })[id] || null;
+    document.querySelectorAll = selector => (selector.startsWith('dialog.') ? [dock] : []);
+    vm.runInContext(read('shell.js'), env.context);
+    document.fire('DOMContentLoaded', {});
+    vm.runInContext(read('context_panel.js'), env.context);
+
+    toggle.fire('click');
+    assert.equal(dock.open, true);
+    assert.equal(chipTitle.textContent, 'Сегодня');
+    assert.equal(typeInput.value, '', 'page context must not post invalid entity context_type');
+    assert.equal(idInput.value, '', 'page context must not post invalid entity context_id');
+    assert.equal(sugWrap.hidden, false);
+    assert.equal(sugList.children.length, 1);
+    assert.equal(sugList.children[0].textContent, 'Разобрать просроченные');
+});

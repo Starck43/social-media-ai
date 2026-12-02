@@ -1,12 +1,37 @@
 {% from "web/_run_progress.html" import record_progress %}
-<div id="task-run-progress" data-task-busy="{{ 'true' if running_job_id else 'false' }}" data-task-status="{{ 'unconfirmed' if summary and summary.heartbeat_unconfirmed else job.status if job else 'unknown' }}" hx-get="/app/tasks/{{ task.id }}/latest-progress" hx-trigger="every {% if running_job_id %}5{% else %}15{% endif %}s" hx-swap="outerHTML">
+<div id="task-run-progress" data-task-busy="{{ 'true' if running_job_id else 'false' }}" data-task-status="{{ 'unconfirmed' if summary and summary.heartbeat_unconfirmed else job.status if job else 'unknown' }}" hx-get="/web/tasks/{{ task.id }}/latest-progress" hx-trigger="every {% if running_job_id %}5{% else %}15{% endif %}s" hx-swap="outerHTML">
     <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
             <p class="font-medium text-slate-800 dark:text-slate-200">{% if summary %}{% if summary.status == 'pending' %}Запуск в очереди{% elif summary.status == 'running' %}{% if summary.heartbeat_unconfirmed %}Проверяем состояние запуска{% else %}Задача выполняется{% endif %}{% else %}{{ summary.label }}{% endif %} · Job #{{ job.id }}{% elif task.last_run_at %}Последняя отметка запуска{% else %}Ожидает первого запуска{% endif %}</p>
             <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">{% if job %}{{ job.created_at|human_dt(tz=_tz) }}{% elif task.last_run_at %}{{ task.last_run_at|human_dt(tz=_tz) }} · {{ legacy_status_label }}{% else %}Счётчики появятся после запуска задачи.{% endif %}</p>
         </div>
     </div>
-    {{ record_progress(run_progress) }}
+    {% if can_view_sources and summary and summary.get('source_coverage') %}
+        {% set coverage = summary.source_coverage %}
+        <div class="task-source-coverage">
+            <p>Проверено <strong>{{ coverage.checked }} из {{ coverage.total }}</strong> источников</p>
+            <div class="task-source-coverage-bar" aria-hidden="true">
+                {% if coverage.checked %}<span class="task-source-coverage-checked" style="flex-grow: {{ coverage.checked }}"></span>{% endif %}
+                {% if coverage.issue_count %}<span class="task-source-coverage-issue" style="flex-grow: {{ coverage.issue_count }}"></span>{% endif %}
+                {% if coverage.unconfirmed %}<span class="task-source-coverage-unconfirmed" style="flex-grow: {{ coverage.unconfirmed }}"></span>{% endif %}
+            </div>
+            {% if coverage.issues or coverage.unconfirmed %}
+            <ul class="task-source-coverage-notes">
+                {% for name, note in coverage.issues %}
+                    <li>{{ note }}{% if name %} — {{ name }}{% endif %}</li>
+                {% endfor %}
+                {% set remaining_issues = coverage.issue_count - (coverage.issues | length) %}
+                {% if remaining_issues %}
+                    <li>Другие источники с ограничениями · {{ remaining_issues }}</li>
+                {% endif %}
+                {% if coverage.unconfirmed %}
+                    <li>Без подтверждения · {{ coverage.unconfirmed }}</li>
+                {% endif %}
+            </ul>
+            {% endif %}
+        </div>
+    {% endif %}
+    {% if not (summary and summary.heartbeat_unconfirmed) %}{{ record_progress(run_progress) }}{% endif %}
     {% if summary and not run_progress and summary.headline %}<p class="mt-3 text-sm">{{ summary.headline.value }} {{ summary.headline.noun }} · {{ summary.headline.label }}</p>{% endif %}
     {% if summary %}
         {% if summary.heartbeat_unconfirmed %}<p class="mt-4 text-sm text-amber-800 dark:text-amber-300">Нет свежего подтверждения. Последний прогресс сохранён; повторный запуск остаётся недоступен.</p>{% endif %}
@@ -56,9 +81,9 @@
         </ul>
     </div>
     {% endif %}
-    {% if running_job_id %}<p class="mt-4 text-sm"><a href="/app/tasks?job_id={{ running_job_id }}" class="underline">Управление запуском →</a></p>{% endif %}
+    {% if running_job_id %}<p class="mt-4 text-sm"><a href="/web/tasks?job_id={{ running_job_id }}" class="underline">Управление запуском →</a></p>{% endif %}
     {% if task.job_type == 'analyze' and can_retry_analysis and not running_job_id and (job or task.last_run_at) and not (run_progress and run_progress.dry_run) %}
-    <form method="post" action="/app/tasks/{{ task.id }}/retry-analysis" class="mt-4 border-t border-slate-200 dark:border-slate-800 pt-3" data-task-mutation>
+    <form method="post" action="/web/tasks/{{ task.id }}/retry-analysis" class="mt-4 border-t border-slate-200 dark:border-slate-800 pt-3" data-task-mutation>
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         {% if is_superuser and filter_tenant_id %}<input type="hidden" name="tenant_id" value="{{ filter_tenant_id }}">{% endif %}
         <button type="submit" class="rounded-lg border border-cyan-600 px-4 py-2 text-sm font-medium text-cyan-800 dark:text-cyan-300">Повторить анализ</button>

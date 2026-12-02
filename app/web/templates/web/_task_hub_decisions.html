@@ -1,0 +1,31 @@
+{% from "web/_icons.html" import icon %}
+{% set _decisions = decisions | default({'items': [], 'total': 0}) %}
+{% if _decisions['total'] == 0 %}
+<p class="task-hub-note">{{ icon('clock-check') }}<span>Ждут моего решения · нет</span></p>
+{% else %}
+<section class="ui-card task-hub-panel" aria-labelledby="task-decisions-title">
+    <h2 id="task-decisions-title">
+        {{ icon('alert') }}
+        <span>Ждут моего решения</span>
+        {% if _decisions['total'] %}<span class="ui-count">{{ _decisions['total'] }}</span>{% endif %}
+    </h2>
+    {% if _decisions['total'] is none %}
+    <p class="task-hub-note" role="status">Список решений сейчас недоступен. <a class="task-hub-link" href="/commands">Открыть согласования</a></p>
+    {% elif _decisions['items'] %}
+    <ul class="task-hub-rows">
+        {% for item in _decisions['items'] %}
+        <li class="task-hub-row">
+            <div class="task-hub-row-main">
+                <div class="task-hub-row-body">
+                    <a class="task-hub-title" href="{{ item.get('authoritative_url') or '/commands/' ~ item.get('id') }}"><span>{{ item.get('title') or item.get('type_label') or 'Решение' }}</span></a>
+                    {% if item.get('reason_for_review') %}<p class="task-hub-meta">{{ item['reason_for_review'] }}</p>{% endif %}
+                </div>
+                {% if item.get('approval_expires_at') %}<span class="task-hub-pill task-hub-pill--due">{{ icon('clock') }}<span>до {{ item['approval_expires_at'] }}</span></span>{% endif %}
+            </div>
+        </li>
+        {% endfor %}
+    </ul>
+    <p class="task-hub-note">Одобрение само по себе ничего не отправляет. Подтверждение и отправку выполняет владеющая команда.</p>
+    {% endif %}
+</section>
+{% endif %}

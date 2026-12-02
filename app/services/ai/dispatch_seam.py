@@ -45,6 +45,7 @@ CODE_PAYER_UNRESOLVED = "payer_unresolved"
 CODE_PARAMS_INVALID = "params_invalid"
 CODE_CAPABILITY_UNFIT = "capability_unfit"
 CODE_ALLOWANCE_UNAVAILABLE = "allowance_unavailable"
+CODE_TOKEN_ALLOWANCE_EXHAUSTED = "token_allowance_exhausted"
 CODE_CAPACITY_UNAVAILABLE = "capacity_unavailable"
 CODE_ADMISSION_UNAVAILABLE = "admission_unavailable"
 CODE_FALLBACK_FUNDING_CLASS_MISMATCH = "fallback_funding_class_mismatch"
@@ -65,6 +66,7 @@ DENIAL_CODES = frozenset(
         CODE_PARAMS_INVALID,
         CODE_CAPABILITY_UNFIT,
         CODE_ALLOWANCE_UNAVAILABLE,
+        CODE_TOKEN_ALLOWANCE_EXHAUSTED,
         CODE_CAPACITY_UNAVAILABLE,
         CODE_ADMISSION_UNAVAILABLE,
         CODE_FALLBACK_FUNDING_CLASS_MISMATCH,
@@ -95,6 +97,7 @@ _DENIAL_DETAILS = frozenset(
         "step7_output_tokens",
         "step7_capability",
         "step7_allowance",
+        "token_allowance_exhausted",
         "step7_rate",
         "step8_admission",
         "step8_version",
@@ -577,9 +580,15 @@ async def settle(
     credential. Cancellation is re-raised so the caller's cancellation is
     preserved.
     """
-    service = foundation.settlement if isinstance(foundation, DispatchFoundation) else None
     if not isinstance(admission, DispatchAdmission):
         return
+    if foundation is None and admission.reserved:
+        # Disabling admission during a request must not disable its accounting.
+        from .rate_limits import RateAcquirer
+        from .settlement import LLMSettlementService
+
+        foundation = DispatchFoundation(rate=RateAcquirer(), settlement=LLMSettlementService())
+    service = foundation.settlement if isinstance(foundation, DispatchFoundation) else None
     safe_outcome = (
         outcome
         if type(outcome) is str
@@ -683,7 +692,7 @@ def seam_enabled() -> bool:
 
 
 def _compat_foundation() -> Optional[DispatchFoundation]:
-    """The injected foundations; only the rate acquirer is wired by P21-T14.
+    """Dormant default wiring for the P21-T14/P21-T15 services.
 
     Kept as the single wiring point so P21-T13...P21-T16 only have to populate
     it. Absent entries stay absent and are therefore denials in strict mode.
@@ -692,12 +701,16 @@ def _compat_foundation() -> Optional[DispatchFoundation]:
     foundations before any bucket is touched, so no provider request is
     newly admitted by this task alone.
     """
-    rate = None
+    rate = admission = settlement = None
     if seam_enabled():
+        from .atomic_admission import AtomicLLMAdmissionService
         from .rate_limits import RateAcquirer
+        from .settlement import LLMSettlementService
 
         rate = RateAcquirer()
-    return DispatchFoundation(rate=rate)
+        admission = AtomicLLMAdmissionService()
+        settlement = LLMSettlementService()
+    return DispatchFoundation(rate=rate, admission=admission, settlement=settlement)
 
 
 def _compat_route_capabilities(

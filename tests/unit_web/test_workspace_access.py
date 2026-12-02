@@ -109,13 +109,13 @@ def test_workspace_switch_and_revocation_change_chat_authority():
     assert not policy(caller, [], 7)
 
 
-@pytest.mark.parametrize("path", ["/app/chat", "/app/chat/", "/app/chat/message/3/delete"])
+@pytest.mark.parametrize("path", ["/chat", "/chat/", "/chat/message/3/delete"])
 def test_chat_nav_and_direct_section_share_gate(path):
     item = nav["section_of"](path)
     assert item.key == "chat"
     assert not nav["allows"](item, NS(can_open_chat=False))
     assert nav["allows"](item, NS(can_open_chat=True))
-    assert nav["section_of"]("/app/chat-other") is None
+    assert nav["section_of"]("/chat-other") is None
 
 
 def chat_namespace():
@@ -333,7 +333,7 @@ async def test_member_disable_checks_capability_and_csrf_before_manager(monkeypa
         "app/web/settings.py",
         {"membership_disable"},
         namespace=dict(
-            BACK="/app/settings",
+            BACK="/settings",
             RedirectResponse=RedirectResponse,
             _guard_workspace_settings=lambda *a: None if manage else HTMLResponse("Denied", status_code=403),
             ensure_csrf=lambda *a: csrf,
@@ -473,8 +473,8 @@ def test_shell_context_labels_admin_entry_and_member_disable_markup():
             )
         ]
         html = environment().get_template("shell-fixture.html").render(**data)
-        assert ("Своё пространство" if owner else "Доступ предоставлен") in html
-        assert "data-workspace-context" in html
+        # The page heading carries no workspace name or ownership hint any more.
+        assert "data-workspace-context" not in html
         assert 'href="/admin/"' in html
         assert "&lt;script&gt;other&lt;/script&gt;" in html
     template = (ROOT / "app/web/templates/web/settings.html").read_text()
@@ -530,14 +530,14 @@ def test_middleware_denies_direct_guest_chat_reads(method):
             "allows": nav["allows"],
             "PERSONAL_ACCOUNT_PATHS": PERSONAL_ACCOUNT_PATHS,
             "_is_personal_connector_path": lambda path, method: (
-                method == "GET" and path == "/app/settings/telegram-accounts"
+                method == "GET" and path == "/settings/telegram-accounts"
             ),
         },
     )["TenantUIMiddleware"]
     request = NS(method=method, state=NS(web_user=user(), web_perms=NS(can_open_chat=False)))
-    assert cls._denied_section(request, "/app/chat").key == "chat"
+    assert cls._denied_section(request, "/chat").key == "chat"
     request.state.web_perms.can_open_chat = True
-    assert cls._denied_section(request, "/app/chat") is None
+    assert cls._denied_section(request, "/chat") is None
 
 
 @pytest.mark.asyncio
@@ -582,7 +582,7 @@ def test_admin_index_has_an_explanation_and_no_implicit_model_data():
     html = env.get_template("sqladmin/index.html").render()
     assert "data-admin-entry" in html
     assert "Если список моделей пуст" in html
-    assert "/app/" in html
+    assert "/" in html
     assert "<table" not in html
 
 

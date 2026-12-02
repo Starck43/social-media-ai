@@ -50,7 +50,7 @@ def test_every_settings_state_has_one_navigation_and_safe_independent_forms(mode
     selected = [
         a
         for tag, a in doc.tags
-        if tag == "a" and a.get("href", "").startswith("/app/settings?tab=") and a.get("aria-current") == "page"
+        if tag == "a" and a.get("href", "").startswith("/settings?tab=") and a.get("aria-current") == "page"
     ]
     assert len(selected) == 1
     ids = [a["id"] for _, a in doc.tags if "id" in a]
@@ -62,7 +62,7 @@ def test_every_settings_state_has_one_navigation_and_safe_independent_forms(mode
 
 def test_connection_fixture_exposes_connect_action_when_allowed():
     doc = Document(render("connections"))
-    assert any(tag == "a" and a.get("href") == "/app/connections/vk/authorize" for tag, a in doc.tags)
+    assert any(tag == "a" and a.get("href") == "/connections/vk/authorize" for tag, a in doc.tags)
 
 
 def test_team_compact_controls_preserve_actions_roles_and_owner_protection():
@@ -70,14 +70,14 @@ def test_team_compact_controls_preserve_actions_roles_and_owner_protection():
     assert not any(tag == "table" for tag, _ in doc.tags)
     forms = {form.get("action", ""): fields for form, fields in doc.forms}
     for member in (2, 3):
-        assert f"/app/settings/members/{member}/role" in forms
-        assert f"/app/settings/members/{member}/ai" in forms
-        assert f"/app/settings/members/{member}/disable" in forms
-    assert "/app/settings/members/1/role" not in forms
-    assert "/app/settings/members/1/disable" not in forms
-    assert "/app/settings/members/1/ai" not in forms
-    assert next(a["value"] for _, a in forms["/app/settings/members/2/ai"] if a.get("name") == "enabled") == "0"
-    assert next(a["value"] for _, a in forms["/app/settings/members/3/ai"] if a.get("name") == "enabled") == "1"
+        assert f"/settings/members/{member}/role" in forms
+        assert f"/settings/members/{member}/ai" in forms
+        assert f"/settings/members/{member}/disable" in forms
+    assert "/settings/members/1/role" not in forms
+    assert "/settings/members/1/disable" not in forms
+    assert "/settings/members/1/ai" not in forms
+    assert next(a["value"] for _, a in forms["/settings/members/2/ai"] if a.get("name") == "enabled") == "0"
+    assert next(a["value"] for _, a in forms["/settings/members/3/ai"] if a.get("name") == "enabled") == "1"
     assert any(
         tag == "form" and a.get("data-confirm") for tag, a in doc.tags if a.get("action", "").endswith("/disable")
     )
@@ -90,23 +90,23 @@ def test_non_managers_do_not_render_privileged_controls(mode):
     assert "data-team-members" not in html
     assert 'name="daily_cost_limit"' not in html
     assert 'name="agent_system_prompt"' not in html
-    assert not any(form.get("action", "").startswith("/app/settings/members/") for form, _ in doc.forms)
-    assert not any(tag == "a" and a.get("href") == "/app/settings?tab=agent" for tag, a in doc.tags)
+    assert not any(form.get("action", "").startswith("/settings/members/") for form, _ in doc.forms)
+    assert not any(tag == "a" and a.get("href") == "/settings?tab=agent" for tag, a in doc.tags)
 
 
 def test_model_probe_is_a_distinct_submitter_with_results_and_help():
     doc = Document(render("agent"))
     form, fields = next((a, f) for a, f in doc.forms if a.get("id") == "agent-settings")
-    probe = next(a for tag, a in fields if a.get("formaction") == "/app/settings/agent/model-probe")
+    probe = next(a for tag, a in fields if a.get("formaction") == "/settings/agent/model-probe")
     assert probe["formmethod"] == "post"
     real_test = next(
-        a for tag, a in fields if a.get("formaction") == "/app/settings/agent/model-probe" and a.get("value") == "real"
+        a for tag, a in fields if a.get("formaction") == "/settings/agent/model-probe" and a.get("value") == "real"
     )
     assert real_test["formmethod"] == "post"
     assert any(a.get("name") == "consent" and a.get("value") == "yes" for _, a in fields)
     assert probe["aria-describedby"] == "ag-model-help"
     assert any("data-agent-save" in a for _, a in fields)
-    assert form["action"] == "/app/settings/agent"
+    assert form["action"] == "/settings/agent"
     assert any(a.get("role") == "status" for _, a in doc.tags)
     assert 'role="status"' in render("agent-error")
 
@@ -125,7 +125,7 @@ def test_compact_invitation_states_keep_issue_revoke_and_one_time_result(state):
     html = fixtures["environment"]().get_template("web/_invite_dialog.html").render(**fixtures["invite_context"](state))
     doc = Document(html)
     assert not any(tag == "table" for tag, _ in doc.tags)
-    assert any(form["action"] == "/app/settings/invites" for form, _ in doc.forms)
+    assert any(form["action"] == "/settings/invites" for form, _ in doc.forms)
     assert ("data-issued-invite" in html) == (state == "issued")
     assert any(form["action"].endswith("/revoke") and form.get("data-confirm") for form, _ in doc.forms) == (
         state != "empty"

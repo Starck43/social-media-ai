@@ -81,7 +81,7 @@ const real=realDetails.querySelector('form');
 check(real.querySelector('input[name=consent][value=yes]') && !real.querySelector('input[name=consent]').checked,'real probe requires deliberate consent');
 check(real.querySelector('input[name=tenant_id]')?.value==='7','real probe binds active workspace');
 const submitted=[];
-for(const form of document.querySelectorAll('form[action="/app/settings/models/probe"]'))
+for(const form of document.querySelectorAll('form[action="/settings/models/probe"]'))
  form.addEventListener('submit',e=>{e.preventDefault();submitted.push(new FormData(form).get('mode'))});
 check(submitted.length===0,'page load sends no test requests');
 local.querySelector('button').click();

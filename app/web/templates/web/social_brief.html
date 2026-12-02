@@ -20,7 +20,7 @@
   <p>{{ {'needs_attention': 'Требует внимания', 'can_wait': 'Подождёт', 'uncertain': 'Не уверен'}[item.category] }} · {{ item.reason }}</p>
   <p>Дата анализа: {{ item.freshness }} · Рекомендация: {{ item.recommended_priority }}/100 · {{ 'Ваша коррекция' if item.priority_basis == 'user_override_session' else 'Правила по заголовку' }}</p>
   {% for action in item.allowed_actions %}<a href="{{ action.href }}">{{ action.label }}</a>{% endfor %}
-  <form method="post" action="/app/digests/morning/correct">
+  <form method="post" action="/web/digests/morning/correct">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="analysis_id" value="{{ item.authoritative_ref.split(':')[-1] }}">
     <input type="hidden" name="days" value="{{ days }}">
@@ -47,14 +47,14 @@
 </details>
 {% endif %}
 <p>Исправления действуют в текущей сессии; история провайдера не меняется.</p>
-<p><a href="/app/tasks">Расписания задач</a> · <a href="/app/digests">Дайджесты и доставка</a></p>
+<p><a href="/web/tasks">Расписания задач</a> · <a href="/web/digests">Дайджесты и доставка</a></p>
 {% if can_schedule %}
 <details>
 <summary>Настроить утреннее уведомление</summary>
 <p>Расписание использует сохранённые результаты, без сбора источников и обращения к модели.
 Во внешнем уведомлении будет только ссылка. В тихие часы доставка откладывается.
 Telegram требует действующего личного подключения. MAX пока недоступен.</p>
-<form method="post" action="/app/digests/morning/schedule">
+<form method="post" action="/web/digests/morning/schedule">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
   <label>Местное время <input name="local_time" type="time" value="08:00" required></label>
   <label>Часовой пояс <input name="tz" value="{{ brief.timezone }}" maxlength="64" required></label>

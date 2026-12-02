@@ -10,12 +10,13 @@ for the operation, not all parents/related/history links.
 | Product directions / phase plans | [PRODUCT_PLAN](product/PRODUCT_PLAN.md) → [phases](phases/README.md) |
 | Business modules P13–P19 (owner TZ, review, decisions) | [BUSINESS_MODULES](product/BUSINESS_MODULES.md) |
 | Workspace entry points, navigation, chat layout, surface parity | [WORKSPACE_UX](product/WORKSPACE_UX.md) |
+| Universal tasks, connector ownership, decisions and migration | [UNIVERSAL_TASKS](product/UNIVERSAL_TASKS.md) → [P22 cards](phases/p22-universal-tasks.md) |
 | Future deployment modes, model routing, access clients | [PLATFORM_TOPOLOGY](product/PLATFORM_TOPOLOGY.md) |
 | Role / short task prompts | [PROMPT_EXAMPLES](process/PROMPT_EXAMPLES.md) → selected shared skill |
 | Claim, READY, audit, synchronization, cleanup | [COLLABORATION](process/COLLABORATION.md), selected section |
 | Chat tools / sessions / memory | [AGENT](agent/AGENT.md) |
 | Jobs / schedules / typed task plans | [AGENT_TASKS_PLAN](agent/AGENT_TASKS_PLAN.md) |
-| Collection / selection / VK authorization | [COLLECTION](connectors/COLLECTION.md), [VK application](connectors/VK_STANDALONE_APP.md) |
+| Collection / selection / VK authorization | [COLLECTION](connectors/COLLECTION.md), [VK application](connectors/VK_STANDALONE_APP.md), [VK methods](connectors/VK_METHODS.md) |
 | Structured analysis / LLM contracts | [AI pipeline](agent/AI_PIPELINE_AND_PROMPTS.md) |
 | Analytics / reports / delivery | [Analytics](business/ANALYTICS_AGGREGATION_SYSTEM.md), [DIGEST](business/DIGEST.md), [CHANNELS](connectors/CHANNELS.md), [NOTIFICATIONS](business/NOTIFICATIONS.md) |
 | Identity / ownership / permissions / cutover | [TENANCY](platform/TENANCY.md), [ACCESS_MIGRATION](platform/ACCESS_MIGRATION.md) |

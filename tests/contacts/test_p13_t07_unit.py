@@ -527,7 +527,7 @@ def test_template_escapes_personal_names_and_has_empty_state(items, next_id):
     )
     assert "<script>bad</script>" not in rendered
     assert "Контактов пока нет" in rendered if not items else "&lt;script&gt;bad&lt;/script&gt;" in rendered
-    assert "/app/contacts?before_id=5" in rendered if next_id else "Следующие контакты" not in rendered
+    assert "/contacts?before_id=5" in rendered if next_id else "Следующие контакты" not in rendered
 
 
 def test_contact_navigation_matches_registered_route_and_permission():
@@ -535,8 +535,8 @@ def test_contact_navigation_matches_registered_route_and_permission():
     from app.web.nav import NAV_ITEMS
 
     item = next(item for item in NAV_ITEMS if item.key == "contacts")
-    assert item.href == "/app/contacts" and item.ready
+    assert item.href == "/contacts" and item.ready
     assert item.group == "clients" and item.required_permission == "contacts.contact.view"
     app = FastAPI()
     app.include_router(web_router)
-    assert "/app/contacts" in app.openapi()["paths"]
+    assert "/contacts" in app.openapi()["paths"]

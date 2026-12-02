@@ -1,9 +1,9 @@
-"""Unit tests for P12-T06 Shared evidence drawer & /app/chat context handoff.
+"""Unit tests for P12-T06 Shared evidence drawer & /chat context handoff.
 
 Covers:
-- T06.1: Active P12 domain routers & nav verification (/app/knowledge, /app/documents, /app/communications, /app/followups, /app/cases)
+- T06.1: Active P12 domain routers & nav verification (/knowledge, /documents, /communications, /followups, /cases)
 - T06.2: Evidence drawer contract in base.html (#context-panel, data-evidence-*, data-chat-handoff, context_panel.js)
-- T06.3: Bidirectional /app/chat context handoff via query parameters and local_only boundary isolation
+- T06.3: Bidirectional /chat context handoff via query parameters and local_only boundary isolation
 """
 
 from __future__ import annotations
@@ -91,7 +91,7 @@ def test_p12_domain_routes_active_in_nav():
         assert key in nav_map, f"Missing {key} in NAV_ITEMS"
         item = nav_map[key]
         assert item.ready is True, f"NavItem {key} should have ready=True"
-        assert item.href.startswith("/app/"), f"NavItem {key} should have live href, got {item.href}"
+        assert item.href.startswith("/"), f"NavItem {key} should have live href, got {item.href}"
         assert item.required_permission is not None, f"NavItem {key} should specify required_permission"
 
 
@@ -135,13 +135,13 @@ def test_context_panel_js_contract():
     assert "data-evidence-ref" in js_code
     assert "data-evidence-boundary" in js_code
     assert "data-chat-handoff" in js_code
-    assert "/app/chat" in js_code
+    assert "/chat" in js_code
     assert "local_only" in js_code
 
 
 @pytest.mark.asyncio
 async def test_chat_page_scoped_context_from_query_params():
-    """T06.3: /app/chat parses context_type, context_id, boundary, and builds scoped_context."""
+    """T06.3: /chat parses context_type, context_id, boundary, and builds scoped_context."""
     rendered_calls = []
 
     def fake_render(request, template_name, **extra):
@@ -186,7 +186,7 @@ async def test_chat_page_scoped_context_from_query_params():
 
 @pytest.mark.asyncio
 async def test_chat_page_scoped_context_local_only_boundary():
-    """T06.3: /app/chat sets is_local_only=True when boundary is local_only."""
+    """T06.3: /chat sets is_local_only=True when boundary is local_only."""
     rendered_calls = []
 
     def fake_render(request, template_name, **extra):
@@ -225,7 +225,7 @@ async def test_chat_page_scoped_context_local_only_boundary():
 
 @pytest.mark.asyncio
 async def test_chat_page_ajax_returns_scoped_context():
-    """T06.3: AJAX request to /app/chat returns scoped_context in JSON."""
+    """T06.3: AJAX request to /chat returns scoped_context in JSON."""
     chat_web = _load_chat_web()
 
     req = NS(

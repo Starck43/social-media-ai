@@ -1,3 +1,4 @@
+{% if show_boundary_filter | default(true) %}
 {% from "web/_macros.html" import popover_select %}
 <form method="get" class="ui-card space-y-3">
     {% if q is defined %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
@@ -14,6 +15,7 @@
     </div>
     <p class="text-xs ui-muted">Доступные записи зависят от ваших прав. Выбор не меняет место обработки данных.</p>
 </form>
+{% endif %}
 <div class="space-y-4" data-evidence-catalog>
     {% for row in evidence_rows %}
     <article class="ui-card" aria-labelledby="evidence-{{ row.context_type }}-{{ row.context_id }}">
@@ -41,8 +43,8 @@
         <h2 class="text-sm font-semibold">Нет доступных сохранённых записей</h2>
         <p class="mt-2 text-xs ui-muted">Нет записей, подходящих под запрос и выбранный фильтр, или у вас нет к ним доступа.</p>
         <div class="mt-4 flex flex-wrap gap-3" data-evidence-empty-actions>
-            <a href="/app/settings?tab=connections" class="ui-control inline-flex items-center">Подключить источник</a>
-            <a href="/app/sources" class="ui-control inline-flex items-center">Управление источниками</a>
+            <a href="/web/settings?tab=connections" class="ui-control inline-flex items-center">Подключить источник</a>
+            <a href="/web/sources" class="ui-control inline-flex items-center">Управление источниками</a>
         </div>
     </section>
     {% endfor %}

@@ -1,0 +1,11 @@
+{% from "web/_icons.html" import icon %}
+{% if can_create | default(false) %}
+<a class="ui-button ui-button-primary" href="/web/tasks/new" data-unified-task-editor>
+    {{ icon('plus') }}<span>Новая задача</span>
+</a>
+{% endif %}
+{% if can_create | default(false) and can_assist | default(false) %}
+<a class="ui-button" href="/web/tasks/new?assist=1" data-unified-task-editor>
+    {{ icon('sparkles') }}<span>Создать с агентом</span>
+</a>
+{% endif %}

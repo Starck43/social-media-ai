@@ -16,7 +16,7 @@ def evidence_row(kind="knowledge"):
         "acl_scope": "collection.source.view",
         "excerpt": "Test-only evidence text",
         "extraction_limit_note": "Fixture extraction",
-        "chat_url": f"/app/chat?context_type={kind}&context_id=11&boundary=cloud",
+        "chat_url": f"/chat?context_type={kind}&context_id=11&boundary=cloud",
         "version": 1,
         "status": "Черновик",
         "approved_by": None,

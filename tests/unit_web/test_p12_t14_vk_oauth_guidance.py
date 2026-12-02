@@ -37,8 +37,8 @@ class ConnectionAuthorizeTests(unittest.IsolatedAsyncioTestCase):
         self.scope = {
             "Request": object,
             "CONNECTIONS_BY_PLATFORM": {"vk": SimpleNamespace(is_oauth=True, title="VK")},
-            "BACK": "/app/settings?tab=connections",
-            "safe_next": lambda value: value if value.startswith("/app/") else None,
+            "BACK": "/settings?tab=connections",
+            "safe_next": lambda value: value if value.startswith("/") else None,
             "add_flash": lambda _req, level, text: self.flashes.append((level, text)),
             "RedirectResponse": FakeRedirect,
         }
@@ -61,7 +61,7 @@ class ConnectionAuthorizeTests(unittest.IsolatedAsyncioTestCase):
     async def test_runtime_error_is_safe_and_does_not_suggest_client_secret(self):
         self.oauth.side_effect = RuntimeError("synthetic-sensitive-detail")
         response = await self.scope["connection_authorize"](self.request, "vk")
-        self.assertEqual((response.url, response.status_code), ("/app/settings?tab=connections", 302))
+        self.assertEqual((response.url, response.status_code), ("/settings?tab=connections", 302))
         self.assertEqual(len(self.flashes), 1)
         level, message = self.flashes[0]
         self.assertEqual(level, "error")

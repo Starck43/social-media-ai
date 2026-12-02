@@ -198,7 +198,7 @@ async def test_happy_path_provenance_citations_and_draft_only_bitrix24():
     assert b24["state"] == "draft_only"
     assert b24["requires_command_approval"] is True
     assert b24["external_writes_performed"] == 0
-    assert b24["approval_url"] == "/app/commands"
+    assert b24["approval_url"] == "/commands"
     assert len(saved_checkpoints) >= 3
 
 
@@ -896,7 +896,7 @@ async def test_cancellation_partial_failure_and_chat_workspace_projection(monkey
     assert projected["completed_steps"] == 1
     assert projected["total_steps"] == 3
     assert projected["can_cancel"] is True
-    assert projected["cancel_url"] == "/app/chat/workspace/tasks/42/cancel"
+    assert projected["cancel_url"] == "/chat/workspace/tasks/42/cancel"
     assert [s["step"] for s in projected["steps"]] == list(STEP_ORDER)
     assert projected["steps"][0]["status"] == "partial"
     assert projected["steps"][1]["status"] == "started"
@@ -914,10 +914,10 @@ async def test_cancellation_partial_failure_and_chat_workspace_projection(monkey
     assert "progress" in card_by_type
     prog_card = card_by_type["progress"]
     assert prog_card["can_cancel"] is True
-    assert prog_card["cancel_url"] == "/app/chat/workspace/tasks/42/cancel"
+    assert prog_card["cancel_url"] == "/chat/workspace/tasks/42/cancel"
     assert len(prog_card["steps"]) == 3
     assert any(
-        a["kind"] == "cancel" and a["href"] == "/app/chat/workspace/tasks/42/cancel" for a in prog_card["actions"]
+        a["kind"] == "cancel" and a["href"] == "/chat/workspace/tasks/42/cancel" for a in prog_card["actions"]
     )
     assert "draft" in card_by_type
     assert card_by_type["draft"]["status"] == "draft_only"

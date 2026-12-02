@@ -21,7 +21,7 @@
                 </div>
                 <p x-show="error" x-text="error" role="alert" class="mt-3 text-sm"></p>
                 <button type="button" x-show="error" @click="load()" :disabled="loading || pending || contextChanged">Повторить</button>
-                <div class="mt-3 flex flex-wrap gap-2"><a href="/app/notifications/inbox" class="ui-control">Все мои уведомления</a>
+                <div class="mt-3 flex flex-wrap gap-2"><a href="/web/notifications/inbox" class="ui-control">Все мои уведомления</a>
                     <button type="button" @click="preferencesOpen = !preferencesOpen" :aria-expanded="preferencesOpen" class="ui-control">Настройки показа</button>
                     <button type="button" x-show="hasUnread()" @click="readAll()" :disabled="loading || pending || contextChanged" class="ui-control">Прочитать все</button>
                 </div>

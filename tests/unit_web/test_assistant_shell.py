@@ -64,7 +64,8 @@ def context(*, manager=False, tenant=True, operator=False):
             workspace_role="manager",
             is_owner=manager,
         ),
-        nav=[SimpleNamespace(key="dashboard", href="/app/", ready=True, label="Обзор", icon="home")],
+        nav=[SimpleNamespace(key="dashboard", href="/", ready=True, label="Обзор", icon="home")],
+        mobile_nav=[],
         workspaces=[],
     )
 
@@ -87,19 +88,19 @@ def test_menu_is_content_gated_and_stored_values_are_inert(manager):
     assert "&lt;script&gt;stored&lt;/script&gt;" in markup
     assert ("data-invite-open" in markup) is manager
     assert ('id="invite-dialog"' in markup) is manager
-    assert 'action="/app/settings/invites"' not in markup  # lazy, never preloaded
+    assert 'action="/settings/invites"' not in markup  # lazy, never preloaded
     assert "data-theme-select" not in markup
     assert 'data-theme-choice="system"' in markup
     assert 'id="context-panel"' not in markup
-    assert 'action="/app/logout"' in markup
+    assert 'action="/logout"' in markup
     assert 'name="_csrf"' in markup
     assert 'href="/admin/"' not in markup  # Entry needs platform admin access, not just a session.
 
 
 def test_no_workspace_has_account_utilities_but_no_workspace_data_or_invite_fetch():
     markup = environment().get_template("shell-fixture.html").render(**context(tenant=False))
-    assert 'action="/app/workspaces/new"' in markup
-    assert 'href="/app/invite"' in markup
+    assert 'action="/workspaces/new"' in markup
+    assert 'href="/invite"' in markup
     assert "notificationsBell(" not in markup
     assert "data-invite-dialog" not in markup
 
@@ -199,7 +200,7 @@ def test_workspace_switch_keeps_post_and_csrf():
     values = context(manager=True)
     values["workspaces"] = [SimpleNamespace(active=False, tenant=SimpleNamespace(id=8, name="Other"), role="Viewer")]
     markup = environment().get_template("shell-fixture.html").render(**values)
-    assert 'method="post" action="/app/workspaces/select"' in markup
+    assert 'method="post" action="/workspaces/select"' in markup
     assert 'name="tenant_id" value="8"' in markup
     assert 'name="_csrf" value="csrf&#34;&lt;token&gt;"' in markup
 
@@ -216,10 +217,10 @@ def test_workspace_group_has_explicit_switch_target_and_no_daily_join_for_member
     assert 'aria-labelledby="workspaces-desktop"' in markup
     assert 'aria-label="Переключиться в пространство «Other &lt;script&gt;»"' in markup
     assert "Доступ предоставлен · Менеджер" in markup
-    assert 'href="/app/invite"' not in markup
-    assert 'action="/app/workspaces/select"' in markup
+    assert 'href="/invite"' not in markup
+    assert 'action="/workspaces/select"' in markup
     assert 'name="tenant_id" value="8"' in markup
-    assert 'action="/app/logout"' in markup
+    assert 'action="/logout"' in markup
 
 
 @pytest.mark.parametrize("manager", [True, False])
@@ -238,7 +239,7 @@ def test_team_exposes_join_without_granting_invite_issuance(manager):
     )
     markup = environment().get_template("web/settings.html").render(**values)
     assert "data-team-join" in markup
-    assert 'href="/app/invite"' in markup
+    assert 'href="/invite"' in markup
     assert ("data-invite-open" in markup) is manager
 
 
@@ -250,7 +251,8 @@ def test_theme_and_collapse_leave_navbar_and_keep_unique_control_targets():
     assert collapse[0]["aria-controls"] == "nav-desktop"
     assert "theme-popover-desktop" in markup and "theme-popover-mobile" in markup
     assert "theme-popover-guest" not in markup
-    header = markup.split('<header class="shell-navbar">', 1)[1].split("</header>", 1)[0]
+    assert 'class="shell-navbar"' not in markup
+    header = markup.split('<header class="shell-page-heading">', 1)[1].split("</header>", 1)[0]
     assert "Тема оформления" not in header
     assert "shell-sidebar-footer" in markup
 
@@ -299,15 +301,15 @@ def test_workspace_actions_are_paired_before_switcher_in_both_menus(manager):
         tools, switcher = panel.split(f'aria-labelledby="workspaces-{menu}"', 1)
         assert f'aria-labelledby="workspace-tools-{menu}"' in tools
         actions = tools.split('<div class="shell-workspace-actions">', 1)[1].split("</div>", 1)[0]
-        assert actions.count('href="/app/settings"') == 1
+        assert actions.count('href="/settings"') == 1
         assert ("data-invite-open" in actions) is manager
         if manager:
-            assert actions.index('href="/app/settings"') < actions.index("data-invite-open")
-        assert 'href="/app/settings"' not in switcher
+            assert actions.index('href="/settings"') < actions.index("data-invite-open")
+        assert 'href="/settings"' not in switcher
         assert "data-invite-open" not in switcher
 
 
 def test_no_workspace_does_not_render_workspace_action_pair():
     markup = environment().get_template("shell-fixture.html").render(**context(tenant=False))
     assert 'class="shell-workspace-actions"' not in markup
-    assert 'href="/app/invite"' in markup
+    assert 'href="/invite"' in markup

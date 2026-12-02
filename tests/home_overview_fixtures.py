@@ -33,13 +33,13 @@ all_rights = {
     ("digestrun", "view"),
 }
 nav_data = [
-    ("dashboard", "/app/", "Дашборд"),
-    ("sources", "/app/sources", "Источники"),
-    ("tasks", "/app/tasks", "Задачи"),
-    ("analytics", "/app/analytics", "Аналитика"),
-    ("digests", "/app/digests", "Дайджесты"),
-    ("chat", "/app/chat", "Чат с агентом"),
-    ("settings", "/app/settings", "Настройки"),
+    ("dashboard", "/", "Дашборд"),
+    ("sources", "/sources", "Источники"),
+    ("tasks", "/tasks", "Задачи"),
+    ("analytics", "/analytics", "Аналитика"),
+    ("digests", "/digests", "Рассылки"),
+    ("chat", "/chat", "Чат с агентом"),
+    ("settings", "/settings", "Настройки"),
 ]
 base = {
     "tenant": {"id": 7, "name": "Мониторинг рынка"},
@@ -85,7 +85,7 @@ base = {
         {
             "id": i,
             "kind": "analysis",
-            "href": f"/app/analytics/{i}",
+            "href": f"/analytics/{i}",
             "source_name": "VK · Сообщество бренда",
             "created_at": "сегодня, 10:30",
             "title": title,
@@ -131,8 +131,14 @@ base = {
     "effective_active": {1, 2},
     "source_schedule_status_unknown": False,
     "_tz": "Europe/Moscow",
-    "request": SimpleNamespace(url=SimpleNamespace(path="/app/", query=""), query_params={}),
-    "perms": SimpleNamespace(can_manage_workspace=lambda target: target == 7, is_owner=True, workspace_role="owner"),
+    "request": SimpleNamespace(url=SimpleNamespace(path="/", query=""), query_params={}),
+    "perms": SimpleNamespace(
+        can=lambda *args: True,
+        can_manage_workspace=lambda target: target == 7,
+        can_open_chat=True,
+        is_owner=True,
+        workspace_role="owner",
+    ),
     "member_level": None,
 }
 states = {
@@ -140,7 +146,7 @@ states = {
     "empty": {
         "recent_results": [],
         "recent_tasks": [],
-        "next_step": {"label": "Подключите первый источник", "href": "/app/sources"},
+        "next_step": {"label": "Подключите первый источник", "href": "/sources"},
     },
     "denied": {
         "offer": {k: False for k in base["offer"]},
@@ -161,7 +167,7 @@ states = {
             {
                 "id": 1,
                 "kind": "analysis",
-                "href": "/app/analytics/1",
+                "href": "/analytics/1",
                 "source_name": "ИсточникБезПробелов" * 12,
                 "created_at": "сегодня, 10:30",
                 "title": "ЗаголовокБезПробелов" * 14,

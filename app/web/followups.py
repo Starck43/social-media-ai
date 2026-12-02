@@ -1,6 +1,6 @@
 """Follow-up reminders, quiet hours, and deadline tracking router (P12-T04).
 
-Provides the `/app/followups` route displaying evidence-backed commitments,
+Provides the `/followups` route displaying evidence-backed commitments,
 quiet hours windows, imprecise date confirmations, and escalation policies.
 """
 

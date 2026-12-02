@@ -45,7 +45,7 @@ PROJECT_ROOT = Path(__file__).parent.parent.parent
 def _render_analysis(summary_data):
     """Shared `summary_data` → display structure, used by the admin detail page.
 
-    The same helper the web UI (`/app/analytics/{id}`) renders through, so the
+    The same helper the web UI (`/analytics/{id}`) renders through, so the
     two surfaces extract and display the stored analysis identically.
     """
     from app.services.ai.analysis_render import render_analysis

@@ -52,7 +52,9 @@
             options[next].focus();
         };
         const initPopovers = (root = document) => {
-            root.querySelectorAll('[data-shell-popover]').forEach(popover => {
+            const popovers = Array.from((root || document).querySelectorAll?.('[data-shell-popover]') || []);
+            if (root?.matches?.('[data-shell-popover]')) popovers.unshift(root);
+            popovers.forEach(popover => {
                 if (initializedPopovers.has(popover)) return;
                 initializedPopovers.add(popover);
                 const trigger = popover.querySelector('[data-popover-trigger]');
@@ -66,7 +68,7 @@
                     if (popover.hasAttribute('data-popover-select')) {
                         // Keep option lists inside both the viewport and a scrolling dialog.
                         const rect = trigger.getBoundingClientRect();
-                        const dialog = popover.closest('dialog')?.getBoundingClientRect();
+                        const dialog = popover.closest('dialog, [role="dialog"]')?.getBoundingClientRect();
                         const top = Math.max(8, dialog ? dialog.top + 8 : 8);
                         const bottom = Math.min(innerHeight - 8, dialog ? dialog.bottom - 8 : innerHeight - 8);
                         const above = Math.max(0, rect.top - top - 4);
@@ -148,6 +150,7 @@
             });
         };
         initPopovers();
+        document.addEventListener('shell:popover-mount', event => initPopovers(event.target));
         document.addEventListener('click', event => {
             document.querySelectorAll('[data-shell-popover]').forEach(popover => {
                 if (!popover.contains(event.target)) closePopover(popover);
@@ -256,7 +259,7 @@
             body.dataset.loading = 'true';
             body.textContent = 'Загрузка…';
             try {
-                const response = await fetch('/app/settings/invites', { headers: { Accept: 'text/html' }, cache: 'no-store' });
+                const response = await fetch('/web/settings/invites', { headers: { Accept: 'text/html' }, cache: 'no-store' });
                 if (!response.ok || response.redirected) throw new Error('load');
                 body.innerHTML = await response.text();
                 initPopovers(body);
@@ -337,7 +340,7 @@ function notificationPreferences(userId, csrf) {
         async post(path, value) {
             const body = { _csrf: csrf };
             if (value) body.preferences = value;
-            const response = await fetch('/app/notifications/preferences' + path, {
+            const response = await fetch('/web/notifications/preferences' + path, {
                 method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-App-User': String(userId) },
                 body: JSON.stringify(body), cache: 'no-store'
             });
@@ -352,7 +355,7 @@ function notificationPreferences(userId, csrf) {
             const requestId = ++this.requestId;
             this.loading = true;
             try {
-                const response = await fetch('/app/notifications/preferences', {
+                const response = await fetch('/web/notifications/preferences', {
                     headers: { Accept: 'application/json', 'X-App-User': String(userId) }, cache: 'no-store'
                 });
                 if (!response.ok || response.redirected) throw new Error('load');
@@ -419,16 +422,13 @@ function notificationsBell(csrf, workspaceId, userId) {
         preferences: AttentionPreferences.defaults(), preferencesOpen: false, popupVisible: false, popupKeys: new Set(), primed: false,
         preferenceRequestId: 0,
         init() {
-            this.$watch('items', () => this.updateDockSpace());
             const preferencesChanged = event => {
                 if (event.type !== 'storage' && event.detail?.userId !== userId) return;
                 this.preferenceRequestId++;
                 this.preferences = AttentionPreferences.normalize(event.detail.value);
-                this.popupVisible = false; this.updateDockSpace();
+                this.popupVisible = false;
             };
             window.addEventListener('app:attention-preferences', preferencesChanged);
-            this.$watch('openModal', () => this.updateDockSpace());
-            this.$watch('error', () => this.updateDockSpace());
             this.load();
             this.loadPreferences();
             const poll = window.setInterval(() => { if (!document.hidden) { this.load(); this.loadPreferences(); } }, 30000);
@@ -452,7 +452,7 @@ function notificationsBell(csrf, workspaceId, userId) {
             if (this.contextChanged) return;
             const requestId = ++this.preferenceRequestId;
             try {
-                const response = await fetch('/app/notifications/preferences', {
+                const response = await fetch('/web/notifications/preferences', {
                     headers: { Accept: 'application/json', 'X-App-User': String(userId) }, cache: 'no-store'
                 });
                 if (requestId !== this.preferenceRequestId) return;
@@ -463,7 +463,6 @@ function notificationsBell(csrf, workspaceId, userId) {
                 const changed = JSON.stringify(this.preferences) !== JSON.stringify(data.preferences);
                 this.preferences = data.preferences;
                 if (changed) this.popupVisible = false;
-                this.updateDockSpace();
             } catch (_) {
                 if (requestId === this.preferenceRequestId) this.popupVisible = false;
             }
@@ -474,7 +473,6 @@ function notificationsBell(csrf, workspaceId, userId) {
             this.loading = false; this.pending = false; this.contextChanged = true; this.error = message;
             this.popupVisible = false; this.popupKeys.clear();
             if (this.openModal) this.$nextTick(() => this.$refs.dialog?.focus());
-            this.updateDockSpace();
         },
         validItem(item) {
             if (!item || typeof item.key !== 'string' || !item.key || item.scope !== 'personal' ||
@@ -482,13 +480,13 @@ function notificationsBell(csrf, workspaceId, userId) {
             if (item.kind === 'notification') return item.user_id === userId &&
                 Number.isSafeInteger(item.workspace_id) && item.workspace_id > 0 &&
                 Number.isSafeInteger(item.id) && item.id > 0 && item.read_id === item.id && item.action === 'read' &&
-                item.key === `notification:user:${userId}:${item.id}` && item.destination === `/app/notifications/open/${item.id}`;
+                item.key === `notification:user:${userId}:${item.id}` && item.destination === `/notifications/open/${item.id}`;
             if (item.kind === 'delivery') return item.user_id === userId &&
                 Number.isSafeInteger(item.workspace_id) && item.workspace_id > 0 && item.read_id === null && item.action === 'open' &&
                 item.key.startsWith(`delivery:${item.workspace_id}:${userId}:`) &&
-                item.destination === `/app/notifications/delivery/${item.workspace_id}`;
+                item.destination === `/notifications/delivery/${item.workspace_id}`;
             return item.kind === 'connection' && item.workspace_id === workspaceId && item.read_id === null &&
-                item.action === 'open' && item.destination === '/app/settings?tab=connections';
+                item.action === 'open' && item.destination === '/web/settings?tab=connections';
         },
         reconcile(data) {
             const unavailable = data.unavailable ?? [];
@@ -517,10 +515,6 @@ function notificationsBell(csrf, workspaceId, userId) {
             const fresh = keys.some(key => !this.popupKeys.has(key));
             this.popupVisible = this.primed && this.complete && fresh && this.preferences.popup && !AttentionPreferences.quietNow(this.preferences);
             this.popupKeys = new Set(keys); this.primed = true;
-        },
-        updateDockSpace() {
-            document.documentElement.style.setProperty('--shell-dock-space',
-                this.showDock() ? 'calc(80px + env(safe-area-inset-bottom))' : '0px');
         },
         open() {
             if (this.openModal) return;
@@ -552,7 +546,7 @@ function notificationsBell(csrf, workspaceId, userId) {
             this.pending = true; this.error = '';
             let read = false;
             try {
-                const response = await fetch('/app/notifications/read/' + item.read_id, {
+                const response = await fetch('/web/notifications/read/' + item.read_id, {
                     method: 'POST', headers: { ...this.headers(), 'Content-Type': 'application/x-www-form-urlencoded' },
                     body: new URLSearchParams({ _csrf: csrf, workspace_id: String(workspaceId) })
                 });
@@ -588,7 +582,7 @@ function notificationsBell(csrf, workspaceId, userId) {
             this.pending = true; this.error = '';
             let read = false;
             try {
-                const response = await fetch('/app/notifications/read-all', {
+                const response = await fetch('/web/notifications/read-all', {
                     method: 'POST', headers: { ...this.headers(), 'Content-Type': 'application/x-www-form-urlencoded' },
                     body: new URLSearchParams({ _csrf: csrf, workspace_id: String(workspaceId) })
                 });
@@ -614,7 +608,7 @@ function notificationsBell(csrf, workspaceId, userId) {
             const generation = this.generation;
             this.loading = true;
             try {
-                const response = await fetch('/app/notifications', { headers: this.headers(), cache: 'no-store' });
+                const response = await fetch('/web/notifications', { headers: this.headers(), cache: 'no-store' });
                 if (generation !== this.generation) return;
                 if ([401, 403, 409].includes(response.status) || response.redirected) {
                     this.reset('Доступ или контекст изменился. Перезагрузите страницу.'); return;

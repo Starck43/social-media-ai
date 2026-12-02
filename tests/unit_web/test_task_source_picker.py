@@ -140,7 +140,7 @@ def render_edit(page_env, names):
                 "type": "http",
                 "scheme": "http",
                 "server": ("localhost", 80),
-                "path": "/app/tasks/5/edit",
+                "path": "/tasks/5/edit",
                 "query_string": b"",
                 "headers": [],
             }

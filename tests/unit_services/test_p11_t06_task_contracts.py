@@ -80,7 +80,7 @@ def test_launch_result_presenter_returns_only_the_transport_allowlist() -> None:
         "job_id": None,
         "status": "queued",
         "job_status": "unknown",
-        "task_url": "/app/tasks/17",
+        "task_url": "/tasks/17",
     }
     assert "tenant_id" not in present_task_launch_result(result)
     assert "provider_error" not in present_task_launch_result(result)

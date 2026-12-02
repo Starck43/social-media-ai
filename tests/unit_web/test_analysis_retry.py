@@ -167,7 +167,7 @@ async def test_detail_retry_passes_identical_window_to_read_reset_and_job():
     launch_observed = []
     scope["launch_job_background"].side_effect = lambda _job_id, **_kwargs: launch_observed.append(tx.outcome)
     response = await scope["analytics_retry"](NS(state=NS(web_user=NS(id=81))), 1127, token="fake", tenant_id=7)
-    assert response.url == "/app/analytics/1127?retry_job_id=20"
+    assert response.url == "/analytics/1127?retry_job_id=20"
     manager.get.assert_awaited_once_with(id=1127, tenant_id=7)
     bounds = retry.parse_staged_window({"start_date": START, "end_date": END})
     collected.for_source.assert_awaited_once_with(2939, limit=1, include_exhausted=True, **bounds)
@@ -337,7 +337,7 @@ def test_retry_template_reuses_post_csrf_confirmation_and_existing_button_style(
     html = env.get_template("web/analytics_retry_status.html").render(
         retry=context["retry"], analysis=context["analysis"], csrf=context["csrf"], is_superuser=is_superuser
     )
-    assert 'action="/app/analytics/1127/retry"' in html
+    assert 'action="/analytics/1127/retry"' in html
     assert 'method="post"' in html and 'name="_csrf" value="fixture-only"' in html
     assert ('name="tenant_id" value="7"' in html) is is_superuser
     assert 'data-confirm-title="Повторить анализ?"' in html
@@ -371,7 +371,7 @@ def test_retry_template_only_offers_action_when_appropriate(overrides, message):
     html = env.get_template("web/analytics_retry_status.html").render(
         retry=context["retry"], analysis=context["analysis"], csrf=context["csrf"], is_superuser=False
     )
-    assert 'action="/app/analytics/1127/retry"' not in html
+    assert 'action="/analytics/1127/retry"' not in html
     if message:
         assert message in html
 
@@ -439,7 +439,7 @@ async def test_source_retry_reuses_configured_period_and_atomic_queue(state):
         assert not scope["add_flash"].called
     else:
         response = await scope["source_analyze_now"](NS(), 2939, token="fake", tenant_id=7)
-        assert response.url == "/app/sources/2939"
+        assert response.url == "/sources/2939"
     if state in ("empty", "busy"):
         jobs.enqueue.assert_not_awaited()
         collected.reset_attempts.assert_not_awaited()
@@ -507,7 +507,7 @@ def source_html(rights=True, can_view_tasks=None, can_create_tasks=None, **overr
         source_types=[],
         pending_count=3,
         given_up=1,
-        request=NS(url=NS(path="/app/sources/2939", query="")),
+        request=NS(url=NS(path="/sources/2939", query="")),
     )
     context.update(overrides)
     return env.get_template("web/source_detail.html").render(**context)
@@ -524,12 +524,12 @@ def test_source_detail_shows_entity_settings_stats_and_one_task_cta():
     )
     html = source_html(schedules=[task])
     assert "Настройки источника" in html
-    assert html.count('href="/app/tasks?create=1&amp;source_id=2939"') == 1
+    assert html.count('href="/tasks/new?source_id=2939"') == 1
     assert 'name="mode"' in html
     assert 'name="token_owner"' in html
     assert 'name="is_active"' in html
     assert "Связанные с источником задачи" in html
-    assert 'href="/app/tasks/51"' in html
+    assert 'href="/tasks/51"' in html
     assert html.count("Создать задачу для источника") == 1
     assert "progress" not in html.lower()
     assert "Повторить анализ" not in html
@@ -539,7 +539,7 @@ def test_source_detail_shows_entity_settings_stats_and_one_task_cta():
 def test_source_detail_permission_gates_settings_task_list_and_cta():
     html = source_html(rights=False, can_view_tasks=False, can_create_tasks=False)
     assert "У вас нет права изменять настройки источника." in html
-    assert 'method="post" action="/app/sources/2939"' not in html
+    assert 'method="post" action="/sources/2939"' not in html
     assert "Нет доступа к просмотру задач." in html
     assert "Создать задачу для источника" not in html
 
@@ -548,7 +548,7 @@ def test_source_create_cta_does_not_require_task_view_permission():
     html = source_html(rights=False, can_view_tasks=False, can_create_tasks=True)
     assert "Нет доступа к просмотру задач." in html
     assert html.count("Создать задачу для источника") == 1
-    assert html.count('href="/app/tasks?create=1&amp;source_id=2939"') == 1
+    assert html.count('href="/tasks?create=1&amp;source_id=2939"') == 1
 
 
 def source_edit_scope(form_data):
@@ -615,12 +615,12 @@ async def test_source_edit_token_owner_respects_posted_field_membership(
     )
 
     if should_update:
-        assert response.url == "/app/sources/2939"
+        assert response.url == "/sources/2939"
         saved_params = manager.update_by_id.await_args.kwargs["params"]
         assert saved_params.get("token_owner") == expected_owner
         assert saved_params["runtime_watermark"] == "keep"
     else:
-        assert response.url == "/app/sources"
+        assert response.url == "/sources"
         manager.update_by_id.assert_not_awaited()
         flashes.assert_called_once()
     request.form.assert_awaited_once()
@@ -649,7 +649,7 @@ async def test_source_raw_content_delete_requires_admin_csrf_and_idle_source():
     )
 
     response = await scope["source_delete_unprocessed"](NS(), 2939, token="fake", tenant_id=7)
-    assert response.url == "/app/sources/2939"
+    assert response.url == "/sources/2939"
     job_manager.lock_source_admission.assert_awaited_once_with(session, 7)
     manager.get.assert_awaited_once_with(id=2939, tenant_id=7, session=session)
     staged.delete_unprocessed_for_source.assert_awaited_once_with(session, 2939, 7)
@@ -680,7 +680,7 @@ async def test_source_raw_content_delete_requires_admin_csrf_and_idle_source():
 def test_source_hides_retry_during_collection_or_queued_analysis():
     for running in ({"collect": True, "analyze": False}, {"collect": False, "analyze": True}):
         html = source_html(running=running)
-        assert 'action="/app/sources/2939/analyze"' not in html
+        assert 'action="/sources/2939/analyze"' not in html
 
 
 @pytest.mark.asyncio

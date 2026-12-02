@@ -56,13 +56,13 @@ async def billing_exposure(request: Request):
     the model catalog is actor-owned and read-only. A failed read is shown as
     unavailable instead of a fabricated zero.
     """
-    denied = guard_superuser(request, back="/app/jobs")
+    denied = guard_superuser(request, back="/jobs")
     if denied is not None:
         return denied
     tenant_id = getattr(request.state, "tenant_id", None)
     if type(tenant_id) is not int or tenant_id <= 0:
         add_flash(request, "error", "Выберите пространство для просмотра финансовой экспозиции")
-        return RedirectResponse("/app/jobs", status_code=302)
+        return RedirectResponse("/jobs", status_code=302)
 
     spend = None
     unpriced = None

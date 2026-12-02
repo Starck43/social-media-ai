@@ -1,7 +1,7 @@
 {% extends "web/base.html" %}
 {% from "web/_macros.html" import switch_toggle %}
-{% block title %}Дайджесты — AI Monitor{% endblock %}
-{% block page_heading %}Дайджесты{% endblock %}
+{% block title %}Рассылки — AI Monitor{% endblock %}
+{% block page_heading %}Рассылки{% endblock %}
 {% block content %}
 <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
     <div>
@@ -92,7 +92,7 @@
             Что дайджест скажет за выбранный период — <span class="text-slate-600 dark:text-slate-400">без AI-сводки</span>
             и без отправки. Смотреть можно сколько угодно: LLM не вызывается, каналы не трогаются.
         </p>
-        <form method="get" action="/app/digests/preview" class="mt-4 flex flex-wrap gap-2">
+        <form method="get" action="/web/digests/preview" class="mt-4 flex flex-wrap gap-2">
             <select name="period" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm">
                 {% for value, label in periods %}
                     <option value="{{ value }}" {% if value == selected_period %}selected{% endif %}>{{ label }}</option>
@@ -127,7 +127,7 @@
         </p>
 
         {% if perms and perms.can('digestrun', 'create') %}
-            <form method="post" action="/app/digests/send-now" class="mt-4 space-y-3"
+            <form method="post" action="/web/digests/send-now" class="mt-4 space-y-3"
                   x-data="{ busy: false }"
                   @submit="busy = true">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">

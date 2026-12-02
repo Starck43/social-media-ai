@@ -15,7 +15,7 @@
             {% endif %}
         </div>
         {% if perms_can(request, 'aianalytics', 'delete') %}
-            <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><form method="post" action="/app/analytics/chains/{{ chain.chain_id }}/delete">
+            <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><form method="post" action="/web/analytics/chains/{{ chain.chain_id }}/delete">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <button type="submit"
                         data-confirm="Удалить цепочку «{{ chain.name }}» и все её анализы?"
@@ -41,7 +41,7 @@
                                 {% if step.analysis_url %}</a>{% endif %}
                             </p>
                             {% if perms_can(request, 'aianalytics', 'delete') and step.id %}
-                                <form method="post" action="/app/analytics/{{ step.id }}/delete">
+                                <form method="post" action="/web/analytics/{{ step.id }}/delete">
                                     <input type="hidden" name="_csrf" value="{{ csrf }}">
                                     <button type="submit" title="Удалить запись" aria-label="Удалить анализ за {{ step.date }}"
                                             data-confirm="Удалить этот анализ?"
@@ -78,7 +78,7 @@
                         {% endif %}
                         {% if step.source_info and step.source_info.source_id %}
                             {% set src_name = source_names.get(step.source_info.source_id) %}
-                            <a href="/app/sources/{{ step.source_info.source_id }}"
+                            <a href="/web/sources/{{ step.source_info.source_id }}"
                                class="mt-2 inline-block text-xs text-cyan-700 dark:text-cyan-400 hover:underline">
                                 {% if src_name %}Источник: {{ src_name }}{% else %}Источник #{{ step.source_info.source_id }}{% endif %}
                             </a>

@@ -12,6 +12,7 @@ from datetime import date
 from typing import Any, Literal, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from app.integrations.catalog.task_capabilities import dynamic_social_capabilities
 from app.services.collection.intent import (
     COLLECTION_ERROR_TEXT,
     CollectionIntent,
@@ -127,8 +128,6 @@ class TaskPlan:
     digest_time_breakdown: bool = False
 
 
-_PLATFORMS = frozenset({"vk", "telegram"})
-_MAX_PLAN_PLATFORMS = 2
 _MAX_PLAN_QUERIES = 5
 _WINDOW_DAYS_MAX = 365
 _COLLECTING_JOB_TYPES = frozenset({"collect", "analyze"})
@@ -157,11 +156,12 @@ def parse_task_plan(raw: Mapping[str, Any], *, legacy: bool = False) -> TaskPlan
             raise TaskPlanError("task_plan_goal_invalid")
 
     platforms_raw = raw.get("platforms", ["vk"])
-    if not isinstance(platforms_raw, (list, tuple)) or not platforms_raw or len(platforms_raw) > _MAX_PLAN_PLATFORMS:
+    supported_platforms = dynamic_social_capabilities()
+    if not isinstance(platforms_raw, (list, tuple)) or not 0 < len(platforms_raw) <= len(supported_platforms):
         raise TaskPlanError("task_plan_platforms_invalid")
     platforms: list[str] = []
     for platform in platforms_raw:
-        if not isinstance(platform, str) or platform.strip().lower() not in _PLATFORMS:
+        if not isinstance(platform, str) or platform.strip().lower() not in supported_platforms:
             raise TaskPlanError("task_plan_platform_unsupported")
         normalized = platform.strip().lower()
         if normalized not in platforms:

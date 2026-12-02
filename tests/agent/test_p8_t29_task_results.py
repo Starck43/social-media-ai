@@ -115,7 +115,7 @@ async def test_permitted_results_include_summary_links_but_no_raw_diagnostics(mo
     with tenant_scope(2), permission_scope(user, member_grants=grants):
         result = await task_result(4, limit=1)
     assert result["analyses"] == [
-        {"id": 10, "title": "Research", "summary": "A matching request", "url": "/app/analytics/10"}
+        {"id": 10, "title": "Research", "summary": "A matching request", "url": "/analytics/10"}
     ]
     assert result["progress"]["items"] == [{"name": "Public VK group", "source_id": 37, "state": "running"}]
     assert "PRIVATE" not in str(result)

@@ -131,15 +131,15 @@ def _build_recommended_actions(
     *,
     is_stub: bool,
 ) -> list[dict[str, str]]:
-    """Build convenient workflow handoff links across the web app (/app/chat, /app/documents, /app/knowledge, /app/tasks)."""
+    """Build convenient workflow handoff links across the web app (/chat, /documents, /knowledge, /tasks)."""
     actions: list[dict[str, str]] = []
     first_snippet_id = next((c.saved_snippet_id for c in citations if c.saved_snippet_id is not None), None)
     if first_snippet_id is not None and not is_stub:
-        chat_href = "/app/chat?" + urlencode(
+        chat_href = "/chat?" + urlencode(
             {"context_type": "knowledge", "context_id": str(first_snippet_id), "boundary": "cloud"}
         )
     else:
-        chat_href = "/app/chat"
+        chat_href = "/chat"
 
     actions.append(
         {
@@ -153,7 +153,7 @@ def _build_recommended_actions(
         {
             "key": "draft_document",
             "label": "Подготовить черновик документа (P19-T02)",
-            "href": "/app/documents",
+            "href": "/documents",
             "surface": "documents",
         }
     )
@@ -161,7 +161,7 @@ def _build_recommended_actions(
         {
             "key": "open_knowledge",
             "label": "Открыть сохранённые фрагменты в Базе знаний",
-            "href": "/app/knowledge?" + urlencode({"q": query[:80], "boundary": "cloud"}),
+            "href": "/knowledge?" + urlencode({"q": query[:80], "boundary": "cloud"}),
             "surface": "knowledge",
         }
     )
@@ -169,7 +169,7 @@ def _build_recommended_actions(
         {
             "key": "delegate_task",
             "label": "Поручения агенту и задачи",
-            "href": "/app/tasks",
+            "href": "/tasks",
             "surface": "tasks",
         }
     )

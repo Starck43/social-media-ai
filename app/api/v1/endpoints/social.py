@@ -18,7 +18,7 @@ _SUCCESS_HTML = """<!doctype html><html><head><meta charset="utf-8"><title>VK а
 <body style="font-family:system-ui,sans-serif;text-align:center;padding:4rem">
 <h2>Авторизация VK завершена</h2>
 <p>Возвращаем в настройки — статус обновится сразу.</p>
-<script>setTimeout(function(){window.location.href="/app/settings?tab=connections";}, 800);</script>
+<script>setTimeout(function(){window.location.href="/settings?tab=connections";}, 800);</script>
 </body></html>
 """
 

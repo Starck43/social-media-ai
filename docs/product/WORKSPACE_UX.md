@@ -9,7 +9,7 @@ where owner decisions are recorded below.
 ## Principles
 
 1. **Four daily entry points.** «Сегодня» answers *what needs me now*; «Чат с
-   агентом» lets a user ask, delegate and decide in words; «Входящие» and «Задачи»
+   агентом» lets a user ask, delegate and decide in words; «Переписка» and «Задачи»
    are where correspondence and work items are handled. Monitoring, knowledge,
    CRM/1C and settings are specialist or setup areas reached from these or from
    the sidebar.
@@ -17,10 +17,9 @@ where owner decisions are recorded below.
    calendar, documents and inbox work without the agent; the agent sits beside
    them through context handoff (P12-T06). Nothing is
    available only through a prompt.
-3. **The UI may join, storage may not** ([Q-20 D23](../audit/q/q-20-notification-surface.md),
-   [Q-21 D24/D25](../audit/q/q-21-source-authority.md)). «Сегодня», the unified task
-   list and the calendar view are read-time projections over the owning modules.
-   Our own stored state is only what we decided: dismissed, snoozed, seen.
+3. **Read each fact from its owner.** Today, Tasks and Calendar project local work,
+   authorized upstream items and pending decisions. External issues and events retain
+   their source identity and access rules. [Source authority](../audit/q/q-21-source-authority.md)
 4. **One decision, one authority.** An approve/reject control anywhere (Today,
    chat card, inbox, document, bot) calls the owning ledger with the exact item;
    no surface keeps its own approval state.
@@ -31,18 +30,16 @@ where owner decisions are recorded below.
 7. **Progressive disclosure.** Queue, action log, audit, models and operator
    tools sit under «Система» for roles that have them; daily users do not need them.
 
-## Target navigation
+## App navigation
 
-| Group | Item | Owner / current route | Notes |
-| --- | --- | --- | --- |
-| Работа | Сегодня | Current dashboard `/app/`, [P20-T07](../audit/p20/p20-t07.md) | Default landing; user can choose another in settings |
-| Работа | Чат с агентом | `/app/chat`, [P20-T08](../audit/p20/p20-t08.md) | Same conversation as the Telegram/MAX bot |
-| Работа | Входящие | `/app/communications` inbox, P15-T04, triage [P20-T09 accepted](../audit/p20/p20-t09.md) | Inbound and outbound in one thread |
-| Работа | Задачи | hub over `/app/planner` (P16-T01) and `/app/tasks`, [P20-T10 accepted](../audit/p20/p20-t10.md) | Tabs «Мои дела», «Поручения агенту», «Календарь» |
-| Клиенты | Контакты, Договорённости, Предложения | `/app/contacts`, `/app/followups`, `/app/cases` | CRM/1C data appears inside these as context |
-| Знания | База знаний, Документы, Файлы | `/app/knowledge`, `/app/documents`, file workspace | |
-| Мониторинг | Источники, Сценарии, Аналитика, Дайджесты | existing routes | Specialist area of the first vertical |
-| Система | Действия, Очередь, Настройки | existing routes | Role-gated; Settings holds connections, team, notifications, models, billing |
+The sidebar follows the accepted [P22-T16 layout](../audit/p22/p22-t16.md).
+
+| Group | Items |
+| --- | --- |
+| Pinned | Сегодня, Задачи |
+| Агент | Чат с агентом, Аналитика, Рассылки, Источники, Сценарии |
+| Общение | Переписка, Контакты |
+| Документация | Документы и версии, База знаний, Файлы, Закупки |
 
 Rules:
 
@@ -53,9 +50,9 @@ Rules:
 - Pending decisions appear in «Сегодня», as a header badge and in chat; a
   a separate «На согласовании» page handles volume ([P20-T03 acceptance](../audit/p20/p20-t03.md)),
   not as another daily entry point.
-- Mobile bar: «Сегодня», «Чат», «Входящие», «Задачи», «Ещё» (drawer). Chat is
+- Mobile bar: «Сегодня», «Чат», «Переписка», «Задачи», «Ещё» (drawer). Chat is
   included because it is the primary workspace; decided by the owner on
-  2026-11-07 (O-3, see below).
+  2026-11-07 (O-3, see below). P22-T16 updated the correspondence label.
 
 ## Chat page
 
@@ -66,6 +63,8 @@ Rules:
 | Center | Messages and typed inline cards (below) | Full lists of inbox, tasks or calendar |
 | Composer | Removable context chips (task, thread, contact, document, case), attachments, quick actions («Подготовить задачу», «Разобрать результат», «Что дальше?») | Hidden context the user cannot see |
 | Right panel | Tabbed «Рабочий контекст», collapsible; a drawer below `lg` | Admin tables, global inbox |
+
+**Conversation selection (P22).** Entering `/chat` shows «Основной чат» for the signed-in user in the active workspace. Choosing an authorized task session in the right sidebar swaps the central transcript and composer to that task’s private session in place. Selecting «Основной чат» restores the original history. The task card drawer opens the same task session.
 
 **Inline cards** are rendered from owning services and refresh from them; each
 links to its authoritative record: plan preview (run/edit), decision (exact
@@ -85,19 +84,11 @@ editor), brief (attention items).
    and cancel ([../audit/p20-t04.md](../audit/p20/p20-t04.md)).
 4. «Материалы» — citations/evidence of the last answer and attachments.
 
-**Chat dock.** Every object page offers «Спросить агента», which opens the same
-conversation as a slide-over with the object as a context chip. One conversation
-per user and workspace stays the model; topic threads are a later, measured
-decision.
+**Chat dock.** «Спросить агента» uses the global conversation with an object context chip. On task cards, the separate «Поручить агенту» link opens a right-hand drawer for that specific task for open work, including scenario configuration, subject to workspace AI and task access. Both surfaces render messages and the composer through the same chat component. [P22 conversation contract](UNIVERSAL_TASKS.md#task-conversations)
 
 ## Today page
 
-Section order: brief → «Ждут решения» → «По плану на сегодня» (planner due and
-overdue, calendar events, scheduled agent runs) → «Ждут ответа» (inbox triage) →
-«Требует внимания» (reconnect, failed or unknown delivery, budget limits) →
-«Последние результаты». Empty or unavailable providers collapse with their reason.
-Existing dashboard sections remain accessible. The user can select a start page
-in settings; «Сегодня» is the default (O-2).
+The [desktop prototype](prototypes/workspace.html) defines the P22 layout. The brief links connection warnings to the recovery controls below. «Собрано за последние 24 часа» shows observed run outcomes in a rolling window. The daily plan links deadlines and external calendar events with «Открыть →». Personal tasks completed today stay visible with muted, struck-through titles. «Ждут ответа» opens a reply drawer. A pending agent action shows its result and «Согласовать» opens the exact recipient and payload before confirmation. Settings and reauthorization links follow the viewer’s grants.
 
 **Attention item projection** (read-time, no copy): provider and kind,
 authoritative reference and route, redacted title, reason, recommended priority
@@ -109,10 +100,16 @@ social results as the first provider.
 
 ## Correspondence
 
-Connected mailboxes (P15-T01) and Telegram/MAX
-(P15-T02; personal Telegram behind P12-T14) form threads per
-contact. Personal VK messages need their own authorized capability; none is
-planned. Flow: ingest metadata → thread → triage («Нужен ответ», «К сведению»,
+In P22, «Переписка» starts with all correspondence accounts the user connected in Settings
+and can read in this workspace. Users can open this view directly without creating a task.
+Finding a sender opens their history across mailboxes, messengers
+and social inboxes. Each message identifies its account and original thread. Account, channel
+and date filters narrow that view. A connection requiring sign-in appears in coverage while
+available messages from the other accounts remain visible. [Sender identity and coverage](../tasks/p22-t10.md)
+
+Each inbox needs its own correspondence read grant. For example, reading public VK posts gives
+no access to private VK messages. The earlier mail and messenger paths are P15-T01 and P15-T02.
+Ingest metadata → thread → triage («Нужен ответ», «К сведению»,
 «Подождёт», «Не уверен» with a reason) → the agent proposes a reply draft, a
 planner task, a follow-up, a document or a CRM note → the user edits and approves
 → outbox ([../audit/p15-t05-0141.md](../audit/p15/p15-t05-0141.md)) and senders ([P15-T06](../audit/p15/p15-t06.md))
@@ -121,32 +118,25 @@ approval; notifying a workspace user never uses the outbox (D19).
 
 ## Tasks as the universal tool
 
-One surface, two kinds kept separate in storage ([R-03](BUSINESS_MODULES.md#review-findings-corrections-to-the-tz)):
+In [P22](UNIVERSAL_TASKS.md), a title is enough to save a task. The same card can gain
+people, a deadline or automated steps later. The editor asks only for fields relevant
+to earlier choices and supports Back. Detail shows Run now for runnable tasks,
+Accept/Reject for eligible reviewers, and a confirmation before deletion.
 
-- **Planner task** — a human to-do with due date, priority, reminders,
-  recurrence and links to a contact, thread or document; its source may be
-  external (calendar, CRM, tracker) per D25.
-- **Agent task** — an executable plan with preview, schedule and run history:
-  social collection/analysis today; later message analysis, web research
-  ([P20-T12 audit](../audit/p20/p20-t12.md)), 1C queries ([P17-T03 accepted](../audit/p17/p17-t03.md)), document
-  drafts ([P19-T02](../audit/p19/p19-t02.md)) and delegated research.
+A commitment from correspondence or a document becomes a task with a deadline, source
+citation and reminder after approval. It appears in «Задачи» and the task calendar.
+`/app/followups` stays available as a legacy link during rollout. [P22-T15](../tasks/p22-t15.md) · [P22-T12](../tasks/p22-t12.md)
 
-«Поручить агенту» on a planner task creates a linked agent task; its result may
-annotate or complete the planner task after the user confirms. The calendar is a
-view over planner items, calendar events and scheduled runs, not a second store.
-Tasks can be created from chat, a message, a document or «Сегодня».
+The [P20 hub](../audit/p20/p20-t10.md) remains the compatibility baseline for planner
+and agent links, calendar views and confirmed application of run results.
 
 ## Team work
 
 A workspace is the team space. Assignee, watchers and the «Моё / Команда» switch
-use existing roles. Users choose their task service; Bitrix24 is the first
-supported task source by owner choice ([P20-T11](../audit/p20/p20-t11.md)). The Tasks
-hub shows assigned and watched items from the current user's authorized portal
-connection when that connection has separate task-read consent. Values are read
-live and linked to Bitrix24; unsupported services are never shown as connected.
-Team scope does not broaden the provider identity. This increment is read-only;
-future writes require command-ledger preview and approval. Mentions and reminders
-use the one notification surface (D18).
+use existing roles. The Tasks hub lists the workspace's own canonical tasks and
+does not read tasks from external services. Bitrix24 stays the CRM/messaging
+connector and is planned for client cards, not as a task source. Mentions and
+reminders use the one notification surface (D18).
 
 ## Documents, CRM and 1C
 

@@ -7,7 +7,7 @@ from .base import Base, TenantScopedMixin, TimestampMixin
 
 # isort: split
 from .actions import AgentAction, BotAction, BusinessCommand, BusinessCommandTarget
-from .agent import AgentFeedback, AgentMemory, AgentMessage, AgentSession
+from .agent import AgentFeedback, AgentMemory, AgentMessage, AgentSession, TaskChatBinding
 from .analysis.agent_scenario import AgentScenario
 from .analysis.ai_analytics import AIAnalytics
 from .analysis.analyzed_content_receipt import AnalyzedContentReceipt
@@ -76,15 +76,31 @@ from .llm import (
     LLMCatalog,
     LLMDispatchLease,
     LLMDispatchReceipt,
+    LLMDispatchReservationEvent,
+    LLMDispatchReservationState,
     LLMModel,
     LLMOutcomeEvent,
     LLMProvider,
     LLMRateBucket,
+    LLMTokenAllowanceCycle,
+    LLMTokenAllowanceReservation,
     PlanModelGrant,
 )
 from .notifications import DigestRun, Notification, NotificationDelivery, NotificationPreference, NotificationReceipt
 from .onec import OneCQueryHistory
-from .planner import PlannerEventRun, PlannerEventSettings, PlannerReminder, PlannerTask
+from .planner import (
+    LegacyTaskId,
+    PlannerEventRun,
+    PlannerEventSettings,
+    PlannerReminder,
+    PlannerTask,
+    Task,
+    TaskBackfillRecord,
+    TaskBackfillRun,
+    TaskLink,
+    TaskPlanRevision,
+    TaskSourceLink,
+)
 from .scheduling import AgentTask, Job
 from .tenancy import (
     EntitlementUsage,
@@ -111,6 +127,11 @@ __all__ = [
     "UnifiedMessage",
     "ContactChannelStat",
     "PlannerTask",
+    "LegacyTaskId",
+    "TaskLink",
+    "TaskBackfillRun",
+    "TaskBackfillRecord",
+    "TaskSourceLink",
     "CalendarChoice",
     "CalendarEvent",
     "SourceObject",
@@ -200,14 +221,21 @@ __all__ = [
     "LLMBudgetReservation",
     "LLMDispatchLease",
     "LLMDispatchReceipt",
+    "LLMDispatchReservationState",
+    "LLMDispatchReservationEvent",
     "LLMOutcomeEvent",
     "LLMRateBucket",
+    "LLMTokenAllowanceCycle",
+    "LLMTokenAllowanceReservation",
     # Task runner / jobs
     "AgentTask",
     "Job",
     "DigestRun",
     # Agent runtime
     "AgentSession",
+    "Task",
+    "TaskChatBinding",
+    "TaskPlanRevision",
     "AgentMessage",
     "AgentMemory",
     "AgentFeedback",

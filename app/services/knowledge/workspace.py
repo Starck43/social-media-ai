@@ -30,7 +30,7 @@ def evidence_dict(record, *, context_type=None, revision=None):
     }
     # A document handoff pins an actual revision, not a mutable latest pointer.
     row["context_id"] = str(revision.id if revision else record.id)
-    row["chat_url"] = "/app/chat?" + urlencode(
+    row["chat_url"] = "/chat?" + urlencode(
         {
             "context_type": kind,
             "context_id": row["context_id"],
@@ -99,7 +99,7 @@ async def _resolve_unified_message_context(object_id: int, boundary: str) -> dic
             else "Только метаданные сообщения (D3)"
         ),
         "context_id": str(msg.id),
-        "chat_url": "/app/chat?"
+        "chat_url": "/chat?"
         + urlencode(
             {
                 "context_type": "communication",
@@ -152,7 +152,7 @@ async def _resolve_contact_context(object_id: int, boundary: str) -> dict | None
         "context_type": "contact",
         "title": display_name,
         "source_ref": source_ref,
-        "href": f"/app/contacts/{contact.id}",
+        "href": f"/contacts/{contact.id}",
         "citation_anchor": citation_anchor,
         "data_boundary": contact_boundary,
         "acl_scope": "contact.view",
@@ -161,7 +161,7 @@ async def _resolve_contact_context(object_id: int, boundary: str) -> dict | None
         "snippet": excerpt,
         "extraction_limit_note": "Краткая карточка контакта без персональных заметок и секретов",
         "context_id": str(contact.id),
-        "chat_url": "/app/chat?"
+        "chat_url": "/chat?"
         + urlencode(
             {
                 "context_type": "contact",
@@ -206,7 +206,7 @@ async def _resolve_task_context(object_id: int, boundary: str) -> dict | None:
         "context_type": "task",
         "title": title,
         "source_ref": source_ref,
-        "href": f"/app/tasks/{task_id}",
+        "href": f"/tasks/{task_id}",
         "citation_anchor": citation_anchor,
         "data_boundary": task_boundary,
         "acl_scope": "agenttask.view",
@@ -215,7 +215,7 @@ async def _resolve_task_context(object_id: int, boundary: str) -> dict | None:
         "snippet": excerpt,
         "extraction_limit_note": "" if plan_status == "available" else f"Статус плана: {plan_status}",
         "context_id": str(task_id),
-        "chat_url": "/app/chat?"
+        "chat_url": "/chat?"
         + urlencode(
             {
                 "context_type": "task",

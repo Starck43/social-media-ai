@@ -67,7 +67,7 @@ def build(output):
         (output/f'{state}.html').write_text(html)
         if state=='analysis':
             compact=str(env.get_template('web/_run_progress.html').module.record_progress(view,compact=True))
-            modal=SHELL.replace('{% block extra_head %}{% endblock %}', '<link rel="stylesheet" href="{{ static_v(\'css/task-run-progress.css\') }}">').replace('{% block content %}{% endblock %}', '<section class="compact" role="dialog" aria-modal="true"><h2>Выполнение анализа</h2><p class="mt-3">Поездка в Италию · Кабанов</p>'+compact+'<p class="mt-4"><a href="/app/tasks/2027">Открыть задачу →</a></p></section>')
+            modal=SHELL.replace('{% block extra_head %}{% endblock %}', '<link rel="stylesheet" href="{{ static_v(\'css/task-run-progress.css\') }}">').replace('{% block content %}{% endblock %}', '<section class="compact" role="dialog" aria-modal="true"><h2>Выполнение анализа</h2><p class="mt-3">Поездка в Италию · Кабанов</p>'+compact+'<p class="mt-4"><a href="/tasks/2027">Открыть задачу →</a></p></section>')
             (output/'compact.html').write_text(env.from_string(modal).render(static_v=static))
     (output/'dark.html').write_text((output/'analysis.html').read_text().replace('<html lang="ru">','<html lang="ru" class="dark">'))
     print(json.dumps({'fixtures':11,'output':str(output),'application_started':False}))

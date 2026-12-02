@@ -1,0 +1,71 @@
+{% extends "web/base.html" %}
+{% from "web/_icons.html" import icon %}
+{% from "web/_pickers.html" import work_picker %}
+
+{% block title %}Задачи — AI Assistant{% endblock %}
+{% block page_heading %}Задачи{% endblock %}
+
+{% block page_actions %}{% include "web/_task_hub_actions.html" %}{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
+<script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
+<link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
+{% endblock %}
+
+{% block content %}
+{% set _scope = page.scope | default('mine') %}
+{% set _status = page.status_filter | default('open') %}
+{% set _priority = page.priority_filter | default('') %}
+{% set task_filters = '&status=' ~ _status ~ ('&priority=' ~ _priority if _priority else '') %}
+{% set list_url = '/web/tasks?scope=' ~ _scope ~ task_filters %}
+<div class="task-hub" data-task-hub="unified-list">
+    {% set hub_view = 'list' %}
+    {% set hub_scope = _scope %}
+    {% set hub_status = _status %}
+    {% set hub_priority = _priority %}
+    {% set hub_can_team = page.can_team | default(false) %}
+    {% include "web/_task_hub_toolbar.html" %}
+
+    <form class="task-hub-toolbar task-hub-query" method="get" action="/web/tasks" aria-label="Фильтры задач">
+        <input type="hidden" name="scope" value="{{ _scope }}">
+        <div class="task-hub-field">
+            <label for="task-hub-status-trigger">{{ icon('filter') }}<span>Статус</span></label>
+            {{ work_picker('status', 'task-hub-status', [('open', 'Текущие'), ('all', 'Все'), ('todo', 'К выполнению'), ('in_progress', 'В работе'), ('done', 'Готово'), ('cancelled', 'Отменены')], _status, 'Статус') }}
+        </div>
+        <div class="task-hub-field">
+            <label for="task-hub-priority-trigger">{{ icon('flag') }}<span>Приоритет</span></label>
+            {{ work_picker('priority', 'task-hub-priority', [('', 'Любой'), ('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')], _priority, 'Приоритет', input_attrs={'data-priority-filter': ''}) }}
+        </div>
+        <button class="ui-button" type="submit">{{ icon('search') }}<span>Показать</span></button>
+    </form>
+
+    {% include "web/_task_hub_decisions.html" %}
+
+    <section class="ui-card task-hub-panel" aria-labelledby="task-list-title">
+        <h2 id="task-list-title">{{ icon('tasks') }}<span>{% if _scope == 'team' %}Задачи команды{% else %}Мои задачи{% endif %}</span><span class="ui-count">{{ page['items']|length }}</span></h2>
+        <p class="task-hub-note">Нажмите на заголовок задачи для быстрого редактирования или на карточку задачи, чтобы развернуть подробности.</p>
+        {% if page['items'] %}
+        <ul class="task-hub-rows" aria-labelledby="task-list-title">
+            {% set card_return_to = list_url %}
+            {% for item in page['items'] %}
+            {% include "web/_task_item_card.html" %}
+            {% endfor %}
+        </ul>
+        {% if page.next_before_id %}
+        <a class="ui-button task-hub-more" href="{{ list_url }}&amp;before_id={{ page.next_before_id }}">Показать более ранние</a>
+        {% endif %}
+        {% else %}
+        <p class="task-hub-note">{% if _scope == 'team' %}В команде пока нет общих задач.{% else %}Задач пока нет. Начните с названия — остальное можно добавить позже.{% endif %}</p>
+        {% endif %}
+    </section>
+</div>
+{% if page['items']|selectattr('delegable')|list %}
+{% set task_chat_list = true %}
+{% include "web/_task_chat.html" %}
+{% endif %}
+{% if (can_create | default(false)) or page['items'] %}
+{% include "web/_task_editor_dialog.html" %}
+{% endif %}
+{% endblock %}

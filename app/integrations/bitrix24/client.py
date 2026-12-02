@@ -209,7 +209,7 @@ class Bitrix24Service:
         label: str = "",
         member_id: str | None = None,
         scopes: tuple[str, ...] = ("crm", "user"),
-        redirect_uri: str = "https://app.example.test/app/settings/oauth/bitrix24/callback",
+        redirect_uri: str = "https://app.example.test/settings/oauth/bitrix24/callback",
         session=None,
     ) -> dict[str, Any]:
         async with outbound.registry_scope(self._registry_loader):

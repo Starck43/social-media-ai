@@ -191,7 +191,7 @@ def test_sidebar_is_only_authorized_inventory_with_safe_labels_and_codes():
     inventory = [{"source_id": 2, "name": "<script>alert(1)</script>"}, {"source_id": 3, "name": "A"}]
     rows = ui.sidebar_sources(inventory, j, admin=True)
     html = environment().get_template("web/_task_run_sources.html").render(can_view_sources=True, source_inventory=rows)
-    assert "/app/sources/2" in html and "api_1051" in html and "SECRET_SENTINEL" not in html
+    assert "/sources/2" in html and "api_1051" in html and "SECRET_SENTINEL" not in html
     assert "<script>" not in html and "&lt;script&gt;" in html
     assert "Ошибка сбора" in html and "нет данных" in html
     assert ui.sidebar_sources(inventory, j)[0]["code"] is None
@@ -210,7 +210,7 @@ def test_full_and_compact_share_structure_without_any_source_list():
     for compact in (False, True):
         html = str(env.get_template("web/_run_progress.html").module.record_progress(view, compact=compact))
         assert html.count('role="progressbar"') == 2 and 'data-phase="analysis"' in html
-        assert "/app/sources/" not in html and "Источники этого запуска" not in html
+        assert "/sources/" not in html and "Источники этого запуска" not in html
         assert "Результаты анализа: <b>2</b>" in html
 
 
@@ -229,7 +229,7 @@ def test_root_fragment_contains_all_content_and_oob_is_explicit():
     )
     assert html.count('id="task-run-progress"') == 1 and 'role="progressbar"' in html
     assert "retry-analysis" in html and "hx-swap-oob" not in html
-    for removed in ["Сырые данные источников задачи", "Источники этого запуска", "Охват задачи", "/app/sources/"]:
+    for removed in ["Сырые данные источников задачи", "Источники этого запуска", "Охват задачи", "/sources/"]:
         assert removed not in html
 
 

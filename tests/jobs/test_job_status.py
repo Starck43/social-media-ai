@@ -34,9 +34,9 @@ async def _csrf(client: AsyncClient, path: str) -> str:
 
 async def _register(client: AsyncClient, workspace: str) -> tuple[User, int]:
     username = _name("job")
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -268,7 +268,7 @@ async def test_job_status_endpoint_returns_summary():
                 )
                 job_id = job.id
 
-            resp = await c.get(f"/app/tasks/job/{job_id}/status")
+            resp = await c.get(f"/tasks/job/{job_id}/status")
             assert resp.status_code == 200
             data = resp.json()
             assert data["status"] == "done"
@@ -306,7 +306,7 @@ async def test_job_status_endpoint_tenant_scoped():
                 job_id = job.id
 
             # logged-in user belongs to tenant A, job belongs to B → hidden
-            resp = await c.get(f"/app/tasks/job/{job_id}/status")
+            resp = await c.get(f"/tasks/job/{job_id}/status")
             assert resp.status_code == 200
             assert resp.json()["status"] == "not_found"
         finally:

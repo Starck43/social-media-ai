@@ -141,7 +141,7 @@ class CancelRouteTests(unittest.IsolatedAsyncioTestCase):
 
     async def attempt(self):
         response = await self.source.job_cancel(self.request, 7, token="csrf", tenant_id=31)
-        self.assertEqual((response.url, response.status_code), ("/app/jobs", 302))
+        self.assertEqual((response.url, response.status_code), ("/jobs", 302))
 
     async def test_matching_cancel_uses_snapshot_and_reports_recorded_not_stopped(self):
         await self.attempt()
@@ -190,8 +190,8 @@ class CancelRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.flashes[-1][0], self.flashes[-1][1]), ("error", "Сессия истекла, попробуйте ещё раз"))
         self.csrf = True
         for gate, denial in (
-            (("job", "update"), Redirect("/app/", 302)),
-            (("agenttask", "delete"), Redirect("/app/jobs", 302)),
+            (("job", "update"), Redirect("/", 302)),
+            (("agenttask", "delete"), Redirect("/jobs", 302)),
         ):
             self.guard_denials[gate] = denial
             await self.source.job_cancel(self.request, 7, token="csrf", tenant_id=31)

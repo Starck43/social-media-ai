@@ -64,7 +64,7 @@ class RunPanelParser(HTMLParser):
         elif tag == "p" and "font-medium" in attributes.get("class", "").split() and not self.status_text:
             self._in_status = True
             self._status_parts = []
-        elif tag == "a" and attributes.get("href", "").startswith("/app/tasks?job_id="):
+        elif tag == "a" and attributes.get("href", "").startswith("/tasks?job_id="):
             self._in_link = True
             self.link_href = attributes["href"]
             self._link_parts = []
@@ -158,9 +158,9 @@ async def _csrf(client: AsyncClient, path: str) -> str:
 
 async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
     username = _name(prefix)
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -209,7 +209,7 @@ async def _ensure_default_scenario(tenant_id: int) -> None:
             )
 
 
-async def _create(client: AsyncClient, task_name: str, source_id: int, run_now: bool = False, path="/app/tasks"):
+async def _create(client: AsyncClient, task_name: str, source_id: int, run_now: bool = False, path="/tasks"):
     with tenant_scope(bypass=True):
         source = await Source.objects.get(id=source_id)
     assert source is not None
@@ -219,10 +219,10 @@ async def _create(client: AsyncClient, task_name: str, source_id: int, run_now: 
         "job_type": "analyze",
         "source_ids": str(source_id),
         "start_date": "2026-09-01",
-        "_csrf": await _csrf(client, "/app/tasks"),
+        "_csrf": await _csrf(client, "/tasks"),
     }
     # The create form names the field `cron_custom`, the update form `cron_expr`.
-    data["cron_custom" if path == "/app/tasks" else "cron_expr"] = "@once"
+    data["cron_custom" if path == "/tasks" else "cron_expr"] = "@once"
     if run_now:
         data["run_now"] = "on"
     return await client.post(path, data=data)
@@ -398,7 +398,7 @@ async def test_web_run_now_cannot_cross_workspace_scope(client):
             await AgentTaskManager().add_sources(task.id, [source.id])
 
         response = await other_client.post(
-            f"/app/tasks/{task.id}/run-now", data={"_csrf": await _csrf(other_client, "/app/tasks")}
+            f"/tasks/{task.id}/run-now", data={"_csrf": await _csrf(other_client, "/tasks")}
         )
         assert response.status_code == 200
         assert task.name not in response.text
@@ -451,7 +451,7 @@ async def test_a_task_can_still_be_saved_under_its_own_name(client):
             task = await AgentTask.objects.filter(name=task_name, tenant_id=tenant_id).first()
         assert task is not None, f"no task named {task_name}"
 
-        updated = await _create(client, task_name, source.id, path=f"/app/tasks/{task.id}")
+        updated = await _create(client, task_name, source.id, path=f"/tasks/{task.id}")
         assert updated.status_code == 200
         # The client follows redirects, so inspect the rendered flash to detect
         # a duplicate-name refusal that also ends on a 200 list page.
@@ -580,7 +580,7 @@ async def test_the_source_page_says_how_much_content_the_model_could_not_analyse
             )
             await CollectedItem.objects.update_by_id(row.id, give_up_after_attempts=0)
 
-        page = await client.get(f"/app/sources/{source.id}")
+        page = await client.get(f"/sources/{source.id}")
         assert page.status_code == 200
         parser = SourceStatsParser()
         parser.feed(page.text)
@@ -605,7 +605,7 @@ async def test_a_healthy_source_shows_no_such_warning(client):
     user, tenant_id = await _register(client, "healthy")
     source = await _make_source(tenant_id)
     try:
-        page = await client.get(f"/app/sources/{source.id}")
+        page = await client.get(f"/sources/{source.id}")
         assert page.status_code == 200
         parser = SourceStatsParser()
         parser.feed(page.text)
@@ -622,9 +622,9 @@ async def test_the_task_form_source_names_link_to_the_source_page(client):
     user, tenant_id = await _register(client, "srclink")
     source = await _make_source(tenant_id)
     try:
-        page = await client.get("/app/tasks")
+        page = await client.get("/tasks")
         assert page.status_code == 200
-        assert f'href="/app/sources/{source.id}"' in page.text
+        assert f'href="/sources/{source.id}"' in page.text
         assert source.name in page.text
     finally:
         await _drop(user, tenant_id)
@@ -652,11 +652,11 @@ async def test_task_source_link_escapes_names_and_keeps_checkbox_hit_area(client
         hostile_name = "<script>alert(1)</script>"
         with tenant_scope(tenant_id), service_permission_scope("source", "update"):
             await Source.objects.update_by_id(source.id, name=hostile_name)
-        page = await client.get("/app/tasks")
+        page = await client.get("/tasks")
         assert page.status_code == 200
         parser = SourceLinkParser()
         parser.feed(page.text)
-        link = next(link for link in parser.links if link.get("href") == f"/app/sources/{source.id}")
+        link = next(link for link in parser.links if link.get("href") == f"/sources/{source.id}")
         assert {"pointer-events-auto", "relative", "z-10"} <= set(
             link["class"].split()
         ), "the source link must be clickable above the card's checkbox label"
@@ -710,8 +710,8 @@ async def test_toggling_a_task_with_only_deactivated_sources_names_them(client):
             await AgentTask.objects.update_by_id(task.id, is_active=False)
             await Source.objects.update_by_id(source.id, is_active=False)
 
-        token = await _csrf(client, "/app/tasks")
-        resp = await client.post(f"/app/tasks/{task.id}/toggle", data={"_csrf": token})
+        token = await _csrf(client, "/tasks")
+        resp = await client.post(f"/tasks/{task.id}/toggle", data={"_csrf": token})
         assert resp.status_code == 200
         assert "не активирована" in resp.text
         assert "все привязанные источники деактивированы" in resp.text
@@ -726,8 +726,8 @@ async def test_task_list_escapes_stored_names_for_owner_and_denies_viewer(client
     """A stored hostile name is escaped for the owner and never reaches a denied viewer.
 
     The owner may open the task, so the name cell carries an escaped detail link
-    (`/app/tasks/{id}`) — never the editor link, which the list does not offer.
-    A viewer holds no `scheduling.task` rights, so `/app/tasks` answers 403 and
+    (`/tasks/{id}`) — never the editor link, which the list does not offer.
+    A viewer holds no `scheduling.task` rights, so `/tasks` answers 403 and
     the hostile name appears neither raw nor escaped.
     """
     from html import escape
@@ -796,18 +796,18 @@ async def test_task_list_escapes_stored_names_for_owner_and_denies_viewer(client
                 base_url="http://testserver",
                 follow_redirects=True,
             ) as viewer_client:
-                token = await _csrf(viewer_client, "/app/login")
+                token = await _csrf(viewer_client, "/login")
                 login = await viewer_client.post(
-                    "/app/login",
+                    "/login",
                     data={"username": username, "password": "secret-password-1", "_csrf": token},
                 )
                 assert login.status_code == 200
-                page = await viewer_client.get("/app/tasks")
+                page = await viewer_client.get("/tasks")
             assert page.status_code == 403, "a viewer without scheduling.task must not open the task list"
             assert hostile_name not in page.text
             assert escape(hostile_name) not in page.text
         else:
-            page = await client.get("/app/tasks")
+            page = await client.get("/tasks")
             assert page.status_code == 200
             parser = TaskCellParser()
             parser.feed(page.text)
@@ -815,8 +815,8 @@ async def test_task_list_escapes_stored_names_for_owner_and_denies_viewer(client
             assert not parser.unsafe, "stored task names must not produce executable tags or event attributes"
             assert hostile_name not in page.text
             assert "&lt;img" in page.text and "&amp;" in page.text
-            assert f"/app/tasks/{task.id}" in parser.links, "the owner's name must link to the task detail page"
-            assert f"/app/tasks/{task.id}/edit" not in parser.links, "the list is not the editor"
+            assert f"/tasks/{task.id}" in parser.links, "the owner's name must link to the task detail page"
+            assert f"/tasks/{task.id}/edit" not in parser.links, "the list is not the editor"
 
         with tenant_scope(tenant_id):
             stored = await AgentTask.objects.get(id=task.id)
@@ -887,17 +887,17 @@ async def test_task_detail_renders_active_job_and_sources_inside_authorized_scop
                     )
             recent = await Job.objects.filter(agent_task_id=task.id).order_by(Job.created_at.desc()).limit(10)
             assert (active_job.id not in {job.id for job in recent}) == fallback
-        page = await client.get(f"/app/tasks/{task.id}")
+        page = await client.get(f"/tasks/{task.id}")
         assert page.status_code == 200
         assert task.name in page.text
-        assert f'href="/app/sources/{source.id}"' in page.text and source.name in page.text
+        assert f'href="/sources/{source.id}"' in page.text and source.name in page.text
 
         panel = RunPanelParser()
         panel.feed(page.text)
         assert panel.panel_attrs is not None, "the detail page must render #task-run-progress"
         assert panel.panel_attrs.get("data-task-busy") == "true"
         assert (
-            panel.link_href == f"/app/tasks?job_id={active_job.id}"
+            panel.link_href == f"/tasks?job_id={active_job.id}"
         ), "recent and fallback paths must link the same active job"
         assert panel.link_text.replace("→", "").strip() == "Управление запуском"
         if status == "pending":
@@ -965,8 +965,8 @@ async def test_manual_rerun_replaces_unfinished_jobs(client, monkeypatch):
                 started_at=now,
             )
 
-        token = await _csrf(client, "/app/tasks")
-        response = await client.post(f"/app/tasks/{task.id}/run-now", data={"_csrf": token})
+        token = await _csrf(client, "/tasks")
+        response = await client.post(f"/tasks/{task.id}/run-now", data={"_csrf": token})
         assert response.status_code == 200
 
         with tenant_scope(bypass=True):

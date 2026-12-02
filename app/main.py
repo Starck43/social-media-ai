@@ -24,6 +24,7 @@ from starlette.websockets import WebSocket
 from app.admin.csrf import AdminCSRFMiddleware, CSRFTokenManager
 from app.admin.scope import AdminScopeMiddleware
 from app.api.v1 import entry
+from app.api.v2 import tasks as work_tasks
 from app.api.v1.conventions import BUSINESS_TAGS, openapi_options
 from app.core.api_scope import ApiScopeMiddleware
 from app.core.config import settings
@@ -32,7 +33,7 @@ from app.core.health import router as health_router
 from app.core.request_context import RequestContextMiddleware
 from app.core.tenant_context import PlatformScopeMiddleware, tenant_scope
 from app.version import __version__
-from app.web import web_router
+from app.web import chat_root_router, web_router
 from app.web.middleware import TenantUIMiddleware
 
 # Configure logging
@@ -121,11 +122,23 @@ def create_application() -> FastAPI:
 
     # Include API routes with rate limiting
     application.include_router(entry.router, prefix="/api/v1")
+    # Canonical local tasks (P22-T07). v1 `/tasks` stays the social-monitoring surface.
+    application.include_router(work_tasks.router, prefix="/api/v2")
     application.include_router(health_router)
 
     # Client-facing UI (docs/platform/API.md): pages under /app, tenant-scoped.
     # Kept out of OpenAPI docs — it is HTML, not a machine API.
+    # Canonical web prefix is /web; the unprefixed routes stay as the in-app
+    # compatibility alias until every template link carries the prefix.
+    application.add_api_route(
+        "/", lambda: RedirectResponse("/web/"), methods=["GET"], include_in_schema=False, name="root"
+    )
+    application.include_router(web_router, prefix="/web", include_in_schema=False)
+    # The same pages also answer on their bare paths, so a stale link, an old
+    # bookmark or any helper still writing `/tasks` or `/settings` opens the
+    # page. The canonical address stays `/web/...`.
     application.include_router(web_router, include_in_schema=False)
+    application.include_router(chat_root_router, include_in_schema=False)
 
     # CSRF token issuer shared by the web UI and sqladmin forms.
     application.state.csrf_manager = CSRFTokenManager(secret_key=settings.SECRET_KEY)
@@ -189,15 +202,42 @@ def create_application() -> FastAPI:
 
         setup_admin(application)
 
+    # The pre-console analytics pages are gone (P22-T31). Added last, so this is
+    # the outermost layer: an old bookmark reaches the redirect before tenant or
+    # console middleware can answer with a sign-in page.
+    @application.middleware("http")
+    async def legacy_analytics_dashboard(request: Request, call_next):
+        if request.url.path in ("/dashboard", "/dashboard/topic-chains"):
+            return RedirectResponse("/", status_code=301)
+        return await call_next(request)
+
     return application
 
 
 app = create_application()
 
 
+@app.middleware("http")
+async def legacy_app_prefix(request: Request, call_next):
+    """301 the old /app/... web prefix onto the root-level routes."""
+    path = request.url.path
+    prefix = ""
+    if path.startswith("/app/") and not path.startswith("/app/static/"):
+        prefix, path = "/web", path[4:]
+    if prefix:
+        target = f"{prefix}{path}" if path else f"{prefix}/"
+        if request.url.query:
+            target = f"{target}?{request.url.query}"
+        return RedirectResponse(target, status_code=301)
+    return await call_next(request)
+
+
 @app.get("/", tags=["Root"])
 async def root():
-    return RedirectResponse("/app/")
+    return RedirectResponse("/web/")
+
+# "/" is served by the dashboard route in the web router; the old /app/ redirect
+# would now be a self-loop.
 
 
 # Только для разработки

@@ -1,8 +1,10 @@
 # Agent Task Plans
 
+The P8 plan below governs social collection and analysis. In [P22](../product/UNIVERSAL_TASKS.md), this becomes optional execution on a Task.
+
 ## Explicit task plans
 
-Owner-approved direction (2026-10-25), tracked by [P8-T29](../tasks/p8-t29.md) and
+Owner-approved direction (2026-10-25), tracked by the accepted [P8-T29](../audit/p8/p8-t29.md) and
 the sequenced follow-ups in [P8](../phases/p8-first-value-ui.md). This is a target
 contract, not evidence of completed implementation or live VK availability.
 The AI chat is the primary workspace across request, clarification, preview,
@@ -23,7 +25,7 @@ management surfaces over the same persisted state. Preserve the existing design.
 | Resource | General input/output object; social Sources are the first input type |
 | Source | Concrete social input target or query lane |
 | Scenario | Reusable analysis methodology and result requirements |
-| Task | Declarative goal, sources, scenario, window, trigger, limits and output |
+| Social task definition | Declarative goal, sources, scenario, window, trigger, limits and output |
 | Execution plan | Concrete bounded operations reusing the existing runtime/jobs |
 | Run | One task occurrence with effective configuration snapshot, progress, payer, cost and outcomes; may use multiple jobs |
 | Result | Evidence-backed output, source identity, dates and links |
@@ -176,9 +178,11 @@ Bound discovery, pages, work and spend; rate-limit all lanes together. Deduplica
 Distinguish empty, partial, limit-reached, authorization and unsupported results.
 Return readable walls even when search is unavailable.
 
-[Q-5](../tasks/q-5.md) records historical profile error 1051. Reconnection is not
-a proven fix. Live bounded search evidence is required before operational search
-readiness; automated tests mock platform calls. Attached media is not claimed
+[Q-5](../audit/q/q-5.md) recorded historical profile error 1051; the
+2026-11-17 live probe resolved it for `newsfeed.search`, `groups.search` and
+`users.search` on a fresh personal VK ID token. Live bounded search evidence is
+required before operational search readiness for any other method; automated
+tests mock platform calls. Attached media is not claimed
 analysed merely because its URL is present.
 
 ### Compatibility, documentation and acceptance

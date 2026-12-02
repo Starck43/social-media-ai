@@ -83,8 +83,13 @@ async def _personal_admission(
     execution: dict[str, Any] | None = None,
     has_media: bool = False,
     uses_tools: bool = False,
+    seam_admission: Any = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Reserve one trusted provider envelope before HTTP when personal billing is active."""
+    if getattr(seam_admission, "reserved", False):
+        # P21-T15 owns the receipt and both token/USD reservations for a strict
+        # attempt. Never compose the legacy personal ledger as a second commit.
+        return None, _dispatch_identifier(seam_admission)
     from app.services.ai.generation_policy import requested_output_limit
     from app.services.ai.personal_dispatch import validate_personal_dispatch
 
@@ -160,12 +165,31 @@ async def _seam_dispatch_attempt(client: Any, **kwargs: Any) -> Any:
     A strict deployment without the seam module fails closed: the attempt is
     refused before HTTP instead of running unadmitted.
     """
+    payload = kwargs.pop("payload", None)
+    if isinstance(payload, dict) and "max_tokens" in payload:
+        from app.services.ai.generation_policy import requested_output_limit
+
+        payload["max_tokens"] = requested_output_limit(client.model, requested=payload["max_tokens"])
+        kwargs["requested_output_tokens"] = payload["max_tokens"]
     seam = _seam_module()
     if seam is None:
         if _seam_flag_enabled():
             raise RuntimeError("llm_dispatch_seam_unavailable")
         return None
     return await seam.dispatch_attempt(client, **kwargs)
+
+
+async def _settle_seam_attempt(admission: Any, *, outcome: str, evidence: dict[str, Any] | None = None) -> None:
+    """Close a strict reservation with the provider accounting fields we own.
+
+    Compatibility attempts have no strict reservation and continue through the
+    existing personal ledger path only.
+    """
+    if not getattr(admission, "reserved", False):
+        return
+    seam = _seam_module()
+    if seam is not None:
+        await seam.settle(admission, outcome=outcome, evidence=evidence)
 
 
 def _seam_chat_key() -> str:
@@ -218,8 +242,24 @@ async def _verify_personal_dispatch_day(receipt: dict[str, Any] | None) -> None:
         raise PersonalBillingUnavailable("UTC billing day changed after reservation; retry under the new day")
 
 
-async def _revalidate_personal_dispatch_before_http(client: Any, receipt: dict[str, Any] | None) -> None:
+async def _revalidate_personal_dispatch_before_http(
+    client: Any, receipt: dict[str, Any] | None, *, seam_admission: Any = None
+) -> None:
     """Reject changed provider credentials after admission and before HTTP send."""
+    if getattr(seam_admission, "reserved", False):
+        from app.services.ai.credential_boundary import require_current_credential_version
+
+        expected = getattr(getattr(seam_admission, "context", None), "credential_version", None)
+        try:
+            require_current_credential_version(expected, client.credential_version)
+        except asyncio.CancelledError:
+            await _settle_seam_attempt(seam_admission, outcome="not_dispatched")
+            raise
+        except Exception:
+            await _settle_seam_attempt(seam_admission, outcome="not_dispatched")
+            raise
+        return
+
     from app.services.ai.personal_dispatch import validate_personal_dispatch
 
     try:
@@ -698,8 +738,9 @@ class OpenAICompatibleClient(LLMClient):
         payload = self._prepare_analyze(prompt, media_urls, **kwargs)
         timeout = min(self.timeout, 60.0)
         request_meta = self._analysis_request_meta(prompt)
-        await _seam_dispatch_attempt(
+        admission = await _seam_dispatch_attempt(
             self,
+            payload=payload,
             purpose="analysis",
             stage=stage,
             execution=execution,
@@ -708,12 +749,18 @@ class OpenAICompatibleClient(LLMClient):
             dispatch_id=request_meta["dispatch_id"],
         )
         receipt, reserved_dispatch_id = await _personal_admission(
-            self, payload, purpose="analysis", stage=stage, execution=execution, has_media=bool(media_urls)
+            self,
+            payload,
+            seam_admission=admission,
+            purpose="analysis",
+            stage=stage,
+            execution=execution,
+            has_media=bool(media_urls),
         )
         await _verify_personal_dispatch_day(receipt)
         if receipt is not None:
             request_meta["dispatch_id"] = reserved_dispatch_id
-        await _revalidate_personal_dispatch_before_http(self, receipt)
+        await _revalidate_personal_dispatch_before_http(self, receipt, seam_admission=admission)
 
         try:
             async with provider_http_client() as c:
@@ -728,9 +775,11 @@ class OpenAICompatibleClient(LLMClient):
                 data = r.json()
         except asyncio.CancelledError:
             await _observe_cancelled_personal(receipt)
+            await _settle_seam_attempt(admission, outcome="unknown")
             raise
         except Exception as error:
             await _observe_personal_failure(receipt)
+            await _settle_seam_attempt(admission, outcome="failed_transport")
             await _record_llm_usage(self.model, success=False)
             return self._analyze_failure(request_meta, self._analyze_transport_error(error))
 
@@ -768,11 +817,19 @@ class OpenAICompatibleClient(LLMClient):
                 accounting_usage["prompt_tokens"], accounting_usage["completion_tokens"], data
             ),
         }
+        settlement_evidence = {
+            "accounting_usage": accounting_usage,
+            "accounting_cache_usage": self._accounting_cache_usage(data),
+            **accounting_cost,
+        }
         await _observe_personal_outcome(
             receipt,
             dispatch_state="response_received",
             outcome="failed_output" if output_failed else "succeeded",
             accounting_envelope=response,
+        )
+        await _settle_seam_attempt(
+            admission, outcome="failed_output" if output_failed else "succeeded", evidence=settlement_evidence
         )
         await _record_llm_usage(self.model, success=not output_failed, usage=response.get("usage"))
         return response
@@ -806,6 +863,7 @@ class OpenAICompatibleClient(LLMClient):
         timeout = min(float(payload.get("timeout", self.timeout)), 60.0)
         admission = await _seam_dispatch_attempt(
             self,
+            payload=payload,
             purpose=personal_purpose,
             stage="chat",
             execution=execution,
@@ -816,6 +874,7 @@ class OpenAICompatibleClient(LLMClient):
         receipt, dispatch_id = await _personal_admission(
             self,
             payload,
+            seam_admission=admission,
             purpose=personal_purpose,
             stage="chat",
             execution=execution,
@@ -824,7 +883,7 @@ class OpenAICompatibleClient(LLMClient):
         if isinstance(diagnostic, dict):
             diagnostic["effective_max_tokens"] = payload["max_tokens"]
         await _verify_personal_dispatch_day(receipt)
-        await _revalidate_personal_dispatch_before_http(self, receipt)
+        await _revalidate_personal_dispatch_before_http(self, receipt, seam_admission=admission)
 
         try:
             if isinstance(diagnostic, dict):
@@ -872,6 +931,9 @@ class OpenAICompatibleClient(LLMClient):
                 outcome="failed_output" if parse_error else "succeeded",
                 accounting_envelope=accounting,
             )
+            await _settle_seam_attempt(
+                admission, outcome="failed_output" if parse_error else "succeeded", evidence=accounting
+            )
             await _record_llm_usage(self.model, success=not bool(data.get("error")), usage=response.get("usage"))
             if isinstance(diagnostic, dict):
                 diagnostic.update(
@@ -880,9 +942,11 @@ class OpenAICompatibleClient(LLMClient):
             return response
         except asyncio.CancelledError:
             await _observe_cancelled_personal(receipt)
+            await _settle_seam_attempt(admission, outcome="unknown")
             raise
         except (httpx.HTTPStatusError, httpx.TimeoutException, httpx.TransportError) as error:
             await _observe_personal_failure(receipt)
+            await _settle_seam_attempt(admission, outcome="failed_transport")
             await _record_llm_usage(self.model, success=False)
             setattr(error, "personal_dispatch_id", dispatch_id)
             setattr(error, "dispatch_id", dispatch_id or _dispatch_identifier(admission))
@@ -895,6 +959,7 @@ class OpenAICompatibleClient(LLMClient):
                 setattr(error, "dispatch_id", dispatch_id or _dispatch_identifier(admission))
                 raise
             await _observe_personal_failure(receipt)
+            await _settle_seam_attempt(admission, outcome="unknown")
             setattr(error, "personal_dispatch_id", dispatch_id)
             setattr(error, "dispatch_id", dispatch_id or _dispatch_identifier(admission))
             raise
@@ -997,8 +1062,9 @@ class AnthropicClient(LLMClient):
         request_meta = self._analysis_request_meta(prompt)
         execution = kwargs.pop("personal_billing_execution", None)
         stage = kwargs.pop("personal_billing_stage", "text_analysis")
-        await _seam_dispatch_attempt(
+        admission = await _seam_dispatch_attempt(
             self,
+            payload=payload,
             purpose="analysis",
             stage=stage,
             execution=execution,
@@ -1007,12 +1073,18 @@ class AnthropicClient(LLMClient):
             dispatch_id=request_meta["dispatch_id"],
         )
         receipt, reserved_dispatch_id = await _personal_admission(
-            self, payload, purpose="analysis", stage=stage, execution=execution, has_media=bool(media_urls)
+            self,
+            payload,
+            seam_admission=admission,
+            purpose="analysis",
+            stage=stage,
+            execution=execution,
+            has_media=bool(media_urls),
         )
         await _verify_personal_dispatch_day(receipt)
         if receipt is not None:
             request_meta["dispatch_id"] = reserved_dispatch_id
-        await _revalidate_personal_dispatch_before_http(self, receipt)
+        await _revalidate_personal_dispatch_before_http(self, receipt, seam_admission=admission)
         try:
             async with provider_http_client() as c:
                 r = await c.post(
@@ -1026,9 +1098,11 @@ class AnthropicClient(LLMClient):
                 data = r.json()
         except asyncio.CancelledError:
             await _observe_cancelled_personal(receipt)
+            await _settle_seam_attempt(admission, outcome="unknown")
             raise
         except Exception as error:
             await _observe_personal_failure(receipt)
+            await _settle_seam_attempt(admission, outcome="failed_transport")
             await _record_llm_usage(self.model, success=False)
             return self._analyze_failure(request_meta, self._analyze_transport_error(error))
 
@@ -1067,11 +1141,19 @@ class AnthropicClient(LLMClient):
                 accounting_usage["prompt_tokens"], accounting_usage["completion_tokens"], data
             ),
         }
+        settlement_evidence = {
+            "accounting_usage": accounting_usage,
+            "accounting_cache_usage": self._accounting_cache_usage(data),
+            **accounting_cost,
+        }
         await _observe_personal_outcome(
             receipt,
             dispatch_state="response_received",
             outcome="failed_output" if output_failed else "succeeded",
             accounting_envelope=response,
+        )
+        await _settle_seam_attempt(
+            admission, outcome="failed_output" if output_failed else "succeeded", evidence=settlement_evidence
         )
         await _record_llm_usage(self.model, success=not output_failed, usage=response.get("usage"))
         return response
@@ -1114,6 +1196,7 @@ class AnthropicClient(LLMClient):
         personal_purpose = kwargs.pop("personal_billing_purpose", "agent_chat")
         admission = await _seam_dispatch_attempt(
             self,
+            payload=payload,
             purpose=personal_purpose,
             stage="chat",
             execution=execution,
@@ -1124,13 +1207,14 @@ class AnthropicClient(LLMClient):
         receipt, dispatch_id = await _personal_admission(
             self,
             payload,
+            seam_admission=admission,
             purpose=personal_purpose,
             stage="chat",
             execution=execution,
             uses_tools=bool(tools),
         )
         await _verify_personal_dispatch_day(receipt)
-        await _revalidate_personal_dispatch_before_http(self, receipt)
+        await _revalidate_personal_dispatch_before_http(self, receipt, seam_admission=admission)
         try:
             async with provider_http_client() as c:
                 r = await c.post(
@@ -1165,13 +1249,18 @@ class AnthropicClient(LLMClient):
                 outcome="failed_output" if parse_error else "succeeded",
                 accounting_envelope=accounting,
             )
+            await _settle_seam_attempt(
+                admission, outcome="failed_output" if parse_error else "succeeded", evidence=accounting
+            )
             await _record_llm_usage(self.model, success=not bool(data.get("error")), usage=response.get("usage"))
             return response
         except asyncio.CancelledError:
             await _observe_cancelled_personal(receipt)
+            await _settle_seam_attempt(admission, outcome="unknown")
             raise
         except (httpx.HTTPStatusError, httpx.TimeoutException, httpx.TransportError) as error:
             await _observe_personal_failure(receipt)
+            await _settle_seam_attempt(admission, outcome="failed_transport")
             await _record_llm_usage(self.model, success=False)
             setattr(error, "personal_dispatch_id", dispatch_id)
             setattr(error, "dispatch_id", dispatch_id or _dispatch_identifier(admission))
@@ -1184,6 +1273,7 @@ class AnthropicClient(LLMClient):
                 setattr(error, "dispatch_id", dispatch_id or _dispatch_identifier(admission))
                 raise
             await _observe_personal_failure(receipt)
+            await _settle_seam_attempt(admission, outcome="unknown")
             setattr(error, "personal_dispatch_id", dispatch_id)
             setattr(error, "dispatch_id", dispatch_id or _dispatch_identifier(admission))
             raise
@@ -1232,8 +1322,9 @@ class CustomClient(LLMClient):
 
         timeout = min(self.timeout, 60.0)
         request_meta = {**self._analysis_request_meta(prompt), "endpoint": endpoint}
-        await _seam_dispatch_attempt(
+        admission = await _seam_dispatch_attempt(
             self,
+            payload=payload,
             purpose="analysis",
             stage=stage,
             execution=execution,
@@ -1242,12 +1333,18 @@ class CustomClient(LLMClient):
             dispatch_id=request_meta["dispatch_id"],
         )
         receipt, reserved_dispatch_id = await _personal_admission(
-            self, payload, purpose="analysis", stage=stage, execution=execution, has_media=bool(media_urls)
+            self,
+            payload,
+            seam_admission=admission,
+            purpose="analysis",
+            stage=stage,
+            execution=execution,
+            has_media=bool(media_urls),
         )
         await _verify_personal_dispatch_day(receipt)
         if receipt is not None:
             request_meta["dispatch_id"] = reserved_dispatch_id
-        await _revalidate_personal_dispatch_before_http(self, receipt)
+        await _revalidate_personal_dispatch_before_http(self, receipt, seam_admission=admission)
 
         try:
             async with provider_http_client() as c:
@@ -1262,9 +1359,11 @@ class CustomClient(LLMClient):
                 data = r.json()
         except asyncio.CancelledError:
             await _observe_cancelled_personal(receipt)
+            await _settle_seam_attempt(admission, outcome="unknown")
             raise
         except Exception as error:
             await _observe_personal_failure(receipt)
+            await _settle_seam_attempt(admission, outcome="failed_transport")
             await _record_llm_usage(self.model, success=False)
             return self._analyze_failure(request_meta, self._analyze_transport_error(error))
 
@@ -1301,11 +1400,19 @@ class CustomClient(LLMClient):
             **accounting_cost,
             "usage": self._analyze_usage_projection(0, 0, data),
         }
+        settlement_evidence = {
+            "accounting_usage": accounting_usage,
+            "accounting_cache_usage": self._accounting_cache_usage(data),
+            **accounting_cost,
+        }
         await _observe_personal_outcome(
             receipt,
             dispatch_state="response_received",
             outcome="failed_output" if output_failed else "succeeded",
             accounting_envelope=response,
+        )
+        await _settle_seam_attempt(
+            admission, outcome="failed_output" if output_failed else "succeeded", evidence=settlement_evidence
         )
         await _record_llm_usage(self.model, success=not output_failed)
         return response
@@ -1336,6 +1443,7 @@ class CustomClient(LLMClient):
         }
         admission = await _seam_dispatch_attempt(
             self,
+            payload=payload,
             purpose=personal_purpose,
             stage="chat",
             execution=execution,
@@ -1346,13 +1454,14 @@ class CustomClient(LLMClient):
         receipt, dispatch_id = await _personal_admission(
             self,
             payload,
+            seam_admission=admission,
             purpose=personal_purpose,
             stage="chat",
             execution=execution,
             uses_tools=bool(tools),
         )
         await _verify_personal_dispatch_day(receipt)
-        await _revalidate_personal_dispatch_before_http(self, receipt)
+        await _revalidate_personal_dispatch_before_http(self, receipt, seam_admission=admission)
 
         try:
             async with provider_http_client() as c:
@@ -1395,13 +1504,20 @@ class CustomClient(LLMClient):
                 outcome="failed_output" if data.get("error") or parse_error else "succeeded",
                 accounting_envelope=accounting,
             )
+            await _settle_seam_attempt(
+                admission,
+                outcome="failed_output" if data.get("error") or parse_error else "succeeded",
+                evidence=accounting,
+            )
             await _record_llm_usage(self.model, success=not bool(data.get("error")), usage=response.get("usage"))
             return response
         except asyncio.CancelledError:
             await _observe_cancelled_personal(receipt)
+            await _settle_seam_attempt(admission, outcome="unknown")
             raise
         except (httpx.HTTPStatusError, httpx.TimeoutException, httpx.TransportError) as error:
             await _observe_personal_failure(receipt)
+            await _settle_seam_attempt(admission, outcome="failed_transport")
             await _record_llm_usage(self.model, success=False)
             setattr(error, "personal_dispatch_id", dispatch_id)
             setattr(error, "dispatch_id", dispatch_id or _dispatch_identifier(admission))
@@ -1414,6 +1530,7 @@ class CustomClient(LLMClient):
                 setattr(error, "dispatch_id", dispatch_id or _dispatch_identifier(admission))
                 raise
             await _observe_personal_failure(receipt)
+            await _settle_seam_attempt(admission, outcome="unknown")
             setattr(error, "personal_dispatch_id", dispatch_id)
             setattr(error, "dispatch_id", dispatch_id or _dispatch_identifier(admission))
             raise

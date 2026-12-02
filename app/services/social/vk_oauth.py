@@ -189,10 +189,16 @@ async def build_authorize_url(
     callback = _oauth_url(config, "redirect_uri", callback=True)
     if redirect_uri is not None and redirect_uri != callback:
         raise ValueError("OAuth callback must match shared Platform configuration")
+    # VK ID validates the initiating origin against the app's base domains. The
+    # direct `/authorize` flow is not an SDK call, so VK otherwise falls back to
+    # the referrer and fails with `invalid_origin` when the browser address does
+    # not match the registered domain (e.g. 127.0.0.1:8000 vs `localhost`).
+    callback_parts = urlsplit(callback)
     params: dict[str, str] = {
         "response_type": "code",
         "client_id": app,
         "redirect_uri": callback,
+        "origin": f"{callback_parts.scheme}://{callback_parts.netloc}",
         "state": state,
         "code_challenge": code_challenge(verifier),
         "code_challenge_method": "S256",

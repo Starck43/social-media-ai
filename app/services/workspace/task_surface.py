@@ -4,18 +4,22 @@ Only opaque planner references live in agent payloads. No copied task/calendar
 state, provider content, automatic completion, or additional persistence schema.
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
 from app.core.tenant_context import current_tenant_id, is_bypass
-from app.models import AgentTask, Job, Tenant, TenantUser, User, WorkspaceRole
+from app.models import AgentTask, Job, Task, Tenant, TenantUser, User, WorkspaceRole
+from app.models.planner.legacy import LegacyTaskId
 from app.services.calendar.service import calendar_service
+from app.services.planner.canonical_tasks import task_service
 from app.services.planner.contracts import TaskCreate, TaskUpdate
+from app.services.planner.legacy_migration import AGENT_NAMESPACE, PLANNER_NAMESPACE, compatibility_writer
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable, planner_service
 from app.services.task_creation import persist_task_create
 from app.types import ActionType
@@ -76,6 +80,18 @@ def display_time(value, zone):
     raise ValueError("missing_schedule")
 
 
+def calendar_schedule(value, zone):
+    """Precompute the source list value plus grid day and clock in the tenant's zone.
+
+    The page renders these values as-is: no browser-side timezone conversion.
+    """
+    displayed = display_time(value, zone)
+    if "T" in displayed:
+        day, clock = displayed.split("T", 1)
+        return {"when": displayed, "date": day, "time": clock[:5]}
+    return {"when": displayed, "date": displayed, "time": ""}
+
+
 def event_schedule(row):
     """Project source-owned start only; never expand provider recurrence here."""
     payload = row["source"]["payload"]
@@ -89,20 +105,96 @@ def event_schedule(row):
     return payload.get("summary") or "Событие", start.get("dateTime") or start["date"]
 
 
-async def _agent_page(session, before_id):
+async def _mapped_task_ids(session, namespace, legacy_ids):
+    """Resolve calendar items only to currently visible, namespace-matched tasks."""
+    if not legacy_ids or not has_permission(get_current_user(), "plannertask", ActionType.VIEW):
+        return {}
+    try:
+        identity = await task_service.action_actor(session, ActionType.VIEW)
+        async with session.begin_nested():
+            rows = await session.execute(
+                select(LegacyTaskId.legacy_id, Task.id)
+                .join(Task, and_(Task.tenant_id == LegacyTaskId.tenant_id, Task.id == LegacyTaskId.task_id))
+                .where(
+                    LegacyTaskId.tenant_id == identity[0],
+                    LegacyTaskId.legacy_namespace == namespace,
+                    LegacyTaskId.resolution == "mapped",
+                    LegacyTaskId.legacy_id.in_(legacy_ids),
+                    task_service.visibility(identity[1], identity[2]),
+                )
+            )
+            return dict(rows.all())
+    except (PermissionError, SQLAlchemyError):
+        # Keep the authorized source surface when the optional mapping cannot be read.
+        return {}
+
+
+def _agent_card_href(task_id, mapped):
+    canonical = mapped.get(task_id)
+    return f"/tasks/{canonical}" if canonical is not None else f"/tasks/{task_id}"
+
+
+async def _agent_page(session, start_utc, end_utc, after=None):
+    """Month schedules share the scheduler's eligibility and source visibility."""
+    from app.models.managers.agent_task_manager import AgentTaskManager
+
     identity = await actor_identity(session, "agenttask")
-    query = select(AgentTask).where(AgentTask.tenant_id == identity[0], AgentTask.is_active.is_(True))
-    if ("job", ActionType.UPDATE) not in workspace_grants(identity[2]):
-        query = query.where(AgentTask.job_type != "prune")
-    if before_id is not None:
-        query = query.where(AgentTask.id < before_id)
-    rows = list((await session.scalars(query.order_by(AgentTask.id.desc()).limit(PAGE_SIZE + 1))).all())
-    return rows[:PAGE_SIZE], rows[PAGE_SIZE - 1].id if len(rows) > PAGE_SIZE else None
+    grants = workspace_grants(identity[2])
+    include_sources = ("source", ActionType.VIEW) in grants and has_permission(
+        get_current_user(), "source", ActionType.VIEW
+    )
+    page = await AgentTaskManager().upcoming_effective_range(
+        start=start_utc,
+        end=end_utc,
+        include_source_based=include_sources,
+        limit=PAGE_SIZE,
+        after=after,
+        include_prune=("job", ActionType.UPDATE) in grants,
+    )
+    rows = page["items"]
+    if ("job", ActionType.UPDATE) not in grants:
+        rows = [task for task in rows if task.job_type != "prune"]
+    return rows, page["complete"]
 
 
-async def calendar_view(*, timezone_name="UTC", before_planner=None, before_event=None, before_agent=None):
+async def calendar_view(
+    *,
+    timezone_name="UTC",
+    year=None,
+    month=None,
+    before_planner=None,
+    before_event=None,
+    before_agent=None,
+    after_agent_at=None,
+    after_agent_id=None,
+):
     zone = ZoneInfo(timezone_name)
-    cursors = {"planner": _cursor(before_planner), "event": _cursor(before_event), "agent": _cursor(before_agent)}
+    now = datetime.now(zone)
+    year = now.year if year is None else year
+    month = now.month if month is None else month
+    if type(year) is not int or not 1900 <= year <= 2099 or type(month) is not int or not 1 <= month <= 12:
+        raise ValueError("invalid_month")
+    first_day = date(year, month, 1)
+    next_day = date(year + (month == 12), month % 12 + 1, 1)
+    start_utc = datetime(year, month, 1, tzinfo=zone).astimezone(timezone.utc)
+    end_utc = datetime(next_day.year, next_day.month, 1, tzinfo=zone).astimezone(timezone.utc)
+    if before_agent is not None:
+        raise ValueError("agent_cursor_unsupported")
+    if (after_agent_at is None) != (after_agent_id is None):
+        raise ValueError("invalid_agent_cursor")
+    agent_cursor = None
+    if after_agent_at is not None:
+        try:
+            cursor_time = datetime.fromisoformat(after_agent_at)
+            if cursor_time.tzinfo is None or cursor_time.utcoffset() is None:
+                raise ValueError
+            cursor_time = cursor_time.astimezone(timezone.utc)
+            if not start_utc <= cursor_time < end_utc or not _positive(after_agent_id):
+                raise ValueError
+            agent_cursor = (cursor_time, after_agent_id)
+        except (ValueError, TypeError, OverflowError):
+            raise ValueError("invalid_agent_cursor") from None
+    cursors = {"planner": _cursor(before_planner), "event": _cursor(before_event)}
     providers = []
     for kind, permission in (("planner", "plannertask"), ("event", "plannertask"), ("agent", "agenttask")):
         provider = {"kind": kind, "status": "denied", "items": [], "next_before_id": None}
@@ -113,8 +205,19 @@ async def calendar_view(*, timezone_name="UTC", before_planner=None, before_even
             async with async_session_maker() as session, session.begin():
                 items = []
                 if kind == "planner":
-                    page = await planner_service.list(session=session, limit=PAGE_SIZE, before_id=cursors[kind])
+                    page = await planner_service.calendar_range(
+                        session=session,
+                        limit=PAGE_SIZE,
+                        before_id=cursors[kind],
+                        first_day=first_day,
+                        next_day=next_day,
+                        start_utc=start_utc,
+                        end_utc=end_utc,
+                    )
                     provider["next_before_id"] = page["next_before_id"]
+                    # The deadline opens the canonical card when the legacy row is
+                    # already mapped; an unmapped rollout row keeps its own URL.
+                    mapped = await _mapped_task_ids(session, PLANNER_NAMESPACE, [task.id for task in page["items"]])
                     for task in page["items"]:
                         # A calendar-owned planner occurrence is represented by its
                         # source event, never twice in the same calendar inventory.
@@ -122,42 +225,126 @@ async def calendar_view(*, timezone_name="UTC", before_planner=None, before_even
                             continue
                         when = task.due_at or task.due_date
                         if when is not None:
+                            canonical = mapped.get(task.id)
                             items.append(
                                 {
                                     "key": f"planner:{task.id}",
                                     "title": task.title,
-                                    "href": f"/app/planner/{task.id}/edit",
-                                    "when": display_time(when, zone),
+                                    "kind": "deadline",
+                                    "kind_label": "Срок",
+                                    "canonical_task_id": canonical,
+                                    "href": (
+                                        f"/tasks/{canonical}" if canonical is not None else f"/planner/{task.id}/edit"
+                                    ),
+                                    **calendar_schedule(when, zone),
+                                }
+                            )
+                    if cursors[kind] is None:
+                        from app.services.workspace.task_queries import scheduled_in_range
+
+                        try:
+                            planned = await scheduled_in_range(
+                                session,
+                                await actor_identity(session, "plannertask"),
+                                start_utc=start_utc,
+                                end_utc=end_utc,
+                                limit=PAGE_SIZE + 1,
+                            )
+                            provider["pending_status"] = "available"
+                            if len(planned) > PAGE_SIZE:
+                                planned = planned[:PAGE_SIZE]
+                                provider["pending_truncated"] = True
+                                provider["range_complete"] = False
+                        except PermissionError:
+                            # Deadlines remain readable when pending-occurrence scope is denied,
+                            # while marking the pending branch explicitly unavailable.
+                            planned = []
+                            provider["pending_status"] = "denied"
+                            provider["range_complete"] = False
+                        except (PlannerUnavailable, ValueError):
+                            planned = []
+                            provider["pending_status"] = "unavailable"
+                            provider["range_complete"] = False
+                        for pending in planned:
+                            items.append(
+                                {
+                                    "key": f"planner-run:{pending['task_id']}",
+                                    "title": pending["title"],
+                                    "canonical_task_id": int(pending["task_id"]),
+                                    "href": f"/tasks/{pending['task_id']}",
+                                    "kind": "run",
+                                    "kind_label": "Запуск",
+                                    **calendar_schedule(pending["next_due_at"], zone),
                                 }
                             )
                 elif kind == "event":
-                    page = await calendar_service.events(session=session, limit=PAGE_SIZE, before_id=cursors[kind])
-                    if page["state"] != "available":
+                    page = await calendar_service.events_range(session=session, start=start_utc, end=end_utc)
+                    if page["state"] == "range_unavailable":
+                        # Preserve the local inventory as a separate list only.
+                        # It is not a month range and must not enter the grid.
+                        page = await calendar_service.events(session=session, limit=PAGE_SIZE, before_id=cursors[kind])
+                        if page["state"] != "available":
+                            provider["status"] = page["state"]
+                            continue
+                        provider["range_complete"] = False
+                        provider["grid_eligible"] = False
+                        provider["inventory_only"] = True
+                        provider["next_before_id"] = page["next_before_id"]
+                        for row in page["items"]:
+                            if row["source"].get("deleted"):
+                                continue
+                            title, when = event_schedule(row)
+                            items.append(
+                                {
+                                    "key": f"event:{row['id']}",
+                                    "title": title,
+                                    "kind": "event",
+                                    "kind_label": "Событие",
+                                    "href": None,
+                                    "settings_href": "/settings?tab=connections",
+                                    **calendar_schedule(when, zone),
+                                }
+                            )
+                    elif page["state"] != "available":
                         provider["status"] = page["state"]
                         continue
-                    provider["next_before_id"] = page["next_before_id"]
-                    for row in page["items"]:
-                        if row["source"].get("deleted"):
-                            continue
-                        title, when = event_schedule(row)
-                        items.append(
-                            {
-                                "key": f"event:{row['id']}",
-                                "title": title,
-                                "href": "/app/settings?tab=connections",
-                                "when": display_time(when, zone),
-                            }
-                        )
+                    else:
+                        provider["range_complete"] = page["complete"]
+                        if not page["complete"]:
+                            provider["grid_eligible"] = False
+                        for index, row in enumerate(page["items"]):
+                            items.append(
+                                {
+                                    "key": f"event-range:{index}",
+                                    "title": row["title"],
+                                    "kind": "event",
+                                    "kind_label": "Событие",
+                                    "href": None,
+                                    "settings_href": "/settings?tab=connections",
+                                    **calendar_schedule(row["when"], zone),
+                                }
+                            )
                 else:
-                    rows, provider["next_before_id"] = await _agent_page(session, cursors[kind])
+                    rows, provider["range_complete"] = (
+                        await _agent_page(session, start_utc, end_utc, agent_cursor)
+                        if agent_cursor
+                        else await _agent_page(session, start_utc, end_utc)
+                    )
+                    if not provider["range_complete"] and rows:
+                        provider["next_agent_at"] = rows[-1].next_run_at.astimezone(timezone.utc).isoformat()
+                        provider["next_agent_id"] = rows[-1].id
+                    mapped = await _mapped_task_ids(session, AGENT_NAMESPACE, [task.id for task in rows])
                     for task in rows:
                         if task.next_run_at is not None:
                             items.append(
                                 {
                                     "key": f"agent:{task.id}",
                                     "title": task.name,
-                                    "href": f"/app/tasks/{task.id}",
-                                    "when": display_time(task.next_run_at, zone),
+                                    "kind": "run",
+                                    "kind_label": "Запуск",
+                                    "canonical_task_id": mapped.get(task.id),
+                                    "href": _agent_card_href(task.id, mapped),
+                                    **calendar_schedule(task.next_run_at, zone),
                                 }
                             )
                 provider.update(status="available", items=list({item["key"]: item for item in items}.values()))
@@ -168,7 +355,7 @@ async def calendar_view(*, timezone_name="UTC", before_planner=None, before_even
         except Exception:
             # Discard partial output; failures must never look like an empty source.
             provider.update(status="source_unavailable", items=[], next_before_id=None)
-    return {"timezone": timezone_name, "providers": providers}
+    return {"today": now.date().isoformat(), "year": year, "month": month, "providers": providers}
 
 
 async def create_linked_assignment(*, task_values, source_ids, tenant_id, planner_id, expected_version):
@@ -181,10 +368,16 @@ async def create_linked_assignment(*, task_values, source_ids, tenant_id, planne
         task = await planner_service._task(session, planner_id, identity, lock=True)
         if tenant_id != identity[0] or task.version != expected_version:
             raise PlannerConflict("planner_changed")
+        canonical_planner = await compatibility_writer.planner(session, task)
         payload = dict(task_values.get("payload") or {})
         payload[REFERENCE_KEY] = {"tenant_id": identity[0], "task_id": task.id}
         return await persist_task_create(
-            session, task_values={**task_values, "payload": payload}, source_ids=source_ids, tenant_id=tenant_id
+            session,
+            task_values={**task_values, "payload": payload},
+            source_ids=source_ids,
+            tenant_id=tenant_id,
+            canonical_owner_id=identity[1],
+            attach_to_task_id=canonical_planner.id,
         )
 
 
@@ -233,7 +426,7 @@ async def apply_result(agent_id, job_id, expected_version, *, operation, annotat
         note = annotation.strip()
         if not note:
             raise ValueError("annotation_required")
-        description = f"{task.description}\n\n{note}\n/app/tasks/{agent_id} (Job #{job_id})".strip()
+        description = f"{task.description}\n\n{note}\n/tasks/{agent_id} (Job #{job_id})".strip()
         return await planner_service.update(
             task.id,
             TaskUpdate(expected_version=expected_version, scope="occurrence", description=description),
@@ -255,7 +448,7 @@ async def quick_origin(*, origin=None, origin_id=None, boundary="cloud", thread_
         from app.services.knowledge.documents import document_service
 
         await document_service.get(origin_id, boundary=boundary, session=session)
-        href = f"/app/documents/manage/{origin_id}?boundary={boundary}"
+        href = f"/documents/manage/{origin_id}?boundary={boundary}"
     else:
         from app.models.communications.message import UnifiedMessage
         from app.services.communications.inbox import get_thread_detail
@@ -274,7 +467,7 @@ async def quick_origin(*, origin=None, origin_id=None, boundary="cloud", thread_
         )
         if message is None or message.is_unavailable:
             raise PlannerUnavailable("origin_unavailable")
-        href = f"/app/communications?thread_id={thread_id}"
+        href = f"/communications?thread_id={thread_id}"
     return {"kind": origin, "id": origin_id, "href": href}
 
 
@@ -308,3 +501,107 @@ async def linked_planner(agent):
     except (LookupError, ValueError, PermissionError):
         return {"status": "unavailable"}
     return {"status": "available", "task": task}
+
+
+async def canonical_task_actions(task_id, *, perms=None, boundary="cloud"):
+    """Actor-specific projection for task detail, agent tools and the task API."""
+    from app.models.planner import TaskRun, TaskTrigger
+    from app.services.commands.task_decisions import task_decision_service
+    from app.services.execution_plan_contracts import ExecutionPlanError
+    from app.services.planner.canonical_tasks import task_service
+    from app.services.task_chat import task_chat_service
+    from app.services.task_execution_plans import execution_plan_service
+    from app.services.task_run_admission import TaskRunAdmissionError, authorize_task_run, validate_admissible_plan
+
+    async with async_session_maker() as session, session.begin():
+        identity = await task_service.action_actor(session, ActionType.VIEW)
+        task = await task_service._task(session, task_id, identity)
+        latest = await session.scalar(
+            select(TaskRun)
+            .where(TaskRun.tenant_id == task.tenant_id, TaskRun.task_id == task.id)
+            .order_by(TaskRun.id.desc())
+            .limit(1)
+        )
+        active_run = await session.scalar(
+            select(TaskRun.id).where(
+                TaskRun.tenant_id == task.tenant_id,
+                TaskRun.task_id == task.id,
+                TaskRun.status.in_(("pending", "running")),
+            )
+        )
+        next_due_at = await session.scalar(
+            select(TaskTrigger.next_due_at).where(
+                TaskTrigger.tenant_id == task.tenant_id, TaskTrigger.task_id == task.id, TaskTrigger.enabled
+            )
+        )
+        trigger = await session.scalar(
+            select(TaskTrigger)
+            .where(TaskTrigger.tenant_id == task.tenant_id, TaskTrigger.task_id == task.id)
+            .execution_options(populate_existing=True)
+        )
+        closed = task.status in {"done", "cancelled"}
+        editable = (
+            task.recurrence_source == "planner"
+            and task_service.action_allowed(identity, ActionType.UPDATE)
+            and await task_service._can_edit(session, task, identity)
+        )
+        actions = []
+        if not closed and editable:
+            actions.append({"reference": "edit", "label": "Редактировать"})
+            if trigger is None:
+                # A scheduled task is closed explicitly; a human occurrence keeps
+                # its accepted one-click completion with the usual successor.
+                actions.append({"reference": "complete", "label": "Завершить"})
+            actions.append({"reference": "close", "label": "Закрыть", "confirmation_required": True})
+            if active_run is None:
+                try:
+                    await authorize_task_run(session, task.id)
+                    reference = await execution_plan_service.get_reference(task.id, session=session)
+                    if reference is not None:
+                        admitted = await execution_plan_service.load_for_admission(
+                            task.id, reference.revision, session=session
+                        )
+                        validate_admissible_plan(admitted.plan)
+                        actions.append({"reference": "run", "label": "Запустить", "revision": reference.revision})
+                except (ExecutionPlanError, TaskRunAdmissionError, PermissionError):
+                    pass
+            if trigger is not None and (trigger.principal_id == identity[1] or not trigger.enabled):
+                actions.append(
+                    {
+                        "reference": "schedule",
+                        "label": "Расписание",
+                        "revision": trigger.revision,
+                        "enabled": bool(trigger.enabled),
+                    }
+                )
+        if closed and editable:
+            actions.append({"reference": "reopen", "label": "Открыть заново", "confirmation_required": True})
+        if (
+            task.recurrence_source == "planner"
+            and task_service.action_allowed(identity, ActionType.DELETE)
+            and task_service._can_share(task, identity)
+        ):
+            actions.append({"reference": "delete", "label": "Удалить", "confirmation_required": True})
+        # «Поручить агенту» is offered for an open task: the same rule the chat
+        # page and the send path run. A closed task keeps its history readable,
+        # not delegable; an attached scenario no longer ends setup chat.
+        chat = await task_chat_service.open_task_chat(task.id, session=session)
+        if chat.available and chat.delegation:
+            actions.append(
+                {
+                    "reference": "open_task_chat",
+                    "label": "Поручить агенту",
+                    "conversation": f"task:{task.id}",
+                    "href": f"/web/chat?conversation=task:{task.id}",
+                }
+            )
+        decisions = await task_decision_service.pending(task_id, perms=perms, boundary=boundary, session=session)
+        return {
+            "task_id": task.id,
+            "version": task.version,
+            "work_status": task.status,
+            "latest_run": {"run_id": latest.id, "status": latest.status} if latest is not None else None,
+            "next_due_at": next_due_at,
+            "actions": actions,
+            "pending_decisions": decisions,
+        }

@@ -593,7 +593,7 @@ async def test_web_forms_csrf_validation_and_mutations(monkeypatch):
         monkeypatch.setattr(web.planner_service, method, AsyncMock(return_value={}))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://unit.invalid") as client:
         for raw in ("", "bad", "synthetic-csrf-incorrect"):
-            assert (await client.post("/app/planner", data={"title": "private", "_csrf": raw})).status_code == 403
+            assert (await client.post("/planner", data={"title": "private", "_csrf": raw})).status_code == 403
         valid = {
             "title": "Test",
             "_csrf": "synthetic-csrf",
@@ -603,19 +603,19 @@ async def test_web_forms_csrf_validation_and_mutations(monkeypatch):
             "recurrence": "",
             "tags": "one, two",
         }
-        assert (await client.post("/app/planner", data=valid)).status_code == 303
+        assert (await client.post("/planner", data=valid)).status_code == 303
         request = web.planner_service.create.await_args.args[0]
         assert request.tags == ["one", "two"] and request.assignee_id is None and request.due_at is None
         for field in ("assignee_id", "parent_id", "contact_id"):
             for bad in ("0", "01", "-1", "١", "1.0"):
-                assert (await client.post("/app/planner", data={**valid, field: bad})).status_code == 422
+                assert (await client.post("/planner", data={**valid, field: bad})).status_code == 422
         duplicate = await client.post(
-            "/app/planner",
+            "/planner",
             content="_csrf=synthetic-csrf&title=one&title=two",
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
         assert duplicate.status_code == 422
-        assert (await client.post("/app/planner", data={**valid, "tenant_id": "8"})).status_code == 422
+        assert (await client.post("/planner", data={**valid, "tenant_id": "8"})).status_code == 422
         for op, extra in (
             ("complete", {}),
             ("delete", {}),
@@ -623,14 +623,14 @@ async def test_web_forms_csrf_validation_and_mutations(monkeypatch):
             ("reschedule", {"scope": "occurrence", "timezone": "UTC", "due_date": "2099-01-01"}),
         ):
             response = await client.post(
-                f"/app/planner/1/{op}", data={"_csrf": "synthetic-csrf", "expected_version": "1", **extra}
+                f"/planner/1/{op}", data={"_csrf": "synthetic-csrf", "expected_version": "1", **extra}
             )
-            assert response.status_code == 303 and response.headers["location"] == "/app/planner"
+            assert response.status_code == 303 and response.headers["location"] == "/planner"
         assert (
-            await client.post("/app/planner/1/edit", data={"_csrf": "synthetic-csrf", "expected_version": "1"})
+            await client.post("/planner/1/edit", data={"_csrf": "synthetic-csrf", "expected_version": "1"})
         ).status_code == 422
         assert (
-            await client.post("/app/planner/1/delete", data={"_csrf": "synthetic-csrf", "expected_version": "true"})
+            await client.post("/planner/1/delete", data={"_csrf": "synthetic-csrf", "expected_version": "true"})
         ).status_code == 422
 
 
@@ -669,8 +669,8 @@ async def test_web_page_permissions_and_context(monkeypatch):
 
     monkeypatch.setattr(web, "render", render)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://unit.invalid") as client:
-        assert (await client.get("/app/planner?view=board")).json() == {"view": "board"}
-        assert (await client.get("/app/planner/1/edit")).status_code == 200
+        assert (await client.get("/planner?view=board")).json() == {"view": "board"}
+        assert (await client.get("/planner/1/edit")).status_code == 200
     assert not contexts[0][1]["can_create"] and contexts[1][1]["editing"].id == 1
 
 
@@ -884,8 +884,8 @@ def test_integrated_catalog_facade_rotation_and_navigation():
     }
     assert expected <= set(REGISTRY)
     nav = next(item for item in NAV_ITEMS if item.key == "planner")
-    assert nav.href == "/app/planner" and nav.required_permission == "planner.task.view" and nav.ready
-    assert section_of("/app/planner/1/edit").key == "planner"
+    assert nav.href == "/planner" and nav.required_permission == "planner.task.view" and nav.ready
+    assert section_of("/planner/1/edit").key == "planner"
 
 
 def test_public_app_registration_has_no_cron_namespace_overlap():
@@ -898,7 +898,7 @@ def test_public_app_registration_has_no_cron_namespace_overlap():
     app.include_router(web_router)
     paths = app.openapi()["paths"]
     assert "/api/v1/planner/tasks" in paths
-    assert "/app/planner/{task_id}/edit" in paths
+    assert "/planner/{task_id}/edit" in paths
     assert get_tool("planner_create").confirm
     assert get_tool("planner_create").required_permission == "planner.task.create"
     assert not get_tool("planner_list").confirm

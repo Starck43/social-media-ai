@@ -1,4 +1,4 @@
-"""Standalone regression tests for the `/app/jobs` queue-health signals.
+"""Standalone regression tests for the `/jobs` queue-health signals.
 
 Owner: python tests/test_jobs_queue_signals.py
 No application/DB/provider imports or route-server startup: `app/web/jobs.py` is

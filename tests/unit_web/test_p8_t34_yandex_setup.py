@@ -55,10 +55,10 @@ def test_yandex_setup_is_separate_from_mail_and_never_displays_secret():
         ),
     ]
     html = environment().get_template("web/settings.html").render(**ctx)
-    assert 'action="/app/settings/yandex-connections"' in html
+    assert 'action="/settings/yandex-connections"' in html
     assert 'name="oauth_token" type="password"' in html
     assert 'name="scope_ack"' in html and "может охватывать весь диск" in html
-    assert 'action="/app/settings/yandex-connections/91/browse"' in html
+    assert 'action="/settings/yandex-connections/91/browse"' in html
     assert 'value="session-bound-browse-token"' in html
     assert 'data-yandex-connection="91"' in html and 'data-workspace-connection="91"' not in html
     assert 'data-workspace-connection="92"' in html and 'data-yandex-connection="92"' not in html
@@ -83,4 +83,4 @@ def test_viewer_does_not_get_connection_form():
         )
     ]
     html = environment().get_template("web/settings.html").render(**ctx)
-    assert 'action="/app/settings/yandex-connections"' not in html
+    assert 'action="/settings/yandex-connections"' not in html

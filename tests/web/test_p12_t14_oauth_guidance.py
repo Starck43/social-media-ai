@@ -18,7 +18,7 @@ async def test_authorize_failure_is_safe_and_points_to_current_config(monkeypatc
     async with await _client() as client:
         user, tenant_id = await _register(client, "OAuth guidance test")
         try:
-            page = await client.get("/app/connections/vk/authorize")
+            page = await client.get("/connections/vk/authorize")
             assert page.status_code == 200
             assert "Не удалось начать авторизацию VK" in page.text
             assert "VK_APP_ID" in page.text

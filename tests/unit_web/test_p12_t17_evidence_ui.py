@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 ROOT = Path(__file__).resolve().parents[2]
-PAGES = ("knowledge", "documents", "communications", "followups", "cases")
+PAGES = ("knowledge", "documents", "followups", "cases")
 BOUNDARIES = ("cloud", "company", "local_only")
 
 
@@ -46,6 +46,27 @@ def test_filter_values_and_selection(page, boundary):
     assert not html.select('select[name="boundary"]')
 
 
+def test_communications_hides_boundary_filter_but_keeps_evidence_handoff():
+    row = {
+        "context_id": "11",
+        "context_type": "communication",
+        "title": "Stored communication",
+        "source_ref": "fixture://source/11",
+        "data_boundary": "company",
+        "acl_scope": "collection.source.view",
+        "excerpt": "Test-only evidence text",
+        "citation_anchor": "message 2",
+        "revision_hash": "sha256:fixture",
+        "extraction_limit_note": "",
+        "chat_url": "/web/chat?context_type=communication&context_id=11&boundary=company",
+    }
+    html = BeautifulSoup(render("communications", "company", rows=[row]), "html.parser")
+    assert not html.select("[data-popover-select]")
+    assert not html.select('label[for="evidence-boundary-trigger"]')
+    assert html.select_one('[data-evidence-trigger][data-evidence-boundary="company"]')
+    assert html.select_one('[data-evidence-chat-link][href*="boundary=company"]')
+
+
 def test_search_query_preserved_and_escaped():
     html = BeautifulSoup(render("knowledge", "company", q='<script>test & "x"</script>'), "html.parser")
     assert html.select_one('input[name="q"][type="hidden"]')["value"] == '<script>test & "x"</script>'
@@ -56,11 +77,11 @@ def test_search_query_preserved_and_escaped():
 @pytest.mark.parametrize(
     "page,target",
     [
-        ("knowledge", "/app/chat"),
-        ("documents", "/app/knowledge"),
-        ("communications", "/app/chat"),
-        ("followups", "/app/communications"),
-        ("cases", "/app/documents"),
+        ("knowledge", "/web/chat"),
+        ("documents", "/web/knowledge"),
+        ("communications", "/web/chat"),
+        ("followups", "/web/communications"),
+        ("cases", "/web/documents"),
     ],
 )
 def test_return_navigation(page, target):
@@ -89,7 +110,7 @@ def test_evidence_handoff_attributes_and_escape():
         revision_hash="hash",
         extraction_limit_note="",
         unsupported_terms_note="",
-        chat_url="/app/chat?context_type=document&context_id=27",
+        chat_url="/web/chat?context_type=document&context_id=27",
     )
     html = BeautifulSoup(render("documents", rows=[row]), "html.parser")
     trigger = html.select_one("[data-evidence-trigger]")

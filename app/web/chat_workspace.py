@@ -99,19 +99,19 @@ def task_snapshot(definition: dict, result: dict | None, *, can_view_results: bo
             latest["progress"] = {key: progress.get(key) for key in ("phase", "total", "completed", "updated_at")}
         if can_view_results:
             latest["analyses"] = [
-                {"title": row["title"], "url": f"/app/analytics/{row['id']}"} for row in result.get("analyses", [])[:3]
+                {"title": row["title"], "url": f"/analytics/{row['id']}"} for row in result.get("analyses", [])[:3]
             ]
     return {
         "id": task_id,
         "name": definition["name"][:160],
-        "task_url": f"/app/tasks/{task_id}",
+        "task_url": f"/tasks/{task_id}",
         "plan_status": definition.get("plan_status", "unavailable"),
         "plan": safe_plan,
         "latest": latest,
     }
 
 
-@router.get("/tasks/{task_id}")
+@router.get("/tasks/{task_id:int}")
 async def workspace_task(request: Request, task_id: int):
     denied = workspace_denied(request)
     if denied is not None:
@@ -345,15 +345,15 @@ def build_context_cards(scoped_context: dict | None) -> list[dict]:
     ctx_id = str(scoped_context.get("context_id") or scoped_context.get("id") or "")
     boundary = str(scoped_context.get("boundary") or scoped_context.get("data_boundary") or "cloud")
     route_map = {
-        "document": f"/app/documents/{scoped_context.get('id', ctx_id)}",
-        "communication": scoped_context.get("href") or "/app/communications",
-        "contact": scoped_context.get("href") or f"/app/contacts/{scoped_context.get('id', ctx_id)}",
-        "case": "/app/cases",
-        "followup": "/app/followups",
-        "knowledge": "/app/knowledge",
-        "task": scoped_context.get("href") or f"/app/tasks/{scoped_context.get('id', ctx_id)}",
+        "document": f"/documents/{scoped_context.get('id', ctx_id)}",
+        "communication": scoped_context.get("href") or "/communications",
+        "contact": scoped_context.get("href") or f"/contacts/{scoped_context.get('id', ctx_id)}",
+        "case": "/cases",
+        "followup": "/followups",
+        "knowledge": "/knowledge",
+        "task": scoped_context.get("href") or f"/tasks/{scoped_context.get('id', ctx_id)}",
     }
-    auth_url = route_map.get(kind, "/app/knowledge")
+    auth_url = route_map.get(kind, "/knowledge")
     card_type = "draft" if kind in {"document", "communication"} else "result"
     return [
         sanitize_card_payload(
@@ -399,7 +399,7 @@ def build_decision_cards(
         if context_key and target_ctx and context_key not in target_ctx:
             continue
         dec_id = item.get("id") or item.get("key") or "pending"
-        auth_url = str(item.get("authoritative_url") or item.get("href") or "/app/commands")
+        auth_url = str(item.get("authoritative_url") or item.get("href") or "/commands")
         cards.append(
             sanitize_card_payload(
                 {
@@ -438,7 +438,7 @@ def build_brief_card(items: list[dict] | None = None) -> dict | None:
                 "title": str(item.get("title") or "")[:160],
                 "reason": str(item.get("reason") or "")[:200],
                 "priority": str(item.get("priority") or "medium"),
-                "authoritative_url": str(item.get("route") or item.get("authoritative_url") or "/app/"),
+                "authoritative_url": str(item.get("route") or item.get("authoritative_url") or "/"),
                 "authoritative_ref": str(item.get("authoritative_ref") or item.get("key") or ""),
             }
         )
@@ -453,9 +453,9 @@ def build_brief_card(items: list[dict] | None = None) -> dict | None:
             "summary": f"Сигналов, требующих внимания: {len(safe_items)}",
             "items": safe_items,
             "authoritative_ref": "workspace:today",
-            "authoritative_url": "/app/?stay=1",
+            "authoritative_url": "/?stay=1",
             "actions": [
-                {"kind": "link", "label": "Открыть «Сегодня»", "href": "/app/?stay=1"},
+                {"kind": "link", "label": "Открыть «Сегодня»", "href": "/?stay=1"},
             ],
         }
     )
@@ -636,11 +636,11 @@ async def workspace_panel(
                                 "total_steps": delegated.get("total_steps") if isinstance(delegated, dict) else None,
                                 "can_cancel": bool(can_update_tasks and is_active),
                                 "cancel_url": (
-                                    f"/app/chat/workspace/tasks/{row.id}/cancel"
+                                    f"/chat/workspace/tasks/{row.id}/cancel"
                                     if (can_update_tasks and is_active)
                                     else None
                                 ),
-                                "task_url": f"/app/tasks/{row.id}",
+                                "task_url": f"/tasks/{row.id}",
                             }
                         )
                     )
@@ -664,7 +664,7 @@ async def workspace_panel(
                         "summary": "Ответьте «да» или «нет» в диалоге для продолжения.",
                         "status": "pending",
                         "authoritative_ref": f"agent_session:{session_id}",
-                        "authoritative_url": "/app/chat",
+                        "authoritative_url": "/chat",
                     }
                 )
             if isinstance(state.get("pending_attachment_confirmation"), dict):
@@ -675,7 +675,7 @@ async def workspace_panel(
                         "summary": "Подтвердите отправку крупного вложения в диалоге.",
                         "status": "pending",
                         "authoritative_ref": f"agent_session:{session_id}",
-                        "authoritative_url": "/app/chat",
+                        "authoritative_url": "/chat",
                     }
                 )
     except Exception:
@@ -720,7 +720,7 @@ async def workspace_panel(
                 triage_subject = str(triaged.get("subject") or f"Диалог #{resolved_tid}")
                 triage_reason = str(triaged.get("reason") or "")
                 auth_ref = str(triaged.get("authoritative_ref") or f"communication_thread:{resolved_tid}")
-                auth_href = str(triaged.get("authoritative_url") or f"/app/communications?thread_id={resolved_tid}")
+                auth_href = str(triaged.get("authoritative_url") or f"/communications?thread_id={resolved_tid}")
                 ctx_ref = str(resolved_context.get("ref") or auth_ref)
                 decisions.append(
                     {
@@ -760,7 +760,7 @@ async def workspace_panel(
                         "summary": str(pub.get("summary_label") or ""),
                         "status": "staged",
                         "authoritative_ref": f"attachment:{pub.get('id')}",
-                        "authoritative_url": "/app/chat",
+                        "authoritative_url": "/chat",
                     }
                 )
             )

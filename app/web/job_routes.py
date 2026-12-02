@@ -71,7 +71,7 @@ async def job_status(request: Request, job_id: int):
         summary["run_progress_html"] = str(
             templates.get_template("web/_run_progress.html").module.record_progress(view, compact=True)
         )
-        summary["task_url"] = f"/app/tasks/{task.id}" if task is not None else None
+        summary["task_url"] = f"/tasks/{task.id}" if task is not None else None
     return JSONResponse(summary)
 
 

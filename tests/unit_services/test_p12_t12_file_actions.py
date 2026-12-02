@@ -243,7 +243,7 @@ def test_template_escapes_inert_text_and_has_no_implicit_consent_or_scripts():
     rendered = env.get_template("web/file_workspace.html").render(
         file={"id": 4, "name": "<img src=x>"},
         connection_id=3,
-        action_url="/app/knowledge/files/4/workspace?connection_id=3",
+        action_url="/knowledge/files/4/workspace?connection_id=3",
         file_csrf="a" * 64,
         consent={"processing": False, "retention": False},
         records=[],
@@ -272,7 +272,7 @@ def test_content_authority_checks_scope_policy_and_reauthorization():
         meta,
         *[
             Column(n, Integer if n in ("id", "tenant_id", "connection_id") else String, primary_key=n == "id")
-            for n in ("id", "tenant_id", "connection_id", "root_key", "kind")
+            for n in ("id", "tenant_id", "connection_id", "root_key", "kind", "lifecycle_state")
         ],
     )
     mounts = Table(
@@ -426,7 +426,7 @@ def test_private_routes_are_post_csrf_scoped_and_recheck_consent():
 
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test.local") as c:
-            url = "/app/knowledge/files/4/workspace?connection_id=3"
+            url = "/knowledge/files/4/workspace?connection_id=3"
             page = await c.get(url)
             assert page.status_code == 200 and page.headers["cache-control"] == "no-store"
             assert "default-src 'none'" in page.headers["content-security-policy"]

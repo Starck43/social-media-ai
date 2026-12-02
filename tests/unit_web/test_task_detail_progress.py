@@ -151,7 +151,7 @@ async def test_retry_endpoint_accepts_analyze_task_without_unified_payload_flag(
     response = await tasks.task_retry_analysis(request, 21, token="valid")
 
     assert response.status_code == 302
-    assert response.headers["location"] == "/app/tasks/21"
+    assert response.headers["location"] == "/tasks/21"
 
 
 @pytest.mark.asyncio
@@ -297,11 +297,11 @@ def test_task_detail_template_renders_task_run_actions_and_progress_counters():
     page_source = (ROOT / "app/web/templates/web/task_detail.html").read_text()
     assert "return_to_detail" in page_source
     assert "Выполнить сейчас" in page_source
-    assert 'action="/app/tasks/{{ task.id }}/run-now"' in page_source
+    assert 'action="/tasks/{{ task.id }}/run-now"' in page_source
     progress_source = (ROOT / "app/web/templates/web/task_run_progress.html").read_text()
-    assert 'hx-get="/app/tasks/{{ task.id }}/latest-progress"' in progress_source
+    assert 'hx-get="/tasks/{{ task.id }}/latest-progress"' in progress_source
     assert "Повторить анализ" in progress_source
-    assert 'action="/app/tasks/{{ task.id }}/retry-analysis"' in progress_source
+    assert 'action="/tasks/{{ task.id }}/retry-analysis"' in progress_source
 
 
 def test_task_run_partial_shows_pre_run_status_scope_and_retry_only_for_prior_run():
@@ -364,7 +364,7 @@ def test_task_run_partial_keeps_all_run_content_inside_htmx_root():
     )
     assert output.index("3") < output.rfind("</div>")
     assert 'role="progressbar"' not in output
-    assert 'action="/app/tasks/21/retry-analysis"' in output
+    assert 'action="/tasks/21/retry-analysis"' in output
     assert "Сырые данные источников задачи" not in output
     assert "Общая очередь выбранных источников за период задачи" not in output
     assert "raw_backlog" not in output

@@ -40,6 +40,26 @@ messenger message
 (импорт `toolset` срабатывает по побочному эффекту). Схемы уходят в LLM как
 OpenAI function calling.
 
+### Canonical work tasks (`work_task_*`, P22-T07)
+
+The tools mirror `/api/v2/tasks` and the `worktasks` CLI one-to-one; the
+parity test fails when a surface gains an operation the others lack. Reads:
+`work_task_list`, `work_task_get`, `work_task_runs`, `work_task_results`, `work_task_actions`,
+`work_task_delete_preview`, `work_task_preview`, `work_task_decision_preview`,
+`work_task_resolve_legacy`. Confirmed writes: `work_task_create`,
+`work_task_edit`, `work_task_publish`, `work_task_complete`, `work_task_delete`, `work_task_run`,
+`work_task_decide`. Each is gated on `planner.task.view|create|update|delete` and
+passes one-use confirmation for the writes, exactly like `planner_create`.
+
+They return the service projection, not a copy: `actions` carries
+`work_status`, `latest_run`, `next_due_at`, the available action references and
+the actor-specific pending decisions. A refusal becomes
+`{"error", "code"}` (`work_task_unavailable`, `work_task_denied`,
+`work_task_stale`, `work_task_invalid_request`) instead of a raw exception.
+`work_task_run` requires `request_key`: the same key and revision replays the
+first receipt, a different revision under that key is refused.
+
+
 ### Permission gates (integrated foundation, PR #22)
 
 Runtime допускает только активного участника с привязанным активным User и
@@ -218,6 +238,10 @@ run). Автоматическая эволюция промптов **не пр
 
 ### Web chat
 
+P22 adds a global entry at `/chat` and private task conversations for user delegation and setup assistance on open tasks. The right sidebar selects the session rendered on the main page. Reuse `agent_sessions` and `agent_messages.session_id`; resolve the authorized user/workspace/session before loading history, pending confirmation or model context. [Task chat contract](../product/UNIVERSAL_TASKS.md#task-conversations)
+The progressive task editor hands unfinished settings to the same conversation. `work_task_get` returns the actor's `editor_draft`; `work_task_editor_draft` saves those settings without publishing or restoring payment consent. Core fields use `work_task_edit` and the current version. Publication uses preview/publish. Always reuse the task ID supplied by the conversation; report saved only after a successful tool result.
+
+
 `/app/chat` использует тот же runtime (`handle_web_message`), что и Telegram/MAX.
 Workspace разрешается `TenantUIMiddleware` из `tenant_users` web membership.
 Роль передаётся как `role_id` в `handle_web_message()`, permission checks
@@ -368,7 +392,8 @@ or whole-gate acceptance claim.
 
 ## Universal social task interface (P8-T29)
 
-Target contract: [universal tasks](AGENT_TASKS_PLAN.md#explicit-task-plans). Chat is
+For P22 tools, use the shared [task command contract](../product/UNIVERSAL_TASKS.md#shared-interfaces).
+The current [social task tools](AGENT_TASKS_PLAN.md#explicit-task-plans) support the P8 workflow. Chat is
 the primary workspace for the task lifecycle; dedicated pages remain directly
 accessible for source, scenario, task, schedule and digest management. Current
 chat task tools edit the same configuration as those pages; the permitted
@@ -379,7 +404,7 @@ gates intact. Chat can collect without analysis via
 request bounded progress/results via `task_result`; see the
 [field mapping and lifecycle](AGENT_TASKS_PLAN.md#chat-task-journey-p8-t39).
 The integrated foundation and its evidence are in
-[P8-T29](../tasks/p8-t29.md).
+[P8-T29](../audit/p8/p8-t29.md).
 
 ## General action ledger (P9-T08)
 

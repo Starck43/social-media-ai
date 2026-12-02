@@ -9,11 +9,9 @@ workspace web application and not an editor for every ORM table.
 
 ## Admin actor scope
 
-Analytics routes `/dashboard` and `/dashboard/*` use the same selected-workspace
-scope and membership action limits as SQLAdmin.
-
 `AdminScopeMiddleware` binds each `/admin/*` request to its fresh signed-in
-actor ([scope.py](../../app/admin/scope.py)). Console entry itself is the login
+actor ([scope.py](../../app/admin/scope.py)). Legacy `/dashboard*` URLs only
+redirect to `/` (P22-T31); no analytics page is served outside the console. Console entry itself is the login
 gate: only an active account whose **platform** role is `operator`, `admin` or
 `superuser` may sign in, so an ordinary invited client never reaches `/admin`
 at all ([authentication below](#authentication-and-platform-authority)). What
@@ -299,8 +297,8 @@ Additional restrictions:
 
 The main app's `PlatformScopeMiddleware` leaves infrastructure paths outside
 data scoping, while `/app` and `/api` have their own scope middleware. `/admin`
-and `/dashboard` are excluded from its operator bypass: `AdminScopeMiddleware`
-binds their requests to the actor ([actor scope](#admin-actor-scope)). Admin
+is excluded from its operator bypass: `AdminScopeMiddleware` binds its requests
+to the actor ([actor scope](#admin-actor-scope)). Admin
 listings use the validated selected membership for workspace rows and the actor's
 own personal catalogue. Users select the shared workspace through `/app`;
 console middleware rechecks membership before using it. Manual task actions
@@ -850,6 +848,8 @@ See [deletion audit](../agent/MODEL_DELETION.md) before changing cascade policie
 multi-select deletion as one atomic transaction.
 
 ## Universal social task parity (P8-T29)
+
+Under P22, admin exposes redacted run and connection diagnostics. Task mutations use the same authorized commands and confirmations as the workspace UI. [P22 interface contract](../product/UNIVERSAL_TASKS.md#shared-interfaces)
 
 Task plans follow the shared [task contract](../agent/AGENT_TASKS_PLAN.md#explicit-task-plans).
 Console forms do not edit collector/runtime evidence or secrets; Run now uses the

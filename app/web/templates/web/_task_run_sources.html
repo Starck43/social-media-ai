@@ -3,7 +3,7 @@
 <dd class="mt-1">
     {% for source in source_inventory %}
     <div class="task-source-item">
-        <a class="task-source-link" href="/app/sources/{{ source.source_id }}"><span class="task-source-color" style="--source-color:var(--run-source-{{ source.shade }},{{ source.color }})" aria-hidden="true"></span>{{ source.name }}</a>
+        <a class="task-source-link" href="/web/sources/{{ source.source_id }}"><span class="task-source-color" style="--source-color:var(--run-source-{{ source.shade }},{{ source.color }})" aria-hidden="true"></span>{{ source.name }}</a>
         {% if source.last_action %}<p class="task-source-action{% if source.failed %} task-source-action--failed{% endif %}">{{ source.last_action }}{% if source.code %} · {{ source.code }}{% endif %}</p>{% endif %}
     </div>
     {% endfor %}

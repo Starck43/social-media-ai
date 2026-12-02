@@ -24,7 +24,25 @@
 {% set assigned_member = available_members | selectattr('id', 'equalto', task.assignee_id) | first | default(none) %}
 {% set assigned_participant = participants | selectattr('user_id', 'equalto', task.assignee_id) | first | default(none) %}
 {% set collaborators = participants | selectattr('role', 'equalto', 'collaborator') | rejectattr('user_id', 'equalto', task.assignee_id) | map(attribute='username') | list %}
-<div class="task-editor task-editor--detail" data-task-card="{{ task.id }}">
+<div class="task-editor task-editor--detail"
+     data-task-card="{{ task.id }}"
+     data-object-context
+     data-context-type="page"
+     data-context-id="task:{{ task.id }}"
+     data-boundary="cloud"
+     data-context-title="Задача: {{ task.title }}">
+    <script type="application/json" data-dock-context-data>{{ {
+        "title": "Задача: " ~ task.title,
+        "context_type": "page",
+        "context_id": "task:" ~ task.id,
+        "boundary": "cloud",
+        "summary": task.status_label ~ (" · последний запуск: " ~ actions["latest_run"].status if actions.get("latest_run") else ""),
+        "suggestions": [
+            {"label": "План и шаги по задаче", "prompt": "Помоги составить чёткий план выполнения задачи «" ~ task.title ~ "» с учётом текущих параметров."},
+            {"label": "Что мешает выполнению?", "prompt": "Проверь ограничения, подключения и возможные риски по задаче «" ~ task.title ~ "»."},
+            {"label": "Итоги и следующий шаг", "prompt": "Подведи краткий итог по задаче «" ~ task.title ~ "» и предложи следующий шаг."}
+        ]
+    } | tojson }}</script>
     <section class="ui-card task-editor--panel" aria-label="Карточка задачи">
         <div class="task-editor-tags">
             <span{% if task.status == 'done' %} class="task-editor-status-complete"{% endif %}>{{ '✓ Задача закрыта' if task.status == 'done' else task.status_label }}</span>

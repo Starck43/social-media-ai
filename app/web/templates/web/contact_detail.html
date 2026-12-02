@@ -2,7 +2,23 @@
 {% block title %}Карточка контакта CRM — {{ card.title }}{% endblock %}
 {% block page_heading %}{{ card.title }}{% endblock %}
 {% block content %}
-<div class="space-y-6">
+<div class="space-y-6"
+     data-object-context
+     data-context-type="page"
+     data-context-id="contact:{{ card.external_id }}"
+     data-boundary="cloud"
+     data-context-title="{{ card.title }}">
+    <script type="application/json" data-dock-context-data>{{ {
+        "title": card.title,
+        "context_type": "page",
+        "context_id": "contact:" ~ card.external_id,
+        "boundary": "cloud",
+        "summary": "Сделок: " ~ card.deals_summary.total_count ~ " (открытых: " ~ card.deals_summary.open_count ~ ")",
+        "suggestions": [
+            {"label": "Сводка по контакту", "prompt": "Собери краткую сводку по контакту «" ~ card.title ~ "»: открытые сделки, ближайшие поводы и риски."},
+            {"label": "Идея следующего касания", "prompt": "Предложи уместный повод и текст следующего сообщения для контакта «" ~ card.title ~ "»."}
+        ]
+    } | tojson }}</script>
     <section class="ui-card space-y-4" aria-labelledby="crm-card-heading">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <div>

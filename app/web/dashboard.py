@@ -434,6 +434,20 @@ async def _today_projection_for_request(
     return {"today": snapshot}
 
 
+async def _recent_runs_24h(offer: dict) -> list[dict]:
+    """Rolling 24-hour canonical task runs (P22-T18); fails closed to empty list when unavailable."""
+    if not offer.get("tasks"):
+        return []
+    try:
+        from app.services.workspace.task_run_window import run_window
+
+        page = await run_window(hours=24, limit=6)
+        items = page.get("items") if isinstance(page, dict) else None
+        return list(items) if isinstance(items, list) else []
+    except Exception:
+        return []
+
+
 @router.get("/")
 async def dashboard(request: Request):
     tenant_id = getattr(request.state, "tenant_id", None)
@@ -461,6 +475,7 @@ async def dashboard(request: Request):
         if offer["tasks"]
         else []
     )
+    recent_runs_24h = await _recent_runs_24h(offer)
 
     pipeline = await _pipeline(filter_tenant_id if is_superuser else tenant_id, is_superuser, offer)
 
@@ -487,6 +502,7 @@ async def dashboard(request: Request):
         "web/dashboard.html",
         section="dashboard",
         recent_results=recent_results,
+        recent_runs_24h=recent_runs_24h,
         recent_tasks=recent_tasks,
         source_schedule_status_unknown=bool(offer["tasks"] and not offer["sources"]),
         pipeline=pipeline,

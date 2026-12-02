@@ -547,7 +547,12 @@ class TodayRepository:
         page_limit = min(limit * 3, 100)
         todo = await planner_service.list(limit=page_limit, status="todo")
         in_progress = await planner_service.list(limit=page_limit, status="in_progress")
-        active = sorted(todo["items"] + in_progress["items"], key=lambda item: item.id, reverse=True)[:page_limit]
+        done = await planner_service.list(limit=page_limit, status="done")
+        active = sorted(
+            todo["items"] + in_progress["items"] + done["items"],
+            key=lambda item: item.id,
+            reverse=True,
+        )[:page_limit]
         return [SimpleNamespace(tenant_id=workspace_id, **task.model_dump()) for task in active]
 
     async def planner_schedule(self, task_id: int):
@@ -584,7 +589,7 @@ class TodayRepository:
         *,
         user_id: int | None = None,
     ) -> list[Any]:
-        from app.models import MessageThread, ThreadTriageDecision
+        from app.models import MessageThread, ThreadTriageDecision, UnifiedMessage
 
         threads = list(
             await MessageThread.objects.filter(
@@ -594,6 +599,35 @@ class TodayRepository:
             .order_by(MessageThread.id.desc())
             .limit(limit * 3)
         )
+        if threads:
+            thread_ids = [int(th.id) for th in threads if _positive_int(getattr(th, "id", None))]
+            if thread_ids:
+                try:
+                    inbound_rows = (
+                        await UnifiedMessage.objects.filter(
+                            tenant_id=workspace_id,
+                            thread_id__in=thread_ids,
+                            direction="inbound",
+                        )
+                        .order_by(UnifiedMessage.id.desc())
+                        .limit(limit * 6)
+                    )
+                    latest_by_thread: dict[int, Any] = {}
+                    for msg in inbound_rows:
+                        tid = getattr(msg, "thread_id", None)
+                        if _positive_int(tid) and int(tid) not in latest_by_thread:
+                            latest_by_thread[int(tid)] = msg
+                    for th in threads:
+                        tid = getattr(th, "id", None)
+                        if _positive_int(tid) and int(tid) in latest_by_thread:
+                            msg = latest_by_thread[int(tid)]
+                            th.latest_inbound_message_id = getattr(msg, "id", None)
+                            th.latest_inbound_sender = getattr(msg, "sender_encrypted", None) or ""
+                            th.latest_inbound_text = (
+                                getattr(msg, "body_encrypted", None) or getattr(msg, "body_preview", None) or ""
+                            )[:400]
+                except Exception:
+                    pass
         if threads and _positive_int(user_id):
             try:
                 uid = int(user_id)
@@ -710,6 +744,7 @@ class TodayProjection:
         payload: dict[str, Any] = {
             "lines": [],
             "notices": [],
+            "warnings": [],
             "chat_url": "/chat",
             "digests_url": "/digests/morning",
             "generated_at": "",
@@ -748,6 +783,16 @@ class TodayProjection:
         payload["notices"] = (
             [str(row) for row in notices if isinstance(row, str)][:3] if isinstance(notices, list) else []
         )
+        attention_items = (context or {}).get("attention") or []
+        payload["warnings"] = [
+            {
+                "label": str(item.get("title") or "Требуется внимание"),
+                "href": "#today-attention",
+                "item_key": str(item.get("item_key") or ""),
+            }
+            for item in attention_items
+            if isinstance(item, dict) and item.get("kind") in {"personal_connection", "workspace_connection"}
+        ][:4]
         payload["coverage"] = str(brief_data.get("marker_label") or "Охват ограничен сохранёнными результатами.")
 
         item = {
@@ -795,6 +840,14 @@ class TodayProjection:
                     if status_name not in {"PENDING", "APPROVED"}:
                         continue
                     cap = str(getattr(row, "capability", None) or "social.legacy")
+                    raw_payload = getattr(row, "payload", None)
+                    payload_dict = raw_payload if isinstance(raw_payload, dict) else {}
+                    recipient = str(
+                        payload_dict.get("destination_id")
+                        or payload_dict.get("recipient")
+                        or ("Рабочий чат" if "telegram" in cap else "Рабочее пространство")
+                    )[:120]
+                    preview_text = str(payload_dict.get("text") or "")[:300]
                     action_items.append(
                         {
                             "item_key": f"decision:action:{self.workspace_id}:{row.id}",
@@ -806,6 +859,12 @@ class TodayProjection:
                                 if status_name == "PENDING"
                                 else "Подтверждено, ожидает запуска"
                             ),
+                            "origin_label": f"Результат агента · {cap}",
+                            "recipient": recipient,
+                            "preview_text": preview_text,
+                            "payload_hash": str(getattr(row, "payload_hash", None) or ""),
+                            "approve_url": f"/web/actions/{row.id}/approve" if status_name == "PENDING" else "",
+                            "reject_url": f"/web/actions/{row.id}/reject",
                             "status_label": "Ждёт подтверждения" if status_name == "PENDING" else "Готово к запуску",
                             "href": f"/actions/{row.id}",
                             "chat_url": "/chat?" + urlencode({"action_id": row.id}),
@@ -844,6 +903,13 @@ class TodayProjection:
                             "id": decision["id"],
                             "title": decision["title"],
                             "summary": decision["summary"],
+                            "origin_label": "Запрос на согласование",
+                            "recipient": str(
+                                decision.get("target_label") or decision.get("channel") or "Рабочее пространство"
+                            )[:120],
+                            "preview_text": str(decision.get("summary") or "")[:300],
+                            "approve_url": f"/web/commands/{decision['id']}/approve",
+                            "reject_url": f"/web/commands/{decision['id']}/reject",
                             "status_label": decision["status_label"],
                             "href": "/commands",
                             "authoritative_url": decision["authoritative_url"],
@@ -884,6 +950,9 @@ class TodayProjection:
                             "id": out.id,
                             "title": subj,
                             "summary": "Подготовлено к отправке — ожидает проверки и одобрения",
+                            "origin_label": "Исходящее сообщение",
+                            "recipient": str(getattr(out, "recipient_encrypted", None) or "Получатель")[:120],
+                            "preview_text": "",
                             "status_label": "Черновик исходящего",
                             "href": "/communications?tab=outbox",
                             "chat_url": "/chat",
@@ -936,8 +1005,26 @@ class TodayProjection:
                     if not is_own and (self.scope == "mine" or not is_mgr):
                         continue
                     status = str(getattr(ptask, "status", "todo")).lower()
-                    if status not in {"todo", "in_progress"}:
+                    if status not in {"todo", "in_progress", "done"}:
                         continue
+                    is_done = status == "done"
+                    if is_done:
+                        if not is_own:
+                            continue
+                        completed_raw = getattr(ptask, "completed_at", None) or getattr(ptask, "updated_at", None)
+                        if isinstance(completed_raw, datetime):
+                            completed_dt = (
+                                completed_raw.astimezone(self.now.tzinfo)
+                                if completed_raw.tzinfo is not None and self.now.tzinfo is not None
+                                else completed_raw
+                            )
+                            completed_day = completed_dt.date()
+                        elif isinstance(completed_raw, date):
+                            completed_day = completed_raw
+                        else:
+                            completed_day = None
+                        if completed_day != today_date:
+                            continue
                     source_unavail = False
                     schedule = ptask
                     if getattr(ptask, "recurrence_source", "planner") != "planner":
@@ -950,9 +1037,9 @@ class TodayProjection:
                     due_d = getattr(schedule, "due_date", None)
                     due_at = getattr(schedule, "due_at", None)
                     due_day = due_d or (due_at.date() if isinstance(due_at, datetime) else None)
-                    if due_day is not None and due_day > today_date:
+                    if not is_done and due_day is not None and due_day > today_date:
                         continue
-                    is_overdue = due_day is not None and due_day < today_date
+                    is_overdue = not is_done and due_day is not None and due_day < today_date
                     title = str(
                         getattr(ptask, "title_encrypted", None)
                         or getattr(ptask, "title", None)
@@ -964,16 +1051,28 @@ class TodayProjection:
                             "kind": "planner_task",
                             "id": ptask.id,
                             "title": title,
+                            "is_done": is_done,
                             "summary": (
-                                f"Просрочено ({due_day.isoformat()})"
-                                if is_overdue
-                                else ("Запланировано на сегодня" if due_day == today_date else "В плане к выполнению")
+                                "✓ Закрыта сегодня"
+                                if is_done
+                                else (
+                                    f"Просрочено ({due_day.isoformat()})"
+                                    if is_overdue
+                                    else (
+                                        "Запланировано на сегодня" if due_day == today_date else "В плане к выполнению"
+                                    )
+                                )
                             ),
                             "status_label": (
-                                "Источник недоступен"
-                                if source_unavail
-                                else ("Просрочено" if is_overdue else "В работе")
+                                "Закрыта сегодня"
+                                if is_done
+                                else (
+                                    "Источник недоступен"
+                                    if source_unavail
+                                    else ("Просрочено" if is_overdue else "В работе")
+                                )
                             ),
+                            "action_label": "Открыть →",
                             "href": f"/planner/{ptask.id}/edit",
                             "chat_url": "/chat",
                             "created_at": _iso_or_empty(due_at or due_d),
@@ -1003,6 +1102,7 @@ class TodayProjection:
                             "title": title,
                             "summary": str(getattr(fup, "excerpt", None) or "Контроль договорённости")[:180],
                             "status_label": "Договорённость",
+                            "action_label": "Открыть →",
                             "href": "/followups",
                             "chat_url": "/chat?"
                             + urlencode(
@@ -1060,6 +1160,7 @@ class TodayProjection:
                                 else f"Расписание пространства · следующий запуск: {_iso_or_empty(next_run)}"
                             ),
                             "status_label": "Ожидает запуска" if is_due else "По расписанию",
+                            "action_label": "Открыть →",
                             "href": f"/tasks/{tid}",
                             "chat_url": "/chat?"
                             + urlencode({"context_type": "task", "context_id": str(tid), "boundary": "cloud"}),
@@ -1147,6 +1248,16 @@ class TodayProjection:
                         "id": th.id,
                         "channel": channel,
                         "title": subject,
+                        "sender_name": str(
+                            getattr(th, "sender_display", None) or getattr(th, "latest_inbound_sender", None) or subject
+                        )[:120],
+                        "inbound_message_id": getattr(th, "latest_inbound_message_id", None)
+                        or getattr(th, "inbound_message_id", None),
+                        "inbound_text": str(
+                            getattr(th, "latest_inbound_text", None) or getattr(th, "inbound_text", None) or ""
+                        )[:400],
+                        "reply_url": "/web/communications/reply",
+                        "action_label": "Ответить",
                         "summary": f"Канал: {channel.upper()} · Непрочитанных: {unread} · {triaged.category_label}: {triaged.reason}",
                         "status_label": triaged.category_label,
                         "status_tone": {
@@ -1464,9 +1575,7 @@ class TodayProjection:
                     "title": str(res.get("title") or "Результат"),
                     "summary": str(res.get("summary") or ""),
                     "href": str(res.get("href") or ("/digests" if kind == "digest" else f"/analytics/{rid}")),
-                    "chat_url": (
-                        "/chat?" + urlencode({"result_id": str(rid)}) if kind == "analysis" else "/chat"
-                    ),
+                    "chat_url": ("/chat?" + urlencode({"result_id": str(rid)}) if kind == "analysis" else "/chat"),
                     "created_at": _iso_or_empty(res.get("created_at")),
                     "source_name": res.get("source_name"),
                     "period_label": res.get("period_label"),

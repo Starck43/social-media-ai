@@ -1,0 +1,195 @@
+/* Today dashboard interactive drawers: quick reply (with draft retention) and decision review. */
+(() => {
+  const DRAFT_KEY_PREFIX = 'today-reply-draft:';
+  const memDrafts = new Map();
+
+  function loadDraft(threadId) {
+    if (memDrafts.has(threadId)) return memDrafts.get(threadId) || '';
+    try {
+      return sessionStorage.getItem(DRAFT_KEY_PREFIX + threadId) || '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function saveDraft(threadId, value) {
+    memDrafts.set(threadId, value);
+    try {
+      if (value) sessionStorage.setItem(DRAFT_KEY_PREFIX + threadId, value);
+      else sessionStorage.removeItem(DRAFT_KEY_PREFIX + threadId);
+    } catch (_) {
+      /* ignore storage quota/privacy mode errors */
+    }
+  }
+
+  function wireDialogClose(dialog) {
+    if (!dialog || dialog.dataset.wired) return;
+    dialog.dataset.wired = '1';
+    dialog.addEventListener('click', (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+    dialog.querySelectorAll('[data-today-dialog-close]').forEach((btn) => {
+      btn.addEventListener('click', () => dialog.close());
+    });
+  }
+
+  document.addEventListener('click', (event) => {
+    const warnLink = event.target.closest('[data-today-brief-warning]');
+    if (warnLink) {
+      const target = document.getElementById('today-attention');
+      if (target) {
+        event.preventDefault();
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.focus({ preventScroll: true });
+      }
+      return;
+    }
+
+    const replyTrigger = event.target.closest('[data-today-reply-open]');
+    if (replyTrigger) {
+      const drawer = document.getElementById('today-reply-drawer');
+      if (!drawer) return;
+      wireDialogClose(drawer);
+      const tid = replyTrigger.dataset.threadId || '';
+      const inboundId = replyTrigger.dataset.inboundId || '';
+      const sender = replyTrigger.dataset.sender || '';
+      const channel = replyTrigger.dataset.channel || '';
+      const subject = replyTrigger.dataset.subject || '';
+      const inboundText = replyTrigger.dataset.inboundText || '';
+      const threadHref = replyTrigger.dataset.threadHref || '/web/communications';
+      const replyUrl = replyTrigger.dataset.replyUrl || '/web/communications/reply';
+
+      drawer.querySelector('[data-reply-sender]').textContent = sender || subject;
+      drawer.querySelector('[data-reply-meta]').textContent = [channel.toUpperCase(), subject].filter(Boolean).join(' · ');
+      const bubble = drawer.querySelector('[data-reply-inbound]');
+      if (bubble) {
+        bubble.textContent = inboundText || 'Откройте диалог, чтобы просмотреть полную переписку.';
+      }
+      const form = drawer.querySelector('[data-today-reply-form]');
+      const textarea = drawer.querySelector('#today-reply-text');
+      const status = drawer.querySelector('[data-today-reply-status]');
+      const submitBtn = form ? form.querySelector('button[type="submit"]') : null;
+      const openLink = drawer.querySelector('[data-reply-thread-link]');
+      if (openLink) openLink.href = threadHref;
+      if (form) {
+        form.action = replyUrl;
+        form.dataset.threadId = tid;
+        delete form.dataset.draftRequestKey;
+        form.querySelector('input[name="thread_id"]').value = tid;
+        form.querySelector('input[name="inbound_message_id"]').value = inboundId;
+        form.querySelector('input[name="subject"]').value = subject;
+      }
+      if (textarea) textarea.value = loadDraft(tid);
+      if (status) status.replaceChildren();
+      if (submitBtn) submitBtn.disabled = !inboundId;
+      drawer.showModal();
+      if (textarea) textarea.focus();
+      return;
+    }
+
+    const decisionTrigger = event.target.closest('[data-today-decision-review]');
+    if (decisionTrigger) {
+      const dialog = document.getElementById('today-decision-dialog');
+      if (!dialog) return;
+      wireDialogClose(dialog);
+      const title = decisionTrigger.dataset.title || 'Согласовать действие?';
+      const origin = decisionTrigger.dataset.origin || 'Результат агента';
+      const recipient = decisionTrigger.dataset.recipient || 'Не указан';
+      const preview = decisionTrigger.dataset.preview || decisionTrigger.dataset.summary || '';
+      const approveUrl = decisionTrigger.dataset.approveUrl || '';
+      const rejectUrl = decisionTrigger.dataset.rejectUrl || '';
+      const payloadHash = decisionTrigger.dataset.payloadHash || '';
+      const fallbackHref = decisionTrigger.dataset.href || '/web/commands';
+
+      dialog.querySelector('[data-decision-origin]').textContent = origin;
+      dialog.querySelector('[data-decision-title]').textContent = title;
+      dialog.querySelector('[data-decision-recipient]').textContent = recipient;
+      dialog.querySelector('[data-decision-preview]').textContent = preview;
+
+      const approveForm = dialog.querySelector('[data-decision-approve-form]');
+      const rejectForm = dialog.querySelector('[data-decision-reject-form]');
+      const fallbackLink = dialog.querySelector('[data-decision-fallback-link]');
+      if (approveUrl && approveForm) {
+        approveForm.action = approveUrl;
+        approveForm.hidden = false;
+        const hashInput = approveForm.querySelector('input[name="payload_hash"]');
+        if (hashInput) {
+          hashInput.value = payloadHash;
+          hashInput.disabled = !payloadHash;
+        }
+      } else if (approveForm) {
+        approveForm.hidden = true;
+      }
+      if (rejectUrl && rejectForm) {
+        rejectForm.action = rejectUrl;
+        rejectForm.hidden = false;
+      } else if (rejectForm) {
+        rejectForm.hidden = true;
+      }
+      if (fallbackLink) {
+        fallbackLink.href = fallbackHref;
+        fallbackLink.hidden = Boolean(approveUrl);
+      }
+      dialog.showModal();
+    }
+  });
+
+  document.addEventListener('input', (event) => {
+    const textarea = event.target.closest('#today-reply-text');
+    if (!textarea) return;
+    const form = textarea.closest('[data-today-reply-form]');
+    if (form && form.dataset.threadId) {
+      saveDraft(form.dataset.threadId, textarea.value);
+    }
+  });
+
+  document.addEventListener('submit', async (event) => {
+    const form = event.target.closest('[data-today-reply-form]');
+    if (!form) return;
+    event.preventDefault();
+    const tid = form.dataset.threadId || '';
+    const textarea = form.querySelector('#today-reply-text');
+    const status = form.querySelector('[data-today-reply-status]');
+    const button = form.querySelector('button[type="submit"]');
+    if (!textarea || !status || !button || button.disabled) return;
+
+    const text = textarea.value.trim();
+    if (!text) return;
+    saveDraft(tid, textarea.value);
+    button.disabled = true;
+    status.replaceChildren();
+    status.textContent = 'Создаём черновик ответа…';
+
+    try {
+      if (!form.dataset.draftRequestKey) form.dataset.draftRequestKey = crypto.randomUUID();
+      const data = new FormData(form);
+      data.set('idempotency_key', form.dataset.draftRequestKey);
+      const response = await fetch(form.action, {
+        method: 'POST',
+        body: data,
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+      });
+      if (response.status === 201) {
+        saveDraft(tid, '');
+        status.textContent = 'Черновик ответа создан и передан на согласование. ';
+        const link = document.createElement('a');
+        link.href = '/web/communications?tab=outbox';
+        link.textContent = 'Открыть исходящие →';
+        link.className = 'underline';
+        status.append(link);
+        return;
+      }
+      if (response.status === 401 || response.status === 403) {
+        status.textContent = 'Черновик сохранён. Требуется повторная авторизация или проверка доступа.';
+      } else if (response.status === 404) {
+        status.textContent = 'Черновик сохранён: исходное сообщение или контакт недоступны.';
+      } else {
+        status.textContent = 'Черновик сохранён: не удалось отправить ответ. Повторите попытку.';
+      }
+    } catch (_) {
+      status.textContent = 'Черновик сохранён: ошибка сети при отправке.';
+    }
+    button.disabled = false;
+  });
+})();

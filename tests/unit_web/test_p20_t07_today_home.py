@@ -272,7 +272,8 @@ async def test_today_section_order_and_empty_workspace():
         assert snap["by_key"][key]["items"] == []
 
     html = _render_dashboard(snap, perms=perms)
-    offsets = [html.index(f'data-today-section="{key}"') for key in TODAY_SECTION_ORDER]
+    rendered_order = ("brief", "recent_results", "today_plan", "awaiting_reply", "decisions", "attention")
+    offsets = [html.index(f'data-today-section="{key}"') for key in rendered_order]
     assert offsets == sorted(offsets)
 
 
@@ -742,7 +743,7 @@ async def test_start_page_selection_and_safe_fallback():
     assert res_ok == {
         "preferred_key": "planner",
         "effective_key": "planner",
-        "href": "/planner",
+        "href": "/web/planner",
         "fell_back": False,
     }
 
@@ -756,7 +757,7 @@ async def test_start_page_selection_and_safe_fallback():
         req_default, 7, req_default.state.web_user, perms_with_planner, []
     )
     assert "redirect" in outcome_redirect
-    assert outcome_redirect["redirect"].headers["location"] == "/planner"
+    assert outcome_redirect["redirect"].headers["location"] == "/web/planner"
 
     # Explicit ?view=today stays on «Сегодня» even when start_page is 'planner'
     req_explicit = NS(
@@ -974,5 +975,5 @@ async def test_settings_account_start_page_template_and_route():
         current_start_page="communications",
     )
     assert "data-settings-start-page" in html
-    assert 'action="/settings/start-page"' in html
+    assert 'action="/web/settings/start-page"' in html
     assert '<option value="communications" selected>' in html

@@ -401,8 +401,17 @@
 }
 
 /* Pills become instrument stamps. */
+.ui-shell .chat-quick-replies { gap: 6px; margin-top: 6px; }
+.ui-shell .chat-quick-reply {
+    min-height: 28px;
+    padding: 3px 10px;
+    font-size: 12px;
+    line-height: 1.35;
+    border-radius: var(--cn-radius-sm);
+    max-width: 100%;
+    text-align: left;
+}
 .ui-shell .chat-suggestions button,
-.ui-shell .chat-quick-reply,
 .ui-shell .chat-thinking {
     border-radius: var(--cn-radius-sm);
 }

@@ -12,10 +12,10 @@
         {% if single %}data-task-chat-conversation="{{ conversation_value }}"{% endif %}
         aria-labelledby="task-chat-title">
     <header class="shell-dialog-heading">
-        <div class="min-w-0">
+        <div class="min-w-0 flex-1">
             <h2 id="task-chat-title">Разговор по задаче</h2>
-            <p class="chat-conversation-meta">
-                <span data-task-chat-task>{{ single.title if single else '' }}</span>
+            <p class="chat-conversation-meta truncate">
+                <span data-task-chat-task title="{{ single.title if single else '' }}">{{ single.title if single else '' }}</span>
                 {% if single and single.scenario|default('') %}<span> · {{ single.scenario }}</span>{% endif %}
                 {% if single and single.step|default('') %}<span> · шаг: {{ single.step }}</span>{% endif %}
             </p>

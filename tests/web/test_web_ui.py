@@ -140,6 +140,26 @@ async def test_login_page_reachable_without_session(client: AsyncClient) -> None
     assert 'name="username"' in resp.text
 
 
+async def test_dependency_probes_skip_web_auth(client: AsyncClient) -> None:
+    """Monitors reach `/livez` and `/readyz` without a session or redirect.
+
+    The deploy gate treats a followed redirect to `/login` as healthy, so a
+    redirect here would make the readiness check pass without probing the DB.
+    """
+    for path in ("/livez", "/readyz"):
+        probe = await client.get(path, follow_redirects=False)
+        assert probe.status_code == 200, path
+        assert probe.headers.get("cache-control") == "no-store"
+        assert probe.json()["status"] == "ok"
+
+
+async def test_runtime_probe_stays_private(client: AsyncClient) -> None:
+    """`/runtimez` reports host presence and must stay behind the session."""
+    probe = await client.get("/runtimez", follow_redirects=False)
+    assert probe.status_code == 302
+    assert probe.headers["location"].startswith("/login?next=")
+
+
 async def test_invalid_credentials_return_400(client: AsyncClient) -> None:
     token = await _csrf(client, "/login")
     resp = await client.post("/login", data={"username": _name("nope"), "password": "whatever12", "_csrf": token})

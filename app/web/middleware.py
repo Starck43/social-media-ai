@@ -40,6 +40,11 @@ from .perms import WebPerms
 # and never reads `request.state.web_user`; wrapping it here answered
 # `/admin/login` with the web sign-in redirect and made the console unreachable.
 SKIP_PREFIXES = ("/static/", "/api/", "/health", "/docs", "/redoc", "/openapi", "/admin/")
+# Dependency probes share `/health`'s exemption: a monitor or the deploy gate
+# cannot hold a web session, and a redirect to `/login` would report 200
+# readiness without ever running the DB probe. Exact matches only, so
+# `/runtimez` and any future operator diagnostics stay behind the session.
+PROBE_PATHS = frozenset({"/livez", "/readyz"})
 # Pages reachable without an authenticated session.
 PUBLIC_PATHS = frozenset({"/login", "/register", "/web/login", "/web/register"})
 # Pages reachable while logged in but without any workspace membership.
@@ -71,7 +76,13 @@ class TenantUIMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path = scope.get("path", "")
-        if scope["type"] != "http" or path == "/" or path == "/admin" or path.startswith(SKIP_PREFIXES):
+        if (
+            scope["type"] != "http"
+            or path == "/"
+            or path == "/admin"
+            or path in PROBE_PATHS
+            or path.startswith(SKIP_PREFIXES)
+        ):
             await self.app(scope, receive, send)
             return
 

@@ -27,7 +27,7 @@
 17. [P20-T18](../audit/p20/p20-t18.md) — **DONE 2026-11-20**, responsive scenario cards, filtered links to related tasks, and source coverage in task run details. Accepted `233d9f98291342b787f3c101ff814de13f0829cf`.
 
 18. [P20-T19](../audit/p20/p20-t19.md) — **DONE 2026-12-02**, aligned Chat, Inbox, and Tasks controls/composer/popovers/tokens with the workspace prototype, restricted quick commands to `/chat` general view, guarded modal/embedded iframes, and fixed task-assist prompt & confirmations. Accepted `fcb1122572581332ab8cf442af3a8f1efb76e32c`.
-19. [P20-T20](../tasks/p20-t20.md) — deliver the prototype layout with a full-width brief, result-linked decisions and a separate quick reply list.
+19. [P20-T20](../audit/p20/p20-t20.md) — **DONE 2026-12-02**, delivered the Today prototype layout with a full-width brief linking connection warnings to recovery actions, rolling 24h runs with run anchors, result-linked decision review dialog, separate quick reply list/drawer retaining drafts on failure, and completed personal tasks in local timezone while preserving read-side `needs_action` and `by_key` aliases. Accepted `73a4480a9df2ccf24c958894dc65432e8893b587`.
 
 ## Waves
 

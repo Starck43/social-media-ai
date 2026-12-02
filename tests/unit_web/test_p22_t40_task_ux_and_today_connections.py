@@ -12,6 +12,7 @@ import pytest
 from jinja2 import ChoiceLoader, Environment, FileSystemLoader
 
 ROOT = Path(__file__).resolve().parents[2]
+__source_only__ = True
 
 
 def _templates() -> Environment:
@@ -144,6 +145,21 @@ def test_task_edit_header_tabs_dissolved_manage_single_setup_and_conditional_age
     assert 'data-hub-tab-btn="agent"' not in html_with_scenario
     assert 'action="/web/tasks/9/close/preview"' in html_with_scenario
     assert 'action="/web/tasks/9/delete/preview"' in html_with_scenario
+
+    # 2b. Scheduled task WITHOUT scenario (trigger present, has_scenario=False) MUST keep "Поручить агенту"
+    sched_ctx = _detail_ctx(has_scenario=False)
+    sched_ctx["task"]["trigger"] = {"enabled": True, "cron": "0 9 * * *", "timezone": "Europe/Moscow"}
+    html_sched_no_scenario = env.get_template("web/task_hub_detail.html").render(**sched_ctx)
+    assert "Поручить агенту" in html_sched_no_scenario
+
+    # 2c. Non-editable viewer with agent delegation: agent tab is default and edit summary pane stays hidden
+    ro_ctx = _detail_ctx(has_scenario=False)
+    ro_ctx["can_manage"] = False
+    html_ro = env.get_template("web/task_hub_detail.html").render(**ro_ctx)
+    assert 'data-hub-tab-btn="agent"' in html_ro
+    assert 'aria-selected="true"' in html_ro
+    assert '<div class="task-drawer-pane" id="task-editor-summary" data-hub-tab-pane="edit" hidden>' in html_ro
+    assert '<div class="task-drawer-pane" data-hub-tab-pane="agent" >' in html_ro
 
     # 3. Closed task hides "Завершить задачу" and "Поручить агенту", retains delete + reopen
     html_closed = env.get_template("web/task_hub_detail.html").render(**_detail_ctx(closed=True))
@@ -292,6 +308,21 @@ async def test_embedded_save_stays_in_modal_and_automation_opens_directly_on_typ
         assert 'data-initial-step="type"' in res_auto.text
         assert 'name="task_type"' in res_auto.text
 
+        # 4. Embedded delete confirmation closes parent modal via postMessage instead of rendering /web/tasks inside iframe
+        from app.services.commands import task_deletion as td_mod
+
+        async def _fake_delete_confirm(*_a, **_k):
+            return None
+
+        monkeypatch.setattr(td_mod.task_deletion_service, "confirm", _fake_delete_confirm)
+        res_del = await client.post(
+            "/web/tasks/9/delete",
+            data={"_csrf": "ok", "confirmation": "tok", "scope": "occurrence", "confirm": "yes", "embedded": "1"},
+            follow_redirects=False,
+        )
+        assert res_del.status_code == 200
+        assert "task-editor-close" in res_del.text
+
 
 @pytest.mark.asyncio
 async def test_today_connections_show_real_social_and_mail_status_and_clean_rows():
@@ -434,6 +465,22 @@ def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
         thread_id=None,
     )
 
+    confirm_delete_html = env.get_template("web/task_hub_confirm.html").render(
+        **_common_ctx(),
+        section="tasks",
+        request=NS(query_params={"embedded": "1"}, url=NS(path="/web/tasks/9/delete/preview")),
+        task_id=9,
+        kind="delete",
+        heading="Удалить задачу?",
+        description="Задача будет скрыта.",
+        lines={"Задач в серии": 1},
+        action="/web/tasks/9/delete",
+        confirmation="tok",
+        submit="Удалить задачу",
+        delete_scope="occurrence",
+        embedded_editor=True,
+    )
+
     static_files = {
         "/static/css/ui.css": ("text/css", ROOT / "app/static/css/ui.css"),
         "/static/css/theme.css": ("text/css", ROOT / "app/static/css/theme.css"),
@@ -463,6 +510,18 @@ def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
                         "<script>window.location.replace("
                         '"http://test.local/web/tasks/9?embedded=1&edit=1&saved=1#task-editor-summary"'
                         ");</script>"
+                    ),
+                )
+            elif "/web/tasks/9/delete/preview" in url and route.request.method == "POST":
+                route.fulfill(status=200, content_type="text/html; charset=utf-8", body=confirm_delete_html)
+            elif "/tasks/9/delete" in url and route.request.method == "POST":
+                route.fulfill(
+                    status=200,
+                    content_type="text/html; charset=utf-8",
+                    body=(
+                        "<!doctype html><html><body><script>"
+                        "if(window.parent!==window){window.parent.postMessage({type:'task-editor-close',refresh:true},window.location.origin);}"
+                        "</script></body></html>"
                     ),
                 )
             elif "/web/tasks/9/automation" in url:
@@ -544,5 +603,15 @@ def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
         dialog.wait_for(state="visible")
         iframe.locator('a:has-text("Мастер настройки")').click()
         iframe.locator('input[name="task_type"][value="social"]').wait_for(state="visible")
+
+        # D. Item 7: delete confirmation inside modal closes dialog cleanly without trapping /web/tasks in iframe
+        page.goto("http://test.local/web/tasks", wait_until="load")
+        page.locator("#task-actions-9-trigger").click()
+        page.locator('[data-task-quick-cmd="edit"]').first.click()
+        dialog.wait_for(state="visible")
+        iframe.locator('form[action^="/web/tasks/9/delete/preview"] button[type="submit"]').click()
+        iframe.locator('#confirm-title:has-text("Удалить задачу?")').wait_for(state="visible")
+        iframe.locator('form[action^="/web/tasks/9/delete"] button[type="submit"]').click()
+        dialog.wait_for(state="hidden")
 
         browser.close()

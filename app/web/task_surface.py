@@ -6,7 +6,7 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Form, HTTPException, Path, Query, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from app.core.permissions import get_current_user, has_permission
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
@@ -422,6 +422,13 @@ async def task_hub_delete(
     except (PlannerConflict, ValueError):
         raise HTTPException(409, "Подтверждение устарело; повторите удаление") from None
     add_flash(request, "success", "Задача удалена; результаты запусков сохранены")
+    if _is_embedded(request, form):
+        return HTMLResponse(
+            "<!doctype html><html><body><script>"
+            "if(window.parent!==window){window.parent.postMessage({type:'task-editor-close',refresh:true},window.location.origin);}"
+            "</script></body></html>",
+            status_code=200,
+        )
     return RedirectResponse("/web/tasks", status_code=303)
 
 

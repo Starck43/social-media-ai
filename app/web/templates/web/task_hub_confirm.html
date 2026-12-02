@@ -23,7 +23,7 @@
             <div class="task-editor-item"><dt class="ui-muted">{{ label }}</dt><dd>{{ value }}</dd></div>
             {% endfor %}
         </dl>
-        <form method="post" action="{{ action }}" class="task-editor-step">
+        <form method="post" action="{{ action }}{% if embedded_editor %}?embedded=1{% endif %}" class="task-editor-step">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <input type="hidden" name="confirmation" value="{{ confirmation }}">
             <input type="hidden" name="confirm" value="yes">

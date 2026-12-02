@@ -84,7 +84,7 @@ async def save_existing(request, task_id):
         if intent == "publish":
             from app.web.task_editor import load_editor_task
 
-            await load_editor_task(task_id)
+            await load_editor_task(task_id, session=session)
             await prepare_plan(session, task, form, confirmation=form.get("confirmation", ""))
         else:
             due_at, due_day = _deadline(form.get("due_date", ""), form.get("due_time", ""), timezone_name)
@@ -118,7 +118,7 @@ async def save_existing(request, task_id):
                 from app.web.task_editor import load_editor_task
 
                 # Reject unsupported current plans before any replacement.
-                await load_editor_task(task_id)
+                await load_editor_task(task_id, session=session)
                 preview = await prepare_plan(session, task, form)
     is_embedded = form.get("embedded") == "1" or (getattr(request, "query_params", {}) or {}).get("embedded") == "1"
     close_after_save = form.get("close_after_save") == "1"

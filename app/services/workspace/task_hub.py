@@ -105,25 +105,23 @@ async def _task_scenarios(session, identity, task_ids) -> dict[int, dict]:
     """Inspect latest task plan revisions to expose attached scenarios and manual launch revisions."""
     if not task_ids:
         return {}
-    try:
-        from app.models.agent_scenario import AgentScenario
-        from app.models.planner import TaskPlanRevision
-        from app.services.task_plan import _decode
+    from app.core.pii import PIIError
+    from app.models import AgentScenario, TaskPlanRevision
+    from app.services.execution_plan_contracts import ExecutionPlanError
+    from app.services.task_chat import _latest_definition, _may_view_scenario
 
-        rows = list(
-            await session.scalars(
-                select(TaskPlanRevision)
-                .where(
-                    TaskPlanRevision.tenant_id == identity[0],
-                    TaskPlanRevision.task_id.in_(tuple(task_ids)),
-                )
-                .order_by(TaskPlanRevision.task_id, TaskPlanRevision.revision.desc())
+    rows = list(
+        await session.scalars(
+            select(TaskPlanRevision)
+            .where(
+                TaskPlanRevision.tenant_id == identity[0],
+                TaskPlanRevision.task_id.in_(tuple(task_ids)),
             )
+            .order_by(TaskPlanRevision.task_id, TaskPlanRevision.revision.desc())
         )
-    except Exception:
-        return {}
+    )
 
-    latest_by_task: dict[int, object] = {}
+    latest_by_task: dict[int, TaskPlanRevision] = {}
     for row in rows:
         t_id = getattr(row, "task_id", None)
         if isinstance(t_id, int) and t_id not in latest_by_task:
@@ -132,55 +130,51 @@ async def _task_scenarios(session, identity, task_ids) -> dict[int, dict]:
     if not latest_by_task:
         return {}
 
+    may_view = _may_view_scenario(identity[2])
     scenario_ids: set[int] = set()
-    decoded_by_task: dict[int, tuple[object, list]] = {}
-    for t_id, plan in latest_by_task.items():
+    parsed_by_task: dict[int, tuple[bool, int | None, str, int | None]] = {}
+    for t_id, stored in latest_by_task.items():
+        rev = int(stored.revision) if getattr(stored, "revision", None) else None
         try:
-            steps = _decode(getattr(plan, "steps", None) or [])
-        except Exception:
-            steps = []
-        decoded_by_task[t_id] = (plan, steps)
-        for step in steps:
-            if getattr(step, "kind", None) == "scenario" and getattr(step, "reference_id", None):
-                scenario_ids.add(int(step.reference_id))
+            plan, methodology = _latest_definition(stored)
+            scenario_steps = [step for step in plan.steps if step.scenario_id is not None]
+        except (ExecutionPlanError, PIIError, ValueError, KeyError, TypeError):
+            # Fail closed on undecodable plans: treat scenario as attached without leaking names.
+            parsed_by_task[t_id] = (True, None, "", None)
+            continue
+
+        has_scenario = bool(scenario_steps)
+        run_rev = rev if plan.steps else None
+        ref_id: int | None = None
+        fallback_name = ""
+        if has_scenario and may_view:
+            last_step = scenario_steps[-1]
+            ref_id = int(last_step.scenario_id)
+            scenario_ids.add(ref_id)
+            snapshot = (methodology.get("scenarios") or {}).get(str(ref_id)) or {}
+            fallback_name = str(snapshot.get("name") or last_step.name or "")
+        parsed_by_task[t_id] = (has_scenario, ref_id, fallback_name, run_rev)
 
     scenario_names: dict[int, str] = {}
     if scenario_ids:
-        try:
-            sc_rows = await session.scalars(
-                select(AgentScenario).where(
-                    AgentScenario.tenant_id == identity[0],
-                    AgentScenario.id.in_(tuple(scenario_ids)),
-                )
+        sc_rows = await session.scalars(
+            select(AgentScenario).where(
+                AgentScenario.tenant_id == identity[0],
+                AgentScenario.id.in_(tuple(scenario_ids)),
             )
-            for sc in sc_rows:
-                if getattr(sc, "id", None) and getattr(sc, "name", None):
-                    scenario_names[int(sc.id)] = str(sc.name)
-        except Exception:
-            pass
+        )
+        for sc in sc_rows:
+            if getattr(sc, "id", None) and getattr(sc, "name", None):
+                scenario_names[int(sc.id)] = str(sc.name)
 
-    result: dict[int, dict] = {}
-    for t_id, (plan, steps) in decoded_by_task.items():
-        scenario_step = next((step for step in steps if getattr(step, "kind", None) == "scenario"), None)
-        enabled_steps = [step for step in steps if getattr(step, "enabled", False)]
-        runnable = getattr(plan, "status", None) == "published" and bool(enabled_steps)
-        has_scenario = scenario_step is not None or runnable
-        ref_id = (
-            int(scenario_step.reference_id)
-            if (scenario_step and getattr(scenario_step, "reference_id", None))
-            else None
-        )
-        sc_name = (
-            (scenario_names.get(ref_id) if ref_id else None)
-            or (getattr(scenario_step, "title", "") if scenario_step else "")
-            or ""
-        )
-        result[t_id] = {
-            "has_scenario": bool(has_scenario),
-            "scenario_name": sc_name,
-            "run_revision": int(plan.revision) if runnable and getattr(plan, "revision", None) else None,
+    return {
+        t_id: {
+            "has_scenario": has_scenario,
+            "scenario_name": (scenario_names.get(ref_id) or fallback_name) if (has_scenario and may_view) else "",
+            "run_revision": run_rev,
         }
-    return result
+        for t_id, (has_scenario, ref_id, fallback_name, run_rev) in parsed_by_task.items()
+    }
 
 
 def _validate_task_query(*, scope="mine", status="open", priority=None, before_id=None):

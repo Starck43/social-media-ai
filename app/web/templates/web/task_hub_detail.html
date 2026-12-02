@@ -29,7 +29,7 @@
 {% endif %}
 {% set refs = actions.actions | map(attribute='reference') | list %}
 {% set editable = can_manage and 'edit' in refs %}
-{% set has_scenario = task.get('has_scenario') or (task.trigger is not none) %}
+{% set has_scenario = task.get('has_scenario') or (task.get('scenario_name') | default('') | trim != '') %}
 {% set delegation = actions.actions | selectattr('reference', 'equalto', 'open_task_chat') | first | default(none) %}
 {% set can_show_agent = (delegation is not none) and (not has_scenario) %}
 {% set values = form_values | default({}, true) %}
@@ -42,6 +42,7 @@
 {% set assigned_participant = participants | selectattr('user_id', 'equalto', task.assignee_id) | first | default(none) %}
 {% set collaborators = participants | selectattr('role', 'equalto', 'collaborator') | rejectattr('user_id', 'equalto', task.assignee_id) | map(attribute='username') | list %}
 {% set default_tab = 'edit' if editable else ('agent' if can_show_agent else 'readonly') %}
+{% set _emb_q = '?embedded=1' if embedded_editor else '' %}
 
 <div class="task-editor task-editor--detail"
      data-task-card="{{ task.id }}"
@@ -84,13 +85,11 @@
     <section class="task-editor--panel task-drawer-shell" aria-label="Карточка задачи">
         {% if editable or can_show_agent %}
         <div class="task-drawer-tabs" role="tablist" aria-label="Режимы карточки задачи">
-            {% if editable %}
             <button type="button" role="tab" class="task-drawer-tab"
                     data-hub-tab-btn="edit"
                     aria-selected="{{ 'true' if default_tab == 'edit' else 'false' }}">
-                {{ icon('edit') }}<span>Редактировать</span>
+                {{ icon('edit' if editable else 'document') }}<span>{{ 'Редактировать' if editable else 'Обзор' }}</span>
             </button>
-            {% endif %}
             {% if can_show_agent %}
             <button type="button" role="tab" class="task-drawer-tab"
                     data-hub-tab-btn="agent"
@@ -108,7 +107,7 @@
         <!-- TAB 1: UNIFIED EDIT & LIFECYCLE (Редактировать) -->
         {% if editable %}
         <div class="task-drawer-pane" id="task-editor-summary" data-hub-tab-pane="edit" {% if default_tab != 'edit' %}hidden{% endif %}>
-            <form method="post" action="/web/tasks/{{ task.id }}/edit" id="task-edit" class="task-drawer-form" data-track-dirty>
+            <form method="post" action="/web/tasks/{{ task.id }}/edit{{ _emb_q }}" id="task-edit" class="task-drawer-form" data-track-dirty>
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <input type="hidden" name="expected_version" value="{{ task.version }}">
                 <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
@@ -244,7 +243,7 @@
                 </div>
             </form>
         {% else %}
-        <div class="task-drawer-pane" id="task-editor-summary" data-hub-tab-pane="edit">
+        <div class="task-drawer-pane" id="task-editor-summary" data-hub-tab-pane="edit" {% if default_tab == 'agent' %}hidden{% endif %}>
             <div class="task-drawer-summary-box">
                 {% if task.description %}
                 <p class="task-editor-description">{{ task.description }}</p>
@@ -283,7 +282,7 @@
                 <div class="task-editor-actions">
                     {% if 'run' in refs %}
                     {% set run_action = actions.actions | selectattr('reference', 'equalto', 'run') | first %}
-                    <form method="post" action="/web/tasks/{{ task.id }}/run">
+                    <form method="post" action="/web/tasks/{{ task.id }}/run{{ _emb_q }}">
                         <input type="hidden" name="_csrf" value="{{ csrf }}">
                         <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
                         <input type="hidden" name="request_key" value="{{ run_key | default('') }}">
@@ -292,7 +291,7 @@
                     </form>
                     {% endif %}
                     {% if 'reopen' in refs %}
-                    <form method="post" action="/web/tasks/{{ task.id }}/reopen/preview" class="flex flex-wrap items-center gap-2">
+                    <form method="post" action="/web/tasks/{{ task.id }}/reopen/preview{{ _emb_q }}" class="flex flex-wrap items-center gap-2">
                         <input type="hidden" name="_csrf" value="{{ csrf }}">
                         <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
                         <label class="flex items-center gap-2 text-xs"><input type="checkbox" name="reactivate_schedule" value="yes"> Включить расписание</label>
@@ -301,7 +300,7 @@
                     {% endif %}
                     {% if 'schedule' in refs %}
                     {% set schedule = actions.actions | selectattr('reference', 'equalto', 'schedule') | first %}
-                    <form method="post" action="/web/tasks/{{ task.id }}/schedule/preview">
+                    <form method="post" action="/web/tasks/{{ task.id }}/schedule/preview{{ _emb_q }}">
                         <input type="hidden" name="_csrf" value="{{ csrf }}">
                         <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
                         <input type="hidden" name="revision" value="{{ schedule.revision }}">
@@ -339,8 +338,8 @@
                         <p class="text-sm">{{ decision.label }}</p>
                         {% if decision.reason %}<p class="ui-muted text-xs">{{ decision.reason }}</p>{% endif %}
                         <div class="task-editor-actions">
-                            {% if 'accepted' in decision.choices %}<form method="post" action="/web/tasks/{{ task.id }}/decisions/preview"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field><input type="hidden" name="reference" value="{{ decision.reference }}"><input type="hidden" name="outcome" value="accepted"><button class="ui-control" type="submit">Принять…</button></form>{% endif %}
-                            {% if 'rejected' in decision.choices %}<form method="post" action="/web/tasks/{{ task.id }}/decisions/preview"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field><input type="hidden" name="reference" value="{{ decision.reference }}"><input type="hidden" name="outcome" value="rejected"><button class="ui-control" type="submit">Отклонить…</button></form>{% endif %}
+                            {% if 'accepted' in decision.choices %}<form method="post" action="/web/tasks/{{ task.id }}/decisions/preview{{ _emb_q }}"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field><input type="hidden" name="reference" value="{{ decision.reference }}"><input type="hidden" name="outcome" value="accepted"><button class="ui-control" type="submit">Принять…</button></form>{% endif %}
+                            {% if 'rejected' in decision.choices %}<form method="post" action="/web/tasks/{{ task.id }}/decisions/preview{{ _emb_q }}"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field><input type="hidden" name="reference" value="{{ decision.reference }}"><input type="hidden" name="outcome" value="rejected"><button class="ui-control" type="submit">Отклонить…</button></form>{% endif %}
                             {% if decision.href %}<a class="ui-control" href="{{ decision.href }}">Открыть</a>{% endif %}
                         </div>
                     </li>
@@ -372,14 +371,14 @@
                 <h3 id="task-lifecycle-card" class="task-drawer-section-label">Завершение и удаление</h3>
                 <div class="task-drawer-lifecycle-actions">
                     {% if 'close' in refs %}
-                    <form method="post" action="/web/tasks/{{ task.id }}/close/preview">
+                    <form method="post" action="/web/tasks/{{ task.id }}/close/preview{{ _emb_q }}">
                         <input type="hidden" name="_csrf" value="{{ csrf }}">
                         <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
                         <button class="ui-control" type="submit">{{ icon('check') }}<span>Завершить задачу</span></button>
                     </form>
                     {% endif %}
                     {% if 'delete' in refs %}
-                    <form method="post" action="/web/tasks/{{ task.id }}/delete/preview" class="flex flex-wrap items-center gap-2">
+                    <form method="post" action="/web/tasks/{{ task.id }}/delete/preview{{ _emb_q }}" class="flex flex-wrap items-center gap-2">
                         <input type="hidden" name="_csrf" value="{{ csrf }}">
                         <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
                         {% if task.recurrence %}
@@ -412,7 +411,7 @@
                 <iframe class="task-drawer-agent-frame"
                         title="Разговор по задаче {{ task.title }}"
                         data-hub-agent-frame
-                        data-src="{{ (delegation.href or ('/web/chat?conversation=task:' ~ task.id)) ~ '&embedded=1' }}"></iframe>
+                        {% if default_tab == 'agent' %}src="{{ (delegation.href or ('/web/chat?conversation=task:' ~ task.id)) ~ '&embedded=1' }}" {% endif %}data-src="{{ (delegation.href or ('/web/chat?conversation=task:' ~ task.id)) ~ '&embedded=1' }}"></iframe>
             </div>
         </div>
         {% endif %}

@@ -19,7 +19,8 @@
     background: var(--color-surface);
 }
 
-.task-editor [hidden] {
+.task-editor [hidden],
+.task-editor-dialog [hidden] {
     display: none !important;
 }
 

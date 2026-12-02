@@ -26,6 +26,7 @@ from typing import Any
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from app.integrations.catalog import PROVIDERS, WORKSPACE_PROVIDER_IDS
 from app.web.nav import START_PAGE_ITEMS, allows
 
 NAV_BY_KEY = {item.key: item for item in START_PAGE_ITEMS}
@@ -1666,7 +1667,14 @@ class TodayProjection:
                     ):
                         continue
                     prov = str(getattr(conn, "provider_id", None) or getattr(conn, "provider_code", None) or "").lower()
-                    if "email" in prov or "mail" in prov:
+                    plat = str(getattr(conn, "platform", None) or "").lower()
+                    spec = PROVIDERS.get(prov)
+                    if (
+                        prov in WORKSPACE_PROVIDER_IDS
+                        or prov == "email"
+                        or (spec is not None and spec.platform == "email")
+                        or plat == "email"
+                    ):
                         has_mail_conn = True
                     c_state = str(getattr(conn, "state", "verified") or "verified").lower()
                     err_code = getattr(conn, "last_error_code", None)

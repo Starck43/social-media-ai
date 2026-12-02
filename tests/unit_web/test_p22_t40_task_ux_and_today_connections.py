@@ -395,6 +395,65 @@ async def test_today_connections_show_real_social_and_mail_status_and_clean_rows
     assert "Подключить почту" in html
     assert "Восстановить →" not in html
 
+    # Cloud-storage workspace connections (e.g. mailru_cloud) must NOT be misclassified as mail
+    class CloudOnlyRepo(LiveShapeRepo):
+        async def personal_connections_overview(self, *_a):
+            return [
+                NS(platform="telegram", state="connected", needs_action=False, can_connect=True, detail=""),
+                NS(platform="vk", state="connected", needs_action=False, can_connect=True, detail=""),
+            ]
+
+        async def workspace_connections(self, *_a, **_k):
+            return [
+                NS(
+                    tenant_id=7,
+                    id=5,
+                    provider_id="mailru_cloud",
+                    platform="mailru_cloud",
+                    label="Облако Mail.ru",
+                    state="verified",
+                    last_error_code=None,
+                    updated_at=None,
+                )
+            ]
+
+    cloud_snap = await TodayProjection(
+        workspace_id=7,
+        user_id=10,
+        perms=perms,
+        repository=CloudOnlyRepo(),
+        now=datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc),
+    ).snapshot(merged_results=[])
+    cloud_titles = [it["title"] for it in cloud_snap["by_key"]["attention"]["items"]]
+    assert cloud_titles == ["Почта · не подключена"]
+    assert "Все соцсети и почта подключены." not in _render_dashboard(cloud_snap, perms=perms)
+
+    # Real email provider connection satisfies has_mail_conn and yields the connected empty state
+    class AllConnectedRepo(CloudOnlyRepo):
+        async def workspace_connections(self, *_a, **_k):
+            return [
+                NS(
+                    tenant_id=7,
+                    id=6,
+                    provider_id="yandex_mail",
+                    platform="email",
+                    label="Рабочая почта",
+                    state="verified",
+                    last_error_code=None,
+                    updated_at=None,
+                )
+            ]
+
+    all_snap = await TodayProjection(
+        workspace_id=7,
+        user_id=10,
+        perms=perms,
+        repository=AllConnectedRepo(),
+        now=datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc),
+    ).snapshot(merged_results=[])
+    assert all_snap["by_key"]["attention"]["items"] == []
+    assert "Все соцсети и почта подключены." in _render_dashboard(all_snap, perms=perms)
+
 
 def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
     playwright = pytest.importorskip("playwright.sync_api")

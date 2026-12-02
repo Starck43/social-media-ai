@@ -102,9 +102,19 @@ def split_quick_replies(text: str | None) -> tuple[str, list[str]]:
                 break
     if options and trailing:
         body = f"{body}\n\n{trailing}".strip()
-    if not options and body.lstrip().startswith(_CONFIRMATION_PREFIX):
-        options = confirmation_options(body)
-        body = strip_instruction(body)
+    if not options:
+        stripped = body.lstrip()
+        if stripped.startswith(_CONFIRMATION_PREFIX):
+            options = confirmation_options(body)
+            body = strip_instruction(body)
+        else:
+            idx = body.find("\n" + _CONFIRMATION_PREFIX)
+            if idx >= 0:
+                tail = body[idx + 1 :]
+                prefix_head = body[:idx].rstrip()
+                options = confirmation_options(tail)
+                cleaned_tail = strip_instruction(tail)
+                body = f"{prefix_head}\n\n{cleaned_tail}".strip() if prefix_head else cleaned_tail
     return body, options
 
 

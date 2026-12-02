@@ -752,21 +752,22 @@ async def chat_send(
     # task id cannot establish or replace it.
     if scope.is_task:
         resolved_task_id = None
-        text = (
-            f"[Разговор по задаче: #{scope.task_id} {scope.title}"
-            + (f" | сценарий: {scope.scenario_name}" if scope.scenario_name else "")
-            + (f" | шаг: {scope.step}" if scope.step else "")
-            + " | Сначала прочитай work_task_get (включая editor_draft) и scenario_list. "
-            + "Сразу предложи конкретный подходящий сценарий (название и ID) и черновик настроек перед показом длинного списка вопросов; "
-            + "задавай не больше одного короткого уточняющего вопроса только по действительно недостающему параметру. "
-            + "Когда пользователь описал цель или выбрал сценарий, не ограничивайся обещанием вроде «зафиксирую/уточню»: "
-            + "если название задачи ещё шаблонное («Новая задача…») или описание пустое, сразу вызови work_task_edit "
-            + "(scope='occurrence', expected_version из work_task_get), чтобы задать понятные title и description, "
-            + "и сохрани параметры через work_task_editor_draft. "
-            + "После work_task_edit / work_task_editor_draft / work_task_publish прямо сообщи, что именно сохранено в задаче. "
-            + "Не создавай дубликат через work_task_create; подключения, оплата и запуск требуют отдельных разрешений.]\n"
-            + text
-        )
+        if not await _confirmation_pending(scope.session_id):
+            text = (
+                f"[Разговор по задаче: #{scope.task_id} {scope.title}"
+                + (f" | сценарий: {scope.scenario_name}" if scope.scenario_name else "")
+                + (f" | шаг: {scope.step}" if scope.step else "")
+                + " | Сначала прочитай work_task_get (включая editor_draft) и scenario_list. "
+                + "Сразу предложи конкретный подходящий сценарий (название и ID) и черновик настроек перед показом длинного списка вопросов; "
+                + "задавай не больше одного короткого уточняющего вопроса только по действительно недостающему параметру. "
+                + "Когда пользователь описал цель или выбрал сценарий, не ограничивайся обещанием вроде «зафиксирую/уточню»: "
+                + "если название задачи ещё шаблонное («Новая задача…») или описание пустое, сразу вызови work_task_edit "
+                + "(scope='occurrence', expected_version из work_task_get), чтобы задать понятные title и description, "
+                + "и сохрани параметры через work_task_editor_draft. "
+                + "После work_task_edit / work_task_editor_draft / work_task_publish прямо сообщи, что именно сохранено в задаче. "
+                + "Не создавай дубликат через work_task_create; подключения, оплата и запуск требуют отдельных разрешений.]\n"
+                + text
+            )
     # An explicit selection is context, never authority. Validate it again at
     # send time; keep confirmation replies unchanged for the shared runtime gate.
     if resolved_task_id is not None and not await _confirmation_pending(scope.session_id):

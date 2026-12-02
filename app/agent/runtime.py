@@ -236,9 +236,11 @@ def _done_line(name: str, result: Any, body: str) -> str:
             "saved": "сохранено",
             "sent": "отправлено",
         }
+        scen = result.get("scenario")
+        task_val = result.get("task")
         subject = (
-            (result.get("scenario") or {}).get("name")
-            or (result.get("task") or {}).get("name")
+            (scen.get("name") if isinstance(scen, dict) else scen)
+            or (task_val.get("name") if isinstance(task_val, dict) else None)
             or result.get("name")
             or ""
         )
@@ -796,6 +798,16 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
             # instead of waiting for the next message.
             messages = await _build_messages(session, identity)
             return await _run_tool_loop(session, messages, tool_specs_for(identity), limit, identity, seed_reply=seed)
+        if text.strip().casefold() == "покажи данные":
+            if isinstance(pending.get("authorization"), dict) and not pending_actor_matches(pending, identity):
+                return "Это подтверждение относится к другому пользователю."
+            await session.append("user", text)
+            payload = _format_tool_result(pending.get("name") or "", pending.get("args") or {})
+            prompt = _human_confirmation(pending.get("name") or "", pending.get("args") or {})
+            reply = f"Параметры действия:\n```json\n{payload}\n```\n\n{prompt}"
+            await session.append("assistant", reply)
+            await session.touch()
+            return reply
         if is_confirmation_verdict(text, agree=False):
             if isinstance(pending.get("authorization"), dict) and not pending_actor_matches(pending, identity):
                 return "Это подтверждение относится к другому пользователю."
@@ -1170,12 +1182,11 @@ async def _run_tool_loop(
             messages.append({"role": "tool", "tool_call_id": call.get("id"), "content": tool_output})
 
         if stop_loop:
-            # A staged confirmation is the turn's answer. The provider sent no
-            # text (`content` is empty) and the question lives in the tool
-            # result, which the transcript never renders — so the owner would
-            # see an empty reply. Persist the question as the assistant line.
-            staged_text = stop_output if not content else ""
-            if staged_text:
+            # A staged confirmation is the turn's answer. Persist both any brief
+            # lead-in content and the confirmation question on assistant_row so
+            # reloaded web transcripts never lose the prompt or its buttons.
+            staged_text = _join_replies(content, stop_output)
+            if staged_text and staged_text != content:
                 await _write_staged_reply(assistant_row, staged_text)
             reply = _join_replies(reply, stop_output)
             break

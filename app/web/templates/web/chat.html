@@ -5,11 +5,14 @@
 {% block extra_head %}
 {% if request.query_params.get('embedded') == '1' %}
 <style>
-    html body.ui-shell { background: var(--color-surface); }
-    .shell-layout { display: block; }
+    html, body.ui-shell { height: 100%; background: var(--color-surface); }
+    .shell-layout, .shell-main { display: block; height: 100%; min-height: 0; }
     .shell-sidebar, .shell-page-heading, .chat-header-hint { display: none; }
-    .shell-content { padding: 12px 16px 16px; }
-    .chat-page { padding: 0; width: 100%; min-height: calc(100dvh - 28px); }
+    .shell-content { height: 100%; min-height: 0; padding: 12px 16px 20px; display: flex; flex-direction: column; }
+    .chat-page { padding: 0; width: 100%; flex: 1 1 auto; height: 100%; min-height: 0; overflow: hidden; }
+    .chat-workspace-grid, .chat-window { height: 100%; min-height: 0; }
+    .chat-window { display: flex; flex-direction: column; }
+    .chat-messages { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 4px; }
 </style>
 {% endif %}
 <script>

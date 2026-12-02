@@ -863,9 +863,9 @@ async def chat_send(
 
     # A receipt left by an interrupted response must not reappear later. The
     # runtime writes a fresh one during this turn when a task write commits.
+    # A main-chat turn can also run a task tool, so every turn clears it.
     saved_task = None
-    if scope.is_task:
-        await _clear_saved_task_marker(scope.session_id)
+    await _clear_saved_task_marker(scope.session_id)
 
     # The runtime reloads the owner membership before it admits a paid turn.
     try:

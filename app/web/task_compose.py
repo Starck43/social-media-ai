@@ -1,12 +1,14 @@
 """Reversible human/agent editing over the same canonical task services."""
 
+from sqlalchemy import select
 from starlette.responses import JSONResponse, RedirectResponse
 
 from app.core.database import async_session_maker
+from app.models.planner import Task
 from app.services.planner.canonical_tasks import UpdateTask, task_service
 from app.services.planner.contracts import TaskReschedule
 from app.services.planner.tasks import PlannerConflict
-from app.services.task_editor_drafts import read_draft, save_draft
+from app.services.task_editor_drafts import read_draft, save_draft, seed_assist_welcome
 from app.types import ActionType
 
 
@@ -131,9 +133,107 @@ async def save_existing(request, task_id):
     return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
 
 
-async def delegate_response(task, form):
+async def _workspace_assist_experience(current_task_id: int) -> dict[str, list[str]]:
+    """Gather already-authorized workspace tasks, sources, and scenarios to anchor creation."""
+    recent_tasks: list[str] = []
+    sources: list[str] = []
+    scenarios: list[str] = []
     try:
-        await save_draft(task.id, task.version, form)
+        async with async_session_maker() as session:
+            identity = await task_service.action_actor(session, ActionType.VIEW)
+            rows = list(
+                (
+                    await session.scalars(
+                        select(Task)
+                        .where(
+                            Task.tenant_id == identity[0],
+                            Task.id != current_task_id,
+                            task_service.visibility(identity[1], identity[2]),
+                        )
+                        .order_by(Task.id.desc())
+                        .limit(8)
+                    )
+                ).all()
+            )
+            projected = await task_service.project_for_actor(rows, session, identity) if rows else []
+            for row in projected:
+                title = (row.title or "").strip()
+                if title and not title.startswith("Новая задача — уточнить"):
+                    recent_tasks.append(title)
+                if len(recent_tasks) >= 3:
+                    break
+    except Exception:
+        pass
+    try:
+        from app.web.task_editor import editor_options
+
+        opts = await editor_options()
+        for src in (opts.get("sources") or [])[:4]:
+            label = str(src.get("label") or src.get("name") or "").strip()
+            if label:
+                sources.append(label)
+        for _sid, sname in (opts.get("scenarios") or [])[:4]:
+            name = str(sname or "").strip()
+            if name:
+                scenarios.append(name)
+    except Exception:
+        pass
+    return {"recent_tasks": recent_tasks[:3], "sources": sources[:3], "scenarios": scenarios[:3]}
+
+
+def _build_assist_welcome(experience: dict[str, list[str]]) -> str:
+    """Format an opening assistant message grounded in workspace experience with guiding questions."""
+    recent_tasks = experience.get("recent_tasks") or []
+    sources = experience.get("sources") or []
+    scenarios = experience.get("scenarios") or []
+
+    lines = ["Давайте соберём новую задачу с нуля."]
+    exp_parts: list[str] = []
+    if scenarios:
+        exp_parts.append("сценарии: " + ", ".join(s[:40] for s in scenarios))
+    if sources:
+        exp_parts.append("источники: " + ", ".join(s[:40] for s in sources))
+    if recent_tasks:
+        exp_parts.append("прошлые задачи: " + "; ".join(t[:48] for t in recent_tasks))
+    if exp_parts:
+        lines.append("Из вашего опыта в этом пространстве уже доступны " + "; ".join(exp_parts) + ".")
+    else:
+        lines.append(
+            "Здесь пока нет готовых сценариев и подключённых источников, поэтому начнём с самой цели и выберем удобный формат."
+        )
+
+    lines.extend(
+        [
+            "",
+            "Ответьте на 1–3 коротких вопроса, чтобы принять решение:",
+            "1. **Цель и формат:** нужно разовое поручение/напоминание, регулярный мониторинг публикаций или разбор переписки?",
+            "2. **Опора и данные:** взять за основу прошлую задачу/подключённый источник или задать новые условия?",
+            "3. **Результат и срок:** что должно получиться на выходе и как часто проверять?",
+        ]
+    )
+
+    options: list[str] = []
+    if recent_tasks:
+        options.append(f"Взять за основу: {recent_tasks[0][:38]}")
+    if sources:
+        options.append(f"По источнику: {sources[0][:42]}")
+    if scenarios:
+        options.append(f"По сценарию: {scenarios[0][:42]}")
+    for fallback in (
+        "Разовая задача или напоминание",
+        "Регулярный мониторинг по теме",
+        "Разбор переписки с клиентами",
+    ):
+        if len(options) < 4 and fallback not in options:
+            options.append(fallback)
+    lines.append("")
+    lines.append("[[options: " + " | ".join(options[:4]) + "]]")
+    return "\n".join(lines)
+
+
+async def delegate_response(task, form, *, is_fresh_assist: bool = False):
+    try:
+        await save_draft(task.id, task.version, form, fresh_assist=is_fresh_assist)
     except (PermissionError, PlannerConflict, ValueError):
         # The Task has committed. Return its identity even when chat access was
         # revoked in the meantime, so retrying cannot create another task.
@@ -147,6 +247,9 @@ async def delegate_response(task, form):
             },
             status_code=409,
         )
+    if is_fresh_assist:
+        welcome = _build_assist_welcome(await _workspace_assist_experience(task.id))
+        await seed_assist_welcome(task.id, welcome)
     return JSONResponse(
         {
             "task_id": task.id,
@@ -154,10 +257,15 @@ async def delegate_response(task, form):
             "chat_href": f"/web/chat?conversation=task:{task.id}&embedded=1",
             "manual_href": f"/web/tasks/{task.id}/compose?embedded=1",
             "card_href": f"/web/tasks/{task.id}",
+            "is_fresh_assist": is_fresh_assist,
             "prompt": (
-                "Помоги завершить настройку этой задачи. "
-                "Прочитай сохранённые поля через work_task_get и если чего-то не хватает, "
-                "задай один конкретный вопрос (с вариантами ответа); когда цель ясна — обнови название и описание этой задачи."
+                ""
+                if is_fresh_assist
+                else (
+                    "Помоги завершить настройку этой задачи. "
+                    "Прочитай сохранённые поля через work_task_get и если чего-то не хватает, "
+                    "задай один конкретный вопрос (с вариантами ответа); когда цель ясна — обнови название и описание этой задачи."
+                )
             ),
         }
     )

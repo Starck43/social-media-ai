@@ -375,6 +375,8 @@ def _editor_draft_display(content):
     }
     try:
         payload = draft_payload(content)
+        if payload.get("fresh_assist"):
+            return ""
         task_fields = payload.get("task") or {}
         if not isinstance(task_fields, dict):
             raise TypeError("invalid_editor_draft")
@@ -391,10 +393,15 @@ def _editor_draft_display(content):
 
 
 def _display_transcript(messages) -> list[dict]:
-    """Presentation only: tool-call placeholders and the topic line stay out of bubbles."""
-    return [
-        _enrich_message(msg) for msg in messages if msg.role in ("user", "assistant") and (msg.content or "").strip()
-    ]
+    """Presentation only: tool-call placeholders, topic lines, and silent initial drafts stay out of bubbles."""
+    items = []
+    for msg in messages:
+        if msg.role not in ("user", "assistant") or not (msg.content or "").strip():
+            continue
+        enriched = _enrich_message(msg)
+        if (enriched.get("content") or "").strip() or enriched.get("options"):
+            items.append(enriched)
+    return items
 
 
 def _membership_role(request: Request) -> str | None:

@@ -90,8 +90,11 @@ def test_task_assist_guards_against_nested_frames_and_stalled_promises():
     assert 'url.searchParams.get("embedded") !== "1"' in dialog_js
     assert "^\\/(?:web\\/|app\\/)?tasks" not in dialog_js
     assert 'chatUrl.searchParams.get("embedded") !== "1"' in editor_js
+    editor_dialog = read("app/web/templates/web/_task_editor_dialog.html")
     assert '{% if not embedded_editor %}<nav aria-label="Разделы задач">' in quick_create
-    assert 'class="ui-button" data-return-manual' in quick_create
+    assert "data-dialog-return-manual" in editor_dialog
+    assert "data-return-manual" in quick_create
+    assert "Открыть сохранённую задачу" not in quick_create
     assert "task-chat-turn" in task_chat
     assert "/web/chat?conversation=task:{task.id}&embedded=1" in compose_py
     assert "work_task_edit" in chat_py and "title и description" in chat_py

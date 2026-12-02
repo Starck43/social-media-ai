@@ -69,8 +69,6 @@
 [data-inbox-thread-detail] > div:first-child h2 { font-size:1.25rem; }
 @media (max-width: 767px) { .planner-task-actions { flex-basis:100%; padding-left:3rem; } .planner-page { margin-inline:0; } }
 
-.ui-home [data-today-section="brief"] > div:first-child h2 { font:600 .75rem var(--cn-mono); letter-spacing:.08em; text-transform:uppercase; color:var(--color-text-secondary); }
-.ui-home [data-today-section="brief"] [data-today-item] > div:first-child > div > a { font-size:1.5rem; line-height:1.25; }
 .ui-home [data-today-item] { gap:.25rem .5rem; }
 .ui-home [data-today-item] > div:first-child { flex:1 1 12rem; }
 .ui-home [data-today-item] .today-item-actions summary { list-style:none; cursor:pointer; min-height:40px; display:flex; align-items:center; color:var(--color-text-secondary); font-size:.8rem; }
@@ -109,28 +107,33 @@
  .work-agent-tasks td[data-label="Статус"]::before { content:attr(data-label) ': '; }
 }
 
-.today-count { min-width:1.75rem; padding:.2rem .5rem; border-radius:999px; text-align:center; background:var(--color-surface-secondary); color:var(--color-text-secondary); font:600 .75rem var(--cn-mono); font-variant-numeric:tabular-nums; }
-.ui-home [data-today-section="decisions"] ul { display:grid; gap:.65rem; }
-.ui-home [data-today-section="decisions"] [data-today-item] { padding:1rem; border:0; border-radius:.75rem; background:var(--color-surface-secondary); }
-.ui-home .today-decision-open { margin-top:.35rem; color:var(--color-cyan-600); text-decoration:underline; font-weight:600; font-size:.875rem; }
-/* Full-width deterministic brief. It is a projection over owning sections, not a stored digest. */
-.today-brief-card { grid-column:1 / -1; margin-bottom:1rem; padding:1.25rem 1.5rem; }
-.today-brief-head { display:flex; align-items:center; gap:.85rem; flex-wrap:wrap; }
-.today-agent-avatar { display:grid; place-items:center; width:42px; height:42px; flex:none; border-radius:14px; background:var(--ui-accent-soft); color:var(--ui-accent); }
-.today-agent-avatar .ui-icon { width:20px; height:20px; }
+.today-count { min-width:1.5rem; padding:.1rem .45rem; border-radius:999px; text-align:center; background:var(--color-surface-secondary); color:var(--color-text-secondary); font:600 .75rem var(--cn-mono); font-variant-numeric:tabular-nums; }
+.today-header-date { font-size:.8125rem; color:var(--color-text-secondary); white-space:nowrap; }
+.today-toolbar-link { color:var(--ui-accent); text-decoration:none; font-weight:500; }
+.today-toolbar-link:hover { text-decoration:underline; }
+.today-section-head { display:flex; align-items:center; justify-content:space-between; gap:.75rem; margin-bottom:.25rem; }
+.today-section-head h2 { display:inline-flex; align-items:center; gap:.5rem; margin:0; }
+
+/* Full-width deterministic brief using app CSS variables */
+.today-brief-card {
+  position:relative;
+  overflow:hidden;
+  padding:1.35rem 1.5rem;
+  border-radius:1rem;
+  border:1px solid color-mix(in srgb, var(--ui-accent) 26%, var(--color-border));
+  background:linear-gradient(135deg, var(--ui-accent-soft) 0%, var(--color-surface) 62%);
+}
+.today-brief-body { position:relative; z-index:1; max-width:58rem; }
 .today-kicker { color:var(--ui-accent); font:600 .6875rem var(--cn-mono); letter-spacing:.1em; text-transform:uppercase; }
-.today-brief-title { color:var(--color-text); font-size:1.375rem; line-height:1.25; font-weight:650; }
-.today-brief-time { color:var(--color-text-secondary); font-size:.75rem; }
-.today-brief-chat { margin-left:auto; min-height:36px; padding:.4rem .8rem; border-radius:999px; font-size:.8125rem; }
-.today-brief-lines { display:grid; grid-template-columns:repeat(auto-fit,minmax(15rem,1fr)); gap:.6rem; margin-top:1rem; }
-.today-brief-line { display:grid; grid-template-columns:auto auto minmax(0,1fr); align-items:start; gap:.45rem; padding:.75rem .9rem; border-radius:.75rem; background:var(--color-surface-secondary); }
-.today-brief-line-icon { width:16px; height:16px; margin-top:.1rem; color:var(--ui-accent); }
-.today-brief-line-label { color:var(--ui-accent); font:600 .75rem var(--cn-mono); }
-.today-brief-line-text { color:var(--color-text); font-size:.8125rem; line-height:1.5; }
-.today-brief-note { margin-top:.65rem; color:var(--color-text-secondary); font-size:.75rem; }
-.today-brief-empty { margin-top:.75rem; color:var(--color-text-secondary); font-size:.875rem; }
-.today-section-needs_action .today-item-actions .ui-button-small:first-child { border-color:var(--ui-accent); color:var(--ui-accent); }
-@media (max-width:639px) { .today-brief-card { padding:1rem; } .today-brief-chat { margin-left:0; } .today-brief-lines { grid-template-columns:1fr; } }
+.today-kicker-warn { color:var(--color-warning); }
+.today-brief-card .today-brief-title { margin:.35rem 0 .45rem; color:var(--color-text); font-size:1.5rem; line-height:1.2; font-weight:650; letter-spacing:-.02em; }
+.today-brief-lead { color:var(--color-text); font-size:.9375rem; line-height:1.55; }
+.today-brief-lines { display:flex; flex-wrap:wrap; gap:.45rem .75rem; margin-top:.85rem; }
+.today-brief-line { display:inline-flex; align-items:center; gap:.35rem; padding:.3rem .65rem; border-radius:999px; border:1px solid var(--color-border); background:var(--color-surface); font-size:.75rem; line-height:1.4; }
+.today-brief-line-icon { width:14px; height:14px; color:var(--ui-accent); flex:none; }
+.today-brief-line-label { color:var(--ui-accent); font:600 .72rem var(--cn-mono); }
+.today-brief-line-text { color:var(--color-text-secondary); }
+@media (max-width:639px) { .today-brief-card { padding:1.05rem 1rem; } .today-brief-card .today-brief-title { font-size:1.25rem; } }
 .ui-home [data-today-online] { margin-inline:4px; }
 .ui-home .today-status { gap:.35rem; }
 .today-status-icon { width:14px; height:14px; stroke-width:1.8; }
@@ -249,24 +252,44 @@ html.dark .planner-priority--critical { color: #fca5a5; background: #450a0a; }
     .work-agent-tasks td[data-label="Действия"] > div { gap: .4rem; }
 }
 
-/* P20-T20: Today desktop prototype layout, 24h runs, completed tasks, and reply/decision drawers */
+/* P20-T21: Today prototype rows, compact 24h runs, avatar replies, and right-rail decisions */
 .today-brief-warnings { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
-.today-brief-warn { display: inline-flex; align-items: center; gap: .35rem; padding: .35rem .7rem; border-radius: 999px;
+.today-brief-warn { display: inline-flex; align-items: center; gap: .35rem; padding: .3rem .7rem; border-radius: 999px;
   background: var(--color-warning-bg); color: var(--color-warning); font-size: .8125rem; font-weight: 600; text-decoration: none; }
 .today-brief-warn:hover { text-decoration: underline; }
-.today-run-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .75rem; }
+.today-history { border-radius: 1rem; }
+.today-run-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
+@media (max-width: 900px) { .today-run-grid { grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); } }
 .today-run-card { display: flex; flex-direction: column; gap: .35rem; padding: .9rem 1rem; border-radius: .75rem;
-  border: 1px solid var(--color-border); background: var(--color-surface-secondary); }
-.today-run-meta { display: flex; justify-content: space-between; gap: .5rem; font-size: .75rem; color: var(--color-text-secondary); }
-.today-run-title { font-weight: 600; color: var(--color-text); }
+  border: 1px solid var(--color-border); background: var(--color-surface-secondary); align-items: flex-start; }
+.today-run-meta { display: flex; width: 100%; justify-content: space-between; gap: .5rem; font-size: .75rem; color: var(--color-text-secondary); }
+.today-run-title { font-weight: 600; color: var(--color-text); line-height: 1.35; overflow-wrap: anywhere; }
 .today-run-sub { font-size: .75rem; color: var(--color-text-secondary); }
-.today-run-metric { font-size: .875rem; color: var(--color-text); }
+.today-run-metric { font-size: 1.125rem; font-family: var(--cn-mono); color: var(--color-text); }
+.today-results-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: .75rem; }
+.today-result-card { padding: .9rem 1rem; border: 1px solid var(--color-border); background: var(--color-surface); transition: border-color 150ms ease; }
+.today-result-card:hover { border-color: var(--ui-accent); }
 .today-cols { display: grid; gap: 1rem; align-items: start; }
 .today-cols-main { display: grid; gap: 1rem; min-width: 0; }
+.today-cols > .ui-card, .today-cols-main > .ui-card, .today-section-attention { border-radius: 1rem; }
 @media (min-width: 960px) {
-  .today-cols { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); }
+  .today-cols { grid-template-columns: minmax(0, 1.45fr) minmax(260px, .95fr); }
 }
-.today-done-row { opacity: .68; }
+.today-list { display: grid; }
+.today-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .85rem; padding: .8rem 0; border-top: 1px solid var(--color-border); }
+.today-row:first-child { border-top: 0; padding-top: .35rem; }
+.today-plan-time { font: 600 .8125rem var(--cn-mono); color: var(--ui-accent); min-width: 3rem; flex: none; }
+.today-avatar { display: inline-grid; place-items: center; width: 2.125rem; height: 2.125rem; border-radius: 999px; flex: none;
+  background: var(--ui-accent-soft); color: var(--ui-accent); font-size: .75rem; font-weight: 650; }
+.today-row-body { flex: 1 1 12rem; min-width: 0; }
+.today-row-title { font-weight: 600; color: var(--color-text); text-decoration: none; overflow-wrap: anywhere; }
+.today-row-title:hover { text-decoration: underline; }
+.today-row-meta { font-size: .75rem; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.today-row-actions { display: flex; align-items: center; gap: .35rem; flex-wrap: wrap; margin-left: auto; }
+.today-row-actions .ui-button-small { min-height: 34px; padding: .25rem .6rem; font-size: .75rem; border-radius: .5rem; }
+.today-row-actions .ui-button-icon { width: 34px; min-width: 34px; height: 34px; min-height: 34px; padding: .25rem; }
+.today-decision-card { padding: .95rem 1rem; border-radius: .75rem; border: 1px solid var(--color-border); background: var(--color-surface-secondary); }
+.today-done-row { opacity: .65; }
 .today-done-title { text-decoration: line-through; color: var(--color-text-secondary); }
 .today-drawer { margin: 0 0 0 auto; max-width: min(30rem, 100vw); width: 100%; height: 100%; max-height: none;
   border: 0; border-left: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text);

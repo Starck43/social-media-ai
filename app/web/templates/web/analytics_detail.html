@@ -11,6 +11,24 @@
 {% endblock %}
 {% block content %}
 {% set stats = display.content_statistics %}
+<div data-object-context
+     data-context-type="page"
+     data-context-id="analytics:{{ analysis.id }}"
+     data-boundary="cloud"
+     data-context-title="{{ display.display_title }}">
+    <script type="application/json" data-dock-context-data>{{ {
+        "title": display.display_title,
+        "context_type": "page",
+        "context_id": "analytics:" ~ analysis.id,
+        "boundary": "cloud",
+        "summary": platform_name ~ (" · неполный охват" if display.coverage.incomplete else ""),
+        "suggestions": [
+            {"label": "Главные выводы и риски", "prompt": "Выдели ключевые выводы, риски и важные сигналы из анализа «" ~ display.display_title ~ "»."},
+            {"label": "Проверить охват и пробелы", "prompt": "Какие ограничения или пробелы в данных есть у анализа «" ~ display.display_title ~ "» и что нужно перепроверить?"},
+            {"label": "Задачи по итогам анализа", "prompt": "Какие конкретные задачи или ответы клиентам стоит создать по результатам «" ~ display.display_title ~ "»?"}
+        ]
+    } | tojson }}</script>
+</div>
 <nav aria-label="Навигация анализа" class="mb-4 flex flex-wrap items-center gap-4 text-sm">
     <a href="{{ back_url }}" class="text-cyan-700 hover:underline dark:text-cyan-400">← {{ back_label }}</a>
     {% if chain_url %}<a href="{{ chain_url }}" class="text-cyan-700 hover:underline dark:text-cyan-400">Цепочка · {{ chain|length }} анализ(ов)</a>{% endif %}

@@ -138,7 +138,9 @@ async def test_today_brief_is_full_width_and_summarizes_existing_sections():
     html = _render_dashboard(snap, perms=perms)
     assert 'class="ui-card today-brief-card"' in html
     assert "today-brief-lines" in html
-    assert "Обсудить в чате" in html
+    assert "Пока вас не было" in html
+    assert "Обсудить в чате" not in html
+    assert "Открыть чат с агентом" not in html
 
 
 @pytest.mark.asyncio

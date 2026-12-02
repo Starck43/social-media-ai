@@ -42,10 +42,10 @@ TODAY_SECTION_ORDER: tuple[str, ...] = (
     "recent_results",
 )
 TODAY_SECTION_TITLES: dict[str, str] = {
-    "brief": "Сводка дня",
+    "brief": "Пока вас не было",
     "needs_action": "Требуют действий",
     "decisions": "Ждут решения",
-    "today_plan": "По плану на сегодня",
+    "today_plan": "План на сегодня",
     "awaiting_reply": "Ждут ответа",
     "attention": "Требует внимания",
     "recent_results": "Последние результаты",
@@ -151,6 +151,40 @@ def _iso_or_empty(value: Any) -> str:
     if isinstance(value, date):
         return value.isoformat()
     return str(value or "")
+
+
+def _to_local_dt(value: Any, local_tz: Any) -> datetime | None:
+    if not isinstance(value, datetime):
+        return None
+    aware = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    return aware.astimezone(local_tz) if local_tz is not None else aware
+
+
+def _format_local_time(value: Any, local_tz: Any, *, today_date: date | None = None) -> str:
+    dt = _to_local_dt(value, local_tz)
+    if dt is None:
+        return ""
+    if today_date is not None and dt.date() != today_date:
+        return dt.strftime("%d.%m")
+    return dt.strftime("%H:%M")
+
+
+def _initials(name: str | None) -> str:
+    parts = [part for part in str(name or "").strip().split() if part]
+    if not parts:
+        return "?"
+    if len(parts) == 1:
+        return parts[0][:2].upper()
+    return (parts[0][0] + parts[1][0]).upper()
+
+
+CHANNEL_LABELS: dict[str, str] = {
+    "email": "Почта",
+    "telegram": "Telegram",
+    "max": "MAX",
+    "phone": "Телефон",
+    "bitrix24": "Битрикс24",
+}
 
 
 def _today_brief_lines(brief_data: dict[str, Any], context: dict[str, Any]) -> list[dict[str, str]]:
@@ -594,32 +628,43 @@ class TodayRepository:
             await MessageThread.objects.filter(
                 tenant_id=workspace_id,
                 is_archived=False,
+                unread_count__gt=0,
             )
-            .order_by(MessageThread.id.desc())
-            .limit(limit * 3)
+            .order_by(MessageThread.last_message_at.desc(), MessageThread.id.desc())
+            .limit(limit * 4)
         )
         if threads:
             thread_ids = [int(th.id) for th in threads if _positive_int(getattr(th, "id", None))]
             if thread_ids:
                 try:
-                    inbound_rows = (
+                    latest_all = (
                         await UnifiedMessage.objects.filter(
                             tenant_id=workspace_id,
                             thread_id__in=thread_ids,
-                            direction="inbound",
                         )
                         .order_by(UnifiedMessage.id.desc())
-                        .limit(limit * 6)
+                        .limit(limit * 8)
                     )
+                    latest_dir_by_thread: dict[int, str] = {}
                     latest_by_thread: dict[int, Any] = {}
-                    for msg in inbound_rows:
+                    for msg in latest_all:
                         tid = getattr(msg, "thread_id", None)
-                        if _positive_int(tid) and int(tid) not in latest_by_thread:
-                            latest_by_thread[int(tid)] = msg
+                        if not _positive_int(tid):
+                            continue
+                        itid = int(tid)
+                        if itid not in latest_dir_by_thread:
+                            latest_dir_by_thread[itid] = str(getattr(msg, "direction", "") or "")
+                        if getattr(msg, "direction", None) == "inbound" and itid not in latest_by_thread:
+                            latest_by_thread[itid] = msg
                     for th in threads:
                         tid = getattr(th, "id", None)
-                        if _positive_int(tid) and int(tid) in latest_by_thread:
-                            msg = latest_by_thread[int(tid)]
+                        if not _positive_int(tid):
+                            continue
+                        itid = int(tid)
+                        if itid in latest_dir_by_thread:
+                            th.last_direction = latest_dir_by_thread[itid]
+                        if itid in latest_by_thread:
+                            msg = latest_by_thread[itid]
                             th.latest_inbound_message_id = getattr(msg, "id", None)
                             th.latest_inbound_sender = getattr(msg, "sender_encrypted", None) or ""
                             th.latest_inbound_text = (
@@ -648,6 +693,65 @@ class TodayRepository:
             except Exception:
                 pass
         return threads
+
+    async def today_calendar_events(
+        self,
+        workspace_id: int,
+        start_utc: datetime,
+        end_utc: datetime,
+        *,
+        tz_name: str = "Europe/Moscow",
+    ) -> list[dict[str, Any]]:
+        """Read-only projection of today's calendar events when a calendar connection is active."""
+        from app.core.database import async_session_maker
+        from app.core.permissions import get_current_user
+        from app.core.tenant_context import current_tenant_id, is_bypass
+        from app.services.calendar.service import calendar_service
+        from app.services.workspace.task_surface import calendar_schedule, event_schedule
+
+        if is_bypass() or current_tenant_id() != workspace_id or get_current_user() is None:
+            return []
+        try:
+            zone = ZoneInfo(tz_name)
+        except (ZoneInfoNotFoundError, ValueError):
+            zone = timezone.utc
+        today_str = start_utc.astimezone(zone).date().isoformat()
+        results: list[dict[str, Any]] = []
+        try:
+            async with async_session_maker() as session, session.begin():
+                page = await calendar_service.events_range(session=session, start=start_utc, end=end_utc)
+                if page.get("state") == "available":
+                    for idx, row in enumerate(page.get("items") or []):
+                        sched = calendar_schedule(row["when"], zone)
+                        if sched["date"] == today_str:
+                            results.append(
+                                {
+                                    "id": row.get("id") or f"range-{idx}",
+                                    "title": str(row.get("title") or "Событие")[:140],
+                                    "time": sched["time"],
+                                    "provider": "Календарь",
+                                }
+                            )
+                elif page.get("state") == "range_unavailable":
+                    page = await calendar_service.events(session=session, limit=20)
+                    if page.get("state") == "available":
+                        for row in page.get("items") or []:
+                            if row.get("source", {}).get("deleted"):
+                                continue
+                            title, when = event_schedule(row)
+                            sched = calendar_schedule(when, zone)
+                            if sched["date"] == today_str:
+                                results.append(
+                                    {
+                                        "id": row["id"],
+                                        "title": str(title or "Событие")[:140],
+                                        "time": sched["time"],
+                                        "provider": "Календарь",
+                                    }
+                                )
+        except Exception:
+            return []
+        return results[:PROVIDER_LIMIT]
 
     async def personal_connections(self, user_id: int) -> list[Any]:
         from app.services.social.connections import statuses_needing_action
@@ -786,11 +890,34 @@ class TodayProjection:
             return finish()
 
         payload["generated_at"] = _iso_or_empty(brief_data.get("created_at"))
-        payload["chat_url"] = "/chat?" + urlencode(
-            {"context_type": "workspace", "context_id": "today", "boundary": "workspace"}
+        payload["time_label"] = _format_local_time(
+            brief_data.get("created_at") or self.now,
+            self._local_now().tzinfo,
         )
+        payload["chat_url"] = "/chat"
         payload["digests_url"] = str(brief_data.get("href") or "/digests/morning")
         payload["lines"] = _today_brief_lines(brief_data, context or {})
+        ctx = context or {}
+        plan_items = ctx.get("today_plan") or []
+        action_items = ctx.get("needs_action") or []
+        social_count = int(brief_data.get("social_results") or 0)
+        decisions_cnt = sum(1 for row in action_items if isinstance(row, dict) and row.get("action_kind") == "decision")
+        replies_cnt = sum(1 for row in action_items if isinstance(row, dict) and row.get("action_kind") == "reply")
+        active_plan_cnt = sum(1 for row in plan_items if isinstance(row, dict) and not row.get("is_done"))
+        parts: list[str] = []
+        if social_count:
+            parts.append(f"собрано результатов соцмониторинга: {social_count}")
+        if active_plan_cnt:
+            parts.append(f"в плане на сегодня: {active_plan_cnt}")
+        if replies_cnt:
+            parts.append(f"ждут ответа: {replies_cnt}")
+        if decisions_cnt:
+            parts.append(f"на согласовании: {decisions_cnt}")
+        if parts:
+            joined = ", ".join(parts)
+            payload["headline"] = joined[0].upper() + joined[1:] + "."
+        else:
+            payload["headline"] = str(brief_data.get("summary") or "Срочных событий за время вашего отсутствия нет.")
         notices = brief_data.get("notices")
         payload["notices"] = (
             [str(row) for row in notices if isinstance(row, str)][:3] if isinstance(notices, list) else []
@@ -1039,17 +1166,14 @@ class TodayProjection:
                     if status not in {"todo", "in_progress", "done"}:
                         continue
                     is_done = status == "done"
+                    completed_dt = None
                     if is_done:
                         if not is_own:
                             continue
                         completed_raw = getattr(ptask, "completed_at", None) or getattr(ptask, "updated_at", None)
                         if isinstance(completed_raw, datetime):
-                            completed_dt = (
-                                completed_raw.astimezone(local_now.tzinfo)
-                                if completed_raw.tzinfo is not None and local_now.tzinfo is not None
-                                else completed_raw
-                            )
-                            completed_day = completed_dt.date()
+                            completed_dt = _to_local_dt(completed_raw, local_now.tzinfo)
+                            completed_day = completed_dt.date() if completed_dt else None
                         elif isinstance(completed_raw, date):
                             completed_day = completed_raw
                         else:
@@ -1065,12 +1189,25 @@ class TodayProjection:
                         except Exception:
                             schedule = None
                         source_unavail = schedule is None
-                    due_d = getattr(schedule, "due_date", None)
-                    due_at = getattr(schedule, "due_at", None)
-                    due_day = due_d or (due_at.date() if isinstance(due_at, datetime) else None)
-                    if not is_done and due_day is not None and due_day > today_date:
+                    due_d = (
+                        getattr(schedule, "due_date", None)
+                        if schedule is not None
+                        else getattr(ptask, "due_date", None)
+                    )
+                    due_at = (
+                        getattr(schedule, "due_at", None) if schedule is not None else getattr(ptask, "due_at", None)
+                    )
+                    due_at_local = _to_local_dt(due_at, local_now.tzinfo) if isinstance(due_at, datetime) else None
+                    due_day = due_d or (due_at_local.date() if due_at_local is not None else None)
+                    if not is_done and not source_unavail and (due_day is None or due_day > today_date):
                         continue
                     is_overdue = not is_done and due_day is not None and due_day < today_date
+                    if is_done:
+                        time_label = completed_dt.strftime("%H:%M") if completed_dt is not None else "—"
+                    elif due_day == today_date and due_at_local is not None:
+                        time_label = due_at_local.strftime("%H:%M")
+                    else:
+                        time_label = "—"
                     title = str(
                         getattr(ptask, "title_encrypted", None)
                         or getattr(ptask, "title", None)
@@ -1082,17 +1219,12 @@ class TodayProjection:
                             "kind": "planner_task",
                             "id": ptask.id,
                             "title": title,
+                            "time_label": time_label,
                             "is_done": is_done,
                             "summary": (
                                 "✓ Закрыта сегодня"
                                 if is_done
-                                else (
-                                    f"Просрочено ({due_day.isoformat()})"
-                                    if is_overdue
-                                    else (
-                                        "Запланировано на сегодня" if due_day == today_date else "В плане к выполнению"
-                                    )
-                                )
+                                else (f"Просрочено · {due_day.strftime('%d.%m')}" if is_overdue else "Срок задачи")
                             ),
                             "status_label": (
                                 "Закрыта сегодня"
@@ -1115,6 +1247,41 @@ class TodayProjection:
                 errors.append("planner")
                 logger.warning("Today planner_tasks provider failed", exc_info=True)
 
+            cal_reader = getattr(self.repo, "today_calendar_events", None)
+            if callable(cal_reader):
+                try:
+                    zone = local_now.tzinfo or timezone.utc
+                    day_start = datetime.combine(today_date, datetime.min.time(), tzinfo=zone).astimezone(timezone.utc)
+                    day_end = day_start + timedelta(days=1)
+                    for ev in await cal_reader(
+                        self.workspace_id,
+                        day_start,
+                        day_end,
+                        tz_name=self.tz_name or "Europe/Moscow",
+                    ):
+                        ev_time = str(ev.get("time") or "").strip() or "—"
+                        ev_provider = str(ev.get("provider") or "Календарь")
+                        items.append(
+                            {
+                                "item_key": f"plan:calendar:{self.workspace_id}:{ev.get('id', 'ev')}",
+                                "kind": "calendar_event",
+                                "id": ev.get("id"),
+                                "title": str(ev.get("title") or "Событие")[:140],
+                                "time_label": ev_time,
+                                "is_done": False,
+                                "summary": f"Событие · {ev_provider}",
+                                "status_label": "Событие",
+                                "action_label": "Открыть →",
+                                "href": "/tasks/calendar",
+                                "chat_url": "/chat",
+                                "created_at": today_date.isoformat(),
+                                "stale_or_unavailable": False,
+                                "marker_label": "",
+                            }
+                        )
+                except Exception:
+                    logger.warning("Today calendar_events provider failed", exc_info=True)
+
         if can_tasks:
             try:
                 for fup in await self.repo.followups(self.workspace_id, limit=PROVIDER_LIMIT):
@@ -1131,6 +1298,8 @@ class TodayProjection:
                             "kind": "followup",
                             "id": fup.id,
                             "title": title,
+                            "time_label": "—",
+                            "is_done": False,
                             "summary": str(getattr(fup, "excerpt", None) or "Контроль договорённости")[:180],
                             "status_label": "Договорённость",
                             "action_label": "Открыть →",
@@ -1174,21 +1343,27 @@ class TodayProjection:
                     next_run = (
                         atask.get("next_run_at") if isinstance(atask, dict) else getattr(atask, "next_run_at", None)
                     )
+                    next_run_local = (
+                        _to_local_dt(next_run, local_now.tzinfo) if isinstance(next_run, datetime) else None
+                    )
                     is_due = (
                         bool(atask.get("is_due"))
                         if isinstance(atask, dict)
                         else (isinstance(next_run, datetime) and next_run.tzinfo is not None and next_run <= self.now)
                     )
+                    if not is_due and (next_run_local is None or next_run_local.date() > today_date):
+                        continue
+                    run_time = next_run_local.strftime("%H:%M") if next_run_local is not None else "—"
                     items.append(
                         {
                             "item_key": f"plan:agenttask:{self.workspace_id}:{tid}",
                             "kind": "agent_task",
                             "id": tid,
                             "title": name,
+                            "time_label": run_time,
+                            "is_done": False,
                             "summary": (
-                                "Расписание пространства · ожидает запуска"
-                                if is_due
-                                else f"Расписание пространства · следующий запуск: {_iso_or_empty(next_run)}"
+                                "По расписанию · ожидает запуска" if is_due else f"По расписанию · запуск в {run_time}"
                             ),
                             "status_label": "Ожидает запуска" if is_due else "По расписанию",
                             "action_label": "Открыть →",
@@ -1204,6 +1379,13 @@ class TodayProjection:
                 errors.append("agent_tasks")
                 logger.warning("Today upcoming_agent_tasks provider failed", exc_info=True)
 
+        items.sort(
+            key=lambda row: (
+                bool(row.get("is_done")),
+                (row.get("time_label") in (None, "", "—")),
+                str(row.get("time_label") or "99:99"),
+            )
+        )
         section.items, section.hidden_count = self._apply_actor_state(items)
         if errors and not section.items:
             section.status = "unavailable"
@@ -1249,6 +1431,8 @@ class TodayProjection:
 
         from app.services.communications.triage import InboxItemUnavailable, triage_thread_record
 
+        local_now = self._local_now()
+        today_date = local_now.date()
         can_view_contact = _can(self.perms, "contact", "view")
         items: list[dict[str, Any]] = []
         for th in rows:
@@ -1260,16 +1444,34 @@ class TodayProjection:
                 unread = int(getattr(th, "unread_count", 0) or 0)
                 if unread <= 0:
                     continue
+                if getattr(th, "last_direction", None) == "outbound":
+                    continue
                 triaged = triage_thread_record(
                     th,
                     tenant_id=self.workspace_id,
                     user_id=self.user_id,
                     can_view_contact=can_view_contact,
                 )
+                if triaged.category == "fyi":
+                    continue
+                if triaged.basis == "user_override" and triaged.category in {"fyi", "can_wait"}:
+                    continue
                 channel = str(getattr(th, "channel", "email") or "email")
+                channel_label = CHANNEL_LABELS.get(channel, channel.upper())
                 subject = str(
                     getattr(th, "subject_encrypted", None) or getattr(th, "subject", None) or f"Диалог #{th.id}"
                 )[:120]
+                sender_name = str(
+                    getattr(th, "sender_display", None)
+                    or (triaged.contact_display_name if can_view_contact else None)
+                    or getattr(th, "latest_inbound_sender", None)
+                    or subject
+                )[:120]
+                last_msg_at = getattr(th, "last_message_at", None)
+                time_label = _format_local_time(last_msg_at, local_now.tzinfo, today_date=today_date)
+                meta_parts = [
+                    part for part in (subject if sender_name != subject else "", channel_label, time_label) if part
+                ]
                 unavail = bool(getattr(th, "is_unavailable", False) or getattr(th, "unavailable_at", None) is not None)
                 items.append(
                     {
@@ -1278,10 +1480,11 @@ class TodayProjection:
                         "kind": "thread",
                         "id": th.id,
                         "channel": channel,
+                        "channel_label": channel_label,
+                        "time_label": time_label,
                         "title": subject,
-                        "sender_name": str(
-                            getattr(th, "sender_display", None) or getattr(th, "latest_inbound_sender", None) or subject
-                        )[:120],
+                        "sender_name": sender_name,
+                        "avatar_initials": _initials(sender_name),
                         "inbound_message_id": getattr(th, "latest_inbound_message_id", None)
                         or getattr(th, "inbound_message_id", None),
                         "inbound_text": str(
@@ -1289,7 +1492,7 @@ class TodayProjection:
                         )[:400],
                         "reply_url": "/web/communications/reply",
                         "action_label": "Ответить",
-                        "summary": f"Канал: {channel.upper()} · Непрочитанных: {unread} · {triaged.category_label}: {triaged.reason}",
+                        "summary": " · ".join(meta_parts) if meta_parts else f"{channel_label} · {unread} непрочит.",
                         "status_label": triaged.category_label,
                         "status_tone": {
                             "needs_reply": "accent",
@@ -1315,7 +1518,7 @@ class TodayProjection:
                                 "boundary": "cloud",
                             }
                         ),
-                        "created_at": _iso_or_empty(getattr(th, "last_message_at", None)),
+                        "created_at": _iso_or_empty(last_msg_at),
                         "stale_or_unavailable": unavail,
                         "marker_label": "Источник недоступен (только метаданные)" if unavail else "",
                     }
@@ -1680,3 +1883,133 @@ class TodayProjection:
             "sections": [sec.to_dict() for sec in ordered],
             "by_key": sections_by_key,
         }
+
+
+def build_today_dock_context(
+    snapshot: dict[str, Any] | None,
+    recent_runs_24h: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build safe, permission-filtered question suggestions for the global Ask Agent dock on Today."""
+    by_key = (snapshot or {}).get("by_key") or {}
+    plan_items = [row for row in (by_key.get("today_plan") or {}).get("items") or [] if not row.get("is_done")]
+    reply_items = list((by_key.get("awaiting_reply") or {}).get("items") or [])
+    decision_items = list((by_key.get("decisions") or {}).get("items") or [])
+    attention_items = list((by_key.get("attention") or {}).get("items") or [])
+    runs = list(recent_runs_24h or [])
+
+    suggestions: list[dict[str, str]] = []
+
+    problem_run = next((r for r in runs if r.get("outcome") in {"failed", "partial"}), None)
+    if problem_run:
+        r_title = str(problem_run.get("title") or "Запуск")[:36]
+        r_status = str(problem_run.get("outcome_label") or "с ограничением")
+        suggestions.append(
+            {
+                "label": f"Разобрать сбой: {r_title}",
+                "prompt": (
+                    f"На странице «Сегодня» запуск «{problem_run.get('title', r_title)}» за последние 24 часа "
+                    f"завершился со статусом «{r_status}». Объясни вероятную причину по доступным данным и предложи следующий шаг."
+                ),
+            }
+        )
+
+    if decision_items:
+        dec = decision_items[0]
+        d_title = str(dec.get("title") or "Решение")[:32]
+        recipient = str(dec.get("recipient") or "рабочее пространство")
+        suggestions.append(
+            {
+                "label": f"Проверить решение: {d_title}",
+                "prompt": (
+                    f"На странице «Сегодня» ждёт согласования «{dec.get('title', d_title)}» (получатель: {recipient}). "
+                    "Поясни, что именно будет сделано при подтверждении и на что стоит обратить внимание перед решением."
+                ),
+            }
+        )
+
+    if reply_items:
+        rep = reply_items[0]
+        who = str(rep.get("sender_name") or rep.get("title") or "клиент")[:28]
+        chan = str(rep.get("channel_label") or rep.get("channel") or "")
+        subj = str(rep.get("title") or "")
+        suggestions.append(
+            {
+                "label": f"Черновик ответа: {who}",
+                "prompt": (
+                    f"На дашборде «Сегодня» ждёт ответа обращение от «{who}»"
+                    + (f" ({chan})" if chan else "")
+                    + (f" по теме «{subj}»" if subj and subj != who else "")
+                    + ". Предложи 2 коротких варианта ответа: деловой и нейтрально-уточняющий."
+                ),
+            }
+        )
+
+    overdue_items = [row for row in plan_items if "просроч" in str(row.get("status_label") or "").casefold()]
+    if overdue_items:
+        titles = "; ".join(str(row.get("title") or "")[:40] for row in overdue_items[:3])
+        suggestions.append(
+            {
+                "label": "Разобрать просроченные задачи",
+                "prompt": (
+                    f"На странице «Сегодня» есть просроченные задачи ({len(overdue_items)}): {titles}. "
+                    "Помоги расставить приоритеты и предложи, что закрыть первым или перенести."
+                ),
+            }
+        )
+    elif plan_items:
+        titles = "; ".join(str(row.get("title") or "")[:40] for row in plan_items[:3])
+        suggestions.append(
+            {
+                "label": "Приоритеты плана на сегодня",
+                "prompt": (
+                    f"В моём плане на сегодня ({len(plan_items)}): {titles}. "
+                    "Предложи оптимальный порядок действий на день."
+                ),
+            }
+        )
+
+    if attention_items:
+        att = attention_items[0]
+        a_title = str(att.get("title") or "Подключение")[:32]
+        suggestions.append(
+            {
+                "label": f"Исправить: {a_title}",
+                "prompt": (
+                    f"На странице «Сегодня» показано предупреждение: «{att.get('title', a_title)}». "
+                    "Подскажи пошагово, что проверить и как восстановить работу."
+                ),
+            }
+        )
+
+    if len(suggestions) < 4:
+        suggestions.append(
+            {
+                "label": "Краткая выжимка дня",
+                "prompt": (
+                    "Сделай короткую практическую выжимку по странице «Сегодня»: "
+                    f"в плане — {len(plan_items)}, ждут ответа — {len(reply_items)}, "
+                    f"ждут решения — {len(decision_items)}, предупреждений — {len(attention_items)}. "
+                    "С чего лучше начать прямо сейчас?"
+                ),
+            }
+        )
+
+    summary_parts = []
+    if plan_items:
+        summary_parts.append(f"план: {len(plan_items)}")
+    if reply_items:
+        summary_parts.append(f"ждут ответа: {len(reply_items)}")
+    if decision_items:
+        summary_parts.append(f"ждут решения: {len(decision_items)}")
+    if attention_items:
+        summary_parts.append(f"внимание: {len(attention_items)}")
+    summary = " · ".join(summary_parts) if summary_parts else "Сегодня открытых срочных сигналов нет"
+
+    return {
+        "title": "Сегодня",
+        "context_type": "page",
+        "context_id": "today",
+        "boundary": "cloud",
+        "summary": summary,
+        "suggestions": suggestions[:5],
+    }

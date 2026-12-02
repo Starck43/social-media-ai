@@ -740,17 +740,19 @@ async def chat_send(
             if isinstance(value, str) and value != saved_context[key]:
                 raise HTTPException(403, "Контекст изменился. Откройте его повторно.")
         context_type, context_id, boundary = (saved_context[k] for k in ("context_type", "context_id", "boundary"))
-    if any(isinstance(value, str) and value for value in (context_type, context_id, boundary)):
+    if (isinstance(context_type, str) and context_type.strip()) or (isinstance(context_id, str) and context_id.strip()):
         from app.services.knowledge.workspace import resolve_context
 
         try:
-            selected_context = await resolve_context(context_type, context_id, boundary)
+            selected_context = await resolve_context(context_type, context_id, boundary or "cloud")
         except PermissionError as exc:
             raise HTTPException(403, "Доступ к выбранному контексту изменился. Снимите выбор.") from exc
         # The shared runtime currently has no end-to-end local/company routing
         # guarantee. Refuse, rather than claiming a local badge makes it safe.
         if selected_context["data_boundary"] != "cloud":
             raise HTTPException(403, "Этот контекст нельзя передавать в облачный чат. Локальный маршрут не настроен.")
+    elif isinstance(boundary, str) and boundary.strip() and boundary.strip() != "cloud":
+        raise HTTPException(403, "Этот контекст нельзя передавать в облачный чат. Локальный маршрут не настроен.")
 
     raw_att_ids = attachment_ids if isinstance(attachment_ids, str) else ""
     parsed_att_ids = [item.strip() for item in raw_att_ids.split(",") if item.strip()]

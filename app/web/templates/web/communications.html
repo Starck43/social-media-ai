@@ -177,7 +177,27 @@
         </section>
 
         {% if selected_thread_detail %}
-        <section class="ui-card space-y-3" data-inbox-thread-detail="{{ selected_thread_detail.thread.id }}">
+        {% set _latest_msg = selected_thread_detail.messages[-1] if selected_thread_detail.messages else none %}
+        {% set _thread_title = selected_thread_detail.thread.subject or selected_thread_detail.thread.thread_key %}
+        <section class="ui-card space-y-3"
+                 data-inbox-thread-detail="{{ selected_thread_detail.thread.id }}"
+                 data-object-context
+                 data-context-type="{{ 'communication' if _latest_msg else 'page' }}"
+                 data-context-id="{{ _latest_msg.id if _latest_msg else ('thread:' ~ selected_thread_detail.thread.id) }}"
+                 data-boundary="{{ boundary | default('cloud') }}"
+                 data-context-title="{{ _thread_title }}">
+            <script type="application/json" data-dock-context-data>{{ {
+                "title": _thread_title,
+                "context_type": ("communication" if _latest_msg else "page"),
+                "context_id": (_latest_msg.id|string if _latest_msg else ("thread:" ~ selected_thread_detail.thread.id)),
+                "boundary": (boundary | default('cloud')),
+                "summary": selected_thread_detail.thread.channel_label ~ " · сообщений: " ~ (selected_thread_detail.messages | length),
+                "suggestions": [
+                    {"label": "Подготовить черновик ответа", "prompt": "Подготовь 2 варианта вежливого и конкретного ответа по переписке «" ~ _thread_title ~ "»."},
+                    {"label": "Выделить договорённости", "prompt": "Выдели ключевые договорённости, сроки и ответственных по цепочке «" ~ _thread_title ~ "» для фиксации в задаче."},
+                    {"label": "Краткая суть цепочки", "prompt": "Сделай краткую выжимку по переписке «" ~ _thread_title ~ "»: что хочет клиент и что осталось сделать?"}
+                ]
+            } | tojson }}</script>
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <h2 class="text-sm font-semibold">{{ selected_thread_detail.thread.subject or selected_thread_detail.thread.thread_key }}</h2>
                 <span class="px-2 py-0.5 rounded border border-slate-700 text-xs {{ selected_thread_detail.thread.channel_badge }}" data-channel-badge="{{ selected_thread_detail.thread.channel }}">{{ selected_thread_detail.thread.channel_label }}</span>

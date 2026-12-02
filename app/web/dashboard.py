@@ -455,6 +455,41 @@ async def _recent_runs_24h(offer: dict) -> list[dict]:
         return []
 
 
+def _format_russian_date(tz_name: str) -> str:
+    """Server-side formatted Russian date in workspace-local timezone (no client clock math)."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    weekdays = (
+        "понедельник",
+        "вторник",
+        "среда",
+        "четверг",
+        "пятница",
+        "суббота",
+        "воскресенье",
+    )
+    months = (
+        "января",
+        "февраля",
+        "марта",
+        "апреля",
+        "мая",
+        "июня",
+        "июля",
+        "августа",
+        "сентября",
+        "октября",
+        "ноября",
+        "декабря",
+    )
+    try:
+        zone = ZoneInfo(tz_name or "Europe/Moscow")
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = timezone.utc
+    local_today = datetime.now(zone).date()
+    return f"{weekdays[local_today.weekday()]}, {local_today.day} {months[local_today.month - 1]} {local_today.year} г."
+
+
 @router.get("/")
 async def dashboard(request: Request):
     tenant_id = getattr(request.state, "tenant_id", None)
@@ -504,6 +539,16 @@ async def dashboard(request: Request):
         if isinstance(outcome, dict):
             extra_context.update(outcome)
 
+    from app.services.workspace.today import build_today_dock_context
+
+    tenant_obj = getattr(getattr(request, "state", None), "tenant", None)
+    tz_name = (
+        getattr(tenant_obj, "timezone", None)
+        or getattr(getattr(request, "state", None), "_tenant_tz", None)
+        or "Europe/Moscow"
+    )
+    today_dock = build_today_dock_context(extra_context.get("today"), recent_runs_24h)
+
     return render(
         request,
         "web/dashboard.html",
@@ -520,6 +565,8 @@ async def dashboard(request: Request):
         next_step=next_step,
         can_open_chat=bool(getattr(perms, "can_open_chat", False)),
         home_has_content=_home_has_content(extra_context.get("today"), recent_results, recent_tasks, pipeline),
+        today_date_label=_format_russian_date(tz_name),
+        today_dock=today_dock,
         **extra_context,
     )
 

@@ -61,9 +61,10 @@ def test_work_surface_controls_follow_the_compact_visual_contract():
     communications = read("app/web/templates/web/_inbox_categories.html")
     planner = read("app/web/templates/web/planner.html")
     calendar = read("app/web/templates/web/task_calendar.html")
-    assert 'href="/web/chat" class="ui-button ui-button-primary"' in dashboard
-    # P22-T08: «Все задачи» opens the one canonical task list.
-    assert 'href="/web/tasks" class="ui-control"' in dashboard
+    # P20-T21: Today dashboard keeps no extra chat-navigation buttons; global Ask Agent dock handles help.
+    assert 'href="/web/chat"' not in dashboard
+    assert "data-home-pipeline" not in dashboard
+    assert "data-home-tasks" not in dashboard
     assert "icon('panel-right', 'chat-panel-toggle-icon')" in chat
     assert "communications-filter-tabs" in communications
     assert (

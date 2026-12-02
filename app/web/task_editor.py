@@ -428,25 +428,28 @@ async def prepare_plan(session, task, form, *, confirmation=None):
     }
 
 
-async def load_editor_task(task_id):
+async def load_editor_task(task_id, *, session=None):
     """Read only the editor's supported plan shape and protect other plans from replacement."""
     from app.core.pii import decrypt_pii
     from app.services.execution_plan_contracts import parse_execution_plan
 
-    async with async_session_maker() as session:
-        identity = await task_service.action_actor(session, ActionType.UPDATE)
-        task = await task_service._task(session, task_id, identity)
-        if (
-            not await task_service._can_edit(session, task, identity)
-            or task.status in {"done", "cancelled"}
-            or task.recurrence_source != "planner"
-        ):
-            raise PermissionError("task_update_denied")
-        item = task_service.project(task)
-        stored = await execution_plan_service._revision(session, task)
-        if stored is None:
-            return item, {}
-        plan = parse_execution_plan(json.dumps(json.loads(decrypt_pii(stored.definition_encrypted))["plan"]))
+    if session is None:
+        async with async_session_maker() as owned_session:
+            return await load_editor_task(task_id, session=owned_session)
+
+    identity = await task_service.action_actor(session, ActionType.UPDATE)
+    task = await task_service._task(session, task_id, identity)
+    if (
+        not await task_service._can_edit(session, task, identity)
+        or task.status in {"done", "cancelled"}
+        or task.recurrence_source != "planner"
+    ):
+        raise PermissionError("task_update_denied")
+    item = task_service.project(task)
+    stored = await execution_plan_service._revision(session, task)
+    if stored is None:
+        return item, {}
+    plan = parse_execution_plan(json.dumps(json.loads(decrypt_pii(stored.definition_encrypted))["plan"]))
     steps = plan.steps
     schedule_values = {
         "schedule_type": "cron" if plan.trigger.type == "schedule" else "once",

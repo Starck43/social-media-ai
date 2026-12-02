@@ -148,7 +148,7 @@ async def test_editor_back_keyboard_and_layout(workspace, vk_sources, editor_cli
                 assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1
                 assert await page.locator("html").evaluate("(el) => el.classList.contains('dark')") == (theme == "dark")
                 await page.locator("#create-title").fill("Synthetic browser task")
-                await page.get_by_role("button", name="Настроить выполнение").press("Enter")
+                await page.get_by_role("button", name="Мастер настройки").press("Enter")
                 await page.get_by_role("radio", name="Мониторинг соцсетей").check()
                 await page.get_by_role("button", name="Далее").press("Enter")
                 await page.get_by_role("radio", name="ВКонтакте").check()

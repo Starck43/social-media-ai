@@ -3,8 +3,11 @@
     const frame = dialog ? dialog.querySelector("iframe") : null;
     const heading = dialog ? dialog.querySelector("#task-dialog-heading") : null;
     const returnManualBtn = dialog ? dialog.querySelector("[data-dialog-return-manual]") : null;
+    const dialogCloseBtn = dialog ? dialog.querySelector('header form[method="dialog"] button') : null;
     let returnManualHref = "";
     let opener;
+    let iframeDirty = false;
+    let needsParentRefresh = false;
 
     function setReturnManual(href) {
         returnManualHref = typeof href === "string" ? href : "";
@@ -18,6 +21,76 @@
         document.querySelectorAll("[data-embedded-field]").forEach((el) => {
             el.value = "1";
         });
+    }
+
+    const IGNORED_DIRTY_FIELDS = new Set(["_csrf", "embedded", "expected_version", "confirmation", "close_after_save"]);
+    const dirtyForm = document.querySelector("[data-track-dirty]");
+    const unsavedPrompt = document.querySelector("[data-unsaved-close-prompt]");
+    const pageParams = new URLSearchParams(window.location.search);
+    let modalNeedsRefresh = pageParams.get("saved") === "1";
+
+    function formSnapshot(form) {
+        if (!form) return "";
+        const entries = [];
+        for (const el of Array.from(form.elements)) {
+            if (!el.name || IGNORED_DIRTY_FIELDS.has(el.name) || el.disabled) continue;
+            if (el.type === "checkbox" || el.type === "radio") {
+                if (el.checked) entries.push(`${el.name}=${el.value || "on"}`);
+            } else {
+                entries.push(`${el.name}=${el.value}`);
+            }
+        }
+        return entries.join("&");
+    }
+
+    const initialDirtySnapshot = dirtyForm ? formSnapshot(dirtyForm) : "";
+    const isFormDirty = () => Boolean(dirtyForm && formSnapshot(dirtyForm) !== initialDirtySnapshot);
+
+    function notifyParentDirty() {
+        if (window.self !== window.top) {
+            window.parent.postMessage({ type: "task-editor-dirty", dirty: isFormDirty() }, window.location.origin);
+        }
+    }
+
+    if (window.self !== window.top) {
+        if (pageParams.get("close") === "1") {
+            window.parent.postMessage({ type: "task-editor-close", refresh: true }, window.location.origin);
+        } else if (pageParams.get("saved") === "1") {
+            window.parent.postMessage({ type: "task-editor-saved" }, window.location.origin);
+        }
+        window.addEventListener("message", (event) => {
+            if (event.origin !== window.location.origin || event.source !== window.parent) return;
+            if (event.data?.type === "task-editor-show-unsaved" && unsavedPrompt && isFormDirty()) {
+                unsavedPrompt.hidden = false;
+                unsavedPrompt.querySelector("[data-unsaved-save-close]")?.focus();
+            }
+        });
+    }
+
+    if (dirtyForm) {
+        dirtyForm.addEventListener("input", notifyParentDirty);
+        dirtyForm.addEventListener("change", notifyParentDirty);
+        dirtyForm.addEventListener("submit", () => {
+            if (window.self !== window.top) {
+                window.parent.postMessage({ type: "task-editor-dirty", dirty: false }, window.location.origin);
+            }
+        });
+    }
+
+    function requestModalClose(forceDiscard = false) {
+        if (window.self !== window.top) {
+            if (!forceDiscard && unsavedPrompt && isFormDirty()) {
+                unsavedPrompt.hidden = false;
+                unsavedPrompt.querySelector("[data-unsaved-save-close]")?.focus();
+                return true;
+            }
+            window.parent.postMessage(
+                { type: "task-editor-close", refresh: modalNeedsRefresh },
+                window.location.origin
+            );
+            return true;
+        }
+        return false;
     }
 
     function selectHubTab(root, tabName) {
@@ -152,6 +225,49 @@
             } catch (_) {}
         }
 
+        const closeBtn = event.target.closest("[data-drawer-close]");
+        if (closeBtn && window.self !== window.top) {
+            event.preventDefault();
+            requestModalClose(false);
+            return;
+        }
+
+        const saveAndCloseBtn = event.target.closest("[data-unsaved-save-close]");
+        if (saveAndCloseBtn && dirtyForm) {
+            event.preventDefault();
+            if (unsavedPrompt) unsavedPrompt.hidden = true;
+            let closeField = dirtyForm.querySelector('input[name="close_after_save"]');
+            if (!closeField) {
+                closeField = document.createElement("input");
+                closeField.type = "hidden";
+                closeField.name = "close_after_save";
+                dirtyForm.append(closeField);
+            }
+            closeField.value = "1";
+            const saveBtn = dirtyForm.querySelector("[data-task-save]");
+            if (typeof dirtyForm.requestSubmit === "function") {
+                dirtyForm.requestSubmit(saveBtn || undefined);
+            } else {
+                dirtyForm.submit();
+            }
+            return;
+        }
+
+        const discardCloseBtn = event.target.closest("[data-unsaved-discard-close]");
+        if (discardCloseBtn) {
+            event.preventDefault();
+            if (unsavedPrompt) unsavedPrompt.hidden = true;
+            requestModalClose(true);
+            return;
+        }
+
+        const stayBtn = event.target.closest("[data-unsaved-stay]");
+        if (stayBtn && unsavedPrompt) {
+            event.preventDefault();
+            unsavedPrompt.hidden = true;
+            return;
+        }
+
         const quickOption = event.target.closest("[data-task-quick-cmd]");
         if (quickOption) {
             const cmd = quickOption.getAttribute("data-task-quick-cmd");
@@ -222,6 +338,15 @@
     });
 
     if (dialog && frame) {
+        if (dialogCloseBtn) {
+            dialogCloseBtn.addEventListener("click", (event) => {
+                if (iframeDirty && frame.contentWindow) {
+                    event.preventDefault();
+                    frame.contentWindow.postMessage({ type: "task-editor-show-unsaved" }, window.location.origin);
+                }
+            });
+        }
+
         if (returnManualBtn) {
             returnManualBtn.addEventListener("click", () => {
                 if (!returnManualHref) return;
@@ -236,7 +361,20 @@
             if (event.origin !== window.location.origin || !dialog.open || event.source !== frame.contentWindow) {
                 return;
             }
-            if (event.data?.type === "task-editor-mode") {
+            if (event.data?.type === "task-editor-dirty") {
+                iframeDirty = Boolean(event.data.dirty);
+            } else if (event.data?.type === "task-editor-saved") {
+                iframeDirty = false;
+                needsParentRefresh = true;
+            } else if (event.data?.type === "task-editor-close") {
+                const refresh = Boolean(event.data.refresh || needsParentRefresh);
+                iframeDirty = false;
+                needsParentRefresh = false;
+                dialog.close();
+                if (refresh) {
+                    window.location.reload();
+                }
+            } else if (event.data?.type === "task-editor-mode") {
                 if (event.data.mode === "agent" && event.data.manualHref) {
                     setReturnManual(event.data.manualHref);
                 } else {
@@ -247,6 +385,7 @@
 
         frame.addEventListener("load", () => {
             if (!dialog.open) return;
+            iframeDirty = false;
             try {
                 if (frame.contentDocument?.body) {
                     frame.contentDocument.body.dataset.embedded = "1";
@@ -265,7 +404,13 @@
 
         dialog.addEventListener("close", () => {
             setReturnManual("");
+            iframeDirty = false;
             frame.removeAttribute("src");
+            if (needsParentRefresh) {
+                needsParentRefresh = false;
+                window.location.reload();
+                return;
+            }
             opener?.focus();
         });
     }

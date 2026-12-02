@@ -7,6 +7,9 @@
 }
 
 .task-editor--detail {
+    width: 100%;
+    max-width: 100%;
+    margin-inline: 0;
     display: grid;
     gap: .85rem;
 }
@@ -17,6 +20,15 @@
     border: 1px solid var(--color-border);
     border-radius: 1rem;
     background: var(--color-surface);
+}
+
+.task-editor--detail .task-editor--panel {
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
 }
 
 .task-editor [hidden],
@@ -657,6 +669,47 @@ body[data-shell-section="tasks"][data-embedded="1"] .task-editor--panel {
     padding: 1rem 1.15rem;
     border-color: var(--color-border);
     box-shadow: none;
+}
+
+body[data-shell-section="tasks"][data-embedded="1"] .task-editor--detail .task-editor--panel {
+    padding: .25rem 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+.task-drawer-top-bar--create {
+    width: min(100%, 54rem);
+    margin: 0 auto .65rem;
+}
+
+.task-drawer-unsaved-prompt {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    padding: .75rem .9rem;
+    border: 1px solid var(--ui-accent);
+    border-radius: .75rem;
+    background: var(--ui-accent-soft);
+    color: var(--color-text);
+}
+
+.task-drawer-unsaved-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+}
+
+.task-drawer-lifecycle-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
 }
 
 body[data-shell-section="tasks"][data-embedded="1"] .task-editor--panel:has(> [data-editor-agent]:not([hidden])) {

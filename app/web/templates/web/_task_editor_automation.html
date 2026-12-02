@@ -7,16 +7,14 @@
 {% macro next_step(step, label="Далее") %}
 <button class="ui-button ui-button-primary" type="button" data-task-go="{{ step }}" data-task-next>{{ label }}</button>
 {% endmacro %}
-{% if not editing_task or compose_editor %}
 <section data-task-step="type" class="task-editor-step">
     {{ step_header("Что нужно для задачи?", "main") }}
-    <label class="task-editor-choice"><input type="radio" name="task_type" value="manual" {% if task_type == "manual" %}checked{% endif %}> {{ 'Изменить только общие поля задачи' if editing_task else 'Сделаю сам' }}</label>
+    <label class="task-editor-choice"><input type="radio" name="task_type" value="manual" {% if task_type == "manual" %}checked{% endif %}> {{ 'Выполнить вручную' if editing_task else 'Сделаю сам' }}</label>
     <label class="task-editor-choice"><input type="radio" name="task_type" value="social" {% if task_type == "social" %}checked{% endif %}> Мониторинг соцсетей</label>
     <label class="task-editor-choice"><input type="radio" name="task_type" value="mail" {% if task_type == "mail" %}checked{% endif %}> Мониторинг почты и переписки</label>
     <p class="task-editor-meta">Тип помогает выбрать нужные настройки. Любой вариант сохраняется как задача.</p>
     <footer class="task-editor-footer">{{ next_step("platform") }}</footer>
 </section>
-{% else %}<input type="hidden" name="task_type" value="social">{% endif %}
 
 
 <section data-task-step="mail" class="task-editor-step">
@@ -35,7 +33,7 @@
 </section>
 
 <section data-task-step="platform" class="task-editor-step">
-    {{ step_header("Где искать?", "main" if editing_task and not compose_editor else "type") }}
+    {{ step_header("Где искать?", "type") }}
     <fieldset>
         <legend class="sr-only">Платформа</legend>
         {% for provider, label in automation.platforms.items() %}

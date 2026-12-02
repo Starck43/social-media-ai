@@ -111,6 +111,10 @@
             if (active === "type" && button.hasAttribute("data-task-next")) {
                 target = {manual: "main", mail: "mail", social: "platform"}[value("task_type")] || "main";
             }
+            if (active === "type" && target === "main" && !form.querySelector("#create-title") && form.dataset.taskReturnCard) {
+                window.location.assign(form.dataset.taskReturnCard);
+                return;
+            }
             if (active === "sources" && target === "location" && form.querySelector("[data-vk-discovery]")?.disabled) target = "period";
             if (active === "period" && target === "location" && form.querySelector("[data-vk-discovery]")?.disabled) target = "sources";
             if (active === "schedule" && value("task_type") === "mail" && !button.hasAttribute("data-task-next")) {
@@ -228,6 +232,9 @@
                             }
                             savedTaskLink.hidden = false;
                             if (agentBar) agentBar.hidden = false;
+                            if (window.self !== window.top) {
+                                window.parent.postMessage({type: "task-editor-saved"}, window.location.origin);
+                            }
                         }
                     });
                     frame.src = result.chat_href;

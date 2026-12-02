@@ -374,29 +374,32 @@
         {% if attention_sec %}
         <section id="today-attention" tabindex="-1" data-today-section="attention" class="ui-card min-w-0 today-section today-section-attention" aria-label="Подключения">
             <div class="today-section-head">
-                <h2>Подключения{% if attention_sec['items'] %} <span class="today-count" aria-label="Элементов: {{ attention_sec['items']|length }}">{{ attention_sec['items']|length }}</span>{% endif %}</h2>
+                <h2>Подключения</h2>
             </div>
             {% if attention_sec.status == 'unavailable' %}
             <p data-today-section-unavailable="attention" role="status" class="mt-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3 text-sm text-amber-900 dark:text-amber-200">{{ attention_sec.reason or 'Сигналы внимания временно недоступны.' }}</p>
             {% elif attention_sec['items'] %}
-            <ul class="mt-3">
+            <ul class="today-connections-list mt-3">
                 {% for item in attention_sec['items'] %}
-                <li data-today-item="{{ item.item_key }}" class="today-item-board">
-                    <div class="today-item-top">
-                        <div class="min-w-0 flex-1">
-                            <a href="{{ item.href }}" class="today-row-title">{{ item.title }}</a>
-                            {% if item.summary %}<p class="today-row-meta mt-0.5">{{ item.summary }}</p>{% endif %}
-                        </div>
+                <li data-today-item="{{ item.item_key }}" class="today-connection-row">
+                    <div class="today-connection-body">
+                        <a href="{{ item.href }}" class="today-row-title">{{ item.title }}</a>
+                        {% if item.summary %}<p class="today-row-meta mt-0.5">{{ item.summary }}</p>{% endif %}
                     </div>
-                    <div class="today-item-actions">
-                        <a href="{{ item.href }}" class="ui-button ui-button-small">Восстановить →</a>
+                    <div class="today-connection-actions">
+                        <a href="{{ item.href }}" class="ui-button ui-button-small today-connection-btn">
+                            {% if item.get('action_icon') %}{{ icon(item.action_icon, 'today-action-icon') }}{% endif %}
+                            <span>{{ item.get('action_label') or 'Открыть →' }}</span>
+                        </a>
+                        {% if item.kind not in ('personal_connection', 'workspace_connection') %}
                         {{ render_item_state_controls(item, today, csrf) }}
+                        {% endif %}
                     </div>
                 </li>
                 {% endfor %}
             </ul>
             {% else %}
-            <p data-today-section-empty="attention" class="mt-2 text-sm ui-muted">Подключения и лимиты в порядке.</p>
+            <p data-today-section-empty="attention" class="mt-2 text-sm ui-muted">Все соцсети и почта подключены.</p>
             {% endif %}
         </section>
         {% endif %}

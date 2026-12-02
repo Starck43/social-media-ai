@@ -1,0 +1,167 @@
+{% from "web/_icons.html" import icon %}
+{% set _expanded = card_expanded | default(false) %}
+{% set _modal = card_modal | default(false) %}
+{% set _id_prefix = ('cal-modal-' ~ item.id) if _modal else ('task-actions-' ~ item.id) %}
+{% set _return_to = card_return_to | default('/web/tasks') %}
+<li class="task-hub-row{% if _modal %} task-hub-row--modal{% endif %}" data-task-row="{{ item.id }}" data-work-status="{{ item.status }}" data-expanded="{{ 'true' if _expanded else 'false' }}">
+    <div class="task-hub-row-main">
+        <div class="task-hub-row-body">
+            <div class="task-hub-pills">
+                <span class="task-hub-pill task-hub-status task-hub-status--{{ item.status }}">
+                    {% if item.status == 'done' %}{{ icon('check') }}
+                    {% elif item.status == 'in_progress' %}{{ icon('play') }}
+                    {% elif item.status == 'cancelled' %}{{ icon('close') }}
+                    {% else %}{{ icon('clock') }}{% endif %}
+                    <span>{{ item.status_label }}</span>
+                </span>
+                <span class="task-hub-pill task-hub-priority task-hub-priority--{{ item.priority }}">
+                    {{ icon('flag') }}<span>{{ item.priority_label }} приоритет</span>
+                </span>
+                {% if item.get('scenario_name') or item.get('has_scenario') %}
+                <span class="task-hub-pill task-hub-pill--scenario">
+                    {{ icon('sparkles') }}<span>{{ item.get('scenario_name') or 'Сценарий подключён' }}</span>
+                </span>
+                {% endif %}
+                {% if item.due_at %}
+                <span class="task-hub-pill task-hub-pill--due">
+                    {{ icon('clock') }}<span>Срок: <time datetime="{{ item.due_at }}">{{ item.due_at|human_dt(tz=_tz|default('UTC')) }}</time></span>
+                </span>
+                {% elif item.due_date %}
+                <span class="task-hub-pill task-hub-pill--due">
+                    {{ icon('calendar') }}<span>Срок: <time datetime="{{ item.due_date }}">{{ item.due_date }}</time></span>
+                </span>
+                {% endif %}
+            </div>
+            <a class="task-hub-title" href="{{ item.href }}?edit=1#task-editor-summary"
+               data-unified-task-editor data-unified-task-title="{{ item.title }}"
+               title="Нажмите, чтобы сразу редактировать задачу">
+                <span>{{ item.title }}</span>
+                {{ icon('edit', 'task-hub-title-edit-icon') }}
+            </a>
+        </div>
+        <div class="task-hub-row-actions">
+            {% if (item.get('run_revision') or item.get('has_scenario')) and item.status in ('todo', 'in_progress') %}
+                {% if item.get('run_revision') %}
+                <form method="post" action="/web/tasks/{{ item.id }}/run" class="task-hub-inline-form">
+                    <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
+                    <input type="hidden" name="expected_revision" value="{{ item.get('run_revision') }}">
+                    <input type="hidden" name="request_key" value="{{ (run_key | default('run')) ~ '-' ~ item.id }}">
+                    <button class="ui-button ui-button-primary task-hub-run-btn" type="submit" title="Запустить задачу по подключённому сценарию">
+                        {{ icon('zap') }}<span>Запустить</span>
+                    </button>
+                </form>
+                {% else %}
+                <a class="ui-button ui-button-primary task-hub-run-btn" href="{{ item.href }}#task-editor-automation"
+                   data-unified-task-editor data-unified-task-title="{{ item.title }}" title="Запустить задачу по подключённому сценарию">
+                    {{ icon('zap') }}<span>Запустить</span>
+                </a>
+                {% endif %}
+            {% endif %}
+
+            {% if item.delegable %}
+            <a class="ui-control task-hub-delegate-btn" href="/web/chat?conversation=task:{{ item.id }}" aria-haspopup="dialog" aria-controls="task-chat-drawer"
+               data-task-chat-open data-task-chat-title="{{ item.title }}">
+                {{ icon('chat') }}<span>Поручить агенту</span>
+            </a>
+            {% endif %}
+
+            <form method="post" action="/web/tasks/{{ item.id }}/quick-action" class="task-hub-quick-form" data-task-quick-form hidden>
+                <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
+                <input type="hidden" name="expected_version" value="{{ item.get('version', 1) }}">
+                <input type="hidden" name="return_to" value="{{ _return_to }}">
+                <input type="hidden" name="operation" value="">
+            </form>
+
+            <div class="shell-popover work-picker task-hub-actions-picker" data-shell-popover data-popover-select>
+                <input type="hidden" value="" data-popover-value>
+                <button id="{{ _id_prefix }}-trigger" type="button" class="ui-button task-hub-actions-trigger"
+                        data-popover-trigger aria-expanded="false" aria-controls="{{ _id_prefix }}-popover"
+                        aria-haspopup="listbox" aria-label="Действия по задаче {{ item.title }}">
+                    {{ icon('sliders') }}<span>Действия</span>
+                    <span aria-hidden="true" class="shell-select-chevron"></span>
+                </button>
+                <div id="{{ _id_prefix }}-popover" class="shell-popover-panel task-hub-actions-panel" hidden role="listbox" aria-label="Быстрые команды">
+                    <button type="button" role="option" data-popover-option="close" data-task-quick-cmd="close" aria-selected="false">
+                        {{ icon('check') }}<span data-popover-option-label>Закрыть</span>
+                    </button>
+                    <button type="button" role="option" data-popover-option="postpone" data-task-quick-cmd="postpone" aria-selected="false">
+                        {{ icon('clock') }}<span data-popover-option-label>Отложить на день</span>
+                    </button>
+                    {% if (can_assist | default(false)) or item.delegable or item.get('has_scenario') %}
+                    <button type="button" role="option" data-popover-option="start" data-task-quick-cmd="start" aria-selected="false">
+                        {{ icon('play') }}<span data-popover-option-label>Приступить к выполнению</span>
+                    </button>
+                    {% endif %}
+                    <button type="button" role="option" data-popover-option="edit" data-task-quick-cmd="edit"
+                            data-task-edit-href="{{ item.href }}?edit=1#task-editor-summary"
+                            data-task-edit-title="{{ item.title }}" aria-selected="false">
+                        {{ icon('edit') }}<span data-popover-option-label>Изменить задачу</span>
+                    </button>
+                    <button type="button" role="option" data-popover-option="cancel" data-task-quick-cmd="cancel" class="task-hub-option-danger" aria-selected="false">
+                        {{ icon('close') }}<span data-popover-option-label>Отменить задачу</span>
+                    </button>
+                </div>
+            </div>
+
+            {% if not _modal %}
+            <button type="button" class="ui-button ui-button-quiet task-hub-expand-btn"
+                    data-task-row-toggle aria-expanded="{{ 'true' if _expanded else 'false' }}" aria-controls="task-row-details-{{ item.id }}"
+                    title="Развернуть или свернуть подробности задачи">
+                {{ icon('chevron-down', 'task-hub-expand-icon') }}
+            </button>
+            {% endif %}
+        </div>
+    </div>
+
+    <div id="{{ 'cal-' if _modal else '' }}task-row-details-{{ item.id }}" class="task-hub-row-details" data-task-row-details{% if not _expanded %} hidden{% endif %}>
+        {% if item.get('description') %}
+        <p class="task-hub-detail-description">{{ item.get('description') }}</p>
+        {% else %}
+        <p class="task-hub-detail-description task-hub-detail-description--empty">Описание пока не заполнено. Нажмите на заголовок задачи, чтобы добавить подробности.</p>
+        {% endif %}
+        <div class="task-hub-detail-grid">
+            <div class="task-hub-detail-item">
+                <span class="task-hub-detail-label">{{ icon('users') }}<span>Доступность</span></span>
+                <span class="task-hub-detail-value">{{ item.visibility_label }}</span>
+            </div>
+            <div class="task-hub-detail-item">
+                <span class="task-hub-detail-label">{{ icon('calendar') }}<span>Срок выполнения</span></span>
+                <span class="task-hub-detail-value">
+                    {% if item.due_at %}<time datetime="{{ item.due_at }}">{{ item.due_at|human_dt(tz=_tz|default('UTC')) }}</time>
+                    {% elif item.due_date %}<time datetime="{{ item.due_date }}">{{ item.due_date }}</time>
+                    {% else %}Не задан{% endif %}
+                </span>
+            </div>
+            <div class="task-hub-detail-item">
+                <span class="task-hub-detail-label">{{ icon('sparkles') }}<span>Сценарий</span></span>
+                <span class="task-hub-detail-value">{{ item.get('scenario_name') or ('Подключён' if item.get('has_scenario') else 'Не подключён') }}</span>
+            </div>
+            {% if item.next_run_at %}
+            <div class="task-hub-detail-item">
+                <span class="task-hub-detail-label">{{ icon('clock-check') }}<span>Следующий запуск</span></span>
+                <span class="task-hub-detail-value"><time datetime="{{ item.next_run_at }}">{{ item.next_run_at|human_dt(tz=_tz|default('UTC')) }}</time></span>
+            </div>
+            {% endif %}
+            {% if item.latest_run %}
+            <div class="task-hub-detail-item">
+                <span class="task-hub-detail-label">{{ icon('bolt') }}<span>Последний запуск</span></span>
+                <span class="task-hub-detail-value">{{ item.latest_run.status_label }}</span>
+            </div>
+            {% endif %}
+        </div>
+        <div class="task-hub-detail-links">
+            <a class="task-hub-detail-link" href="{{ item.href }}?edit=1#task-editor-summary"
+               data-unified-task-editor data-unified-task-title="{{ item.title }}">
+                {{ icon('edit') }}<span>Редактировать параметры</span>
+            </a>
+            <a class="task-hub-detail-link" href="{{ item.href }}#task-editor-automation"
+               data-unified-task-editor data-unified-task-title="{{ item.title }}">
+                {{ icon('bolt') }}<span>Сценарий и расписание</span>
+            </a>
+            <a class="task-hub-detail-link" href="{{ item.href }}"
+               data-unified-task-editor data-unified-task-title="{{ item.title }}">
+                {{ icon('arrow-right') }}<span>Открыть карточку задачи</span>
+            </a>
+        </div>
+    </div>
+</li>

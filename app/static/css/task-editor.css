@@ -118,7 +118,19 @@
 .task-editor-facts {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
     gap: .65rem .9rem;
+}
+
+.task-editor-fields > .task-editor-label {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: .35rem;
+}
+
+.task-editor-fields .task-editor-input {
+    margin-top: 0;
 }
 
 .task-editor-facts {
@@ -231,7 +243,9 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: .5rem;
+    flex-wrap: wrap;
+    gap: .35rem .5rem;
+    min-height: 1.35rem;
 }
 
 .task-drawer-quick-dates {
@@ -240,21 +254,25 @@
     gap: .45rem;
 }
 
-.task-drawer-quick-btn {
-    padding: 0;
+.ui-shell .task-drawer-quick-btn {
+    min-height: 0;
+    min-width: 0;
+    padding: .1rem .3rem;
     border: 0;
+    border-radius: .35rem;
     background: transparent;
     color: var(--ui-accent);
     font-size: .75rem;
     font-weight: 500;
+    line-height: 1.25;
     cursor: pointer;
 }
 
-.task-drawer-quick-btn:hover {
+.ui-shell .task-drawer-quick-btn:hover {
     text-decoration: underline;
 }
 
-.task-drawer-quick-btn--muted {
+.ui-shell .task-drawer-quick-btn--muted {
     color: var(--color-text-secondary);
 }
 
@@ -291,7 +309,7 @@
 .task-drawer-automation-title {
     display: inline-flex;
     align-items: center;
-    gap: .45rem;
+    gap: .55rem;
     font-size: .875rem;
     font-weight: 600;
     color: var(--color-text);
@@ -307,8 +325,16 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: .5rem;
-    margin-top: .65rem;
+    gap: .55rem;
+    margin-top: .75rem;
+}
+
+.task-drawer-automation-actions > :is(a, button) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: .55rem;
+    padding: .5rem .85rem;
 }
 
 .task-drawer-form-footer {
@@ -328,11 +354,12 @@
     gap: .5rem;
 }
 
-.task-drawer-link-btn {
+.ui-shell .task-drawer-link-btn {
     display: inline-flex;
     align-items: center;
-    gap: .4rem;
-    padding: 0;
+    gap: .5rem;
+    min-height: 0;
+    padding: .25rem 0;
     border: 0;
     background: transparent;
     color: var(--ui-accent);
@@ -557,7 +584,9 @@
 .task-editor-dialog > iframe {
     width: 100%;
     height: 100%;
+    min-height: 0;
     border: 0;
+    display: block;
 }
 
 .task-editor-step-links {
@@ -577,6 +606,13 @@
 /* Embedded right-drawer polish aligned with workspace.html */
 body[data-shell-section="tasks"][data-embedded="1"] .shell-layout {
     display: block;
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
+}
+
+body[data-shell-section="tasks"][data-embedded="1"] .shell-page {
+    min-height: 100%;
 }
 
 body[data-shell-section="tasks"][data-embedded="1"] :is(.shell-sidebar, .shell-page-heading, .shell-mobile-nav, #navigation-drawer) {
@@ -584,8 +620,11 @@ body[data-shell-section="tasks"][data-embedded="1"] :is(.shell-sidebar, .shell-p
 }
 
 body[data-shell-section="tasks"][data-embedded="1"] .shell-content {
-    padding: 1rem 1.15rem 2rem;
+    padding: .75rem 1rem 1.75rem;
     max-width: 100%;
+    height: auto;
+    overflow: visible;
+    overscroll-behavior: auto;
 }
 
 body[data-shell-section="tasks"][data-embedded="1"] .task-editor {
@@ -595,6 +634,7 @@ body[data-shell-section="tasks"][data-embedded="1"] .task-editor {
 }
 
 body[data-shell-section="tasks"][data-embedded="1"] .task-editor--panel {
+    padding: 1rem 1.15rem;
     border-color: var(--color-border);
     box-shadow: none;
 }

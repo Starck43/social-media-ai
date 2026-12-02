@@ -61,6 +61,10 @@
             window.location.assign(href);
             return;
         }
+        const calendarModal = document.querySelector("[data-calendar-task-dialog][open]");
+        if (calendarModal && typeof calendarModal.close === "function") {
+            calendarModal.close();
+        }
         opener = triggerEl || document.activeElement;
         if (heading) {
             heading.textContent = titleText || "Управление задачей";

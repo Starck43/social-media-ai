@@ -165,7 +165,11 @@ async def _task_scenarios(session, identity, task_ids) -> dict[int, dict]:
         enabled_steps = [step for step in steps if getattr(step, "enabled", False)]
         runnable = getattr(plan, "status", None) == "published" and bool(enabled_steps)
         has_scenario = scenario_step is not None or runnable
-        ref_id = int(scenario_step.reference_id) if (scenario_step and getattr(scenario_step, "reference_id", None)) else None
+        ref_id = (
+            int(scenario_step.reference_id)
+            if (scenario_step and getattr(scenario_step, "reference_id", None))
+            else None
+        )
         sc_name = (
             (scenario_names.get(ref_id) if ref_id else None)
             or (getattr(scenario_step, "title", "") if scenario_step else "")
@@ -179,28 +183,60 @@ async def _task_scenarios(session, identity, task_ids) -> dict[int, dict]:
     return result
 
 
-async def task_list(*, scope="mine", before_id=None, status="open", priority=None):
-    """Actor-scoped page of canonical tasks plus their due/run annotations."""
+def _validate_task_query(*, scope="mine", status="open", priority=None, before_id=None):
     if (
         scope not in SCOPES
         or status not in {"all", "open", *STATUS_LABELS}
         or (priority is not None and priority not in PRIORITY_LABELS)
     ):
         raise ValueError("invalid_task_query")
-    if type(before_id) is not int and before_id is not None:
+    if before_id is not None and (type(before_id) is not int or before_id <= 0):
         raise ValueError("invalid_task_query")
-    if before_id is not None and before_id <= 0:
-        raise ValueError("invalid_task_query")
+
+
+def _apply_task_filters(query, identity, *, scope="mine", status="open", priority=None):
+    query = query.where(Task.tenant_id == identity[0], task_service.visibility(identity[1], identity[2]))
+    query = task_service.filter_list(query, identity, "team" if scope == "team" else "mine")
+    if status == "open":
+        query = query.where(Task.status.in_(OPEN_STATUSES))
+    elif status != "all":
+        query = query.where(Task.status == status)
+    if priority is not None:
+        query = query.where(Task.priority == priority)
+    return query
+
+
+async def _hydrate_task_items(session, identity, rows) -> list[dict]:
+    items = await task_service.project_for_actor(rows, session, identity) if rows else []
+    ids = [item.id for item in items]
+    latest = await _latest_runs(session, ids)
+    next_runs = await _next_runs(session, ids)
+    delegable = await _delegable(session, [item.id for item in items if item.status in OPEN_STATUSES])
+    scenarios = await _task_scenarios(session, identity, ids)
+    editable = {row.id for row in rows if await task_service._can_edit(session, row, identity)}
+    return [
+        {
+            **item.model_dump(),
+            **_labels(item),
+            "href": f"/web/tasks/{item.id}",
+            "latest_run": latest.get(item.id),
+            "next_run_at": next_runs.get(item.id),
+            "delegable": item.id in delegable,
+            "editable": item.id in editable,
+            "has_scenario": scenarios.get(item.id, {}).get("has_scenario", False),
+            "scenario_name": scenarios.get(item.id, {}).get("scenario_name", ""),
+            "run_revision": scenarios.get(item.id, {}).get("run_revision"),
+        }
+        for item in items
+    ]
+
+
+async def task_list(*, scope="mine", before_id=None, status="open", priority=None):
+    """Actor-scoped page of canonical tasks plus their due/run annotations."""
+    _validate_task_query(scope=scope, status=status, priority=priority, before_id=before_id)
     async with async_session_maker() as session, session.begin():
         identity = await task_service.action_actor(session, ActionType.VIEW)
-        query = select(Task).where(Task.tenant_id == identity[0], task_service.visibility(identity[1], identity[2]))
-        query = task_service.filter_list(query, identity, "team" if scope == "team" else "mine")
-        if status == "open":
-            query = query.where(Task.status.in_(OPEN_STATUSES))
-        elif status != "all":
-            query = query.where(Task.status == status)
-        if priority is not None:
-            query = query.where(Task.priority == priority)
+        query = _apply_task_filters(select(Task), identity, scope=scope, status=status, priority=priority)
         if before_id is not None:
             query = query.where(Task.id < before_id)
         rows = list(
@@ -211,29 +247,8 @@ async def task_list(*, scope="mine", before_id=None, status="open", priority=Non
             ).all()
         )
         page_rows = rows[:PAGE_SIZE]
-        items = await task_service.project_for_actor(page_rows, session, identity) if page_rows else []
-        ids = [item.id for item in items]
-        latest = await _latest_runs(session, ids)
-        next_runs = await _next_runs(session, ids)
-        delegable = await _delegable(session, [item.id for item in items if item.status in OPEN_STATUSES])
-        scenarios = await _task_scenarios(session, identity, ids)
-        editable = {row.id for row in page_rows if await task_service._can_edit(session, row, identity)}
         return {
-            "items": [
-                {
-                    **item.model_dump(),
-                    **_labels(item),
-                    "href": f"/web/tasks/{item.id}",
-                    "latest_run": latest.get(item.id),
-                    "next_run_at": next_runs.get(item.id),
-                    "delegable": item.id in delegable,
-                    "editable": item.id in editable,
-                    "has_scenario": scenarios.get(item.id, {}).get("has_scenario", False),
-                    "scenario_name": scenarios.get(item.id, {}).get("scenario_name", ""),
-                    "run_revision": scenarios.get(item.id, {}).get("run_revision"),
-                }
-                for item in items
-            ],
+            "items": await _hydrate_task_items(session, identity, page_rows),
             "scope": scope,
             "status_filter": status,
             "priority_filter": priority or "",
@@ -241,6 +256,22 @@ async def task_list(*, scope="mine", before_id=None, status="open", priority=Non
             "can_team": True,
             "can_manage": can_manage_tasks(),
         }
+
+
+async def task_cards_by_ids(task_ids, *, scope="mine", status="open", priority=None) -> dict[int, dict]:
+    """Hydrate canonical task cards for calendar/detail views with the same actor filters as task_list."""
+    _validate_task_query(scope=scope, status=status, priority=priority)
+    clean_ids = sorted({int(tid) for tid in task_ids if isinstance(tid, int) and tid > 0})
+    if not clean_ids:
+        return {}
+    async with async_session_maker() as session, session.begin():
+        identity = await task_service.action_actor(session, ActionType.VIEW)
+        query = _apply_task_filters(select(Task), identity, scope=scope, status=status, priority=priority).where(
+            Task.id.in_(tuple(clean_ids))
+        )
+        rows = list((await session.scalars(query.execution_options(populate_existing=True))).all())
+        cards = await _hydrate_task_items(session, identity, rows)
+        return {card["id"]: card for card in cards}
 
 
 async def pending_decisions(*, perms=None, limit=5):
@@ -471,5 +502,6 @@ __all__ = [
     "quick_action",
     "reschedule",
     "set_schedule",
+    "task_cards_by_ids",
     "task_list",
 ]

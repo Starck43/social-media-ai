@@ -197,7 +197,7 @@
         {% if receipts %}
         <ul class="space-y-2">
             {% for receipt in receipts %}
-            <li class="task-editor-item task-editor-item--result">
+            <li id="run-{{ receipt.run_id }}" class="task-editor-item task-editor-item--result{% if request.query_params.get('run_id') == (receipt.run_id|string) %} ring-2 ring-cyan-500{% endif %}">
                 <span class="text-sm">Запуск №{{ receipt.run_id }} · ревизия {{ receipt.revision }}</span>
                 <span class="text-xs ui-muted">{{ receipt.status }}{% if receipt.job_id %} · задание №{{ receipt.job_id }}{% endif %}</span>
             </li>

@@ -420,6 +420,12 @@ async def _today_projection_for_request(
         session=session if isinstance(session, dict) else None,
     )
     repository = getattr(getattr(request, "state", None), "today_repository", None)
+    tenant_obj = getattr(getattr(request, "state", None), "tenant", None)
+    tz_name = (
+        getattr(tenant_obj, "timezone", None)
+        or getattr(getattr(request, "state", None), "_tenant_tz", None)
+        or "Europe/Moscow"
+    )
     projection = TodayProjection(
         workspace_id=tenant_id,
         user_id=user_id,
@@ -428,10 +434,25 @@ async def _today_projection_for_request(
         repository=repository,
         actor_states=actor_states,
         include_dismissed=show_dismissed,
+        tz=tz_name,
     )
     snapshot = await projection.snapshot(merged_results=recent_results)
     snapshot["start_page"] = start_res
     return {"today": snapshot}
+
+
+async def _recent_runs_24h(offer: dict) -> list[dict]:
+    """Rolling 24-hour canonical task runs (P22-T18); fails closed to empty list when unavailable."""
+    if not offer.get("tasks"):
+        return []
+    try:
+        from app.services.workspace.task_run_window import run_window
+
+        page = await run_window(hours=24, limit=6)
+        items = page.get("items") if isinstance(page, dict) else None
+        return list(items) if isinstance(items, list) else []
+    except Exception:
+        return []
 
 
 @router.get("/")
@@ -461,6 +482,7 @@ async def dashboard(request: Request):
         if offer["tasks"]
         else []
     )
+    recent_runs_24h = await _recent_runs_24h(offer)
 
     pipeline = await _pipeline(filter_tenant_id if is_superuser else tenant_id, is_superuser, offer)
 
@@ -487,6 +509,7 @@ async def dashboard(request: Request):
         "web/dashboard.html",
         section="dashboard",
         recent_results=recent_results,
+        recent_runs_24h=recent_runs_24h,
         recent_tasks=recent_tasks,
         source_schedule_status_unknown=bool(offer["tasks"] and not offer["sources"]),
         pipeline=pipeline,

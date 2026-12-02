@@ -18,13 +18,20 @@ async def test_today_planner_adapts_scoped_service_projection(monkeypatch):
     monkeypatch.setattr(tenant_context, "current_tenant_id", lambda: 42)
     monkeypatch.setattr(tenant_context, "is_bypass", lambda: False)
     task = SimpleNamespace(id=3, model_dump=lambda: {"id": 3, "title": "Synthetic", "status": "todo"})
-    fetch = AsyncMock(side_effect=[{"items": [task], "next_before_id": None}, {"items": [], "next_before_id": None}])
+    fetch = AsyncMock(
+        side_effect=[
+            {"items": [task], "next_before_id": None},
+            {"items": [], "next_before_id": None},
+            {"items": [], "next_before_id": None},
+        ]
+    )
     monkeypatch.setattr(planner_service, "list", fetch)
     result = await TodayRepository().planner_tasks(42, limit=5)
-    assert fetch.await_count == 2
+    assert fetch.await_count == 3
     assert [call.kwargs for call in fetch.await_args_list] == [
         {"limit": 15, "status": "todo"},
         {"limit": 15, "status": "in_progress"},
+        {"limit": 15, "status": "done"},
     ]
     assert [(row.tenant_id, row.id, row.title) for row in result] == [(42, 3, "Synthetic")]
 

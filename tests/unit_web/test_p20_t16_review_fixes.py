@@ -61,9 +61,9 @@ def test_work_surface_controls_follow_the_compact_visual_contract():
     communications = read("app/web/templates/web/_inbox_categories.html")
     planner = read("app/web/templates/web/planner.html")
     calendar = read("app/web/templates/web/task_calendar.html")
-    assert 'href="/chat" class="ui-button ui-button-primary"' in dashboard
+    assert 'href="/web/chat" class="ui-button ui-button-primary"' in dashboard
     # P22-T08: «Все задачи» opens the one canonical task list.
-    assert 'href="/tasks" class="text-sm text-cyan-700' in dashboard
+    assert 'href="/web/tasks" class="ui-control"' in dashboard
     assert "icon('panel-right', 'chat-panel-toggle-icon')" in chat
     assert "communications-filter-tabs" in communications
     assert (

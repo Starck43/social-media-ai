@@ -101,6 +101,84 @@ async def _delegable(session, task_ids) -> set[int]:
     return eligible
 
 
+async def _task_scenarios(session, identity, task_ids) -> dict[int, dict]:
+    """Inspect latest task plan revisions to expose attached scenarios and manual launch revisions."""
+    if not task_ids:
+        return {}
+    try:
+        from app.models.agent_scenario import AgentScenario
+        from app.models.planner import TaskPlanRevision
+        from app.services.task_plan import _decode
+
+        rows = list(
+            await session.scalars(
+                select(TaskPlanRevision)
+                .where(
+                    TaskPlanRevision.tenant_id == identity[0],
+                    TaskPlanRevision.task_id.in_(tuple(task_ids)),
+                )
+                .order_by(TaskPlanRevision.task_id, TaskPlanRevision.revision.desc())
+            )
+        )
+    except Exception:
+        return {}
+
+    latest_by_task: dict[int, object] = {}
+    for row in rows:
+        t_id = getattr(row, "task_id", None)
+        if isinstance(t_id, int) and t_id not in latest_by_task:
+            latest_by_task[t_id] = row
+
+    if not latest_by_task:
+        return {}
+
+    scenario_ids: set[int] = set()
+    decoded_by_task: dict[int, tuple[object, list]] = {}
+    for t_id, plan in latest_by_task.items():
+        try:
+            steps = _decode(getattr(plan, "steps", None) or [])
+        except Exception:
+            steps = []
+        decoded_by_task[t_id] = (plan, steps)
+        for step in steps:
+            if getattr(step, "kind", None) == "scenario" and getattr(step, "reference_id", None):
+                scenario_ids.add(int(step.reference_id))
+
+    scenario_names: dict[int, str] = {}
+    if scenario_ids:
+        try:
+            sc_rows = await session.scalars(
+                select(AgentScenario).where(
+                    AgentScenario.tenant_id == identity[0],
+                    AgentScenario.id.in_(tuple(scenario_ids)),
+                )
+            )
+            for sc in sc_rows:
+                if getattr(sc, "id", None) and getattr(sc, "name", None):
+                    scenario_names[int(sc.id)] = str(sc.name)
+        except Exception:
+            pass
+
+    result: dict[int, dict] = {}
+    for t_id, (plan, steps) in decoded_by_task.items():
+        scenario_step = next((step for step in steps if getattr(step, "kind", None) == "scenario"), None)
+        enabled_steps = [step for step in steps if getattr(step, "enabled", False)]
+        runnable = getattr(plan, "status", None) == "published" and bool(enabled_steps)
+        has_scenario = scenario_step is not None or runnable
+        ref_id = int(scenario_step.reference_id) if (scenario_step and getattr(scenario_step, "reference_id", None)) else None
+        sc_name = (
+            (scenario_names.get(ref_id) if ref_id else None)
+            or (getattr(scenario_step, "title", "") if scenario_step else "")
+            or ""
+        )
+        result[t_id] = {
+            "has_scenario": bool(has_scenario),
+            "scenario_name": sc_name,
+            "run_revision": int(plan.revision) if runnable and getattr(plan, "revision", None) else None,
+        }
+    return result
+
+
 async def task_list(*, scope="mine", before_id=None, status="open", priority=None):
     """Actor-scoped page of canonical tasks plus their due/run annotations."""
     if (
@@ -138,6 +216,7 @@ async def task_list(*, scope="mine", before_id=None, status="open", priority=Non
         latest = await _latest_runs(session, ids)
         next_runs = await _next_runs(session, ids)
         delegable = await _delegable(session, [item.id for item in items if item.status in OPEN_STATUSES])
+        scenarios = await _task_scenarios(session, identity, ids)
         editable = {row.id for row in page_rows if await task_service._can_edit(session, row, identity)}
         return {
             "items": [
@@ -149,6 +228,9 @@ async def task_list(*, scope="mine", before_id=None, status="open", priority=Non
                     "next_run_at": next_runs.get(item.id),
                     "delegable": item.id in delegable,
                     "editable": item.id in editable,
+                    "has_scenario": scenarios.get(item.id, {}).get("has_scenario", False),
+                    "scenario_name": scenarios.get(item.id, {}).get("scenario_name", ""),
+                    "run_revision": scenarios.get(item.id, {}).get("run_revision"),
                 }
                 for item in items
             ],
@@ -323,12 +405,70 @@ async def reschedule(task_id, *, expected_version, due_at=None, due_date=None, t
     )
 
 
+async def quick_action(task_id: int, *, operation: str, expected_version: int | None = None) -> str:
+    """Execute a quick command from the task card listbox menu."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from app.services.planner.canonical_tasks import UpdateTask
+    from app.services.task_chat import task_chat_service
+
+    task = await task_service.get(task_id)
+    version = expected_version if (expected_version and expected_version > 0) else task.version
+
+    if operation == "close":
+        if task.status in OPEN_STATUSES:
+            await task_service.complete(task_id, version)
+        return "✓ Задача закрыта"
+
+    if operation == "postpone":
+        tz_name = task.timezone or "UTC"
+        if task.due_at is not None:
+            new_due_at = task.due_at + timedelta(days=1)
+            new_due_date = None
+        elif task.due_date is not None:
+            new_due_at = None
+            new_due_date = task.due_date + timedelta(days=1)
+        else:
+            new_due_at = None
+            new_due_date = datetime.now(ZoneInfo(tz_name)).date() + timedelta(days=1)
+        await reschedule(
+            task_id,
+            expected_version=version,
+            due_at=new_due_at,
+            due_date=new_due_date,
+            timezone_name=tz_name,
+        )
+        return "✓ Срок задачи перенесён на день вперёд"
+
+    if operation == "start":
+        if not await task_chat_service.ai_chat_available():
+            raise PermissionError("agent_unavailable")
+        if task.status in OPEN_STATUSES and task.status != "in_progress":
+            await task_service.update(
+                task_id,
+                UpdateTask(expected_version=version, scope="occurrence", status="in_progress"),
+            )
+        return "✓ Задача переведена в работу"
+
+    if operation == "cancel":
+        if task.status in OPEN_STATUSES:
+            await task_service.update(
+                task_id,
+                UpdateTask(expected_version=version, scope="occurrence", status="cancelled"),
+            )
+        return "✓ Задача отменена"
+
+    raise ValueError("invalid_quick_action")
+
+
 __all__ = [
     "card",
     "can_manage_tasks",
     "create_task",
     "members",
     "pending_decisions",
+    "quick_action",
     "reschedule",
     "set_schedule",
     "task_list",

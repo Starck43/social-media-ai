@@ -94,6 +94,7 @@ async def task_hub(
         decisions=decisions,
         can_create=has_permission(get_current_user(), "plannertask", ActionType.CREATE),
         can_assist=await _can_assist(),
+        run_key=uuid4().hex,
     )
 
 
@@ -1087,3 +1088,34 @@ async def task_compose_post(request: Request, task_id: int = Path(gt=0)):
             ),
             status=409 if isinstance(error, PlannerConflict) else 422,
         )
+
+
+@router.post("/tasks/{task_id}/quick-action")
+async def task_hub_quick_action(
+    request: Request,
+    task_id: int = Path(gt=0),
+    operation: Literal["close", "postpone", "start", "cancel"] = Form(...),
+    expected_version: int = Form(0),
+    return_to: str = Form("/web/tasks"),
+):
+    form = await request.form()
+    _form_checked(request, form)
+    from app.services.workspace import task_hub as hub
+
+    try:
+        notice = await hub.quick_action(
+            task_id,
+            operation=operation,
+            expected_version=expected_version if expected_version > 0 else None,
+        )
+    except PermissionError:
+        raise HTTPException(403, "Task action denied") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Task unavailable") from None
+    except (PlannerConflict, ValueError):
+        add_flash(request, "warning", "Задача изменилась; обновите список и повторите действие.")
+        target = return_to if (return_to and return_to.startswith("/web/tasks")) else "/web/tasks"
+        return RedirectResponse(target, status_code=303)
+    add_flash(request, "success", notice)
+    target = return_to if (return_to and return_to.startswith("/web/tasks")) else "/web/tasks"
+    return RedirectResponse(target, status_code=303)

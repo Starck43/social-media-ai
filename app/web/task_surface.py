@@ -622,6 +622,43 @@ async def task_hub_discovery(
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
+async def _task_hub_chrome_context(request, *, scope="mine", status="open", priority=""):
+    from app.core.tenant_context import current_tenant_id
+    from app.services.workspace import task_hub as hub
+
+    user = get_current_user()
+    tenant_id = current_tenant_id()
+    if user is None or type(tenant_id) is not int or tenant_id <= 0:
+        return {
+            "page": {
+                "items": [],
+                "scope": scope,
+                "status_filter": status,
+                "priority_filter": priority,
+                "can_team": False,
+                "can_manage": False,
+            },
+            "decisions": {"items": [], "total": 0},
+            "can_create": False,
+            "can_assist": False,
+            "run_key": uuid4().hex,
+        }
+    return {
+        "page": {
+            "items": [],
+            "scope": scope,
+            "status_filter": status,
+            "priority_filter": priority,
+            "can_team": True,
+            "can_manage": hub.can_manage_tasks(),
+        },
+        "decisions": await hub.pending_decisions(perms=getattr(request.state, "web_perms", None)),
+        "can_create": has_permission(user, "plannertask", ActionType.CREATE),
+        "can_assist": await _can_assist(),
+        "run_key": uuid4().hex,
+    }
+
+
 @router.get("/tasks/calendar")
 async def task_calendar(
     request: Request,
@@ -632,11 +669,15 @@ async def task_calendar(
     before_agent: int | None = Query(None, gt=0),
     after_agent_at: str | None = Query(None, max_length=80),
     after_agent_id: int | None = Query(None, gt=0),
+    scope: Literal["mine", "team"] = "mine",
+    status: Literal["all", "open", "todo", "in_progress", "done", "cancelled"] = "open",
+    priority: Literal["", "low", "medium", "high", "critical"] = "",
 ):
     if (year is None) != (month is None):
         raise HTTPException(422, "Year and month must be supplied together")
     if before_agent is not None:
         raise HTTPException(422, "Agent calendar cursors are not supported")
+    from app.services.workspace import task_hub as hub
     from app.services.workspace.task_surface import calendar_view
     from app.tasks.cron import resolve_tz
 
@@ -657,8 +698,39 @@ async def task_calendar(
         if str(exc) == "invalid_agent_cursor":
             raise HTTPException(422, "Invalid agent calendar cursor") from None
         raise
+    task_ids = [
+        item["canonical_task_id"]
+        for provider in data.get("providers", [])
+        for item in provider.get("items", [])
+        if isinstance(item.get("canonical_task_id"), int) and item["canonical_task_id"] > 0
+    ]
+    task_cards = (
+        await hub.task_cards_by_ids(task_ids, scope=scope, status=status, priority=priority or None) if task_ids else {}
+    )
+    if task_ids:
+        filtered_providers = []
+        for provider in data.get("providers", []):
+            if provider.get("kind") in ("planner", "agent") and provider.get("status") == "available":
+                items = [
+                    item
+                    for item in provider.get("items", [])
+                    if item.get("canonical_task_id") is None or item["canonical_task_id"] in task_cards
+                ]
+                filtered_providers.append({**provider, "items": items})
+            else:
+                filtered_providers.append(provider)
+        data = {**data, "providers": filtered_providers}
+    chrome = await _task_hub_chrome_context(request, scope=scope, status=status, priority=priority)
+    chrome["page"]["items"] = list(task_cards.values())
     return render(
-        request, "web/task_calendar.html", section="tasks", tabs=task_tabs(request), active_tab="calendar", **data
+        request,
+        "web/task_calendar.html",
+        section="tasks",
+        tabs=task_tabs(request),
+        active_tab="calendar",
+        task_cards=task_cards,
+        **chrome,
+        **data,
     )
 
 
@@ -988,84 +1060,6 @@ async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
     return await _render_card(request, task_id, step="summary" if request.query_params.get("edit") == "1" else None)
 
 
-@router.post("/tasks/{task_id}/{operation}/preview")
-async def task_hub_closure_preview(
-    request: Request,
-    task_id: int = Path(gt=0),
-    operation: Literal["close", "reopen"] = "close",
-    reactivate_schedule: str = Form(""),
-):
-    form = await request.form()
-    _form_checked(request, form)
-    from app.services.commands.task_closure import task_closure_service
-
-    reactivate = reactivate_schedule == "yes"
-    try:
-        preview = await task_closure_service.preview(task_id, operation=operation, reactivate_schedule=reactivate)
-    except PermissionError:
-        raise HTTPException(403, "Task closure denied") from None
-    except PlannerUnavailable:
-        raise HTTPException(404, "Task unavailable") from None
-    except (PlannerConflict, ValueError):
-        raise HTTPException(409, "Задача изменилась; обновите страницу") from None
-    effects = preview.effects
-    closing = operation == "close"
-    return _confirm_page(
-        request,
-        task_id,
-        "reopen" if not closing else "close",
-        "Закрыть задачу?" if closing else "Открыть задачу заново?",
-        (
-            "Закрытие подтверждает, что работа выполнена."
-            if closing
-            else "Задача вернётся в работу; расписание включается только по вашему выбору."
-        ),
-        {
-            "Новый статус": effects.target_status,
-            "Расписаний": effects.schedules,
-            "Активных расписаний": effects.enabled_schedules,
-            "Будет создана следующая задача": effects.creates_occurrence,
-            "Расписание будет включено": effects.reactivates_schedule,
-        },
-        f"/tasks/{task_id}/{operation}",
-        preview.confirmation,
-        "Закрыть задачу" if closing else "Открыть заново",
-        reactivate=reactivate if not closing else False,
-    )
-
-
-@router.post("/tasks/{task_id}/{operation}")
-async def task_hub_closure_confirm(
-    request: Request,
-    task_id: int = Path(gt=0),
-    operation: Literal["close", "reopen"] = "close",
-    confirmation: str = Form(...),
-    reactivate_schedule: str = Form(""),
-    confirm: str = Form(""),
-):
-    form = await request.form()
-    _form_checked(request, form)
-    if confirm != "yes":
-        raise HTTPException(422, "Подтвердите действие")
-    from app.services.commands.task_closure import task_closure_service
-
-    try:
-        await task_closure_service.confirm(
-            task_id,
-            operation=operation,
-            reactivate_schedule=reactivate_schedule == "yes",
-            confirmation=confirmation,
-        )
-    except PermissionError:
-        raise HTTPException(403, "Task closure denied") from None
-    except PlannerUnavailable:
-        raise HTTPException(404, "Task unavailable") from None
-    except (PlannerConflict, ValueError):
-        raise HTTPException(409, "Подтверждение устарело; повторите действие") from None
-    add_flash(request, "success", "✓ Задача закрыта" if operation == "close" else "✓ Задача открыта заново")
-    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
-
-
 async def _can_assist():
     from app.services.task_chat import task_chat_service
 
@@ -1149,3 +1143,81 @@ async def task_hub_quick_action(
     add_flash(request, "success", notice)
     target = return_to if (return_to and return_to.startswith("/web/tasks")) else "/web/tasks"
     return RedirectResponse(target, status_code=303)
+
+
+@router.post("/tasks/{task_id}/{operation}/preview")
+async def task_hub_closure_preview(
+    request: Request,
+    task_id: int = Path(gt=0),
+    operation: Literal["close", "reopen"] = "close",
+    reactivate_schedule: str = Form(""),
+):
+    form = await request.form()
+    _form_checked(request, form)
+    from app.services.commands.task_closure import task_closure_service
+
+    reactivate = reactivate_schedule == "yes"
+    try:
+        preview = await task_closure_service.preview(task_id, operation=operation, reactivate_schedule=reactivate)
+    except PermissionError:
+        raise HTTPException(403, "Task closure denied") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Task unavailable") from None
+    except (PlannerConflict, ValueError):
+        raise HTTPException(409, "Задача изменилась; обновите страницу") from None
+    effects = preview.effects
+    closing = operation == "close"
+    return _confirm_page(
+        request,
+        task_id,
+        "reopen" if not closing else "close",
+        "Закрыть задачу?" if closing else "Открыть задачу заново?",
+        (
+            "Закрытие подтверждает, что работа выполнена."
+            if closing
+            else "Задача вернётся в работу; расписание включается только по вашему выбору."
+        ),
+        {
+            "Новый статус": effects.target_status,
+            "Расписаний": effects.schedules,
+            "Активных расписаний": effects.enabled_schedules,
+            "Будет создана следующая задача": effects.creates_occurrence,
+            "Расписание будет включено": effects.reactivates_schedule,
+        },
+        f"/tasks/{task_id}/{operation}",
+        preview.confirmation,
+        "Закрыть задачу" if closing else "Открыть заново",
+        reactivate=reactivate if not closing else False,
+    )
+
+
+@router.post("/tasks/{task_id}/{operation}")
+async def task_hub_closure_confirm(
+    request: Request,
+    task_id: int = Path(gt=0),
+    operation: Literal["close", "reopen"] = "close",
+    confirmation: str = Form(...),
+    reactivate_schedule: str = Form(""),
+    confirm: str = Form(""),
+):
+    form = await request.form()
+    _form_checked(request, form)
+    if confirm != "yes":
+        raise HTTPException(422, "Подтвердите действие")
+    from app.services.commands.task_closure import task_closure_service
+
+    try:
+        await task_closure_service.confirm(
+            task_id,
+            operation=operation,
+            reactivate_schedule=reactivate_schedule == "yes",
+            confirmation=confirmation,
+        )
+    except PermissionError:
+        raise HTTPException(403, "Task closure denied") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Task unavailable") from None
+    except (PlannerConflict, ValueError):
+        raise HTTPException(409, "Подтверждение устарело; повторите действие") from None
+    add_flash(request, "success", "✓ Задача закрыта" if operation == "close" else "✓ Задача открыта заново")
+    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)

@@ -1,0 +1,25 @@
+{% from "web/_icons.html" import icon %}
+{% set _scope = hub_scope | default('mine') %}
+{% set _status = hub_status | default('open') %}
+{% set _priority = hub_priority | default('') %}
+{% set _view = hub_view | default('list') %}
+{% set _can_team = hub_can_team | default(false) %}
+{% set _filters_query = '&status=' ~ _status ~ ('&priority=' ~ _priority if _priority else '') %}
+{% set _cal_ym = ('&year=' ~ year ~ '&month=' ~ month) if (year | default(none) and month | default(none)) else '' %}
+{% set _list_url = '/web/tasks?scope=' ~ _scope ~ _filters_query %}
+{% set _calendar_url = '/web/tasks/calendar?scope=' ~ _scope ~ _filters_query ~ _cal_ym %}
+{% set _scope_base = '/web/tasks/calendar' if _view == 'calendar' else '/web/tasks' %}
+{% set _scope_suffix = _filters_query ~ (_cal_ym if _view == 'calendar' else '') %}
+<div class="task-hub-toolbar">
+    <nav class="ui-segments" aria-label="Разделы задач">
+        <a class="ui-segment" href="{{ _list_url }}" {% if _view == 'list' %}aria-current="page"{% endif %}>{{ icon('tasks') }}<span>Список</span></a>
+        <a class="ui-segment" href="{{ _calendar_url }}" {% if _view == 'calendar' %}aria-current="page"{% endif %}>{{ icon('calendar') }}<span>Календарь</span></a>
+    </nav>
+
+    {% if _can_team %}
+    <nav class="ui-segments" aria-label="Чьи задачи">
+        <a class="ui-segment" href="{{ _scope_base }}?scope=mine{{ _scope_suffix }}" {% if _scope == 'mine' %}aria-current="page"{% endif %}>{{ icon('user') }}<span>Мои</span></a>
+        <a class="ui-segment" href="{{ _scope_base }}?scope=team{{ _scope_suffix }}" {% if _scope == 'team' %}aria-current="page"{% endif %}>{{ icon('users') }}<span>Команда</span></a>
+    </nav>
+    {% endif %}
+</div>

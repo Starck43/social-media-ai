@@ -1,5 +1,5 @@
 {% extends "web/base.html" %}
-{% from "web/_macros.html" import icon %}
+{% from "web/_icons.html" import icon %}
 {% set editing_task = editing_task | default(none) %}
 {% set compose_editor = compose_editor | default(false) %}
 {% set human_fields = not editing_task or compose_editor %}
@@ -18,8 +18,10 @@
 {% block content %}
 {% if embedded_editor %}
 <style>
-    body[data-shell-section="tasks"] .shell-layout { display: block; }
+    body[data-shell-section="tasks"] .shell-layout { display: block; height: auto; min-height: 100%; overflow: visible; }
+    body[data-shell-section="tasks"] .shell-page { min-height: 100%; }
     body[data-shell-section="tasks"] :is(.shell-sidebar, .shell-page-heading, .shell-mobile-nav) { display: none; }
+    body[data-shell-section="tasks"] .shell-content { padding: .75rem 1rem 1.75rem; max-width: 100%; height: auto; overflow: visible; overscroll-behavior: auto; }
     body[data-shell-section="tasks"] .task-editor[data-task-create] { border: 0; box-shadow: none; }
 </style>
 {% endif %}
@@ -71,7 +73,10 @@
                     </div>
                     <input class="ui-control task-editor-input" type="date" name="due_date" value="{{ values.get('due_date', '') }}">
                 </div>
-                <label class="task-editor-label">Время <span class="task-editor-meta">· необязательно</span>
+                <label class="task-editor-label">
+                    <span class="task-drawer-field-head">
+                        <span>Время <span class="task-editor-meta">· необязательно</span></span>
+                    </span>
                     <input class="ui-control task-editor-input" type="time" name="due_time" value="{{ values.get('due_time', '') }}">
                 </label>
             </div>

@@ -76,13 +76,13 @@
             }
         });
 
-        function openDrawer(event) {
+        function openDrawer(event, matchedTrigger) {
             if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
             if (drawer.open) return;
 
-            const trigger = event.currentTarget;
+            const trigger = matchedTrigger || event.currentTarget;
             if (trigger.hasAttribute('data-task-chat-title')) {
-                const embedded = new URL(trigger.href);
+                const embedded = new URL(trigger.href, window.location.origin);
                 embedded.searchParams.set('embedded', '1');
                 title.textContent = trigger.dataset.taskChatTitle;
                 if (full) full.href = trigger.href;
@@ -90,6 +90,10 @@
                 if (frame.src !== embedded.href) frame.src = embedded.href;
             }
             event.preventDefault();
+            const calendarModal = document.querySelector('[data-calendar-task-dialog][open]');
+            if (calendarModal && typeof calendarModal.close === 'function') {
+                calendarModal.close();
+            }
             opener = trigger;
             hideSavedOffer();
             drawer.showModal();
@@ -118,8 +122,10 @@
             }
             opener?.focus();
         });
-        document.querySelectorAll('[data-task-chat-open]').forEach(function (trigger) {
-            trigger.addEventListener('click', openDrawer);
+        document.addEventListener('click', function (event) {
+            const trigger = event.target.closest('[data-task-chat-open]');
+            if (!trigger) return;
+            openDrawer(event, trigger);
         });
     })();
 </script>

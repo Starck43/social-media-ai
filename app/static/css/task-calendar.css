@@ -1,7 +1,12 @@
-.task-calendar { min-width: 0; }
+.task-calendar { min-width: 0; padding: 0 1.25rem 1.25rem; }
 .task-calendar[hidden] { display: none; }
-.task-calendar-toolbar { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.task-calendar-toolbar { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-bottom: .85rem; }
 .task-calendar-toolbar h3 { margin: 0; min-width: 12rem; text-align: center; font-size: 1rem; font-weight: 600; text-transform: capitalize; }
+.task-calendar-modal { width: min(100vw - 2rem, 52rem); max-width: none; padding-bottom: 1.5rem; }
+.task-calendar-modal-list { padding: 0; margin: 0; }
+.task-hub-row--modal { cursor: default; }
+.task-hub-row--modal:hover,
+.task-hub-row--modal:focus-within { background: var(--color-surface); }
 .task-calendar-scroll { overflow-x: auto; }
 .task-calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(6.5rem, 1fr)); gap: .25rem; }
 .task-calendar-weekday { text-align: center; color: var(--color-text-secondary); font: .75rem var(--cn-mono); padding: .5rem; }

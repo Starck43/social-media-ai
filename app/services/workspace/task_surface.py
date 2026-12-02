@@ -232,6 +232,7 @@ async def calendar_view(
                                     "title": task.title,
                                     "kind": "deadline",
                                     "kind_label": "Срок",
+                                    "canonical_task_id": canonical,
                                     "href": (
                                         f"/tasks/{canonical}" if canonical is not None else f"/planner/{task.id}/edit"
                                     ),
@@ -269,6 +270,7 @@ async def calendar_view(
                                 {
                                     "key": f"planner-run:{pending['task_id']}",
                                     "title": pending["title"],
+                                    "canonical_task_id": int(pending["task_id"]),
                                     "href": f"/tasks/{pending['task_id']}",
                                     "kind": "run",
                                     "kind_label": "Запуск",
@@ -340,6 +342,7 @@ async def calendar_view(
                                     "title": task.name,
                                     "kind": "run",
                                     "kind_label": "Запуск",
+                                    "canonical_task_id": mapped.get(task.id),
                                     "href": _agent_card_href(task.id, mapped),
                                     **calendar_schedule(task.next_run_at, zone),
                                 }

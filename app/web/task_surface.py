@@ -123,6 +123,7 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
         raise HTTPException(403, "Task unavailable") from None
     except (PlannerUnavailable, ValueError):
         raise HTTPException(404, "Task unavailable") from None
+    query_params = getattr(request, "query_params", {}) or {}
     return render(
         request,
         "web/task_hub_detail.html",
@@ -131,6 +132,7 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
         form_values=dict(form or {}),
         form_error=error,
         edit_step=step,
+        embedded_editor=query_params.get("embedded") == "1",
         members=(
             await hub.members()
             if data["task"].get("can_share")
@@ -153,11 +155,17 @@ async def task_hub_edit(
     priority: str = Form("medium"),
     visibility: str = Form("private"),
     assignee_id: str = Form(""),
+    status: str = Form(""),
+    due_date: str = Form(""),
+    due_time: str = Form(""),
+    embedded: str = Form(""),
+    return_to: str = Form(""),
 ):
     form = await request.form()
     _form_checked(request, form)
     from app.services.planner.canonical_tasks import UpdateTask
     from app.services.planner.canonical_tasks import task_service as canonical_tasks
+    from app.services.workspace import task_hub as hub
 
     try:
         sharing = {}
@@ -165,6 +173,8 @@ async def task_hub_edit(
             sharing["visibility"] = visibility
         if "assignee_id" in form:
             sharing["assignee_id"] = int(assignee_id) if assignee_id.strip() else None
+        if status in {"todo", "in_progress"}:
+            sharing["status"] = status
         change = UpdateTask(
             expected_version=expected_version,
             scope="occurrence",
@@ -173,7 +183,22 @@ async def task_hub_edit(
             priority=priority,
             **sharing,
         )
-        await canonical_tasks.update(task_id, change)
+        updated = await canonical_tasks.update(task_id, change)
+        if "due_date" in form or "due_time" in form:
+            due_at, due_day = _deadline(due_date, due_time, updated.timezone)
+            if (
+                due_at
+                and updated.due_at
+                and updated.due_at.astimezone(due_at.tzinfo).strftime("%Y-%m-%d %H:%M") == f"{due_date} {due_time}"
+            ):
+                due_at = updated.due_at
+            await hub.reschedule(
+                task_id,
+                expected_version=updated.version,
+                due_at=due_at,
+                due_date=due_day,
+                timezone_name=updated.timezone,
+            )
     except PermissionError:
         raise HTTPException(403, "Task update denied") from None
     except PlannerUnavailable:
@@ -189,9 +214,14 @@ async def task_hub_edit(
         )
     except ValueError:
         return await _render_card(
-            request, task_id, form=form, error="Проверьте название и параметры задачи.", step="main", status=422
+            request, task_id, form=form, error="Проверьте название, дату и параметры задачи.", step="main", status=422
         )
-    add_flash(request, "success", "Изменения сохранены. Запуск не начат.")
+    add_flash(request, "success", "✓ Изменения сохранены.")
+    is_embedded = embedded == "1" or getattr(request, "query_params", {}).get("embedded") == "1"
+    if return_to and return_to.startswith("/web/tasks"):
+        return RedirectResponse(return_to, status_code=303)
+    if is_embedded:
+        return RedirectResponse("/web/tasks", status_code=303)
     return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
 
 

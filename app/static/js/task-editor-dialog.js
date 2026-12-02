@@ -2,7 +2,16 @@
     const dialog = document.querySelector("[data-unified-editor-dialog]");
     const frame = dialog ? dialog.querySelector("iframe") : null;
     const heading = dialog ? dialog.querySelector("#task-dialog-heading") : null;
+    const returnManualBtn = dialog ? dialog.querySelector("[data-dialog-return-manual]") : null;
+    let returnManualHref = "";
     let opener;
+
+    function setReturnManual(href) {
+        returnManualHref = typeof href === "string" ? href : "";
+        if (returnManualBtn) {
+            returnManualBtn.hidden = !returnManualHref;
+        }
+    }
 
     if (window.self !== window.top && document.body) {
         document.body.dataset.embedded = "1";
@@ -66,6 +75,7 @@
             calendarModal.close();
         }
         opener = triggerEl || document.activeElement;
+        setReturnManual("");
         if (heading) {
             heading.textContent = titleText || "Управление задачей";
         }
@@ -212,6 +222,29 @@
     });
 
     if (dialog && frame) {
+        if (returnManualBtn) {
+            returnManualBtn.addEventListener("click", () => {
+                if (!returnManualHref) return;
+                const url = new URL(returnManualHref, window.location.origin);
+                url.searchParams.set("embedded", "1");
+                setReturnManual("");
+                frame.src = url.href;
+            });
+        }
+
+        window.addEventListener("message", (event) => {
+            if (event.origin !== window.location.origin || !dialog.open || event.source !== frame.contentWindow) {
+                return;
+            }
+            if (event.data?.type === "task-editor-mode") {
+                if (event.data.mode === "agent" && event.data.manualHref) {
+                    setReturnManual(event.data.manualHref);
+                } else {
+                    setReturnManual("");
+                }
+            }
+        });
+
         frame.addEventListener("load", () => {
             if (!dialog.open) return;
             try {
@@ -231,6 +264,7 @@
         });
 
         dialog.addEventListener("close", () => {
+            setReturnManual("");
             frame.removeAttribute("src");
             opener?.focus();
         });

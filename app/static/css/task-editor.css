@@ -19,7 +19,8 @@
     background: var(--color-surface);
 }
 
-.task-editor [hidden] {
+.task-editor [hidden],
+.task-editor-dialog [hidden] {
     display: none !important;
 }
 
@@ -597,9 +598,11 @@
 }
 
 .task-editor-assistance { margin-block: 1rem; padding-block-start: 1rem; border-top: 1px solid var(--color-border); }
-.task-editor-agent { min-height: 75dvh; }
+.task-editor-agent { display: flex; flex-direction: column; min-height: 0; }
 .task-editor-agent[hidden] { display: none; }
-.task-editor-agent > iframe { width: 100%; height: 75dvh; border: 0; }
+.task-editor-agent-bar { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; padding: .55rem .9rem; border-bottom: 1px solid var(--color-border); background: var(--color-surface); }
+.task-editor-agent-bar[hidden] { display: none; }
+.task-editor-agent > iframe { width: 100%; height: 75dvh; border: 0; display: block; }
 .task-editor-calendar { padding-block: .75rem; }
 .task-editor :is(form, section)[hidden] { display: none; }
 
@@ -627,6 +630,10 @@ body[data-shell-section="tasks"][data-embedded="1"] .shell-content {
     overscroll-behavior: auto;
 }
 
+body[data-shell-section="tasks"][data-embedded="1"]:has([data-editor-agent]:not([hidden])) .shell-content {
+    padding: 0;
+}
+
 body[data-shell-section="tasks"][data-embedded="1"] .task-editor {
     width: 100%;
     max-width: none;
@@ -637,6 +644,19 @@ body[data-shell-section="tasks"][data-embedded="1"] .task-editor--panel {
     padding: 1rem 1.15rem;
     border-color: var(--color-border);
     box-shadow: none;
+}
+
+body[data-shell-section="tasks"][data-embedded="1"] .task-editor--panel:has(> [data-editor-agent]:not([hidden])) {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    gap: 0;
+}
+
+body[data-shell-section="tasks"][data-embedded="1"] .task-editor-agent > iframe {
+    height: 100dvh;
+    min-height: 24rem;
 }
 
 dialog.task-editor-dialog {
@@ -650,12 +670,20 @@ dialog.task-editor-dialog::backdrop {
 }
 
 .task-editor-dialog > header {
-    padding: .85rem 1.25rem;
+    justify-content: flex-start;
+    gap: .55rem;
+    padding: .65rem 1rem;
+}
+
+.ui-shell .task-editor-dialog-return {
+    flex-shrink: 0;
 }
 
 .task-editor-dialog > header h2 {
+    flex: 1;
+    min-width: 0;
     font-family: inherit;
-    font-size: 1.15rem;
+    font-size: 1.1rem;
     font-weight: 500;
     margin: 0;
     overflow: hidden;

@@ -188,8 +188,25 @@
                     }
                     const panel = form.parentElement.querySelector("[data-editor-agent]");
                     const frame = panel.querySelector("[data-editor-chat]");
-                    panel.querySelector("[data-return-manual]").href = result.manual_href;
-                    panel.querySelector("[data-saved-task]").href = result.card_href;
+                    const agentBar = panel.querySelector("[data-agent-bar]");
+                    const returnManualLink = panel.querySelector("[data-return-manual]");
+                    const savedTaskLink = panel.querySelector("[data-saved-task]");
+                    if (returnManualLink) {
+                        returnManualLink.href = result.manual_href;
+                    }
+                    if (savedTaskLink) {
+                        savedTaskLink.href = result.card_href;
+                        savedTaskLink.hidden = panel.dataset.editingTask !== "1";
+                    }
+                    if (agentBar && window.self !== window.top && panel.dataset.editingTask !== "1") {
+                        agentBar.hidden = true;
+                    }
+                    if (window.self !== window.top) {
+                        window.parent.postMessage(
+                            {type: "task-editor-mode", mode: "agent", manualHref: result.manual_href},
+                            window.location.origin
+                        );
+                    }
                     let sentPrompt = false;
                     frame.addEventListener("load", () => {
                         let chatUrl;
@@ -201,6 +218,16 @@
                         if (!sentPrompt && result.prompt) {
                             sentPrompt = true;
                             frame.contentWindow.postMessage({type: "task-editor-prompt", text: result.prompt}, window.location.origin);
+                        }
+                    });
+                    window.addEventListener("message", (chatEvent) => {
+                        if (chatEvent.origin !== window.location.origin || chatEvent.source !== frame.contentWindow) return;
+                        if (chatEvent.data?.type === "task-chat-saved" && savedTaskLink) {
+                            if (typeof chatEvent.data.href === "string" && /^\/(?:web\/)?tasks\/\d+$/.test(chatEvent.data.href)) {
+                                savedTaskLink.href = chatEvent.data.href;
+                            }
+                            savedTaskLink.hidden = false;
+                            if (agentBar) agentBar.hidden = false;
                         }
                     });
                     frame.src = result.chat_href;

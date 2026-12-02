@@ -121,7 +121,7 @@ async def read_draft(task_id, *, session=None):
         return {}
 
 
-async def save_draft(task_id, expected_version, fields):
+async def save_draft(task_id, expected_version, fields, *, fresh_assist: bool = False):
     if type(expected_version) is not int or expected_version <= 0:
         raise ValueError("invalid_editor_draft")
     fields = clean_fields(fields)
@@ -135,36 +135,71 @@ async def save_draft(task_id, expected_version, fields):
         if task.version != expected_version:
             raise PlannerConflict("task_stale")
         revision = await execution_revision(session, identity[0], task_id)
+        body = {
+            "task_id": task_id,
+            "plan_revision": revision,
+            "fields": fields,
+            "task": task_service.project(task).model_dump(
+                mode="json",
+                include={
+                    "title",
+                    "description",
+                    "priority",
+                    "due_at",
+                    "due_date",
+                    "assignee_id",
+                    "visibility",
+                },
+            ),
+        }
+        if fresh_assist:
+            body["fresh_assist"] = True
         # Append through the ORM within the Task lock; no unversioned Task write.
         session.add(
             AgentMessage(
                 tenant_id=identity[0],
                 session_id=scope.session_id,
                 role="user",
-                content=MARKER
-                + json.dumps(
-                    {
-                        "task_id": task_id,
-                        "plan_revision": revision,
-                        "fields": fields,
-                        "task": task_service.project(task).model_dump(
-                            mode="json",
-                            include={
-                                "title",
-                                "description",
-                                "priority",
-                                "due_at",
-                                "due_date",
-                                "assignee_id",
-                                "visibility",
-                            },
-                        ),
-                    },
-                    ensure_ascii=False,
-                ),
+                content=MARKER + json.dumps(body, ensure_ascii=False),
             )
         )
     return {"task_id": task_id, "task_version": expected_version, "fields": fields}
+
+
+async def seed_assist_welcome(task_id: int, welcome_text: str) -> bool:
+    """Seed one initial assistant greeting with questions on a brand-new assisted task."""
+    body = (welcome_text or "").strip()
+    if not body:
+        return False
+    scope = await task_chat_service.ensure_task_conversation(task_id)
+    async with async_session_maker() as session, session.begin():
+        identity = await task_service.action_actor(session, ActionType.UPDATE)
+        task = await task_service._task(session, task_id, identity, lock=True)
+        if not await task_service._can_edit(session, task, identity):
+            raise PermissionError("task_update_denied")
+        existing = list(
+            (
+                await session.scalars(
+                    select(AgentMessage.content).where(
+                        AgentMessage.tenant_id == identity[0],
+                        AgentMessage.session_id == scope.session_id,
+                        AgentMessage.role.in_(("user", "assistant")),
+                    )
+                )
+            ).all()
+        )
+        has_dialogue = any(isinstance(text, str) and text.strip() and not text.startswith(MARKER) for text in existing)
+        if has_dialogue:
+            return False
+        session.add(
+            AgentMessage(
+                tenant_id=identity[0],
+                session_id=scope.session_id,
+                role="assistant",
+                content=body,
+            )
+        )
+        return True
 
 
 async def execution_revision(session, tenant_id, task_id):

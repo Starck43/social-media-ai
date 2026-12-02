@@ -1,5 +1,12 @@
+{% from "web/_icons.html" import icon %}
 <dialog class="task-editor-dialog" data-unified-editor-dialog aria-labelledby="task-dialog-heading">
     <header>
+        <button type="button"
+                class="ui-button ui-button-icon ui-button-quiet task-editor-dialog-return"
+                data-dialog-return-manual
+                hidden
+                aria-label="Вернуться к форме"
+                title="Вернуться к форме">{{ icon('arrow-left') }}</button>
         <h2 id="task-dialog-heading">Редактор задачи</h2>
         <form method="dialog"><button class="ui-control task-editor-back" aria-label="Закрыть редактор">×</button></form>
     </header>

@@ -38,7 +38,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 ### Priority P1
 
-- [P20-T21](docs/tasks/p20-t21.md) Today dashboard cleanup, task/inbox filtering, and contextual Ask Agent dock — **READY** · Antigravity (`orchestrator-task`) · `conversation://3d091b8b-17e5-444a-88bc-45f48fafe91d` · `P1` · `C3`
 - [P4-T01](docs/tasks/p4-t01.md) staging operator-recovery evidence — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Deploy-gated retention rollout — **BLOCKED** · product-owner · — · `P1` · `C3`
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`

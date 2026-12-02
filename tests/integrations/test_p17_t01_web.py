@@ -30,7 +30,7 @@ def request(path, content):
             transport=httpx.ASGITransport(app=app_for_test()), base_url="http://test"
         ) as client:
             return await client.post(
-                "/app/settings/onec" + path,
+                "/settings/onec" + path,
                 content=content,
                 headers={"content-type": "application/x-www-form-urlencoded"},
             )
@@ -97,7 +97,7 @@ def test_web_router_and_settings_card_are_wired():
     matches = [route for route in web_router.routes if getattr(route, "original_router", None) is onec.router]
     assert len(matches) == 1
     settings = Path("app/web/templates/web/settings.html").read_text()
-    assert 'href="/app/settings/onec"' in settings
+    assert 'href="/settings/onec"' in settings
 
 
 def test_replace_form_reactivates_by_id_and_never_echoes_secret(monkeypatch):

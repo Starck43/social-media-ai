@@ -258,7 +258,7 @@ def _console_backend(request: Request) -> AdminAuthorizationBackend:
 async def require_admin_perm(request: Request, model_name: str, action: ActionType) -> User:
     """Gate a console route that lives outside the sqladmin view tree.
 
-    `/dashboard` and the password pages are plain FastAPI routes in
+    `/admin/llm-model/test` and the password pages are plain FastAPI routes in
     `app.admin.endpoints`, so sqladmin never asks the backend about them. They
     go through the same `User.model_permissions()` the rest of the console uses,
     which keeps one answer to "may this operator do this" instead of two.

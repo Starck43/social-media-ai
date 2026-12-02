@@ -98,19 +98,19 @@ async def test_removed_catalog_routes_never_change_platforms(settings_client, ow
     before = [
         (p.id, p.name, dict(p.params), p.is_active) for p in await Platform.objects.filter().order_by(Platform.id)
     ]
-    page = await settings_client.get("/app/settings?tab=platforms")
+    page = await settings_client.get("/settings?tab=platforms")
     assert page.status_code == 200
     assert "tab=platforms" not in page.text
-    assert "/app/settings/platforms" not in page.text
+    assert "/settings/platforms" not in page.text
     response = await settings_client.post(
-        "/app/settings/platforms",
+        "/settings/platforms",
         follow_redirects=False,
         data={
             "name": "MustNotExist",
             "platform_type": "vk",
             "base_url": "https://example.invalid",
             "params": '{"api_version":"changed"}',
-            "_csrf": await _csrf(settings_client, "/app/settings"),
+            "_csrf": await _csrf(settings_client, "/settings"),
         },
     )
     assert response.status_code in (404, 405)

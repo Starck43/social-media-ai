@@ -23,6 +23,8 @@ from .task_shared import (
     timezone,
 )
 
+from .task_source_coverage import source_coverage
+
 
 async def _task_run_scope(
     task: Any, *, include_raw: bool = False, include_sources: bool = False
@@ -229,6 +231,8 @@ def _task_run_panel_data(
                     "hidden_after": max(0, len(valid_rows) - len(steps)),
                 }
     if can_view_sources:
+        if perms_can(request, "agenttask", "view"):
+            summary["source_coverage"] = source_coverage(job)
         if job.job_type == "analyze":
             summary["raw_coverage"] = _raw_coverage(job)
     else:
@@ -539,8 +543,10 @@ _STEP_NOTES = {"running": "выполняется…", "waiting": "", "skipped":
 
 
 def _progress_view(job: "Job", *, stopped: bool = False) -> dict[str, Any] | None:
-    """Per-source progress of the current attempt, ready for the modal."""
-    snapshot = read_snapshot(job.result, getattr(job, "attempts", None))
+    """Per-source progress of the current, sufficiently live attempt."""
+    from app.web.task_progress import current_attempt_snapshot
+
+    snapshot = current_attempt_snapshot(job)
     if snapshot is None or not snapshot["total"]:
         return None
     steps = []
@@ -651,14 +657,9 @@ def _job_summary(job: "Job", task_name: str | None = None) -> dict[str, Any]:
             "cancel": _cancel_info(job),
         }
         if status == "running":
-            heartbeat = getattr(job, "locked_at", None)
-            if heartbeat is None:
-                summary["heartbeat_unconfirmed"] = True
-            else:
-                heartbeat = heartbeat if heartbeat.tzinfo else heartbeat.replace(tzinfo=timezone.utc)
-                summary["heartbeat_unconfirmed"] = datetime.now(timezone.utc) - heartbeat.astimezone(
-                    timezone.utc
-                ) > timedelta(seconds=90)
+            from app.web.task_progress import progress_heartbeat_fresh
+
+            summary["heartbeat_unconfirmed"] = not progress_heartbeat_fresh(job)
         if status == "running":
             progress = _progress_view(job)
             if progress is not None:
@@ -1136,7 +1137,7 @@ async def _task_source_ids(task_id: int) -> list[int]:
     """Return the source ids linked to a task via the m2m table.
 
     Two mistakes lived here, and both were fatal to *every* task page —
-    `/app/tasks/{id}` raised 500 for any task at all, so the queue's link to a
+    `/tasks/{id}` raised 500 for any task at all, so the queue's link to a
     task had nothing to land on:
 
     * the join column is `agent_task_id` (see `agent_task_sources`), not

@@ -20,22 +20,19 @@ nav = load_isolated_source(
 )
 
 EXPECTED = {
-    "dashboard": ("/app/", None),
-    "chat": ("/app/chat", None),
-    "communications": ("/app/communications", "scheduling.action.view"),
-    "tasks": ("/app/task-hub", "scheduling.task.view"),
-    "contacts": ("/app/contacts", "contacts.contact.view"),
-    "followups": ("/app/followups", "scheduling.task.view"),
-    "cases": ("/app/cases", "scheduling.action.view"),
-    "knowledge": ("/app/knowledge", "analysis.result.view"),
-    "documents": ("/app/documents", "analysis.result.view"),
-    "sources": ("/app/sources", "collection.source.view"),
-    "scenarios": ("/app/scenarios", "analysis.scenario.view"),
-    "analytics": ("/app/analytics", "analysis.result.view"),
-    "digests": ("/app/digests", "notifications.digest_run.view"),
-    "actions": ("/app/actions", "scheduling.action.view"),
-    "jobs": ("/app/jobs", "scheduling.job.view"),
-    "settings": ("/app/settings", None),
+    "dashboard": ("/", None),
+    "chat": ("/chat", None),
+    "communications": ("/communications", "scheduling.action.view"),
+    "tasks": ("/tasks", "scheduling.task.view"),
+    "contacts": ("/contacts", "contacts.contact.view"),
+    "cases": ("/cases", "scheduling.action.view"),
+    "knowledge": ("/knowledge", "analysis.result.view"),
+    "documents": ("/documents", "analysis.result.view"),
+    "sources": ("/sources", "collection.source.view"),
+    "scenarios": ("/scenarios", "analysis.scenario.view"),
+    "analytics": ("/analytics", "analysis.result.view"),
+    "digests": ("/digests", "notifications.digest_run.view"),
+    "files": ("/knowledge/files", "analysis.result.view"),
 }
 
 
@@ -68,11 +65,10 @@ def test_all_routes_are_unique_ready_and_keep_permissions():
 
 def test_group_order_and_mobile_order_are_stable():
     assert list(dict.fromkeys(item.group for item in nav.NAV_ITEMS)) == [
-        "work",
-        "clients",
-        "knowledge",
-        "monitoring",
-        "system",
+        "pinned",
+        "agent",
+        "messages",
+        "docs",
     ]
     assert [item.key for item in nav.MOBILE_NAV_ITEMS] == ["dashboard", "chat", "communications", "tasks"]
     assert all(item.ready for item in nav.MOBILE_NAV_ITEMS)
@@ -89,15 +85,18 @@ def test_template_orders_accessible_groups_and_exposes_drawer_button():
     # With a tenant, headings and links use the same source order.
     tenant = SimpleNamespace(id=1, name="Example")
     html = template.render(menu_id="desktop", user=user, tenant=tenant, nav=nav.NAV_ITEMS, workspaces=[], perms=None)
-    offsets = [html.index(f'class="shell-nav-group">{label}</h2>') for label in nav.NAV_GROUP_LABELS.values()]
+    offsets = [
+        html.index(f'class="shell-nav-group">{label}</h2>')
+        for label in nav.NAV_GROUP_LABELS.values()
+        if label
+    ]
     assert offsets == sorted(offsets)
     base = (ROOT / "app/web/templates/web/base.html").read_text()
-    assert 'aria-label="Быстрая навигация"' in base
-    assert 'data-dialog-open="navigation-drawer" aria-controls="navigation-drawer"' in base
-    assert "{% for item in mobile_nav|default([], true) %}" in base
+    assert 'aria-label="Быстрая навигация"' not in base
+    assert 'aria-controls="navigation-drawer"' in base
 
 
-def test_mobile_bar_renders_only_ready_permitted_items_and_skips_embedded():
+def test_mobile_drawer_opener_skips_embedded():
     env = Environment(loader=FileSystemLoader(ROOT / "app/web/templates"), autoescape=True)
     env.filters["ui_label"] = str
     env.globals["static_v"] = lambda path: "/static/" + path
@@ -121,25 +120,24 @@ def test_mobile_bar_renders_only_ready_permitted_items_and_skips_embedded():
         flashes=[],
     )
     html = env.get_template("web/base.html").render(**context)
-    bar = html.split('<nav class="shell-mobile-bar"', 1)[1].split("</nav>", 1)[0]
-    assert 'href="/app/"' in bar and 'href="/app/task-hub"' in bar
-    assert 'href="/app/chat"' not in bar and 'href="/app/communications"' not in bar
-    assert bar.index("Сегодня") < bar.index("Задачи") < bar.index("Ещё")
+    assert 'class="shell-mobile-bar"' not in html
+    assert 'id="navigation-drawer"' in html
+    assert 'data-dialog-open="navigation-drawer"' in html
     context["request"] = SimpleNamespace(query_params={"embedded": "1"})
-    assert 'class="shell-mobile-bar"' not in env.get_template("web/base.html").render(**context)
+    assert 'data-dialog-open="navigation-drawer"' not in env.get_template("web/base.html").render(**context)
 
 
 def test_unified_tasks_hub_is_visible_for_either_task_kind_and_legacy_paths_stay_gated():
     tasks = next(item for item in nav.NAV_ITEMS if item.key == "tasks")
-    assert tasks.href == "/app/task-hub"
+    assert tasks.href == "/tasks"
     assert nav.allows(tasks, Perms({("planner.task", "view")}))
     assert nav.allows(tasks, Perms({("scheduling.task", "view")}))
     assert not nav.allows(tasks, Perms())
     # The legacy pages remain addressable directly and must still be classified
     # for route authorization even though the sidebar exposes one unified item.
-    assignments = nav.section_of("/app/tasks")
+    assignments = nav.section_of("/tasks")
     assert assignments is not None and assignments.key == "agent_tasks"
     assert assignments.required_permission == "scheduling.task.view"
-    planner = nav.section_of("/app/planner")
+    planner = nav.section_of("/planner")
     assert planner is not None and planner.key == "planner"
     assert planner.required_permission == "planner.task.view"

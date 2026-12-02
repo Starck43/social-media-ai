@@ -1,0 +1,430 @@
+"""Typed, validated parameters for the operations a task plan may contain.
+
+One place states *what an operation consumes*. A step either carries a
+``parameters`` block that is validated against the operation's model here, or —
+for the social read — the saved ``social_plan`` block is the parameter set and
+this module validates it. Nothing here touches the database or an adapter, so
+preview, publication, admission and the worker can share it.
+
+The models deliberately do not repeat ``CollectionIntent``: their collection part
+is normalised by the existing parser and then diffed against the stored block, so
+a stored key that the parser would silently ignore is refused instead of lost.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+from types import MappingProxyType
+from typing import Annotated, Any, Literal, Mapping
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, field_validator, model_validator
+
+from app.integrations.catalog.task_capabilities import ResourceKind
+from app.services.ai.param_registry import ALL_PAYLOAD_PARAMS
+from app.services.collection.intent import (
+    CollectionIntent,
+    CollectionIntentError,
+    collection_block,
+    parse_collection_intent,
+)
+
+MAX_PARAMETER_ITEMS = 50
+MAX_PARAMETER_TEXT = 200
+
+PositiveInt = Annotated[int, Field(gt=0, le=2147483647)]
+ShortText = Annotated[str, Field(max_length=MAX_PARAMETER_TEXT)]
+Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
+
+
+class ParameterError(ValueError):
+    """A fixed code a preview or a route can show without inventing prose."""
+
+    def __init__(self, code: str, field: str | None = None) -> None:
+        self.code = code
+        self.field = field
+        super().__init__(code)
+
+
+class ParameterBlock(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, hide_input_in_errors=True)
+
+
+class ReadWindow(ParameterBlock):
+    """Where a read starts and ends; the same shape the plan contract stores."""
+
+    type: Literal["fixed", "rolling"]
+    start: date | None = None
+    end: date | None = None
+    days: Annotated[int, Field(gt=0, le=365)] | None = None
+
+    @field_validator("start", "end", mode="before")
+    @classmethod
+    def parse_iso_date(cls, value):
+        """JSON carries a date as text; a number or a bad string is still refused."""
+        if value is None or isinstance(value, date):
+            return value
+        if not isinstance(value, str):
+            raise ValueError("invalid_read_window")
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            raise ValueError("invalid_read_window") from None
+
+    @model_validator(mode="after")
+    def check_window(self):
+        if self.type == "rolling":
+            if self.days is None or self.start is not None or self.end is not None:
+                raise ValueError("invalid_read_window")
+        elif (
+            self.days is not None
+            or self.start is None
+            or self.end is None
+            or not 0 <= (self.end - self.start).days < 365
+        ):
+            raise ValueError("invalid_read_window")
+        return self
+
+
+def _unexpected_paths(raw: Any, canonical: Any, prefix: str = "") -> list[str]:
+    """Keys a caller sent that the canonical block does not contain."""
+    if isinstance(raw, Mapping):
+        if not isinstance(canonical, Mapping):
+            return [prefix or "<root>"]
+        unknown: list[str] = []
+        for key, value in raw.items():
+            path = f"{prefix}.{key}" if prefix else str(key)
+            if key not in canonical:
+                unknown.append(path)
+            else:
+                unknown.extend(_unexpected_paths(value, canonical[key], path))
+        return unknown
+    if isinstance(raw, (list, tuple)):
+        # A list is canonical when it parses; its members are not addressed by key.
+        return []
+    return []
+
+
+def parse_collection_parameters(raw: Any) -> dict[str, Any]:
+    """Return the canonical ``collection`` block, refusing keys that would be lost."""
+    if not isinstance(raw, Mapping):
+        raise ParameterError("invalid_collection_parameters")
+    try:
+        intent = parse_collection_intent({"collection": raw})
+    except CollectionIntentError:
+        raise ParameterError("invalid_collection_parameters") from None
+    block = collection_block(intent)
+    if _unexpected_paths(raw, block):
+        raise ParameterError("unknown_collection_parameters")
+    return block
+
+
+class CollectionParameters(ParameterBlock):
+    """Intent of a social read: which content, how many, in which window.
+
+    Declares the canonical block's shape only; the rules stay in
+    ``CollectionIntent``. ``check_canonical`` re-parses the dump through that
+    parser, so a key the parser adds, drops or normalises differently fails here
+    instead of silently diverging from what the runtime reads.
+    """
+
+    version: Annotated[int, Field(gt=0, le=1)] = 1
+    content_types: list[Literal["posts", "comments"]] = Field(default_factory=lambda: ["posts"])
+    engagement_types: list[Literal["likes", "reposts"]] = Field(default_factory=list)
+    limit: Annotated[int, Field(gt=0, le=1000)] = 1000
+    queries: Annotated[list[ShortText], Field(max_length=MAX_PARAMETER_ITEMS)] = Field(default_factory=list)
+    queries_match: Literal["any", "all"] = "any"
+    city: dict[str, ShortText] | None = None
+    discovery: dict[str, JsonValue] = Field(default_factory=dict)
+    comments: dict[str, JsonValue] = Field(default_factory=dict)
+    candidates: dict[str, JsonValue] = Field(default_factory=dict)
+    date_window: dict[str, ShortText | None] | None = None
+
+    @model_validator(mode="after")
+    def check_canonical(self):
+        # Optional keys are absent, never `null`, in the canonical block.
+        block = self.model_dump(exclude_none=True)
+        if parse_collection_parameters(block) != block:
+            raise ValueError("invalid_collection_parameters")
+        return self
+
+
+class SocialReadParameters(ParameterBlock):
+    """Parameters a social read consumes.
+
+    Validation entry point for the saved ``social_plan``: the read step itself
+    carries no ``parameters`` block, because the social plan is already the typed
+    parameter set and storing it twice would recreate the duplication this card
+    removes.
+    """
+
+    collection: CollectionParameters
+    window: ReadWindow | None = None
+    goal: str | None = Field(default=None, max_length=500)
+
+
+class MailReadParameters(ParameterBlock):
+    """Parameters ``mail.read_headers`` consumes: a bounded window and a page cap."""
+
+    window: ReadWindow | None = None
+    max_items: Annotated[int, Field(ge=1, le=1000)]
+
+
+class ConnectedMessageParameters(ParameterBlock):
+    """Optional bounds for a connected correspondence read."""
+
+    window: ReadWindow | None = None
+    max_items: Annotated[int, Field(ge=1, le=1000)] | None = None
+
+
+class MailGroupParameters(ParameterBlock):
+    """Grouping by sender takes no parameters; the block is accepted empty."""
+
+
+class StoreGroupsParameters(ParameterBlock):
+    """Persisting sender groups takes no parameters; the block is accepted empty."""
+
+
+class AnalysisParameters(ParameterBlock):
+    """Optional targets and the expected result for an LLM analysis step.
+
+    Targets reuse the declared payload vocabulary (``PAYLOAD_PARAMS``), so a
+    scenario that asks for brands can never receive hashtags under that name.
+    ``scenario_id`` stays on the step; the revision pins its methodology.
+    """
+
+    targets: dict[str, Annotated[list[ShortText], Field(max_length=MAX_PARAMETER_ITEMS)]] = Field(default_factory=dict)
+    result_hint: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("targets")
+    @classmethod
+    def check_targets(cls, targets: dict[str, list[str]]):
+        unknown = set(targets) - set(ALL_PAYLOAD_PARAMS)
+        if unknown:
+            raise ValueError("unknown_analysis_target")
+        return targets
+
+
+class DigestParameters(ParameterBlock):
+    period: Literal["day", "week", "month"] | None = None
+    group_by: Name | None = None
+    time_breakdown: bool = False
+    window: ReadWindow | None = None
+
+
+PARAMETER_MODELS = MappingProxyType(
+    {
+        "social.collect": SocialReadParameters,
+        "social.cached": SocialReadParameters,
+        "social.analyze": AnalysisParameters,
+        "social.digest": DigestParameters,
+        "mail.read_headers": MailReadParameters,
+        "mail.group_by_sender": MailGroupParameters,
+        "messages.store_groups": StoreGroupsParameters,
+        "messages.read_connected": ConnectedMessageParameters,
+        "messages.group_by_sender": MailGroupParameters,
+    }
+)
+
+# Which editor fields an operation makes necessary. Nothing is rendered for an
+# operation that is not in the graph, so the form cannot ask for a value no step
+# will read.
+_FIELDS = MappingProxyType(
+    {
+        "social.collect": ("platform", "query", "match_mode", "window", "location"),
+        "social.cached": ("platform", "query", "match_mode", "window", "location"),
+        "social.analyze": ("scenario", "targets"),
+        "social.digest": ("digest_period", "digest_group", "digest_window"),
+        "mail.read_headers": ("mail_folders", "window", "max_items"),
+        "mail.group_by_sender": (),
+        "messages.store_groups": ("destination",),
+    }
+)
+
+# Editor selectors the bound resource kind decides, independent of operations.
+_KIND_FIELDS = MappingProxyType(
+    {
+        ResourceKind.SOCIAL_SOURCE: ("source",),
+        ResourceKind.MAIL_FOLDER: (),
+        ResourceKind.DISK_FOLDER: ("folder_path",),
+        ResourceKind.PORTAL: ("portal_filter",),
+        ResourceKind.PAIRED_ROOT: ("root_path",),
+    }
+)
+
+
+def parse_step_parameters(operation: str, raw: Any) -> ParameterBlock:
+    """Validate one step's parameters against its operation's declared model."""
+    model = PARAMETER_MODELS.get(operation)
+    if model is None:
+        raise ParameterError("invalid_operation")
+    if raw is not None and not isinstance(raw, Mapping):
+        raise ParameterError("invalid_step_parameters")
+    try:
+        return model.model_validate(dict(raw or {}))
+    except ValidationError as error:
+        locations = error.errors(include_url=False, include_context=False, include_input=False)
+        top_level = {item["loc"][0] for item in locations if item["loc"]}
+        field = next(iter(top_level)) if len(top_level) == 1 else None
+        allowed = _FIELDS.get(operation, ())
+        raise ParameterError("invalid_step_parameters", field if field in allowed else None) from None
+
+
+def social_read_parameters(raw_plan: Mapping[str, Any]) -> SocialReadParameters:
+    """Validate the read intent of a saved social plan without storing it twice."""
+    collection = raw_plan.get("collection")
+    window = raw_plan.get("window")
+    try:
+        return SocialReadParameters.model_validate(
+            {
+                "collection": parse_collection_parameters(collection if collection is not None else {}),
+                "window": window,
+                "goal": raw_plan.get("goal"),
+            }
+        )
+    except ValueError:
+        raise ParameterError("invalid_step_parameters") from None
+
+
+def editor_fields(operations: Any, kinds: Any = (), *, supports_location: bool = False) -> tuple[str, ...]:
+    """The fields a task needs, in rotation: bound kinds, then operations.
+
+    Deterministic and de-duplicated, so the server-rendered fallback and the
+    progressive client never describe different fields for the same graph.
+    """
+    ordered: dict[str, None] = {}
+    for kind in kinds:
+        for name in _KIND_FIELDS.get(kind, ()):
+            ordered.setdefault(name, None)
+    for operation in operations:
+        for name in _FIELDS.get(operation, ()):
+            if name != "location" or supports_location:
+                ordered.setdefault(name, None)
+    return tuple(ordered)
+
+
+def preserve_editor_draft(
+    previous: Mapping[str, JsonValue],
+    changes: Mapping[str, JsonValue],
+    operations: tuple[str, ...],
+    kinds: tuple[ResourceKind, ...] = (),
+    *,
+    supports_location: bool = False,
+) -> dict[str, JsonValue]:
+    """Keep active automation fields and discard values tied to a changed selection."""
+    draft = {
+        name: changes[name] if name in changes else previous[name]
+        for name in editor_fields(operations, kinds, supports_location=supports_location)
+        if name in changes or name in previous
+    }
+    for selector, dependents in (
+        ("platform", ("source", "location")),
+        ("scenario", ("targets",)),
+    ):
+        if selector in changes and draft.get(selector) != previous.get(selector):
+            for dependent in dependents:
+                if dependent not in changes:
+                    draft.pop(dependent, None)
+    return draft
+
+
+def editor_error_field(
+    error: ParameterError,
+    operations: tuple[str, ...],
+    kinds: tuple[ResourceKind, ...] = (),
+    *,
+    supports_location: bool = False,
+) -> str | None:
+    """Return a validated error's active field, or use the form summary."""
+    active = editor_fields(operations, kinds, supports_location=supports_location)
+    return error.field if error.field in active else None
+
+
+@dataclass(frozen=True)
+class LegacyParameters:
+    """What a legacy ``AgentTask.payload`` becomes, and what it keeps.
+
+    ``unmapped`` names the keys this mapper deliberately leaves alone: operator
+    job settings and the guarded social-brief row keep their own semantics until
+    T12 retires them. Nothing is dropped silently.
+    """
+
+    scenario_id: int | None = None
+    collection: CollectionIntent | None = None
+    window: ReadWindow | None = None
+    targets: dict[str, list[str]] = field(default_factory=dict)
+    digest: DigestParameters | None = None
+    authors: tuple[str, ...] = ()
+    phrases: tuple[str, ...] = ()
+    phrase_match: str = "any"
+    unmapped: tuple[str, ...] = ()
+
+
+_OPERATOR_KEYS = ("mode", "success_hours", "failure_hours", "kind", "pending_setup")
+_DATE_KEYS = ("cli_dates", "force_reanalyze", "collect_before_analyze")
+
+
+def derive_from_legacy_payload(payload: Mapping[str, Any] | None) -> LegacyParameters:
+    """Map a legacy payload onto typed parameters, without inventing values."""
+    data = dict(payload or {})
+    plan = data.get("task_plan") if isinstance(data.get("task_plan"), Mapping) else {}
+    collection_raw = plan.get("collection", data.get("collection"))
+
+    collection = None
+    if collection_raw is not None:
+        try:
+            collection = parse_collection_intent({"collection": collection_raw})
+        except CollectionIntentError:
+            raise ParameterError("invalid_step_parameters") from None
+
+    window = None
+    window_raw = plan.get("window")
+    if isinstance(window_raw, Mapping):
+        try:
+            window = ReadWindow.model_validate(dict(window_raw))
+        except ValueError:
+            raise ParameterError("invalid_step_parameters") from None
+
+    digest = None
+    digest_raw = plan.get("digest")
+    if isinstance(digest_raw, Mapping):
+        try:
+            digest = DigestParameters.model_validate(
+                {
+                    key: digest_raw.get(key)
+                    for key in ("period", "group_by", "time_breakdown", "window")
+                    if digest_raw.get(key) is not None
+                }
+            )
+        except ValueError:
+            raise ParameterError("invalid_step_parameters") from None
+
+    # `keywords_list` is the phrase list of the selection; it belongs to the
+    # intent, so it must not appear a second time as an analysis target.
+    targets = {}
+    for key in ALL_PAYLOAD_PARAMS - {"keywords_list"}:
+        values = data.get(key)
+        if isinstance(values, (list, tuple)) and values:
+            targets[key] = [str(value) for value in values]
+
+    scenario_id = plan.get("scenario_id", data.get("scenario_id"))
+    authors = tuple(str(value) for value in data.get("tracked_users") or ())
+    phrases = tuple(str(value) for value in data.get("keywords_list") or ())
+
+    known = {"task_plan", "collection", "scenario_id", "tracked_users", "keywords_list", "keywords_match"}
+    known.update(ALL_PAYLOAD_PARAMS)
+    known.update(_OPERATOR_KEYS)
+    known.update(_DATE_KEYS)
+    unmapped = tuple(sorted(key for key in data if key not in known))
+
+    return LegacyParameters(
+        scenario_id=scenario_id if isinstance(scenario_id, int) else None,
+        collection=collection,
+        window=window,
+        targets=targets,
+        digest=digest,
+        authors=authors,
+        phrases=phrases,
+        phrase_match=str(data.get("keywords_match") or "any"),
+        unmapped=unmapped,
+    )

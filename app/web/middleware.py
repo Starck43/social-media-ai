@@ -1,12 +1,12 @@
-"""TenantUIMiddleware: session JWT → web user → tenant scope for /app/*.
+"""TenantUIMiddleware: session JWT → web user → tenant scope for /*.
 
 Mirror of `PlatformScopeMiddleware`, but fail-closed and client-facing:
 
-- unauthenticated requests to private pages redirect to `/app/login?next=...`;
+- unauthenticated requests to private pages redirect to `/login?next=...`;
 - the active workspace is resolved from `tenant_users` web memberships
   (channel='web'), *not* from JWT claims — the token only carries `sub`;
 - when a user has no workspace yet, everything but the invite/onboarding
-  pages redirects to `/app/invite`;
+  pages redirects to `/invite`;
 - the request then runs inside `tenant_scope(tenant_id)`, so every
   tenant-scoped model touched by the page is filtered by `BaseManager`.
 
@@ -35,26 +35,33 @@ from app.services.tenancy import member_roles
 from .nav import allows, section_of
 from .perms import WebPerms
 
+# Paths outside the web UI: infrastructure and the operator console. The console
+# has its own scope and authentication (AdminScopeMiddleware, `PUBLIC_ADMIN_PATHS`)
+# and never reads `request.state.web_user`; wrapping it here answered
+# `/admin/login` with the web sign-in redirect and made the console unreachable.
+SKIP_PREFIXES = ("/static/", "/api/", "/health", "/docs", "/redoc", "/openapi", "/admin/")
 # Pages reachable without an authenticated session.
-PUBLIC_PATHS = frozenset({"/app/login", "/app/register"})
+PUBLIC_PATHS = frozenset({"/login", "/register", "/web/login", "/web/register"})
 # Pages reachable while logged in but without any workspace membership.
-NO_WORKSPACE_PATHS = frozenset({"/app/invite", "/app/workspaces/new", "/app/logout"})
+NO_WORKSPACE_PATHS = frozenset(
+    {"/invite", "/workspaces/new", "/logout", "/web/invite", "/web/workspaces/new", "/web/logout"}
+)
 PERSONAL_ACCOUNT_PATHS = frozenset(
     {
-        "/app/settings/models/save",
-        "/app/settings/models/default",
-        "/app/notifications/preferences",
-        "/app/notifications/preferences/reset",
-        "/app/billing/account",
-        "/app/billing/account/daily-limit",
+        "/settings/models/save",
+        "/settings/models/default",
+        "/notifications/preferences",
+        "/notifications/preferences/reset",
+        "/billing/account",
+        "/billing/account/daily-limit",
     }
 )
 
 
 def _is_personal_connector_path(path: str, method: str) -> bool:
     """Only personal listing/local revoke skip workspace reads, never a prefix."""
-    return (method == "GET" and path == "/app/settings/telegram-accounts") or (
-        method == "POST" and re.fullmatch(r"/app/settings/telegram-accounts/[1-9][0-9]*/revoke", path) is not None
+    return (method == "GET" and path == "/settings/telegram-accounts") or (
+        method == "POST" and re.fullmatch(r"/settings/telegram-accounts/[1-9][0-9]*/revoke", path) is not None
     )
 
 
@@ -64,7 +71,7 @@ class TenantUIMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path = scope.get("path", "")
-        if scope["type"] != "http" or not (path == "/app" or path.startswith("/app/")):
+        if scope["type"] != "http" or path == "/" or path == "/admin" or path.startswith(SKIP_PREFIXES):
             await self.app(scope, receive, send)
             return
 
@@ -87,10 +94,11 @@ class TenantUIMiddleware:
         request.state.web_perms = WebPerms(user, memberships)
 
         if user is None and path not in PUBLIC_PATHS:
-            # Keep the query so an invite link (`/app/invite?code=…`) survives sign-in.
+            # Keep the query so an invite link (`/invite?code=…`) survives sign-in.
             query = scope.get("query_string", b"").decode("latin-1")
             target = f"{path}?{query}" if query else path
-            await self._redirect(scope, receive, send, f"/app/login?next={quote(target, safe='')}")
+            login = "/web/login" if path.startswith("/web/") else "/login"
+            await self._redirect(scope, receive, send, f"{login}?next={quote(target, safe='')}")
             return
 
         if (
@@ -99,10 +107,10 @@ class TenantUIMiddleware:
             and path not in NO_WORKSPACE_PATHS
             and path not in PERSONAL_ACCOUNT_PATHS
             and not personal_connector
-            and not path.startswith("/app/notifications")
-            and not (request.method in ("GET", "HEAD") and path in ("/app/settings", "/app/settings/"))
+            and not path.startswith("/notifications")
+            and not (request.method in ("GET", "HEAD") and path in ("/settings", "/settings/"))
         ):
-            await self._redirect(scope, receive, send, "/app/invite")
+            await self._redirect(scope, receive, send, "/invite")
             return
 
         tenant_id = self._active_tenant_id(request, memberships)
@@ -170,7 +178,7 @@ class TenantUIMiddleware:
         if (
             path in PERSONAL_ACCOUNT_PATHS
             or _is_personal_connector_path(path, request.method)
-            or path.startswith("/app/notifications")
+            or path.startswith("/notifications")
         ):
             return None
         item = section_of(path)

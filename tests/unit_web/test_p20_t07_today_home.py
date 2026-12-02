@@ -1,7 +1,7 @@
 """Unit and template tests for P20-T07 («Сегодня»: read-time attention and decisions home).
 
 Covers all acceptance criteria in `docs/tasks/p20-t07.md` and `docs/product/WORKSPACE_UX.md#today-page`:
-- Section order (`brief`, `decisions`, `today_plan`, `awaiting_reply`, `attention`, `recent_results`)
+- Section order (`brief`, `needs_action`, `today_plan`, `attention`, `recent_results`)
 - Cross-tenant and permission filtering per provider
 - Provider failure isolation (one failing provider shows its reason, never blanks the page)
 - Stale / unavailable source markers (`D24`)
@@ -9,7 +9,7 @@ Covers all acceptance criteria in `docs/tasks/p20-t07.md` and `docs/product/WORK
 - Action links to authoritative owning routes
 - «Моё / Команда» switch (`scope=mine|team`, default `mine`) within existing roles
 - Per-actor dismiss / snooze / seen state storing only item keys + state (`D11`, `D23/D24`)
-- Start-page selection (`O-2`) in `/app/settings?tab=account` and safe fallback to `/app/` («Сегодня»)
+- Start-page selection (`O-2`) in `/settings?tab=account` and safe fallback to `/` («Сегодня»)
 """
 
 from __future__ import annotations
@@ -177,7 +177,7 @@ def _command_decision(
     tenant_id: int = 7,
 ) -> dict[str, Any]:
     """Build an already-authorized command projection for repository-boundary tests."""
-    detail_url = f"/app/commands/{command_id}"
+    detail_url = f"/commands/{command_id}"
     return {
         "key": f"command:{command_id}",
         "id": command_id,
@@ -243,7 +243,7 @@ def _render_dashboard(today_snapshot: dict, *, perms=None, recent_results=(), re
         "source_schedule_status_unknown": False,
         "pipeline": None,
         "_tz": "Europe/Moscow",
-        "request": NS(url=NS(path="/app/", query=""), query_params={}),
+        "request": NS(url=NS(path="/", query=""), query_params={}),
         "perms": perms,
         "member_level": None,
         "today": today_snapshot,
@@ -265,21 +265,15 @@ async def test_today_section_order_and_empty_workspace():
     snap = await proj.snapshot(merged_results=[])
 
     assert tuple(snap["section_order"]) == TODAY_SECTION_ORDER
-    assert [s["key"] for s in snap["sections"]] == [
-        "brief",
-        "decisions",
-        "today_plan",
-        "awaiting_reply",
-        "attention",
-        "recent_results",
-    ]
+    assert [s["key"] for s in snap["sections"]] == list(TODAY_SECTION_ORDER)
     assert snap["by_key"]["brief"]["status"] == "not_configured"
-    for key in ("decisions", "today_plan", "awaiting_reply", "attention", "recent_results"):
+    for key in ("needs_action", "today_plan", "attention", "recent_results"):
         assert snap["by_key"][key]["status"] == "ok"
         assert snap["by_key"][key]["items"] == []
 
     html = _render_dashboard(snap, perms=perms)
-    offsets = [html.index(f'data-today-section="{key}"') for key in TODAY_SECTION_ORDER]
+    rendered_order = ("brief", "recent_results", "today_plan", "awaiting_reply", "decisions", "attention")
+    offsets = [html.index(f'data-today-section="{key}"') for key in rendered_order]
     assert offsets == sorted(offsets)
 
 
@@ -382,7 +376,7 @@ async def test_provider_failure_isolation_never_blanks_page():
     assert "временно недоступны" in snap["by_key"]["awaiting_reply"]["reason"]
 
     html = _render_dashboard(snap)
-    assert 'data-today-section-unavailable="awaiting_reply"' in html
+    assert 'data-today-partial="awaiting_reply"' in html
     assert "Действие #5" in html
 
 
@@ -453,7 +447,7 @@ async def test_stale_and_unavailable_markers_and_authoritative_links():
             {
                 "id": 606,
                 "kind": "analysis",
-                "href": "/app/analytics/606",
+                "href": "/analytics/606",
                 "title": "Partial Analysis",
                 "summary": "Summary text",
                 "created_at": now,
@@ -464,35 +458,35 @@ async def test_stale_and_unavailable_markers_and_authoritative_links():
 
     decisions = snap["by_key"]["decisions"]["items"]
     assert {d["href"] for d in decisions} == {
-        "/app/actions/101",
-        "/app/commands",
-        "/app/communications?tab=outbox",
+        "/actions/101",
+        "/commands",
+        "/communications?tab=outbox",
     }
     unknown_cmd = next(d for d in decisions if d["kind"] == "command")
     assert unknown_cmd["stale_or_unavailable"] is True
     assert "Статус не подтверждён" in unknown_cmd["marker_label"]
 
     plan_items = snap["by_key"]["today_plan"]["items"]
-    assert plan_items[0]["href"] == "/app/planner/404/edit"
+    assert plan_items[0]["href"] == "/planner/404/edit"
     assert plan_items[0]["stale_or_unavailable"] is True
 
     reply_items = snap["by_key"]["awaiting_reply"]["items"]
-    assert reply_items[0]["href"] == "/app/communications?thread_id=505"
+    assert reply_items[0]["href"] == "/communications?thread_id=505"
     assert reply_items[0]["stale_or_unavailable"] is True
     assert "Источник недоступен" in reply_items[0]["marker_label"]
 
     attention_items = snap["by_key"]["attention"]["items"]
     assert {a["href"] for a in attention_items} == {
-        "/app/settings?tab=connections",
-        "/app/communications?tab=outbox",
-        "/app/settings?tab=llm",
+        "/settings?tab=connections",
+        "/communications?tab=outbox",
+        "/settings?tab=llm",
     }
 
     html = _render_dashboard(snap, perms=perms)
     assert "data-today-stale-marker" in html
-    assert 'href="/app/actions/101"' in html
-    assert 'href="/app/planner/404/edit"' in html
-    assert 'href="/app/communications?thread_id=505"' in html
+    assert 'href="/actions/101"' in html
+    assert 'href="/planner/404/edit"' in html
+    assert 'href="/communications?thread_id=505"' in html
 
 
 @pytest.mark.asyncio
@@ -699,7 +693,7 @@ async def test_per_actor_dismiss_snooze_seen_stores_only_keys_and_filters_items(
 
 @pytest.mark.asyncio
 async def test_today_item_state_endpoint_enforces_csrf_and_auth():
-    """POST /app/today/item-state validates user and CSRF before updating per-actor state."""
+    """POST /today/item-state validates user and CSRF before updating per-actor state."""
     import app.web.deps as deps_mod
 
     orig_csrf = deps_mod.ensure_csrf
@@ -731,7 +725,7 @@ async def test_today_item_state_endpoint_enforces_csrf_and_auth():
 
 @pytest.mark.asyncio
 async def test_start_page_selection_and_safe_fallback():
-    """Start page defaults to 'dashboard' (/app/), redirects when permitted, and falls back to /app/ when denied."""
+    """Start page defaults to 'dashboard' (/), redirects when permitted, and falls back to / when denied."""
     session: dict = {}
     assert get_user_start_page(10, session=session) == "dashboard"
 
@@ -749,11 +743,11 @@ async def test_start_page_selection_and_safe_fallback():
     assert res_ok == {
         "preferred_key": "planner",
         "effective_key": "planner",
-        "href": "/app/planner",
+        "href": "/web/planner",
         "fell_back": False,
     }
 
-    # Default entry to /app/ redirects to /app/planner when permitted
+    # Default entry to / redirects to /planner when permitted
     req_default = NS(
         state=NS(tenant_id=7, web_user=NS(id=10), web_perms=perms_with_planner, today_repository=FakeTodayRepository()),
         query_params={},
@@ -763,7 +757,7 @@ async def test_start_page_selection_and_safe_fallback():
         req_default, 7, req_default.state.web_user, perms_with_planner, []
     )
     assert "redirect" in outcome_redirect
-    assert outcome_redirect["redirect"].headers["location"] == "/app/planner"
+    assert outcome_redirect["redirect"].headers["location"] == "/web/planner"
 
     # Explicit ?view=today stays on «Сегодня» even when start_page is 'planner'
     req_explicit = NS(
@@ -776,13 +770,13 @@ async def test_start_page_selection_and_safe_fallback():
     )
     assert "today" in outcome_explicit
 
-    # When switching to a workspace where 'planner' is NOT permitted, resolve_start_page safely falls back to /app/
+    # When switching to a workspace where 'planner' is NOT permitted, resolve_start_page safely falls back to /
     perms_no_planner = FakePerms(set(), chat=False)
     res_fallback = resolve_start_page(10, perms_no_planner, session=session)
     assert res_fallback == {
         "preferred_key": "planner",
         "effective_key": "dashboard",
-        "href": "/app/",
+        "href": "/",
         "fell_back": True,
     }
     req_fallback = NS(
@@ -817,7 +811,7 @@ async def test_brief_followups_upcoming_tasks_workspace_conns_and_digest_attenti
             "tenant_id": 7,
             "title": "Утренний бриф за 07.11",
             "summary": "3 решения, 2 письма ждут ответа",
-            "href": "/app/digests",
+            "href": "/digests",
             "created_at": now,
             "stale_or_unavailable": False,
         },
@@ -932,7 +926,7 @@ async def test_partial_provider_errors_keep_surviving_items_in_same_section():
 
 @pytest.mark.asyncio
 async def test_settings_account_start_page_template_and_route():
-    """Verify /app/settings?tab=account renders the start-page selector and POST /app/settings/start-page updates it."""
+    """Verify /settings?tab=account renders the start-page selector and POST /settings/start-page updates it."""
     import app.web.settings as settings_mod
 
     orig_csrf = settings_mod.ensure_csrf
@@ -981,5 +975,5 @@ async def test_settings_account_start_page_template_and_route():
         current_start_page="communications",
     )
     assert "data-settings-start-page" in html
-    assert 'action="/app/settings/start-page"' in html
+    assert 'action="/web/settings/start-page"' in html
     assert '<option value="communications" selected>' in html

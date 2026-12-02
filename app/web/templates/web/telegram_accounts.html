@@ -5,7 +5,7 @@
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ static_v('css/telegram-accounts.css') }}">{% endblock %}
 {% block content %}
 <div class="telegram-accounts">
-    <a class="telegram-accounts-back" href="/app/settings?tab=account">← К моему аккаунту</a>
+    <a class="telegram-accounts-back" href="/web/settings?tab=account">← К моему аккаунту</a>
     <section class="ui-card telegram-accounts-intro" aria-labelledby="telegram-accounts-scope">
         <h2 id="telegram-accounts-scope">Только ваши локальные авторизации</h2>
         <p>Здесь показаны сохранённые Telegram/MTProto-идентичности. Список доступен и без участия в пространствах. Наличие записи не подтверждает, что Telegram принимает сессию.</p>
@@ -13,7 +13,7 @@
         <p class="ui-muted">Вход и восстановление выполняются через настройки активного пространства с правом создания источников. После восстановления разрешения пространств нужно подтвердить заново. Реальные сессии Telegram проверяйте отдельно в настройках Telegram.</p>
     </section>
     {% if account_error %}
-    <section class="ui-card telegram-accounts-error" role="alert"><h2>Данные недоступны</h2><p>{{ account_error }}</p><a href="/app/settings/telegram-accounts">Обновить список</a></section>
+    <section class="ui-card telegram-accounts-error" role="alert"><h2>Данные недоступны</h2><p>{{ account_error }}</p><a href="/web/settings/telegram-accounts">Обновить список</a></section>
     {% elif not accounts %}
     <section class="ui-card" data-telegram-empty><h2>Локальных авторизаций пока нет</h2><p>Это список нового хранилища авторизаций. Старые подключения сюда автоматически не импортируются. Ничего не отозвано и не подключено.</p></section>
     {% else %}
@@ -25,11 +25,11 @@
                 <span class="ui-badge {% if account.state == 'active' %}ui-neutral{% elif account.state == 'reauth' %}ui-negative{% else %}ui-positive{% endif %}">{{ {'active': 'Сохранена локально', 'reauth': 'Нужен повторный вход', 'revoked': 'Отозвана локально'}[account.state] }}</span>
             </div>
             <p class="ui-muted">Локальная запись № {{ account.authorization_id }} · ревизия {{ account.revision }}</p>
-            <a class="telegram-accounts-back" href="/app/settings/telegram-accounts/workspace/login?authorization_id={{ account.authorization_id }}&amp;expected_revision={{ account.revision }}">Восстановить эту авторизацию через повторный вход</a>
+            <a class="telegram-accounts-back" href="/web/settings/telegram-accounts/workspace/login?authorization_id={{ account.authorization_id }}&amp;expected_revision={{ account.revision }}">Восстановить эту авторизацию через повторный вход</a>
             {% if account.state == 'revoked' %}
             <p>В новом хранилище эта авторизация недоступна для использования. Повторное подключение не выполнялось.</p>
             {% else %}
-            <form method="post" action="/app/settings/telegram-accounts/{{ account.authorization_id }}/revoke" class="telegram-account-revoke" aria-label="Локальный отзыв Telegram ID {{ account.subject_key }}">
+            <form method="post" action="/web/settings/telegram-accounts/{{ account.authorization_id }}/revoke" class="telegram-account-revoke" aria-label="Локальный отзыв Telegram ID {{ account.subject_key }}">
                 <input type="hidden" name="_csrf" value="{{ account_csrf }}">
                 <input type="hidden" name="expected_revision" value="{{ account.revision }}">
                 <label for="telegram-revoke-{{ account.authorization_id }}" class="telegram-account-confirm"><input id="telegram-revoke-{{ account.authorization_id }}" type="checkbox" name="confirm" value="revoke-local" required><span>Подтверждаю отзыв этой локальной авторизации во всех пространствах. Другие авторизации не затрагиваются.</span></label>

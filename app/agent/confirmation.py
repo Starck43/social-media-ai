@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator
 from uuid import uuid4
 
-from app.agent.identity import RuntimeIdentity, session_matches_identity
+from app.agent.identity import RuntimeIdentity, session_matches_conversation
 from app.core.permissions import get_current_user
 from app.core.tenant_context import current_tenant_id
 
@@ -64,7 +64,7 @@ def make_pending_intent(
     now: datetime | None = None,
 ) -> dict[str, Any] | None:
     if (
-        not session_matches_identity(session, identity)
+        not session_matches_conversation(session, identity)
         or not identity.ai_chat_enabled
         or spec is None
         or not spec.confirm
@@ -125,7 +125,7 @@ def pending_rejection(
     if _canonical(auth.get("actor")) != _canonical(identity.actor_binding()):
         return "actor_mismatch"
     if (
-        not session_matches_identity(session, identity)
+        not session_matches_conversation(session, identity)
         or type(auth.get("session_id")) is not int
         or auth["session_id"] != session.id
     ):

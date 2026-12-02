@@ -51,7 +51,7 @@ async def attention(home, existing_target):
     """Workspace-origin events plus their personal receipts, as production fans out.
 
     The inbox is receipt-owned (`NotificationReceipt.objects.list_for_user`), so an
-    archive-only `Notification` is invisible to `/app/notifications`; the trusted
+    archive-only `Notification` is invisible to `/notifications`; the trusted
     producer `publish()` creates both rows. The caller names its acting member with
     `address(user)` *before* the fixture's events are published, because a published
     event keeps the recipients it had at publish time (no back-fill later).
@@ -114,7 +114,7 @@ async def _publish(attention):
 
 
 async def snapshot(client, **kwargs):
-    response = await client.get("/app/notifications", **kwargs)
+    response = await client.get("/notifications", **kwargs)
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     payload = response.json()
@@ -161,7 +161,7 @@ async def test_real_shell_roles_and_workspace_snapshot(attention, level):
     _, workspaces, _ = data
     async with await _client() as client:
         await _login(client, user.username)
-        page = await client.get("/app/")
+        page = await client.get("/")
         assert page.status_code == 200 and page.text.count("<h1") == 1
         assert "notificationsBell(" in page.text
         assert ("data-invite-open" in page.text) == (level in {"owner", "admin"})
@@ -177,8 +177,8 @@ async def test_real_shell_roles_and_workspace_snapshot(attention, level):
         limited = await snapshot(client, params={"limit": 1})
         assert limited["count"] == 1 and limited["has_more"] == (payload["count"] > 1)
         response = await client.post(
-            f"/app/notifications/read/{own.id}",
-            data={"_csrf": await _csrf(client, "/app/"), "workspace_id": str(workspaces[0])},
+            f"/notifications/read/{own.id}",
+            data={"_csrf": await _csrf(client, "/"), "workspace_id": str(workspaces[0])},
         )
         # Every member who can see the receipt can mark it read.
         assert response.status_code == 200 and response.json()["ok"] is True
@@ -197,7 +197,7 @@ async def test_read_actions_share_visibility_and_do_not_resolve_failed_task(atte
     failure = await event(workspaces[0], "task", task.id, "API_ERROR")
     async with await _client() as client:
         await _login(client, user.username)
-        token = await _csrf(client, "/app/")
+        token = await _csrf(client, "/")
         form = {"_csrf": token, "workspace_id": str(workspaces[0])}
         before = await snapshot(client)
         # A failed task's event is an ordinary receipt here; it never resolves the
@@ -205,12 +205,12 @@ async def test_read_actions_share_visibility_and_do_not_resolve_failed_task(atte
         item = next(item for item in before["notifications"] if item.get("id") == failure.id)
         assert item["kind"] == "notification" and "task_id" not in item
         for row in (foreign, wrong, deleted):
-            response = await client.post(f"/app/notifications/read/{row.id}", data=form)
+            response = await client.post(f"/notifications/read/{row.id}", data=form)
             assert response.status_code == 200 and response.json()["ok"] is False
         for _ in range(2):
-            response = await client.post(f"/app/notifications/read/{own.id}", data=form)
+            response = await client.post(f"/notifications/read/{own.id}", data=form)
             assert response.status_code == 200 and response.json()["ok"] is True
-        response = await client.post("/app/notifications/read-all", data=form)
+        response = await client.post("/notifications/read-all", data=form)
         # `attention` stays in one workspace, so read-all marks this caller's
         # remaining unread receipts and leaves the foreign rows alone (`own` was
         # already read by the idempotent POSTs above).
@@ -241,7 +241,7 @@ async def test_partial_feed_reports_fresh_task_identity_and_recovery(attention, 
     monkeypatch.setattr("app.services.social.connections.statuses_needing_action", _outage)
     async with await _client() as client:
         await _login(client, user.username)
-        payload = (await client.get("/app/notifications")).json()
+        payload = (await client.get("/notifications")).json()
         assert payload["complete"] is False and payload["unavailable"] == ["connections"]
         assert payload["count"] == len(payload["notifications"])
         assert row.id in {item.get("id") for item in payload["notifications"]}
@@ -267,7 +267,7 @@ async def test_stale_context_and_csrf_reject_writes(attention):
     users, workspaces, _ = data
     async with await _client() as client:
         await _login(client, user.username)
-        token = await _csrf(client, "/app/")
+        token = await _csrf(client, "/")
         # The active workspace is server-owned (`tenant_users`), so a posted or
         # header workspace can never widen the read: the shipped shell sends its
         # own `X-App-Workspace` and a foreign `?tenant_id` is answered with the
@@ -275,30 +275,30 @@ async def test_stale_context_and_csrf_reject_writes(attention):
         # and must reset the shell.
         stale = str(workspaces[1])
         response = await client.get(
-            "/app/notifications", params={"tenant_id": stale}, headers={"X-App-Workspace": str(workspaces[0])}
+            "/notifications", params={"tenant_id": stale}, headers={"X-App-Workspace": str(workspaces[0])}
         )
         assert response.status_code == 200
         payload = response.json()
         assert payload["context"] == {"workspace_id": workspaces[0], "user_id": user.id}
         assert not {item["workspace_id"] for item in payload["notifications"]} - {workspaces[0]}
-        response = await client.get("/app/notifications", params={"tenant_id": stale})
+        response = await client.get("/notifications", params={"tenant_id": stale})
         assert response.status_code == 200
         assert response.json()["context"] == {"workspace_id": workspaces[0], "user_id": user.id}
         # A header naming another user is not a reset signal: the shell's own user
         # header must match the session, so a mismatch is refused outright.
-        response = await client.get("/app/notifications", headers={"X-App-User": str(users[1].id)})
+        response = await client.get("/notifications", headers={"X-App-User": str(users[1].id)})
         assert response.status_code == 401 and response.json()["reset"] is True
         for form, headers in (
             ({"workspace_id": str(workspaces[0])}, {}),
             ({"_csrf": "not-the-session-token", "workspace_id": str(workspaces[0])}, {}),
             ({"_csrf": token, "workspace_id": str(workspaces[0])}, {"X-App-User": str(users[1].id)}),
         ):
-            response = await client.post(f"/app/notifications/read/{own.id}", data=form, headers=headers)
+            response = await client.post(f"/notifications/read/{own.id}", data=form, headers=headers)
             assert response.status_code == 403
         # A posted `workspace_id` is not an authorization signal: the target
         # workspace is server-owned, so a foreign one is simply ignored.
         response = await client.post(
-            f"/app/notifications/read/{own.id}", data={"_csrf": token, "workspace_id": str(workspaces[1])}
+            f"/notifications/read/{own.id}", data={"_csrf": token, "workspace_id": str(workspaces[1])}
         )
         assert response.status_code == 200 and response.json()["ok"] is True
     assert await _receipt_state(user, (own.id,)) == {own.id: True}
@@ -312,27 +312,27 @@ async def test_role_and_membership_revocation_are_checked_on_each_request(attent
     membership = (await TenantUserManager().web_memberships(user.id))[0]
     async with await _client() as client:
         await _login(client, user.username)
-        token = await _csrf(client, "/app/")
+        token = await _csrf(client, "/")
         assert own.id in event_ids(await snapshot(client))
         await TenantUserManager().update_by_id(membership.id, role_id=None)
         assert not event_ids(await snapshot(client))
         form = {"_csrf": token, "workspace_id": str(workspaces[0])}
-        response = await client.post(f"/app/notifications/read/{own.id}", data=form)
+        response = await client.post(f"/notifications/read/{own.id}", data=form)
         assert response.status_code == 200 and response.json()["ok"] is False
         # read-all closes the caller's own unread window, so it needs no workspace
         # role: without one the receipt is out of reach and nothing is marked.
-        response = await client.post("/app/notifications/read-all", data=form)
+        response = await client.post("/notifications/read-all", data=form)
         assert response.status_code == 200 and response.json()["marked"] == 0
         await TenantUserManager().update_by_id(membership.id, is_active=False)
         # The bell is exempt from the no-workspace redirect, so a revoked
         # membership leaves an empty personal window instead of an invite page.
         for method, path in (
-            ("GET", "/app/notifications"),
-            ("POST", f"/app/notifications/read/{own.id}"),
-            ("POST", "/app/notifications/read-all"),
+            ("GET", "/notifications"),
+            ("POST", f"/notifications/read/{own.id}"),
+            ("POST", "/notifications/read-all"),
         ):
             response = await client.request(method, path, data=form if method == "POST" else None)
-            assert response.status_code == 200 and response.url.path.startswith("/app/notifications")
+            assert response.status_code == 200 and response.url.path.startswith("/notifications")
         payload = await snapshot(client)
         assert not event_ids(payload) and payload["context"]["user_id"] == user.id
     assert await _receipt_state(user, (own.id,)) == {own.id: False}

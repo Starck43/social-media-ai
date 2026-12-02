@@ -28,13 +28,13 @@
 
             {% if has_source %}
                 <p class="mt-3 text-sm text-slate-600 dark:text-slate-400">Источник готов. Добавьте его в задачу анализа.</p>
-                <a href="/app/sources" class="mt-4 inline-block text-sm text-cyan-700 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300">
+                <a href="/web/sources" class="mt-4 inline-block text-sm text-cyan-700 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300">
                     Управлять источниками →
                 </a>
             {% elif perms and perms.can('source', 'create') %}
-                <form method="post" action="/app/sources" class="mt-4 grid gap-3 sm:grid-cols-2">
+                <form method="post" action="/web/sources" class="mt-4 grid gap-3 sm:grid-cols-2">
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    <input type="hidden" name="next" value="/app/onboarding">
+                    <input type="hidden" name="next" value="/web/onboarding">
                     {# The macro's own divs are the grid cells — emitting it here
                        keeps them as direct children of `sm:grid-cols-2`. #}
                     {{ source_fields(platforms, source_types, "ob") }}
@@ -67,13 +67,13 @@
 
             {% if has_task %}
                 <p class="mt-3 text-sm text-slate-600 dark:text-slate-400">Задача настроена — её можно запустить или изменить расписание.</p>
-                <a href="/app/tasks" class="mt-4 inline-block text-sm text-cyan-700 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300">
+                <a href="/web/tasks" class="mt-4 inline-block text-sm text-cyan-700 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300">
                     Управлять задачами →
                 </a>
             {% elif perms and perms.can('agenttask', 'create') %}
-                <form method="post" action="/app/tasks" class="mt-4 grid gap-3 sm:grid-cols-2">
+                <form method="post" action="/web/tasks" class="mt-4 grid gap-3 sm:grid-cols-2">
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    <input type="hidden" name="next" value="/app/onboarding">
+                    <input type="hidden" name="next" value="/web/onboarding">
                     {{ task_fields(job_types, "ob") }}
                     {# Bound the first analysis window to avoid importing all history. #}
                     <div class="sm:col-span-2">
@@ -90,7 +90,7 @@
                             {% endfor %}
                         </select>
                         <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                            Нужен свой интервал? Задайте его на <a href="/app/tasks" class="text-cyan-700 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300">странице задач</a>.
+                            Нужен свой интервал? Задайте его на <a href="/web/tasks" class="text-cyan-700 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300">странице задач</a>.
                         </p>
                     </div>
                     <div class="sm:col-span-2">
@@ -115,11 +115,11 @@
                 Дайджесты и чат с агентом подключаются дальше — они появятся в меню слева.
             </p>
             <div class="mt-4 flex flex-wrap gap-3">
-                <a href="/app/"
+                <a href="/"
                    class="rounded-lg bg-slate-100 dark:bg-slate-800 px-4 py-2 text-sm text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700">
                     Открыть дашборд
                 </a>
-                <a href="/app/scenarios"
+                <a href="/web/scenarios"
                    class="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900">
                     Настроить сценарии
                 </a>

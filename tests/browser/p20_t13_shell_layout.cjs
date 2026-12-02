@@ -23,10 +23,6 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'p20-t13-layout-'));
 const fixture = path.join(temp, 'fixture.html');
 const readCss = name => fs.readFileSync(path.join(root, 'app/static/css', name), 'utf8');
 
-const bar = `<nav class="shell-mobile-bar" aria-label="Быстрая навигация">
-    ${[['Задачи', 'tasks'], ['Чат', 'chat'], ['Агенты', 'agents'], ['Лента', 'feed']]
-        .map(([label, key]) => `<a href="/app/${key}" ${key === 'tasks' ? 'aria-current="page"' : ''}><span>${label}</span></a>`).join('')}
-    <button type="button"><span>Ещё</span></button></nav>`;
 const dock = `<div class="chat-dock-launcher z-30" data-chat-dock-container>
     <button type="button" id="chat-dock-toggle" data-chat-dock-toggle aria-label="Спросить агента"
         style="width:160px;height:44px;padding:0;border:0;border-radius:999px">Спросить агента</button></div>`;
@@ -37,7 +33,7 @@ const bell = `<div class="shell-notification-dock"><button type="button" class="
 // real end-of-list target, not the only child.
 const rows = Array.from({ length: 40 }, (_, i) => `    <p>Строка ${i + 1}: обычный контент страницы для проверки прокрутки.</p>`).join('\n');
 
-function page({ mobile = true, launcher = true, bellOn = true } = {}) {
+function page({ launcher = true, bellOn = true } = {}) {
     return `<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- Mirror Tailwind preflight sizing without loading the CDN. -->
@@ -50,12 +46,10 @@ function page({ mobile = true, launcher = true, bellOn = true } = {}) {
 <div class="shell-layout">
     <aside class="shell-sidebar" aria-label="Боковая навигация"><p>Навигация</p></aside>
     <div class="shell-page">
-        <header class="shell-navbar"><h1 id="page-heading">Задачи</h1></header>
-        <main id="page-content" tabindex="-1" class="shell-content">${rows}
+        <main id="page-content" tabindex="-1" class="shell-content"><header class="shell-page-heading"><h1 id="page-heading">Задачи</h1></header>${rows}
     <button type="button" id="last-action">Последнее действие</button></main>
     </div>
 </div>
-${mobile ? bar : ''}
 ${launcher ? dock : ''}
 ${bellOn ? bell : ''}
 </body></html>`;
@@ -173,7 +167,7 @@ const measure = () => evaluate(`(() => {
     };
 })()`);
 
-// Fixed chrome currently visible over the page; the scrollport must end above it.
+// Fixed chrome floats over the page; the scrollport itself fills the viewport.
 function chromeTops(m) {
     return [m.barShown && m.bar.top, m.launcherShown && m.launcher.top, m.bellShown && m.bell.top].filter(Boolean);
 }
@@ -192,7 +186,7 @@ async function layoutCase(label, { width, height, phone }, scenario = {}) {
     await waitFor(`innerWidth === ${width} && innerHeight === ${height}`, `${label} viewport`);
     const m = await measure();
     check(m.overflowBefore === 0 && m.overflowAfter === 0, `${label}: no horizontal overflow`);
-    check(m.barShown === (phone && Boolean(scenario.mobile ?? true)), `${label}: mobile bar presence matches the viewport`);
+    check(!m.barShown, `${label}: mobile bar presence matches the viewport`);
     check(m.launcherShown === Boolean(scenario.launcher ?? true), `${label}: launcher presence matches ${scenario.launcher ?? true}`);
     if (m.launcherShown && m.bellShown) {
         const a = m.launcher, b = m.bell;
@@ -206,10 +200,9 @@ async function layoutCase(label, { width, height, phone }, scenario = {}) {
             check(r.left >= 0 && r.right <= width && r.top >= 0, `${label}: ${name} stays in the viewport`);
         }
     }
-    // The scrollport (its rect already excludes the reserved margin) ends above all
-    // visible fixed chrome, so no row is permanently covered.
-    const floor = Math.min(...chromeTops(m));
-    if (Number.isFinite(floor)) check(m.content.bottom <= floor + 0.5, `${label}: scrollport ends above fixed chrome`);
+    // The launcher and bell overlay the text; the scrollport keeps the full height.
+    check(m.marginBottom === 0, `${label}: no reserved footer band`);
+    check(m.content.bottom >= m.viewport.height - 0.5, `${label}: scrollport fills the viewport`);
     return m;
 }
 
@@ -220,28 +213,28 @@ async function run() {
     await send('Page.enable');
     await send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
 
-    // 1. Full shell at every viewport; the last action is reachable and fully visible.
+    // 1. Full shell at every viewport; the last action stays reachable at the end.
     await load('full', {});
     for (const viewport of VIEWPORTS) {
         const label = `${viewport.width}x${viewport.height}`;
         const m = await layoutCase(label, viewport);
         check(m.maxScroll > 0, `${label}: fixture content actually scrolls`);
         check(m.scrollTop >= m.maxScroll - 1, `${label}: scrollContent reaches its end`);
-        const floor = Math.min(...[m.barShown && m.bar.top, m.launcherShown && m.launcher.top, m.bellShown && m.bell.top].filter(Boolean));
-        check(m.last.bottom <= floor + 0.5 && m.last.top >= m.content.top - 0.5, `${label}: last action wholly visible above fixed chrome`);
-        if (viewport.phone) check(m.marginBottom >= 140, `${label}: phone reserves bar + launcher`);
-        else check(m.marginBottom >= 80, `${label}: desktop/tablet reserves the launcher dock`);
+        check(m.last.top >= m.content.top - 0.5 && m.last.bottom <= m.viewport.height + 0.5,
+            `${label}: last action is reachable inside the scrollport`);
     }
 
-    // 2. --shell-dock-space drives the bell reservation: 0px reserves nothing extra,
-    // the real shell.js value reserves the bell plus its offset.
+    // 2. The retired dock-space switch leaves no footer band: neither value reserves
+    // height, and the fixed launcher and bell overlay the page instead.
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await evaluate(`document.documentElement.style.setProperty('--shell-dock-space', '0px')`);
     const none = await measure();
     check(!none.barShown && none.launcherShown && none.bellShown, 'dock-space 0: no mobile bar');
+    check(none.marginBottom === 0, 'dock-space 0: no reserved band');
     await evaluate(`document.documentElement.style.setProperty('--shell-dock-space', 'calc(80px + env(safe-area-inset-bottom))')`);
     const docked = await measure();
-    check(docked.marginBottom >= 80 && docked.content.bottom <= docked.bell.top + 0.5, 'dock-space calc(80px + safe-area) reserves the bell');
+    check(docked.marginBottom === 0, 'dock-space value: no reserved band');
+    check(docked.content.bottom >= docked.viewport.height - 0.5, 'dock-space value: scrollport still fills the viewport');
 
     // 3. Chat page without notifications: reserve only the mobile navigation bar.
     await load('no-launcher', { launcher: false, bellOn: false });

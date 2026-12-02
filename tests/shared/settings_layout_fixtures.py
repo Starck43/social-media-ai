@@ -89,6 +89,9 @@ def context(mode):
     return dict(
         section="settings",
         tab=tab,
+        # The shared render() context always carries this flag (deps.py); the
+        # fixture mirrors the production default.
+        file_catalog_enabled=False,
         tenant=tenant if workspace else None,
         user=shell_user(
             id=101,
@@ -101,20 +104,20 @@ def context(mode):
         nav=[
             NS(key=key, href=href, label=label, ready=True, icon=icon)
             for key, href, label, icon in [
-                ("dashboard", "/app/", "Дашборд", "home"),
-                ("sources", "/app/sources", "Источники", "sources"),
-                ("tasks", "/app/tasks", "Задачи", "tasks"),
-                ("analytics", "/app/analytics", "Аналитика", "analytics"),
-                ("digests", "/app/digests", "Дайджесты", "document"),
-                ("chat", "/app/chat", "Чат с агентом", "chat"),
+                ("dashboard", "/", "Дашборд", "home"),
+                ("sources", "/sources", "Источники", "sources"),
+                ("tasks", "/tasks", "Задачи", "tasks"),
+                ("analytics", "/analytics", "Аналитика", "analytics"),
+                ("digests", "/digests", "Рассылки", "document"),
+                ("chat", "/chat", "Чат с агентом", "chat"),
             ]
         ],
         mobile_nav=[
             NS(key=key, href=href, label=label, ready=True, icon=icon)
             for key, href, label, icon in [
-                ("dashboard", "/app/", "Дашборд", "home"),
-                ("chat", "/app/chat", "Чат с агентом", "chat"),
-                ("tasks", "/app/tasks", "Задачи", "tasks"),
+                ("dashboard", "/", "Дашборд", "home"),
+                ("chat", "/chat", "Чат с агентом", "chat"),
+                ("tasks", "/tasks", "Задачи", "tasks"),
             ]
         ],
         csrf="fixture-csrf",
@@ -211,7 +214,7 @@ def invite_context(state="open"):
             dict(
                 qr_svg=None,
                 code="FIXTURE-ONLY",
-                link="http://fixture.test/app/invite/fake",
+                link="http://fixture.test/invite/fake",
                 role="Наблюдатель",
                 expires="26.10.2026",
             )

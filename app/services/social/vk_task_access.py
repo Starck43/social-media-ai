@@ -20,6 +20,8 @@ class SelectedTaskAccess:
     selection: VKSelection
     tenant_id: int
     actor_id: int
+    canonical_read: bool = False
+    public_only: bool = False
 
 
 _selected: ContextVar[SelectedTaskAccess | None] = ContextVar("selected_vk_task_access", default=None)
@@ -30,8 +32,10 @@ def selected_task_access() -> SelectedTaskAccess | None:
 
 
 @contextmanager
-def vk_task_access_scope(selection: VKSelection, *, tenant_id: int, actor_id: int) -> Iterator[None]:
-    token = _selected.set(SelectedTaskAccess(selection, tenant_id, actor_id))
+def vk_task_access_scope(
+    selection: VKSelection, *, tenant_id: int, actor_id: int, canonical_read: bool = False, public_only: bool = False
+) -> Iterator[None]:
+    token = _selected.set(SelectedTaskAccess(selection, tenant_id, actor_id, canonical_read, public_only))
     try:
         yield
     finally:
@@ -97,8 +101,13 @@ async def selected_request_token(method: str) -> str:
     bound = selected_task_access()
     if bound is None:
         raise PermissionError("vk_task_selection_required")
+    options = {"canonical_read": True} if bound.canonical_read else {}
     return await resolve_selected_token(
-        bound.selection, tenant_id=bound.tenant_id, actor_id=bound.actor_id, required_methods=frozenset({method})
+        bound.selection,
+        tenant_id=bound.tenant_id,
+        actor_id=bound.actor_id,
+        required_methods=frozenset({method}),
+        **options,
     )
 
 

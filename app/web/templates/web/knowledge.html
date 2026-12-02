@@ -6,11 +6,11 @@
 
 {% block page_actions %}
 {% if file_catalog_enabled|default(false) and boundary == 'cloud' %}
-<a href="/app/knowledge/files" class="ui-control">Файлы подключённых папок</a>
+<a href="/web/knowledge/files" class="ui-control">Файлы подключённых папок</a>
 {% endif %}
-<a href="/app/knowledge/research" class="ui-control">Веб-ресёрч и разбор сайтов</a>
-<a href="/app/documents" class="ui-control">Перейти к документам</a>
-<a href="/app/chat" class="ui-control">← К чату</a>
+<a href="/web/knowledge/research" class="ui-control">Веб-ресёрч и разбор сайтов</a>
+<a href="/web/documents" class="ui-control">Перейти к документам</a>
+<a href="/web/chat" class="ui-control">← К чату</a>
 {% endblock %}
 
 {% block right_panel %}
@@ -33,7 +33,7 @@
             <span class="inline-flex items-center text-xs px-2 py-0.5 rounded font-medium bg-cyan-950/80 text-cyan-300 border border-cyan-700/50">Сохранённые записи</span>
         </div>
 
-        <form method="get" action="/app/knowledge" class="mt-4 flex flex-wrap gap-3">
+        <form method="get" action="/web/knowledge" class="mt-4 flex flex-wrap gap-3">
             <input type="hidden" name="boundary" value="{{ boundary }}">
             <label for="kn-search" class="sr-only">Поисковый запрос</label>
             <input id="kn-search" name="q" value="{{ q|default('') }}" placeholder="Поиск по сохранённым фрагментам" class="{{ control('flex-1 min-w-[240px]') }}">

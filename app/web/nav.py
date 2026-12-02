@@ -29,155 +29,137 @@ class NavItem(NamedTuple):
     group_label: str = ""
 
 
+# `pinned` items sit above the first heading without one: the daily entries a
+# person opens first (home, chat, contacts). Empty label means "no heading".
 NAV_GROUP_LABELS: dict[str, str] = {
-    "work": "Работа",
-    "clients": "Клиенты",
-    "knowledge": "Знания",
-    "monitoring": "Мониторинг",
-    "system": "Система",
+    "pinned": "",
+    "agent": "Агент",
+    "messages": "Общение",
+    "docs": "Документация",
 }
 
 
-# Existing routes and permissions remain unchanged; group order is reading order.
+# Proposal v9: home and tasks are pinned above the groups as the two everyday
+# entries. One «Агент» group holds the whole agent story in reading order -- the
+# conversation, its results (analysis and delivered digests) and its inputs
+# (scenarios). Communication holds the correspondence registry and the
+# contact cards it comes from; approvals are decisions on work, so they surface on
+# the task card (P22-T08 «Ждут моего решения») and through the header «На
+# согласовании» chip, not as a section of their own. The rest is grouped by the work it belongs to --
+# documentation (with the document-backed supplier comparison), reports and the
+# assistant's inputs/scenarios. Commitments are not a section: P22-T15 turns them
+# into dated tasks, so the legacy catalogue keeps its URL without a menu slot. Connection setup (1C) and the job queue stay
+# out of the sidebar: they are operator settings reached from the account menu.
 NAV_ITEMS: tuple[NavItem, ...] = (
-    # Работа
-    NavItem("dashboard", "/app/", "Сегодня", icon="home", group="work", group_label="Работа"),
-    NavItem("chat", "/app/chat", "Чат с агентом", icon="message", group="work", group_label="Работа"),
-    NavItem(
-        "communications",
-        "/app/communications",
-        "Входящие",
-        required_permission="scheduling.action.view",
-        icon="message",
-        group="work",
-        group_label="Работа",
-    ),
+    # Pinned: the entries opened every day, above the first group heading.
+    NavItem("dashboard", "/web/", "Сегодня", icon="home", group="pinned", group_label=""),
     NavItem(
         "tasks",
-        "/app/task-hub",
+        "/web/tasks",
         "Задачи",
         required_permission="scheduling.task.view",
         icon="calendar",
-        group="work",
-        group_label="Работа",
+        group="pinned",
+        group_label="",
     ),
-    # Клиенты
-    NavItem(
-        "contacts",
-        "/app/contacts",
-        "Контакты",
-        required_permission="contacts.contact.view",
-        icon="mentions",
-        group="clients",
-        group_label="Клиенты",
-    ),
-    NavItem(
-        "followups",
-        "/app/followups",
-        "Договорённости",
-        required_permission="scheduling.task.view",
-        icon="calendar",
-        group="clients",
-        group_label="Клиенты",
-    ),
-    NavItem(
-        "cases",
-        "/app/cases",
-        "Предложения",
-        required_permission="scheduling.action.view",
-        icon="chart",
-        group="clients",
-        group_label="Клиенты",
-    ),
-    # Знания
-    NavItem(
-        "knowledge",
-        "/app/knowledge",
-        "База знаний",
-        required_permission="analysis.result.view",
-        icon="database",
-        group="knowledge",
-        group_label="Знания",
-    ),
-    NavItem(
-        "documents",
-        "/app/documents",
-        "Документы и версии",
-        required_permission="analysis.result.view",
-        icon="document",
-        group="knowledge",
-        group_label="Знания",
-    ),
-    # Мониторинг
-    NavItem(
-        "sources",
-        "/app/sources",
-        "Источники",
-        required_permission="collection.source.view",
-        icon="database",
-        group="monitoring",
-        group_label="Мониторинг",
-    ),
-    NavItem(
-        "scenarios",
-        "/app/scenarios",
-        "Сценарии",
-        required_permission="analysis.scenario.view",
-        icon="layers",
-        group="monitoring",
-        group_label="Мониторинг",
-    ),
+    # Агент: the conversation, what it produced and what it reads from.
+    NavItem("chat", "/web/chat", "Чат с агентом", icon="chat", group="agent", group_label="Агент"),
     NavItem(
         "analytics",
-        "/app/analytics",
+        "/web/analytics",
         "Аналитика",
         required_permission="analysis.result.view",
         icon="chart",
-        group="monitoring",
-        group_label="Мониторинг",
+        group="agent",
+        group_label="Агент",
     ),
     NavItem(
         "digests",
-        "/app/digests",
-        "Дайджесты",
+        "/web/digests",
+        "Рассылки",
         required_permission="notifications.digest_run.view",
         icon="document",
-        group="monitoring",
-        group_label="Мониторинг",
+        group="agent",
+        group_label="Агент",
     ),
-    # Система
     NavItem(
-        "actions",
-        "/app/actions",
-        "Действия",
+        "scenarios",
+        "/web/scenarios",
+        "Сценарии",
+        required_permission="analysis.scenario.view",
+        icon="layers",
+        group="agent",
+        group_label="Агент",
+    ),
+    # Общение
+    NavItem(
+        "communications",
+        "/web/communications",
+        "Переписка",
         required_permission="scheduling.action.view",
+        icon="inbox",
+        group="messages",
+        group_label="Общение",
+    ),
+    NavItem(
+        "contacts",
+        "/web/contacts",
+        "Контакты",
+        required_permission="contacts.contact.view",
+        icon="users",
+        group="messages",
+        group_label="Общение",
+    ),
+    # Документация
+    NavItem(
+        "documents",
+        "/web/documents",
+        "Документы и версии",
+        required_permission="analysis.result.view",
         icon="document",
-        group="system",
-        group_label="Система",
+        group="docs",
+        group_label="Документация",
     ),
     NavItem(
-        "jobs",
-        "/app/jobs",
-        "Очередь задач",
-        required_permission="scheduling.job.view",
-        icon="list",
-        group="system",
-        group_label="Система",
+        "knowledge",
+        "/web/knowledge",
+        "База знаний",
+        required_permission="analysis.result.view",
+        icon="database",
+        group="docs",
+        group_label="Документация",
     ),
     NavItem(
-        "settings",
-        "/app/settings",
-        "Настройки",
-        icon="settings",
-        group="system",
-        group_label="Система",
+        "files",
+        "/web/knowledge/files",
+        "Файлы",
+        required_permission="analysis.result.view",
+        icon="clip",
+        group="docs",
+        group_label="Документация",
     ),
+    NavItem(
+        "cases",
+        "/web/cases",
+        "Закупки",
+        required_permission="scheduling.action.view",
+        icon="briefcase",
+        group="docs",
+        group_label="Документация",
+    ),
+)
+
+# Setup surfaces stay reachable without sitting in the daily sidebar: connections
+# (1C), the job queue and settings live behind the account menu and deep links.
+SETTINGS_SECTION = NavItem("settings", "/web/settings", "Настройки", icon="settings")
+SOURCES_SECTION = NavItem(
+    "sources", "/web/sources", "Источники", required_permission="collection.source.view", icon="database"
 )
 
 # A direct planner start-page preference remains valid after consolidating the
 # sidebar. Start-page choices and navigation entries have different purposes.
-PLANNER_SECTION = NavItem("planner", "/app/planner", "Мои дела", required_permission="planner.task.view")
-START_PAGE_ITEMS = (*NAV_ITEMS, PLANNER_SECTION)
+PLANNER_SECTION = NavItem("planner", "/web/planner", "Мои дела", required_permission="planner.task.view")
+START_PAGE_ITEMS = (*NAV_ITEMS, PLANNER_SECTION, SETTINGS_SECTION)
 
 # Proposed O-3 composition; More is a drawer button in the template.
 MOBILE_NAV_KEYS: tuple[str, ...] = ("dashboard", "chat", "communications", "tasks")
@@ -217,16 +199,24 @@ def allows(item: NavItem, perms: Any) -> bool:
 
 
 def section_of(path: str) -> NavItem | None:
-    """The gated section a `/app` path belongs to, or None (dashboard, settings, auth)."""
-    if path == "/app/planner" or path.startswith("/app/planner/"):
+    """The gated section a `/web` path belongs to, or None (dashboard, settings, auth)."""
+    if path.startswith("/") and not path.startswith("/web"):
+        path = f"/web{path}"
+    if path == SOURCES_SECTION.href or path.startswith(SOURCES_SECTION.href + "/"):
+        return SOURCES_SECTION
+    if path == "/web/planner" or path.startswith("/web/planner/"):
         return PLANNER_SECTION
-    if path == "/app/tasks" or path.startswith("/app/tasks/"):
-        return NavItem("agent_tasks", "/app/tasks", "Поручения агенту", required_permission="scheduling.task.view")
-    for item in NAV_ITEMS:
-        if (
-            item.ready
-            and (item.required_permission is not None or item.key == "chat")
-            and (path == item.href or path.startswith(item.href + "/"))
-        ):
-            return item
-    return None
+    if path == "/web/tasks" or path.startswith("/web/tasks/"):
+        return NavItem("agent_tasks", "/web/tasks", "Поручения агенту", required_permission="scheduling.task.view")
+    # `/knowledge/files` nests under `/knowledge`, so the deepest match
+    # owns the section; a shorter prefix never shadows a nested page.
+    matches = [
+        item
+        for item in NAV_ITEMS
+        if item.ready
+        and (item.required_permission is not None or item.key == "chat")
+        and (path == item.href or path.startswith(item.href + "/web/"))
+    ]
+    if not matches:
+        return None
+    return max(matches, key=lambda item: len(item.href))

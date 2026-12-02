@@ -20,7 +20,7 @@ or a generic workflow/event bus.
 | --- | --- | --- |
 | `app/services/collection/adapters/base.py` | `CollectionProvider` protocol returns bounded `Page[T]` values. | Reuse it for compatible read-only collection work; do not create a parallel connector API. |
 | `app/services/collection/pages.py` | `ProviderCapabilities` and `Page` distinguish supported, empty, bounded, and unsupported results. | Preserve explicit unsupported/partial outcomes; never convert unsupported into an empty result. |
-| `app/services/collection/context.py` | Platform capability map and adapter construction are explicit for VK and Telegram. | A future provider enters through an explicit allowlisted factory, not import-time discovery. |
+| `app/services/collection/context.py` | One registration per provider pairs collection capabilities with its adapter factory. | A future provider enters through an explicit allowlisted factory, not import-time discovery. |
 | `app/services/social/factory.py` | Constructs the existing authenticated platform client. | Credential resolution/ownership remains separate from normalized collection operations. |
 | `app/types/enums/job_types.py` | `JobType` is a finite set of six persisted string values. | Reuse its values; do not change the persisted job-type column or add a schema migration for registration. |
 | `app/jobs/handlers.py` / `app/jobs/dispatcher.py` | `HANDLERS` maps job strings to facades; the dispatcher claims, scopes, executes, and commits outcomes. | Add a typed registration wrapper at this boundary before moving handler packages. Preserve claim fencing and retry policy. |
@@ -49,6 +49,20 @@ selection, quotas, deduplication, persistence, and model calls remain owned by
 the application pipeline. A connector receives only the already-resolved
 credential/client and operation arguments; it cannot grant permissions, choose
 the payer, change the task scope, or persist results.
+
+### Task resource bindings
+
+The [task capability catalog](../../app/integrations/catalog/task_capabilities.py) declares the
+resource kind, credential pin kind and, for social sources, the exact stored platform type. A
+binding supplies one `credential_pin`. Current pin tags are `vk_credential` (an existing VK
+service or personal selection), `grant` (grant ID and revision) and `account` (opaque digest).
+A path-only capability receives no credential pin. A social account pin also identifies the
+connection and authenticates the pair of source and connection IDs. Resolution rechecks source
+ownership, connection ownership, provider, method, verification state and credential presence.
+
+The attested selection identifies a resource. A collection adapter still needs an explicit
+factory registration, and an executable plan still needs a supported operation and reader.
+Historical plan revisions and admissions remain readable through the legacy-pin decoder.
 
 ### Connector contract for a later selected capability
 

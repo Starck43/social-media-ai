@@ -1328,6 +1328,8 @@ Deleting a source also deletes its analytics rows.
 
 ## Tasks
 
+P22 reserves a versioned API for canonical Task IDs. Existing v1 social and planner routes keep their own ID namespaces and response shapes. [P22 interface contract](../product/UNIVERSAL_TASKS.md#shared-interfaces)
+
 ### List Tasks
 
 ```
@@ -1781,7 +1783,7 @@ payment/delivery receipts. See the
 ## Universal social task parity (P8-T29)
 
 Current chat and task endpoints are part of the shared implementation described
-in [P8-T29](../tasks/p8-t29.md); this documents code surfaces, not completion of the
+in [P8-T29](../audit/p8/p8-t29.md); this documents code surfaces, not completion of the
 product journey. The target is the chat as the primary workspace for
 clarification, preview, execution, progress, results and follow-up, while the
 dedicated management pages remain directly usable. The permitted collect/analyze interaction
@@ -1864,6 +1866,48 @@ No existing routes are moved or silently opted in.
   not an execution/replay ledger and does not authorize a retry.
 - Examples and schemas use synthetic IDs only. Never include personal data,
   paths, payloads, authorization material or credential examples.
+
+### Canonical work tasks (v2)
+
+`GET|POST /api/v2/tasks…` is the canonical local task namespace (P22-T07). It is
+deliberately separate from `GET /api/v1/tasks`, which stays the social-monitoring
+surface: the two meanings of "task" never share a route, so a wrong call fails
+closed instead of launching the wrong job. Every route uses the business envelope
+(`code`, `message`, `request_id`), sits behind `ApiScopeMiddleware` and rechecks
+`planner.task.*` at execution.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/v2/tasks` | list with `limit`, `before_id`, `status`, `view=mine\|team`, repeatable `filters` (`today`, `scheduled`, `overdue`, `important`, `commitments`, `decisions`, `closed`) |
+| GET | `/api/v2/tasks/run-window` | rolling authorized run results (`hours=1..168`, `limit`, `before_at`, `before_id`) |
+| GET | `/api/v2/tasks/{id}` | read one task |
+| POST | `/api/v2/tasks` | create; body is the canonical create schema with `visibility` |
+| PATCH | `/api/v2/tasks/{id}` | edit with `expected_version` and `scope=occurrence\|series` |
+| POST | `/api/v2/tasks/{id}/plan/preview` | inspect operations, bindings, payer requirements and runtime availability |
+| POST | `/api/v2/tasks/{id}/plan/publish` | publish `plan` against `expected_version`; returns revision and task version |
+| GET | `/api/v2/tasks/runs/{run_id}/results` | current-permission-filtered artifacts and source coverage |
+| POST | `/api/v2/tasks/{id}/complete` | complete work with `expected_version`; returns the successor |
+| POST | `/api/v2/tasks/{id}/delete/preview` | deletion effects and a signed token |
+| POST | `/api/v2/tasks/{id}/delete` | confirmed deletion with that token |
+| POST | `/api/v2/tasks/{id}/runs` | run the current published revision; `Idempotency-Key` required |
+| GET | `/api/v2/tasks/{id}/runs` | run receipts, newest first |
+| GET | `/api/v2/tasks/{id}/actions` | available actions and pending decisions |
+| POST | `/api/v2/tasks/{id}/decisions/preview` | prepare a decision, returns its token |
+| POST | `/api/v2/tasks/{id}/decisions` | close it with the token |
+| GET | `/api/v2/tasks/legacy/{namespace}/{legacy_id}` | opaque legacy reference → canonical task |
+
+Publication saves an immutable plan revision without starting a run. A paid plan requires
+`pay_with_own_account=true`; the publisher's identity is stored as payer and checked at
+admission. Each new all-connected saved-correspondence read pins its current account set.
+Its coverage reports `stored_metadata` and `reader_required` until a live reader supplies
+refresh evidence. [Implementation scope](../audit/p22/p22-t24.md)
+
+Run-now binds the actor, the `Idempotency-Key` and the `(task, revision)`
+fingerprint: a replay returns the first receipt with `replayed: true`, and a
+different revision under the same key is `409`. Statuses: `403` rights refusal,
+`404` absent or invisible (one answer, no existence oracle), `409` stale version
+or replay conflict, `422` rejected plan or malformed page.
+
 
 ### OpenAPI exposure
 

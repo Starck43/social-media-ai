@@ -4,7 +4,7 @@
 {% block page_heading %}{% if create %}Новый сценарий{% else %}{{ draft.name }}{% endif %}{% endblock %}
 {% block content %}
 {% set editable = perms and perms.can('agentscenario', 'create' if create else 'update') %}
-{% set action_url = '/app/scenarios/new' if create else '/app/scenarios/' ~ scenario_id %}
+{% set action_url = '/web/scenarios/new' if create else '/web/scenarios/' ~ scenario_id %}
 {# Step 4 («Предпросмотр») belongs to a platform role above ADMIN — for everyone
    else the wizard is three steps wide and «Сохранить» lands on step 3. #}
 {% set show_preview = show_preview_step | default(false) %}
@@ -14,7 +14,7 @@
 <div class="mx-auto max-w-4xl">
     <div class="mb-6 flex flex-wrap items-start justify-between gap-3">
         <div>
-            <a href="/app/scenarios" class="text-sm text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200">← Все сценарии</a>
+            <a href="/web/scenarios" class="text-sm text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200">← Все сценарии</a>
 
             <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">
                 Методика анализа; её выбирают в задаче. Если задача не задаёт сценарий, используется сценарий workspace по умолчанию.
@@ -34,25 +34,29 @@
         </div>
     {% endif %}
 
-    {% if usage is not none %}
+    {% set canonical_create = perms and perms.can('plannertask', 'create') %}
+    {% if usage is not none or (canonical_create and not create and scenario_id) %}
     <section class="ui-card mb-5" aria-labelledby="scenario-usage-title">
         <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
                 <h2 id="scenario-usage-title" class="text-sm font-medium text-slate-800 dark:text-slate-200">Использование сценария</h2>
-                <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">Задач: {{ usage.total }} · активных: {{ usage.active }} · приостановлено: {{ usage.paused }} · последний запуск: {{ usage.last_status or 'ещё не запускался' }} · следующий: {{ usage.next_run }}</p>
+                {% if usage is not none %}<p class="mt-1 text-xs text-slate-600 dark:text-slate-400">Связанных задач: {{ usage.total }}</p>{% endif %}
             </div>
-            {% if can_create_tasks and draft.is_active %}
-            <a href="/app/tasks?create=1&amp;scenario_id={{ scenario_id }}" class="rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-medium text-slate-950 hover:bg-cyan-400">Создать задачу с этим сценарием</a>
-            {% elif can_create_tasks %}
+            {% if (canonical_create or can_create_tasks) and draft.is_active %}
+            <a href="{{ '/web/tasks/new?scenario_id=' if canonical_create else '/web/tasks?create=1&scenario_id=' }}{{ scenario_id }}" class="rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-medium text-slate-950 hover:bg-cyan-400">Создать задачу с этим сценарием</a>
+            {% elif canonical_create or can_create_tasks %}
             <span class="text-xs text-amber-800 dark:text-amber-300">Активируйте сценарий, чтобы создать задачу по нему.</span>
             {% endif %}
         </div>
-        {% if usage.tasks %}
+        {% if usage is not none and usage.tasks %}
         <ul class="mt-3 grid gap-2 sm:grid-cols-2">
             {% for task in usage.tasks %}
-            <li><a href="/app/tasks/{{ task.id }}" class="text-sm text-cyan-700 dark:text-cyan-400 hover:underline">{{ task.name }}</a><span class="ml-2 text-xs text-slate-600 dark:text-slate-400">{% if task.is_active %}активна{% else %}на паузе{% endif %}</span></li>
+            <li><a href="/web/tasks/{{ task.id }}" class="text-sm text-cyan-700 dark:text-cyan-400 hover:underline">{{ task.name }}</a></li>
             {% endfor %}
         </ul>
+        {% if usage.total > usage.tasks | length %}
+        <a href="/web/tasks?scenario_filter={{ scenario_id }}" class="mt-3 inline-block text-sm text-cyan-700 dark:text-cyan-400 hover:underline">Все связанные задачи</a>
+        {% endif %}
         {% endif %}
     </section>
     {% endif %}
@@ -246,7 +250,7 @@
                             <label for="sc-strategy" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Стратегия выбора</label>
                             <select id="sc-strategy" name="llm_strategy"
                                     class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm outline-none focus:border-cyan-500">
-                                <option value="">Автовыбор (флот платформы)</option>
+                                <option value="">Автовыбор</option>
                                 {% for value, label in llm_strategies %}
                                     <option value="{{ value }}"
                                             {% if draft.llm_strategy == value %}selected{% endif %}>{{ label }}</option>
@@ -299,7 +303,7 @@
                     </p>
                     {% if editable %}
                         <button type="button" id="preview-btn"
-                                hx-post="/app/scenarios/preview"
+                                hx-post="/web/scenarios/preview"
                                 hx-include="#scenario-form"
                                 hx-target="#preview-panel"
                                 hx-swap="innerHTML"
@@ -394,7 +398,7 @@ function wizard() {
             out.classList.remove('text-rose-400', 'text-emerald-400');
             const csrf = document.querySelector('input[name="_csrf"]')?.value || '';
             try {
-                const resp = await fetch('/app/scenarios/suggest-prompt', {
+                const resp = await fetch('/web/scenarios/suggest-prompt', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/x-www-form-urlencoded'},
                     body: new URLSearchParams({description, _csrf: csrf})

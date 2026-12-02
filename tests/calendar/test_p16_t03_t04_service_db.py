@@ -903,7 +903,7 @@ async def test_google_callback_binds_single_use_state_to_its_connection(calendar
     with scope(world):
         started = await svc.connect_google(GoogleConnect(calendar_id="primary", read_only=True))
         assert started["authorize_url"].startswith("https://")
-        assert oauth.redirect_uri == "https://assistant.example.test/app/settings/oauth/google_calendar/callback"
+        assert oauth.redirect_uri == "https://assistant.example.test/settings/oauth/google_calendar/callback"
         from app.services.planner.tasks import PlannerUnavailable
 
         with pytest.raises(PlannerUnavailable):

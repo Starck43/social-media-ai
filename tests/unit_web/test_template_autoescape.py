@@ -122,7 +122,7 @@ def context(name):
     chain = {
         "name": name,
         "chain_id": "fixture-chain",
-        "url": "/app/analytics/chains/fixture-chain",
+        "url": "/analytics/chains/fixture-chain",
         "total_analyses": 1,
         "date_range": {"start": None, "end": None},
         "evolution": [
@@ -147,22 +147,22 @@ def context(name):
         "chain": chain,
         "chains": [chain],
         "source_names": {},
-        "back_url": "/app/analytics",
-        "chains_url": "/app/analytics/chains",
+        "back_url": "/analytics",
+        "chains_url": "/analytics/chains",
         "back_label": name,
         "request": Request(
             {
                 "type": "http",
                 "scheme": "http",
                 "server": ("localhost", 80),
-                "path": "/app/analytics/chains",
+                "path": "/analytics/chains",
                 "query_string": b"",
                 "headers": [],
             }
         ),
         "chain_filters": {},
         "sorts": [],
-        "filter_return_to": "/app/analytics",
+        "filter_return_to": "/analytics",
         "perms": SimpleNamespace(can=lambda *args: True, can_manage_workspace=lambda *args: True),
         "perms_can": lambda *args: True,
         "csrf": "csrf-fixture",
@@ -265,7 +265,7 @@ def test_source_name_and_edit_value_are_inert_on_source_detail(page_env, payload
     assert not parsed.elements("script")
     assert payload in "".join(parsed.text)
     assert next(attrs["value"] for attrs in parsed.elements("input") if attrs.get("name") == "name") == payload
-    assert any(attrs.get("action") == "/app/sources/7" for _, attrs in parsed.tags)
+    assert any(attrs.get("action") == "/sources/7" for _, attrs in parsed.tags)
     assert "Настройки источника" in "".join(parsed.text)
     # The fixture models a non-admin source detail page; the destructive raw
     # cleanup form is shown only when the route grants its explicit admin flag.
@@ -284,7 +284,7 @@ def test_source_detail_raw_cleanup_form_requires_admin_context(page_env):
         (
             attrs
             for tag, attrs in parsed.tags
-            if tag == "form" and attrs.get("action") == "/app/sources/7/delete-unprocessed"
+            if tag == "form" and attrs.get("action") == "/sources/7/delete-unprocessed"
         ),
         None,
     )
@@ -300,9 +300,9 @@ def test_task_detail_links_to_standalone_editor_and_keeps_names_inert(page_env, 
     parsed = Document(rendered)
     assert_inert(parsed)
     assert payload in "".join(parsed.text)
-    assert any(attrs.get("href") == "/app/tasks/5/edit" for attrs in parsed.elements("a"))
+    assert any(attrs.get("href") == "/tasks/5/edit" for attrs in parsed.elements("a"))
     assert not any(attrs.get("name") == "name" for attrs in parsed.elements("input"))
-    assert not any(attrs.get("action") == "/app/tasks/5/edit" for attrs in parsed.elements("form"))
+    assert not any(attrs.get("action") == "/tasks/5/edit" for attrs in parsed.elements("form"))
     messages = [attrs["data-confirm"] for _, attrs in parsed.tags if "data-confirm" in attrs]
     assert messages and any(payload in message for message in messages)
     assert any(
@@ -324,7 +324,7 @@ def test_chain_names_are_data_not_alpine_code(page_env, template, payload):
     assert "confirm(" not in (WEB / template).read_text()
     forms = parsed.elements("form")
     assert any(
-        attrs.get("action") == "/app/analytics/chains/fixture-chain/delete" and attrs.get("method") == "post"
+        attrs.get("action") == "/analytics/chains/fixture-chain/delete" and attrs.get("method") == "post"
         for attrs in forms
     )
     assert any(
@@ -366,6 +366,7 @@ def test_chat_json_keeps_cyrillic_and_html_safe_serialization(page_env, payload)
         messages=messages,
         csrf="fixture",
         is_owner=True,
+        request=SimpleNamespace(query_params={}),
         static_v=lambda path: "/static/" + path,
     )
     data = re.search(r"window.__chatMessages = (.*);", rendered).group(1)
@@ -393,13 +394,13 @@ def test_macros_escape_plain_content_and_attribute_values(env, payload):
 def test_captured_html_and_macro_svg_survive_without_trusting_plain_values(env):
     markup = env.from_string(
         '{% from "web/_macros.html" import check_card, icon %}'
-        '{% set label %}<a href="/app/sources/7">{{ name }}</a>{% endset %}'
+        '{% set label %}<a href="/sources/7">{{ name }}</a>{% endset %}'
         '{{ check_card("source-7", "source_ids", 7, label) }}'
         '{{ check_card("kind", "kind", "x", icon("topics") ~ " " ~ name) }}'
     ).render(name=PAYLOADS[0])
     parsed = Document(markup)
     assert_inert(parsed)
-    assert parsed.elements("a")[0]["href"] == "/app/sources/7"
+    assert parsed.elements("a")[0]["href"] == "/sources/7"
     assert len(parsed.elements("svg")) == 3  # two check marks plus the icon
     assert PAYLOADS[0] in "".join(parsed.text)
 
@@ -431,7 +432,7 @@ def test_only_server_generated_invite_qr_retains_explicit_safe_html(page_env):
         tenant={"id": 9},
         issued_invite={
             "qr_svg": qr,
-            "link": "/app/invite/code",
+            "link": "/invite/code",
             "code": "fixture",
             "role": PAYLOADS[0],
             "expires": "fixture",

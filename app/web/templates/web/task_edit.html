@@ -5,7 +5,7 @@
 {% block extra_head %}
 {% if request.query_params.get('embedded') == '1' %}
 <style>
-    .shell-sidebar, .shell-navbar, .shell-drawer, .shell-guest-theme { display: none !important; }
+    .shell-sidebar, .shell-page-heading, .shell-drawer, .shell-guest-theme { display: none !important; }
     {# Same scroll discipline as every shell page (shell.css): html, body and
        the layout are pinned to the iframe viewport, and `.shell-content` is
        the single scroll container, so the editor scrolls inside the dialog's
@@ -69,14 +69,14 @@
             <p class="text-xs uppercase tracking-wider text-slate-600 dark:text-slate-400">Редактирование задачи</p>
 
         </div>
-        <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><a href="/app/tasks/{{ task.id }}"
+        <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><a href="/web/tasks/{{ task.id }}"
            class="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
             ← К задаче
         </a></div></template>
     </div>
 
     <noscript><div class="mb-4 rounded-xl border border-slate-300 bg-slate-50 p-4 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">JavaScript выключен: поля показывают сохранённые значения и отправляются как есть. Виджеты расписания и выбора целей работают в упрощённом виде.</div></noscript>
-    <form method="post" action="/app/tasks/{{ task.id }}" :action="'/app/tasks/' + editing.id"
+    <form method="post" action="/web/tasks/{{ task.id }}" :action="'/web/tasks/' + editing.id"
           {% if embedded %}target="_top"{% endif %}
           class="space-y-4 {% if not embedded %}rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 p-6{% endif %}"
           x-data="{ sending: false, schedOnce: false }"
@@ -242,7 +242,7 @@
                             <p x-text="'Требования к scopes методов: ' + JSON.stringify(selectedVkConnection().method_scopes)"></p>
                             <p x-text="'Срок действия: ' + (selectedVkConnection().expires_at || 'не задан')"></p>
                             <a x-show="selectedVkConnection().reauthorization_required || ['renewal_available', 'renewal_unverified'].includes(selectedVkConnection().state)"
-                               href="/app/connections/vk/authorize?next=/app/tasks" class="text-cyan-700 underline">Продлить или подключить VK заново</a>
+                               href="/connections/vk/authorize?next=/tasks" class="text-cyan-700 underline">Продлить или подключить VK заново</a>
                         </div>
                     </template>
                     <p x-show="!selectedVkConnection()" class="text-amber-700">Подключение не найдено; запуск будет запрещён до восстановления доступа.</p>
@@ -387,7 +387,7 @@
         <div x-show="editing.job_type !== 'prune'">
             <h3 class="mb-1 text-sm font-medium text-slate-700 dark:text-slate-300">Источники</h3>
             <p class="text-sm text-slate-600 dark:text-slate-400">В этом пространстве пока нет источников.
-                <a class="text-cyan-700 underline dark:text-cyan-300" href="/app/sources">Добавьте источник</a>, чтобы задаче было откуда читать.</p>
+                <a class="text-cyan-700 underline dark:text-cyan-300" href="/web/sources">Добавьте источник</a>, чтобы задаче было откуда читать.</p>
         </div>
         {% endif %}
         <div x-show="editing.job_type !== 'prune'" x-cloak>
@@ -399,7 +399,7 @@
             {% endfor %}
             {{ bound_popover_select('scenario_id', 'task-scenario', scenario_choices.items, 'editing.scenario_id', edit.scenario_id, 'Сценарий workspace по умолчанию') }}
             <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">Для анализа нужен выбранный активный сценарий или активный сценарий по умолчанию.
-                {% if not scenarios and perms and perms.can('agentscenario', 'create') %}<a class="text-cyan-700 underline dark:text-cyan-300" href="/app/scenarios/new">Создать сценарий</a>{% endif %}</p>
+                {% if not scenarios and perms and perms.can('agentscenario', 'create') %}<a class="text-cyan-700 underline dark:text-cyan-300" href="/web/scenarios/new">Создать сценарий</a>{% endif %}</p>
         </div>
         {# The analysis targets the selected scenario's analysis types need
            (param_registry.PAYLOAD_PARAMS): the scenario says which kinds of
@@ -501,7 +501,7 @@
                had not opened. `formaction` keeps it a plain POST to the delete
                endpoint without nesting a second form. #}
             <div class="grid w-full grid-cols-1 gap-2 sm:w-auto sm:min-w-[38rem] sm:grid-cols-3">
-            <a href="/app/tasks/{{ task.id }}" {% if embedded %}target="_top"{% endif %}
+            <a href="/web/tasks/{{ task.id }}" {% if embedded %}target="_top"{% endif %}
                     class="inline-flex min-h-11 items-center justify-center rounded-lg border border-slate-300 px-4 py-2 text-center text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
                 Отмена
             </a>
@@ -517,7 +517,7 @@
             </div>
             {% if perms and perms.can('agenttask', 'delete') %}
             <button type="submit" formnovalidate
-                    :formaction="'/app/tasks/' + editing.id + '/delete'"
+                    :formaction="'/web/tasks/' + editing.id + '/delete'"
                     :data-confirm="'Задача «' + editing.name + '» будет удалена безвозвратно.'"
                     data-confirm-title="Удалить задачу?" data-confirm-label="Удалить навсегда"
                     class="inline-flex min-h-11 w-full items-center justify-center whitespace-normal break-normal hyphens-none rounded-lg border border-rose-300 px-4 py-2 text-center text-sm font-medium text-rose-700 transition hover:bg-rose-50 dark:border-rose-900/70 dark:text-rose-300 dark:hover:bg-rose-950/40 sm:w-auto">
@@ -697,11 +697,11 @@
                     trigger_usernames: TASK_EDIT.trigger_usernames || "",
                     dry_run: TASK_EDIT.dry_run || false,
                 }
-                fetch('/app/tasks/vk-connections', { headers: { "Accept": "application/json" } })
+                fetch('/web/tasks/vk-connections', { headers: { "Accept": "application/json" } })
                     .then(response => response.ok ? response.json() : null)
                     .then(data => { if (data && Array.isArray(data.connections)) { this.vkConnections = data.connections; this.vkCatalog = data } })
                     .catch(() => {});
-                fetch('/app/tasks/vk-search-categories', { headers: { "Accept": "application/json" } })
+                fetch('/web/tasks/vk-search-categories', { headers: { "Accept": "application/json" } })
                     .then(response => response.ok ? response.json() : null)
                     .then(data => { if (data && Array.isArray(data.categories)) { this.vkCategories = data.categories } })
                     .catch(() => {});

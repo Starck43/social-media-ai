@@ -329,7 +329,7 @@ def bell_item(user_id, signal: DeliverySignal) -> dict:
         severity="warning",
         state="attention",
         created_at=signal.latest_at,
-        destination=f"/app/notifications/delivery/{signal.workspace_id}",
+        destination=f"/notifications/delivery/{signal.workspace_id}",
         action="open",
         read_id=None,
         counts=dict(signal.counts),

@@ -1,4 +1,4 @@
-"""`/app/settings` — workspace, team, personal keys, channels (stage G).
+"""`/settings` — workspace, team, personal keys, channels (stage G).
 
 The page is where `docs/platform/TENANCY.md` stops being a document and becomes UI, so
 the tests below pin the three rules that decide who owns what:
@@ -26,6 +26,7 @@ from app.main import create_application
 from app.models import User
 from app.models.managers.tenant_manager import TenantUserManager
 from app.types import PlatformRoleType, WorkspaceRoleType
+from tests.shared.account_cleanup import purge_account  # noqa: E402
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 DENIED = "Недостаточно прав"
@@ -38,7 +39,7 @@ PASSWORD = "secret-password-1"
 def test_nav_ships_the_settings_page() -> None:
     from app.web.nav import NAV_ITEMS
 
-    assert {i.key: i.href for i in NAV_ITEMS if i.ready}["settings"] == "/app/settings"
+    assert {i.key: i.href for i in NAV_ITEMS if i.ready}["settings"] == "/settings"
 
 
 def test_unknown_tab_falls_back_to_workspace() -> None:
@@ -71,7 +72,10 @@ def test_self_service_kinds_exclude_deployment_secrets() -> None:
     from app.web.settings import SELF_SERVICE_KINDS
 
     allowed = {kind for kinds in SELF_SERVICE_KINDS.values() for kind, _ in kinds}
-    assert "user_token" in allowed and "session" in allowed
+    # The manual form offers a personal token; a Telegram session credential is
+    # issued only by the dedicated authorization surface, never typed by hand.
+    assert "user_token" in allowed
+    assert "session" not in allowed
     # Per-deployment config lives in the environment, never in a workspace form.
     for forbidden in ("bot_token", "app_id", "client_secret"):
         assert forbidden not in allowed
@@ -102,9 +106,9 @@ def _name(prefix: str) -> str:
 async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
     """Sign up: the new user owns a fresh workspace."""
     username = _name(prefix)
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -137,8 +141,8 @@ async def _invitee(prefix: str, role: WorkspaceRoleType, tenant_id: int, passwor
 
 
 async def _login(client: AsyncClient, username: str, password: str = PASSWORD) -> None:
-    token = await _csrf(client, "/app/login")
-    resp = await client.post("/app/login", data={"username": username, "password": password, "_csrf": token})
+    token = await _csrf(client, "/login")
+    resp = await client.post("/login", data={"username": username, "password": password, "_csrf": token})
     assert resp.status_code == 200
 
 
@@ -153,7 +157,7 @@ async def _cleanup(*users: User | None) -> None:
     for user in users:
         if user is None:
             continue
-        await User.objects.delete_user(user.id)
+        await purge_account(user.id)
 
 
 async def _drop_workspaces(*tenant_ids: int | None) -> None:
@@ -169,10 +173,10 @@ async def test_all_four_tabs_render_for_the_owner() -> None:
         user, tenant_id = await _register(client, "SetOwner")
         try:
             for tab in ("workspace", "team", "credentials", "channels"):
-                page = await client.get(f"/app/settings?tab={tab}")
+                page = await client.get(f"/settings?tab={tab}")
                 assert page.status_code == 200, f"{tab} -> {page.status_code}"
             # The tab bar itself is on every tab, so a bad ?tab= still lands here.
-            page = await client.get("/app/settings?tab=nonsense")
+            page = await client.get("/settings?tab=nonsense")
             assert page.status_code == 200
             assert "Настройки воркспейса" in page.text or "ws-name" in page.text
         finally:
@@ -191,7 +195,7 @@ async def test_the_workspace_tab_shows_the_tier_and_the_comparison() -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "PlanView")
         try:
-            page = await client.get("/app/settings?tab=workspace")
+            page = await client.get("/settings?tab=workspace")
             assert page.status_code == 200
 
             for plan in Tenant.PLANS:
@@ -224,9 +228,9 @@ async def test_a_non_owner_cannot_change_the_tier() -> None:
         try:
             # Sign the second account in and try to move the first's workspace.
             await _login(client, member.username)
-            token = await _csrf(client, "/app/settings")
+            token = await _csrf(client, "/settings")
             resp = await client.post(
-                "/app/settings/plan",
+                "/settings/plan",
                 data={"_csrf": token, "plan": "business", "tenant_id": str(tenant_id)},
             )
             assert resp.status_code == 200
@@ -246,9 +250,9 @@ async def test_workspace_update_writes_the_profile() -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "SetWrite")
         try:
-            token = await _csrf(client, "/app/settings")
+            token = await _csrf(client, "/settings")
             resp = await client.post(
-                "/app/settings/workspace",
+                "/settings/workspace",
                 data={
                     "name": "Renamed workspace",
                     "timezone": "Europe/Kaliningrad",
@@ -272,10 +276,10 @@ async def test_bad_timezone_and_negative_cap_are_refused() -> None:
         user, tenant_id = await _register(client, "SetBad")
         try:
             before = await tenants.get(id=tenant_id)
-            token = await _csrf(client, "/app/settings")
+            token = await _csrf(client, "/settings")
 
             resp = await client.post(
-                "/app/settings/workspace",
+                "/settings/workspace",
                 data={
                     "name": "Kept",
                     "timezone": "Mars/Olympus",
@@ -286,7 +290,7 @@ async def test_bad_timezone_and_negative_cap_are_refused() -> None:
             assert "Неизвестная таймзона" in resp.text
 
             resp = await client.post(
-                "/app/settings/workspace",
+                "/settings/workspace",
                 data={
                     "name": "Kept",
                     "timezone": "Europe/Moscow",
@@ -322,7 +326,7 @@ async def test_a_user_sees_only_their_own_personal_keys() -> None:
 
         async with await _client() as c:
             await _login(c, owner.username)
-            page = await c.get("/app/settings?tab=connections")
+            page = await c.get("/settings?tab=connections")
             assert page.status_code == 200
             # The mask of the caller's own row is shown; the other member's is not.
             assert "owner-token" not in page.text
@@ -352,10 +356,10 @@ async def test_a_member_can_store_their_own_key_but_not_a_bot_token() -> None:
 
         async with await _client() as c:
             await _login(c, member.username)
-            token = await _csrf(c, "/app/settings?tab=credentials")
+            token = await _csrf(c, "/settings?tab=credentials")
 
             resp = await c.post(
-                "/app/settings/credentials",
+                "/settings/credentials",
                 data={"kind": "vk::user_token", "secret": "personal-token", "_csrf": token},
             )
             assert resp.status_code == 200
@@ -364,7 +368,7 @@ async def test_a_member_can_store_their_own_key_but_not_a_bot_token() -> None:
 
             # Deployment config is refused even though the vault would accept it.
             resp = await c.post(
-                "/app/settings/credentials",
+                "/settings/credentials",
                 data={"kind": "telegram::bot_token", "secret": "bot-secret", "_csrf": token},
             )
             assert "нельзя задать из интерфейса" in resp.text
@@ -390,8 +394,8 @@ async def test_another_members_key_cannot_be_disabled_by_id() -> None:
 
         async with await _client() as c:
             await _login(c, member.username)
-            token = await _csrf(c, "/app/settings?tab=credentials")
-            resp = await c.post(f"/app/settings/credentials/{credential_id}/disable", data={"_csrf": token})
+            token = await _csrf(c, "/settings?tab=credentials")
+            resp = await c.post(f"/settings/credentials/{credential_id}/disable", data={"_csrf": token})
             assert "Ключ не найден" in resp.text
 
         row = await user_credentials.get(id=credential_id)
@@ -413,9 +417,9 @@ async def test_owner_cannot_change_own_role_even_with_a_second_owner() -> None:
             membership = memberships[0]
             assert membership.is_owner
 
-            token = await _csrf(client, "/app/settings?tab=team")
+            token = await _csrf(client, "/settings?tab=team")
             resp = await client.post(
-                f"/app/settings/members/{membership.id}/role",
+                f"/settings/members/{membership.id}/role",
                 data={"role": "viewer", "_csrf": token},
             )
             assert "Нельзя менять собственную роль" in resp.text
@@ -431,13 +435,13 @@ async def test_owner_cannot_change_own_role_even_with_a_second_owner() -> None:
                 ][0]
 
                 resp = await client.post(
-                    f"/app/settings/members/{second_membership.id}/role",
+                    f"/settings/members/{second_membership.id}/role",
                     data={"role": "owner", "_csrf": token},
                 )
                 assert "Роль изменена" in resp.text
 
                 resp = await client.post(
-                    f"/app/settings/members/{membership.id}/role",
+                    f"/settings/members/{membership.id}/role",
                     data={"role": "viewer", "_csrf": token},
                 )
                 assert "Нельзя менять собственную роль" in resp.text
@@ -461,17 +465,17 @@ async def test_a_read_only_member_gets_no_workspace_form() -> None:
 
         async with await _client() as c:
             await _login(c, viewer.username)
-            page = await c.get("/app/settings")
+            page = await c.get("/settings")
             # The read-only workspace tab explains *reading* (the settings-pages
             # redesign), not "ask the owner": the viewer sees the summary and
             # the form is absent.
             assert "Вам доступны эти сведения только для чтения" in page.text
-            assert 'action="/app/settings/workspace"' not in page.text
+            assert 'action="/settings/workspace"' not in page.text
 
             # The rendered form is not the check: a crafted POST must be refused.
-            token = await _csrf(c, "/app/settings")
+            token = await _csrf(c, "/settings")
             resp = await c.post(
-                "/app/settings/workspace",
+                "/settings/workspace",
                 data={
                     "name": "Hijacked",
                     "timezone": "Europe/Moscow",
@@ -508,9 +512,9 @@ async def test_owner_settings_resolve_posted_tenant_to_own_workspace_and_reject_
         )
         async with await _client() as client:
             await _login(client, owner.username)
-            token = await _csrf(client, "/app/settings")
+            token = await _csrf(client, "/settings")
             response = await client.post(
-                "/app/settings/workspace",
+                "/settings/workspace",
                 data={
                     "_csrf": token,
                     "tenant_id": str(other_tenant_id),
@@ -524,19 +528,19 @@ async def test_owner_settings_resolve_posted_tenant_to_own_workspace_and_reject_
             assert own.name == "Bound own settings"
             assert own.timezone == "Europe/Kirov"
             response = await client.post(
-                "/app/settings/agent",
+                "/settings/agent",
                 data={"_csrf": token, "tenant_id": str(other_tenant_id), "agent_system_prompt": "Bound own prompt"},
             )
             assert "Настройки агента сохранены" in response.text
             own = await tenants.get(id=tenant_id)
             assert own.agent_system_prompt == "Bound own prompt"
             response = await client.post(
-                f"/app/settings/members/{foreign_member.id}/role",
+                f"/settings/members/{foreign_member.id}/role",
                 data={"_csrf": token, "role": "viewer"},
             )
             assert "Участник не найден" in response.text
             response = await client.post(
-                f"/app/settings/channels/{foreign_channel.id}",
+                f"/settings/channels/{foreign_channel.id}",
                 data={"_csrf": token, "is_digest_target": "on"},
             )
             assert "Канал не найден" in response.text
@@ -572,11 +576,11 @@ async def test_read_only_member_cannot_mutate_agent_team_or_channels() -> None:
         before = await tenants.get(id=tenant_id)
         async with await _client() as client:
             await _login(client, viewer.username)
-            token = await _csrf(client, "/app/settings")
+            token = await _csrf(client, "/settings")
             for path, data in (
-                ("/app/settings/agent", {"agent_system_prompt": "Not allowed"}),
-                (f"/app/settings/members/{member.id}/role", {"role": "viewer"}),
-                (f"/app/settings/channels/{channel.id}", {"is_digest_target": "on"}),
+                ("/settings/agent", {"agent_system_prompt": "Not allowed"}),
+                (f"/settings/members/{member.id}/role", {"role": "viewer"}),
+                (f"/settings/channels/{channel.id}", {"is_digest_target": "on"}),
             ):
                 response = await client.post(path, data={"_csrf": token, **data})
                 assert DENIED in response.text, path
@@ -603,14 +607,14 @@ async def test_owner_channel_settings_require_csrf_before_updating_digest_flag()
                 chat_id=_name("fake-settings-"),
             )
             response = await client.post(
-                f"/app/settings/channels/{channel.id}",
+                f"/settings/channels/{channel.id}",
                 data={"_csrf": "invalid-token", "is_digest_target": "on"},
             )
             assert "Сессия истекла" in response.text
             assert not (await TenantChannelManager().get(id=channel.id)).is_digest_target
-            token = await _csrf(client, "/app/settings?tab=channels")
+            token = await _csrf(client, "/settings?tab=channels")
             response = await client.post(
-                f"/app/settings/channels/{channel.id}",
+                f"/settings/channels/{channel.id}",
                 data={"_csrf": token, "is_digest_target": "on"},
             )
             assert "Настройка канала сохранена" in response.text

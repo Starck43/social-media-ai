@@ -38,7 +38,7 @@ class PersonalInbox:
         if event.tenant_id not in self._grants:
             self._grants[event.tenant_id] = await manager.member_grants(membership)
         if event.related_entity_type is None:
-            return "/app/"
+            return "/"
         if event.related_entity_type == "document_approval":
             # An inbox receipt alone is not document access: re-check current
             # workspace membership, source rights, ACL and boundary on open.
@@ -55,7 +55,7 @@ class PersonalInbox:
                     document = await document_service.get(event.related_entity_id, boundary="local_only")
             except (DocumentUnavailable, PermissionError):
                 return None
-            return f"/app/documents/manage/{document.id}?boundary={document.data_boundary}"
+            return f"/documents/manage/{document.id}?boundary={document.data_boundary}"
         if event.related_entity_type == "planner_reminder":
             from .reminders import reminder_notifications
 
@@ -102,7 +102,7 @@ class PersonalInbox:
                         "end": window[1].isoformat(),
                     }
                 )
-                return f"/app/digests/morning?{query}"
+                return f"/digests/morning?{query}"
         # A receipt is personal and workspace membership was freshly checked.
         # Only this exact event kind gets a fixed, server-owned settings route.
         if (
@@ -110,7 +110,7 @@ class PersonalInbox:
             and event.related_entity_id is None
             and event.notification_type == NotificationType.SOURCE_AUTH_REQUIRED
         ):
-            return "/app/settings?tab=connections"
+            return "/settings?tab=connections"
         model = ENTITY_MODELS.get(event.related_entity_type)
         if (
             not model
@@ -121,12 +121,12 @@ class PersonalInbox:
         from app.models import AgentAction, AgentScenario, AgentTask, AIAnalytics, DigestRun, Platform, Source
 
         cls, root = {
-            "botaction": (AgentAction, "/app/actions"),
-            "agenttask": (AgentTask, "/app/tasks"),
-            "source": (Source, "/app/sources"),
-            "aianalytics": (AIAnalytics, "/app/analytics"),
-            "agentscenario": (AgentScenario, "/app/scenarios"),
-            "digestrun": (DigestRun, "/app/digests"),
+            "botaction": (AgentAction, "/actions"),
+            "agenttask": (AgentTask, "/tasks"),
+            "source": (Source, "/sources"),
+            "aianalytics": (AIAnalytics, "/analytics"),
+            "agentscenario": (AgentScenario, "/scenarios"),
+            "digestrun": (DigestRun, "/digests"),
             "platform": (Platform, ""),
         }[model]
         if not root:
@@ -174,7 +174,7 @@ class PersonalInbox:
                 severity=e.event.severity,
                 state="unread",
                 created_at=timestamp(e.event.created_at),
-                destination=f"/app/notifications/open/{e.event.id}",
+                destination=f"/notifications/open/{e.event.id}",
                 action="read",
                 id=e.event.id,
                 read_id=e.event.id,
@@ -205,7 +205,7 @@ class PersonalInbox:
                         message="Ваше личное подключение. Изменить его можете только вы.",
                         state=status.state,
                         created_at="",
-                        destination="/app/settings?tab=connections",
+                        destination="/settings?tab=connections",
                         action="open",
                         read_id=None,
                     )

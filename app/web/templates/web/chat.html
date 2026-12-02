@@ -1,4 +1,5 @@
 {% extends "web/base.html" %}
+{% from "web/_macros.html" import icon, work_picker %}
 {% block title %}Чат с агентом{% endblock %}
 
 {% block extra_head %}
@@ -9,6 +10,9 @@
     window.__chatEvidenceContext = {{ (scoped_context if scoped_context is defined else none) | tojson }};
     window.__chatAttachmentPolicy = {{ (attachment_policy if attachment_policy is defined else none) | tojson }};
     window.__chatConnectorSearch = {{ (connector_search if connector_search is defined else {'enabled': false, 'devices': []}) | tojson }};
+    window.__chatConversation = {{ (conversation if conversation is defined else {'value': 'main', 'title': 'Основной чат', 'available': true}) | tojson }};
+    window.__chatConversationTabs = {{ (conversation_tabs if conversation_tabs is defined else []) | tojson }};
+    window.__chatSavedTask = {{ (saved_task if saved_task is defined else none) | tojson }};
 </script>
 
 <script src="https://cdn.jsdelivr.net/npm/marked@4.3.0/marked.min.js"></script>
@@ -17,49 +21,56 @@
 </script>
 <link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
 <script src="{{ static_v('js/chat.js') }}"></script>
-
+{% if request.query_params.get('embedded') == '1' %}
+<style>
+    html, body.ui-shell[data-shell-section="chat"] { height: 100%; max-height: 100%; min-height: 0; margin: 0; overflow: hidden; background: var(--color-surface); }
+    body[data-shell-section="chat"] .shell-layout,
+    body[data-shell-section="chat"] .shell-page { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+    body[data-shell-section="chat"] .shell-sidebar,
+    body[data-shell-section="chat"] .shell-page-heading,
+    body[data-shell-section="chat"] .chat-header-hint,
+    body[data-shell-section="chat"] .work-mobile-nav { display: none !important; }
+    body[data-shell-section="chat"] .shell-content { flex: 1 1 auto; height: 100%; min-height: 0; margin: 0 !important; padding: 12px 16px 20px; display: flex; flex-direction: column; overflow: hidden; }
+    body[data-shell-section="chat"] .chat-page { flex: 1 1 auto; height: 100%; min-height: 0; padding: 0; width: 100%; overflow: hidden; }
+    body[data-shell-section="chat"] .chat-workspace-grid { flex: 1 1 auto; height: 100%; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+    body[data-shell-section="chat"] .chat-window { height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+    body[data-shell-section="chat"] .chat-messages { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 4px; }
+</style>
+{% endif %}
 {% endblock %}
 
 {% block page_heading %}Чат с агентом{% endblock %}
+{% block page_context %}
+{% set cm = chat_model if chat_model is defined and chat_model else none %}
+<span class="chat-model-line" data-chat-model>{% if cm and cm.label %}Модель: {{ cm.label }}{% if cm.is_auto %} (автовыбор){% endif %}{% else %}Модель не выбрана{% endif %}</span>
+{% endblock %}
 {% block content %}
-<div class="chat-page flex flex-col" x-data="chatApp()" :class="{'chat-panel-open': panelOpen}">
-    <!-- Header -->
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div class="space-y-1">
-            <div class="flex flex-wrap items-center gap-2">
-                <span
-                    class="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-mono font-medium border"
-                    :class="activeBoundary() === 'local_only'
-                        ? 'border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200'
-                        : (activeBoundary() === 'company'
-                            ? 'border-indigo-300 bg-indigo-50 text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-200'
-                            : 'border-cyan-200 bg-cyan-50 text-cyan-800 dark:border-cyan-900 dark:bg-cyan-950/40 dark:text-cyan-300')"
-                    data-chat-boundary-badge
-                    :data-boundary="activeBoundary()"
-                >
-                    <span x-text="boundaryBadgeLabel()">Контур: {{ active_boundary | default(scoped_context.boundary if scoped_context else 'cloud') }}</span>
-                </span>
-            </div>
-            <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                {% if is_owner %}
-                Вы владелец workspace — агент будет подтверждать записи, которые меняют его настройки.
-                {% elif member_level %}
-                Ваш уровень — «{{ member_level.label }}». Агент отвечает по данным этого workspace
-                и выполняет только действия, разрешённые этому уровню.
-                {% else %}
-                Агент отвечает по данным этого workspace и может читать их без подтверждения.
-                {% endif %}
-            </p>
+{% set is_embedded = request.query_params.get('embedded') == '1' %}
+<div class="chat-page flex flex-col" x-data="chatApp()">
+    {# The shell page heading owns the title; only the workspace controls move into
+       its action row, so there is one heading text and one line of controls. #}
+    {% if not is_embedded %}
+    <template x-teleport="#page-actions">
+        <div class="chat-header-actions" data-chat-header-actions>
+            {% if messages %}<button type="button" class="ui-button chat-header-button" x-on:click="requestConfirmation('clear')">Очистить историю</button>{% endif %}
+            <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-panel-tab" x-ref="panelToggle" @click="toggleWorkspacePanel()"
+                    aria-controls="chat-workspace-panel" :aria-expanded="panelOpen"
+                    :aria-label="panelOpen ? 'Свернуть рабочий контекст' : 'Развернуть рабочий контекст'"
+                    :title="panelOpen ? 'Свернуть рабочий контекст' : 'Развернуть рабочий контекст'">
+                {{ icon('panel-right', 'chat-panel-toggle-icon') }}
+            </button>
         </div>
-        {% if messages %}
-        <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><button
-            x-on:click="requestConfirmation('clear')"
-            class="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-900 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
-        >
-            Очистить историю
-        </button></div></template>
+    </template>
+    {% endif %}
+    <p class="chat-header-hint">
+        {% if is_owner %}
+        Вы владелец workspace — агент будет подтверждать записи, которые меняют его настройки.
+        {% elif member_level %}
+        Ваш уровень — «{{ member_level.label }}». Агент отвечает по данным этого workspace и выполняет только действия, разрешённые этому уровню.
+        {% else %}
+        Агент отвечает по данным этого workspace и может читать их без подтверждения.
         {% endif %}
-    </div>
+    </p>
 
     <div class="chat-workspace-toolbar" x-show="workspaceTaskId || evidenceContext" x-cloak>
         <span class="chat-context-label" x-show="workspaceTaskId" x-cloak>
@@ -72,10 +83,17 @@
         </span>
     </div>
     <div class="chat-workspace-grid">
-    <button type="button" class="chat-panel-tab" x-ref="panelToggle" @click="toggleWorkspacePanel()"
-            x-show="!panelOpen" x-cloak aria-controls="chat-workspace-panel" :aria-expanded="panelOpen"
-            aria-label="Открыть рабочий контекст" title="Открыть рабочий контекст">‹</button>
     <section class="chat-window" aria-label="Диалог с агентом">
+        <div class="chat-conversation-line min-w-0" data-chat-conversation-line>
+            <span class="chat-conversation-title truncate block max-w-full" data-chat-conversation-title :title="conversation?.title || ''" x-text="conversation?.title || 'Основной чат'"></span>
+            <span class="chat-conversation-meta" x-show="conversation?.kind === 'task'" x-cloak
+                  x-text="[conversation?.scenario, conversation?.step].filter(Boolean).join(' · ')"></span>
+            <span class="chat-conversation-meta" x-show="conversation?.available === false" x-cloak role="alert"
+                  data-chat-conversation-unavailable>Разговор недоступен — выберите основной чат.</span>
+            <span class="chat-conversation-meta" x-show="conversation?.available !== false && conversation?.kind === 'task' && conversation?.delegation === false" x-cloak role="status"
+                  data-chat-conversation-readonly
+                  x-text="conversation?.reason === 'task_closed' ? 'Задача закрыта — история сохранена, новые поручения недоступны.' : 'К задаче привязан сценарий — история сохранена, новые поручения недоступны.'"></span>
+        </div>
         {% if scoped_context %}
         <div x-show="evidenceContext" class="chat-scoped-context-banner p-3 m-3 mb-0 rounded-lg border {% if scoped_context.is_local_only %}border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/40{% else %}border-cyan-200 bg-cyan-50/70 dark:border-cyan-900/60 dark:bg-cyan-950/30{% endif %} flex flex-wrap items-center justify-between gap-3 text-xs" data-chat-scoped-context>
             <div class="space-y-0.5">
@@ -86,12 +104,8 @@
                     <span class="font-mono text-[11px] text-slate-500 dark:text-slate-400">({{ scoped_context.ref }})</span>
                     {% endif %}
                     {% if scoped_context.is_local_only %}
-                    <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-200 text-amber-900 dark:bg-amber-900 dark:text-amber-200" data-local-only-badge>
-                        local_only: отправка в чат заблокирована
-                    </span>
-                    {% else %}
-                    <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-200/60 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
-                        контур: {{ scoped_context.boundary }}
+                    <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-200 text-amber-900 dark:bg-amber-900 dark:text-amber-200" data-local-only-badge>
+                        Локальный контур: отправка заблокирована
                     </span>
                     {% endif %}
                 </div>
@@ -103,7 +117,7 @@
                     {% endif %}
                 </p>
             </div>
-            <a href="/app/chat" @click.prevent="clearEvidenceContext()" class="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 underline whitespace-nowrap">
+            <a href="/web/chat" @click.prevent="clearEvidenceContext()" class="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 underline whitespace-nowrap">
                 Снять контекст
             </a>
         </div>
@@ -160,7 +174,7 @@
             x-ref="messages"
         >
             <!-- Empty state -->
-            <div x-show="messages.length === 0"
+            <div x-show="messages.length === 0 && !conversationLoading"
                  class="flex h-full min-h-48 flex-col items-center justify-center text-center">
                 <div class="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-cyan-500/10">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-cyan-700 dark:text-cyan-400" fill="none"
@@ -179,7 +193,7 @@
                     {% endif %}
                     Выберите, с чего начать, или просто напишите.
                 </p>
-                <div class="chat-starters">
+                <div class="chat-starters" x-show="isGeneralChat()" x-cloak>
                     <template x-for="starter in starters" :key="starter.text">
                         <button type="button" class="chat-starter" @click="draftAction(starter.text)" :disabled="pending || awaitingConfirmation">
                             <span class="chat-starter-icon" x-text="starter.icon" aria-hidden="true"></span>
@@ -188,7 +202,7 @@
                         </button>
                     </template>
                 </div>
-                <div class="mt-5 max-w-2xl text-left">
+                <div class="mt-5 max-w-2xl text-left" x-show="isGeneralChat()" x-cloak>
                     <p class="text-xs font-medium uppercase tracking-wide text-slate-600 dark:text-slate-400">Чтобы подготовить задачу</p>
                     <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">
                         Опишите цель, данные и источники, способ обработки, нужный результат, период или расписание и ограничения.
@@ -201,7 +215,6 @@
             <template x-for="message in messages" :key="message.id">
                 <div class="chat-row msg-enter"
                      :class="message.role === 'user' ? 'chat-row-user' : 'chat-row-assistant'">
-
                     <div class="chat-message-body">
                         <!-- Message bubble -->
                         <div
@@ -221,7 +234,7 @@
                         </div>
 
                         <!-- Timestamp + actions -->
-                        <div class="chat-actions mt-0.5 flex items-center gap-1.5 px-1"
+                        <div class="chat-actions chat-message-actions mt-1 flex items-center gap-2"
                              :class="message.role === 'user' ? 'justify-end' : 'justify-start chat-actions-hover'">
                             <!-- User message: always show date+time, with delete button -->
                             <span
@@ -236,9 +249,10 @@
                                 x-text="message.created_at"
                             ></span>
                             <button
+                                type="button"
                                 x-show="message.role === 'user' && typeof message.id === 'number'"
                                 x-on:click="requestConfirmation('delete', message.id)"
-                                class="text-slate-600 dark:text-slate-400 hover:text-rose-700 dark:hover:text-rose-400 transition-colors"
+                                class="chat-message-action text-slate-600 dark:text-slate-400 hover:text-rose-700 dark:hover:text-rose-400 transition-colors"
                                 title="Удалить" aria-label="Удалить сообщение"
                             >
                                 <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none"
@@ -250,9 +264,10 @@
                             </button>
                             <!-- Assistant message: show copy + delete buttons -->
                             <button
+                                type="button"
                                 x-show="message.role !== 'user'"
                                 x-on:click="copyText(message.content || '', $event)"
-                                class="text-slate-600 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300 transition-colors"
+                                class="chat-message-action text-slate-600 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300 transition-colors"
                                 title="Копировать"
                                 aria-label="Копировать сообщение"
                             >
@@ -264,9 +279,10 @@
                                 </svg>
                             </button>
                             <button
+                                type="button"
                                 x-show="message.role !== 'user' && message.id"
                                 x-on:click="requestConfirmation('delete', message.id)"
-                                class="text-slate-600 dark:text-slate-400 hover:text-rose-700 dark:hover:text-rose-400 transition-colors"
+                                class="chat-message-action text-slate-600 dark:text-slate-400 hover:text-rose-700 dark:hover:text-rose-400 transition-colors"
                                 title="Удалить" aria-label="Удалить сообщение"
                             >
                                 <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none"
@@ -316,6 +332,7 @@
                 </svg>
             </button>
 
+        <p x-show="conversationLoading" x-cloak class="chat-notice" role="status" data-chat-conversation-loading>Открываю разговор…</p>
         <div x-show="notice" x-cloak class="chat-notice chat-notice-error" role="alert"><span x-text="notice"></span>
             <button type="button" @click="notice = ''" aria-label="Скрыть сообщение">×</button>
         </div>
@@ -324,6 +341,11 @@
             <button type="button" @click="performConfirmation()" :disabled="pending">Подтвердить</button>
             <button type="button" @click="confirmation = null">Отмена</button>
         </div>
+        <p x-show="savedTask && !isEmbedded" x-cloak class="chat-notice" role="status" data-chat-saved-task>
+            <span>Задача сохранена.</span>
+            <a :href="savedTask?.href || '/web/tasks'">Вернуться к задаче</a>
+            <button type="button" @click="savedTask = null" aria-label="Скрыть сообщение">×</button>
+        </p>
         <p x-show="awaitingConfirmation" x-cloak class="chat-notice" role="status">Помощник ждёт подтверждения. Ответьте на его вопрос перед сменой задачи.</p>
         <p x-show="draftNotice" x-cloak class="chat-notice" role="status" x-text="draftNotice"></p>
         <!-- Composer -->
@@ -379,12 +401,12 @@
                 </template>
             </div>
             <section x-show="connectorSearch.enabled" x-cloak class="w-full rounded-lg border border-slate-300 p-3 dark:border-slate-700" data-company-connector-search>
-                <label class="block text-xs font-medium" for="chat-connector-device">Поиск в согласованной папке компании</label>
-                <select id="chat-connector-device" class="mt-1 w-full rounded border px-2 py-1" x-model="connectorDeviceId" @change="connectorReferences = []; connectorSearchError = ''">
-                    <template x-for="device in connectorSearch.devices" :key="device.id">
-                        <option :value="String(device.id)" x-text="device.name || ('Устройство #' + device.id)"></option>
-                    </template>
-                </select>
+                <label class="mb-1 block text-xs font-medium" for="chat-connector-device-trigger">Поиск в согласованной папке компании</label>
+                {% set devices = namespace(options=[]) %}
+                {% for device in (connector_search.devices if connector_search is defined and connector_search else []) %}
+                    {% set devices.options = devices.options + [(device.id, device.name or ('Устройство #' ~ device.id))] %}
+                {% endfor %}
+                {{ work_picker('', 'chat-connector-device', devices.options, devices.options[0][0] if devices.options else '', 'Поиск в согласованной папке компании', model='connectorDeviceId', input_attrs={'@input': "connectorReferences = []; connectorSearchError = ''"}) }}
                 <fieldset class="mt-2 flex flex-wrap gap-x-4 gap-y-2" aria-label="Согласованные папки компании">
                     <template x-for="root in selectedConnectorRoots()" :key="root">
                         <label class="inline-flex items-center gap-2 text-xs">
@@ -408,44 +430,56 @@
                 </ul>
                 <p x-show="connectorReferences.length && connectorSearchPartial" x-cloak class="mt-1 text-xs text-slate-600 dark:text-slate-400">Показана часть доступных результатов.</p>
             </section>
+            {% if not is_embedded %}
+            <div class="chat-suggestions" data-chat-quick-actions x-show="isGeneralChat()" x-cloak role="group" aria-label="Быстрые команды">
+                <button type="button" class="ui-button" data-quick-action="prepare-task" @click="draftAction(starters[2].text)" :disabled="pending || awaitingConfirmation">
+                    {{ icon('document') }}<span>Подготовить задачу</span>
+                </button>
+                <button type="button" class="ui-button" data-quick-action="analyze-result" @click="draftAction(workspaceTaskId ? 'Разбери результаты выбранной задачи: ключевые выводы, ссылки на материалы, охват и ограничения. Отдели подтверждённые данные от предположений.' : 'Разбери результаты, которые мы обсуждали: ключевые выводы, ссылки, охват и ограничения. Если данных не хватает, уточни задачу.')" :disabled="pending || awaitingConfirmation">
+                    {{ icon('chart') }}<span>Разобрать результат</span>
+                </button>
+                <button type="button" class="ui-button" data-quick-action="whats-next" @click="draftAction('Предложи следующий шаг по текущему обсуждению' + (workspaceTaskId ? ' и выбранной задаче' : '') + '. Учти уже сделанное и ограничения. Объясни пользу и дождись моего решения перед действиями.')" :disabled="pending || awaitingConfirmation">
+                    {{ icon('arrow') }}<span>Что дальше?</span>
+                </button>
+                <button type="button" class="ui-button" data-quick-action="help" @click="draftAction('/help')" :disabled="pending || awaitingConfirmation">
+                    {{ icon('chat') }}<span>Что ты умеешь?</span>
+                </button>
+                <button type="button" class="ui-button" data-quick-action="task-status" @click="draftAction('Покажи статус и доступные результаты выбранной задачи.')"
+                        x-show="workspaceTaskId" :disabled="pending || awaitingConfirmation">
+                    {{ icon('list') }}<span>Статус и результаты</span>
+                </button>
+            </div>
+            {% endif %}
+            <label class="sr-only" for="chat-message-input">Сообщение агенту</label>
             <textarea
+                id="chat-message-input"
                 name="text" rows="2" :required="!readyAttachments().length" placeholder="Напишите сообщение или /help"
                 x-ref="input"
                 @keydown.enter="if (!$event.shiftKey && !$event.isComposing) { $event.preventDefault(); sendMessage(); }"
-                @input="resizeInput()" :disabled="pending" aria-label="Сообщение агенту"
+                @input="resizeInput()" :disabled="pending" aria-describedby="chat-input-hint"
                 class="chat-input"
             ></textarea>
-            <div class="chat-composer-bar flex items-center gap-4 justify-between w-full">
-                {% if perms and perms.can('plannertask', 'create') %}<a class="ui-control inline-flex min-h-[44px] items-center" href="/app/task-hub/new">Создать дело</a>{% endif %}
-                <div class="chat-suggestions" data-chat-quick-actions>
-                    <button type="button" class="chat-attach" @click="handleAttachClick()" :disabled="pending || awaitingConfirmation" :aria-label="attachmentEnabled() ? 'Прикрепить фото или документ' : 'Прикрепить файл — о доступности'" title="Фото и документы"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="20" height="20" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m8 12 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l9-9m-6 12 8-8"/></svg></button>
-                    <button type="button" class="chat-attach-limits" x-show="attachmentEnabled()" x-cloak @click="openAttachmentLimits()" :disabled="pending" aria-label="Допустимые форматы и лимиты вложений">Форматы и лимиты</button>
-                    <button type="button" data-quick-action="prepare-task" @click="draftAction(starters[2].text)" :disabled="pending || awaitingConfirmation">Подготовить задачу</button>
-                    <button type="button" data-quick-action="analyze-result" @click="draftAction(workspaceTaskId ? 'Разбери результаты выбранной задачи: ключевые выводы, ссылки на материалы, охват и ограничения. Отдели подтверждённые данные от предположений.' : 'Разбери результаты, которые мы обсуждали: ключевые выводы, ссылки, охват и ограничения. Если данных не хватает, уточни задачу.')" :disabled="pending || awaitingConfirmation">Разобрать результат</button>
-                    <button type="button" data-quick-action="whats-next" @click="draftAction('Предложи следующий шаг по текущему обсуждению' + (workspaceTaskId ? ' и выбранной задаче' : '') + '. Учти уже сделанное и ограничения. Объясни пользу и дождись моего решения перед действиями.')" :disabled="pending || awaitingConfirmation">Что дальше?</button>
-                    <button type="button" @click="draftAction('/help')" :disabled="pending || awaitingConfirmation">Что ты умеешь?</button>
-                    <button type="button" @click="draftAction('Покажи статус и доступные результаты выбранной задачи.')"
-                            x-show="workspaceTaskId" :disabled="pending || awaitingConfirmation">Статус и результаты</button>
+            <div class="chat-composer-bar">
+                <div class="chat-composer-tools">
+                    <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-attach" @click="handleAttachClick()" :disabled="pending || awaitingConfirmation"
+                            :aria-label="attachmentEnabled() ? 'Прикрепить фото или документ' : 'Прикрепить файл — о доступности'"
+                            title="Фото и документы">{{ icon('clip') }}</button>
+                    <button type="button" class="ui-button ui-button-quiet chat-attachment-limits" x-show="attachmentEnabled()" x-cloak @click="openAttachmentLimits()" :disabled="pending" aria-label="Допустимые форматы и лимиты вложений" title="Форматы и лимиты вложений">{{ icon('info') }}<span>Форматы и лимиты</span></button>
                 </div>
-                <!-- Send, or stop the turn while the agent is answering -->
-                <button
-                    type="button" class="chat-send" :class="{ 'chat-send-stop': sending }"
-                    @click="sending ? stopGeneration() : sendMessage()"
-                    :disabled="(pending && !sending) || workspaceContextBlocked() || isLocalOnlyBlocked()"
-                    :aria-label="sending ? 'Остановить генерацию' : 'Отправить сообщение'"
-                    :title="sending ? 'Остановить' : 'Отправить'"
-                >
-                    <svg x-show="!sending" xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 10.5 12 3m0 0 7.5 7.5M12 3v18" />
-                    </svg>
-                    <svg x-show="sending" xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <button type="button" class="ui-button ui-button-icon chat-send" :class="sending ? 'chat-send-stop' : 'ui-button-primary'"
+                        @click="sending ? stopGeneration() : sendMessage()"
+                        :disabled="(pending && !sending) || workspaceContextBlocked() || isLocalOnlyBlocked() || conversationBlocked()"
+                        :aria-label="sending ? 'Остановить генерацию' : 'Отправить сообщение'"
+                        :title="sending ? 'Остановить' : 'Отправить'">
+                    <span x-show="!sending">{{ icon('send') }}</span>
+                    <svg x-show="sending" x-cloak class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                         <rect x="7" y="7" width="10" height="10" rx="2.5" />
                     </svg>
                 </button>
             </div>
         </form>
-        <p class="chat-hint mt-1.5 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
-            <span class="">Enter — отправить · Shift+Enter — новая строка</span>
+        <p id="chat-input-hint" class="chat-hint mt-1.5 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
+            <span>Enter — отправить · Shift+Enter — новая строка</span>
         </p>
     </section>
     {% include "web/_chat_workspace.html" %}

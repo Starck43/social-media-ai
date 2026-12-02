@@ -1,0 +1,35 @@
+{% macro popover_select(name, id, options, current='', placeholder='Автовыбор', allow_empty=true, label='', work=false, model='', input_attrs={}, numeric=false) -%}
+    {# `current` arrives as an id (int), a preselected value or None; '' keeps the
+       placeholder. Normalizing here guards every caller: `None|string` would
+       otherwise post the literal "None" and fail id validation. #}
+    {% set current = '' if current is none else current|string %}
+    {% set ns = namespace(current_label=placeholder) %}
+    {% for value, text, hint in options %}
+        {% if current|string == value|string %}{% set ns.current_label = text %}{% endif %}
+    {% endfor %}
+    <div class="shell-popover{% if work %} work-picker{% endif %}" data-shell-popover data-popover-select>
+        <input type="hidden"{% if name %} name="{{ name }}"{% endif %} value="{{ current }}" data-popover-value{% if model %} x-model{% if numeric %}.number{% endif %}="{{ model }}"{% endif %}{{ input_attrs|xmlattr }}>
+        <button id="{{ id }}-trigger" type="button" class="{% if work %}ui-button{% else %}w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-left outline-none focus:border-cyan-500 flex items-center justify-between gap-2{% endif %}" data-popover-trigger aria-expanded="false" aria-controls="{{ id }}-popover" aria-label="{{ label or placeholder }}"{% if work %} aria-haspopup="listbox" aria-describedby="{{ id }}-value"{% endif %}>
+            <span data-popover-label{% if work %} id="{{ id }}-value"{% endif %}{% if model %} x-text='{{ options|tojson }}.find(([value]) => String(value) === String({{ model }} ?? ""))?.[1] ?? {{ placeholder|tojson }}'{% endif %}>{{ ns.current_label }}</span>
+            <span aria-hidden="true" class="shell-select-chevron"></span>
+        </button>
+        <div id="{{ id }}-popover" class="shell-popover-panel" hidden role="listbox"{% if work %} aria-label="{{ label }}"{% endif %}>
+            {% if allow_empty %}<button type="button" role="option" data-popover-option="" aria-selected="{{ 'true' if not current else 'false' }}"><span>{{ placeholder }}</span><span class="shell-theme-check" aria-hidden="true">✓</span></button>{% endif %}
+            {% for value, text, hint in options %}
+            <button type="button" role="option" data-popover-option="{{ value }}" aria-selected="{{ 'true' if current|string == value|string else 'false' }}"{% if model %} :aria-selected='String({{ model }} ?? "") === {{ value|string|tojson }}'{% endif %}><span data-popover-option-label>{{ text }}</span>{% if hint %}<span data-popover-option-hint class="text-xs text-slate-600 dark:text-slate-400">{{ hint }}</span>{% endif %}<span class="shell-theme-check" aria-hidden="true">✓</span></button>
+            {% endfor %}
+        </div>
+    </div>
+{%- endmacro %}
+
+{% macro work_picker(name, id, options, current, label, model='', input_attrs={}, numeric=false) -%}
+    {% set ns = namespace(options=[]) %}
+    {% for value, text in options %}{% set ns.options = ns.options + [(value, text, '')] %}{% endfor %}
+    {{ popover_select(name, id, ns.options, current, '', false, label, work=true, model=model, input_attrs=input_attrs, numeric=numeric) }}
+{%- endmacro %}
+
+{% macro workspace_picker(id, tenants, current) -%}
+    {% set ns = namespace(options=[('', 'Все пространства')]) %}
+    {% for tenant in tenants %}{% set ns.options = ns.options + [(tenant.id, tenant.name)] %}{% endfor %}
+    {{ work_picker('tenant_id', id, ns.options, current, 'Данные пространства', input_attrs={'oninput': 'this.form.submit()'}) }}
+{%- endmacro %}

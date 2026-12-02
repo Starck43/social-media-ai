@@ -1,0 +1,474 @@
+/* Unified /tasks/ workspace layout using base theme.css (slate + cyan) tokens */
+body[data-shell-section="tasks"] .shell-content {
+    max-width: 74rem;
+    margin-inline: auto;
+}
+
+body[data-shell-section="tasks"] .shell-page-heading {
+    padding-bottom: 1.15rem;
+    margin-bottom: 1.25rem;
+    border-bottom: 1px solid var(--color-border);
+}
+
+body[data-shell-section="tasks"] .shell-page-title h1 {
+    font-size: clamp(1.75rem, 2.5vw, 2.25rem);
+    font-weight: 650;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+    color: var(--color-text);
+}
+
+body[data-shell-section="tasks"] .ui-button,
+body[data-shell-section="tasks"] .ui-control,
+body[data-shell-section="tasks"] .ui-segment {
+    border-radius: .65rem;
+}
+
+.task-hub {
+    display: grid;
+    min-width: 0;
+    gap: 1rem;
+}
+
+.task-hub-toolbar,
+.task-hub-chips,
+.task-hub-pills {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .45rem;
+}
+
+.task-hub-toolbar {
+    justify-content: space-between;
+    gap: .75rem;
+}
+
+.task-hub-query {
+    justify-content: flex-start;
+    gap: .75rem 1.25rem;
+    padding: .75rem 1rem;
+    border: 1px solid var(--color-border);
+    border-radius: .875rem;
+    background: var(--color-surface);
+}
+
+.task-hub-query label,
+.task-hub-field {
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
+    font-size: .8125rem;
+    font-weight: 500;
+    color: var(--color-text-secondary);
+}
+
+.task-hub-query label .ui-icon {
+    width: .95rem;
+    height: .95rem;
+    color: var(--color-text-secondary);
+}
+
+.task-hub-query .work-picker {
+    min-width: 10rem;
+}
+
+.task-hub-panel {
+    padding: 0;
+    border: 1px solid var(--color-border);
+    border-radius: 1rem;
+    background: var(--color-surface);
+}
+
+.task-hub-panel > h2 {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    padding: 1rem 1.25rem .35rem;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--color-text);
+}
+
+.task-hub-panel > h2 .ui-icon {
+    width: 1.1rem;
+    height: 1.1rem;
+    color: var(--ui-accent);
+}
+
+.task-hub-rows {
+    display: grid;
+    gap: .75rem;
+    padding: .25rem 1rem 1rem;
+    list-style: none;
+    margin: 0;
+}
+
+.task-hub-row {
+    display: grid;
+    gap: .75rem;
+    padding: .95rem 1.15rem;
+    border: 1px solid var(--color-border);
+    border-radius: .875rem;
+    background: var(--color-surface);
+    cursor: pointer;
+    transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.task-hub-row:hover,
+.task-hub-row:focus-within {
+    border-color: color-mix(in srgb, var(--ui-accent) 45%, var(--color-border));
+    background: color-mix(in srgb, var(--color-surface-secondary) 55%, var(--color-surface));
+}
+
+.task-hub-row[data-expanded="true"] {
+    border-color: color-mix(in srgb, var(--ui-accent) 55%, var(--color-border));
+    background: color-mix(in srgb, var(--color-surface-secondary) 40%, var(--color-surface));
+}
+
+.task-hub-row:focus-within {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: -2px;
+}
+
+.task-hub-row-main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .75rem 1.25rem;
+}
+
+.task-hub-row-body {
+    flex: 1 1 20rem;
+    min-width: 0;
+    display: grid;
+    gap: .45rem;
+}
+
+.task-hub-title {
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
+    width: fit-content;
+    max-width: 100%;
+    color: var(--color-text);
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.4;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+
+.task-hub-title-edit-icon {
+    width: .95rem;
+    height: .95rem;
+    flex-shrink: 0;
+    opacity: .35;
+    color: var(--color-text-secondary);
+    transition: opacity 140ms ease, color 140ms ease;
+}
+
+.task-hub-title:hover,
+.task-hub-title:focus-visible,
+.task-hub-link {
+    color: var(--ui-accent);
+    text-decoration: underline;
+    text-underline-offset: .16em;
+}
+
+.task-hub-title:hover .task-hub-title-edit-icon,
+.task-hub-title:focus-visible .task-hub-title-edit-icon {
+    opacity: 1;
+    color: var(--ui-accent);
+}
+
+/* Colored Status & Metadata Pillows (workspace.html#tasks style on base theme tokens) */
+.task-hub-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    padding: .2rem .625rem;
+    border-radius: 999px;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface-secondary);
+    color: var(--color-text-secondary);
+    font-size: .75rem;
+    font-weight: 600;
+    line-height: 1.35;
+    white-space: nowrap;
+}
+
+.task-hub-pill .ui-icon {
+    width: .85rem;
+    height: .85rem;
+    flex-shrink: 0;
+}
+
+.task-hub-status--todo {
+    border-color: color-mix(in srgb, var(--color-text-secondary) 28%, var(--color-border));
+    background: color-mix(in srgb, var(--color-text-secondary) 12%, var(--color-surface));
+    color: var(--color-text);
+}
+
+.task-hub-status--in_progress {
+    border-color: color-mix(in srgb, var(--ui-accent) 42%, var(--color-border));
+    background: color-mix(in srgb, var(--ui-accent) 15%, var(--color-surface));
+    color: var(--ui-accent);
+}
+
+.task-hub-status--done {
+    border-color: color-mix(in srgb, var(--color-success) 42%, var(--color-border));
+    background: color-mix(in srgb, var(--color-success) 15%, var(--color-surface));
+    color: var(--color-success);
+}
+
+.task-hub-status--cancelled {
+    border-color: var(--color-border);
+    background: color-mix(in srgb, var(--color-surface-secondary) 70%, var(--color-surface));
+    color: var(--color-text-secondary);
+}
+
+.task-hub-priority--high {
+    border-color: color-mix(in srgb, var(--color-warning) 45%, var(--color-border));
+    background: color-mix(in srgb, var(--color-warning) 14%, var(--color-surface));
+    color: var(--color-warning);
+}
+
+.task-hub-priority--critical {
+    border-color: color-mix(in srgb, var(--color-danger) 48%, var(--color-border));
+    background: color-mix(in srgb, var(--color-danger) 15%, var(--color-surface));
+    color: var(--color-danger);
+}
+
+.task-hub-priority--medium,
+.task-hub-priority--low {
+    font-weight: 500;
+}
+
+.task-hub-pill--scenario {
+    border-color: color-mix(in srgb, var(--ui-accent) 38%, var(--color-border));
+    background: color-mix(in srgb, var(--ui-accent-soft) 80%, var(--color-surface));
+    color: var(--ui-accent);
+}
+
+.task-hub-pill--due {
+    font-weight: 500;
+}
+
+.task-hub-meta,
+.task-hub-note {
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+    color: var(--color-text-secondary);
+    font-size: .8125rem;
+    overflow-wrap: anywhere;
+}
+
+.task-hub-note .ui-icon {
+    width: .95rem;
+    height: .95rem;
+    flex-shrink: 0;
+}
+
+.task-hub-meta {
+    margin-top: .15rem;
+}
+
+.task-hub-note {
+    padding: 0 1.25rem .75rem;
+}
+
+.task-hub-rows + .task-hub-note {
+    padding-top: .75rem;
+    border-top: 1px solid var(--color-border);
+}
+
+.task-hub-more {
+    margin: .25rem 1rem 1rem;
+}
+
+.task-hub-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+    flex-shrink: 0;
+}
+
+.task-hub-inline-form {
+    display: inline-flex;
+    margin: 0;
+}
+
+.task-hub-row-actions [data-task-chat-open] {
+    border-color: color-mix(in srgb, var(--ui-accent) 40%, var(--color-border));
+    background: color-mix(in srgb, var(--ui-accent-soft) 75%, var(--color-surface));
+    color: var(--ui-accent);
+    font-weight: 500;
+}
+
+.task-hub-actions-picker > .ui-button {
+    min-width: auto;
+    font-weight: 600;
+}
+
+.task-hub-actions-panel {
+    min-width: 14.5rem;
+}
+
+.task-hub-actions-panel [data-popover-option] {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: .55rem;
+}
+
+.task-hub-actions-panel [data-popover-option] .ui-icon {
+    width: 1rem;
+    height: 1rem;
+    flex-shrink: 0;
+    color: var(--color-text-secondary);
+}
+
+.task-hub-actions-panel .task-hub-option-danger,
+.task-hub-actions-panel .task-hub-option-danger .ui-icon {
+    color: var(--color-danger);
+}
+
+.task-hub-expand-btn {
+    padding-inline: .55rem;
+}
+
+.task-hub-expand-icon {
+    transition: transform 160ms ease;
+}
+
+.task-hub-row[data-expanded="true"] .task-hub-expand-icon {
+    transform: rotate(180deg);
+}
+
+/* Expandable task details block */
+.task-hub-row-details {
+    display: grid;
+    gap: .75rem;
+    padding-top: .75rem;
+    border-top: 1px solid var(--color-border);
+    cursor: default;
+}
+
+.task-hub-row-details[hidden] {
+    display: none;
+}
+
+.task-hub-detail-description {
+    margin: 0;
+    font-size: .875rem;
+    line-height: 1.5;
+    color: var(--color-text);
+    white-space: pre-line;
+}
+
+.task-hub-detail-description--empty {
+    color: var(--color-text-secondary);
+    font-style: italic;
+}
+
+.task-hub-detail-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: .6rem .9rem;
+    padding: .65rem .85rem;
+    border-radius: .7rem;
+    border: 1px solid var(--color-border);
+    background: color-mix(in srgb, var(--color-surface-secondary) 55%, var(--color-surface));
+}
+
+.task-hub-detail-item {
+    display: grid;
+    gap: .2rem;
+}
+
+.task-hub-detail-label {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    font-size: .75rem;
+    font-weight: 500;
+    color: var(--color-text-secondary);
+}
+
+.task-hub-detail-label .ui-icon {
+    width: .85rem;
+    height: .85rem;
+}
+
+.task-hub-detail-value {
+    font-size: .8125rem;
+    font-weight: 600;
+    color: var(--color-text);
+}
+
+.task-hub-detail-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .75rem 1.15rem;
+}
+
+.task-hub-detail-link {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    font-size: .8125rem;
+    font-weight: 600;
+    color: var(--ui-accent);
+    text-decoration: none;
+}
+
+.task-hub-detail-link:hover,
+.task-hub-detail-link:focus-visible {
+    text-decoration: underline;
+}
+
+.task-hub-detail-link .ui-icon {
+    width: .9rem;
+    height: .9rem;
+}
+
+.task-hub-row[data-work-status="done"] .task-hub-title {
+    text-decoration: line-through;
+    color: var(--color-text-secondary);
+}
+
+.task-hub-row[data-work-status="cancelled"] {
+    opacity: .8;
+}
+
+.task-hub-row[data-work-status="cancelled"] .task-hub-title {
+    color: var(--color-text-secondary);
+}
+
+@media (max-width: 639px) {
+    .task-hub-toolbar .ui-segments {
+        flex: 1 1 auto;
+    }
+
+    .task-hub-toolbar .ui-segment {
+        flex: 1;
+        min-height: 44px;
+    }
+
+    .task-hub-row-actions {
+        width: 100%;
+    }
+
+    .task-hub-row-actions > .ui-button,
+    .task-hub-row-actions > .ui-control,
+    .task-hub-row-actions > .task-hub-actions-picker {
+        min-height: 44px;
+        flex: 1 1 auto;
+        justify-content: center;
+    }
+}

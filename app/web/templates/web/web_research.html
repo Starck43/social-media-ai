@@ -4,9 +4,9 @@
 {% block title %}Веб-ресёрч и разбор сайтов — AI Assistant{% endblock %}
 {% block page_heading %}Веб-ресёрч и чтение публичных страниц{% endblock %}
 {% block page_actions %}
-<a href="/app/knowledge" class="ui-control">← К базе знаний</a>
-<a href="/app/documents" class="ui-control">Документы и черновики</a>
-<a href="/app/chat" class="ui-control">Чат с агентом</a>
+<a href="/web/knowledge" class="ui-control">← К базе знаний</a>
+<a href="/web/documents" class="ui-control">Документы и черновики</a>
+<a href="/web/chat" class="ui-control">Чат с агентом</a>
 {% endblock %}
 
 {% block right_panel %}
@@ -54,7 +54,7 @@
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3" data-p20-web-research="presets">
             {% for item in presets %}
-            <a href="/app/knowledge/research?preset={{ item.key }}&q={{ query|urlencode }}&url={{ target_url|urlencode }}"
+            <a href="/web/knowledge/research?preset={{ item.key }}&q={{ query|urlencode }}&url={{ target_url|urlencode }}"
                class="p-3 rounded border text-left transition {{ 'border-cyan-500 bg-cyan-950/30' if active_preset == item.key else 'border-slate-800 hover:border-slate-700' }}">
                 <div class="text-xs font-semibold">{{ item.title }}</div>
                 <div class="mt-1 text-xs ui-muted">{{ item.description }}</div>
@@ -62,7 +62,7 @@
             {% endfor %}
         </div>
 
-        <form method="post" action="/app/knowledge/research" class="space-y-3 pt-2 border-t border-slate-800">
+        <form method="post" action="/web/knowledge/research" class="space-y-3 pt-2 border-t border-slate-800">
             <input type="hidden" name="csrf_token" value="{{ csrf }}">
             <input type="hidden" name="preset" value="{{ active_preset }}">
 
@@ -175,7 +175,7 @@
                     <div class="font-medium">{{ snap.title }}</div>
                     <div class="ui-muted">{{ snap.source_ref }} · <code>{{ snap.revision_hash[:24] }}…</code></div>
                 </div>
-                <a href="/app/chat?context_type=knowledge&context_id={{ snap.id }}&boundary={{ snap.data_boundary }}" class="ui-control">
+                <a href="/web/chat?context_type=knowledge&context_id={{ snap.id }}&boundary={{ snap.data_boundary }}" class="ui-control">
                     Передать в чат
                 </a>
             </div>

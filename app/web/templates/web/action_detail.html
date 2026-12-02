@@ -12,16 +12,16 @@
 {% if perms and perms.can('botaction','update') %}
 {% for decision,label in [('approve','Одобрить'),('reject','Отклонить'),('cancel','Отменить')] %}
 {% if (action.status.name == 'PENDING') or (decision == 'cancel' and action.status.name == 'APPROVED') %}
-<form method="post" action="/app/actions/{{ action.id }}/{{ decision }}" class="inline-block mt-3">
+<form method="post" action="/web/actions/{{ action.id }}/{{ decision }}" class="inline-block mt-3">
 <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="payload_hash" value="{{ review_hash }}">
 <button class="ui-control">{{ label }}</button></form>{% endif %}{% endfor %}
 {% if telegram_available and action.status.name == 'APPROVED' %}
-<form method="post" action="/app/actions/{{ action.id }}/execute-telegram" class="inline-block mt-3">
+<form method="post" action="/web/actions/{{ action.id }}/execute-telegram" class="inline-block mt-3">
 <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="payload_hash" value="{{ review_hash }}">
 <button class="ui-control">Отправить одобренное сообщение один раз</button></form>
 {% endif %}
 {% if telegram_action and action.status.name == 'CLAIMED' %}
-<form method="post" action="/app/actions/{{ action.id }}/reconcile-telegram" class="mt-3">
+<form method="post" action="/web/actions/{{ action.id }}/reconcile-telegram" class="mt-3">
 <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="ui-control">После истечения lease зафиксировать неизвестный исход — без повтора</button></form>
 {% endif %}
 {% endif %}</div>{% endblock %}

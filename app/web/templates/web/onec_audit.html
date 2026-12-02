@@ -3,7 +3,7 @@
 {% block page_heading %}Аудит 1С{% endblock %}
 {% block page_context %}Активное пространство{% endblock %}
 {% block content %}
-<a href="/app/settings/onec">← К подключениям 1С</a>
+<a href="/web/settings/onec">← К подключениям 1С</a>
 <form method="get" class="ui-card mt-4 space-y-3">
   <label for="audit-connection">ID подключения</label>
   <input id="audit-connection" class="ui-control" type="number" min="1" name="connection_id" value="{{ filters.get('connection_id', '') }}">
@@ -25,7 +25,7 @@
   {% else %}<tr><td colspan="8">Событий нет</td></tr>{% endfor %}</tbody></table>
 </div>
 {% if perms.can('onecdata', 'export') and perms.can('actionauditevent', 'export') %}
-<form method="post" action="/app/settings/onec/audit/export?{{ export_query }}" class="mt-4">
+<form method="post" action="/web/settings/onec/audit/export?{{ export_query }}" class="mt-4">
   <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="ui-control">Экспорт CSV</button>
 </form>
 {% endif %}

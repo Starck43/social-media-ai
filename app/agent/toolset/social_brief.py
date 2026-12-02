@@ -70,7 +70,7 @@ async def social_morning_brief(
     if start and end:
         query.update(start=start, end=end)
     return {
-        "web_href": f"/app/digests/morning?{urlencode(query)}",
+        "web_href": f"/digests/morning?{urlencode(query)}",
         "writes": False,
         "data_boundary": "local_only",
         "model_status": "disabled_deterministic_only",

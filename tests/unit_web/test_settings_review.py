@@ -44,9 +44,9 @@ def test_owner_and_self_never_render_access_controls():
         c = fixtures["context"]("owner-team")
         c["user"].id = self_id
         html = fixtures["environment"]().get_template("web/settings.html").render(**c)
-        assert "/app/settings/members/1/role" not in html
-        assert f"/app/settings/members/{1 if self_id == 101 else 2}/role" not in html
-        assert "/app/settings/members/3/role" in html
+        assert "/settings/members/1/role" not in html
+        assert f"/settings/members/{1 if self_id == 101 else 2}/role" not in html
+        assert "/settings/members/3/role" in html
 
 
 def test_plans_are_visible_without_disclosure():
@@ -187,7 +187,7 @@ async def test_direct_self_role_post_stops_before_role_resolution_or_write(monke
         _guard_workspace_settings=lambda *a: None,
         ensure_csrf=lambda *a: True,
         add_flash=Mock(),
-        BACK="/app/settings",
+        BACK="/settings",
         RedirectResponse=RedirectResponse,
         member_roles=NS(resolve=resolve),
     )

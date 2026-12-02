@@ -20,6 +20,16 @@
 12. ~~P20-T12 — web research source, search and public page fetch.~~ **DONE 2026-11-11**, accepted source `bf180e4b3acd4bb9e944852835d73e4943edf323`, merge `d17c898031d7cdbd062a04254091a64a4a3caf58` — [audit](../audit/p20/p20-t12.md).
 13. P20-T13 — bounded web usability and keyboard/mobile hardening, preserving the existing theme and owning-service contracts. **DONE** — [../audit/p20-t13.md](../audit/p20/p20-t13.md).
 
+14. ~~P20-T14 — console-direction web shell restyle.~~ **CLOSED 2026-11-19 without audit** (owner decision; integrated in merge `cab5516c`) — [note](../audit/p20/p20-t14.md).
+
+15. [P20-T16](../audit/p20/p20-t16.md) — **DONE 2026-11-20**, redesigned Today, chat, inbox, and tasks from the owner PDF while preserving the sidebar, page navigation, and chat message styling. Accepted `e8656a9874ea6dd1132c876aa5b9276763e5a03a`.
+16. [P20-T17](../audit/p20/p20-t17.md) — **DONE 2026-11-20**, shared Work controls and refinements to Today, chat, inbox, and tasks. Accepted `be851078e33aada3adfdfaebe1155c827e98fbd2`.
+17. [P20-T18](../audit/p20/p20-t18.md) — **DONE 2026-11-20**, responsive scenario cards, filtered links to related tasks, and source coverage in task run details. Accepted `233d9f98291342b787f3c101ff814de13f0829cf`.
+
+18. [P20-T19](../audit/p20/p20-t19.md) — **DONE 2026-12-02**, aligned Chat, Inbox, and Tasks controls/composer/popovers/tokens with the workspace prototype, restricted quick commands to `/chat` general view, guarded modal/embedded iframes, and fixed task-assist prompt & confirmations. Accepted `fcb1122572581332ab8cf442af3a8f1efb76e32c`.
+19. [P20-T20](../audit/p20/p20-t20.md) — **DONE 2026-12-02**, delivered the Today prototype layout with a full-width brief linking connection warnings to recovery actions, rolling 24h runs with run anchors, result-linked decision review dialog, separate quick reply list/drawer retaining drafts on failure, and completed personal tasks in local timezone while preserving read-side `needs_action` and `by_key` aliases. Accepted `73a4480a9df2ccf24c958894dc65432e8893b587`.
+20. [P20-T21](../audit/p20/p20-t21.md) — **DONE 2026-12-02**, aligned Today with `workspace.html#today` using app CSS variables, removed extra chat buttons and legacy/duplicate blocks, tightened `today_plan` (today/overdue/completed-today tasks, calendar events, today runs) and `awaiting_reply` (unread newest-first, excluding `fyi`/outbound), and added page/object contextual question suggestions with inline AJAX answering to the global «Спросить агента» dock. Accepted `dbd0a174f993145b6b13f55cc6469752b19d17d2`, merged `560e6965b5ef958ae8945c6d68081ff242381760`.
+
 ## Waves
 
 | Wave | Tasks | Needs |

@@ -1,4 +1,4 @@
-"""`/app/digests` and `/app/jobs` — the two "what happened?" pages (stage E).
+"""`/digests` and `/jobs` — the two "what happened?" pages (stage E).
 
 Both pages expose history plus one mutation, and the tests below aim at the
 three things that could quietly be wrong:
@@ -60,8 +60,8 @@ def test_nav_ships_both_pages() -> None:
     from app.web.nav import NAV_ITEMS
 
     ready = {item.key: item.href for item in NAV_ITEMS if item.ready}
-    assert ready["digests"] == "/app/digests"
-    assert ready["jobs"] == "/app/jobs"
+    assert ready["digests"] == "/digests"
+    assert ready["jobs"] == "/jobs"
 
 
 # ── fixtures ───────────────────────────────────────────────────────────────
@@ -83,9 +83,9 @@ async def _csrf(client: AsyncClient, path: str) -> str:
 async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
     """Sign up: the new user owns a fresh workspace (membership role `owner`)."""
     username = _name(prefix)
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -117,8 +117,8 @@ async def _invitee(username: str, role: WorkspaceRoleType, tenant_id: int, passw
 
 
 async def _login(client: AsyncClient, username: str, password: str = PASSWORD) -> None:
-    token = await _csrf(client, "/app/login")
-    resp = await client.post("/app/login", data={"username": username, "password": password, "_csrf": token})
+    token = await _csrf(client, "/login")
+    resp = await client.post("/login", data={"username": username, "password": password, "_csrf": token})
     assert resp.status_code == 200
 
 
@@ -204,7 +204,7 @@ async def _as_admin_plus(user: User) -> User:
     return user
 
 
-# ── /app/digests ───────────────────────────────────────────────────────────
+# ── /digests ───────────────────────────────────────────────────────────
 
 
 async def test_digest_history_shows_runs_and_cost_for_the_workspace() -> None:
@@ -215,9 +215,9 @@ async def test_digest_history_shows_runs_and_cost_for_the_workspace() -> None:
             await _seed_digest_run(tenant_id, "sent")
             await _seed_digest_run(tenant_id, "failed")
 
-            page = await client.get("/app/digests")
+            page = await client.get("/digests")
             assert page.status_code == 200
-            assert "Дайджесты" in page.text
+            assert "Рассылки" in page.text
             # The run's LLM cost is summed for the header — the page reports spend.
             assert "0.02" in page.text
             assert "Дайджестов ещё не было" not in page.text
@@ -235,7 +235,7 @@ async def test_digest_history_does_not_leak_another_workspace() -> None:
             other, their_tenant = await _register(theirs, "DigTheirs")
             await _seed_digest_run(their_tenant, "sent")
 
-            page = await mine.get("/app/digests")
+            page = await mine.get("/digests")
             assert page.status_code == 200
             # The other workspace has a real `sent` run; it must not appear here.
             assert "Дайджестов ещё не было" in page.text
@@ -249,7 +249,7 @@ async def test_preview_renders_without_publishing_or_summarising() -> None:
         async with await _client() as client:
             owner, tenant_id = await _register(client, "DigPrev")
 
-            page = await client.get("/app/digests/preview?period=week")
+            page = await client.get("/digests/preview?period=week")
             assert page.status_code == 200
             assert "Предпросмотр" in page.text
             # The label that keeps a preview from being mistaken for delivery.
@@ -267,7 +267,7 @@ async def test_unknown_preview_period_degrades_to_day() -> None:
     try:
         async with await _client() as client:
             owner, _ = await _register(client, "DigPeriod")
-            resp = await client.get("/app/digests/preview?period=../../etc")
+            resp = await client.get("/digests/preview?period=../../etc")
             assert resp.status_code == 200
     finally:
         await _cleanup(owner)
@@ -284,14 +284,14 @@ async def test_read_only_member_cannot_send_a_digest() -> None:
 
         async with await _client() as client:
             await _login(client, viewer.username)
-            page = await client.get("/app/digests")
+            page = await client.get("/digests")
             assert page.status_code == 200
             # No send button for a role without the `digestrun.create` right.
-            assert 'action="/app/digests/send-now"' not in page.text
+            assert 'action="/digests/send-now"' not in page.text
 
             # The button is not the check: a crafted POST is refused and publishes nothing.
             token = CSRF_RE.search(page.text).group(1)
-            resp = await client.post("/app/digests/send-now", data={"period": "day", "_csrf": token})
+            resp = await client.post("/digests/send-now", data={"period": "day", "_csrf": token})
             assert resp.status_code == 200
             assert DENIED in resp.text
             with tenant_scope(bypass=True):
@@ -300,7 +300,7 @@ async def test_read_only_member_cannot_send_a_digest() -> None:
         await _cleanup(viewer, owner)
 
 
-# ── /app/jobs ──────────────────────────────────────────────────────────────
+# ── /jobs ──────────────────────────────────────────────────────────────
 
 
 @pytest.mark.tenancy
@@ -310,7 +310,7 @@ async def test_workspace_owner_can_open_queue() -> None:
         async with await _client() as client:
             owner, tenant_id = await _register(client, "JobGate")
             await _seed_job(tenant_id, "failed", error="visible")
-            page = await client.get("/app/jobs")
+            page = await client.get("/jobs")
             assert page.status_code == 200
             assert "visible" in page.text
             assert "Очередь задач" in page.text
@@ -327,7 +327,7 @@ async def test_jobs_page_lists_queue_health_and_failures() -> None:
             pending = await _seed_job(tenant_id, "pending")
             failed = await _seed_job(tenant_id, "failed", error="connection reset by peer")
 
-            page = await client.get("/app/jobs")
+            page = await client.get("/jobs")
             assert page.status_code == 200
             assert "Задания" in page.text
             assert f"#{pending.id}" in page.text
@@ -348,7 +348,7 @@ async def test_jobs_page_does_not_leak_another_workspace() -> None:
             other, their_tenant = await _register(theirs, "JobTheirs")
             await _seed_job(their_tenant, "failed", error="СОСЕДНИЙ-ВОРКСПЕЙС")
 
-            page = await mine.get("/app/jobs")
+            page = await mine.get("/jobs")
             assert page.status_code == 200
             assert "СОСЕДНИЙ-ВОРКСПЕЙС" not in page.text
     finally:
@@ -363,10 +363,10 @@ async def test_only_failed_jobs_offer_a_rerun_button() -> None:
             failed = await _seed_job(tenant_id, "failed", error="boom")
             done = await _seed_job(tenant_id, "done")
 
-            page = await client.get("/app/jobs")
-            assert f'action="/app/jobs/{failed.id}/run"' in page.text
+            page = await client.get("/jobs")
+            assert f'action="/jobs/{failed.id}/run"' in page.text
             # A finished job is not offered a re-run — that would be a no-op.
-            assert f'action="/app/jobs/{done.id}/run"' not in page.text
+            assert f'action="/jobs/{done.id}/run"' not in page.text
     finally:
         await _cleanup(owner)
 
@@ -378,8 +378,8 @@ async def test_rerun_refuses_a_job_that_is_not_failed() -> None:
             owner, tenant_id = await _register(client, "JobNoRun")
             done = await _seed_job(tenant_id, "done")
 
-            token = await _csrf(client, "/app/jobs")
-            resp = await client.post(f"/app/jobs/{done.id}/run", data={"_csrf": token})
+            token = await _csrf(client, "/jobs")
+            resp = await client.post(f"/jobs/{done.id}/run", data={"_csrf": token})
             assert resp.status_code == 200
             assert "перезапуск не требуется" in resp.text
 
@@ -402,12 +402,12 @@ async def test_platform_admin_as_workspace_viewer_cannot_open_queue() -> None:
 
         async with await _client() as client:
             await _login(client, viewer.username)
-            refused = await client.get("/app/jobs", follow_redirects=False)
+            refused = await client.get("/jobs", follow_redirects=False)
             assert refused.status_code == 403
-            dash = await client.get("/app/")
+            dash = await client.get("/")
             assert "Очередь задач" not in dash.text
             token = CSRF_RE.search(dash.text).group(1)
-            resp = await client.post(f"/app/jobs/{job.id}/delete", data={"_csrf": token})
+            resp = await client.post(f"/jobs/{job.id}/delete", data={"_csrf": token})
             assert DENIED in resp.text
             with tenant_scope(bypass=True):
                 assert await Job.objects.get(id=job.id) is not None
@@ -432,14 +432,14 @@ async def test_read_only_member_cannot_rerun_a_job() -> None:
         async with await _client() as client:
             await _login(client, viewer.username)
             # The page itself refuses — hiding the sidebar item is not the check.
-            refused = await client.get("/app/jobs", follow_redirects=False)
+            refused = await client.get("/jobs", follow_redirects=False)
             assert refused.status_code == 403
-            dash = await client.get("/app/")
+            dash = await client.get("/")
             assert "Очередь задач" not in dash.text, "the sidebar must not offer the queue"
             token = CSRF_RE.search(dash.text).group(1)
 
             # Refused, and the failed row stays failed — no execution happened.
-            resp = await client.post(f"/app/jobs/{job_id}/run", data={"_csrf": token})
+            resp = await client.post(f"/jobs/{job_id}/run", data={"_csrf": token})
             assert DENIED in resp.text
             with tenant_scope(bypass=True):
                 assert (await Job.objects.get(id=job_id)).status == "failed"
@@ -447,7 +447,7 @@ async def test_read_only_member_cannot_rerun_a_job() -> None:
         await _cleanup(viewer, owner)
 
 
-# ── /app/jobs — cleanup ─────────────────────────────────────────────────────
+# ── /jobs — cleanup ─────────────────────────────────────────────────────
 
 
 async def test_row_delete_button_on_every_row_but_a_running_one() -> None:
@@ -460,13 +460,13 @@ async def test_row_delete_button_on_every_row_but_a_running_one() -> None:
             done = await _seed_job(tenant_id, "done")
             running = await _seed_job(tenant_id, "running")
 
-            page = await client.get("/app/jobs")
+            page = await client.get("/jobs")
             assert page.status_code == 200
             for job in (pending, failed, done):
-                assert f'action="/app/jobs/{job.id}/delete"' in page.text
+                assert f'action="/jobs/{job.id}/delete"' in page.text
             # A claimed row belongs to the worker — no button, and the handler
             # refuses it too (see the next test).
-            assert f'action="/app/jobs/{running.id}/delete"' not in page.text
+            assert f'action="/jobs/{running.id}/delete"' not in page.text
     finally:
         await _cleanup(owner)
 
@@ -479,8 +479,8 @@ async def test_row_delete_removes_only_that_job() -> None:
             target = await _seed_job(tenant_id, "done")
             neighbour = await _seed_job(tenant_id, "done")
 
-            token = await _csrf(client, "/app/jobs")
-            resp = await client.post(f"/app/jobs/{target.id}/delete", data={"_csrf": token})
+            token = await _csrf(client, "/jobs")
+            resp = await client.post(f"/jobs/{target.id}/delete", data={"_csrf": token})
             assert resp.status_code == 200
             assert f"#{target.id} удалено" in resp.text
 
@@ -498,8 +498,8 @@ async def test_row_delete_refuses_a_running_job() -> None:
             owner, tenant_id = await _register(client, "JobDelRun")
             job = await _seed_job(tenant_id, "running")
 
-            token = await _csrf(client, "/app/jobs")
-            resp = await client.post(f"/app/jobs/{job.id}/delete", data={"_csrf": token})
+            token = await _csrf(client, "/jobs")
+            resp = await client.post(f"/jobs/{job.id}/delete", data={"_csrf": token})
             assert resp.status_code == 200
             assert "нельзя удалить" in resp.text
 
@@ -519,8 +519,8 @@ async def test_clear_empties_the_queue_but_keeps_running_jobs() -> None:
             await _seed_job(tenant_id, "pending")
             running = await _seed_job(tenant_id, "running")
 
-            token = await _csrf(client, "/app/jobs")
-            resp = await client.post("/app/jobs/clear", data={"_csrf": token})
+            token = await _csrf(client, "/jobs")
+            resp = await client.post("/jobs/clear", data={"_csrf": token})
             assert resp.status_code == 200
             # The count is what was removed, and the survivor is named — a
             # «clean slate» that silently kept a row would read as a bug.
@@ -544,8 +544,8 @@ async def test_clear_does_not_reach_another_workspace() -> None:
             other, their_tenant = await _register(theirs, "JobClearTheirs")
             await _seed_job(their_tenant, "done")
 
-            token = await _csrf(mine, "/app/jobs")
-            resp = await mine.post("/app/jobs/clear", data={"_csrf": token})
+            token = await _csrf(mine, "/jobs")
+            resp = await mine.post("/jobs/clear", data={"_csrf": token})
             assert resp.status_code == 200
             assert "Очищено: 0 заданий" in resp.text
 
@@ -561,10 +561,10 @@ async def test_clear_button_is_hidden_on_an_empty_queue() -> None:
         async with await _client() as client:
             owner, _tenant_id = await _register(client, "JobClearEmpty")
 
-            page = await client.get("/app/jobs")
+            page = await client.get("/jobs")
             assert page.status_code == 200
             # Nothing to clear → no destructive control on an idle page.
-            assert 'action="/app/jobs/clear"' not in page.text
+            assert 'action="/jobs/clear"' not in page.text
     finally:
         await _cleanup(owner)
 
@@ -584,15 +584,15 @@ async def test_read_only_member_can_neither_delete_rows_nor_clear() -> None:
         async with await _client() as client:
             await _login(client, viewer.username)
             # The queue page refuses below the required workspace grant...
-            refused = await client.get("/app/jobs", follow_redirects=False)
+            refused = await client.get("/jobs", follow_redirects=False)
             assert refused.status_code == 302
 
             # ...and a crafted POST is refused too — the hidden nav is not the check.
-            dash = await client.get("/app/")
+            dash = await client.get("/")
             token = CSRF_RE.search(dash.text).group(1)
-            resp = await client.post(f"/app/jobs/{job_id}/delete", data={"_csrf": token})
+            resp = await client.post(f"/jobs/{job_id}/delete", data={"_csrf": token})
             assert DENIED in resp.text
-            resp = await client.post("/app/jobs/clear", data={"_csrf": token})
+            resp = await client.post("/jobs/clear", data={"_csrf": token})
             assert DENIED in resp.text
 
             with tenant_scope(bypass=True):
@@ -608,11 +608,11 @@ async def test_cleanup_without_csrf_is_refused() -> None:
             owner, tenant_id = await _register(client, "JobDelCsrf")
             job = await _seed_job(tenant_id, "done")
 
-            resp = await client.post(f"/app/jobs/{job.id}/delete", data={"_csrf": ""})
+            resp = await client.post(f"/jobs/{job.id}/delete", data={"_csrf": ""})
             assert resp.status_code == 200
             assert "Сессия истекла" in resp.text
 
-            resp = await client.post("/app/jobs/clear", data={"_csrf": ""})
+            resp = await client.post("/jobs/clear", data={"_csrf": ""})
             assert "Сессия истекла" in resp.text
 
             with tenant_scope(bypass=True):
@@ -631,8 +631,8 @@ async def test_row_delete_does_not_reach_another_workspace() -> None:
             other, their_tenant = await _register(theirs, "JobDelTheirs")
             theirs_job = await _seed_job(their_tenant, "done")
 
-            token = await _csrf(mine, "/app/jobs")
-            resp = await mine.post(f"/app/jobs/{theirs_job.id}/delete", data={"_csrf": token})
+            token = await _csrf(mine, "/jobs")
+            resp = await mine.post(f"/jobs/{theirs_job.id}/delete", data={"_csrf": token})
             assert resp.status_code == 200
             assert "не найдено" in resp.text
 
@@ -642,7 +642,7 @@ async def test_row_delete_does_not_reach_another_workspace() -> None:
         await _cleanup(other, owner)
 
 
-# ── /app/jobs → the task's own page ─────────────────────────────────────────
+# ── /jobs → the task's own page ─────────────────────────────────────────
 
 
 async def test_queue_row_links_to_that_task_not_to_the_task_list() -> None:
@@ -653,12 +653,12 @@ async def test_queue_row_links_to_that_task_not_to_the_task_list() -> None:
             task = await _seed_task(tenant_id)
             await _seed_job(tenant_id, "done", agent_task_id=task.id)
 
-            page = await client.get("/app/jobs")
+            page = await client.get("/jobs")
             assert page.status_code == 200
             # The row answers «which task ran and what happened», so the link has
-            # to land on that task — `/app/tasks` alone dropped the reader on the
+            # to land on that task — `/tasks` alone dropped the reader on the
             # list with nothing selected.
-            assert f'href="/app/tasks/{task.id}?from=jobs"' in page.text
+            assert f'href="/tasks/{task.id}?from=jobs"' in page.text
     finally:
         await _cleanup(owner)
 
@@ -670,11 +670,11 @@ async def test_a_one_off_job_says_so_instead_of_a_broken_link() -> None:
             owner, tenant_id = await _register(client, "JobOneOff")
             await _seed_job(tenant_id, "done")
 
-            page = await client.get("/app/jobs")
+            page = await client.get("/jobs")
             assert page.status_code == 200
             # No `agent_task_id` → there is no task page to link to.
             assert "разовая" in page.text
-            assert 'href="/app/tasks?' not in page.text
+            assert 'href="/tasks?' not in page.text
     finally:
         await _cleanup(owner)
 
@@ -687,7 +687,7 @@ async def test_task_card_opens_and_sends_you_back_to_the_queue() -> None:
             task = await _seed_task(tenant_id)
             await _seed_job(tenant_id, "done", agent_task_id=task.id)
 
-            link = re.search(r'href="(/app/tasks/\d+\?from=jobs)"', (await client.get("/app/jobs")).text).group(1)
+            link = re.search(r'href="(/tasks/\d+\?from=jobs)"', (await client.get("/jobs")).text).group(1)
 
             card = await client.get(link)
             assert card.status_code == 200
@@ -699,7 +699,7 @@ async def test_task_card_opens_and_sends_you_back_to_the_queue() -> None:
             assert "← Задачи" not in card.text
 
             # Opened directly, the breadcrumb is the task list as before.
-            direct = await client.get(f"/app/tasks/{task.id}")
+            direct = await client.get(f"/tasks/{task.id}")
             assert "← Задачи" in direct.text
             assert "← Очередь заданий" not in direct.text
     finally:
@@ -713,7 +713,7 @@ async def test_unknown_from_parameter_does_not_become_a_link() -> None:
             owner, tenant_id = await _register(client, "JobSpoof")
             task = await _seed_task(tenant_id)
 
-            resp = await client.get(f"/app/tasks/{task.id}?from=../../etc/passwd")
+            resp = await client.get(f"/tasks/{task.id}?from=../../etc/passwd")
             assert resp.status_code == 200
             # The parameter names a page, not a URL: an unknown value falls back
             # to the task list instead of being echoed into an href.

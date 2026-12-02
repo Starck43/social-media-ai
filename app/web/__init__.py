@@ -24,6 +24,7 @@ from .digests import router as digests_router
 from .documents import router as documents_router
 from .file_catalog import router as file_catalog_router
 from .file_workspace import router as file_workspace_router
+from .folder_permissions import router as folder_permissions_router
 from .followups import router as followups_router
 from .jobs import router as jobs_router
 from .knowledge import router as knowledge_router
@@ -46,7 +47,7 @@ from .vk import router as vk_router
 from .web_research import router as web_research_router
 
 web_router = APIRouter(
-    prefix="/app",
+    prefix="",
     tags=["web"],
     # F5: every authenticated page carries the same authorized badge count. The
     # dependency no-ops for anonymous requests, so login/register stay clean.
@@ -68,6 +69,7 @@ web_router.include_router(planner_router)
 web_router.include_router(reply_router)
 web_router.include_router(digests_router)
 web_router.include_router(documents_router)
+web_router.include_router(folder_permissions_router)
 web_router.include_router(file_catalog_router)
 web_router.include_router(file_workspace_router)
 web_router.include_router(followups_router)
@@ -82,11 +84,17 @@ web_router.include_router(settings_router)
 web_router.include_router(settings_llm_router)
 web_router.include_router(settings_oauth_router)
 web_router.include_router(sources_router)
-web_router.include_router(tasks_router)
 web_router.include_router(task_surface_router)
+web_router.include_router(tasks_router)
 web_router.include_router(telegram_login_router)
 web_router.include_router(trusted_hosts_router)
 web_router.include_router(vk_router)
 web_router.include_router(web_research_router)
 
-__all__ = ["web_router"]
+# P22-T14: the same conversation page and endpoints are also reachable at
+# `/chat` (the global entry). `/chat` stays a compatible entry; the client
+# never learns a second implementation.
+chat_root_router = APIRouter(tags=["web"], dependencies=[Depends(pending_approvals_badge)])
+chat_root_router.include_router(chat_router)
+
+__all__ = ["chat_root_router", "web_router"]

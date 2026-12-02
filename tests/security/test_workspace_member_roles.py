@@ -137,10 +137,10 @@ async def _client() -> AsyncClient:
 
 async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
     username = f"{prefix}{secrets.token_hex(3)}"
-    page = await client.get("/app/register")
+    page = await client.get("/register")
     token = re.search(r'name="_csrf" value="([^"]+)"', page.text).group(1)
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",

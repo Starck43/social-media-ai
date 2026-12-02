@@ -23,12 +23,12 @@
                 <summary class="settings-menu-trigger">{{ section_labels[tab] }}<span class="ui-muted">Разделы настроек ▾</span></summary>
             <nav aria-label="Разделы настроек" class="settings-nav">
                 {% for key in visible_tabs %}
-                <a href="/app/settings?tab={{ key }}" {% if tab == key %}aria-current="page"{% endif %}>{{ section_labels[key] }}</a>
+                <a href="/web/settings?tab={{ key }}" {% if tab == key %}aria-current="page"{% endif %}>{{ section_labels[key] }}</a>
                 {% endfor %}
             </nav>
             {% if user and user.has_admin_access() %}
             <div class="settings-admin">
-                <a href="/admin/" class="ui-control">Консоль администратора</a>
+                <a href="/web/admin/" class="ui-control">Консоль администратора</a>
                 <p class="ui-muted">Модели и провайдеры — по отдельным правам аккаунта.</p>
             </div>
             {% endif %}
@@ -50,7 +50,7 @@
                 <section class="mt-6 ui-card" data-settings-start-page aria-labelledby="account-start-page">
                     <h2 id="account-start-page" class="mb-2 text-sm font-semibold">Стартовая страница</h2>
                     <p class="text-sm ui-muted">Какой раздел открывать после входа. По умолчанию — «Сегодня». Если выбранный раздел недоступен в текущем пространстве, откроется «Сегодня».</p>
-                    <form method="post" action="/app/settings/start-page" class="mt-3 space-y-3">
+                    <form method="post" action="/web/settings/start-page" class="mt-3 space-y-3">
                         <input type="hidden" name="_csrf" value="{{ csrf }}">
                         <div>
                             <label for="account-start-page-select" class="mb-1 block text-xs ui-muted">Раздел при входе</label>
@@ -72,7 +72,7 @@
                 </section>
             {# ── workspace ───────────────────────────────────────────────────── #}
             {% elif tab == 'workspace' %}
-                <form method="post" action="/app/settings/workspace" class="mt-6 ui-card settings-form">
+                <form method="post" action="/web/settings/workspace" class="mt-6 ui-card settings-form">
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
                     {% if is_superuser and tenant %}<input type="hidden" name="tenant_id" value="{{ tenant.id }}">{% endif %}
                     <div>
@@ -135,8 +135,18 @@
         {# Only a platform superuser may move a workspace between tiers: it is a
                    billing act, not a workspace preference. Everyone else sees the
                    comparison read-only and asks the operator. #}
+                {% if tenant and perms.can('job', 'view') %}
+                <section class="mt-6 ui-card" aria-labelledby="settings-diagnostics">
+                    <h3 id="settings-diagnostics" class="text-base font-semibold">Диагностика</h3>
+                    <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                        Техническая очередь: сбор, анализ и запуски задач. Обычной работе с задачами не нужна.
+                    </p>
+                    <a class="ui-control mt-3 inline-block" href="/web/jobs">Очередь задач</a>
+                </section>
+                {% endif %}
+
                 {% if is_superuser and tenant %}
-                    <form method="post" action="/app/settings/plan" class="mt-6 ui-card settings-form">
+                    <form method="post" action="/web/settings/plan" class="mt-6 ui-card settings-form">
                         <input type="hidden" name="_csrf" value="{{ csrf }}">
                         <input type="hidden" name="tenant_id" value="{{ tenant.id }}">
                         <div>
@@ -157,7 +167,7 @@
 
             {# ── agent ───────────────────────────────────────────────────────── #}
             {% elif tab == 'agent' %}
-                <form method="post" action="/app/settings/agent" id="agent-settings" class="mt-6 ui-card settings-form">
+                <form method="post" action="/web/settings/agent" id="agent-settings" class="mt-6 ui-card settings-form">
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
                     {% if is_superuser and tenant %}<input type="hidden" name="tenant_id" value="{{ tenant.id }}">{% endif %}
                     <p class="text-sm ui-muted">Пустые поля используют настройки сервера. Изменения применяются ко всему пространству.</p>
@@ -173,7 +183,7 @@
                             <div class="settings-model-select">
                                 {{ popover_select('agent_model_id', 'ag-model', chat_options, current=tenant.agent_model_id if tenant else '', placeholder='Автовыбор (по умолчанию)') }}
                             </div>
-                            <button type="submit" formaction="/app/settings/agent/model-probe" formmethod="post"
+                            <button type="submit" formaction="/web/settings/agent/model-probe" formmethod="post"
                                     name="probe_mode" value="local" class="ui-control" aria-describedby="ag-model-help">
                                 Локальная проверка
                             </button>
@@ -181,7 +191,7 @@
                         <p id="ag-model-help" class="mt-2 text-sm ui-muted">Автовыбор учитывает модель по умолчанию и доступность для этого пространства. Локальная проверка не обращается к провайдеру.</p>
                         <div class="mt-2 flex flex-wrap items-center gap-2">
                             <label class="text-xs ui-muted"><input type="checkbox" name="consent" value="yes"> Разрешаю один короткий запрос провайдеру. Возможен расход токенов и бюджета.</label>
-                            <button type="submit" formaction="/app/settings/agent/model-probe" formmethod="post"
+                            <button type="submit" formaction="/web/settings/agent/model-probe" formmethod="post"
                                     name="probe_mode" value="real" class="ui-control">Реальный тест</button>
                         </div>
                         {% if probe_result %}
@@ -267,7 +277,7 @@
                         <details class="settings-member-actions">
                             <summary>Управлять доступом<span class="sr-only">: {{ member_name }}</span></summary>
                             <div class="settings-member-controls">
-                                <form method="post" action="/app/settings/members/{{ m.id }}/role" class="settings-role-form">
+                                <form method="post" action="/web/settings/members/{{ m.id }}/role" class="settings-role-form">
                                     <input type="hidden" name="_csrf" value="{{ csrf }}">
                                     <label for="member-role-{{ m.id }}-trigger" class="text-sm ui-muted">Роль участника</label>
                                     <div class="settings-inline-form">
@@ -281,12 +291,12 @@
                                 </form>
                                 {% if m_key != 'owner' %}
                                 <div class="settings-member-secondary">
-                                    <form method="post" action="/app/settings/members/{{ m.id }}/ai">
+                                    <form method="post" action="/web/settings/members/{{ m.id }}/ai">
                                         <input type="hidden" name="_csrf" value="{{ csrf }}">
                                         <input type="hidden" name="enabled" value="{{ '0' if m.ai_chat_enabled else '1' }}">
                                         <button class="ui-control">{{ 'Отключить AI' if m.ai_chat_enabled else 'Разрешить AI' }}</button>
                                     </form>
-                                    <form method="post" action="/app/settings/members/{{ m.id }}/disable" data-confirm="Отключить доступ участника {{ member_name }} к текущему пространству?">
+                                    <form method="post" action="/web/settings/members/{{ m.id }}/disable" data-confirm="Отключить доступ участника {{ member_name }} к текущему пространству?">
                                         <input type="hidden" name="_csrf" value="{{ csrf }}">
                                         <button class="ui-control settings-danger">Отключить доступ</button>
                                     </form>
@@ -309,20 +319,23 @@
                 {% endif %}
                 <div class="settings-join" data-team-join>
                     <p class="text-sm ui-muted">Пригласили в другую команду?</p>
-                    <a href="/app/invite" class="ui-control">Присоединиться по коду</a>
+                    <a href="/web/invite" class="ui-control">Присоединиться по коду</a>
                 </div>
 
             {# ── connections ────────────────────────────────────────────────── #}
             {% elif tab == 'connections' %}
+                {% if perms and perms.can('source', 'view') %}
+                <a class="ui-control inline-flex mt-4" href="/web/sources">Управление источниками сбора</a>
+                {% endif %}
                 <p class="mt-6 text-sm text-slate-600 dark:text-slate-400">
                     Личный доступ нужен для сбора закрытых сообществ и истории.
                     Сохранение данных не означает, что подключение проверено.
                 </p>
 
-                <div class="mt-4 grid grid-cols-1 items-start lg:grid-cols-2"
+                <div class="settings-connectors-grid mt-4 grid grid-cols-1 items-start lg:grid-cols-2"
                      data-p12-connectors="workspace-connectors">
                     {% for card in connections %}
-                        <section class="ui-card flex h-full flex-col"
+                        <section class="settings-connector-card ui-card flex h-full flex-col"
                                  id="conn-ws-{{ card.platform }}"
                                  data-connector-platform="{{ card.platform }}"
                                  aria-labelledby="conn-{{ card.platform }}">
@@ -337,10 +350,18 @@
                                 {% include 'web/_mail_connections.html' %}
                             {% elif card.platform == 'onec' %}
                                 <p class="mt-3 text-sm ui-muted">Публичные подключения 1С и разрешённые хосты активного пространства.</p>
-                                <a class="ui-control mt-3 inline-block" href="/app/settings/onec">Настроить 1С</a>
+                                <a class="ui-control mt-3 inline-block" href="/web/settings/onec">Настроить 1С</a>
                             {% elif card.platform == 'yandex_disk' %}
                                 {% include 'web/_yandex_disk_connections.html' %}
-                            {% elif card.platform not in ('vk', 'telegram') %}
+                            {% elif card.platform == 'mailru_cloud' %}
+                                {% include 'web/_mailru_cloud_connections.html' %}
+                            {% elif card.platform == 'local_gateway' %}
+                                <div class="settings-connector-notice mt-4" role="status">
+                                    <strong>Подключение с компьютера</strong>
+                                    <p class="mt-1">Локальный шлюз подключается через отдельное приложение для macOS или Windows с парным mTLS-сеансом.</p>
+                                    <p class="mt-2">Сейчас в веб-приложении нет безопасной формы сопряжения. Старый личный ключ здесь не используется и не проверяет доступ к шлюзу.</p>
+                                </div>
+                            {% elif card.platform not in ('vk', 'telegram', 'local_gateway') %}
                                 <p class="mt-3 text-xs text-amber-700 dark:text-amber-300">
                                     Адаптер и форма этого сервиса пока недоступны. Старый ключ не настраивает подключение
                                     пространства и не проверяет доступ к сервису.
@@ -351,7 +372,7 @@
                                 <p class="mt-3 text-xs text-slate-600 dark:text-slate-400">{{ card.status.detail }}</p>
                             {% endif %}
 
-                            {% if card.details is defined and card.details and card.platform != 'email' %}
+                            {% if card.details is defined and card.details and card.platform not in ('email', 'local_gateway') %}
                                 {# Facts an operator does not act on: collapsed so the card
                                    reads as "connect your account", not as a catalog dump. #}
                                 <details class="mt-3 text-xs">
@@ -377,25 +398,25 @@
 
                             <div class="mt-4 flex flex-wrap items-center gap-2">
                                 {% if card.platform == 'telegram' %}
-                                <a href="/app/settings/telegram-accounts" class="rounded-lg border px-4 py-2 text-sm">Мои авторизации и восстановление</a>
-                                <a href="/app/settings/telegram-accounts/workspace" class="rounded-lg border px-4 py-2 text-sm">Разрешения пространства и источники</a>
+                                <a href="/web/settings/telegram-accounts" class="rounded-lg border px-4 py-2 text-sm">Мои авторизации и восстановление</a>
+                                <a href="/web/settings/telegram-accounts/workspace" class="rounded-lg border px-4 py-2 text-sm">Разрешения пространства и источники</a>
                                 {% endif %}
                                 {# A healthy token needs no button at all: offering «войти заново»
                                    next to a token that renews itself is what trained people to
                                    log out for no reason. #}
                                 {% if card.is_oauth and card.status and card.status.state in ('missing', 'reauth') and card.status.can_connect %}
-                                    <a href="/app/connections/{{ card.platform }}/authorize"
+                                    <a href="/connections/{{ card.platform }}/authorize"
                                        class="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-500">
                                         {% if card.status.state == 'reauth' %}Войти заново{% else %}Подключить{% endif %}
                                     </a>
                                 {% elif card.is_oauth and card.status and card.status.state in ('connected', 'renewable', 'renewal_unverified') %}
-                                    <a href="/app/connections/{{ card.platform }}/authorize"
+                                    <a href="/connections/{{ card.platform }}/authorize"
                                        class="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
                                         Обновить доступ
                                     </a>
                                 {% endif %}
                                 {% if card.platform == 'vk' and card.status and card.status.state in ('connected', 'renewable', 'renewal_unverified') %}
-                                    <form method="post" action="/app/connections/{{ card.platform }}/disconnect" class="inline">
+                                    <form method="post" action="/connections/{{ card.platform }}/disconnect" class="inline">
                                         <input type="hidden" name="_csrf" value="{{ csrf }}">
                                         <button class="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
                                             Отключить
@@ -411,7 +432,7 @@
                                 <div class="mt-2 flex flex-wrap gap-2">
                                     <span>{{ row.label or row.kind }} · {{ 'активен' if row.is_active else 'отключён' }}</span>
                                     {% if row.is_active %}
-                                    <form method="post" action="/app/settings/credentials/{{ row.id }}/disable">
+                                    <form method="post" action="/web/settings/credentials/{{ row.id }}/disable">
                                         <input type="hidden" name="_csrf" value="{{ csrf }}">
                                         <button class="ui-control">Отключить старый ключ</button>
                                     </form>
@@ -425,7 +446,7 @@
                                deliberate escape hatch otherwise. Expanded when it is the
                                only route, so it is never hidden behind a click the user
                                does not know exists. #}
-                            {% if card.manual_kinds %}
+                            {% if card.manual_kinds and card.platform != 'local_gateway' %}
                                 {% set manual_open = not card.is_oauth or not card.status.is_configured or not card.rows %}
                                 <details class="mt-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/40 p-4" {% if manual_open %}open{% endif %}>
                                     <summary class="cursor-pointer text-xs text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200">
@@ -441,7 +462,7 @@
                                                 <span class="ml-1 font-mono text-slate-600 dark:text-slate-400">{{ row.kind }}</span>
                                             </span>
                                             {% if row.is_active %}
-                                                <form method="post" action="/app/settings/credentials/{{ row.id }}/disable" class="inline">
+                                                <form method="post" action="/web/settings/credentials/{{ row.id }}/disable" class="inline">
                                                     <input type="hidden" name="_csrf" value="{{ csrf }}">
                                                     <button class="text-xs text-slate-600 dark:text-slate-400 hover:text-rose-700 dark:hover:text-rose-300">Отключить</button>
                                                 </form>
@@ -450,7 +471,7 @@
                                             {% endif %}
                                         </div>
                                     {% endfor %}
-                                    <form method="post" action="/app/settings/credentials" class="mt-3 space-y-3">
+                                    <form method="post" action="/web/settings/credentials" class="mt-3 space-y-3">
                                         <input type="hidden" name="_csrf" value="{{ csrf }}">
                                         {% if card.manual_kinds | length > 1 %}
                                             {% set kind_options = [] %}
@@ -484,7 +505,7 @@
                             <h3 class="font-medium break-words">{{ ch.title or ch.channel_type or ch.platform or ch.channel_id }}</h3>
                             <p class="mt-1 text-sm ui-muted">{{ ch.channel_type or ch.platform or ch.channel_id }} · {{ 'Активен' if ch.is_active else 'Отключён' }} · {{ 'Получает дайджесты' if ch.is_digest_target else 'Без дайджестов' }}</p>
                         </div>
-                        <form method="post" action="/app/settings/channels/{{ ch.id }}" class="settings-inline-form items-center">
+                        <form method="post" action="/web/settings/channels/{{ ch.id }}" class="settings-inline-form items-center">
                             <input type="hidden" name="_csrf" value="{{ csrf }}">
                             {{ switch_toggle("is_digest_target", "Получать дайджесты", checked=ch.is_digest_target, disabled=not perms.can_manage_workspace(tenant.id if tenant else none)) }}
                             {% if perms.can_manage_workspace(tenant.id if tenant else none) %}<button class="ui-control">Сохранить</button>{% endif %}

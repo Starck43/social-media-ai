@@ -30,7 +30,28 @@ from app.agent.identity import (
     refresh_runtime_identity,
     resolve_runtime_identity,
     session_matches_identity,
+    task_conversation_owner,
 )
+
+
+def session_matches_conversation(session, identity) -> bool:
+    """A session this actor may use: their main chat or their own task chat.
+
+    Kept in the runtime, not in the identity module, because operators and tests
+    replace `session_matches_identity` here to stand in for a fresh re-check.
+    """
+    if session_matches_identity(session, identity):
+        return True
+    return bool(
+        session is not None
+        and getattr(session, "id", None)
+        and getattr(session, "is_active", False)
+        and getattr(session, "tenant_id", None) == identity.tenant_id
+        and getattr(session, "channel", None) == identity.channel
+        and task_conversation_owner(getattr(session, "chat_id", None)) == str(identity.chat_id)
+    )
+
+
 from app.agent.prompts import DEFAULT_SYSTEM_PROMPT
 from app.agent.tools import TOOL_REGISTRY, call_tool, to_openai_call, tool_specs
 from app.channels.base import Inbound
@@ -199,6 +220,99 @@ def _format_tool_result(name: str, result: Any) -> str:
         return str(result)
 
 
+# Confirmed task writes name their outcome in one owner-facing sentence. The
+# task row carries its own `status` (todo/in_progress/done) and a tool name;
+# neither belongs in the chat next to a completed action.
+_WORK_TASK_RECEIPTS = {
+    "work_task_create": "задача создана",
+    "work_task_edit": "задача обновлена",
+    "work_task_editor_draft": "черновик настроек сохранён",
+    "work_task_publish": "план выполнения сохранён",
+    "work_task_complete": "работа по задаче завершена",
+    "work_task_close": "задача закрыта",
+    "work_task_reopen": "задача открыта",
+    "work_task_schedule": "расписание обновлено",
+    "work_task_delete": "задача удалена",
+    "work_task_decide": "решение сохранено",
+    "work_task_run": "запуск запрошен",
+}
+# A confirmed write that leaves a task card worth returning to; a launch or a
+# deletion does not, so neither offers the return.
+TASK_SAVE_TOOLS = frozenset(_WORK_TASK_RECEIPTS) - {"work_task_run", "work_task_delete"}
+_WORK_TASK_ACTIONS = {
+    "work_task_get": "прочитать задачу",
+    "work_task_preview": "проверить план задачи",
+    "work_task_create": "создать задачу",
+    "work_task_edit": "обновить задачу",
+    "work_task_editor_draft": "сохранить черновик настроек",
+    "work_task_publish": "сохранить план выполнения",
+    "work_task_complete": "завершить задачу",
+    "work_task_close": "закрыть задачу",
+    "work_task_reopen": "открыть задачу",
+    "work_task_schedule": "изменить расписание",
+    "work_task_delete": "удалить задачу",
+    "work_task_decide": "сохранить решение",
+    "work_task_run": "запустить задачу",
+}
+_WORK_TASK_ERROR_REASONS = {
+    "work_task_unavailable": "задача недоступна",
+    "work_task_denied": "нет прав на изменение этой задачи",
+    "work_task_stale": "задача изменилась — обновите данные и повторите",
+    "work_task_invalid_request": "проверьте поля и повторите",
+}
+# `call_tool` re-raises the toolset's English envelope; map it back to its code.
+_WORK_TASK_ERRORS_BY_MESSAGE = {
+    "Work task unavailable": "work_task_unavailable",
+    "Permission denied": "work_task_denied",
+    "The task changed; reload it": "work_task_stale",
+    "Invalid work task request": "work_task_invalid_request",
+}
+
+
+def _work_task_done_line(name: str, result: dict) -> str:
+    receipt = _WORK_TASK_RECEIPTS.get(name, "действие по задаче выполнено")
+    title = result.get("title")
+    if name in {"work_task_create", "work_task_edit"} and isinstance(title, str) and title.strip():
+        return f"Готово · {receipt}: «{title.strip()}»"
+    return f"Готово · {receipt}"
+
+
+def _work_task_error_line(name: str, result: dict) -> str:
+    action = _WORK_TASK_ACTIONS.get(name, "выполнить действие")
+    reason = _WORK_TASK_ERROR_REASONS.get(str(result.get("code") or ""), "повторите действие или уточните запрос")
+    return f"Не удалось · {action}: {reason}"
+
+
+def _tool_failure_line(name: str, error: BaseException) -> str:
+    """A task tool's bounded error, without the tool id in the transcript.
+
+    `call_tool` turns a handler's `{error, code}` envelope into a `ToolError`
+    whose text is the English message. For task tools that text already has a
+    Russian owner-facing equivalent; other tools keep their existing line.
+    """
+    if name.startswith("work_task_"):
+        code = _WORK_TASK_ERRORS_BY_MESSAGE.get(str(error))
+        return _work_task_error_line(name, {"code": code} if code else {})
+    return f"Ошибка выполнения {name}: {error}"
+
+
+def _saved_task_marker(name: str, args: dict, result: Any) -> dict | None:
+    """What the drawer needs to offer the task card after one successful write."""
+    if name not in TASK_SAVE_TOOLS or not isinstance(result, dict) or result.get("error"):
+        return None
+    # A create names the new task in its result; every other write names it in
+    # its arguments. Neither value is trusted for authorization, only for the
+    # link the owner already owns.
+    candidate = args.get("task_id", result.get("task_id", result.get("id")))
+    try:
+        task_id = int(candidate)
+    except (TypeError, ValueError):
+        return None
+    if task_id <= 0:
+        return None
+    return {"task_id": task_id, "at": datetime.now(timezone.utc).isoformat()}
+
+
 def _done_line(name: str, result: Any, body: str) -> str:
     """One line for a confirmed action: what happened, or the error itself.
 
@@ -206,6 +320,10 @@ def _done_line(name: str, result: Any, body: str) -> str:
     model as the tool row, so the answer can build on it without the owner
     reading the payload first.
     """
+    if isinstance(result, dict) and name.startswith("work_task_"):
+        if result.get("error"):
+            return _work_task_error_line(name, result)
+        return _work_task_done_line(name, result)
     status = result.get("status") if isinstance(result, dict) else None
     if isinstance(status, str) and status:
         labels = {
@@ -215,9 +333,11 @@ def _done_line(name: str, result: Any, body: str) -> str:
             "saved": "сохранено",
             "sent": "отправлено",
         }
+        scen = result.get("scenario")
+        task_val = result.get("task")
         subject = (
-            (result.get("scenario") or {}).get("name")
-            or (result.get("task") or {}).get("name")
+            (scen.get("name") if isinstance(scen, dict) else scen)
+            or (task_val.get("name") if isinstance(task_val, dict) else None)
             or result.get("name")
             or ""
         )
@@ -331,9 +451,28 @@ def _human_task_update(args: dict) -> str:
     return f"изменить задачу «{args.get('name')}» — {detail}"
 
 
+def _human_work_task_edit(args: dict) -> str:
+    changes = args.get("changes") if isinstance(args.get("changes"), dict) else {}
+    parts = []
+    if changes.get("title"):
+        parts.append(f"название «{changes['title']}»")
+    if changes.get("description") is not None:
+        parts.append("описание")
+    if changes.get("priority"):
+        parts.append(f"приоритет «{changes['priority']}»")
+    if changes.get("status"):
+        parts.append(f"статус «{changes['status']}»")
+    detail = ", ".join(parts) if parts else "параметры задачи"
+    return f"обновить задачу №{args.get('task_id')} ({detail})"
+
+
 def _human_confirmation(name: str, args: dict) -> str:
     """One human sentence describing what a confirmed write tool will do."""
     renderers = {
+        "work_task_create": lambda a: f"создать задачу «{(a.get('task') or {}).get('title') or ''}»",
+        "work_task_edit": lambda a: _human_work_task_edit(a),
+        "work_task_editor_draft": lambda a: f"сохранить черновик настроек задачи №{a.get('task_id')}",
+        "work_task_publish": lambda a: f"сохранить план выполнения задачи №{a.get('task_id')}",
         "source_add": lambda a: (
             f"добавить источник «{a.get('name') or a.get('external_id')}» — "
             f"{_PLATFORM_LABELS.get(str(a.get('platform')).lower(), a.get('platform') or '?')}, "
@@ -487,13 +626,14 @@ async def handle_web_message(
     role_codename: str | None = None,
     attachments: list[dict[str, Any]] | None = None,
     confirm_large_attachments: bool = False,
+    conversation_chat_id: str | None = None,
 ) -> Optional[str]:
     """Run one agent turn for a browser message in the given workspace.
 
     The web UI already knows both halves of `Resolution` — `TenantUIMiddleware`
     resolved the workspace from the web membership and the role from
     `tenant_users` — while `resolve_inbound` only knows chats that a messenger
-    binding created. Reusing it here would force every `/app/chat` request
+    binding created. Reusing it here would force every `/chat` request
     through an invite-code handshake it does not need.
 
     Everything after the resolution is the shared path: the same session row
@@ -519,6 +659,11 @@ async def handle_web_message(
     if injection_error:
         return injection_error
 
+    # A task conversation is a selector for the transcript, never the actor:
+    # it must belong to this signed-in user and the turn still runs as them.
+    if conversation_chat_id is not None and task_conversation_owner(conversation_chat_id) != str(user_id):
+        raise PermissionError("Conversation does not belong to this user")
+
     resolution = Resolution(
         tenant_id=tenant_id,
         channel=WEB_CHANNEL,
@@ -534,10 +679,16 @@ async def handle_web_message(
         text=text,
         attachments=attachment_list,
         confirm_large_attachments=bool(confirm_large_attachments),
+        conversation_chat_id=conversation_chat_id,
     )
 
     with tenant_scope(tenant_id):
         return await _handle_in_tenant(inbound, resolution)
+
+
+def _conversation_chat_id(inbound: Inbound) -> str:
+    """The authorized conversation to render; the actor may stay in its own chat."""
+    return getattr(inbound, "conversation_chat_id", None) or str(inbound.chat_id)
 
 
 async def web_session_id(user_id: int) -> Optional[int]:
@@ -592,11 +743,11 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
 
         session = await agent_sessions.get_or_create(
             channel=inbound.channel,
-            chat_id=str(inbound.chat_id),
+            chat_id=_conversation_chat_id(inbound),
             kind="channel" if getattr(inbound, "is_channel_post", False) else "private",
             is_owner=identity.is_owner,
         )
-        if session_matches_identity(session, identity):
+        if session_matches_conversation(session, identity):
             await session.append("user", text)
             await session.append("assistant", injection_error)
             await session.touch()
@@ -628,16 +779,16 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
 
     session = await agent_sessions.get_or_create(
         channel=inbound.channel,
-        chat_id=str(inbound.chat_id),
+        chat_id=_conversation_chat_id(inbound),
         kind="channel" if getattr(inbound, "is_channel_post", False) else "private",
         is_owner=identity.is_owner,
     )
-    if not session_matches_identity(session, identity):
+    if not session_matches_conversation(session, identity):
         logger.error(f"Failed to create agent session for {inbound.channel}:{inbound.chat_id}")
         return "Не удалось открыть сессию агента."
 
     fresh = await refresh_runtime_identity(identity)
-    if fresh is None or not fresh.ai_chat_enabled or not session_matches_identity(session, fresh):
+    if fresh is None or not fresh.ai_chat_enabled or not session_matches_conversation(session, fresh):
         return "Доступ к рабочему пространству изменился. Запрос остановлен."
     identity = fresh
 
@@ -730,10 +881,16 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
                 # The owner pressed a button; they do not need the tool's raw
                 # JSON echoed back as a message before the model's answer.
                 seed = _done_line(pending["name"], result, body)
+                marker = _saved_task_marker(pending["name"], pending.get("args") or {}, result)
+                if marker is not None:
+                    # The task conversation reads this once after the turn and
+                    # offers the return to the task card. It is not an authority
+                    # for anything else, so a stale marker changes no data.
+                    await _patch_session_state(session, {"task_saved": marker})
             except Exception as e:  # noqa: BLE001
                 _log_runtime_failure(logging.WARNING, "agent_confirmed_tool_failed", e)
                 body = str(e)
-                seed = f"Ошибка выполнения {pending['name']}: {e}"
+                seed = _tool_failure_line(pending["name"], e)
             # Overwrite the staged «Требуется подтверждение» tool row so a
             # resumed model loop sees the tool as executed, not still pending.
             await _write_tool_result(session, pending, body)
@@ -744,6 +901,16 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
             # instead of waiting for the next message.
             messages = await _build_messages(session, identity)
             return await _run_tool_loop(session, messages, tool_specs_for(identity), limit, identity, seed_reply=seed)
+        if text.strip().casefold() == "покажи данные":
+            if isinstance(pending.get("authorization"), dict) and not pending_actor_matches(pending, identity):
+                return "Это подтверждение относится к другому пользователю."
+            await session.append("user", text)
+            payload = _format_tool_result(pending.get("name") or "", pending.get("args") or {})
+            prompt = _human_confirmation(pending.get("name") or "", pending.get("args") or {})
+            reply = f"Параметры действия:\n```json\n{payload}\n```\n\n{prompt}"
+            await session.append("assistant", reply)
+            await session.touch()
+            return reply
         if is_confirmation_verdict(text, agree=False):
             if isinstance(pending.get("authorization"), dict) and not pending_actor_matches(pending, identity):
                 return "Это подтверждение относится к другому пользователю."
@@ -982,7 +1149,7 @@ async def _dispatch_or_stage(
     if not isinstance(args, dict) or any(not isinstance(key, str) for key in args):
         return "Некорректные аргументы инструмента.", False
     fresh = await refresh_runtime_identity(identity)
-    if fresh is None or not fresh.ai_chat_enabled or not session_matches_identity(session, fresh):
+    if fresh is None or not fresh.ai_chat_enabled or not session_matches_conversation(session, fresh):
         return "Доступ изменился. Инструмент не выполнен.", True
     with permission_scope(fresh.user, is_owner=fresh.is_owner, member_grants=fresh.member_grants):
         if spec.required_permission is not None:
@@ -1019,6 +1186,8 @@ async def _dispatch_or_stage(
             return _format_tool_result(name, result), False
         except Exception as e:  # existing handler-error semantics; global redaction is separate
             _log_runtime_failure(logging.WARNING, "agent_tool_failed", e)
+            if name.startswith("work_task_"):
+                return _tool_failure_line(name, e), False
             return f"Tool error: {e}", False
 
 
@@ -1040,7 +1209,7 @@ async def _run_tool_loop(
     reply: Optional[str] = seed_reply
     for _iteration in range(max(1, settings.AGENT_MAX_ITERATIONS)):
         fresh = await refresh_runtime_identity(identity)
-        if fresh is None or not fresh.ai_chat_enabled or not session_matches_identity(session, fresh):
+        if fresh is None or not fresh.ai_chat_enabled or not session_matches_conversation(session, fresh):
             denied = "Доступ к рабочему пространству изменился. Запрос остановлен."
             await session.append("assistant", denied)
             return _join_replies(reply, denied)
@@ -1118,12 +1287,11 @@ async def _run_tool_loop(
             messages.append({"role": "tool", "tool_call_id": call.get("id"), "content": tool_output})
 
         if stop_loop:
-            # A staged confirmation is the turn's answer. The provider sent no
-            # text (`content` is empty) and the question lives in the tool
-            # result, which the transcript never renders — so the owner would
-            # see an empty reply. Persist the question as the assistant line.
-            staged_text = stop_output if not content else ""
-            if staged_text:
+            # A staged confirmation is the turn's answer. Persist both any brief
+            # lead-in content and the confirmation question on assistant_row so
+            # reloaded web transcripts never lose the prompt or its buttons.
+            staged_text = _join_replies(content, stop_output)
+            if staged_text and staged_text != content:
                 await _write_staged_reply(assistant_row, staged_text)
             reply = _join_replies(reply, stop_output)
             break

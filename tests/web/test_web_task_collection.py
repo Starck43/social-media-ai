@@ -22,8 +22,9 @@ from httpx import ASGITransport, AsyncClient
 from app.core.tenant_context import tenant_scope
 from app.main import create_application
 from app.models import AgentScenario, AgentTask, Platform, Source, User
-from app.models.managers.tenant_manager import TenantUserManager, tenants
+from app.models.managers.tenant_manager import TenantUserManager
 from app.types import SourceType
+from tests.shared.account_cleanup import purge_account  # noqa: E402
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -60,9 +61,9 @@ async def _csrf(client: AsyncClient, path: str) -> str:
 
 async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
     username = _name(prefix)
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -130,8 +131,10 @@ async def _cleanup(user: User, tenant_id: int, *rows) -> None:
     with tenant_scope(bypass=True):
         for model, row in rows:
             await model.objects.delete(id=row.id)
-    await User.objects.delete_user(user.id)
-    await tenants.delete_by_id(tenant_id)
+    # The fixture account sponsors its workspace; purge_account follows the
+    # accepted teardown order (payer consents, audit events, tenant, tariff,
+    # account).
+    await purge_account(user.id)
 
 
 @pytest.fixture
@@ -189,9 +192,9 @@ async def test_create_stores_the_canonical_collection_block(client: AsyncClient)
     try:
         scenario = await _make_scenario(tenant_id)
         name = _name("collect")
-        csrf = await _csrf(client, "/app/tasks")
+        csrf = await _csrf(client, "/tasks")
         resp = await client.post(
-            "/app/tasks",
+            "/tasks",
             data={
                 "name": name,
                 "job_type": "analyze",
@@ -229,7 +232,7 @@ async def test_edit_page_round_trips_the_collection_block(client: AsyncClient) -
             },
             scenario_id=scenario.id,
         )
-        page = await client.get(f"/app/tasks/{task.id}/edit")
+        page = await client.get(f"/tasks/{task.id}/edit")
         assert page.status_code == 200
         assert 'name="collection_configured" value="1"' in page.text
         # The author city is no longer part of the form: only the population
@@ -297,9 +300,9 @@ async def test_update_rewrites_and_clears_the_block(client: AsyncClient) -> None
             },
             scenario_id=scenario.id,
         )
-        csrf = await _csrf(client, f"/app/tasks/{task.id}/edit")
+        csrf = await _csrf(client, f"/tasks/{task.id}/edit")
         resp = await client.post(
-            f"/app/tasks/{task.id}",
+            f"/tasks/{task.id}",
             data={
                 "name": task.name,
                 "job_type": "analyze",
@@ -341,9 +344,9 @@ async def test_update_rewrites_and_clears_the_block(client: AsyncClient) -> None
         assert "city" not in block["discovery"]
 
         # Switching away from analysis drops the block entirely.
-        csrf = await _csrf(client, f"/app/tasks/{task.id}/edit")
+        csrf = await _csrf(client, f"/tasks/{task.id}/edit")
         resp = await client.post(
-            f"/app/tasks/{task.id}",
+            f"/tasks/{task.id}",
             data={
                 "name": task.name,
                 "job_type": "digest",
@@ -372,9 +375,9 @@ async def test_malformed_collection_fails_the_save(client: AsyncClient) -> None:
             "collection": EXPECTED_COLLECTION,
         }
         task = await _make_task(tenant_id, payload=stored, scenario_id=scenario.id)
-        csrf = await _csrf(client, f"/app/tasks/{task.id}/edit")
+        csrf = await _csrf(client, f"/tasks/{task.id}/edit")
         resp = await client.post(
-            f"/app/tasks/{task.id}",
+            f"/tasks/{task.id}",
             data={
                 "name": task.name,
                 "job_type": "analyze",
@@ -392,9 +395,9 @@ async def test_malformed_collection_fails_the_save(client: AsyncClient) -> None:
         assert updated.payload["collection"] == EXPECTED_COLLECTION
 
         # An unsupported content type is rejected the same way.
-        csrf = await _csrf(client, f"/app/tasks/{task.id}/edit")
+        csrf = await _csrf(client, f"/tasks/{task.id}/edit")
         resp = await client.post(
-            f"/app/tasks/{task.id}",
+            f"/tasks/{task.id}",
             data={
                 "name": task.name,
                 "job_type": "analyze",
@@ -413,9 +416,9 @@ async def test_malformed_collection_fails_the_save(client: AsyncClient) -> None:
 
         # A non-integer population-city id is a parser code, shown to the
         # operator instead of silently collecting the wrong population.
-        csrf = await _csrf(client, f"/app/tasks/{task.id}/edit")
+        csrf = await _csrf(client, f"/tasks/{task.id}/edit")
         resp = await client.post(
-            f"/app/tasks/{task.id}",
+            f"/tasks/{task.id}",
             data={
                 "name": task.name,
                 "job_type": "analyze",
@@ -457,7 +460,7 @@ async def test_no_js_save_keeps_targets_dates_and_collection(client: AsyncClient
             },
             scenario_id=scenario.id,
         )
-        page = await client.get(f"/app/tasks/{task.id}/edit")
+        page = await client.get(f"/tasks/{task.id}/edit")
         assert page.status_code == 200
         # Server-rendered values are what a no-JS submission carries; the
         # attribute order inside the tag is not part of that contract.
@@ -468,9 +471,9 @@ async def test_no_js_save_keeps_targets_dates_and_collection(client: AsyncClient
         assert "Редактор требует JavaScript" not in page.text
         assert 'disabled class="m-0 min-w-0' not in page.text
 
-        csrf = await _csrf(client, f"/app/tasks/{task.id}/edit")
+        csrf = await _csrf(client, f"/tasks/{task.id}/edit")
         resp = await client.post(
-            f"/app/tasks/{task.id}",
+            f"/tasks/{task.id}",
             data={
                 "name": task.name,
                 "job_type": "analyze",
@@ -519,7 +522,7 @@ async def test_source_picker_groups_by_type_and_hides_foreign_task_sources(clien
         own_search = await _make_source(tenant_id, "Own query", SourceType.SEARCH, owner_task_id=task.id)
         foreign_search = await _make_source(tenant_id, "Other query", SourceType.SEARCH, owner_task_id=other_task.id)
 
-        page = await client.get(f"/app/tasks/{task.id}/edit")
+        page = await client.get(f"/tasks/{task.id}/edit")
         assert page.status_code == 200
         # Grouped by source type: the type label is a heading in the fallback.
         assert "Группа" in page.text
@@ -531,7 +534,7 @@ async def test_source_picker_groups_by_type_and_hides_foreign_task_sources(clien
         # Another task's query lane is not part of this page at all.
         assert "Other query" not in page.text
 
-        create_page = await client.get("/app/tasks")
+        create_page = await client.get("/tasks")
         assert create_page.status_code == 200
         assert "Group source" in create_page.text
         assert "Own query" not in create_page.text

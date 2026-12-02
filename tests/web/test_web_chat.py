@@ -1,10 +1,10 @@
-"""`/app/chat` — the browser surface of the same agent (stage F).
+"""`/chat` — the browser surface of the same agent (stage F).
 
 The page is a transport, not a second brain: `handle_web_message` runs the
 shared turn, so what matters here is the wiring, not the model. The tests
 below pin the three things that would otherwise drift:
 
-* **one conversation, one session** — the transcript rendered on `/app/chat` is
+* **one conversation, one session** — the transcript rendered on `/chat` is
   the messenger session's, keyed `channel='web'` per user, so `/stop` from
   Telegram clears the same history.
 * **no page-open side effects** — merely visiting must not create a session row
@@ -28,7 +28,8 @@ from app.main import create_application
 from app.models import User
 from app.models.managers.agent_message_manager import agent_messages
 from app.models.managers.agent_session_manager import agent_sessions
-from app.models.managers.tenant_manager import TenantUserManager, tenants
+from app.models.managers.tenant_manager import TenantUserManager
+from tests.shared.account_cleanup import purge_account  # noqa: E402
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 GREETING = "Спросите агента о ваших данных"
@@ -61,9 +62,9 @@ def _name(prefix: str) -> str:
 async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
     """Sign up: the new user owns a fresh workspace (membership role `owner`)."""
     username = _name(prefix)
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -81,13 +82,14 @@ async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
 
 async def _drop(user: User | None, tenant_id: int | None) -> None:
     if user is not None:
-        await User.objects.delete_user(user.id)
-    if tenant_id is not None:
-        await tenants.delete_by_id(tenant_id)
+        # Fixture accounts sponsor their workspace; purge_account follows the
+        # accepted teardown order (payer consents, audit events, tenant,
+        # tariff, account).
+        await purge_account(user.id)
 
 
 async def test_opening_the_page_creates_no_session() -> None:
-    """Visiting `/app/chat` must be free: no session row, no LLM call.
+    """Visiting `/chat` must be free: no session row, no LLM call.
 
     Otherwise every page view would burn a turn (and daily budget) for someone
     who has not asked anything yet.
@@ -95,7 +97,7 @@ async def test_opening_the_page_creates_no_session() -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "ChatOpen")
         try:
-            page = await client.get("/app/chat")
+            page = await client.get("/chat")
             assert page.status_code == 200
             assert GREETING in page.text, "empty state invites the first question"
 
@@ -120,7 +122,7 @@ async def test_the_page_ships_the_markdown_renderer() -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "ChatMd")
         try:
-            page = await client.get("/app/chat")
+            page = await client.get("/chat")
             assert page.status_code == 200
             assert "marked.min.js" in page.text, "marked.js never reaches the browser"
             assert "marked.setOptions" in page.text, "marked loads but is never configured"
@@ -168,8 +170,8 @@ async def test_a_sent_message_becomes_the_transcript(monkeypatch: pytest.MonkeyP
         user, tenant_id = await _register(client, "ChatSend")
         session_id = None
         try:
-            token = await _csrf(client, "/app/chat")
-            resp = await client.post("/app/chat", data={"text": "Покажи дашборд", "_csrf": token})
+            token = await _csrf(client, "/chat")
+            resp = await client.post("/chat", data={"text": "Покажи дашборд", "_csrf": token})
             assert resp.status_code == 200
 
             # The turn ran as this workspace, with this user's platform role.
@@ -177,7 +179,7 @@ async def test_a_sent_message_becomes_the_transcript(monkeypatch: pytest.MonkeyP
 
             # The page answers inline — no redirect, no polling a job.
             assert "Первый ответ" in resp.text
-            assert resp.url.path == "/app/chat"
+            assert resp.url.path == "/chat"
 
             with tenant_scope(bypass=True):
                 session = await agent_sessions.get(channel=WEB_CHANNEL, chat_id=str(user.id))
@@ -219,7 +221,7 @@ async def test_the_transcript_is_the_same_one_the_messenger_sees() -> None:
                     content="Ответ из мессенджера",
                 )
 
-            page = await client.get("/app/chat")
+            page = await client.get("/chat")
             assert page.status_code == 200
             assert "Вопрос из мессенджера" in page.text
             assert "Ответ из мессенджера" in page.text
@@ -260,7 +262,7 @@ async def test_a_bubble_renders_the_message_without_template_whitespace() -> Non
                     content="Ответ:\n    отступ внутри сообщения",
                 )
 
-            page = await client.get("/app/chat")
+            page = await client.get("/chat")
             assert page.status_code == 200
 
             # Messages travel client-side: `window.__chatMessages` (JSON) is fed
@@ -301,9 +303,9 @@ async def test_a_member_does_not_inherit_the_owner_conversation() -> None:
             owner, tenant_id = await _register(c, "ChatOwn")
 
             username = _name("ChatMembr")
-            token = await _csrf(c, "/app/register")
+            token = await _csrf(c, "/register")
             resp = await c.post(
-                "/app/register",
+                "/register",
                 data={
                     "username": username,
                     "email": f"{username}@example.com",
@@ -327,9 +329,9 @@ async def test_a_member_does_not_inherit_the_owner_conversation() -> None:
             await agent_messages.append(session_id=session.id, role="user", content="Секрет владельца")
 
         async with await _client() as m:
-            token = await _csrf(m, "/app/login")
-            await m.post("/app/login", data={"username": member.username, "password": PASSWORD, "_csrf": token})
-            page = await m.get("/app/chat")
+            token = await _csrf(m, "/login")
+            await m.post("/login", data={"username": member.username, "password": PASSWORD, "_csrf": token})
+            page = await m.get("/chat")
             assert page.status_code == 200
             assert "Секрет владельца" not in page.text, "a member must not read another user's transcript"
     finally:
@@ -361,10 +363,10 @@ async def test_an_empty_question_is_a_no_op() -> None:
         async with await _client() as client:
             user, tenant_id = await _register(client, "ChatEmpty")
             try:
-                token = await _csrf(client, "/app/chat")
-                resp = await client.post("/app/chat", data={"text": "   ", "_csrf": token})
+                token = await _csrf(client, "/chat")
+                resp = await client.post("/chat", data={"text": "   ", "_csrf": token})
                 assert resp.status_code == 200
-                assert resp.url.path == "/app/chat"
+                assert resp.url.path == "/chat"
                 assert seen == [], "a blank message must not reach the agent"
 
                 with tenant_scope(bypass=True):
@@ -378,7 +380,7 @@ async def test_a_stale_csrf_token_is_refused(client_free: None = None) -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "ChatCsrf")
         try:
-            resp = await client.post("/app/chat", data={"text": "взлом", "_csrf": "подделка"})
+            resp = await client.post("/chat", data={"text": "взлом", "_csrf": "подделка"})
             assert "Сессия истекла" in resp.text
         finally:
             await _drop(user, tenant_id)

@@ -75,5 +75,5 @@ def test_read_only_member_has_no_create_edit_or_network_buttons():
         )
     ]
     html = environment().get_template("web/settings.html").render(**ctx)
-    assert 'action="/app/settings/workspace-connections' not in html
+    assert 'action="/settings/workspace-connections' not in html
     assert "владелец, соадминистратор и менеджер" in html

@@ -19,6 +19,7 @@ from app.core.tenant_context import tenant_scope
 from app.main import create_application
 from app.models import AgentScenario, AgentTask, User
 from app.models.managers.tenant_manager import TenantUserManager, tenants
+from tests.shared.account_cleanup import purge_account  # noqa: E402
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -42,9 +43,9 @@ async def _csrf(client: AsyncClient, path: str) -> str:
 
 async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
     username = _name(prefix)
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -92,7 +93,7 @@ async def _delete(task: AgentTask, scenario: AgentScenario, user: User, tenant_i
     with tenant_scope(bypass=True):
         await AgentTask.objects.delete(id=task.id)
         await AgentScenario.objects.delete(id=scenario.id)
-    await User.objects.delete_user(user.id)
+    await purge_account(user.id)
     await tenants.delete_by_id(tenant_id)
 
 
@@ -119,7 +120,7 @@ async def test_edit_page_renders_targets_for_the_bound_scenario(client: AsyncCli
             scenario_id=scenario.id,
             payload={"cli_dates": {"start_date": "2026-09-01"}, "brands": ["Coca Cola"]},
         )
-        page = await client.get(f"/app/tasks/{task.id}/edit")
+        page = await client.get(f"/tasks/{task.id}/edit")
         assert page.status_code == 200
 
         assert f'"{scenario.id}": ["brand_mentions", "keywords"]' in page.text
@@ -160,9 +161,9 @@ async def test_update_round_trips_target_values(client: AsyncClient) -> None:
     try:
         scenario = await _make_scenario(tenant_id, ["brand_mentions", "keywords"])
         task = await _make_task(tenant_id, scenario_id=scenario.id)
-        csrf = await _csrf(client, f"/app/tasks/{task.id}/edit")
+        csrf = await _csrf(client, f"/tasks/{task.id}/edit")
         resp = await client.post(
-            f"/app/tasks/{task.id}",
+            f"/tasks/{task.id}",
             data={
                 "name": task.name,
                 "job_type": "analyze",
@@ -208,9 +209,9 @@ async def test_update_clears_emptied_target_and_warns_about_missing_ones(client:
             scenario_id=scenario.id,
             payload={"cli_dates": {"start_date": "2026-09-01"}, "brands": ["Old brand"]},
         )
-        csrf = await _csrf(client, f"/app/tasks/{task.id}/edit")
+        csrf = await _csrf(client, f"/tasks/{task.id}/edit")
         resp = await client.post(
-            f"/app/tasks/{task.id}",
+            f"/tasks/{task.id}",
             data={
                 "name": task.name,
                 "job_type": "analyze",
@@ -245,10 +246,10 @@ async def test_collect_ignores_forged_repeat_flags_and_clears_legacy_flags(clien
             scenario_id=scenario.id,
             payload={"cli_dates": {"start_date": "2026-09-01"}, "force_reanalyze": True},
         )
-        csrf = await _csrf(client, f"/app/tasks/{task.id}/edit")
+        csrf = await _csrf(client, f"/tasks/{task.id}/edit")
 
         resp = await client.post(
-            f"/app/tasks/{task.id}",
+            f"/tasks/{task.id}",
             data={
                 "name": task.name,
                 "job_type": "collect",
@@ -268,9 +269,9 @@ async def test_collect_ignores_forged_repeat_flags_and_clears_legacy_flags(clien
         assert "force_refresh" not in updated.payload
         assert "force_reanalyze" not in updated.payload
 
-        csrf = await _csrf(client, f"/app/tasks/{task.id}/edit")
+        csrf = await _csrf(client, f"/tasks/{task.id}/edit")
         resp = await client.post(
-            f"/app/tasks/{task.id}",
+            f"/tasks/{task.id}",
             data={
                 "name": task.name,
                 "job_type": "collect",
@@ -304,7 +305,7 @@ async def test_tasks_page_add_modal_offers_targets_and_digest_params(client: Asy
     scenario = None
     try:
         scenario = await _make_scenario(tenant_id, ["brand_mentions"])
-        page = await client.get("/app/tasks")
+        page = await client.get("/tasks")
         assert page.status_code == 200
 
         assert 'x-data="addTaskForm()"' in page.text
@@ -329,7 +330,7 @@ async def test_tasks_page_add_modal_offers_targets_and_digest_params(client: Asy
         if scenario is not None:
             with tenant_scope(bypass=True):
                 await AgentScenario.objects.delete(id=scenario.id)
-        await User.objects.delete_user(user.id)
+        await purge_account(user.id)
         await tenants.delete_by_id(tenant_id)
 
 
@@ -345,10 +346,10 @@ async def test_create_stores_targets_for_the_bound_scenario(client: AsyncClient)
     scenario = created = None
     try:
         scenario = await _make_scenario(tenant_id, ["brand_mentions", "keywords"])
-        csrf = await _csrf(client, "/app/tasks")
+        csrf = await _csrf(client, "/tasks")
         name = _name("task")
         resp = await client.post(
-            "/app/tasks",
+            "/tasks",
             data={
                 "name": name,
                 "job_type": "collect",
@@ -382,9 +383,9 @@ async def test_create_stores_targets_for_the_bound_scenario(client: AsyncClient)
         if scenario is not None:
             with tenant_scope(bypass=True):
                 await AgentScenario.objects.delete(id=scenario.id)
-        with tenant_scope(bypass=True):
-            await User.objects.delete_user(user.id)
-            await tenants.delete_by_id(tenant_id)
+        # Fixture account sponsors its workspace; purge_account follows the
+        # accepted teardown order.
+        await purge_account(user.id)
 
 
 @pytest.mark.tenancy
@@ -395,10 +396,10 @@ async def test_legacy_collect_creation_becomes_unified_analysis_and_warns(client
     scenario = created = None
     try:
         scenario = await _make_scenario(tenant_id, ["brand_mentions"])
-        csrf = await _csrf(client, "/app/tasks")
+        csrf = await _csrf(client, "/tasks")
         name = _name("task")
         resp = await client.post(
-            "/app/tasks",
+            "/tasks",
             data={
                 "name": name,
                 "job_type": "collect",
@@ -424,7 +425,7 @@ async def test_legacy_collect_creation_becomes_unified_analysis_and_warns(client
             with tenant_scope(bypass=True):
                 await AgentScenario.objects.delete(id=scenario.id)
         with tenant_scope(bypass=True):
-            await User.objects.delete_user(user.id)
+            await purge_account(user.id)
             await tenants.delete_by_id(tenant_id)
 
 
@@ -435,10 +436,10 @@ async def test_create_digest_task_stores_grouping_params(client: AsyncClient) ->
     scenario = created = None
     try:
         scenario = await _make_scenario(tenant_id, ["themes"])
-        csrf = await _csrf(client, "/app/tasks")
+        csrf = await _csrf(client, "/tasks")
         name = _name("task")
         resp = await client.post(
-            "/app/tasks",
+            "/tasks",
             data={
                 "name": name,
                 "job_type": "digest",
@@ -466,7 +467,7 @@ async def test_create_digest_task_stores_grouping_params(client: AsyncClient) ->
             with tenant_scope(bypass=True):
                 await AgentScenario.objects.delete(id=scenario.id)
         with tenant_scope(bypass=True):
-            await User.objects.delete_user(user.id)
+            await purge_account(user.id)
             await tenants.delete_by_id(tenant_id)
 
 
@@ -521,7 +522,7 @@ async def test_a_stale_edit_form_cannot_activate_a_task_whose_source_is_gone(cli
             await AgentTaskManager().set_sources(task.id, [source.id, surviving_source.id])
 
         # The page the operator still has open: it carries the source id.
-        csrf = await _csrf(client, f"/app/tasks/{task.id}/edit")
+        csrf = await _csrf(client, f"/tasks/{task.id}/edit")
 
         # Another tab (or the sources page) deletes that source meanwhile.
         await _delete_workspace_source(tenant_id, source.id)
@@ -529,7 +530,7 @@ async def test_a_stale_edit_form_cannot_activate_a_task_whose_source_is_gone(cli
             assert await Source.objects.get(id=source.id) is None
 
         resp = await client.post(
-            f"/app/tasks/{task.id}",
+            f"/tasks/{task.id}",
             data={
                 "name": _name("renamed"),
                 "job_type": "collect",
@@ -562,7 +563,7 @@ async def test_a_stale_edit_form_cannot_activate_a_task_whose_source_is_gone(cli
         if scenario is not None:
             with tenant_scope(bypass=True):
                 await AgentScenario.objects.delete(id=scenario.id)
-        await User.objects.delete_user(user.id)
+        await purge_account(user.id)
         await tenants.delete_by_id(tenant_id)
 
 
@@ -589,7 +590,7 @@ async def test_the_task_row_rolls_back_when_only_the_link_write_fails(
         surviving_source = await _make_source(tenant_id, _name("surviving"))
         with tenant_scope(tenant_id):
             await AgentTaskManager().set_sources(task.id, [source.id, surviving_source.id])
-        csrf = await _csrf(client, f"/app/tasks/{task.id}/edit")
+        csrf = await _csrf(client, f"/tasks/{task.id}/edit")
 
         await _delete_workspace_source(tenant_id, source.id)
 
@@ -602,7 +603,7 @@ async def test_the_task_row_rolls_back_when_only_the_link_write_fails(
 
         renamed = _name("renamed")
         resp = await client.post(
-            f"/app/tasks/{task.id}",
+            f"/tasks/{task.id}",
             data={
                 "name": renamed,
                 "job_type": "collect",
@@ -632,5 +633,5 @@ async def test_the_task_row_rolls_back_when_only_the_link_write_fails(
         if scenario is not None:
             with tenant_scope(bypass=True):
                 await AgentScenario.objects.delete(id=scenario.id)
-        await User.objects.delete_user(user.id)
+        await purge_account(user.id)
         await tenants.delete_by_id(tenant_id)

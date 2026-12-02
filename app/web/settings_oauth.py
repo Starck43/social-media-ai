@@ -1,4 +1,4 @@
-"""Web routes for provider-neutral workspace OAuth 2.0 connections (`/app/settings/oauth`, P13-T08)."""
+"""Web routes for provider-neutral workspace OAuth 2.0 connections (`/settings/oauth`, P13-T08)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from app.services.planner.tasks import PlannerUnavailable
 from .deps import add_flash
 
 router = APIRouter(prefix="/settings/oauth")
-BACK = "/app/settings?tab=connections"
+BACK = "/settings?tab=connections"
 
 
 def _scope(request: Request) -> tuple[int, int]:

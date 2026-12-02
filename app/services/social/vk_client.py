@@ -21,6 +21,10 @@ from app.utils.enum_helpers import get_enum_value
 logger = logging.getLogger(__name__)
 
 
+class VKSelectedRequestError(RuntimeError):
+    """A bounded failure from an outbound request under pinned VK access."""
+
+
 class VKClient(BaseClient):
     """
     Client for VK API integration.
@@ -54,6 +58,8 @@ class VKClient(BaseClient):
     # of these communities are kept. Applied during normalisation because
     # `newsfeed.search` has no owner parameter.
     _owner_ids_filter: set[str] | None = None
+    _public_owners: set[int] | None = None
+    public_coverage_limited: bool = False
     # Set when this run fell back to the deployment credential because the
     # owner's personal one was unusable: the collector reports it as a narrow,
     # successful collection rather than an error.
@@ -98,7 +104,7 @@ class VKClient(BaseClient):
                 headers = {"Retry-After": str(limit[1])} if limit[1] is not None else {}
                 response = httpx.Response(429, headers=headers, request=request)
                 raise httpx.HTTPStatusError("vk_selected_rate_limited", request=request, response=response) from None
-            raise RuntimeError("vk_selected_request_failed") from None
+            raise VKSelectedRequestError("vk_selected_request_failed") from None
         error = response.get("error") if isinstance(response, dict) else None
         if isinstance(error, dict):
             code = error.get("error_code")
@@ -111,7 +117,7 @@ class VKClient(BaseClient):
             reason = {5: "authorization", 7: "permission", 15: "access", 6: "rate_limit", 1051: "profile"}.get(
                 code, "provider"
             )
-            raise RuntimeError("vk_selected_" + reason + "_error")
+            raise VKSelectedRequestError("vk_selected_" + reason + "_error")
         return response
 
     async def collect_data(self, source: Source, content_type: str = "posts") -> list[dict]:
@@ -133,7 +139,10 @@ class VKClient(BaseClient):
         """
         from app.services.social.vk_task_access import selected_task_access
 
-        if selected_task_access() is not None:
+        bound = selected_task_access()
+        self._public_owners = None
+        self.public_coverage_limited = False
+        if bound is not None:
             # The request boundary resolves the pinned credential afresh. Skip
             # legacy L1/L2 retries, including implicit owner/newest-row selection.
             self._access_token = "selected-connection"
@@ -143,12 +152,19 @@ class VKClient(BaseClient):
             self._owner_ids_filter = (
                 {str(value) for value in owner_ids} if isinstance(owner_ids, list) and owner_ids else None
             )
-            self._resolved_external_id = (
-                source.external_id
-                if source.source_type == SourceType.SEARCH
-                else await self._resolve_external_id(source.external_id)
-            )
             try:
+                self._resolved_external_id = (
+                    source.external_id
+                    if source.source_type == SourceType.SEARCH
+                    else await self._resolve_external_id(source.external_id)
+                )
+                if bound.public_only and bound.selection.mode == self.MODE_USER:
+                    self._public_owners = set()
+                    if source.source_type != SourceType.SEARCH:
+                        owner = int(self._resolved_external_id)
+                        if not await self._public_wall(owner):
+                            raise VKSelectedRequestError("vk_public_wall_unavailable")
+                        self._public_owners.add(owner)
                 return await super().collect_data(source, content_type)
             finally:
                 self._access_token = None
@@ -375,6 +391,12 @@ class VKClient(BaseClient):
         # If already numeric (or negative for groups)
         if external_id.lstrip("-").isdigit():
             return external_id
+
+        from app.services.social.vk_task_access import selected_task_access
+
+        if selected_task_access() is not None:
+            match = await self.resolve_user(external_id) or await self.resolve_group(external_id)
+            return str(match["id"]) if match else external_id
 
         # Resolve screen_name via VK API. A nick is tried as a person first
         # (`users.get`), then as a community: `utils.resolveScreenName` answers
@@ -650,6 +672,20 @@ class VKClient(BaseClient):
         data = response.get("response") if isinstance(response, dict) else None
         if not isinstance(data, dict):
             return []
+        from app.services.social.vk_task_access import selected_task_access
+
+        bound = selected_task_access()
+        if self._public_owners is not None and bound is not None and self._resolved_external_id == "search":
+            self._public_owners.update(
+                row["id"]
+                for row in data.get("profiles") or []
+                if isinstance(row, dict) and type(row.get("id")) is int and row.get("is_closed") is False
+            )
+            self._public_owners.update(
+                -row["id"]
+                for row in data.get("groups") or []
+                if isinstance(row, dict) and type(row.get("id")) is int and row.get("is_closed") == 0
+            )
         for profile in data.get("profiles") or []:
             if isinstance(profile, dict) and profile.get("id") is not None:
                 name = " ".join(part for part in (profile.get("first_name"), profile.get("last_name")) if part)
@@ -816,6 +852,11 @@ class VKClient(BaseClient):
         normalized = []
         for item in items:
             try:
+                if self._public_owners is not None and (
+                    item.get("owner_id") not in self._public_owners or item.get("friends_only")
+                ):
+                    self.public_coverage_limited = True
+                    continue
                 # A search source may be narrowed to specific communities:
                 # `newsfeed.search` has no owner parameter, so the wall is
                 # filtered here instead of pretending the API did it.
@@ -939,6 +980,8 @@ class VKClient(BaseClient):
         require_user: bool = True,
         kinds: tuple[str, ...] | None = None,
     ) -> dict:
+        from app.services.social.vk_task_access import selected_task_access
+
         token = await self._search_token(owner_user_id, require_user=require_user, kinds=kinds)
         payload = {
             **params,
@@ -946,6 +989,17 @@ class VKClient(BaseClient):
             "v": require_platform_param(self.platform, "api_version"),
         }
         response = await self._fetch_page(method, payload)
+        # A short-lived VK ID token expires mid-flight; renew it once instead of
+        # asking the operator to reconnect every hour.
+        error = response.get("error") if isinstance(response, dict) else None
+        code = error.get("error_code") if isinstance(error, dict) else None
+        if code == 5 and owner_user_id is not None and selected_task_access() is None:
+            from app.services.social.vk_oauth import refresh_user_token
+
+            refreshed = await refresh_user_token(owner_user_id)
+            if refreshed:
+                payload["access_token"] = refreshed
+                response = await self._fetch_page(method, payload)
         return response.get("response") if isinstance(response, dict) else {}
 
     async def search_groups(
@@ -1101,6 +1155,21 @@ class VKClient(BaseClient):
             "name": row.get("name"),
             "is_closed": None if is_closed is None else bool(is_closed),
         }
+
+    async def _public_wall(self, owner: int) -> bool:
+        """Verify the discovered wall against fresh public identity metadata."""
+        if owner < 0:
+            group = await self.resolve_group(str(-owner))
+            return bool(group and group["id"] == owner and group["is_closed"] is False)
+        data = await self._identity_response("users.get", {"user_ids": str(owner)})
+        return bool(
+            isinstance(data, list)
+            and data
+            and isinstance(data[0], dict)
+            and data[0].get("id") == owner
+            and data[0].get("is_closed") is False
+            and not data[0].get("deactivated")
+        )
 
     async def resolve_user(self, identifier: str) -> dict | None:
         """The person behind a screen name or numeric id, None when absent.

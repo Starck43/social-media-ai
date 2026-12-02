@@ -297,7 +297,7 @@ async def test_settings_routes_save_check_csrf_and_foreign_id(workspace_data, mo
         transport=httpx.ASGITransport(app=app), base_url="https://test.invalid", follow_redirects=False
     ) as client:
         assert (
-            await client.post("/app/settings/workspace-connections", data={**form, "_csrf": "bad"})
+            await client.post("/settings/workspace-connections", data={**form, "_csrf": "bad"})
         ).status_code == 403
         for extra in (
             {"tenant_id": str(workspace_data.tenants[1].id)},
@@ -305,27 +305,27 @@ async def test_settings_routes_save_check_csrf_and_foreign_id(workspace_data, mo
             {"method": "oauth"},
             {"account_login": "not-mail"},
         ):
-            response = await client.post("/app/settings/workspace-connections", data={**form, **extra})
+            response = await client.post("/settings/workspace-connections", data={**form, **extra})
             assert response.status_code == 303
             with actor(workspace_data) as args:
                 assert (await manager.list_for_actor(**args))[0] == []
-        response = await client.post("/app/settings/workspace-connections", data=form)
+        response = await client.post("/settings/workspace-connections", data=form)
         assert response.status_code == 303 and "app_password" not in response.text
         with actor(workspace_data) as args:
             row = (await manager.list_for_actor(**args))[0][0]
         assert row["state"] == "unverified"
         assert (
-            await client.post(f"/app/settings/workspace-connections/{row['id']}/check", data={"_csrf": "valid"})
+            await client.post(f"/settings/workspace-connections/{row['id']}/check", data={"_csrf": "valid"})
         ).status_code == 303
         assert (
-            await client.post(f"/app/settings/workspace-connections/{row['id']}/disable", data={"_csrf": "bad"})
+            await client.post(f"/settings/workspace-connections/{row['id']}/disable", data={"_csrf": "bad"})
         ).status_code == 403
         assert (
-            await client.post("/app/settings/workspace-connections/2147483647/check", data={"_csrf": "valid"})
+            await client.post("/settings/workspace-connections/2147483647/check", data={"_csrf": "valid"})
         ).status_code == 403
         # Legacy mail secrets are rejected rather than creating unscoped credentials.
         await client.post(
-            "/app/settings/credentials",
+            "/settings/credentials",
             data={"_csrf": "valid", "kind": "email::app_password", "secret": TEST_SECRET},
         )
     async with async_session_maker() as session:

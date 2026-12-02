@@ -183,11 +183,11 @@ class ConnectionStatus:
         if not self.needs_action or not self.can_connect:
             return ""
         if self.platform == "telegram":
-            return "/app/settings/telegram-accounts/workspace"
+            return "/settings/telegram-accounts/workspace"
         return (
-            f"/app/connections/{self.platform}/authorize?next=/app/sources"
+            f"/connections/{self.platform}/authorize?next=/sources"
             if self.is_oauth
-            else "/app/settings?tab=connections"
+            else "/settings?tab=connections"
         )
 
 
@@ -433,11 +433,11 @@ def blocks_collection(status: Optional[ConnectionStatus]) -> bool:
 def authorisation_target(platform: str) -> str:
     """Where a person goes to grant personal access for `platform`."""
     if platform == "telegram":
-        return "/app/settings/telegram-accounts/workspace"
+        return "/settings/telegram-accounts/workspace"
     spec = CONNECTIONS_BY_PLATFORM.get(platform)
     if spec is not None and spec.is_oauth:
-        return f"/app/connections/{platform}/authorize?next=/app/sources"
-    return "/app/settings?tab=connections"
+        return f"/connections/{platform}/authorize?next=/sources"
+    return "/settings?tab=connections"
 
 
 async def source_connection_statuses(
@@ -583,7 +583,7 @@ def build_workspace_connectors(
     tenant_id: Optional[int] = None,
     username: Optional[str] = None,
 ) -> list[dict[str, Any]]:
-    """Build `workspace_connectors` cards for `GET /app/settings?tab=connections`."""
+    """Build `workspace_connectors` cards for `GET /settings?tab=connections`."""
     cred_list = list(credentials or ())
     status_map = dict(statuses or {})
     owner_label = f"{username} (текущее пространство)" if username else "Участник текущего пространства"

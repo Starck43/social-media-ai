@@ -1,4 +1,4 @@
-"""Source detail `/app/sources/{id}` and its mutations (docs/platform/API.md).
+"""Source detail `/sources/{id}` and its mutations (docs/platform/API.md).
 
 The list page shows *what* the workspace has. This covers the three things it
 never showed and the SQL console used to answer: which collection layer a source
@@ -48,16 +48,16 @@ def _name(prefix: str) -> str:
 async def _login(client: AsyncClient, username: str, password: str = "secret-password-1") -> None:
     """Sign a client in — a fresh client starts anonymous and would only
     ever see the login page, which would pass for 'not found' by accident."""
-    token = await _csrf(client, "/app/login")
-    resp = await client.post("/app/login", data={"username": username, "password": password, "_csrf": token})
+    token = await _csrf(client, "/login")
+    resp = await client.post("/login", data={"username": username, "password": password, "_csrf": token})
     assert resp.status_code == 200
 
 
 async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
     username = _name(prefix)
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -152,9 +152,9 @@ async def test_the_add_form_writes_mode_and_token_owner_into_params() -> None:
     async with await _client() as client:
         user, tenant_id = await _register(client, "SrcParams")
         try:
-            token = await _csrf(client, "/app/sources")
+            token = await _csrf(client, "/sources")
             resp = await client.post(
-                "/app/sources",
+                "/sources",
                 data={
                     "name": "Detailed source",
                     "platform": await _platform_value(),
@@ -204,13 +204,13 @@ async def test_detail_page_explains_how_the_source_collects() -> None:
                         "analysis_metadata": {"analysis_complete": False},
                     },
                 )
-            page = await client.get(f"/app/sources/{source_id}")
+            page = await client.get(f"/sources/{source_id}")
             assert page.status_code == 200
             assert "0.80" in page.text
             assert "Статистика источника" in page.text
             assert "Настройки источника" in page.text
             assert "Связанные с источником задачи" in page.text
-            assert f"/app/tasks?create=1&amp;source_id={source_id}" in page.text
+            assert f"/tasks?create=1&amp;source_id={source_id}" in page.text
             assert 'id="source-analysis-progress"' not in page.text
             assert "Последние анализы" not in page.text
             assert dict(COLLECTION_MODES)[MODE_USER] in page.text
@@ -237,13 +237,13 @@ async def test_collect_now_runs_inline_for_that_source_only() -> None:
             source = await _make_source(tenant_id, "Collect me", external_id, {"mode": MODE_USER})
             source_id = source.id
 
-            token = await _csrf(client, f"/app/sources/{source_id}")
+            token = await _csrf(client, f"/sources/{source_id}")
             resp = await client.post(
-                f"/app/sources/{source_id}/collect",
+                f"/sources/{source_id}/collect",
                 data={"_csrf": token},
             )
             assert resp.status_code == 200
-            assert str(resp.url).endswith(f"/app/sources/{source_id}")
+            assert str(resp.url).endswith(f"/sources/{source_id}")
             assert "job_id=" not in str(resp.url), "no dead modal parameter"
             assert "в очередь" not in resp.text
             assert "завершён" in resp.text
@@ -280,10 +280,10 @@ async def test_delete_removes_the_source_and_reports_the_cascade() -> None:
             source = await _make_source(tenant_id, "Doomed source", external_id, {"mode": MODE_USER})
             source_id = source.id
 
-            token = await _csrf(client, f"/app/sources/{source_id}")
-            resp = await client.post(f"/app/sources/{source_id}/delete", data={"_csrf": token})
+            token = await _csrf(client, f"/sources/{source_id}")
+            resp = await client.post(f"/sources/{source_id}/delete", data={"_csrf": token})
             assert resp.status_code == 200
-            assert str(resp.url).endswith("/app/sources")
+            assert str(resp.url).endswith("/sources")
             # The message has to name the cascade, or it reads as "just the row".
             assert "вместе с его аналитикой" in resp.text
             with tenant_scope(bypass=True):
@@ -316,14 +316,14 @@ async def test_a_workspace_may_not_touch_another_workspaces_source() -> None:
 
         async with await _client() as intruder:
             await _login(intruder, other.username)
-            page = await intruder.get(f"/app/sources/{source_id}")
+            page = await intruder.get(f"/sources/{source_id}")
             assert page.status_code == 200
             # Renders the not-found branch: no name, no delete button.
             assert "Private source" not in page.text
-            assert f"/app/sources/{source_id}/delete" not in page.text
+            assert f"/sources/{source_id}/delete" not in page.text
 
-            token = await _csrf(intruder, "/app/sources")
-            resp = await intruder.post(f"/app/sources/{source_id}/delete", data={"_csrf": token})
+            token = await _csrf(intruder, "/sources")
+            resp = await intruder.post(f"/sources/{source_id}/delete", data={"_csrf": token})
             assert resp.status_code == 200
             assert "не найден" in resp.text
             with tenant_scope(bypass=True):
@@ -357,8 +357,8 @@ async def test_source_name_is_text_in_list_detail_title_dialog_and_input(read_on
     class SourceNameParser(HTMLParser):
         def __init__(self, source_id):
             super().__init__()
-            self.source_href = f"/app/sources/{source_id}"
-            self.delete_action = f"/app/sources/{source_id}/delete"
+            self.source_href = f"/sources/{source_id}"
+            self.delete_action = f"/sources/{source_id}/delete"
             self.active = {}
             self.texts = {"title": [], "h1": [], "source-link": []}
             self.values = []
@@ -375,11 +375,7 @@ async def test_source_name_is_text_in_list_detail_title_dialog_and_input(read_on
                 self.active["source-link"] = []
             if tag == "input" and attributes.get("name") == "name":
                 self.values.append(attributes.get("value"))
-            if (
-                tag == "form"
-                and attributes.get("action") == self.delete_action
-                and attributes.get("data-confirm")
-            ):
+            if tag == "form" and attributes.get("action") == self.delete_action and attributes.get("data-confirm"):
                 self.confirms.append(attributes["data-confirm"])
 
         def handle_endtag(self, tag):
@@ -421,11 +417,11 @@ async def test_source_name_is_text_in_list_detail_title_dialog_and_input(read_on
                 await TenantUserManager().add_web_member(tenant_id=tenant_id, user_id=member.id, role="member")
                 async with await _client() as viewer_client:
                     await _login(viewer_client, member.username)
-                    listing = await viewer_client.get("/app/sources")
-                    detail = await viewer_client.get(f"/app/sources/{source.id}")
+                    listing = await viewer_client.get("/sources")
+                    detail = await viewer_client.get(f"/sources/{source.id}")
             else:
-                listing = await client.get("/app/sources")
-                detail = await client.get(f"/app/sources/{source.id}")
+                listing = await client.get("/sources")
+                detail = await client.get(f"/sources/{source.id}")
         assert listing.status_code == detail.status_code == 200
         list_parser = SourceNameParser(source.id)
         list_parser.feed(listing.text)
@@ -442,12 +438,12 @@ async def test_source_name_is_text_in_list_detail_title_dialog_and_input(read_on
         assert stored_name not in listing.text and stored_name not in detail.text
         if read_only:
             # A read-only viewer gets no delete action and no confirmation.
-            assert f'action="/app/sources/{source.id}/delete"' not in detail.text
+            assert f'action="/sources/{source.id}/delete"' not in detail.text
             assert not detail_parser.confirms
         else:
             # The delete action lives on the source page (owner decision): it
             # shows for a user with the delete right, with its confirmation.
-            assert f'action="/app/sources/{source.id}/delete"' in detail.text
+            assert f'action="/sources/{source.id}/delete"' in detail.text
             assert detail_parser.confirms
         with tenant_scope(tenant_id):
             unchanged = await Source.objects.get(id=source.id)

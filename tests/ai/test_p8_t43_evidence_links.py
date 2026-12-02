@@ -53,8 +53,8 @@ def _render_detail_html(summary_data: dict) -> str:
     return env.get_template("web/analytics_detail.html").render(
         analysis=SimpleNamespace(id=501, source_id=37, analysis_date="2026-10-30", llm_model="gemini-2.5-flash"),
         display=render_analysis(summary_data),
-        retry={"task_links": [{"url": "/app/tasks/12", "name": "Research task"}], "blocking": []},
-        back_url="/app/tasks/12",
+        retry={"task_links": [{"url": "/tasks/12", "name": "Research task"}], "blocking": []},
+        back_url="/tasks/12",
         back_label="К задаче",
         chain_url=None,
         platform_name="VK",

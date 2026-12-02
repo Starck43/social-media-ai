@@ -27,17 +27,17 @@ ENTITY_MODELS = {
     "platform": "platform",
 }
 DESTINATIONS = {
-    "agenttask": "/app/tasks",
-    "source": "/app/sources",
-    "aianalytics": "/app/analytics",
-    "digestrun": "/app/digests",
-    "agentscenario": "/app/scenarios",
+    "agenttask": "/tasks",
+    "source": "/sources",
+    "aianalytics": "/analytics",
+    "digestrun": "/digests",
+    "agentscenario": "/scenarios",
     "platform": "",
 }
 
 
 def task_destination(task_id):
-    return f"/app/tasks/{task_id}" if positive_id(task_id) else DESTINATIONS["agenttask"]
+    return f"/tasks/{task_id}" if positive_id(task_id) else DESTINATIONS["agenttask"]
 EVENT_LABELS = {
     "report_ready": ("Результат готов", "Откройте раздел, чтобы посмотреть результат."),
     "api_error": ("Сообщение об ошибке", "Операция потребовала внимания. Проверьте доступный раздел."),
@@ -279,7 +279,7 @@ class AttentionFeed:
                         message="Ваше личное подключение. Изменить его можете только вы.",
                         state=status.state,
                         created_at="",
-                        destination="/app/settings?tab=connections",
+                        destination="/settings?tab=connections",
                         action="open",
                         read_id=None,
                     )

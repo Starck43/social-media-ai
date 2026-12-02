@@ -3,7 +3,7 @@
 P12-T03, P12-T04 and P12-T05 each shipped a handler and a template behind a
 "Zero-Conflict" rule that forbade touching `app/web/__init__.py`. Their unit
 tests import the handler module directly with substituted dependencies, so a
-green suite proved "the function renders a template" while `/app/cases` and its
+green suite proved "the function renders a template" while `/cases` and its
 siblings returned 404 in the running application (found 2026-11-02).
 
 These tests ask the assembled application for each path through the ASGI stack.
@@ -19,8 +19,9 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.main import create_application
+from tests.shared.account_cleanup import purge_account  # noqa: E402
 
-P12_PAGES = ("/app/knowledge", "/app/documents", "/app/communications", "/app/followups", "/app/cases")
+P12_PAGES = ("/knowledge", "/documents", "/communications", "/followups", "/cases")
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -64,12 +65,12 @@ async def _signed_in_client() -> tuple[AsyncClient, str]:
     app = create_application()
     client = AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=True)
     username = f"web{secrets.token_hex(4)}"
-    page = await client.get("/app/register")
+    page = await client.get("/register")
     assert page.status_code == 200
     match = CSRF_RE.search(page.text)
-    assert match, "no csrf input on /app/register"
+    assert match, "no csrf input on /register"
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -85,7 +86,7 @@ async def _signed_in_client() -> tuple[AsyncClient, str]:
 async def test_p12_pages_open_for_a_signed_in_member() -> None:
     """A member with the section rights gets the page, not a redirect to login."""
     from app.models import User
-    from app.models.managers.tenant_manager import TenantUserManager, tenants
+    from app.models.managers.tenant_manager import TenantUserManager
 
     client, username = await _signed_in_client()
     user = None
@@ -108,6 +109,6 @@ async def test_p12_pages_open_for_a_signed_in_member() -> None:
             assert resp.status_code in (200, 403), f"{path} answered {resp.status_code}"
     finally:
         if user is not None:
-            await User.objects.delete_user(user.id)
-        if tenant_id is not None:
-            await tenants.delete_by_id(tenant_id)
+            # The registered account sponsors its workspace; purge_account
+            # follows the accepted teardown order.
+            await purge_account(user.id)

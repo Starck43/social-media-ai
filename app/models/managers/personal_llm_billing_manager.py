@@ -142,6 +142,9 @@ class PersonalLLMBillingManager(BaseManager):
         stage: str,
         execution: Mapping[str, Any] | None = None,
         request_shape: Mapping[str, Any] | None = None,
+        dispatch_id: str | None = None,
+        session: Any = None,
+        undefined_outside_cap: bool = False,
     ) -> Mapping[str, Any]:
         """Atomically store the legacy receipt and personal reservation before transport."""
         from ..billing.billing import PersonalBillingAccount, TaskBillingPayer
@@ -176,8 +179,15 @@ class PersonalLLMBillingManager(BaseManager):
         if initiated_by_id is not None and (type(initiated_by_id) is not int or initiated_by_id <= 0):
             raise PersonalBillingError("Invalid trusted task initiator identity")
         now = None
-        dispatch_id = uuid4().hex
-        async with self._get_owned_session() as session:
+        dispatch_id = dispatch_id or uuid4().hex
+        if (
+            type(dispatch_id) is not str
+            or len(dispatch_id) != 32
+            or any(c not in "0123456789abcdef" for c in dispatch_id)
+        ):
+            raise PersonalBillingError("Invalid dispatch identity")
+        session_scope = self._get_owned_session(session) if session is not None else self._get_owned_session()
+        async with session_scope as session:
             workspace = (
                 await session.execute(
                     select(Tenant).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)).with_for_update()
@@ -410,7 +420,7 @@ class PersonalLLMBillingManager(BaseManager):
                 cap_snapshot = None
             else:
                 cap_snapshot = cap
-                if ceiling_state in {"undefined", "unbounded"}:
+                if ceiling_state == "unbounded" or (ceiling_state == "undefined" and not undefined_outside_cap):
                     raise BudgetAdmissionDenied("Capped payer requires a reviewed provider/model request bound")
 
             day = now.date()
@@ -468,13 +478,14 @@ class PersonalLLMBillingManager(BaseManager):
                 int(previous_open[2]),
                 int(previous_open[3]),
             )
-            if cap_snapshot is not None and previous_count:
-                if previous_unbounded or previous_undefined:
+            cap_applies = cap_snapshot is not None and not (undefined_outside_cap and ceiling_state == "undefined")
+            if cap_applies and previous_count:
+                if previous_unbounded or (previous_undefined and not undefined_outside_cap):
                     raise BudgetAdmissionDenied("Prior-day unresolved unknown liability blocks capped admission")
                 if previous_reserved + budget_day.settled_usd + budget_day.reserved_usd + (ceiling or 0) > cap_snapshot:
                     raise BudgetAdmissionDenied("Prior-day unresolved liability consumes capped capacity")
-            if cap_snapshot is not None:
-                if budget_day.unbounded_count or budget_day.undefined_count:
+            if cap_applies:
+                if budget_day.unbounded_count or (budget_day.undefined_count and not undefined_outside_cap):
                     raise BudgetAdmissionDenied("Current-day unresolved unknown liability blocks capped admission")
                 if budget_day.settled_usd + budget_day.reserved_usd + previous_reserved + (ceiling or 0) > cap_snapshot:
                     raise BudgetAdmissionDenied("Personal daily limit would be exceeded")
@@ -536,7 +547,7 @@ class PersonalLLMBillingManager(BaseManager):
                 admission["__personal_max_output_tokens"] = policy.max_output_tokens
             return admission
 
-    async def observe_event(self, *, tenant_id: int, event_id: str) -> bool:
+    async def observe_event(self, *, tenant_id: int, event_id: str, session: Any = None) -> bool:
         """Settle only a persisted receipt-bound event; never accept caller costs."""
         from ..billing.dispatch import PersonalLLMDispatch
         from ..billing.ledger import (
@@ -551,7 +562,8 @@ class PersonalLLMBillingManager(BaseManager):
 
         if type(tenant_id) is not int or tenant_id <= 0 or type(event_id) is not str or len(event_id) != 32:
             raise ValueError("Explicit event and workspace identities are required")
-        async with self._get_owned_session() as session:
+        caller_owns_transaction = session is not None
+        async with self._get_owned_session(session) as session:
             event = (
                 await session.execute(
                     select(LLMOutcomeEvent).where(
@@ -639,8 +651,8 @@ class PersonalLLMBillingManager(BaseManager):
                 if (
                     event.event_kind == "reconciliation"
                     and state.status == "settled"
-                    and event.dispatch_state == "response_received"
-                    and event.outcome in {"succeeded", "failed_output"}
+                    and event.dispatch_state in {"response_received", "possible"}
+                    and event.outcome != "not_dispatched"
                     and event.cost_certainty in {"priced", "free"}
                     and event.cost_usd is not None
                 ):
@@ -692,7 +704,10 @@ class PersonalLLMBillingManager(BaseManager):
                     )
                 ).scalar_one_or_none()
                 if existing_incident is not None:
-                    await session.commit()
+                    if caller_owns_transaction:
+                        await session.flush()
+                    else:
+                        await session.commit()
                     return False
                 session.add(
                     PersonalLLMBillingIncident(
@@ -706,7 +721,10 @@ class PersonalLLMBillingManager(BaseManager):
                     )
                 )
                 await session.flush()
-                await session.commit()
+                if caller_owns_transaction:
+                    await session.flush()
+                else:
+                    await session.commit()
                 raise PersonalDispatchConflict("Terminal billing state requires explicit reconciliation")
             if state.latest_observed_at is not None and event.observed_at < state.latest_observed_at:
                 raise PersonalDispatchConflict("Outcome event predates the latest accepted observation")
@@ -718,8 +736,8 @@ class PersonalLLMBillingManager(BaseManager):
                 kind = "release"
                 resolved = True
             elif (
-                event.dispatch_state == "response_received"
-                and event.outcome in {"succeeded", "failed_output"}
+                event.dispatch_state in {"response_received", "possible"}
+                and event.outcome != "not_dispatched"
                 and event.cost_certainty in {"priced", "free"}
                 and event.cost_usd is not None
             ):

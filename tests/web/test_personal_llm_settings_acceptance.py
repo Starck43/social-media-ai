@@ -20,6 +20,7 @@ from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import delete
 
 # isort: split
 # STOP before application imports, including collection without root conftest.
@@ -39,17 +40,22 @@ if (
     raise RuntimeError("STOP: only the approved local social_manager/test_schema target is allowed")
 # isort: split
 
+from app.core.database import async_session_maker
 from app.core.permissions import operator_permission_scope, permission_scope
+from app.core.personal_catalog_context import catalog_execution_scope
 from app.core.tenant_context import tenant_scope
 from app.main import create_application
-from app.models import LLMModel, LLMProvider, PlatformRole, User
+from app.models import LLMCatalog, LLMModel, LLMProvider, PlatformRole, User
 from app.models.managers.tenant_manager import TenantUserManager, tenants
 from app.services.ai.personal_catalog import save_provider_bundle
+from tests.p11_t12_audit_cleanup import purge_tenant_audit_events  # noqa: E402
+from tests.shared.account_cleanup import purge_account  # noqa: E402
+from tests.shared.payer_cleanup import purge_task_payer_consents  # noqa: E402
 
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
-PAGE = "/app/settings?tab=models"
-SAVE = "/app/settings/models/save"
-DEFAULT = "/app/settings/models/default"
+PAGE = "/settings?tab=models"
+SAVE = "/settings/models/save"
+DEFAULT = "/settings/models/default"
 CSRF = re.compile(r'name="_csrf" value="([^"]+)"')
 
 
@@ -132,13 +138,13 @@ class CatalogCase:
             transport=ASGITransport(app=self.app), base_url="http://testserver", follow_redirects=False
         )
         self.clients[user.id] = client
-        response = await client.get("/app/login")
+        response = await client.get("/login")
         token = self.token(response)
         response = await client.post(
-            "/app/login", data={"username": username, "password": self.password, "_csrf": token}
+            "/login", data={"username": username, "password": self.password, "_csrf": token}
         )
         assert response.status_code == 302
-        assert not response.headers["location"].startswith("/app/login")
+        assert not response.headers["location"].startswith("/login")
         assert not await TenantUserManager().web_memberships(user.id)
         return user
 
@@ -185,15 +191,23 @@ class CatalogCase:
                     workspace = await tenants.get(id=membership.tenant_id)
                     assert workspace is not None and workspace.name in self.workspace_names
                     await tenants.update_by_id(workspace.id, agent_model_id=None)
+                    # Drop RESTRICT-referencing evidence before the workspace,
+                    # in the accepted teardown order.
+                    await purge_task_payer_consents(workspace.id)
+                    await purge_tenant_audit_events(workspace.id)
                     await tenants.delete_by_id(workspace.id)
-                models = await LLMModel.objects.filter(owner_user_id=user.id)
-                for model in models:
-                    await LLMModel.objects.delete_by_id(model.id)
-                providers = await LLMProvider.objects.filter(owner_user_id=user.id)
-                for provider in providers:
-                    await LLMProvider.objects.delete_by_id(provider.id)
+                # Personal reads refuse without a catalog owner in context,
+                # so the trusted teardown drops the user's catalog rows
+                # directly instead of through the personal-scoped manager.
+                async with async_session_maker() as session, session.begin():
+                    # Children first: models reference providers+catalogs,
+                    # providers reference catalogs, catalogs RESTRICT the user.
+                    await session.execute(delete(LLMModel).where(LLMModel.owner_user_id == user.id))
+                    await session.execute(delete(LLMProvider).where(LLMProvider.owner_user_id == user.id))
+                    await session.execute(delete(LLMCatalog).where(LLMCatalog.owner_user_id == user.id))
                 assert user.username.startswith(self.marker)
-                await User.objects.delete_user(user.id)
+                # purge_account resolves tariff history, then the account.
+                await purge_account(user.id)
 
 
 @pytest.fixture
@@ -344,14 +358,14 @@ async def test_default_is_personal_and_chat_selection_has_an_independent_numeric
     workspace_name = "Workspace " + case.marker
     case.workspace_names.add(workspace_name)
     response = await case.clients[owner.id].post(
-        "/app/workspaces/new", data={"_csrf": await case.token_for(owner), "name": workspace_name}
+        "/workspaces/new", data={"_csrf": await case.token_for(owner), "name": workspace_name}
     )
     assert response.status_code == 302
     memberships = await TenantUserManager().web_memberships(owner.id)
     assert len(memberships) == 1
-    token = await case.token_for(owner, "/app/settings?tab=agent")
+    token = await case.token_for(owner, "/settings?tab=agent")
     response = await case.clients[owner.id].post(
-        "/app/settings/agent", data={"_csrf": token, "agent_model_id": str(models[1].id)}
+        "/settings/agent", data={"_csrf": token, "agent_model_id": str(models[1].id)}
     )
     assert response.status_code == 302
     with fixture_scope():
@@ -362,7 +376,7 @@ async def test_default_is_personal_and_chat_selection_has_an_independent_numeric
     rows = {row["name"]: row for row in ModelRows(page.text).rows}
     assert rows[models[0].name]["default"] is True and rows[models[0].name]["selected"] is False
     assert rows[models[1].name]["selected"] is True and rows[models[1].name]["default"] is False
-    page = await case.clients[owner.id].get("/app/settings?tab=agent")
+    page = await case.clients[owner.id].get("/settings?tab=agent")
     assert f'name="agent_model_id" value="{models[1].id}"' in page.text
 
 
@@ -383,7 +397,8 @@ async def test_revoked_active_session_cannot_write_personal_catalog(catalog_case
             else await case.clients[owner.id].post(path, data=data)
         )
         assert response.status_code == 302
-        assert response.headers["location"].startswith("/app/login")
-    with fixture_scope():
+        assert response.headers["location"].startswith("/login")
+    # The personal-scoped read needs the fixture owner bound in context.
+    with fixture_scope(), catalog_execution_scope(owner.id):
         assert not await LLMProvider.objects.filter(owner_user_id=owner.id)
         assert not await LLMModel.objects.filter(owner_user_id=owner.id)

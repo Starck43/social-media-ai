@@ -9,6 +9,7 @@ warning is evidence for a lane that cannot run, not a silent empty result.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, Mapping
 
 from app.services.collection.adapters.telegram import (
@@ -23,10 +24,12 @@ from app.services.collection.intent import (
 )
 from app.services.collection.pages import ProviderCapabilities
 
-_CAPABILITIES: dict[str, ProviderCapabilities] = {
-    "vk": VK_CAPABILITIES,
-    "telegram": TELEGRAM_CAPABILITIES,
-}
+_PROVIDERS = MappingProxyType(
+    {
+        "vk": (VK_CAPABILITIES, VKCollectionAdapter),
+        "telegram": (TELEGRAM_CAPABILITIES, TelegramCollectionAdapter),
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -75,11 +78,8 @@ class CollectionContext:
 
     def adapter(self, client: Any) -> Any:
         """Build the provider adapter for this context, if one is supported."""
-        if self.platform == "vk":
-            return VKCollectionAdapter(client)
-        if self.platform == "telegram":
-            return TelegramCollectionAdapter(client)
-        return None
+        provider = _PROVIDERS.get(self.platform)
+        return provider[1](client) if provider is not None else None
 
 
 def build_collection_context(
@@ -96,7 +96,8 @@ def build_collection_context(
     """
     name = normalise_platform(platform)
     intent = parse_collection_intent(payload)
-    capabilities = _CAPABILITIES.get(name, ProviderCapabilities())
+    provider = _PROVIDERS.get(name)
+    capabilities = provider[0] if provider is not None else ProviderCapabilities()
     return CollectionContext(
         platform=name,
         source_id=source_id,

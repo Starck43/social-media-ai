@@ -1,6 +1,6 @@
 """Backwards-compatible aliases for the old VK login routes.
 
-The login/logout buttons moved to `/app/settings?tab=connections`, which is
+The login/logout buttons moved to `/settings?tab=connections`, which is
 where every platform's personal authorization lives now
 (`app/web/connections.py`). These routes stay so a bookmark, an open tab or the
 API-driven flow keeps working — they simply delegate.

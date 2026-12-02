@@ -9,7 +9,7 @@
             или создайте собственный рабочее пространство.
         </div>
     {% endif %}
-    <form method="post" action="/app/invite" class="mt-5 space-y-4">
+    <form method="post" action="/web/invite" class="mt-5 space-y-4">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <div>
             <label for="code" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Invite-код</label>
@@ -20,7 +20,7 @@
             Присоединиться
         </button>
     </form>
-    <form method="post" action="/app/workspaces/new" class="mt-3">
+    <form method="post" action="/workspaces/new" class="mt-3">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <button class="w-full rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
             Создать новый workspace
@@ -28,5 +28,5 @@
     </form>
 {% endblock %}
 {% block footnote %}
-    <a href="/app/" class="text-cyan-700 dark:text-cyan-400 hover:underline">Вернуться в дашборд</a>
+    <a href="/" class="text-cyan-700 dark:text-cyan-400 hover:underline">Вернуться в дашборд</a>
 {% endblock %}

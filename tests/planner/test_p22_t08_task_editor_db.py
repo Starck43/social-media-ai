@@ -1,0 +1,293 @@
+"""The rendered task editor saves and publishes through the canonical path."""
+
+import re
+from types import SimpleNamespace
+
+import pytest
+import pytest_asyncio
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import func, select
+from starlette.middleware.sessions import SessionMiddleware
+
+from app.core.database import async_session_maker
+from app.models.planner import Task, TaskRun, TaskTrigger
+from app.models.planner.execution_plan import TaskPlanRevision
+from app.services.planner.canonical_tasks import task_service
+from app.web.task_surface import router
+
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+
+
+@pytest_asyncio.fixture
+async def editor_client():
+    app = FastAPI()
+    app.add_middleware(SessionMiddleware, secret_key="local-test-session")
+    app.mount("/static", StaticFiles(directory="app/static"), name="static")
+    app.include_router(router, prefix="/web")
+    app.state.csrf_manager = SimpleNamespace(
+        generate_token=lambda: "test-form-token", verify_token=lambda value: value == "test-form-token"
+    )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://editor.test") as client:
+        yield client
+
+
+async def _state(task_id):
+    async with async_session_maker() as session:
+        counts = [
+            await session.scalar(select(func.count()).select_from(model).where(model.task_id == task_id))
+            for model in (TaskPlanRevision, TaskRun)
+        ]
+        trigger = await session.scalar(select(TaskTrigger).where(TaskTrigger.task_id == task_id))
+        return *counts, trigger
+
+
+def _preview_form(source_id, **values):
+    return {
+        "_csrf": "test-form-token",
+        "intent": "preview",
+        "task_type": "social",
+        "platform": "vk",
+        "source_ids": str(source_id),
+        "queries": "example\nsecond",
+        "queries_match": "all",
+        "schedule_type": "weekdays",
+        "schedule_time": "09:15",
+        "schedule_timezone": "Europe/Moscow",
+        "digest": "no",
+        **values,
+    }
+
+
+async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, vk_sources, editor_client):
+    own, foreign = vk_sources
+    with workspace.scope():
+        entry = await editor_client.get("/web/tasks/new")
+        assert entry.status_code == 200 and 'name="title"' in entry.text
+        assert f'name="source_ids" value="{own}"' in entry.text
+        assert f'name="source_ids" value="{foreign}"' not in entry.text
+        created = await editor_client.post(
+            "/web/tasks/new", data={"_csrf": "test-form-token", "title": "Synthetic monitoring"}
+        )
+        assert created.status_code == 303
+        target = created.headers["location"]
+        task_id = int(target.rsplit("/", 1)[1])
+        assert await _state(task_id) == (0, 0, None)
+
+        editor = f"{target}/automation"
+        invalid = await editor_client.post(editor, data=_preview_form(foreign, expected_version="1"))
+        assert invalid.status_code == 422 and "Выбранный источник недоступен" in invalid.text
+        info = await editor_client.post(editor, data=_preview_form(own, expected_version="1"))
+        assert info.status_code == 200 and "По будням в 09:15" in info.text
+        confirmation = re.search(r'name="confirmation" value="([^"]+)"', info.text).group(1)
+        assert await _state(task_id) == (0, 0, None)
+
+        data = _preview_form(own, expected_version="1", intent="publish", confirmation=confirmation)
+        changed = await editor_client.post(editor, data={**data, "schedule_time": "12:00"})
+        assert changed.status_code == 422
+        assert await _state(task_id) == (0, 0, None)
+
+        published = await editor_client.post(editor, data=data)
+        assert published.status_code == 303 and published.headers["location"] == target
+        revisions, runs, trigger = await _state(task_id)
+        assert (revisions, runs, trigger.enabled, trigger.cron_expression) == (1, 0, True, "15 9 * * 1-5")
+        assert (await editor_client.post(editor, data=data)).status_code == 409
+        reopened = await editor_client.get(editor)
+        assert reopened.status_code == 200 and "example\nsecond" in reopened.text
+        detail = await editor_client.get(target)
+        assert detail.status_code == 200 and "Запустить сейчас" in detail.text
+        run = await editor_client.post(
+            f"{target}/run",
+            data={"_csrf": "test-form-token", "expected_revision": "1", "request_key": "editor-manual"},
+        )
+        assert run.status_code == 303
+        revisions, runs, after = await _state(task_id)
+        assert (revisions, runs, after.next_due_at) == (1, 1, trigger.next_due_at)
+        assert (await task_service.get(task_id)).status == "todo"
+
+
+async def test_create_preview_rolls_back_invalid_task_and_keeps_draft(workspace, vk_sources, editor_client):
+    own, foreign = vk_sources
+    with workspace.scope():
+        title = "Synthetic draft"
+        refused = await editor_client.post("/web/tasks/new", data=_preview_form(foreign, title=title))
+        assert refused.status_code == 422 and f'value="{title}"' in refused.text
+        async with async_session_maker() as session:
+            assert not await session.scalar(select(Task.id).where(Task.tenant_id == workspace.tenants[0].id))
+        saved = await editor_client.post("/web/tasks/new", data=_preview_form(own, title=title))
+        assert saved.status_code == 200
+        async with async_session_maker() as session:
+            task_id = await session.scalar(select(Task.id).where(Task.tenant_id == workspace.tenants[0].id))
+        assert task_id is not None
+        assert f'action="/web/tasks/{task_id}/automation"' in saved.text
+        assert await _state(task_id) == (0, 0, None)
+
+
+async def test_editor_back_keyboard_and_layout(workspace, vk_sources, editor_client):
+    playwright = pytest.importorskip("playwright.async_api")
+
+    async def render(route):
+        request = route.request
+        if not request.url.startswith("http://editor.test/"):
+            await route.abort()
+            return
+        response = await editor_client.request(request.method, request.url, content=request.post_data_buffer)
+        await route.fulfill(status=response.status_code, body=response.content, headers=dict(response.headers))
+
+    with workspace.scope():
+        async with playwright.async_playwright() as runtime:
+            browser = await runtime.chromium.launch(channel="chromium")
+            for width, theme in [(1360, "light"), (1360, "dark"), (390, "light"), (390, "dark")]:
+                page = await browser.new_page(viewport={"width": width, "height": 780}, color_scheme=theme)
+                await page.route("**/*", render)
+                await page.goto("http://editor.test/tasks/new")
+                panel = page.locator("[data-task-create]")
+                box = await panel.bounding_box()
+                assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1
+                assert await page.locator("html").evaluate("(el) => el.classList.contains('dark')") == (theme == "dark")
+                await page.locator("#create-title").fill("Synthetic browser task")
+                await page.get_by_role("button", name="Настроить выполнение").press("Enter")
+                await page.get_by_role("radio", name="Мониторинг соцсетей").check()
+                await page.get_by_role("button", name="Далее").press("Enter")
+                await page.get_by_role("radio", name="ВКонтакте").check()
+                await page.get_by_role("button", name="Далее").press("Enter")
+                await page.get_by_role("checkbox", name="Synthetic VK source").check()
+                await page.locator("#task-queries").fill("news\nreleases")
+                for _ in range(4):
+                    await page.get_by_role("button", name="Далее").press("Enter")
+                for _ in range(4):
+                    await page.get_by_role("button", name="Назад", exact=True).press("Enter")
+                assert await page.get_by_role("checkbox", name="Synthetic VK source").is_checked()
+                assert await page.locator("#task-queries").input_value() == "news\nreleases"
+                for _ in range(2):
+                    await page.get_by_role("button", name="Назад", exact=True).press("Enter")
+                await page.get_by_role("radio", name="Выполнить вручную").check()
+                await page.get_by_role("radio", name="Мониторинг соцсетей").check()
+                await page.get_by_role("button", name="Далее").press("Enter")
+                await page.get_by_role("button", name="Далее").press("Enter")
+                assert not await page.get_by_role("checkbox", name="Synthetic VK source").is_checked()
+                assert await page.locator("#create-title").input_value() == "Synthetic browser task"
+                print(f"{width}px {theme}: editor x={box['x']:.0f}, width={box['width']:.0f}")
+                await page.close()
+            await browser.close()
+
+
+async def test_editor_creates_an_optional_scenario_and_previews_the_digest(
+    workspace, vk_sources, editor_client, monkeypatch
+):
+    from datetime import datetime, timezone
+    from decimal import Decimal
+
+    from sqlalchemy import delete
+
+    from app.core.config import settings
+    from app.models import PersonalBillingAccount
+    from app.services.task_execution_plans import execution_plan_service
+
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", True)
+    account = PersonalBillingAccount(
+        user_id=workspace.user.id,
+        is_active=True,
+        daily_limit_usd=Decimal("1"),
+        configured_at=datetime.now(timezone.utc),
+        policy_version="personal-daily-cap-v1",
+    )
+    async with async_session_maker() as session, session.begin():
+        session.add(account)
+    try:
+        own, _ = vk_sources
+        with workspace.scope():
+            data = _preview_form(own, title="Synthetic digest")
+            created = await editor_client.post(
+                "/web/tasks/new",
+                data={
+                    **data,
+                    "intent": "scenario",
+                    "scenario_name": "Transit summary",
+                    "scenario_prompt": "Summarize changes in routes.",
+                },
+            )
+            assert created.status_code == 200
+            scenario_id = re.search(r'<option value="(\d+)" selected>Transit summary</option>', created.text).group(1)
+            preview_data = {
+                **data,
+                "scenario_id": scenario_id,
+                "digest": "yes",
+                "pay_with_own_account": "yes",
+            }
+            preview = await editor_client.post("/web/tasks/new", data=preview_data)
+            assert preview.status_code == 200 and "со сводкой в разделе" in preview.text
+            editor = re.search(
+                r'<form method="post" action="(/web/tasks/\d+/automation)"', preview.text
+            ).group(1)
+            token = re.search(r'name="confirmation" value="([^"]+)"', preview.text).group(1)
+            saved = await editor_client.post(
+                editor,
+                data={**preview_data, "intent": "publish", "expected_version": "1", "confirmation": token},
+            )
+            assert saved.status_code == 303
+            task_id = int(saved.headers["location"].rsplit("/", 1)[1])
+            admitted = await execution_plan_service.load_for_admission(task_id, 1)
+            assert [step.operation for step in admitted.plan.steps] == [
+                "social.collect",
+                "social.analyze",
+                "social.digest",
+            ]
+            assert "Summarize changes in routes." in admitted.methodology_json
+            assert (await _state(task_id))[1] == 0
+    finally:
+        async with async_session_maker() as session, session.begin():
+            await session.execute(
+                delete(PersonalBillingAccount).where(PersonalBillingAccount.user_id == workspace.user.id)
+            )
+
+
+async def test_published_phrases_filter_existing_post_references(workspace, vk_sources):
+    from app.api.v2 import tasks as api
+    from app.jobs.dispatcher import _execute_claimed
+    from app.models import CollectedItem
+    from app.models.managers.job_manager import JobManager
+    from app.schemas.work_tasks import PlanPublication, WorkTaskCreate
+    from app.services.task_parameters import parse_collection_parameters
+
+    source_id, _ = vk_sources
+    async with async_session_maker() as session, session.begin():
+        expected = CollectedItem(
+            tenant_id=workspace.tenants[0].id, source_id=source_id, content_hash="match", text="A transit update"
+        )
+        session.add_all(
+            [
+                expected,
+                CollectedItem(
+                    tenant_id=workspace.tenants[0].id, source_id=source_id, content_hash="other", text="Transit only"
+                ),
+            ]
+        )
+    plan = {
+        "bindings": [
+            {"name": "vk", "capability": "vk.posts.read", "resource_id": source_id, "vk_access": {"mode": "api"}}
+        ],
+        "steps": [
+            {
+                "name": "cached",
+                "operation": "social.cached",
+                "bindings": ["vk"],
+                "parameters": {
+                    "collection": parse_collection_parameters(
+                        {"queries": ["transit", "update"], "queries_match": "all"}
+                    )
+                },
+            }
+        ],
+    }
+    with workspace.scope():
+        task = await api.create_task(WorkTaskCreate(title="Search the cached posts"))
+        await api.publish_plan(PlanPublication(plan=plan, expected_version=task.version), task.id)
+        receipt = await api.run_task(task.id, "editor-test-query")
+    job = await JobManager.claim_job(receipt.job_id)
+    assert (await _execute_claimed(job))["status"] == "done"
+    with workspace.scope():
+        result = await api.run_results(receipt.run_id)
+        assert result["items"] == [{"kind": "collected", "id": expected.id, "source_id": source_id}]

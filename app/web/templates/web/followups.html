@@ -4,14 +4,14 @@
 {% block page_heading %}Договорённости и сроки{% endblock %}
 
 {% block page_actions %}
-<a href="/app/communications" class="ui-control">← К переписке</a>
-<a href="/app/settings?tab=account#account-notifications" class="ui-control">Уведомления</a>
+<a href="/web/communications" class="ui-control">← К переписке</a>
+<a href="/web/settings?tab=account#account-notifications" class="ui-control">Уведомления</a>
 {% endblock %}
 
 {% block right_panel %}
 <div class="space-y-3 text-sm">
     <h2 class="font-semibold">О сроках</h2>
-    <p class="text-xs ui-muted">Личные настройки показа уведомлений и тихих часов устройства находятся в <a href="/app/settings?tab=account" class="underline">Настройки → Мой аккаунт</a>. Неточные даты из переписки требуют подтверждения человеком.</p>
+    <p class="text-xs ui-muted">Личные настройки показа уведомлений и тихих часов устройства находятся в <a href="/web/settings?tab=account" class="underline">Настройки → Мой аккаунт</a>. Неточные даты из переписки требуют подтверждения человеком.</p>
 </div>
     {% include "web/_evidence_details.html" %}
 {% endblock %}

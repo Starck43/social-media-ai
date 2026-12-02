@@ -225,7 +225,7 @@ async def test_restore_preview_of_a_current_revision_creates_nothing(document_wo
     preview = await documents_cli.restore_preview(doc.id, doc.current_revision_id, tenant.slug, actor, None)
     assert preview["current"].version == preview["source"].version == 1
     assert preview["would_create"]["version"] == 2
-    assert preview["approval_surface"] == f"/app/documents/manage/{doc.id}?boundary=local_only"
+    assert preview["approval_surface"] == f"/documents/manage/{doc.id}?boundary=local_only"
     assert await history_versions(doc.id) == [1]
 
 

@@ -110,7 +110,7 @@ class JobDeleteRaceTests(unittest.IsolatedAsyncioTestCase):
 
     async def attempt_delete(self):
         response = await self.source.job_delete(self.request, 7, token="csrf", tenant_id=31)
-        self.assertEqual((response.url, response.status_code), ("/app/jobs", 302))
+        self.assertEqual((response.url, response.status_code), ("/jobs", 302))
         return response
 
     def assert_success(self):
@@ -181,8 +181,8 @@ class JobDeleteRaceTests(unittest.IsolatedAsyncioTestCase):
     async def test_guards_precede_lookup_and_delete(self):
         cases = (
             ("csrf", False, ["csrf"]),
-            ("superuser_denial", Redirect("/app/", 302), ["csrf", "superuser"]),
-            ("permission_denial", Redirect("/app/jobs", 302), ["csrf", "superuser", ("agenttask", "delete")]),
+            ("superuser_denial", Redirect("/", 302), ["csrf", "superuser"]),
+            ("permission_denial", Redirect("/jobs", 302), ["csrf", "superuser", ("agenttask", "delete")]),
         )
         for attribute, denial, expected_events in cases:
             with self.subTest(guard=attribute):
@@ -193,7 +193,7 @@ class JobDeleteRaceTests(unittest.IsolatedAsyncioTestCase):
                 if attribute != "csrf":
                     self.assertIs(response, denial)
                 else:
-                    self.assertEqual((response.url, response.status_code), ("/app/jobs", 302))
+                    self.assertEqual((response.url, response.status_code), ("/jobs", 302))
                 self.get.assert_not_awaited()
                 self.delete.assert_not_awaited()
 

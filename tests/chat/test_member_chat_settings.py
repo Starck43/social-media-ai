@@ -51,37 +51,37 @@ async def test_a_viewer_gets_their_part_of_settings_and_chat() -> None:
     try:
         async with await _client() as c:
             owner, tenant_id = await _register(c, "MbrOwn")
-            page = await c.get("/app/settings")
+            page = await c.get("/settings")
             for tab in ("workspace", "team", "connections", "agent", "channels"):
-                assert f"/app/settings?tab={tab}" in page.text, tab
+                assert f"/settings?tab={tab}" in page.text, tab
             viewer = await _invitee("MbrViewer", WorkspaceRoleType.VIEWER, tenant_id)
 
         async with await _client() as c:
             await _login(c, viewer.username)
-            page = await c.get("/app/settings")
+            page = await c.get("/settings")
             for tab in ("workspace", "team", "connections"):
-                assert f"/app/settings?tab={tab}" in page.text, tab
+                assert f"/settings?tab={tab}" in page.text, tab
             for tab in ("agent", "channels"):
-                assert f"/app/settings?tab={tab}" not in page.text, tab
+                assert f"/settings?tab={tab}" not in page.text, tab
 
             # A hand-typed workspace-only tab lands on the member's first tab.
-            agent_tab = await c.get("/app/settings?tab=agent")
+            agent_tab = await c.get("/settings?tab=agent")
             assert agent_tab.status_code == 200
-            assert 'action="/app/settings/agent"' not in agent_tab.text
+            assert 'action="/settings/agent"' not in agent_tab.text
 
-            team = await c.get("/app/settings?tab=team")
+            team = await c.get("/settings?tab=team")
             assert "data-own-level" in team.text and "Наблюдатель" in team.text
-            assert 'action="/app/settings/invites"' not in team.text
+            assert 'action="/settings/invites"' not in team.text
 
-            chat = await c.get("/app/chat")
+            chat = await c.get("/chat")
             assert chat.status_code == 200
             assert "Ваш уровень — «Наблюдатель»" in chat.text
             assert "умеет их менять" not in chat.text
 
-            denied = await c.get("/app/tasks")
+            denied = await c.get("/tasks")
             assert denied.status_code == 403
             assert "Ошибка 403" in denied.text and "Наблюдатель" in denied.text
-            assert "Вам доступны" in denied.text and 'href="/app/sources"' in denied.text
+            assert "Вам доступны" in denied.text and 'href="/sources"' in denied.text
     finally:
         await _cleanup(owner, viewer)
         await _drop_workspaces(tenant_id)

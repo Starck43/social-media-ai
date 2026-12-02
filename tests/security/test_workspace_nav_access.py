@@ -23,7 +23,7 @@ def _sidebar_links(html: str) -> set[str]:
     """
     daily_nav = re.findall(r'<nav id="nav-desktop".*?</nav>', html, re.S)
     assert daily_nav, "the page renders the desktop navigation"
-    return set(re.findall(r'<a href="(/app/[^"]*)" aria-label="[^"]*" data-tooltip="[^"]*"', daily_nav[0]))
+    return set(re.findall(r'<a href="(/[^"]*)" aria-label="[^"]*" data-tooltip="[^"]*"', daily_nav[0]))
 
 
 class _Perms:
@@ -51,12 +51,12 @@ def test_each_gated_section_names_its_view_right() -> None:
 
 
 def test_section_of_matches_the_section_and_its_subpages_only() -> None:
-    assert section_of("/app/tasks").key == "tasks"
-    assert section_of("/app/tasks/12/edit").key == "tasks"
-    assert section_of("/app/scenarios/new").key == "scenarios"
-    assert section_of("/app/taskschedule") is None
-    assert section_of("/app/") is None
-    assert section_of("/app/settings") is None
+    assert section_of("/tasks").key == "tasks"
+    assert section_of("/tasks/12/edit").key == "tasks"
+    assert section_of("/scenarios/new").key == "scenarios"
+    assert section_of("/taskschedule") is None
+    assert section_of("/") is None
+    assert section_of("/settings") is None
 
 
 def test_allows_fails_closed_without_perms() -> None:
@@ -78,26 +78,26 @@ async def test_viewer_sees_only_viewable_sections_and_a_reason_on_direct_access(
     try:
         async with await _client() as c:
             owner, tenant_id = await _register(c, "NavOwn")
-            page = await c.get("/app/settings")
-            for href in ("/app/sources", "/app/scenarios", "/app/tasks", "/app/analytics", "/app/digests"):
+            page = await c.get("/settings")
+            for href in ("/sources", "/scenarios", "/tasks", "/analytics", "/digests"):
                 assert href in _sidebar_links(page.text), f"owner misses {href}"
-            assert (await c.get("/app/scenarios")).status_code == 200
+            assert (await c.get("/scenarios")).status_code == 200
             viewer = await _invitee("NavViewer", WorkspaceRoleType.VIEWER, tenant_id)
 
         async with await _client() as c:
             await _login(c, viewer.username)
-            page = await c.get("/app/settings")
-            for href in ("/app/sources", "/app/analytics", "/app/digests"):
+            page = await c.get("/settings")
+            for href in ("/sources", "/analytics", "/digests"):
                 assert href in _sidebar_links(page.text), f"viewer misses {href}"
-            for href in ("/app/scenarios", "/app/tasks"):
+            for href in ("/scenarios", "/tasks"):
                 assert href not in _sidebar_links(page.text), f"viewer is offered {href}"
 
-            for path in ("/app/scenarios", "/app/tasks", "/app/tasks/999999"):
+            for path in ("/scenarios", "/tasks", "/tasks/999999"):
                 resp = await c.get(path)
                 assert resp.status_code == 403, path
                 assert "data-section-denied" in resp.text
                 assert "Наблюдатель" in resp.text
-            assert (await c.get("/app/sources")).status_code == 200
+            assert (await c.get("/sources")).status_code == 200
     finally:
         await _cleanup(owner, viewer)
         await _drop_workspaces(tenant_id)
@@ -118,12 +118,12 @@ async def test_a_role_change_opens_the_section() -> None:
 
         async with await _client() as c:
             await _login(c, member.username)
-            assert (await c.get("/app/tasks")).status_code == 403
+            assert (await c.get("/tasks")).status_code == 403
             admin = await WorkspaceRole.objects.get(codename=WorkspaceRoleType.ADMIN.value)
             await tenant_users.update_by_id(row.id, role_id=admin.id)
-            resp = await c.get("/app/tasks")
+            resp = await c.get("/tasks")
             assert resp.status_code == 200
-            assert "/app/tasks" in _sidebar_links(resp.text)
+            assert "/tasks" in _sidebar_links(resp.text)
     finally:
         await _cleanup(owner, member)
         await _drop_workspaces(tenant_id)

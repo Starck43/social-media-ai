@@ -1,0 +1,39 @@
+{% extends "web/base.html" %}
+{% block title %}{{ heading }} — Задачи{% endblock %}
+{% block page_heading %}Подтверждение{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
+{% endblock %}
+{% block content %}
+<div class="task-editor">
+    <section class="ui-card task-editor--panel" aria-labelledby="confirm-title">
+        <h2 id="confirm-title" class="task-editor-question">{{ heading }}</h2>
+        <p>{{ description }}</p>
+        <dl class="task-editor-facts">
+            {% for label, value in lines.items() %}
+            <div class="task-editor-item"><dt class="ui-muted">{{ label }}</dt><dd>{{ value }}</dd></div>
+            {% endfor %}
+        </dl>
+        <form method="post" action="{{ action }}" class="task-editor-step">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="confirmation" value="{{ confirmation }}">
+            <input type="hidden" name="confirm" value="yes">
+            {% if kind == 'delete' %}<input type="hidden" name="scope" value="{{ delete_scope }}">{% endif %}
+            {% if kind == 'schedule' %}<input type="hidden" name="revision" value="{{ schedule_revision }}"><input type="hidden" name="enabled" value="{{ schedule_enabled }}"><input type="hidden" name="expected_version" value="{{ expected_version }}">{% endif %}
+            {% if kind == 'reopen' %}<input type="hidden" name="reactivate_schedule" value="{{ 'yes' if reactivate else 'no' }}">{% endif %}
+            {% if kind == 'decision' %}
+            <label class="task-editor-label">Комментарий к решению<textarea class="ui-control task-editor-input" name="reason" rows="2" maxlength="2000">{{ reason_text or '' }}</textarea></label>
+            {% endif %}
+            <div class="task-editor-footer">
+                <button class="ui-button {{ 'task-editor-danger' if kind == 'delete' else 'ui-button-primary' }}" type="submit">{{ submit }}</button>
+                <a class="ui-control" href="/web/tasks/{{ task_id }}">Отмена</a>
+            </div>
+        </form>
+        {% if kind == 'schedule' %}
+        <p class="task-editor-meta">Изменение привязано к текущей версии задачи; при параллельном изменении повторите действие. Само подтверждение не запускает задачу.</p>
+        {% else %}
+        <p class="task-editor-meta">Подтверждение действует ограниченное время и привязано к текущей версии задачи. Если задача изменилась, повторите действие.</p>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

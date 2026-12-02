@@ -22,7 +22,7 @@ from typing import Any
 from app.agent.tools import tool
 
 # Chat surfaces cannot approve a revision; the web decision surface owns it.
-APPROVAL_SURFACE = "/app/documents/manage/{document_id}?boundary=local_only"
+APPROVAL_SURFACE = "/documents/manage/{document_id}?boundary=local_only"
 
 DOCUMENT_ID_SCHEMA = {"type": "integer", "minimum": 1, "description": "ID документа (никогда не ID ревизии)"}
 REVISION_ID_SCHEMA = {"type": "integer", "minimum": 1, "description": "ID ревизии из documents_history"}

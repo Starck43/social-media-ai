@@ -63,7 +63,7 @@ async def test_personal_preferences_work_without_workspace_and_persist(app_clien
 
     before = await NotificationPreference.objects.get_for_user(user.id)
     assert before is None
-    get = await client.get("/app/notifications/preferences")
+    get = await client.get("/notifications/preferences")
     assert get.status_code == 200
     assert get.headers["cache-control"] == "no-store"
     assert get.json()["user_id"] == user.id
@@ -80,7 +80,7 @@ async def test_personal_preferences_work_without_workspace_and_persist(app_clien
 
     value = {**get.json()["preferences"], "tasks": False, "quiet": True, "start": "21:30", "end": "07:15"}
     saved = await client.post(
-        "/app/notifications/preferences",
+        "/notifications/preferences",
         headers={"X-App-User": str(user.id)},
         json={"_csrf": token, "preferences": value},
     )
@@ -88,19 +88,19 @@ async def test_personal_preferences_work_without_workspace_and_persist(app_clien
     assert await NotificationPreference.objects.get_for_user(user.id) == value
 
     forged = await client.post(
-        "/app/notifications/preferences",
+        "/notifications/preferences",
         headers={"X-App-User": str(user.id + 1)},
         json={"_csrf": token, "preferences": value},
     )
     assert forged.status_code == 401
     invalid = await client.post(
-        "/app/notifications/preferences",
+        "/notifications/preferences",
         json={"_csrf": token, "preferences": {**value, "tasks": 1}},
     )
     assert invalid.status_code == 422
 
     reset = await client.post(
-        "/app/notifications/preferences/reset",
+        "/notifications/preferences/reset",
         headers={"X-App-User": str(user.id)},
         json={"_csrf": token},
     )
@@ -149,7 +149,7 @@ async def test_disable_racing_preference_save_rolls_back(app_client, home):
         try:
             save_task = asyncio.create_task(
                 client.post(
-                    "/app/notifications/preferences",
+                    "/notifications/preferences",
                     headers={"X-App-User": str(user.id)},
                     json={"_csrf": token, "preferences": prefs},
                 )

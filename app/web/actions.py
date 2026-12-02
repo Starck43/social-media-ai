@@ -55,7 +55,7 @@ async def telegram_proposal(
         return _denied()
     except ValueError:
         return _denied(409)
-    return RedirectResponse(f"/app/actions/{row.id}", status_code=303, headers={"Cache-Control": "no-store"})
+    return RedirectResponse(f"/actions/{row.id}", status_code=303, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/{action_id}")
@@ -99,7 +99,7 @@ async def action_decision(
             result = await AgentAction.objects.execute_telegram_message(action_id, expected_payload_hash=payload_hash)
             if result is None:
                 return _denied(409)
-            return RedirectResponse(f"/app/actions/{action_id}", status_code=303, headers={"Cache-Control": "no-store"})
+            return RedirectResponse(f"/actions/{action_id}", status_code=303, headers={"Cache-Control": "no-store"})
         elif decision == "reconcile-telegram":
             row = await AgentAction.objects.reconcile_telegram_message(action_id)
         elif decision == "reject":
@@ -118,4 +118,4 @@ async def action_decision(
         )
     if row is None:
         return _denied(409)
-    return RedirectResponse(f"/app/actions/{row.id}", status_code=303, headers={"Cache-Control": "no-store"})
+    return RedirectResponse(f"/actions/{row.id}", status_code=303, headers={"Cache-Control": "no-store"})

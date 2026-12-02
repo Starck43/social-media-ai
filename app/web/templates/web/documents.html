@@ -4,12 +4,12 @@
 {% block page_heading %}Документы и версии{% endblock %}
 
 {% block page_actions %}
-<a href="/app/documents/manage?boundary={{ boundary }}" class="ui-control">Управление документами</a>
+<a href="/web/documents/manage?boundary={{ boundary }}" class="ui-control">Управление документами</a>
 {% if file_catalog_enabled|default(false) and boundary == 'cloud' %}
-<a href="/app/knowledge/files" class="ui-control">Файлы подключённых папок</a>
+<a href="/web/knowledge/files" class="ui-control">Файлы подключённых папок</a>
 {% endif %}
-<a href="/app/knowledge" class="ui-control">← К базе знаний</a>
-<a href="/app/cases" class="ui-control">Предложения</a>
+<a href="/web/knowledge" class="ui-control">← К базе знаний</a>
+<a href="/web/cases" class="ui-control">Предложения</a>
 {% endblock %}
 
 {% block right_panel %}

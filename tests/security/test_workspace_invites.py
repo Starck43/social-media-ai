@@ -1,4 +1,4 @@
-"""Invite links with a chosen access level (`/app/settings/invites`).
+"""Invite links with a chosen access level (`/settings/invites`).
 
 An owner picks the level a newcomer gets; the link carries a single-use code
 whose redemption binds that level's `Role` to the new membership. The tests pin
@@ -28,7 +28,7 @@ from tests.web.test_web_settings import (
     _register,
 )
 
-CODE_RE = re.compile(r"/app/invite\?code=([A-Z0-9-]+)")
+CODE_RE = re.compile(r"/invite\?code=([A-Z0-9-]+)")
 
 
 # ── pure rules ─────────────────────────────────────────────────────────────
@@ -62,7 +62,7 @@ def test_key_of_reads_the_membership_role() -> None:
 def test_the_qr_is_an_inline_svg_of_the_link() -> None:
     from app.web.settings import invite_qr_svg
 
-    svg = invite_qr_svg("http://testserver/app/invite?code=ABCD-1234")
+    svg = invite_qr_svg("http://testserver/invite?code=ABCD-1234")
     assert svg is None or svg.lstrip().startswith("<svg")
 
 
@@ -70,14 +70,14 @@ def test_the_qr_is_an_inline_svg_of_the_link() -> None:
 
 
 async def _issue(client, role: str, days: int = 7):
-    token = await _csrf(client, "/app/settings?tab=team")
+    token = await _csrf(client, "/settings?tab=team")
     response = await client.post(
-        "/app/settings/invites",
+        "/settings/invites",
         data={"role": role, "days": str(days), "_csrf": token},
         follow_redirects=False,
     )
     location = response.headers["location"]
-    return await client.get("/app/settings/invites" if "invite_dialog=1" in location else location)
+    return await client.get("/settings/invites" if "invite_dialog=1" in location else location)
 
 
 async def test_owner_issues_a_link_that_binds_the_chosen_level() -> None:
@@ -94,7 +94,7 @@ async def test_owner_issues_a_link_that_binds_the_chosen_level() -> None:
             code = match.group(1)
             assert "Аналитик" in resp.text
             # Shown once: a reload no longer carries the plaintext code.
-            again = await c.get("/app/settings/invites")
+            again = await c.get("/settings/invites")
             assert code not in again.text
 
         async with await _client() as c:
@@ -109,15 +109,15 @@ async def test_owner_issues_a_link_that_binds_the_chosen_level() -> None:
                 role_id=viewer_role.id,
             )
             # The link opened while signed out leads to login and back to it.
-            first = await c.get(f"/app/invite?code={code}", follow_redirects=False)
+            first = await c.get(f"/invite?code={code}", follow_redirects=False)
             assert first.status_code in (302, 303, 307)
-            assert unquote(first.headers["location"]).endswith(f"next=/app/invite?code={code}")
+            assert unquote(first.headers["location"]).endswith(f"next=/invite?code={code}")
 
             await _login(c, username)
-            page = await c.get(f"/app/invite?code={code}")
+            page = await c.get(f"/invite?code={code}")
             assert f'value="{code}"' in page.text
-            token = await _csrf(c, f"/app/invite?code={code}")
-            joined = await c.post("/app/invite", data={"code": code, "_csrf": token})
+            token = await _csrf(c, f"/invite?code={code}")
+            joined = await c.post("/invite", data={"code": code, "_csrf": token})
             assert joined.status_code == 200
 
         membership = await TenantUserManager().get(tenant_id=tenant_id, user_id=guest.id)
@@ -160,8 +160,8 @@ async def test_a_member_who_does_not_manage_the_workspace_cannot_invite() -> Non
 
         async with await _client() as c:
             await _login(c, viewer.username)
-            page = await c.get("/app/settings?tab=team")
-            assert 'action="/app/settings/invites"' not in page.text
+            page = await c.get("/settings?tab=team")
+            assert 'action="/settings/invites"' not in page.text
             resp = await _issue(c, "admin")
             assert DENIED in resp.text
             assert await TenantInvite.objects.filter(tenant_id=tenant_id) == []
@@ -182,11 +182,11 @@ async def test_team_tab_shows_and_changes_the_member_level() -> None:
             member = await _invitee("InvTeamMember", WorkspaceRoleType.VIEWER, tenant_id)
             row = [m for m in await tenant_users.web_memberships_for_tenant(tenant_id) if m.user_id == member.id][0]
 
-            page = await c.get("/app/settings?tab=team")
+            page = await c.get("/settings?tab=team")
             assert "Наблюдатель" in page.text and "Владелец" in page.text
 
-            token = await _csrf(c, "/app/settings?tab=team")
-            resp = await c.post(f"/app/settings/members/{row.id}/role", data={"role": "manager", "_csrf": token})
+            token = await _csrf(c, "/settings?tab=team")
+            resp = await c.post(f"/settings/members/{row.id}/role", data={"role": "manager", "_csrf": token})
             assert "Роль изменена" in resp.text
             assert member_roles.key_of(await tenant_users.get(id=row.id)) == "manager"
             # The role control is a popover select (`popover_select`): the chosen

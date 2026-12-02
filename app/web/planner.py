@@ -1,6 +1,8 @@
 """Authenticated, CSRF-protected planner list/board and explicit edits."""
 
+from datetime import datetime
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import RedirectResponse
@@ -64,29 +66,71 @@ async def planner_page(
     before_id: int | None = Query(None, gt=0),
     view: Literal["list", "board"] = "list",
 ):
+    if task_id is not None and not request.query_params.get("legacy"):
+        from app.services.planner.legacy_migration import PLANNER_NAMESPACE
+        from app.web.task_surface import legacy_task_link
+
+        canonical = await legacy_task_link(request, PLANNER_NAMESPACE, task_id, edit=True)
+        if canonical is not None:
+            return canonical
     page = await invoke(planner_service.list(limit=50, before_id=before_id))
     editing = await invoke(planner_service.get(task_id)) if task_id is not None else None
     actor = get_current_user()
-    async with async_session_maker() as session, session.begin():
-        event_settings = await invoke(event_planning_service.is_enabled(session=session))
-        greeting_ids = await invoke(
-            event_planning_service.greeting_task_ids([item.id for item in page["items"]], session=session)
+    can_create_agent_task = has_permission(actor, "agenttask", ActionType.CREATE)
+    task_sources = []
+    task_scenarios = []
+    if can_create_agent_task:
+        from app.models.analysis.agent_scenario import AgentScenario
+        from app.models.collection.source import Source
+
+        task_sources = await Source.objects.filter(tenant_id=request.state.tenant_id, owner_task_id=None).order_by(
+            Source.name
+        )
+        task_scenarios = await AgentScenario.objects.filter(tenant_id=request.state.tenant_id, is_active=True).order_by(
+            AgentScenario.name
         )
     reminders = await invoke(reminder_service.list(task_id)) if task_id is not None and can_remind(actor) else []
+    if view == "board":
+        groups = [
+            (label, [item for item in page["items"] if item.status == status])
+            for status, label in STATUS_LABELS.items()
+        ]
+    else:
+        try:
+            zone = ZoneInfo(getattr(getattr(request.state, "tenant", None), "timezone", None) or "UTC")
+        except ZoneInfoNotFoundError:
+            zone = ZoneInfo("UTC")
+        today = datetime.now(zone).date()
+        groups_by_name = {name: [] for name in ("Просрочено", "Сегодня", "Скоро", "Без срока", "Завершённые")}
+        for item in page["items"]:
+            due = item.due_date or (item.due_at.astimezone(zone).date() if item.due_at else None)
+            group = (
+                "Завершённые"
+                if item.status in ("done", "cancelled")
+                else (
+                    "Без срока"
+                    if due is None
+                    else "Просрочено" if due < today else "Сегодня" if due == today else "Скоро"
+                )
+            )
+            groups_by_name[group].append(item)
+        groups = [(label, group) for label, group in groups_by_name.items() if group]
+        if not groups:
+            groups = [("Мои дела", [])]
     return render(
         request,
         "web/planner.html",
         section="tasks",
         tabs=[
-            ("planner", "Мои дела", "/app/planner"),
-            ("tasks", "Поручения агенту", "/app/tasks"),
-            ("calendar", "Календарь", "/app/task-hub/calendar"),
-            ("sources", "Задачи из сервисов", "/app/task-hub/sources"),
+            ("planner", "Мои дела", "/planner"),
+            ("tasks", "Поручения агенту", "/tasks"),
+            ("calendar", "Календарь", "/tasks/calendar"),
         ],
         active_tab="planner",
         view=view,
         editing=editing,
         status_labels=STATUS_LABELS,
+        planner_groups=groups,
         priority_labels=PRIORITY_LABELS,
         can_create=has_permission(actor, "plannertask", ActionType.CREATE),
         can_update=has_permission(actor, "plannertask", ActionType.UPDATE),
@@ -95,9 +139,9 @@ async def planner_page(
         reminder_error_labels=REMINDER_ERROR_LABELS,
         delivery_error_labels=DELIVERY_ERROR_LABELS,
         can_delete=has_permission(actor, "plannertask", ActionType.DELETE),
-        can_draft_greeting=has_permission(actor, "source", ActionType.CREATE),
-        event_settings=event_settings,
-        greeting_ids=greeting_ids,
+        task_sources=task_sources,
+        task_scenarios=task_scenarios,
+        can_create_agent_task=can_create_agent_task,
         **page,
     )
 
@@ -139,7 +183,7 @@ async def create_task(request: Request):
     except ValidationError:
         raise HTTPException(422, "Invalid planner fields") from None
     await invoke(planner_service.create(data))
-    return RedirectResponse("/app/planner", status_code=303)
+    return RedirectResponse("/planner", status_code=303)
 
 
 @router.post("/planner/events/settings")
@@ -149,7 +193,7 @@ async def set_event_settings(request: Request):
         raise HTTPException(422, "Invalid event planning setting")
     async with async_session_maker() as session, session.begin():
         await invoke(event_planning_service.set_enabled(values["enabled"] == "on", session=session))
-    return RedirectResponse("/app/planner", status_code=303)
+    return RedirectResponse("/planner", status_code=303)
 
 
 @router.post("/planner/events/{task_id}/draft")
@@ -185,7 +229,7 @@ async def change_task(
     except ValidationError:
         raise HTTPException(422, "Invalid planner fields") from None
     await invoke(work)
-    return RedirectResponse("/app/planner", status_code=303)
+    return RedirectResponse("/planner", status_code=303)
 
 
 @router.post("/planner-reminders/{task_id}/create")
@@ -199,7 +243,7 @@ async def create_reminder(request: Request, task_id: int = Path(gt=0)):
     except ValidationError:
         raise HTTPException(422, "Invalid reminder fields") from None
     await invoke(reminder_service.create(task_id, data))
-    return RedirectResponse(f"/app/planner/{task_id}/edit#reminders", status_code=303)
+    return RedirectResponse(f"/planner/{task_id}/edit#reminders", status_code=303)
 
 
 @router.post("/planner-reminders/{reminder_id}/{operation}")
@@ -223,4 +267,4 @@ async def change_reminder(
     except ValidationError:
         raise HTTPException(422, "Invalid reminder fields") from None
     result = await invoke(work)
-    return RedirectResponse(f"/app/planner/{result.task_id}/edit#reminders", status_code=303)
+    return RedirectResponse(f"/planner/{result.task_id}/edit#reminders", status_code=303)

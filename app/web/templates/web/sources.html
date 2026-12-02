@@ -5,8 +5,8 @@
 {% block content %}
 <div x-data="sourcesPage()">
     <p class="mb-4 text-sm text-slate-600 dark:text-slate-400">Источники — данные для анализа. Подключите источник, выберите методику в сценарии и задайте расписание в задаче.
-        {% if perms and perms.can('agentscenario', 'view') %}<a href="/app/scenarios" class="text-cyan-700 dark:text-cyan-400 hover:underline">Сценарии →</a>{% endif %}
-        {% if perms and perms.can('agenttask', 'create') %}<a href="/app/tasks?create=1" class="ml-2 text-cyan-700 dark:text-cyan-400 hover:underline">Создать задачу →</a>{% endif %}
+        {% if perms and perms.can('agentscenario', 'view') %}<a href="/web/scenarios" class="text-cyan-700 dark:text-cyan-400 hover:underline">Сценарии →</a>{% endif %}
+        {% if perms and perms.can('plannertask', 'create') %}<a href="/web/tasks/new" class="ml-2 text-cyan-700 dark:text-cyan-400 hover:underline">Создать задачу →</a>{% endif %}
     </p>
     <div class="mb-6 flex items-center justify-between">
 
@@ -39,12 +39,12 @@
                             для {{ banner.count }} источник(ов)
                         </span>
                         {% if banner.is_oauth %}
-                            <a href="/app/connections/{{ banner.platform }}/authorize?next=/app/sources"
+                            <a href="/connections/{{ banner.platform }}/authorize?next=/sources"
                                class="rounded-lg border border-amber-600 px-3 py-1 text-xs font-medium text-amber-100 hover:bg-amber-500/20">
                                 Подключить {{ banner.title }}
                             </a>
                         {% else %}
-                            <a href="/app/settings?tab=connections"
+                            <a href="/web/settings?tab=connections"
                                class="rounded-lg border border-amber-600 px-3 py-1 text-xs font-medium text-amber-100 hover:bg-amber-500/20">
                                 Подключить в настройках
                             </a>
@@ -104,7 +104,7 @@
             {% for source in sources %}
             <tr class="hover:bg-slate-50 dark:hover:bg-slate-900/80">
                 <td class="px-4 py-3 font-medium">
-                    <a href="/app/sources/{{ source.id }}" class="hover:text-cyan-700 dark:hover:text-cyan-400 hover:underline">{{ source.name|e
+                    <a href="/web/sources/{{ source.id }}" class="hover:text-cyan-700 dark:hover:text-cyan-400 hover:underline">{{ source.name|e
                         }}</a>
                     {% if source.owner_task_id %}
                     {# A lane is its task's own search source, never a workspace
@@ -114,7 +114,7 @@
                     <span class="mt-1 flex flex-wrap items-center gap-1">
                         <span class="inline-block rounded-full bg-cyan-50 dark:bg-cyan-950 px-2 py-0.5 text-xs font-normal text-cyan-700 dark:text-cyan-400">Поиск задачи</span>
                         {% if lane_task and perms and perms.can('agenttask', 'view') %}
-                        <a href="/app/tasks/{{ lane_task.id }}"
+                        <a href="/web/tasks/{{ lane_task.id }}"
                            class="text-xs text-slate-600 dark:text-slate-400 hover:text-cyan-700 dark:hover:text-cyan-400 hover:underline">«{{ lane_task.name|e }}»</a>
                         {% elif lane_task %}
                         <span class="text-xs text-slate-600 dark:text-slate-400">«{{ lane_task.name|e }}»</span>
@@ -198,7 +198,7 @@
                         </svg>
                     </button>
                     {% else %}
-                    <form method="post" action="/app/sources/{{ source.id }}/delete"
+                    <form method="post" action="/web/sources/{{ source.id }}/delete"
                           data-confirm="«{{ source.name|e }}» будет удалён безвозвратно вместе с его аналитикой."
                           data-confirm-title="Удалить источник?" data-confirm-label="Удалить навсегда">
                         <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -228,7 +228,7 @@
         {{ empty_state_cta(
             "Пока нет источников.",
             "Добавьте первый" if perms and perms.can('source', 'create') else "",
-            "/app/onboarding",
+            "/web/onboarding",
             hint=", чтобы начать сбор данных." if perms and perms.can('source', 'create') else "Источник добавляет владелец workspace.",
             height="h-60",
         ) }}
@@ -241,7 +241,7 @@
             <h2 class="text-lg font-semibold">Добавить источник</h2>
             <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">Укажите платформу и внешний идентификатор (ID сообщества, канала и
                 т.д.).</p>
-            <form method="post" action="/app/sources" class="mt-5 space-y-4">
+            <form method="post" action="/web/sources" class="mt-5 space-y-4">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 {{ tenant_field(is_superuser, filter_tenant_id) }}
                 {{ source_fields(platforms, source_types, "add") }}
@@ -282,7 +282,7 @@
         <div class="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl">
             <h2 class="text-lg font-semibold">Редактировать источник</h2>
             <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">Обновите данные источника.</p>
-            <form method="post" :action="'/app/sources/' + editing.id" class="mt-5 space-y-4">
+            <form method="post" :action="'/web/sources/' + editing.id" class="mt-5 space-y-4">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 {{ tenant_field(is_superuser, filter_tenant_id) }}
                 <div>

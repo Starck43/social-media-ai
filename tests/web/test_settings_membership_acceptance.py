@@ -22,6 +22,7 @@ from app.core.tenant_context import tenant_scope
 from app.main import create_application
 from app.models import Tenant, TenantUser, WorkspaceRole
 from app.models.managers.tenant_manager import TenantUserManager
+from app.services.tenancy import limits as tenancy_limits
 
 # isort: on
 
@@ -78,9 +79,9 @@ async def test_owner_can_disable_member_through_settings_endpoint(settings_clien
     membership = await _membership(tenant_ids[0], member.id)
 
     await _login(client, owner.username)
-    token = await _csrf(client, "/app/settings?tab=team")
+    token = await _csrf(client, "/settings?tab=team")
     response = await client.post(
-        f"/app/settings/members/{membership.id}/disable",
+        f"/settings/members/{membership.id}/disable",
         data={"_csrf": token},
     )
 
@@ -91,7 +92,12 @@ async def test_owner_can_disable_member_through_settings_endpoint(settings_clien
 
 
 @pytest.mark.asyncio
-async def test_self_role_and_workspace_admin_restrictions(settings_client, home):
+async def test_self_role_and_workspace_admin_restrictions(settings_client, home, monkeypatch):
+    # The deployment-wide pilot ceiling (default 2, pinned by the settings
+    # contract) is an operator guard; this scenario needs three members, so it
+    # raises the ceiling locally. The ceiling rule itself stays covered by
+    # tests/ai/test_plan_tiers.py.
+    monkeypatch.setattr(tenancy_limits.settings, "MAX_WORKSPACE_MEMBERS", 3)
     client = settings_client
     users, tenant_ids, _ = home
     owner = users[0]
@@ -105,9 +111,9 @@ async def test_self_role_and_workspace_admin_restrictions(settings_client, home)
     second_row = await _assign_role(tenant_id, second_admin.id, "admin")
 
     await _login(client, owner.username)
-    token = await _csrf(client, "/app/settings?tab=team")
+    token = await _csrf(client, "/settings?tab=team")
     response = await client.post(
-        f"/app/settings/members/{owner_membership.id}/role",
+        f"/settings/members/{owner_membership.id}/role",
         data={"role": "viewer", "_csrf": token},
     )
     assert response.status_code == 200
@@ -115,9 +121,9 @@ async def test_self_role_and_workspace_admin_restrictions(settings_client, home)
     assert (await _stored_membership(tenant_id, owner_membership.id)).role_id == owner_role.id
 
     await _login(client, first_admin.username)
-    token = await _csrf(client, "/app/settings?tab=team")
+    token = await _csrf(client, "/settings?tab=team")
     response = await client.post(
-        f"/app/settings/members/{second_row.id}/role",
+        f"/settings/members/{second_row.id}/role",
         data={"role": "manager", "_csrf": token},
     )
     assert response.status_code == 200
@@ -125,7 +131,7 @@ async def test_self_role_and_workspace_admin_restrictions(settings_client, home)
     assert (await _stored_membership(tenant_id, second_row.id)).role_id == admin_role.id
 
     response = await client.post(
-        f"/app/settings/members/{owner_membership.id}/disable",
+        f"/settings/members/{owner_membership.id}/disable",
         data={"_csrf": token},
     )
     assert response.status_code == 200
@@ -134,7 +140,10 @@ async def test_self_role_and_workspace_admin_restrictions(settings_client, home)
 
 
 @pytest.mark.asyncio
-async def test_revoked_admin_cannot_finish_inflight_team_mutation(settings_client, home):
+async def test_revoked_admin_cannot_finish_inflight_team_mutation(settings_client, home, monkeypatch):
+    # Three members are required here; raise the deployment pilot ceiling for
+    # this scenario (see the settings contract and test_plan_tiers for the rule).
+    monkeypatch.setattr(tenancy_limits.settings, "MAX_WORKSPACE_MEMBERS", 3)
     client = settings_client
     users, tenant_ids, _ = home
     admin = await actor(home, "viewer")
@@ -143,7 +152,7 @@ async def test_revoked_admin_cannot_finish_inflight_team_mutation(settings_clien
     admin_membership = await _assign_role(tenant_id, admin.id, "admin")
     target_membership = await _membership(tenant_id, target.id)
     await _login(client, admin.username)
-    token = await _csrf(client, "/app/settings?tab=team")
+    token = await _csrf(client, "/settings?tab=team")
 
     lock_waiting = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -161,7 +170,7 @@ async def test_revoked_admin_cannot_finish_inflight_team_mutation(settings_clien
         try:
             request_task = asyncio.create_task(
                 client.post(
-                    f"/app/settings/members/{target_membership.id}/disable",
+                    f"/settings/members/{target_membership.id}/disable",
                     data={"_csrf": token},
                 )
             )
@@ -194,7 +203,7 @@ async def test_database_failure_rolls_back_team_role_change(settings_client, hom
     target = await actor(home, "viewer")
     membership = await _membership(tenant_ids[0], target.id)
     await _login(client, owner.username)
-    token = await _csrf(client, "/app/settings?tab=team")
+    token = await _csrf(client, "/settings?tab=team")
     injected = False
 
     def fail_membership_update(connection, cursor, statement, parameters, context, executemany):
@@ -207,7 +216,7 @@ async def test_database_failure_rolls_back_team_role_change(settings_client, hom
     event.listen(async_engine.sync_engine, "before_cursor_execute", fail_membership_update)
     try:
         response = await client.post(
-            f"/app/settings/members/{membership.id}/role",
+            f"/settings/members/{membership.id}/role",
             data={"role": "manager", "_csrf": token},
         )
     finally:

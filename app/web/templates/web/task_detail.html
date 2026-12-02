@@ -57,13 +57,13 @@
 {% if not task %}
     {{ empty_state("Задача не найдена или принадлежит другому workspace.", height="h-64") }}
     <div class="mt-4 text-center">
-        <a href="/app/tasks" class="text-sm text-cyan-700 dark:text-cyan-400 hover:underline">К списку задач</a>
+        <a href="/web/tasks" class="text-sm text-cyan-700 dark:text-cyan-400 hover:underline">К списку задач</a>
     </div>
 {% else %}
 <div>
     {% include "web/_task_tabs.html" %}
     {% if planner_link is defined and planner_link %}
-      {% if planner_link['status'] == 'available' %}<p class="ui-muted">Связанное дело: <a class="underline" href="/app/planner/{{ planner_link['task'].id }}/edit">{{ planner_link['task'].title }}</a></p>
+      {% if planner_link['status'] == 'available' %}<p class="ui-muted">Связанное дело: <a class="underline" href="/web/planner/{{ planner_link['task'].id }}/edit">{{ planner_link['task'].title }}</a></p>
       {% else %}<p class="ui-muted">Связанное дело удалено или недоступно.</p>{% endif %}
     {% endif %}
     <div class="flex flex-wrap items-start justify-between gap-4">
@@ -75,9 +75,9 @@
                value is ignored rather than turned into a link — the parameter
                names a page, not an arbitrary URL. #}
             {% if request.query_params.get('from') == 'jobs' and perms and perms.can('job', 'view') %}
-                <a href="/app/jobs" class="text-sm text-slate-600 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300">← Очередь заданий</a>
+                <a href="/web/jobs" class="text-sm text-slate-600 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300">← Очередь заданий</a>
             {% else %}
-                <a href="/app/tasks" class="text-sm text-slate-600 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300">← Задачи</a>
+                <a href="/web/tasks" class="text-sm text-slate-600 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300">← Задачи</a>
             {% endif %}
 
             <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">
@@ -87,18 +87,18 @@
         </div>
 <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions">        <div class="flex flex-wrap items-center gap-2">
             {% if perms_can(request, 'agenttask', 'update') %}
-            <a href="/app/tasks/{{ task.id }}/edit" data-dialog-open="task-editor-dialog" data-task-editor-open data-task-mutation aria-disabled="{{ 'true' if running_job_id else 'false' }}"
+            <a href="/web/tasks/{{ task.id }}/edit" data-dialog-open="task-editor-dialog" data-task-editor-open data-task-mutation aria-disabled="{{ 'true' if running_job_id else 'false' }}"
                     class="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900">
                 Редактировать
             </a>
-            <form method="post" action="/app/tasks/{{ task.id }}/toggle" data-task-mutation>
+            <form method="post" action="/web/tasks/{{ task.id }}/toggle" data-task-mutation>
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 {% if is_superuser and filter_tenant_id %}<input type="hidden" name="tenant_id" value="{{ filter_tenant_id }}">{% endif %}
                 <button {% if running_job_id %}disabled{% endif %} class="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900">
                     {% if task.id in effective_active %}Деактивировать{% else %}Активировать{% endif %}
                 </button>
             </form>
-            <form method="post" action="/app/tasks/{{ task.id }}/run-now" data-task-mutation data-task-run>
+            <form method="post" action="/web/tasks/{{ task.id }}/run-now" data-task-mutation data-task-run>
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <input type="hidden" name="return_to_detail" value="1">
                 {% if is_superuser and filter_tenant_id %}<input type="hidden" name="tenant_id" value="{{ filter_tenant_id }}">{% endif %}
@@ -108,7 +108,7 @@
             </form>
             {% endif %}
             {% if perms_can(request, 'agenttask', 'delete') %}
-            <form method="post" action="/app/tasks/{{ task.id }}/delete" data-task-mutation
+            <form method="post" action="/web/tasks/{{ task.id }}/delete" data-task-mutation
                   data-confirm="«{{ task.name|e }}» будет удалена безвозвратно. Задачи, использующие привязанные источники, останутся."
                   data-confirm-title="Удалить задачу?" data-confirm-label="Удалить навсегда">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -234,11 +234,11 @@
                     {% for job in recent_jobs %}
                     <tr class="border-b border-slate-200 dark:border-slate-800/60 last:border-0">
                         <td class="py-2.5 pr-4 text-slate-600 dark:text-slate-400">
-                            {% if perms and perms.can('job', 'view') %}<a href="/app/jobs" class="hover:text-cyan-700 dark:hover:text-cyan-400">{{ job.created_at|human_dt(tz=_tz) }}</a>{% else %}{{ job.created_at|human_dt(tz=_tz) }}{% endif %}
+                            {% if perms and perms.can('job', 'view') %}<a href="/web/jobs" class="hover:text-cyan-700 dark:hover:text-cyan-400">{{ job.created_at|human_dt(tz=_tz) }}</a>{% else %}{{ job.created_at|human_dt(tz=_tz) }}{% endif %}
                         </td>
                         <td class="py-2.5 pr-4">
                             {% if job.status == 'done' %}
-                                {% if planner_link is defined and planner_link and planner_link['status'] == 'available' and perms and perms.can('plannertask', 'update') and perms.can('job', 'view') %}<a class="ml-2 underline" href="/app/task-hub/assignments/{{ task.id }}/result?job_id={{ job.id }}">Передать результат в дело</a>{% endif %}
+                                {% if planner_link is defined and planner_link and planner_link['status'] == 'available' and perms and perms.can('plannertask', 'update') and perms.can('job', 'view') %}<a class="ml-2 underline" href="/web/tasks/assignments/{{ task.id }}/result?job_id={{ job.id }}">Передать результат в дело</a>{% endif %}
                                 {# The badge carries the outcome, not just the status:
                                    the modal says «Выполнено частично» for the same
                                    run, and a green «готово» here would contradict it. #}
@@ -278,7 +278,7 @@
                                                 </div>
                                                 {% if stage.preview_text %}<details class="mt-1"><summary class="cursor-pointer">Предпросмотр дайджеста</summary><pre class="mt-1 whitespace-pre-wrap font-sans">{{ stage.preview_text }}</pre></details>{% endif %}
                                                 {% if stage_name == 'digest' and stage.generated and stage.preview_text and perms_can(request, 'digestrun', 'create') %}
-                                                    <form method="post" action="/app/tasks/{{ task.id }}/digest/{{ job.id }}/send"
+                                                    <form method="post" action="/web/tasks/{{ task.id }}/digest/{{ job.id }}/send"
                                                           data-confirm="Отправить сохранённый дайджест адресатам этого workspace?"
                                                           data-confirm-title="Подтвердить отправку" data-confirm-label="Отправить дайджест">
                                                         <input type="hidden" name="_csrf" value="{{ csrf }}">

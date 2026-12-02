@@ -558,7 +558,7 @@ def _edit_payload(task: AgentTask, effective_active: set[int], source_ids: list[
 
     One builder, because the editor opened from two places (the row's name
     button and the `?task_id=` deep link, both landing on
-    `/app/tasks/{id}/edit`) must fill identically. `is_active` is the
+    `/tasks/{id}/edit`) must fill identically. `is_active` is the
     *effective* flag — the one the list column shows — so reopening a task
     that is active on paper but blocked by a deactivated source does not
     silently activate it. The trigger/action, date and target fields are

@@ -14,6 +14,7 @@ import base64
 import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from cryptography.fernet import Fernet
@@ -161,6 +162,11 @@ async def test_authorize_url_embeds_state(credentials_key, no_env_tokens, bootst
     assert "code_challenge_method=S256" in url
     assert "response_type=code" in url
     assert "redirect_uri=" in url
+    # VK ID rejects the direct flow with `invalid_origin` unless the request
+    # names the callback origin explicitly.
+    query = parse_qs(urlsplit(url).query)
+    redirect = urlsplit(query["redirect_uri"][0])
+    assert query["origin"] == [f"{redirect.scheme}://{redirect.netloc}"]
     state = url.split("state=")[1].split("&")[0]
     assert state
 

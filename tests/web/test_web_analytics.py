@@ -1,4 +1,4 @@
-"""Tests for the `/app/analytics` page (docs/business/ANALYTICS_AGGREGATION_SYSTEM.md).
+"""Tests for the `/analytics` page (docs/business/ANALYTICS_AGGREGATION_SYSTEM.md).
 
 Read-only aggregation over stored `ai_analytics`: verifies the route renders for
 an authenticated member and that the real per-day activity + cost data (written
@@ -19,6 +19,7 @@ from app.main import create_application
 from app.models import AIAnalytics, Platform, Role, Source, User
 from app.models.managers.tenant_manager import TenantUserManager, tenants
 from app.types import PeriodType, PlatformRoleType, SourceType, WorkspaceRoleType
+from tests.shared.account_cleanup import purge_account  # noqa: E402
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -75,9 +76,9 @@ async def _csrf(client: AsyncClient, path: str) -> str:
 
 async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
     username = _name(prefix)
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -94,8 +95,8 @@ async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
 
 
 async def _login(client: AsyncClient, username: str, password: str = "secret-password-1") -> None:
-    token = await _csrf(client, "/app/login")
-    resp = await client.post("/app/login", data={"username": username, "password": password, "_csrf": token})
+    token = await _csrf(client, "/login")
+    resp = await client.post("/login", data={"username": username, "password": password, "_csrf": token})
     assert resp.status_code == 200
 
 
@@ -135,7 +136,7 @@ async def _drop(user: User | None, tenant_id: int | None, source_id: int | None)
         with tenant_scope(tenant_id):
             await Source.objects.delete(id=source_id)
     if user is not None:
-        await User.objects.delete_user(user.id)
+        await purge_account(user.id)
     if tenant_id is not None:
         await tenants.delete_by_id(tenant_id)
 
@@ -186,7 +187,7 @@ async def test_analytics_page_shows_real_data(client: AsyncClient) -> None:
             )
 
         await _login(client, user.username)
-        resp = await client.get("/app/analytics")
+        resp = await client.get("/analytics")
         assert resp.status_code == 200
 
         # KPIs: 6 posts, peak 2 active users, $0.40 total LLM cost.
@@ -201,7 +202,7 @@ async def test_analytics_page_shows_real_data(client: AsyncClient) -> None:
 
 
 async def test_analytics_detail_shows_single_analysis(client: AsyncClient) -> None:
-    """`/app/analytics/{id}` renders one analysis from its summary_data."""
+    """`/analytics/{id}` renders one analysis from its summary_data."""
     user, tenant_id = await _register(client, "ad")
     source_id = await _make_source(client, tenant_id, "Деталь источник")
     analysis_id = None
@@ -230,7 +231,7 @@ async def test_analytics_detail_shows_single_analysis(client: AsyncClient) -> No
             analysis_id = a.id
 
         await _login(client, user.username)
-        resp = await client.get(f"/app/analytics/{analysis_id}")
+        resp = await client.get(f"/analytics/{analysis_id}")
         assert resp.status_code == 200
 
         # The AI title, summary, topics and mood surface on the page.
@@ -273,17 +274,17 @@ async def test_incomplete_analysis_is_marked_on_detail_and_dashboard(client: Asy
             )
 
         await _login(client, user.username)
-        resp = await client.get(f"/app/analytics/{partial.id}")
+        resp = await client.get(f"/analytics/{partial.id}")
         assert resp.status_code == 200
         assert 'data-coverage="incomplete"' in resp.text
         assert "часть вложений (изображения, видео, файлы) не проанализирована" in resp.text
         assert "<b>unknown</b>" not in resp.text
 
-        resp = await client.get(f"/app/analytics/{legacy.id}")
+        resp = await client.get(f"/analytics/{legacy.id}")
         assert resp.status_code == 200
         assert 'data-coverage="incomplete"' not in resp.text
 
-        resp = await client.get("/app/")
+        resp = await client.get("/")
         assert resp.status_code == 200
         assert resp.text.count('data-coverage="incomplete"') == 1
     finally:
@@ -294,14 +295,14 @@ async def test_analytics_detail_404_for_unknown_id(client: AsyncClient) -> None:
     user, tenant_id = await _register(client, "a4")
     try:
         await _login(client, user.username)
-        resp = await client.get("/app/analytics/99999999")
+        resp = await client.get("/analytics/99999999")
         assert resp.status_code == 404
     finally:
         await _drop(user, tenant_id, None)
 
 
 async def test_analytics_chains_lists_chain_and_detail_shows_timeline(client: AsyncClient) -> None:
-    """`/app/analytics/chains` lists chains; the chain detail shows evolution."""
+    """`/analytics/chains` lists chains; the chain detail shows evolution."""
     user, tenant_id = await _register(client, "ac")
     source_id = await _make_source(client, tenant_id, "Цепочка источник")
     try:
@@ -320,7 +321,7 @@ async def test_analytics_chains_lists_chain_and_detail_shows_timeline(client: As
                 )
 
         await _login(client, user.username)
-        resp = await client.get("/app/analytics/chains")
+        resp = await client.get("/analytics/chains")
         assert resp.status_code == 200
         assert "Цепочки тем" in resp.text
         # The chain name is taken from the earliest analysis title (or chain_label if present).
@@ -328,7 +329,7 @@ async def test_analytics_chains_lists_chain_and_detail_shows_timeline(client: As
         assert "Анализ за день" in resp.text
         assert "chain_abc" in resp.text
 
-        resp = await client.get("/app/analytics/chains/chain_abc")
+        resp = await client.get("/analytics/chains/chain_abc")
         assert resp.status_code == 200
         assert "Анализ за день 0" in resp.text
         assert "Анализ за день 1" in resp.text
@@ -354,7 +355,7 @@ async def _chain_analysis(tenant_id: int, source_id: int, chain_id: str, title: 
 
 
 async def test_chains_sort_desc_by_default_and_asc_on_request(client: AsyncClient) -> None:
-    """`/app/analytics/chains` sorts newest-first by default; `?sort=asc` flips."""
+    """`/analytics/chains` sorts newest-first by default; `?sort=asc` flips."""
     user, tenant_id = await _register(client, "cs")
     source_id = await _make_source(client, tenant_id, "Сортировка источник")
     try:
@@ -363,11 +364,11 @@ async def test_chains_sort_desc_by_default_and_asc_on_request(client: AsyncClien
         await _chain_analysis(tenant_id, source_id, "chain_older", "Цепочка старая", 1)
 
         await _login(client, user.username)
-        resp = await client.get("/app/analytics/chains")
+        resp = await client.get("/analytics/chains")
         assert resp.status_code == 200
         assert resp.text.index("Цепочка новая") < resp.text.index("Цепочка старая"), "newest chain first"
 
-        resp = await client.get("/app/analytics/chains?sort=asc")
+        resp = await client.get("/analytics/chains?sort=asc")
         assert resp.status_code == 200
         assert resp.text.index("Цепочка старая") < resp.text.index("Цепочка новая"), "oldest chain first"
     finally:
@@ -375,20 +376,20 @@ async def test_chains_sort_desc_by_default_and_asc_on_request(client: AsyncClien
 
 
 async def test_owner_deletes_a_single_analysis(client: AsyncClient) -> None:
-    """`POST /app/analytics/{id}/delete` removes one row and returns to its chain."""
+    """`POST /analytics/{id}/delete` removes one row and returns to its chain."""
     user, tenant_id = await _register(client, "cd")
     source_id = await _make_source(client, tenant_id, "Удаление источник")
     first_id = await _chain_analysis(tenant_id, source_id, "chain_del", "Первый анализ", 1)
     second_id = await _chain_analysis(tenant_id, source_id, "chain_del", "Второй анализ", 0)
     try:
         await _login(client, user.username)
-        token = await _csrf(client, "/app/analytics/chains/chain_del")
+        token = await _csrf(client, "/analytics/chains/chain_del")
         resp = await client.post(
-            f"/app/analytics/{first_id}/delete",
+            f"/analytics/{first_id}/delete",
             data={"_csrf": token, "tenant_id": str(tenant_id)},
         )
         assert resp.status_code == 200
-        assert resp.url.path == "/app/analytics/chains/chain_del", "back to the chain it belonged to"
+        assert resp.url.path == "/analytics/chains/chain_del", "back to the chain it belonged to"
 
         with tenant_scope(tenant_id):
             remaining = await AIAnalytics.objects.filter(id__in=[first_id, second_id])
@@ -404,35 +405,35 @@ async def test_last_analysis_delete_leaves_no_404(client: AsyncClient) -> None:
     only_id = await _chain_analysis(tenant_id, source_id, "chain_last", "Единственный анализ", 0)
     try:
         await _login(client, user.username)
-        token = await _csrf(client, "/app/analytics/chains/chain_last")
+        token = await _csrf(client, "/analytics/chains/chain_last")
         resp = await client.post(
-            f"/app/analytics/{only_id}/delete",
+            f"/analytics/{only_id}/delete",
             data={"_csrf": token, "tenant_id": str(tenant_id)},
         )
         assert resp.status_code == 200
-        assert resp.url.path == "/app/analytics/chains", "the emptied chain would 404, so land on the list"
+        assert resp.url.path == "/analytics/chains", "the emptied chain would 404, so land on the list"
         assert "цепочка опустела" in resp.text
 
         # And the chain itself is truly unreachable now.
-        assert (await client.get("/app/analytics/chains/chain_last")).status_code == 404
+        assert (await client.get("/analytics/chains/chain_last")).status_code == 404
     finally:
         await _drop(user, tenant_id, source_id)
 
 
 async def test_owner_deletes_a_whole_chain(client: AsyncClient) -> None:
-    """`POST /app/analytics/chains/{chain_id}/delete` drops every row of the chain."""
+    """`POST /analytics/chains/{chain_id}/delete` drops every row of the chain."""
     user, tenant_id = await _register(client, "ch")
     source_id = await _make_source(client, tenant_id, "Цепочка-удаление источник")
     ids = [await _chain_analysis(tenant_id, source_id, "chain_gone", f"Анализ {i}", i) for i in range(3)]
     try:
         await _login(client, user.username)
-        token = await _csrf(client, "/app/analytics/chains/chain_gone")
+        token = await _csrf(client, "/analytics/chains/chain_gone")
         resp = await client.post(
-            "/app/analytics/chains/chain_gone/delete",
+            "/analytics/chains/chain_gone/delete",
             data={"_csrf": token, "tenant_id": str(tenant_id)},
         )
         assert resp.status_code == 200
-        assert resp.url.path == "/app/analytics/chains"
+        assert resp.url.path == "/analytics/chains"
         assert "удалена" in resp.text
 
         with tenant_scope(tenant_id):
@@ -452,22 +453,22 @@ async def test_viewer_cannot_delete_chain(client: AsyncClient) -> None:
         async with await _client() as m:
             await _login(m, member.username)
 
-            page = await m.get("/app/analytics/chains")
+            page = await m.get("/analytics/chains")
             assert page.status_code == 200
             assert "chain_keep" in page.text
-            assert f"/app/analytics/chains/chain_keep/delete" not in page.text, "viewer sees no chain-delete form"
-            assert f'action="/app/analytics/{row_id}/delete"' not in page.text, "viewer sees no row-delete form"
+            assert f"/analytics/chains/chain_keep/delete" not in page.text, "viewer sees no chain-delete form"
+            assert f'action="/analytics/{row_id}/delete"' not in page.text, "viewer sees no row-delete form"
 
             # A crafted POST is refused by the same `guard_web` rule.
             token = CSRF_RE.search(page.text).group(1)
-            for path in (f"/app/analytics/{row_id}/delete", "/app/analytics/chains/chain_keep/delete"):
+            for path in (f"/analytics/{row_id}/delete", "/analytics/chains/chain_keep/delete"):
                 resp = await m.post(path, data={"_csrf": token})
                 assert "Недостаточно прав" in resp.text, path
 
             with tenant_scope(tenant_id):
                 assert await AIAnalytics.objects.get(id=row_id) is not None, "row survives"
     finally:
-        await User.objects.delete_user(member.id)
+        await purge_account(member.id)
         await _drop(owner, tenant_id, source_id)
 
 
@@ -495,7 +496,7 @@ async def test_cross_filters_entities_work_in_web_and_api(client):
                 )
         await _login(client, user.username)
         response = await client.get(
-            "/app/analytics?group_by=entities&entity_type=brand&sentiment=negative&media=image&days=7"
+            "/analytics?group_by=entities&entity_type=brand&sentiment=negative&media=image&days=7"
         )
         assert response.status_code == 200
         assert "Negative entity" in response.text
@@ -536,7 +537,7 @@ async def test_cross_filters_entities_work_in_web_and_api(client):
             )
             assert response.status_code == 400
             assert "Use: themes, sources, entities, intent, topic_chains" in response.json()["detail"]
-            response = await client.get(f"/app/analytics?group_by={axis}")
+            response = await client.get(f"/analytics?group_by={axis}")
             assert response.status_code == 400
     finally:
         await _drop(user, tenant_id, source_id)
@@ -597,7 +598,7 @@ async def test_switcher_runs_five_aggregations_and_hides_single_group_intent(mon
     request = Request(
         {
             "type": "http",
-            "path": "/app/analytics",
+            "path": "/analytics",
             "headers": [],
             "query_string": b"group_by=entities&sentiment=negative&media=text",
             "scheme": "http",
@@ -611,7 +612,7 @@ async def test_switcher_runs_five_aggregations_and_hides_single_group_intent(mon
     request = Request(
         {
             "type": "http",
-            "path": "/app/analytics",
+            "path": "/analytics",
             "headers": [],
             "query_string": b"group_by=intent",
             "scheme": "http",
@@ -639,12 +640,12 @@ async def test_chains_risk_sort_missing_sentiment_last_and_filters_persist(clien
                     summary_data={"analysis_title": f"Risk title {chain}", "sentiment_score": score},
                 )
         await _login(client, user.username)
-        response = await client.get("/app/analytics/chains?sort=sentiment_asc&days=7&media=image")
+        response = await client.get("/analytics/chains?sort=sentiment_asc&days=7&media=image")
         assert response.status_code == 200
         text = response.text
         assert text.index("Risk title negative") < text.index("Risk title positive") < text.index("Risk title unknown")
         assert 'name="media" value="image"' in text
-        response = await client.get("/app/analytics/chains?sort=sentiment_asc&days=7&media=image&sentiment=negative")
+        response = await client.get("/analytics/chains?sort=sentiment_asc&days=7&media=image&sentiment=negative")
         assert response.status_code == 200
         assert "Risk title negative" in response.text and "Risk title positive" not in response.text
     finally:
@@ -749,11 +750,11 @@ async def test_drilldown_membership_all_axes_includes_chainless(
     params = {"axis": axis, "value": value, "days": 7}
     if entity_type:
         params["entity_type"] = entity_type
-    response = await client.get("/app/analytics/group", params=params)
+    response = await client.get("/analytics/group", params=params)
     assert response.status_code == 200
     assert set(_drill_ids(response.text)) == {data["ids"][i] for i in indices}
     assert f"({len(indices)} анализов)" in response.text
-    assert not re.search(r'action="/app/analytics/[^\"]*/delete"', response.text)
+    assert not re.search(r'action="/analytics/[^\"]*/delete"', response.text)
 
 
 async def test_group_cards_and_breadcrumb_keep_scope_and_stable_source_ids(client, drill_records):
@@ -762,7 +763,7 @@ async def test_group_cards_and_breadcrumb_keep_scope_and_stable_source_ids(clien
     data = drill_records
     source = str(data["sources"][0])
     response = await client.get(
-        "/app/analytics",
+        "/analytics",
         params={
             "group_by": "entities",
             "entity_type": "person",
@@ -774,7 +775,7 @@ async def test_group_cards_and_breadcrumb_keep_scope_and_stable_source_ids(clien
     )
     assert response.status_code == 200
     links = _analytics_links(response.text)
-    groups = [link for link in links if urlparse(link).path == "/app/analytics/group"]
+    groups = [link for link in links if urlparse(link).path == "/analytics/group"]
     assert len(groups) == 1
     query = parse_qs(urlparse(groups[0]).query)
     assert query["axis"] == ["entities"] and query["value"] == ["Иван"]
@@ -782,17 +783,17 @@ async def test_group_cards_and_breadcrumb_keep_scope_and_stable_source_ids(clien
     drill = await client.get(groups[0])
     assert drill.status_code == 200 and _drill_ids(drill.text) == [data["ids"][0]]
     back = [
-        link for link in _analytics_links(drill.text) if urlparse(link).path == "/app/analytics" and "group_by=" in link
+        link for link in _analytics_links(drill.text) if urlparse(link).path == "/analytics" and "group_by=" in link
     ][0]
     back_query = parse_qs(urlparse(back).query)
     for key in ("days", "source_id", "entity_type", "sentiment", "media"):
         assert back_query[key] == query[key]
     assert (await client.get(back)).status_code == 200
-    sources = await client.get("/app/analytics?group_by=sources&days=7")
+    sources = await client.get("/analytics?group_by=sources&days=7")
     links = [
         parse_qs(urlparse(link).query)
         for link in _analytics_links(sources.text)
-        if urlparse(link).path == "/app/analytics/group"
+        if urlparse(link).path == "/analytics/group"
     ]
     assert {q["value"][0] for q in links} == {str(x) for x in data["sources"]}
     assert all(q["axis"] == ["sources"] for q in links)
@@ -802,12 +803,12 @@ async def test_theme_card_count_matches_drill_and_chain_navigation(client, drill
     from urllib.parse import parse_qs, urlparse
 
     data = drill_records
-    response = await client.get("/app/analytics?group_by=themes&days=7")
+    response = await client.get("/analytics?group_by=themes&days=7")
     links = _analytics_links(response.text)
     birthday_link = next(
         link
         for link in links
-        if urlparse(link).path == "/app/analytics/group"
+        if urlparse(link).path == "/analytics/group"
         and parse_qs(urlparse(link).query)["value"] == [data["birthday"]]
     )
     response = await client.get(birthday_link)
@@ -815,24 +816,24 @@ async def test_theme_card_count_matches_drill_and_chain_navigation(client, drill
     chain = next(
         link
         for link in _analytics_links(response.text)
-        if urlparse(link).path == "/app/analytics/chains/drill-celebration"
+        if urlparse(link).path == "/analytics/chains/drill-celebration"
     )
     assert parse_qs(urlparse(chain).query)["days"] == ["7"]
     detail = await client.get(chain)
     assert detail.status_code == 200 and "Drill row 1" in detail.text
-    back = next(link for link in _analytics_links(detail.text) if urlparse(link).path == "/app/analytics/chains")
+    back = next(link for link in _analytics_links(detail.text) if urlparse(link).path == "/analytics/chains")
     assert parse_qs(urlparse(back).query)["days"] == ["7"]
     listing = await client.get(back)
     assert listing.status_code == 200
     assert any(
-        urlparse(link).path == "/app/analytics/chains/drill-celebration" for link in _analytics_links(listing.text)
+        urlparse(link).path == "/analytics/chains/drill-celebration" for link in _analytics_links(listing.text)
     )
-    top = await client.get("/app/analytics?days=7")
-    assert any(urlparse(link).path == "/app/analytics/chains/drill-celebration" for link in _analytics_links(top.text))
-    direct = await client.get("/app/analytics?group_by=topic_chains&days=7")
+    top = await client.get("/analytics?days=7")
+    assert any(urlparse(link).path == "/analytics/chains/drill-celebration" for link in _analytics_links(top.text))
+    direct = await client.get("/analytics?group_by=topic_chains&days=7")
     assert direct.status_code == 200
     assert any(
-        urlparse(link).path == "/app/analytics/chains/drill-celebration" for link in _analytics_links(direct.text)
+        urlparse(link).path == "/analytics/chains/drill-celebration" for link in _analytics_links(direct.text)
     )
 
 
@@ -855,15 +856,15 @@ async def test_drilldown_viewer_read_only_and_tenant_isolation(client, drill_rec
             async with await _client() as viewer_client:
                 await _login(viewer_client, viewer.username)
                 response = await viewer_client.get(
-                    "/app/analytics/group",
+                    "/analytics/group",
                     params={"axis": "themes", "value": data["birthday"], "days": 7, "tenant_id": other_tenant},
                 )
                 assert response.status_code == 200
                 assert set(_drill_ids(response.text)) == set(data["ids"][:2])
                 assert foreign.id not in _drill_ids(response.text) and "Foreign private row" not in response.text
-                assert not re.search(r'action="/app/analytics/[^\"]*/delete"', response.text)
+                assert not re.search(r'action="/analytics/[^\"]*/delete"', response.text)
     finally:
-        await User.objects.delete_user(viewer.id)
+        await purge_account(viewer.id)
         if other:
             await _drop(other, other_tenant, foreign_source)
 
@@ -880,7 +881,7 @@ async def test_drilldown_viewer_read_only_and_tenant_isolation(client, drill_rec
     ],
 )
 async def test_drilldown_invalid_filters_return_400(client, drill_records, params):
-    response = await client.get("/app/analytics/group", params=params)
+    response = await client.get("/analytics/group", params=params)
     assert response.status_code == 400
 
 
@@ -890,7 +891,7 @@ async def test_chronology_groups_link_without_nested_anchors(client, drill_recor
     data = drill_records
     for period in ("day", "week", "month"):
         response = await client.get(
-            "/app/analytics",
+            "/analytics",
             params={
                 "group_by": "days",
                 "group_by_period": period,
@@ -900,7 +901,7 @@ async def test_chronology_groups_link_without_nested_anchors(client, drill_recor
             },
         )
         assert response.status_code == 200
-        links = [link for link in _analytics_links(response.text) if urlparse(link).path == "/app/analytics/group"]
+        links = [link for link in _analytics_links(response.text) if urlparse(link).path == "/analytics/group"]
         assert links
         found = set()
         for link in links:
@@ -921,7 +922,7 @@ async def test_drilldown_denied_before_rows_are_loaded(client, drill_records, mo
     read = AsyncMock(side_effect=AssertionError("unauthorized rows loaded"))
     monkeypatch.setattr(WebPerms, "can", lambda *args: False)
     monkeypatch.setattr("app.web.analytics._scoped_analytics_rows", read)
-    response = await client.get("/app/analytics/group?axis=themes&value=x", follow_redirects=False)
+    response = await client.get("/analytics/group?axis=themes&value=x", follow_redirects=False)
     # The section gate answers before the handler runs, so no row is read.
     assert response.status_code == 403 and "data-section-denied" in response.text
     read.assert_not_awaited()
@@ -935,20 +936,20 @@ async def test_drilldown_chain_link_requires_two_entries_in_opened_scope(client,
     with tenant_scope(data["tenant_id"]):
         await AIAnalytics.objects.update_by_id(data["ids"][4], topic_chain_id="drill-singleton")
     group = await client.get(
-        "/app/analytics/group", params={"axis": "sources", "value": data["sources"][1], "days": "all"}
+        "/analytics/group", params={"axis": "sources", "value": data["sources"][1], "days": "all"}
     )
     assert group.status_code == 200
-    assert not any("/app/analytics/chains/" in urlparse(link).path for link in _analytics_links(group.text))
+    assert not any("/analytics/chains/" in urlparse(link).path for link in _analytics_links(group.text))
     # Cross-filtered group has one matching row; opened timeline has two rows.
     group = await client.get(
-        "/app/analytics/group", params={"axis": "themes", "value": data["birthday"], "days": 7, "media": "video"}
+        "/analytics/group", params={"axis": "themes", "value": data["birthday"], "days": 7, "media": "video"}
     )
     assert _drill_ids(group.text) == [data["ids"][1]]
     assert "Цепочка · 2 анализ(ов)" in group.text
     chain = next(
         link
         for link in _analytics_links(group.text)
-        if urlparse(link).path == "/app/analytics/chains/drill-celebration"
+        if urlparse(link).path == "/analytics/chains/drill-celebration"
     )
     detail = await client.get(chain)
     assert "Drill row 1" in detail.text and "Drill row 2" in detail.text
@@ -957,9 +958,9 @@ async def test_drilldown_chain_link_requires_two_entries_in_opened_scope(client,
         await AIAnalytics.objects.update_by_id(data["ids"][0], topic_chain_id="drill-celebration")
     with tenant_scope(data["tenant_id"]):
         await AIAnalytics.objects.update_by_id(data["ids"][1], analysis_date=date.today() - timedelta(days=3))
-    group = await client.get("/app/analytics/group", params={"axis": "sources", "value": data["sources"][0], "days": 1})
+    group = await client.get("/analytics/group", params={"axis": "sources", "value": data["sources"][0], "days": 1})
     assert "Цепочка ·" not in group.text
-    group = await client.get("/app/analytics/group", params={"axis": "sources", "value": data["sources"][1], "days": 1})
+    group = await client.get("/analytics/group", params={"axis": "sources", "value": data["sources"][1], "days": 1})
     assert "drill-singleton" not in group.text
 
 
@@ -967,12 +968,12 @@ async def test_chain_back_restores_exact_group_and_group_back_restores_main(clie
     from urllib.parse import parse_qs, urlparse
 
     data = drill_records
-    main = "/app/analytics?days=all&group_by_period=month&group_by=sources"
+    main = "/analytics?days=all&group_by_period=month&group_by=sources"
     response = await client.get(main)
     group_link = next(
         link
         for link in _analytics_links(response.text)
-        if urlparse(link).path == "/app/analytics/group"
+        if urlparse(link).path == "/analytics/group"
         and parse_qs(urlparse(link).query)["value"] == [str(data["sources"][0])]
     )
     assert parse_qs(urlparse(group_link).query)["return_to"] == [main]
@@ -982,7 +983,7 @@ async def test_chain_back_restores_exact_group_and_group_back_restores_main(clie
     chain_link = next(
         link
         for link in _analytics_links(group.text)
-        if urlparse(link).path == "/app/analytics/chains/drill-celebration"
+        if urlparse(link).path == "/analytics/chains/drill-celebration"
     )
     assert parse_qs(urlparse(chain_link).query)["return_to"] == [group_link]
     chain = await client.get(chain_link)
@@ -997,13 +998,13 @@ async def test_chain_back_restores_exact_group_and_group_back_restores_main(clie
     [
         "https://evil.example/path",
         "//evil.example/path",
-        "/app/analytics/../logout",
-        "/app/logout",
-        "/app/analytics\\evil",
+        "/analytics/../logout",
+        "/logout",
+        "/analytics\\evil",
         "javascript:alert(1)",
         "/%2F%2Fevil.example",
-        "/app/analytics#fragment",
-        "/app/analytics\n",
+        "/analytics#fragment",
+        "/analytics\n",
     ],
 )
 def test_analytics_return_rejects_external_or_non_readonly_targets(bad):
@@ -1015,13 +1016,13 @@ def test_analytics_return_rejects_external_or_non_readonly_targets(bad):
 async def test_invalid_return_falls_back_without_external_links(client, drill_records):
     data = drill_records
     group = await client.get(
-        "/app/analytics/group",
+        "/analytics/group",
         params={"axis": "sources", "value": data["sources"][0], "days": 7, "return_to": "https://evil.example"},
     )
     assert group.status_code == 200
     assert all("evil.example" not in link for link in _analytics_links(group.text))
     chain = await client.get(
-        "/app/analytics/chains/drill-celebration", params={"days": 7, "return_to": "//evil.example"}
+        "/analytics/chains/drill-celebration", params={"days": 7, "return_to": "//evil.example"}
     )
     assert chain.status_code == 200
     assert "← Все цепочки" in chain.text
@@ -1032,24 +1033,24 @@ async def test_individual_detail_returns_to_group_topics_and_chain_round_trip(cl
     from urllib.parse import parse_qs, urlparse
 
     data = drill_records
-    main = "/app/analytics?days=all&group_by_period=month&group_by=sources"
+    main = "/analytics?days=all&group_by_period=month&group_by=sources"
     page = await client.get(main)
     group_url = next(
         url
         for url in _analytics_links(page.text)
-        if urlparse(url).path == "/app/analytics/group"
+        if urlparse(url).path == "/analytics/group"
         and parse_qs(urlparse(url).query)["value"] == [str(data["sources"][0])]
     )
     group = await client.get(group_url)
     detail_url = next(
-        url for url in _analytics_links(group.text) if urlparse(url).path == f"/app/analytics/{data['ids'][1]}"
+        url for url in _analytics_links(group.text) if urlparse(url).path == f"/analytics/{data['ids'][1]}"
     )
     detail = await client.get(detail_url)
     assert detail.status_code == 200
     assert "← К списку анализов" in detail.text and group_url in _analytics_links(detail.text)
     assert "95%" not in detail.text and "не вероятность" in detail.text
     chain_url = next(
-        url for url in _analytics_links(detail.text) if urlparse(url).path == "/app/analytics/chains/drill-celebration"
+        url for url in _analytics_links(detail.text) if urlparse(url).path == "/analytics/chains/drill-celebration"
     )
     assert "Цепочка · 2 анализ(ов)" in detail.text
     chain = await client.get(chain_url)
@@ -1057,7 +1058,7 @@ async def test_individual_detail_returns_to_group_topics_and_chain_round_trip(cl
     topic_url = next(
         url
         for url in _analytics_links(detail.text)
-        if urlparse(url).path == "/app/analytics/group" and parse_qs(urlparse(url).query).get("axis") == ["themes"]
+        if urlparse(url).path == "/analytics/group" and parse_qs(urlparse(url).query).get("axis") == ["themes"]
     )
     topic = await client.get(topic_url)
     assert topic.status_code == 200 and "← К анализу" in topic.text
@@ -1088,23 +1089,24 @@ async def test_detail_metric_states_original_and_highlights_are_explicit(client,
     }
     with tenant_scope(data["tenant_id"]):
         await AIAnalytics.objects.update_by_id(data["ids"][0], summary_data=payload)
-    page = await client.get(f"/app/analytics/{data['ids'][0]}")
+    page = await client.get(f"/analytics/{data['ids'][0]}")
     assert page.status_code == 200
     assert 'data-metric="total_reactions" data-state="available"' in page.text
-    assert 'data-metric="total_comments" data-state="unknown"' in page.text
-    assert 'data-metric="total_views" data-state="unknown"' in page.text
+    # Unconfirmed metrics are hidden, not guessed: a coverage entry with
+    # known < total and an uncovered metric render no metric block at all.
+    assert 'data-state="unknown"' not in page.text
+    assert 'data-metric="total_comments"' not in page.text
+    assert 'data-metric="total_views"' not in page.text
     assert "0.95" in page.text and "95%" not in page.text
-    assert "В сохранённом анализе не выделены." in page.text
-    assert "Открыть исходный материал" in page.text and "https://example.com/original" in _analytics_links(page.text)
-    assert "Период публикаций:" in page.text and "15.03.2026" in page.text and "Платформа: VK" in page.text
+    assert "Выделяющиеся моменты" not in page.text, "empty highlights render no card"
+    assert "Исходный материал ↗" in page.text and "https://example.com/original" in _analytics_links(page.text)
     assert "Вовлечённость" not in page.text
     payload["post_url"] = "javascript:alert(1)"
     payload["multi_llm_analysis"]["text_analysis"].pop("highlights")
     with tenant_scope(data["tenant_id"]):
         await AIAnalytics.objects.update_by_id(data["ids"][0], summary_data=payload)
-    page = await client.get(f"/app/analytics/{data['ids'][0]}")
-    assert "Не рассчитаны или не сохранены." in page.text
-    assert "Открыть исходный материал" not in page.text
+    page = await client.get(f"/analytics/{data['ids'][0]}")
+    assert "Исходный материал" not in page.text
     assert "javascript:alert" not in page.text
 
 
@@ -1112,9 +1114,9 @@ async def test_direct_historic_detail_has_reliable_source_fallback(client, drill
     from urllib.parse import parse_qs, urlparse
 
     data = drill_records
-    page = await client.get(f"/app/analytics/{data['ids'][5]}")
+    page = await client.get(f"/analytics/{data['ids'][5]}")
     assert page.status_code == 200 and "Цепочка ·" not in page.text
-    back = next(url for url in _analytics_links(page.text) if urlparse(url).path == "/app/analytics/group")
+    back = next(url for url in _analytics_links(page.text) if urlparse(url).path == "/analytics/group")
     query = parse_qs(urlparse(back).query)
     assert query["axis"] == ["sources"] and query["value"] == [str(data["sources"][0])] and query["days"] == ["all"]
     assert (await client.get(back)).status_code == 200
@@ -1138,13 +1140,13 @@ async def test_single_analysis_viewer_and_foreign_tenant_are_read_only(client, d
                 )
             async with await _client() as member_client:
                 await _login(member_client, viewer.username)
-                page = await member_client.get(f"/app/analytics/{data['ids'][1]}")
+                page = await member_client.get(f"/analytics/{data['ids'][1]}")
                 assert page.status_code == 200
-                assert not re.search(r'action="/app/analytics/[^\"]*/delete"', page.text)
-                denied = await member_client.get(f"/app/analytics/{row.id}?tenant_id={foreign_tenant}")
+                assert not re.search(r'action="/analytics/[^\"]*/delete"', page.text)
+                denied = await member_client.get(f"/analytics/{row.id}?tenant_id={foreign_tenant}")
                 assert denied.status_code == 404 and "Private detail" not in denied.text
     finally:
-        await User.objects.delete_user(viewer.id)
+        await purge_account(viewer.id)
         if foreign_user:
             await _drop(foreign_user, foreign_tenant, foreign_source)
 
@@ -1182,11 +1184,11 @@ async def test_titles_are_identical_in_group_chronology_detail_chain_and_dashboa
             await AIAnalytics.objects.filter(id=row_id).update(summary_data=payload)
 
     group = await client.get(
-        "/app/analytics/group", params={"axis": "sources", "value": data["sources"][0], "days": "all"}
+        "/analytics/group", params={"axis": "sources", "value": data["sources"][0], "days": "all"}
     )
-    chronology = await client.get("/app/analytics", params={"group_by": "days", "days": "all"})
+    chronology = await client.get("/analytics", params={"group_by": "days", "days": "all"})
     dashboard = await client.get("/app")
-    chain = await client.get("/app/analytics/chains/drill-celebration", params={"days": "all"})
+    chain = await client.get("/analytics/chains/drill-celebration", params={"days": "all"})
     for page in (group, chronology, dashboard, chain):
         assert page.status_code == 200
         assert "анализ не проводился" not in page.text
@@ -1196,11 +1198,16 @@ async def test_titles_are_identical_in_group_chronology_detail_chain_and_dashboa
         assert text(group_card, "a") == title
         assert text(day_card, "p") == title
         assert f"Анализ #{row_id}" not in group_card
-        assert any(link.startswith(f"/app/analytics/{row_id}?") for link in _analytics_links(chronology.text))
-        detail = await client.get(f"/app/analytics/{row_id}", params={"days": "all"})
+        assert any(link.startswith(f"/analytics/{row_id}?") for link in _analytics_links(chronology.text))
+        detail = await client.get(f"/analytics/{row_id}", params={"days": "all"})
         assert detail.status_code == 200
         assert text(unescape(detail.text), "h1") == title
-        assert title in unescape(dashboard.text)
+        # The home feed shows the latest five rows (merged-home contract); the
+        # fixture's six rows leave the oldest one legitimately off it.
+        if row_id != data["ids"][0]:
+            assert title in unescape(dashboard.text)
+        else:
+            assert f"Анализ #{row_id}" not in unescape(dashboard.text), "no fallback title is fabricated"
     assert expected[1] in chain.text and expected[2] in chain.text
     assert "Сводка для этой записи не сохранена." in _visible_text(group.text)
     assert "Сводка для этой записи не сохранена." in _visible_text(chronology.text)
@@ -1216,8 +1223,8 @@ async def test_common_title_is_escaped_in_group_and_chronology(client, drill_rec
             summary_data={"topics": ["<script>alert(1)</script>"]}
         )
     for path in [
-        f'/app/analytics/group?axis=sources&value={data["sources"][0]}&days=all',
-        "/app/analytics?group_by=days&days=all",
+        f'/analytics/group?axis=sources&value={data["sources"][0]}&days=all',
+        "/analytics?group_by=days&days=all",
     ]:
         page = await client.get(path)
         assert page.status_code == 200
@@ -1250,10 +1257,10 @@ async def test_summary_derived_title_is_shared_without_reanalysis_warning(client
                 }
             )
     for path in [
-        f'/app/analytics/group?axis=sources&value={data["sources"][0]}&days=all',
-        "/app/analytics?group_by=days&days=all",
-        f'/app/analytics/{data["ids"][0]}?days=all',
-        "/app/analytics/chains/drill-celebration?days=all",
+        f'/analytics/group?axis=sources&value={data["sources"][0]}&days=all',
+        "/analytics?group_by=days&days=all",
+        f'/analytics/{data["ids"][0]}?days=all',
+        "/analytics/chains/drill-celebration?days=all",
         "/app",
     ]:
         response = await client.get(path)
@@ -1261,7 +1268,7 @@ async def test_summary_derived_title_is_shared_without_reanalysis_warning(client
         assert heading in unescape(response.text)
         assert "анализ не проводился" not in response.text
         assert f'Анализ #{data["ids"][0]}' not in response.text
-    detail = await client.get(f'/app/analytics/{data["ids"][0]}?days=all')
+    detail = await client.get(f'/analytics/{data["ids"][0]}?days=all')
     assert summary in unescape(detail.text)  # Full summary survives display-only truncation.
 
 
@@ -1269,13 +1276,13 @@ async def test_entities_label_is_mentions_and_query_contract_unchanged(client, d
     from urllib.parse import parse_qs, urlparse
 
     data = drill_records
-    response = await client.get("/app/analytics?group_by=entities&entity_type=brand&days=all")
+    response = await client.get("/analytics?group_by=entities&entity_type=brand&days=all")
     assert response.status_code == 200
     assert "По упоминаниям" in _visible_text(response.text) and "По сущностям" not in _visible_text(response.text)
     group_url = next(
         link
         for link in _analytics_links(response.text)
-        if urlparse(link).path == "/app/analytics/group" and parse_qs(urlparse(link).query).get("axis") == ["entities"]
+        if urlparse(link).path == "/analytics/group" and parse_qs(urlparse(link).query).get("axis") == ["entities"]
     )
     assert parse_qs(urlparse(group_url).query)["entity_type"] == ["brand"]
     group = await client.get(group_url)
@@ -1319,13 +1326,13 @@ async def test_workspace_owner_uses_workspace_delete_grant_without_platform_dele
         assert not loaded.has_perm_for("aianalytics", ActionType.DELETE)
         assert (await TenantUserManager().web_memberships(user.id))[0].is_owner
         await _login(client, user.username)
-        page = await client.get(f"/app/analytics/chains/{chain_id}")
+        page = await client.get(f"/analytics/chains/{chain_id}")
         assert page.status_code == 200
-        assert f'action="/app/analytics/{row_id}/delete"' in page.text
-        assert f'action="/app/analytics/chains/{chain_id}/delete"' in page.text
+        assert f'action="/analytics/{row_id}/delete"' in page.text
+        assert f'action="/analytics/chains/{chain_id}/delete"' in page.text
         response = await client.post(
-            f"/app/analytics/{row_id}/delete",
-            data={"_csrf": await _csrf(client, f"/app/analytics/chains/{chain_id}"), "tenant_id": str(tenant_id)},
+            f"/analytics/{row_id}/delete",
+            data={"_csrf": await _csrf(client, f"/analytics/chains/{chain_id}"), "tenant_id": str(tenant_id)},
         )
         assert f"Анализ #{row_id} удалён" in response.text
         with tenant_scope(tenant_id):
@@ -1335,7 +1342,7 @@ async def test_workspace_owner_uses_workspace_delete_grant_without_platform_dele
             with tenant_scope(tenant_id), service_permission_scope("source", "delete"):
                 await _drop(user, tenant_id, source_id)
         elif user is not None:
-            await User.objects.delete_user(user.id)
+            await purge_account(user.id)
 
 
 @pytest.mark.tenancy
@@ -1356,9 +1363,9 @@ async def test_workspace_owner_cannot_cross_workspace_even_with_forged_target(cl
         own_id = await _chain_analysis(tenant_id, source_id, chain_id, "Owned analysis", 0)
         foreign_id = await _chain_analysis(other_tenant_id, other_source_id, chain_id, "Foreign analysis", 0)
         await _login(client, user.username)
-        token = await _csrf(client, f"/app/analytics/chains/{chain_id}")
+        token = await _csrf(client, f"/analytics/chains/{chain_id}")
         response = await client.post(
-            f"/app/analytics/{foreign_id}/delete",
+            f"/analytics/{foreign_id}/delete",
             data={"_csrf": token, "tenant_id": str(other_tenant_id)},
         )
         assert "Анализ не найден" in response.text
@@ -1367,7 +1374,7 @@ async def test_workspace_owner_cannot_cross_workspace_even_with_forged_target(cl
         with tenant_scope(other_tenant_id):
             assert await AIAnalytics.objects.get(id=foreign_id) is not None
         response = await client.post(
-            f"/app/analytics/chains/{chain_id}/delete",
+            f"/analytics/chains/{chain_id}/delete",
             data={"_csrf": token, "tenant_id": str(other_tenant_id)},
         )
         assert "Цепочка удалена" in response.text
@@ -1381,4 +1388,4 @@ async def test_workspace_owner_cannot_cross_workspace_even_with_forged_target(cl
                 with tenant_scope(tid), service_permission_scope("source", "delete"):
                     await _drop(actor, tid, sid)
             elif actor is not None:
-                await User.objects.delete_user(actor.id)
+                await purge_account(actor.id)

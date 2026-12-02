@@ -3,7 +3,7 @@
 {% block heading %}Вход в workspace{% endblock %}
 {% block lead %}Тот же агент, что и в мессенджере — только в браузере.{% endblock %}
 {% block card %}
-    <form method="post" action="/app/login" class="mt-5 space-y-4">
+    <form method="post" action="/web/login" class="mt-5 space-y-4">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="next" value="{{ next if next is defined and next else '' }}">
         <div>
@@ -22,5 +22,5 @@
     </form>
 {% endblock %}
 {% block footnote %}
-    Нет аккаунта? <a href="/app/register" class="text-cyan-700 dark:text-cyan-400 hover:underline">Создать workspace</a>
+    Нет аккаунта? <a href="/web/register" class="text-cyan-700 dark:text-cyan-400 hover:underline">Создать workspace</a>
 {% endblock %}

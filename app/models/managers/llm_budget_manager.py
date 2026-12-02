@@ -28,13 +28,19 @@ class LLMBudgetManager(BaseManager):
         super().__init__(LLMBudgetReservation)
 
     async def reserve_receipt(
-        self, record: Mapping[str, Any], *, ceiling_usd: Decimal | None, bound_version: str | None = None
+        self,
+        record: Mapping[str, Any],
+        *,
+        ceiling_usd: Decimal | None,
+        bound_version: str | None = None,
+        session: Any = None,
     ) -> bool:
-        """True only after a fresh receipt/reservation/balance commit is acknowledged.
+        """True for a fresh receipt/reservation/balance in the selected transaction.
 
         False is exact historical replay, NEVER permission to resend. Exceptions,
         including ambiguous commit acknowledgement, cannot authorize dispatch.
-        Missing/frozen baseline fails closed. No external session is accepted.
+        Missing/frozen baseline fails closed. With a supplied session, the caller
+        must commit before acknowledging admission or starting HTTP.
         """
         from app.services.ai.budget_admission import (
             PLAN_FIELDS,
@@ -49,6 +55,7 @@ class LLMBudgetManager(BaseManager):
         from app.services.tenancy.resolver import resolved_daily_cost_limit
 
         from ..llm.llm_budget import LLMBudgetDay
+        from ..llm.llm_token_allowance import LLMDispatchReservationState
         from ..tenancy.tenant import Tenant
 
         payer = current_tenant_id()
@@ -59,7 +66,10 @@ class LLMBudgetManager(BaseManager):
             raise TenantContextError("Reservation payer differs from trusted scope")
         plan = reservation_plan(value, ceiling_usd, bound_version)
         created = False
-        async with self._get_owned_session() as session:
+        # A caller-owned session composes this primitive into the P21-T15
+        # token/USD UOW. This manager never commits a supplied transaction.
+        session_scope = self._get_owned_session(session) if session is not None else self._get_owned_session()
+        async with session_scope as session:
             guards = (
                 await session.execute(
                     text(
@@ -120,17 +130,22 @@ class LLMBudgetManager(BaseManager):
                     older = (
                         await session.execute(
                             select(self.model.id)
+                            .outerjoin(
+                                LLMDispatchReservationState,
+                                LLMDispatchReservationState.dispatch_id == self.model.dispatch_id,
+                            )
                             .where(
                                 self.model.tenant_id == payer,
                                 self.model.utc_day != value["utc_day"],
                                 self.model.ceiling_state != "undefined",
+                                LLMDispatchReservationState.actual_usd.is_(None),
                             )
                             .limit(1)
                         )
                     ).scalar_one_or_none()
                     if older is not None:
-                        # This slice has no settlement/reconciler. Never assume
-                        # TTL/day rollover releases an earlier liability.
+                        # Only recorded monetary settlement closes old liability.
+                        # Missing state or expired leases cannot prove release.
                         raise BudgetAdmissionDenied("Earlier-day liability requires reconciliation")
                 require_capacity(cap, budget.settled_usd, budget.reserved_usd, budget.unbounded_count, plan)
                 if not await receipts._record_in_session(value, session):

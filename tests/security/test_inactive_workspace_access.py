@@ -37,9 +37,9 @@ async def _csrf(client: AsyncClient, path: str) -> str:
 async def _register(client: AsyncClient, prefix: str) -> tuple[User, int]:
     """Sign up through the web UI: the new user owns a fresh workspace and is logged in."""
     username = f"{prefix}{secrets.token_hex(3)}"
-    token = await _csrf(client, "/app/register")
+    token = await _csrf(client, "/register")
     resp = await client.post(
-        "/app/register",
+        "/register",
         data={
             "username": username,
             "email": f"{username}@example.com",
@@ -100,8 +100,8 @@ async def test_deactivated_workspace_blocks_web_and_api_access() -> None:
 
             await tenants.update_by_id(tenant_id, is_active=False)
 
-            page = await c.get("/app/sources")
-            assert page.url.path == "/app/invite"
+            page = await c.get("/sources")
+            assert page.url.path == "/invite"
             # Workspace data is the denial surface: no active membership, no API.
             resp = await c.get("/api/v1/sources", headers=headers)
             assert resp.status_code == 403

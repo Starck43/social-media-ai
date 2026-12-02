@@ -551,7 +551,7 @@ async def test_web_handler_preserves_guards_and_calls_same_short_service(allowed
             "_guard_workspace_settings": lambda *a: None if allowed else "denied",
             "ensure_csrf": lambda *a: csrf,
             "add_flash": Mock(),
-            "BACK": "/app/settings",
+            "BACK": "/settings",
             "LLMModel": NS(objects=manager),
             "RedirectResponse": RedirectResponse,
             "__package__": "app.web",

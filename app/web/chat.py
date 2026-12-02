@@ -1,4 +1,4 @@
-"""Chat with the agent in the browser — `/app/chat`.
+"""Chat with the agent in the browser — `/chat`.
 
 The messenger chat and this page are the *same* conversation, not a second
 implementation: `app/agent/runtime.py::handle_web_message` reuses the shared
@@ -17,11 +17,18 @@ import json as json_mod
 import logging
 import re
 from datetime import timezone
+from typing import Any
 
 from dateutil import parser as dateutil_parser
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse
 
+from app.services.task_chat import (
+    ChatScope,
+    TaskChatDenied,
+    task_chat_actor_id,
+    task_chat_service,
+)
 from app.web.chat_workspace import router as workspace_router
 from app.web.chat_workspace import selected_task, workspace_denied
 from app.web.deps import add_flash, ensure_csrf, render, render_section_denied
@@ -35,6 +42,122 @@ router.include_router(workspace_router)
 # context.
 TRANSCRIPT_LIMIT = 40
 MAX_CONNECTOR_SEARCH_FORM_BYTES = 65_536
+# P22-T14: the global conversation lives at `/chat`, and `/chat` stays a
+# compatible entry to the same page and endpoints. The selector is server-side.
+CHAT_ENTRY_PATHS = ("/chat", "/chat")
+
+
+def _chat_path(request: Request) -> str:
+    """The entry the caller actually used, so redirects stay on it."""
+    path = getattr(getattr(request, "url", None), "path", "") or ""
+    return "/chat" if path == "/chat" or path.startswith("/chat/") else "/chat"
+
+
+def _conversation_task_id(value: str | None) -> int | None:
+    """Parse the `task:<id>` conversation selector. Anything else is the main chat."""
+    if not isinstance(value, str):
+        return None
+    prefix, _, rest = value.strip().partition(":")
+    if prefix != "task" or not rest.isdigit():
+        return None
+    task_id = int(rest)
+    return task_id if task_id > 0 else None
+
+
+def _conversation_value(scope: ChatScope | None) -> str:
+    return f"task:{scope.task_id}" if scope is not None and scope.is_task else "main"
+
+
+def _scope_public(scope: ChatScope | None) -> dict:
+    """Template-facing description of the conversation, never a client selector."""
+    if scope is None:
+        return {
+            "kind": "main",
+            "value": "main",
+            "title": "Основной чат",
+            "task_id": None,
+            "scenario": "",
+            "step": "",
+            "available": True,
+            "delegation": True,
+            "reason": "",
+        }
+    return {
+        "kind": scope.kind,
+        "value": _conversation_value(scope),
+        "title": scope.title,
+        "task_id": scope.task_id,
+        "scenario": scope.scenario_name,
+        "step": scope.step,
+        "available": True,
+        "delegation": scope.delegation,
+        "reason": scope.reason,
+    }
+
+
+async def _scope_for(value: str | None, *, allocate: bool) -> ChatScope:
+    """Resolve the selected conversation on the server; the client only names it.
+
+    `allocate=True` is the send path: the first message of a task conversation
+    creates its binding once. Reads never allocate.
+    """
+    task_id = _conversation_task_id(value)
+    if task_id is None:
+        return await task_chat_service.conversation(None)
+    if allocate:
+        return await task_chat_service.ensure_task_conversation(task_id)
+    return await task_chat_service.conversation(task_id)
+
+
+def _scope_error_page(request: Request, reason: str, is_ajax: bool):
+    """An unavailable selection is explicit, and it has no composer target."""
+    scope = _scope_public(None)
+    scope.update({"available": False, "title": "Разговор недоступен", "reason": reason})
+    if is_ajax:
+        return JSONResponse(
+            {"error": "Разговор с задачей недоступен", "code": reason, "conversation": scope},
+            status_code=403,
+        )
+    return render(
+        request,
+        "web/chat.html",
+        section="chat",
+        messages=[],
+        is_owner=_is_owner(request),
+        awaiting_confirmation=False,
+        attachment_policy={},
+        scoped_context=None,
+        active_boundary="cloud",
+        connector_search={"enabled": False, "devices": []},
+        chat_model={"label": "", "is_auto": True},
+        conversation=scope,
+        conversation_value="main",
+        conversation_tabs=[],
+    )
+
+
+async def _conversation_tabs(user_id: int) -> list[dict]:
+    """Conversation entries for the right sidebar.
+
+    Readable task conversations (including closed history) and open task
+    conversations are offered when this actor may read the task; the main chat
+    is always first.
+    """
+    try:
+        tasks = await task_chat_service.list_task_conversations()
+    except PermissionError:
+        return []
+    return [
+        {
+            "value": f"task:{item['task_id']}",
+            "title": item["title"],
+            "scenario": item["scenario_name"],
+            "task_id": item["task_id"],
+            "delegation": item["delegation"],
+            "reason": item["reason"],
+        }
+        for item in tasks
+    ]
 
 
 def _format_message_time(dt_val) -> str:
@@ -113,7 +236,7 @@ def _enrich_message(msg) -> dict:
     from app.agent.quick_replies import split_quick_replies
 
     if msg.role == "user":
-        content, options = msg.content, []
+        content, options = _editor_draft_display(_strip_task_topic(msg.content)), []
     else:
         content, options = split_quick_replies(msg.content)
         content = _render_assistant_content(content)
@@ -126,11 +249,8 @@ def _enrich_message(msg) -> dict:
     }
 
 
-async def _confirmation_pending(user_id: int) -> bool:
-    """Whether this user's chat is waiting for a yes/no on a staged action or large attachment."""
-    from app.agent.runtime import web_session_id
-
-    session_id = await web_session_id(user_id)
+async def _confirmation_pending(session_id: int | None) -> bool:
+    """Whether this conversation waits for a yes/no on a staged action or attachment."""
     if session_id is None:
         return False
     from app.models import AgentSession
@@ -144,6 +264,41 @@ async def _confirmation_pending(user_id: int) -> bool:
     )
 
 
+async def _clear_saved_task_marker(session_id: int | None) -> None:
+    """Drop an unconsumed receipt from an earlier, interrupted response."""
+    if session_id is None:
+        return
+    from app.models.managers.agent_session_manager import agent_sessions
+
+    await agent_sessions.patch_state(session_id, {"task_saved": None})
+
+
+async def _consume_saved_task(scope: ChatScope) -> dict | None:
+    """Read-and-clear the receipt of a task write that just committed.
+
+    The runtime writes it only after a confirmed task tool succeeds; the drawer
+    uses it for one offer to return to the card. It carries no authority and is
+    removed by the read, so a reload cannot replay the prompt.
+    """
+    if not scope.is_task or scope.session_id is None:
+        return None
+    from app.models import AgentSession
+    from app.models.managers.agent_session_manager import agent_sessions
+
+    row = await AgentSession.objects.get(id=scope.session_id)
+    marker = (row.state or {}).get("task_saved") if row is not None else None
+    if not isinstance(marker, dict):
+        return None
+    await agent_sessions.patch_state(scope.session_id, {"task_saved": None})
+    if marker.get("task_id") != scope.task_id:
+        return None
+    return {
+        "task_id": scope.task_id,
+        "title": scope.title,
+        "href": f"/web/tasks/{scope.task_id}",
+    }
+
+
 def _valid_chat_actor(request: Request) -> tuple[Any, int] | None:
     """Verify concrete integer user.id and tenant_id on the request state."""
     user = getattr(request.state, "web_user", None)
@@ -154,8 +309,89 @@ def _valid_chat_actor(request: Request) -> tuple[Any, int] | None:
     return user, tenant_id
 
 
+TASK_TOPIC_PREFIX = "[Разговор по задаче: "
+
+
+def _strip_task_topic(content: str | None) -> str | None:
+    """Hide the server-resolved topic line; it informs the model, not the reader."""
+    if not content or not content.startswith(TASK_TOPIC_PREFIX):
+        return content
+    head, sep, rest = content.partition("]\n")
+    return rest if sep else content
+
+
+def _editor_draft_display(content):
+    from app.services.task_editor_drafts import MARKER, draft_payload
+
+    if not content or not content.startswith(MARKER):
+        return content
+
+    labels = {
+        "title": "Задача",
+        "description": "Описание",
+        "priority": "Приоритет",
+        "due_at": "Срок",
+        "due_date": "Срок",
+        "assignee_id": "Исполнитель",
+        "visibility": "Видимость",
+        "task_type": "Тип",
+        "platform": "Платформа",
+        "source_ids": "Источники",
+        "queries": "Фразы",
+        "queries_match": "Совпадение",
+        "city": "Город",
+        "city_id": "ID города",
+        "window_type": "Период",
+        "rolling_days": "Дней",
+        "start_date": "С",
+        "end_date": "По",
+        "scenario_id": "Сценарий",
+        "schedule_type": "Запуск",
+        "schedule_time": "Время",
+        "schedule_cron": "Расписание",
+        "schedule_timezone": "Часовой пояс",
+        "digest": "Сводка",
+        "usernames": "Пользователи",
+    }
+    terms = {
+        "manual": "Вручную",
+        "social": "Мониторинг соцсетей",
+        "mail": "Почта и переписка",
+        "low": "Низкий",
+        "medium": "Обычный",
+        "high": "Высокий",
+        "critical": "Критический",
+        "private": "Только мне",
+        "shared": "Команде",
+        "workspace": "Пространству",
+        "once": "По кнопке",
+        "daily": "Ежедневно",
+        "weekdays": "По будням",
+        "rolling": "Последние дни",
+        "fixed": "Между датами",
+        "any": "Любая фраза",
+        "all": "Все фразы",
+        "no": "Нет",
+    }
+    try:
+        payload = draft_payload(content)
+        task_fields = payload.get("task") or {}
+        if not isinstance(task_fields, dict):
+            raise TypeError("invalid_editor_draft")
+        fields = {**task_fields, **payload["fields"]}
+        lines = ["Переданные агенту данные задачи:"]
+        for key, value in fields.items():
+            if key not in labels or value in (None, "", []):
+                continue
+            rendered = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+            lines.append(f"{labels[key]}: {terms.get(rendered, rendered)}")
+        return "\n".join(lines)
+    except (ValueError, KeyError, TypeError):
+        return "Переданы настройки задачи. Актуальные данные доступны в карточке."
+
+
 def _display_transcript(messages) -> list[dict]:
-    """Presentation only: tool-call placeholders stay in storage, not in bubbles."""
+    """Presentation only: tool-call placeholders and the topic line stay out of bubbles."""
     return [
         _enrich_message(msg) for msg in messages if msg.role in ("user", "assistant") and (msg.content or "").strip()
     ]
@@ -200,7 +436,7 @@ def _chat_denied(request: Request, is_ajax: bool):
     message = "Чат недоступен для текущего участника рабочего пространства"
     if is_ajax:
         return JSONResponse({"error": message}, status_code=403)
-    return render_section_denied(request, section_of("/app/chat"))
+    return render_section_denied(request, section_of("/chat"))
 
 
 @router.get("")
@@ -212,6 +448,7 @@ async def chat_page(
     boundary: str | None = None,
     context_title: str | None = None,
     context_ref: str | None = None,
+    conversation: str | None = None,
 ):
     """Render the transcript; opens no session and spends nothing.
 
@@ -243,8 +480,6 @@ async def chat_page(
     elif not is_ajax:
         request.session.pop("evidence_context", None)
 
-    from app.agent.runtime import web_session_id
-
     active_boundary = (scoped_context or {}).get("boundary") or "cloud"
     user = getattr(request.state, "web_user", None)
     tenant_id = getattr(request.state, "tenant_id", None)
@@ -269,16 +504,21 @@ async def chat_page(
             scoped_context=scoped_context,
             active_boundary=active_boundary,
             connector_search=connector_search,
+            chat_model={"label": "", "is_auto": True},
+            conversation=_scope_public(None),
+            conversation_value="main",
+            conversation_tabs=[],
         )
 
     connector_search = await _company_connector_search_options(user.id)
 
-    messages = []
-    session_id = await web_session_id(user.id)
-    if session_id is not None:
-        from app.models.managers.agent_message_manager import agent_messages
-
-        messages = await agent_messages.recent(session_id, limit=TRANSCRIPT_LIMIT)
+    # P22-T14: the selector names a conversation; the server decides whether it
+    # exists, whether it is readable, and what its transcript is.
+    try:
+        scope = await task_chat_service.conversation(_conversation_task_id(conversation))
+    except TaskChatDenied as exc:
+        return _scope_error_page(request, exc.reason, is_ajax)
+    messages = await _transcript(scope.session_id)
 
     # Enrich messages with formatted fields
     enriched = _display_transcript(messages)
@@ -295,12 +535,15 @@ async def chat_page(
         return JSONResponse(
             {
                 "messages": enriched,
-                "awaiting_confirmation": await _confirmation_pending(user.id),
+                "awaiting_confirmation": await _confirmation_pending(scope.session_id),
                 "is_owner": _is_owner(request),
                 "attachment_policy": policy_dict,
                 "scoped_context": scoped_context,
                 "active_boundary": active_boundary,
                 "connector_search": connector_search,
+                "conversation": _scope_public(scope),
+                "conversation_value": _conversation_value(scope),
+                "conversation_tabs": await _conversation_tabs(user.id),
             }
         )
 
@@ -310,12 +553,24 @@ async def chat_page(
         section="chat",
         messages=enriched,
         is_owner=_is_owner(request),
-        awaiting_confirmation=await _confirmation_pending(user.id),
+        awaiting_confirmation=await _confirmation_pending(scope.session_id),
         attachment_policy=policy_dict,
         scoped_context=scoped_context,
         active_boundary=active_boundary,
         connector_search=connector_search,
+        chat_model=_chat_model_context(request, policy_dict),
+        conversation=_scope_public(scope),
+        conversation_value=_conversation_value(scope),
+        conversation_tabs=await _conversation_tabs(user.id),
     )
+
+
+def _chat_model_context(request: Request, policy: dict) -> dict:
+    """Model badge for the chat heading: explicit choice or the automatic default."""
+    tenant = getattr(getattr(request, "state", None), "tenant", None)
+    selected = getattr(tenant, "agent_model_id", None) if tenant is not None else None
+    label = str(policy.get("model_display_name") or policy.get("model_name") or "")
+    return {"label": label, "is_auto": selected is None}
 
 
 async def _company_connector_search_options(owner_id: int) -> dict:
@@ -444,6 +699,7 @@ async def chat_send(
     context_type: str | None = Form(None),
     context_id: str | None = Form(None),
     boundary: str | None = Form(None),
+    conversation: str = Form(""),
 ):
     """Run one agent turn and show the answer on the same page.
 
@@ -463,13 +719,13 @@ async def chat_send(
         if is_ajax:
             return JSONResponse({"error": "Сессия истекла, попробуйте ещё раз"}, status_code=403)
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
 
     actor = _valid_chat_actor(request)
     if actor is None:
         if is_ajax:
             return JSONResponse({"error": "Не авторизован"}, status_code=401)
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
     user, tenant_id = actor
 
     session_store = getattr(request, "session", None)
@@ -478,23 +734,25 @@ async def chat_send(
         raise HTTPException(403, "Контекст принадлежит другому пространству. Снимите выбор.")
     selected_context = None
     # Reject a forged replacement of the selected record/boundary. A GET handoff
-    # is required to change context; a normal GET /app/chat explicitly clears it.
+    # is required to change context; a normal GET /chat explicitly clears it.
     if saved_context:
         for key, value in (("context_type", context_type), ("context_id", context_id), ("boundary", boundary)):
             if isinstance(value, str) and value != saved_context[key]:
                 raise HTTPException(403, "Контекст изменился. Откройте его повторно.")
         context_type, context_id, boundary = (saved_context[k] for k in ("context_type", "context_id", "boundary"))
-    if any(isinstance(value, str) and value for value in (context_type, context_id, boundary)):
+    if (isinstance(context_type, str) and context_type.strip()) or (isinstance(context_id, str) and context_id.strip()):
         from app.services.knowledge.workspace import resolve_context
 
         try:
-            selected_context = await resolve_context(context_type, context_id, boundary)
+            selected_context = await resolve_context(context_type, context_id, boundary or "cloud")
         except PermissionError as exc:
             raise HTTPException(403, "Доступ к выбранному контексту изменился. Снимите выбор.") from exc
         # The shared runtime currently has no end-to-end local/company routing
         # guarantee. Refuse, rather than claiming a local badge makes it safe.
         if selected_context["data_boundary"] != "cloud":
             raise HTTPException(403, "Этот контекст нельзя передавать в облачный чат. Локальный маршрут не настроен.")
+    elif isinstance(boundary, str) and boundary.strip() and boundary.strip() != "cloud":
+        raise HTTPException(403, "Этот контекст нельзя передавать в облачный чат. Локальный маршрут не настроен.")
 
     raw_att_ids = attachment_ids if isinstance(attachment_ids, str) else ""
     parsed_att_ids = [item.strip() for item in raw_att_ids.split(",") if item.strip()]
@@ -511,12 +769,47 @@ async def chat_send(
     if not text:
         if is_ajax:
             return JSONResponse({"error": "Пустое сообщение"}, status_code=400)
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
+
+    # P22-T14: resolve the selected conversation before any model spend. The
+    # selector only names it; rights, binding and scenario are rechecked here.
+    try:
+        scope = await _scope_for(conversation, allocate=True)
+    except TaskChatDenied as exc:
+        message = {
+            "task_closed": "Задача закрыта: история сохранена, новые поручения недоступны.",
+        }.get(exc.reason, "Разговор с задачей недоступен")
+        if is_ajax:
+            return JSONResponse({"error": message, "code": exc.reason}, status_code=403)
+        add_flash(request, "error", message)
+        return RedirectResponse(_chat_path(request), status_code=303)
 
     resolved_task_id = task_id if type(task_id) is int else None
+    # A task conversation carries its own server-resolved topic: the submitted
+    # task id cannot establish or replace it.
+    if scope.is_task:
+        resolved_task_id = None
+        if not await _confirmation_pending(scope.session_id):
+            text = (
+                f"[Разговор по задаче: #{scope.task_id} {scope.title}"
+                + (f" | сценарий: {scope.scenario_name}" if scope.scenario_name else "")
+                + (f" | шаг: {scope.step}" if scope.step else "")
+                + " | Сначала прочитай work_task_get (включая editor_draft) и scenario_list. "
+                + "Сразу предложи конкретный подходящий сценарий (название и ID) и черновик настроек перед показом длинного списка вопросов; "
+                + "задавай не больше одного короткого уточняющего вопроса только по действительно недостающему параметру. "
+                + "Когда пользователь описал цель или выбрал сценарий, не ограничивайся обещанием вроде «зафиксирую/уточню»: "
+                + "если название задачи ещё шаблонное («Новая задача…») или описание пустое, сразу вызови work_task_edit "
+                + "(scope='occurrence', expected_version из work_task_get), чтобы задать понятные title и description, "
+                + "и сохрани параметры через work_task_editor_draft. "
+                + "После work_task_edit / work_task_editor_draft / work_task_publish прямо сообщи, что именно сохранено в задаче. "
+                + "Не показывай в ответе служебные имена инструментов и коды статусов "
+                + "(todo, in_progress): говори по-русски о результате. "
+                + "Не создавай дубликат через work_task_create; подключения, оплата и запуск требуют отдельных разрешений.]\n"
+                + text
+            )
     # An explicit selection is context, never authority. Validate it again at
     # send time; keep confirmation replies unchanged for the shared runtime gate.
-    if resolved_task_id is not None and not await _confirmation_pending(user.id):
+    if resolved_task_id is not None and not await _confirmation_pending(scope.session_id):
         denied = workspace_denied(request)
         if denied is not None:
             return denied
@@ -528,7 +821,7 @@ async def chat_send(
             if is_ajax:
                 return JSONResponse({"error": "Выбранная задача больше недоступна. Снимите выбор."}, status_code=403)
             add_flash(request, "error", "Выбранная задача недоступна")
-            return RedirectResponse("/app/chat", status_code=303)
+            return RedirectResponse("/chat", status_code=303)
         text = f"[Контекст: задача #{resolved_task_id}]\n{text}"
 
     turn_attachments: list[dict] = []
@@ -559,7 +852,7 @@ async def chat_send(
             if is_ajax:
                 return JSONResponse({"error": exc.message, "code": exc.code}, status_code=exc.status_code)
             add_flash(request, "error", exc.message)
-            return RedirectResponse("/app/chat", status_code=302)
+            return RedirectResponse("/chat", status_code=302)
 
     if selected_context:
         text = (
@@ -570,9 +863,19 @@ async def chat_send(
 
     from app.agent.runtime import LIMIT_REACHED_PREFIX, handle_web_message
 
+    # A receipt left by an interrupted response must not reappear later. The
+    # runtime writes a fresh one during this turn when a task write commits.
+    # A main-chat turn can also run a task tool, so every turn clears it.
+    saved_task = None
+    await _clear_saved_task_marker(scope.session_id)
+
     # The runtime reloads the owner membership before it admits a paid turn.
     try:
         extra_kwargs: dict = {}
+        # Only a task turn names a conversation, so the main-chat call keeps its
+        # historical signature for the shared runtime and its doubles.
+        if scope.is_task:
+            extra_kwargs["conversation_chat_id"] = task_chat_actor_id(user.id, scope.task_id)
         if turn_attachments:
             extra_kwargs["attachments"] = turn_attachments
             if confirm_large_flag:
@@ -601,20 +904,27 @@ async def chat_send(
                 return JSONResponse({"error": "Агент не ответил — попробуйте ещё раз"}, status_code=500)
             add_flash(request, "error", "Агент не ответил — попробуйте ещё раз")
 
-        raw_messages = await _transcript(user.id)
+        raw_messages = await _transcript(scope.session_id)
         enriched = _display_transcript(raw_messages)
 
         if limit_reached:
             add_flash(request, "error", reply)
-            return RedirectResponse("/app/chat", status_code=302)
+            target = "/web/chat" if not scope.is_task else f"/web/chat?conversation={_conversation_value(scope)}"
+            return RedirectResponse(target, status_code=302)
 
         # "A waiting confirmation" is a question the owner must answer, not a
         # missing answer: the client must not add the "no text" notice on top.
-        awaiting = await _confirmation_pending(user.id)
+        awaiting = await _confirmation_pending(scope.session_id)
+        if scope.is_task:
+            saved_task = await _consume_saved_task(scope)
         if is_ajax:
             return JSONResponse(
                 {
                     "messages": enriched,
+                    "conversation": _scope_public(scope),
+                    "conversation_value": _conversation_value(scope),
+                    "conversation_tabs": await _conversation_tabs(user.id),
+                    "saved_task": saved_task,
                     "warning": (
                         "Агент завершил обработку без текстового ответа. "
                         "Проверьте результат действия или уточните запрос."
@@ -633,11 +943,20 @@ async def chat_send(
             messages=enriched,
             is_owner=_is_owner(request),
             awaiting_confirmation=awaiting,
+            attachment_policy=policy.to_public_dict() if parsed_att_ids else {},
+            scoped_context=selected_context,
+            active_boundary=(selected_context or {}).get("boundary") or "cloud",
+            connector_search=await _company_connector_search_options(user.id),
+            chat_model={"label": "", "is_auto": True},
+            conversation=_scope_public(scope),
+            conversation_value=_conversation_value(scope),
+            conversation_tabs=await _conversation_tabs(user.id),
+            saved_task=saved_task,
         )
     except PermissionError:
         if is_ajax:
             return JSONResponse({"error": "Доступ к чату отозван"}, status_code=403)
-        return render_section_denied(request, section_of("/app/chat"))
+        return render_section_denied(request, section_of("/chat"))
     except Exception:
         logging.getLogger(__name__).exception("Chat POST failed")
         if is_ajax:
@@ -646,14 +965,11 @@ async def chat_send(
                 status_code=500,
             )
         add_flash(request, "error", "Не удалось обработать сообщение. Подробности в логах.")
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
 
 
-async def _transcript(user_id: int) -> list:
-    """The transcript after a turn, without a redirect round-trip."""
-    from app.agent.runtime import web_session_id
-
-    session_id = await web_session_id(user_id)
+async def _transcript(session_id: int | None) -> list:
+    """The transcript of one authorized conversation, without a redirect."""
     if session_id is None:
         return []
     from app.models.managers.agent_message_manager import agent_messages
@@ -666,6 +982,7 @@ async def chat_message_delete(
     request: Request,
     message_id: int,
     token: str = Form("", alias="_csrf"),
+    conversation: str = Form(""),
 ):
     """Delete a single message from the transcript."""
     is_ajax = request.headers.get("x-requested-with") == "XMLHttpRequest" or "application/json" in (
@@ -680,17 +997,27 @@ async def chat_message_delete(
         if is_ajax:
             return JSONResponse({"error": "Сессия истекла, попробуйте ещё раз"}, status_code=403)
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
 
     user = getattr(request.state, "web_user", None)
     tenant_id = getattr(request.state, "tenant_id", None)
     if user is None or tenant_id is None:
         if is_ajax:
             return JSONResponse({"error": "Не авторизован"}, status_code=401)
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
 
     from app.agent.runtime import web_session_id
     from app.models.agent.agent_message import AgentMessage
+
+    # The message must belong to the conversation the caller is looking at; a
+    # stale selector cannot delete another conversation's message.
+    try:
+        scope = await _scope_for(conversation, allocate=False)
+    except TaskChatDenied:
+        if is_ajax:
+            return JSONResponse({"error": "Разговор недоступен"}, status_code=403)
+        return RedirectResponse(_chat_path(request), status_code=302)
+    allowed_sessions = {value for value in (scope.session_id, await web_session_id(user.id)) if value is not None}
 
     msg = await AgentMessage.objects.filter(
         id=message_id,
@@ -701,14 +1028,14 @@ async def chat_message_delete(
         if is_ajax:
             return JSONResponse({"error": "Сообщение не найдено"}, status_code=404)
         add_flash(request, "error", "Сообщение не найдено")
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
 
     # A transcript and all its messages belong to one member's private chat.
-    if msg.session_id != await web_session_id(user.id):
+    if msg.session_id not in allowed_sessions:
         if is_ajax:
             return JSONResponse({"error": "Можно удалять только свои сообщения"}, status_code=403)
         add_flash(request, "error", "Можно удалять только свои сообщения")
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
 
     await AgentMessage.objects.delete(id=message_id)
 
@@ -716,7 +1043,7 @@ async def chat_message_delete(
         return JSONResponse({"ok": True})
 
     add_flash(request, "success", "Сообщение удалено")
-    return RedirectResponse("/app/chat", status_code=302)
+    return RedirectResponse("/chat", status_code=302)
 
 
 @router.get("/attachments/policy")
@@ -879,12 +1206,12 @@ async def chat_context_clear(
     if not ensure_csrf(request, token):
         if is_ajax:
             return JSONResponse({"error": "Сессия истекла, попробуйте ещё раз"}, status_code=403)
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
     actor = _valid_chat_actor(request)
     if actor is None:
         if is_ajax:
             return JSONResponse({"error": "Не авторизован"}, status_code=401)
-        return RedirectResponse("/app/chat", status_code=302)
+        return RedirectResponse("/chat", status_code=302)
     session_store = getattr(request, "session", None)
     if isinstance(session_store, dict):
         session_store.pop("evidence_context", None)
@@ -893,4 +1220,4 @@ async def chat_context_clear(
             {"ok": True, "scoped_context": None, "active_boundary": "cloud"},
             headers={"Cache-Control": "no-store"},
         )
-    return RedirectResponse("/app/chat", status_code=303)
+    return RedirectResponse("/chat", status_code=303)

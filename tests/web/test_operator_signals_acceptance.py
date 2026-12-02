@@ -1,6 +1,6 @@
 """Real ASGI acceptance for the operator financial exposure page.
 
-`GET /app/billing/exposure` is exercised through the actual application:
+`GET /billing/exposure` is exercised through the actual application:
 session login, `TenantUIMiddleware`, workspace selection, seeded platform roles
 and `guard_superuser` are the real ones, not mocks. The three billing reads
 return bounded synthetic data so the test can check workspace and catalog
@@ -52,11 +52,14 @@ from app.models import PlatformRole, Tenant, User
 from app.models.managers.tenant_manager import TenantUserManager
 from app.types import PlatformRoleType, WorkspaceRoleType
 from app.web import billing as billing_web
+from tests.p11_t12_audit_cleanup import purge_tenant_audit_events  # noqa: E402
+from tests.shared.account_cleanup import purge_account  # noqa: E402
+from tests.shared.payer_cleanup import purge_task_payer_consents  # noqa: E402
 from tests.web.test_web_settings import PASSWORD, _client, _csrf, _login, _name
 
 pytestmark = pytest.mark.tenancy
 
-EXPOSURE = "/app/billing/exposure"
+EXPOSURE = "/billing/exposure"
 DENIED = "Недостаточно прав для этого действия"
 FORBIDDEN_PAYER = "SYNTHETIC_PAYER_ID_5e1d7c0f"
 FORBIDDEN_PROMPT = "SYNTHETIC_PROMPT_LEAK_9a3b6c2d"
@@ -129,9 +132,7 @@ async def _platform_user(role: PlatformRoleType, *, is_active: bool = True) -> U
         )
 
 
-async def _join(
-    user: User, tenant_id: int, role: WorkspaceRoleType = WorkspaceRoleType.OWNER
-) -> None:
+async def _join(user: User, tenant_id: int, role: WorkspaceRoleType = WorkspaceRoleType.OWNER) -> None:
     with fixture_scope():
         await TenantUserManager().add_web_member(
             tenant_id=tenant_id,
@@ -142,8 +143,14 @@ async def _join(
 
 async def _cleanup(users: list[User], tenants: list[Tenant]) -> None:
     with fixture_scope():
+        for tenant in tenants:
+            # These workspaces are unsponsored; drop their RESTRICT-referencing
+            # evidence first, in the accepted teardown order.
+            await purge_task_payer_consents(tenant.id)
+            await purge_tenant_audit_events(tenant.id)
         for user in users:
-            await User.objects.delete_user(user.id)
+            # purge_account resolves tariff history, then the account.
+            await purge_account(user.id)
         for tenant in tenants:
             await Tenant.objects.delete_by_id(tenant.id)
 
@@ -187,9 +194,9 @@ async def test_platform_operators_read_the_selected_workspace_only(role, monkeyp
             await _login(client, user.username)
             # Login activates the first membership; the operator switches the
             # active workspace through the real selection endpoint.
-            token = await _csrf(client, "/app/")
+            token = await _csrf(client, "/")
             selected = await client.post(
-                "/app/workspaces/select",
+                "/workspaces/select",
                 data={"tenant_id": str(second.id), "_csrf": token},
             )
             assert selected.status_code == 200
@@ -216,9 +223,9 @@ async def test_platform_operators_read_the_selected_workspace_only(role, monkeyp
         assert [label for label, _, _ in calls] == ["spend", "unpriced", "zero_price"]
         assert calls[0][1] == (second.id,), "spend must read the selected workspace"
         assert calls[1][1] == (second.id,), "unpriced evidence must read the selected workspace"
-        assert calls[2][1] == () and calls[2][2]["catalog_owner_id"] == user.id, (
-            "catalog reads use the signed-in actor owner"
-        )
+        assert (
+            calls[2][1] == () and calls[2][2]["catalog_owner_id"] == user.id
+        ), "catalog reads use the signed-in actor owner"
         assert first.id not in {call[1][0] for call in calls if call[1]}
 
         assert "Расходы пространства за сутки (UTC)" in html
@@ -257,9 +264,9 @@ async def test_non_operator_identities_are_denied_before_any_billing_read(identi
             await _join(user, tenant.id)
         async with await _client() as client:
             if identity == "inactive_admin":
-                token = await _csrf(client, "/app/login")
+                token = await _csrf(client, "/login")
                 login = await client.post(
-                    "/app/login", data={"username": user.username, "password": PASSWORD, "_csrf": token}
+                    "/login", data={"username": user.username, "password": PASSWORD, "_csrf": token}
                 )
                 assert login.status_code == 400, "inactive accounts must not establish a web session"
             elif user is not None:
@@ -272,10 +279,10 @@ async def test_non_operator_identities_are_denied_before_any_billing_read(identi
             assert "data-section-denied" in page.text
         elif identity == "workspace_owner":
             assert page.status_code == 200
-            assert str(page.url).endswith("/app/jobs")
+            assert str(page.url).endswith("/jobs")
             assert DENIED in page.text
         else:
             assert page.status_code == 200
-            assert "/app/login" in str(page.url)
+            assert "/login" in str(page.url)
     finally:
         await _cleanup(users, tenants)

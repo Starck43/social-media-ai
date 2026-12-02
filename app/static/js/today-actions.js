@@ -1,22 +1,30 @@
-/* Today dashboard interactive drawers: quick reply (with draft retention) and decision review. */
+/* Today dashboard interactive drawers: quick reply (with workspace/actor-scoped draft retention) and decision review. */
 (() => {
-  const DRAFT_KEY_PREFIX = 'today-reply-draft:';
   const memDrafts = new Map();
 
+  function draftStorageKey(threadId) {
+    const root = document.querySelector('[data-today-workspace]');
+    const ws = root?.dataset.workspaceId || '0';
+    const uid = root?.dataset.userId || '0';
+    return `today-reply-draft:${ws}:${uid}:${threadId}`;
+  }
+
   function loadDraft(threadId) {
-    if (memDrafts.has(threadId)) return memDrafts.get(threadId) || '';
+    const key = draftStorageKey(threadId);
+    if (memDrafts.has(key)) return memDrafts.get(key) || '';
     try {
-      return sessionStorage.getItem(DRAFT_KEY_PREFIX + threadId) || '';
+      return sessionStorage.getItem(key) || '';
     } catch (_) {
       return '';
     }
   }
 
   function saveDraft(threadId, value) {
-    memDrafts.set(threadId, value);
+    const key = draftStorageKey(threadId);
+    memDrafts.set(key, value);
     try {
-      if (value) sessionStorage.setItem(DRAFT_KEY_PREFIX + threadId, value);
-      else sessionStorage.removeItem(DRAFT_KEY_PREFIX + threadId);
+      if (value) sessionStorage.setItem(key, value);
+      else sessionStorage.removeItem(key);
     } catch (_) {
       /* ignore storage quota/privacy mode errors */
     }
@@ -99,6 +107,7 @@
       const approveUrl = decisionTrigger.dataset.approveUrl || '';
       const rejectUrl = decisionTrigger.dataset.rejectUrl || '';
       const payloadHash = decisionTrigger.dataset.payloadHash || '';
+      const hashField = decisionTrigger.dataset.hashField || 'payload_hash';
       const fallbackHref = decisionTrigger.dataset.href || '/web/commands';
 
       dialog.querySelector('[data-decision-origin]').textContent = origin;
@@ -109,26 +118,28 @@
       const approveForm = dialog.querySelector('[data-decision-approve-form]');
       const rejectForm = dialog.querySelector('[data-decision-reject-form]');
       const fallbackLink = dialog.querySelector('[data-decision-fallback-link]');
-      if (approveUrl && approveForm) {
-        approveForm.action = approveUrl;
-        approveForm.hidden = false;
-        const hashInput = approveForm.querySelector('input[name="payload_hash"]');
+      const canDirectApprove = Boolean(approveUrl && (hashField !== 'expected_payload_hash' || payloadHash));
+      const canDirectReject = Boolean(rejectUrl && (hashField !== 'expected_payload_hash' || payloadHash));
+
+      [
+        [approveForm, approveUrl, canDirectApprove],
+        [rejectForm, rejectUrl, canDirectReject],
+      ].forEach(([formEl, actionUrl, enabled]) => {
+        if (!formEl) return;
+        formEl.hidden = !enabled;
+        if (!enabled) return;
+        formEl.action = actionUrl;
+        const hashInput = formEl.querySelector('[data-decision-hash-input]');
         if (hashInput) {
+          hashInput.name = hashField;
           hashInput.value = payloadHash;
           hashInput.disabled = !payloadHash;
         }
-      } else if (approveForm) {
-        approveForm.hidden = true;
-      }
-      if (rejectUrl && rejectForm) {
-        rejectForm.action = rejectUrl;
-        rejectForm.hidden = false;
-      } else if (rejectForm) {
-        rejectForm.hidden = true;
-      }
+      });
+
       if (fallbackLink) {
         fallbackLink.href = fallbackHref;
-        fallbackLink.hidden = Boolean(approveUrl);
+        fallbackLink.hidden = canDirectApprove;
       }
       dialog.showModal();
     }

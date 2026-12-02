@@ -87,7 +87,7 @@
                         <span>{{ run.origin_label }}</span>
                         <span>{{ run.at|human_dt(tz=_tz) if run.at else '' }}</span>
                     </div>
-                    <a href="/web/tasks/{{ run.task_id }}?run_id={{ run.run_id }}" class="today-run-title hover:underline">{{ run.title }}</a>
+                    <a href="/web/tasks/{{ run.task_id }}?run_id={{ run.run_id }}#run-{{ run.run_id }}" class="today-run-title hover:underline">{{ run.title }}</a>
                     <div class="today-run-sub">{% if run.scenario %}Сценарий · {{ run.scenario }}{% else %}{{ run.source_label or 'Сбор данных' }}{% endif %}</div>
                     {% if run.observed is not none %}
                     <div class="today-run-metric"><strong>{{ run.observed }}</strong></div>
@@ -143,6 +143,29 @@
             {% endif %}
         </section>
 {% endmacro %}
+{% macro render_item_state_controls(item, today, csrf) %}
+{% if item.actor_state in ('dismissed', 'snoozed') %}
+<form method="post" action="/web/today/item-state" class="inline-flex">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input type="hidden" name="item_key" value="{{ item.item_key }}">
+    <input type="hidden" name="scope" value="{{ today.scope }}">
+    <button type="submit" name="operation" value="restore" class="ui-button ui-button-small ui-button-quiet" aria-label="Вернуть: {{ item.title }}" title="Вернуть">{{ icon('arrow', 'today-action-icon') }}<span>Вернуть</span></button>
+</form>
+{% else %}
+<form method="post" action="/web/today/item-state" class="inline-flex">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input type="hidden" name="item_key" value="{{ item.item_key }}">
+    <input type="hidden" name="scope" value="{{ today.scope }}">
+    <button type="submit" name="operation" value="snooze" class="ui-button ui-button-small ui-button-quiet" title="Отложить на 4 часа">{{ icon('calendar', 'today-action-icon') }}<span>Отложить</span></button>
+</form>
+<form method="post" action="/web/today/item-state" class="inline-flex">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input type="hidden" name="item_key" value="{{ item.item_key }}">
+    <input type="hidden" name="scope" value="{{ today.scope }}">
+    <button type="submit" name="operation" value="dismiss" class="ui-button ui-button-icon ui-button-quiet today-delete-button" aria-label="Удалить: {{ item.title }}" title="Удалить">{{ icon('close') }}</button>
+</form>
+{% endif %}
+{% endmacro %}
 <div class="ui-home">
     {% if is_superuser and tenants %}
     <form method="get" class="mb-6">
@@ -159,7 +182,7 @@
 
     {# Extension point: actionable attention projection (P20-T07 «Сегодня»). #}
     {% if today is defined and today %}
-    <div data-today-workspace class="mb-6 space-y-6">
+    <div data-today-workspace data-workspace-id="{{ today.workspace_id or '' }}" data-user-id="{{ today.user_id or '' }}" class="mb-6 space-y-6">
         {% if today.start_page is defined and today.start_page.fell_back %}
         <div data-start-page-fallback role="status" class="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3 text-sm text-amber-900 dark:text-amber-200">
             Выбранная стартовая страница ({{ today.start_page.preferred_key }}) недоступна в этом пространстве — открыта страница «Сегодня».
@@ -272,6 +295,9 @@
                                 </div>
                                 <a href="{{ item.href }}" class="ui-button ui-button-small ui-button-quiet" {% if item.kind == 'external_task' %}target="_blank" rel="noopener noreferrer"{% endif %}>Открыть →</a>
                             </div>
+                            <div class="today-item-actions" aria-label="Действия с элементом">
+                                {{ render_item_state_controls(item, today, csrf) }}
+                            </div>
                         </li>
                         {% endfor %}
                     </ul>
@@ -329,6 +355,9 @@
                                         data-reply-url="{{ item.get('reply_url') or '/web/communications/reply' }}">
                                     {{ icon('send', 'today-action-icon') }}<span>Ответить</span>
                                 </button>
+                            </div>
+                            <div class="today-item-actions" aria-label="Действия с элементом">
+                                {{ render_item_state_controls(item, today, csrf) }}
                             </div>
                         </li>
                         {% endfor %}
@@ -389,10 +418,12 @@
                                     data-approve-url="{{ item.get('approve_url') or '' }}"
                                     data-reject-url="{{ item.get('reject_url') or '' }}"
                                     data-payload-hash="{{ item.get('payload_hash') or '' }}"
+                                    data-hash-field="{{ item.get('hash_field_name') or 'payload_hash' }}"
                                     data-href="{{ item.get('authoritative_url') or item.href }}">
                                 {{ icon('check', 'today-action-icon') }}<span>Согласовать</span>
                             </button>
                             <a href="{{ item.get('authoritative_url') or item.href }}" class="ui-button ui-button-small ui-button-quiet">Открыть →</a>
+                            {{ render_item_state_controls(item, today, csrf) }}
                         </div>
                     </li>
                     {% endfor %}
@@ -424,6 +455,7 @@
                     </div>
                     <div class="today-item-actions">
                         <a href="{{ item.href }}" class="ui-button ui-button-small ui-button-quiet">Восстановить →</a>
+                        {{ render_item_state_controls(item, today, csrf) }}
                     </div>
                 </li>
                 {% endfor %}
@@ -474,11 +506,12 @@
             <div class="flex flex-wrap items-center gap-2">
                 <form method="post" action="" data-decision-approve-form class="inline-flex">
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    <input type="hidden" name="payload_hash" value="">
+                    <input type="hidden" name="payload_hash" value="" data-decision-hash-input>
                     <button type="submit" class="ui-button ui-button-primary">Согласовать</button>
                 </form>
                 <form method="post" action="" data-decision-reject-form class="inline-flex">
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <input type="hidden" name="payload_hash" value="" data-decision-hash-input>
                     <button type="submit" class="ui-button ui-button-quiet">Отклонить</button>
                 </form>
                 <a href="/web/commands" data-decision-fallback-link class="ui-button ui-button-primary">Перейти к согласованию →</a>

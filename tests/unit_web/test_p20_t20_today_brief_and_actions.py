@@ -253,7 +253,120 @@ async def test_today_completed_personal_task_expired_tg_and_partial_run_flow():
     assert "today-done-title" in html
     assert 'href="#today-attention"' in html
     assert "data-today-runs-24h" in html
-    assert 'href="/web/tasks/5?run_id=303"' in html
+    assert 'href="/web/tasks/5?run_id=303#run-303"' in html
     assert "Частично" in html
     assert 'data-recipient="Рабочий чат студии"' in html
     assert 'data-inbound-id="501"' in html
+
+
+@pytest.mark.asyncio
+async def test_today_command_hash_field_timezone_and_starvation_fixes(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.core import tenant_context
+    from app.services.planner.tasks import planner_service
+    from app.services.workspace.today import TodayRepository
+
+    # 1. Completed tasks must not crowd out active todo items in TodayRepository.planner_tasks.
+    monkeypatch.setattr(tenant_context, "current_tenant_id", lambda: 7)
+    monkeypatch.setattr(tenant_context, "is_bypass", lambda: False)
+    active_task = NS(id=1, model_dump=lambda: {"id": 1, "title": "Active", "status": "todo"})
+    many_done = [
+        NS(id=100 + i, model_dump=lambda: {"id": 100 + i, "title": f"Done {i}", "status": "done"}) for i in range(15)
+    ]
+    monkeypatch.setattr(
+        planner_service,
+        "list",
+        AsyncMock(
+            side_effect=[
+                {"items": [active_task], "next_before_id": None},
+                {"items": [], "next_before_id": None},
+                {"items": many_done, "next_before_id": None},
+            ]
+        ),
+    )
+    rows = await TodayRepository().planner_tasks(7, limit=5)
+    assert any(r.id == 1 and r.status == "todo" for r in rows)
+
+    # 2. Local timezone (Europe/Moscow = UTC+3) decides "completed today".
+    now_utc = datetime(2026, 11, 22, 10, 0, tzinfo=timezone.utc)
+    repo = FakeTodayRepository(
+        planner_tasks=[
+            NS(
+                id=201,
+                tenant_id=7,
+                owner_user_id=10,
+                assignee_id=10,
+                status="done",
+                # 2026-11-21 21:30 UTC == 2026-11-22 00:30 MSK -> today in Europe/Moscow!
+                completed_at=datetime(2026, 11, 21, 21, 30, tzinfo=timezone.utc),
+                due_date=date(2026, 11, 20),
+                due_at=None,
+                title_encrypted="Московская полночь",
+                recurrence_source="planner",
+            )
+        ],
+        command_decisions=[
+            {
+                "id": 99,
+                "tenant_id": 7,
+                "requester_user_id": 10,
+                "title": "Команда #99",
+                "summary": "Ожидает согласования",
+                "status_label": "На согласовании",
+                "status": "pending",
+                "authoritative_url": "/web/commands/99",
+                "freshness": {"updated_at": now_utc.isoformat()},
+                "payload_hash": "b" * 64,
+                "target_label": "Канал VK",
+            }
+        ],
+    )
+    perms = FakePerms(ALL_RIGHTS, is_owner=True, workspace_role="OWNER")
+    snap = await TodayProjection(
+        workspace_id=7,
+        user_id=10,
+        perms=perms,
+        repository=repo,
+        now=now_utc,
+        tz="Europe/Moscow",
+    ).snapshot(merged_results=[])
+
+    assert [i["title"] for i in snap["by_key"]["today_plan"]["items"]] == ["Московская полночь"]
+    cmd_item = snap["by_key"]["decisions"]["items"][0]
+    assert cmd_item["hash_field_name"] == "expected_payload_hash"
+    assert cmd_item["approve_url"] == "/web/commands/99/approve"
+    assert cmd_item["reject_url"] == "/web/commands/99/reject"
+
+    html = _render_dashboard(
+        snap,
+        perms=perms,
+        recent_runs_24h=[
+            {
+                "run_id": 303,
+                "task_id": 5,
+                "title": "Разбор почты",
+                "at": "2026-11-22T07:30:00+00:00",
+                "origin": "schedule",
+                "origin_label": "По расписанию",
+                "source_label": "Почта",
+                "scenario": "Разбор почты",
+                "observed": 12,
+                "outcome": "partial",
+                "outcome_label": "Частично",
+            }
+        ],
+    )
+    assert 'href="/web/tasks/5?run_id=303#run-303"' in html
+    assert 'data-hash-field="expected_payload_hash"' in html
+    assert 'action="/web/today/item-state"' in html
+    assert "data-today-workspace data-workspace-id=" in html
+
+    # Read-only viewer cannot approve/reject decisions directly from Today.
+    ro_perms = FakePerms({("botaction", "view")}, is_owner=False, workspace_role="MEMBER")
+    ro_snap = await TodayProjection(
+        workspace_id=7, user_id=10, perms=ro_perms, repository=repo, now=now_utc, tz="Europe/Moscow"
+    ).snapshot(merged_results=[])
+    ro_cmd = ro_snap["by_key"]["decisions"]["items"][0]
+    assert ro_cmd["approve_url"] == ""
+    assert ro_cmd["reject_url"] == ""

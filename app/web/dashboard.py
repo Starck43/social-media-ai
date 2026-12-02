@@ -420,6 +420,12 @@ async def _today_projection_for_request(
         session=session if isinstance(session, dict) else None,
     )
     repository = getattr(getattr(request, "state", None), "today_repository", None)
+    tenant_obj = getattr(getattr(request, "state", None), "tenant", None)
+    tz_name = (
+        getattr(tenant_obj, "timezone", None)
+        or getattr(getattr(request, "state", None), "_tenant_tz", None)
+        or "Europe/Moscow"
+    )
     projection = TodayProjection(
         workspace_id=tenant_id,
         user_id=user_id,
@@ -428,6 +434,7 @@ async def _today_projection_for_request(
         repository=repository,
         actor_states=actor_states,
         include_dismissed=show_dismissed,
+        tz=tz_name,
     )
     snapshot = await projection.snapshot(merged_results=recent_results)
     snapshot["start_page"] = start_res

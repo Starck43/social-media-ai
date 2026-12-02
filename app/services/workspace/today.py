@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.web.nav import START_PAGE_ITEMS, allows
 
@@ -548,12 +549,10 @@ class TodayRepository:
         todo = await planner_service.list(limit=page_limit, status="todo")
         in_progress = await planner_service.list(limit=page_limit, status="in_progress")
         done = await planner_service.list(limit=page_limit, status="done")
-        active = sorted(
-            todo["items"] + in_progress["items"] + done["items"],
-            key=lambda item: item.id,
-            reverse=True,
-        )[:page_limit]
-        return [SimpleNamespace(tenant_id=workspace_id, **task.model_dump()) for task in active]
+        # Slice active and completed separately so recently closed items never crowd out active work.
+        active = sorted(todo["items"] + in_progress["items"], key=lambda item: item.id, reverse=True)[:page_limit]
+        completed = sorted(done["items"], key=lambda item: item.id, reverse=True)[:page_limit]
+        return [SimpleNamespace(tenant_id=workspace_id, **task.model_dump()) for task in active + completed]
 
     async def planner_schedule(self, task_id: int):
         from app.services.planner.tasks import planner_service
@@ -627,7 +626,7 @@ class TodayRepository:
                                 getattr(msg, "body_encrypted", None) or getattr(msg, "body_preview", None) or ""
                             )[:400]
                 except Exception:
-                    pass
+                    logger.warning("Today inbound message enrichment failed", exc_info=True)
         if threads and _positive_int(user_id):
             try:
                 uid = int(user_id)
@@ -711,6 +710,7 @@ class TodayProjection:
         actor_states: dict[str, dict[str, str | None]] | None = None,
         include_dismissed: bool = False,
         now: datetime | None = None,
+        tz: str | None = None,
     ):
         self.workspace_id = workspace_id if _positive_int(workspace_id) else None
         self.user_id = user_id if _positive_int(user_id) else None
@@ -720,6 +720,18 @@ class TodayProjection:
         self.actor_states = actor_states or {}
         self.include_dismissed = bool(include_dismissed)
         self.now = now or _utc_now()
+        self.tz_name = str(tz or "").strip() or None
+
+    def _local_now(self) -> datetime:
+        if not self.tz_name:
+            return self.now
+        try:
+            zone = ZoneInfo(self.tz_name)
+        except (ZoneInfoNotFoundError, ValueError):
+            return self.now
+        if self.now.tzinfo is not None:
+            return self.now.astimezone(zone)
+        return self.now.replace(tzinfo=timezone.utc).astimezone(zone)
 
     def _apply_actor_state(
         self, items: list[dict[str, Any]], *, limit: int = PROVIDER_LIMIT
@@ -848,6 +860,12 @@ class TodayProjection:
                         or ("Рабочий чат" if "telegram" in cap else "Рабочее пространство")
                     )[:120]
                     preview_text = str(payload_dict.get("text") or "")[:300]
+                    can_update_action = (
+                        _can(self.perms, "botaction", "update")
+                        or _can(self.perms, "scheduling.action", "update")
+                        or _is_manager_role(self.perms)
+                    )
+                    can_direct_action = status_name == "PENDING" and can_update_action
                     action_items.append(
                         {
                             "item_key": f"decision:action:{self.workspace_id}:{row.id}",
@@ -863,8 +881,9 @@ class TodayProjection:
                             "recipient": recipient,
                             "preview_text": preview_text,
                             "payload_hash": str(getattr(row, "payload_hash", None) or ""),
-                            "approve_url": f"/web/actions/{row.id}/approve" if status_name == "PENDING" else "",
-                            "reject_url": f"/web/actions/{row.id}/reject",
+                            "hash_field_name": "payload_hash",
+                            "approve_url": f"/web/actions/{row.id}/approve" if can_direct_action else "",
+                            "reject_url": f"/web/actions/{row.id}/reject" if can_direct_action else "",
                             "status_label": "Ждёт подтверждения" if status_name == "PENDING" else "Готово к запуску",
                             "href": f"/actions/{row.id}",
                             "chat_url": "/chat?" + urlencode({"action_id": row.id}),
@@ -896,6 +915,16 @@ class TodayProjection:
                         continue
                     if self.scope == "mine" and decision.get("requester_user_id") != self.user_id:
                         continue
+                    cmd_hash = str(decision.get("payload_hash") or "")
+                    can_direct_command = bool(
+                        cmd_hash
+                        and decision.get("status") in {"pending", "unknown"}
+                        and (
+                            _can(self.perms, "botaction", "update")
+                            or _can(self.perms, "scheduling.action", "update")
+                            or _is_manager_role(self.perms)
+                        )
+                    )
                     command_items.append(
                         {
                             "item_key": f"decision:command:{self.workspace_id}:{decision['id']}",
@@ -908,8 +937,9 @@ class TodayProjection:
                                 decision.get("target_label") or decision.get("channel") or "Рабочее пространство"
                             )[:120],
                             "preview_text": str(decision.get("summary") or "")[:300],
-                            "approve_url": f"/web/commands/{decision['id']}/approve",
-                            "reject_url": f"/web/commands/{decision['id']}/reject",
+                            "hash_field_name": "expected_payload_hash",
+                            "approve_url": f"/web/commands/{decision['id']}/approve" if can_direct_command else "",
+                            "reject_url": f"/web/commands/{decision['id']}/reject" if can_direct_command else "",
                             "status_label": decision["status_label"],
                             "href": "/commands",
                             "authoritative_url": decision["authoritative_url"],
@@ -989,7 +1019,8 @@ class TodayProjection:
 
         items: list[dict[str, Any]] = []
         errors: list[str] = []
-        today_date = self.now.date()
+        local_now = self._local_now()
+        today_date = local_now.date()
         is_mgr = _is_manager_role(self.perms)
 
         if can_planner:
@@ -1014,8 +1045,8 @@ class TodayProjection:
                         completed_raw = getattr(ptask, "completed_at", None) or getattr(ptask, "updated_at", None)
                         if isinstance(completed_raw, datetime):
                             completed_dt = (
-                                completed_raw.astimezone(self.now.tzinfo)
-                                if completed_raw.tzinfo is not None and self.now.tzinfo is not None
+                                completed_raw.astimezone(local_now.tzinfo)
+                                if completed_raw.tzinfo is not None and local_now.tzinfo is not None
                                 else completed_raw
                             )
                             completed_day = completed_dt.date()

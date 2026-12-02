@@ -1,5 +1,6 @@
 /* Unified /tasks/ workspace layout using base theme.css (slate + cyan) tokens */
 body[data-shell-section="tasks"] .shell-content {
+    width: 100%;
     max-width: 74rem;
     margin-inline: auto;
 }

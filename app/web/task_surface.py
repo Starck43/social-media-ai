@@ -940,17 +940,13 @@ async def task_quick_create_post(
             error=_editor_error(error),
         )
     if intent == "delegate":
-        from app.web.task_compose import delegate_response
+        from app.web.task_compose import delegate_response, has_substantive_task_input
 
-        has_sources = bool(form.getlist("source_ids")) if hasattr(form, "getlist") else bool(form.get("source_ids"))
-        is_fresh_assist = (
-            not title.strip()
-            and not description.strip()
-            and not (form.get("queries") or "").strip()
-            and not (form.get("scenario_id") or "").strip()
-            and not has_sources
+        return await delegate_response(
+            task,
+            form,
+            is_fresh_assist=not has_substantive_task_input(form, title=title, description=description),
         )
-        return await delegate_response(task, form, is_fresh_assist=is_fresh_assist)
     add_flash(request, "success", "Задача создана. Запуск не начат.")
     return RedirectResponse(f"/web/tasks/{task.id}", status_code=303)
 

@@ -162,14 +162,17 @@
             <button class="ui-button ui-button-primary" type="button" data-task-go="main" data-task-done>Готово</button>
         </footer>
     </form>
+    {% set _editing_title = (editing_task.title | default('') | trim) if editing_task else '' %}
+    {% set _editing_desc = (editing_task.description | default('') | trim) if editing_task else '' %}
+    {% set _has_real_saved_task = editing_task and ((_editing_title and _editing_title != 'Новая задача — уточнить с агентом') or _editing_desc) %}
     <section class="task-editor-agent" data-editor-agent hidden
-             data-editing-task="{{ '1' if editing_task else '0' }}"
+             data-editing-task="{{ '1' if _has_real_saved_task else '0' }}"
              aria-label="Настройка задачи с агентом">
-        <div class="task-editor-agent-bar" data-agent-bar{% if embedded_editor and not editing_task %} hidden{% endif %}>
+        <div class="task-editor-agent-bar" data-agent-bar{% if embedded_editor and not _has_real_saved_task %} hidden{% endif %}>
             {% if not embedded_editor %}
             <a class="ui-button ui-button-icon" data-return-manual aria-label="Вернуться к форме" title="Вернуться к форме">{{ icon('arrow-left') }}</a>
             {% endif %}
-            <a class="ui-button" data-saved-task target="_top" {% if not editing_task %}hidden{% endif %}>Открыть задачу</a>
+            <a class="ui-button" data-saved-task target="_top" {% if not _has_real_saved_task %}hidden{% endif %}>Открыть задачу</a>
         </div>
         <iframe title="Чат по создаваемой задаче" data-editor-chat></iframe>
     </section>

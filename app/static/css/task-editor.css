@@ -168,6 +168,8 @@
 /* Mockup Drawer Shell & Segmented 3-Tab Header */
 .task-drawer-shell {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
     gap: 1.1rem;
 }
 
@@ -598,11 +600,11 @@
 }
 
 .task-editor-assistance { margin-block: 1rem; padding-block-start: 1rem; border-top: 1px solid var(--color-border); }
-.task-editor-agent { display: flex; flex-direction: column; min-height: 0; }
+.task-editor-agent { display: flex; flex-direction: column; width: 100%; min-width: 0; min-height: 0; }
 .task-editor-agent[hidden] { display: none; }
 .task-editor-agent-bar { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; padding: .55rem .9rem; border-bottom: 1px solid var(--color-border); background: var(--color-surface); }
 .task-editor-agent-bar[hidden] { display: none; }
-.task-editor-agent > iframe { width: 100%; height: 75dvh; border: 0; display: block; }
+.task-editor-agent > iframe { width: 100%; min-width: 100%; height: 75dvh; border: 0; display: block; }
 .task-editor-calendar { padding-block: .75rem; }
 .task-editor :is(form, section)[hidden] { display: none; }
 
@@ -624,14 +626,25 @@ body[data-shell-section="tasks"][data-embedded="1"] :is(.shell-sidebar, .shell-p
 
 body[data-shell-section="tasks"][data-embedded="1"] .shell-content {
     padding: .75rem 1rem 1.75rem;
+    width: 100%;
     max-width: 100%;
     height: auto;
     overflow: visible;
     overscroll-behavior: auto;
 }
 
+html:has(body[data-shell-section="tasks"][data-embedded="1"] [data-editor-agent]:not([hidden])),
+body[data-shell-section="tasks"][data-embedded="1"]:has([data-editor-agent]:not([hidden])) {
+    height: 100%;
+    min-height: 0;
+    margin: 0;
+    overflow: hidden;
+}
+
 body[data-shell-section="tasks"][data-embedded="1"]:has([data-editor-agent]:not([hidden])) .shell-content {
     padding: 0;
+    height: 100dvh;
+    overflow: hidden;
 }
 
 body[data-shell-section="tasks"][data-embedded="1"] .task-editor {
@@ -647,6 +660,8 @@ body[data-shell-section="tasks"][data-embedded="1"] .task-editor--panel {
 }
 
 body[data-shell-section="tasks"][data-embedded="1"] .task-editor--panel:has(> [data-editor-agent]:not([hidden])) {
+    display: block;
+    width: 100%;
     padding: 0;
     border: 0;
     border-radius: 0;
@@ -655,6 +670,8 @@ body[data-shell-section="tasks"][data-embedded="1"] .task-editor--panel:has(> [d
 }
 
 body[data-shell-section="tasks"][data-embedded="1"] .task-editor-agent > iframe {
+    width: 100%;
+    min-width: 100%;
     height: 100dvh;
     min-height: 24rem;
 }

@@ -44,10 +44,12 @@ def _draft_value(value):
     A form sends strings; the model sends the same values as JSON, where a
     scenario id or a day count is a number. Both describe one draft, so a
     scalar is coerced to its form text instead of rejecting the whole request.
-    Containers and other objects stay invalid.
+    Booleans follow the controls in the editor form, which submit `yes`/`no`
+    (the checkbox is simply absent when off). Containers and other objects stay
+    invalid.
     """
     if isinstance(value, bool):
-        return "true" if value else "false"
+        return "yes" if value else "no"
     if isinstance(value, int):
         return str(value)
     if isinstance(value, float):

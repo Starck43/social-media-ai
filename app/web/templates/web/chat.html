@@ -12,6 +12,7 @@
     window.__chatConnectorSearch = {{ (connector_search if connector_search is defined else {'enabled': false, 'devices': []}) | tojson }};
     window.__chatConversation = {{ (conversation if conversation is defined else {'value': 'main', 'title': 'Основной чат', 'available': true}) | tojson }};
     window.__chatConversationTabs = {{ (conversation_tabs if conversation_tabs is defined else []) | tojson }};
+    window.__chatSavedTask = {{ (saved_task if saved_task is defined else none) | tojson }};
 </script>
 
 <script src="https://cdn.jsdelivr.net/npm/marked@4.3.0/marked.min.js"></script>

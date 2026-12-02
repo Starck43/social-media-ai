@@ -949,6 +949,7 @@ async def chat_send(
             conversation=_scope_public(scope),
             conversation_value=_conversation_value(scope),
             conversation_tabs=await _conversation_tabs(user.id),
+            saved_task=saved_task,
         )
     except PermissionError:
         if is_ajax:

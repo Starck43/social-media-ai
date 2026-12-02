@@ -32,7 +32,7 @@ function chatApp() {
             conversationTabs: window.__chatConversationTabs || [],
             conversationRequest: 0,
             conversationLoading: false,
-            savedTask: null,
+            savedTask: window.__chatSavedTask || null,
             isEmbedded: new URLSearchParams(window.location.search).get('embedded') === '1' || window.parent !== window,
             sendToken: 0,
             awaitingConfirmation: Boolean(window.__chatAwaitingConfirmation),
@@ -1095,6 +1095,12 @@ ${text}`
                     if (window.parent !== window && this.conversation?.kind === 'task') {
                         window.parent.postMessage(
                             { type: 'task-chat-turn', conversation: this.conversationParam() },
+                            window.location.origin,
+                        );
+                        // This answer replaces the previous one: a stale offer
+                        // must not survive a later read or failed write.
+                        window.parent.postMessage(
+                            { type: 'task-chat-clear-saved' },
                             window.location.origin,
                         );
                         if (this.savedTask) {

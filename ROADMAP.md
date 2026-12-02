@@ -40,7 +40,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 - [P4-T01](docs/tasks/p4-t01.md) staging operator-recovery evidence — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Deploy-gated retention rollout — **BLOCKED** · product-owner · — · `P1` · `C3`
-- [P7-T08](docs/tasks/p7-t08.md) Deploy the application to the staging (test) environment — **IN_PROGRESS** · Arena agent · arena session `51bc3cc7` · `P1` · `C4`
+- [P7-T08](docs/tasks/p7-t08.md) Deploy the application to the staging (test) environment — **IN_PROGRESS** · OpenCode · `opencode resume ses_dc96302c8ffeWXZ448vRTbx2vO` · `P1` · `C4`
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 - [P22-T30](docs/tasks/p22-t30.md) VK search sandbox for manual query testing — **TODO** · unassigned · — · `P1` · `C3`
 - [P22-T25](docs/tasks/p22-t25.md) Make triage a plan step, and let a thread become a task — **TODO** · unassigned · — · `P1` · `C4`

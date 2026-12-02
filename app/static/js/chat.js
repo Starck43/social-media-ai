@@ -1,3 +1,12 @@
+if (typeof window !== 'undefined' && window.parent !== window) {
+    window.__pendingTaskEditorPrompt = null;
+    window.addEventListener('message', (event) => {
+        if (event.origin !== window.location.origin || event.source !== window.parent ||
+            event.data?.type !== 'task-editor-prompt' || typeof event.data.text !== 'string') return;
+        window.__pendingTaskEditorPrompt = event.data.text;
+    });
+}
+
 function chatApp() {
         return {
             panelOpen: true,
@@ -74,16 +83,25 @@ function chatApp() {
                 } catch (_) { /* Storage may be unavailable in private sessions. */ }
                 if (window.parent !== window) {
                     this.panelOpen = false;
-                    window.addEventListener('message', (event) => {
-                        if (event.origin !== window.location.origin || event.source !== window.parent ||
-                            event.data?.type !== 'task-editor-prompt' || typeof event.data.text !== 'string') return;
+                    const acceptPrompt = (promptText) => {
+                        if (typeof promptText !== 'string' || !promptText.trim()) return;
                         if (this.conversation?.kind !== 'task' || this.pending || this.awaitingConfirmation) return;
                         this.$nextTick(() => {
                             if (this.$refs.input?.value.trim()) return;
-                            this.$refs.input.value = event.data.text.slice(0, 1000);
+                            this.$refs.input.value = promptText.slice(0, 1000);
                             this.resizeInput();
                             this.sendMessage();
                         });
+                    };
+                    if (window.__pendingTaskEditorPrompt) {
+                        const queued = window.__pendingTaskEditorPrompt;
+                        window.__pendingTaskEditorPrompt = null;
+                        acceptPrompt(queued);
+                    }
+                    window.addEventListener('message', (event) => {
+                        if (event.origin !== window.location.origin || event.source !== window.parent ||
+                            event.data?.type !== 'task-editor-prompt' || typeof event.data.text !== 'string') return;
+                        acceptPrompt(event.data.text);
                     });
                 }
                 this.syncCardsFromState();

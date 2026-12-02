@@ -22,6 +22,7 @@
     body[data-shell-section="tasks"] .shell-page { min-height: 100%; }
     body[data-shell-section="tasks"] :is(.shell-sidebar, .shell-page-heading, .shell-mobile-nav) { display: none; }
     body[data-shell-section="tasks"] .shell-content { padding: .75rem 1rem 1.75rem; max-width: 100%; height: auto; overflow: visible; overscroll-behavior: auto; }
+    body[data-shell-section="tasks"]:has([data-editor-agent]:not([hidden])) .shell-content { padding: 0 !important; }
     body[data-shell-section="tasks"] .task-editor[data-task-create] { border: 0; box-shadow: none; }
 </style>
 {% endif %}
@@ -161,12 +162,15 @@
             <button class="ui-button ui-button-primary" type="button" data-task-go="main" data-task-done>Готово</button>
         </footer>
     </form>
-    <section class="task-editor-agent" data-editor-agent hidden aria-label="Настройка задачи с агентом">
-        <div class="task-editor-footer">
-            <a class="ui-button" data-return-manual>Вернуться к форме</a>
-            <a class="ui-button" data-saved-task target="_top">Открыть сохранённую задачу</a>
+    <section class="task-editor-agent" data-editor-agent hidden
+             data-editing-task="{{ '1' if editing_task else '0' }}"
+             aria-label="Настройка задачи с агентом">
+        <div class="task-editor-agent-bar" data-agent-bar{% if embedded_editor and not editing_task %} hidden{% endif %}>
+            {% if not embedded_editor %}
+            <a class="ui-button ui-button-icon" data-return-manual aria-label="Вернуться к форме" title="Вернуться к форме">{{ icon('arrow-left') }}</a>
+            {% endif %}
+            <a class="ui-button" data-saved-task target="_top" {% if not editing_task %}hidden{% endif %}>Открыть задачу</a>
         </div>
-        <p class="task-editor-meta" role="status">Задача сохранена. Обсудите детали с агентом; выполнение запускается отдельно.</p>
         <iframe title="Чат по создаваемой задаче" data-editor-chat></iframe>
     </section>
 </section>

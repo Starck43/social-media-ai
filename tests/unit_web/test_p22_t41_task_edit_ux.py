@@ -222,7 +222,13 @@ def test_p22_t41_pills_header_tabs_manage_content_and_scenario_display():
     create_html = env.get_template("web/task_quick_create.html").render(
         **_common_ctx(),
         form_values={},
-        automation={"platforms": {"vk": "ВКонтакте"}, "sources": [], "scenarios": [], "can_digest": False},
+        automation={
+            "platforms": {"vk": "ВКонтакте"},
+            "sources": [],
+            "scenarios": [],
+            "can_digest": False,
+            "can_create_scenario": False,
+        },
         selected_sources=set(),
         context=None,
         members=[{"id": 8, "username": "starck"}, {"id": 11, "username": "elena"}],
@@ -357,6 +363,7 @@ def test_p22_t41_browser_listbox_pills_pause_card_and_schedule_gating():
                             "sources": [{"id": 12, "name": "VK Источник", "platform": "vk", "query_anchor": False}],
                             "scenarios": [(4, "Обзор отзывов")],
                             "can_digest": False,
+                            "can_create_scenario": False,
                         },
                         selected_sources=set(),
                         context=None,

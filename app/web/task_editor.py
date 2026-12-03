@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from dataclasses import asdict
 from datetime import time
 
@@ -172,11 +173,32 @@ async def create_editor_scenario(form):
     )
 
 
-def _phrases(text, match):
-    phrases = [line.strip() for line in text.splitlines() if line.strip()]
+def _phrases(text, match, *, split_commas: bool = False):
+    parts = re.split(r"[,\n]", text) if split_commas else text.splitlines()
+    phrases = [part.strip() for part in parts if part.strip()]
     if len(phrases) > 50 or any(len(query) > 200 for query in phrases) or match not in {"all", "any"}:
         raise ValueError("invalid_queries")
     return phrases
+
+
+def _normalize_discovery_kinds(kinds) -> list[str]:
+    from app.services.collection.population import PopulationError
+
+    if kinds is None:
+        return ["person", "community"]
+    allowed = ("person", "community")
+    selected = []
+    for kind in kinds:
+        value = str(kind or "").strip().lower()
+        if value not in allowed:
+            raise PopulationError("population_search_unsupported", hint="Доступен поиск только по людям и сообществам.")
+        if value not in selected:
+            selected.append(value)
+    if not selected:
+        raise PopulationError(
+            "population_search_unsupported", hint="Выберите хотя бы один тип поиска: люди или сообщества."
+        )
+    return selected
 
 
 def _collection(queries, match, *, discover=False, city=None):
@@ -210,28 +232,66 @@ async def _editor_city(identity, pin, name, selected):
     return choices, choose_city(choices, int(selected) if selected else None)
 
 
-async def editor_discovery(source_id, text, match, city, city_id):
-    from app.services.collection.population import PopulationError, preview_population
+async def _resolve_vk_source_or_deny(session, identity, source_id: int) -> dict:
+    """Resolve one VK source owned/accessible by the actor, or fail closed on foreign sources."""
+    from app.services.collection.population import PopulationError
+
+    sources = await _sources(session, identity, [source_id])
+    if not sources:
+        if await session.scalar(select(Source.id).where(Source.id == source_id)) is not None:
+            raise PermissionError("source_view_required")
+        raise PopulationError("resource_unavailable", hint="Источник недоступен. Проверьте подключение ВКонтакте.")
+    if sources[0]["platform"] != "vk":
+        raise PopulationError("resource_unavailable", hint="Источник недоступен. Проверьте подключение ВКонтакте.")
+    return sources[0]
+
+
+async def sandbox_vk_sources(source_id: int | None = None) -> list[dict]:
+    """List actor-accessible VK sources for the discovery sandbox, fencing foreign source_id."""
+    if not _allowed("source", ActionType.VIEW):
+        raise PermissionError("source_view_required")
+    async with async_session_maker() as session:
+        identity = await task_service.action_actor(session, ActionType.UPDATE)
+        sources = [row for row in await _sources(session, identity) if row["platform"] == "vk"]
+        if source_id is not None and not any(row["id"] == source_id for row in sources):
+            await _resolve_vk_source_or_deny(session, identity, source_id)
+    return sources
+
+
+async def editor_discovery(
+    source_id,
+    text,
+    match,
+    city,
+    city_id,
+    *,
+    kinds: list[str] | None = None,
+    limit: int = 10,
+    split_commas: bool = False,
+):
+    from app.services.collection.population import MAX_SEARCH_PAGE, PopulationError, preview_population
     from app.services.social.vk_task_access import vk_task_access_scope
 
     if not _allowed("source", ActionType.VIEW):
         raise PermissionError("source_view_required")
-    phrases = _phrases(text, match)
+    selected_kinds = _normalize_discovery_kinds(kinds)
+    bounded_limit = max(1, min(int(limit), MAX_SEARCH_PAGE))
+    phrases = _phrases(text, match, split_commas=split_commas)
     if not phrases:
         raise ValueError("discovery_needs_phrases")
     async with async_session_maker() as session:
         identity = await task_service.action_actor(session, ActionType.UPDATE)
-        sources = await _sources(session, identity, [source_id]) if source_id else []
-    if source_id:
-        if not sources or sources[0]["platform"] != "vk":
-            raise PopulationError("resource_unavailable", hint="Источник недоступен. Проверьте подключение ВКонтакте.")
-        pin = parse_vk_selection(sources[0]["pin"]["selection"])
+        source = await _resolve_vk_source_or_deny(session, identity, source_id) if source_id else None
+    if source is not None:
+        pin = parse_vk_selection(source["pin"]["selection"])
     else:
         catalog = await connection_catalog(tenant_id=identity[0], actor_id=identity[1], canonical_read=True)
         candidates = [row for row in catalog.get("connections", []) if row["state"] == "connected"]
         candidates.sort(key=lambda row: row["mode"] != "user")
         if not candidates:
-            raise ValueError("resource_unavailable")
+            raise PopulationError(
+                "population_auth_required", hint="Для поиска людей и сообществ подключите личный аккаунт VK."
+            )
         pin = parse_vk_selection(candidates[0]["selection"])
     choices, selected = await _editor_city(identity, pin, city, city_id)
     result = {"entities": [], "limited": False}
@@ -245,8 +305,9 @@ async def editor_discovery(source_id, text, match, city, city_id):
                 tenant_id=identity[0],
                 platform_key="vk",
                 queries=phrases,
-                kinds=["person", "community"],
+                kinds=selected_kinds,
                 city_id=selected,
+                limit=bounded_limit,
                 owner_user_id=identity[1],
                 queries_match=match,
             )

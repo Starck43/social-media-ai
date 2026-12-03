@@ -167,7 +167,12 @@ def has_substantive_task_input(form, *, title: str | None = None, description: s
     if raw_desc.strip():
         return True
     has_sources = bool(form.getlist("source_ids")) if hasattr(form, "getlist") else bool(form.get("source_ids"))
-    return bool((form.get("queries") or "").strip() or (form.get("scenario_id") or "").strip() or has_sources)
+    return bool(
+        (form.get("queries") or "").strip()
+        or (form.get("usernames") or "").strip()
+        or (form.get("scenario_id") or "").strip()
+        or has_sources
+    )
 
 
 async def _workspace_assist_experience(current_task_id: int) -> dict[str, list[str]]:

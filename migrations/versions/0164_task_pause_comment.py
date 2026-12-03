@@ -9,7 +9,7 @@ from alembic import op
 from app.core.config import settings
 from app.models.types.encrypted import EncryptedText
 
-revision = "p22t41_task_pause_comment"
+revision = "0164"
 down_revision = "0163"
 branch_labels = None
 depends_on = None

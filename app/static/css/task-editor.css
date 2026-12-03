@@ -760,3 +760,119 @@ dialog.task-editor-dialog::backdrop {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+.task-drawer-tab--link {
+    text-decoration: none;
+}
+
+.task-drawer-setup-complete,
+.task-drawer-inline-card,
+.task-drawer-messaging-card {
+    display: grid;
+    gap: .75rem;
+    padding: .95rem 1.05rem;
+    border: 1px solid var(--color-border);
+    border-radius: .9rem;
+    background: color-mix(in srgb, var(--color-surface-secondary) 55%, var(--color-surface));
+}
+
+.task-drawer-setup-complete {
+    border-color: color-mix(in srgb, var(--ui-accent) 48%, var(--color-border));
+    background: color-mix(in srgb, var(--ui-accent-soft) 72%, var(--color-surface));
+}
+
+.task-drawer-messaging-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+}
+
+.task-drawer-pause-entry {
+    display: grid;
+    gap: .3rem;
+    padding: .75rem .85rem;
+    border-radius: .75rem;
+    border: 1px solid color-mix(in srgb, var(--color-warning) 35%, var(--color-border));
+    background: color-mix(in srgb, var(--color-warning) 8%, var(--color-surface));
+}
+
+.task-drawer-pause-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: .4rem;
+    font-size: .8125rem;
+}
+
+.task-drawer-pause-comment {
+    margin: 0;
+    font-size: .875rem;
+    white-space: pre-wrap;
+}
+
+.task-collaborators-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .4rem;
+    padding: .45rem .6rem;
+    min-height: 42px;
+    border: 1px solid var(--color-border);
+    border-radius: .75rem;
+    background: var(--color-surface);
+}
+
+.task-collaborator-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    padding: .2rem .55rem;
+    border-radius: 999px;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface-secondary);
+    font-size: .75rem;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.task-collaborator-chip:has(input:checked) {
+    border-color: var(--ui-accent);
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent);
+}
+
+.task-collaborator-chip:has(input:disabled) {
+    opacity: .55;
+    cursor: not-allowed;
+}
+
+.task-inline-search-fields,
+.task-inline-schedule,
+.task-schedule-builder,
+.task-schedule-grid,
+.task-schedule-sub {
+    display: grid;
+    gap: .65rem;
+    margin-top: .75rem;
+}
+
+.task-schedule-presets,
+.task-schedule-days {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .4rem;
+}
+
+.task-schedule-preset.is-active,
+.task-schedule-day.is-active {
+    border-color: var(--ui-accent);
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent);
+}
+
+.task-schedule-day {
+    min-width: 2.35rem;
+    justify-content: center;
+    padding-inline: .55rem;
+}

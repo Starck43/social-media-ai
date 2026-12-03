@@ -25,9 +25,10 @@
         </div>
     </header>
     <div class="chat-task-saved" data-task-chat-saved role="status" hidden>
-        <span>Задача сохранена.</span>
-        <button type="button" class="ui-button ui-button-primary" data-task-chat-return>Вернуться к задаче</button>
-        <button type="button" class="ui-button" data-task-chat-stay>Остаться в разговоре</button>
+        <span>Задача и сценарий сохранены.</span>
+        <button type="button" class="ui-control" data-task-chat-return>Вернуться к редактированию</button>
+        <button type="button" class="ui-control" data-task-chat-close-saved>Закрыть</button>
+        <button type="button" class="ui-button ui-button-primary" data-task-chat-run>Запустить</button>
     </div>
     <iframe class="chat-task-drawer-frame" title="Разговор по задаче" data-task-chat-frame
             {% if single %}src="{{ embedded_href }}"{% endif %} loading="lazy"></iframe>
@@ -42,7 +43,8 @@
         const frame = drawer.querySelector('[data-task-chat-frame]');
         const savedBar = drawer.querySelector('[data-task-chat-saved]');
         const returnToTask = drawer.querySelector('[data-task-chat-return]');
-        const stayInChat = drawer.querySelector('[data-task-chat-stay]');
+        const closeAfterSave = drawer.querySelector('[data-task-chat-close-saved]');
+        const runAfterSave = drawer.querySelector('[data-task-chat-run]');
         let opener = null;
         let hasTaskTurn = false;
         let savedTask = null;
@@ -53,13 +55,13 @@
             if (savedBar) savedBar.hidden = true;
         }
 
-        function savedHref() {
+        function savedHref(suffix = '') {
             if (!savedTask) return '/web/tasks';
             if (typeof savedTask.href === 'string' && /^\/web\/tasks\/\d+$/.test(savedTask.href)) {
-                return savedTask.href;
+                return savedTask.href + suffix;
             }
             const taskId = Number(savedTask.task_id);
-            return Number.isInteger(taskId) && taskId > 0 ? '/web/tasks/' + taskId : '/web/tasks';
+            return Number.isInteger(taskId) && taskId > 0 ? '/web/tasks/' + taskId + suffix : '/web/tasks';
         }
 
         window.addEventListener('message', function (event) {
@@ -103,16 +105,23 @@
         close.addEventListener('click', function () {
             drawer.close();
         });
-        stayInChat?.addEventListener('click', hideSavedOffer);
+        closeAfterSave?.addEventListener('click', function () {
+            drawer.close();
+            if (/^\/(?:web\/)?tasks/.test(window.location.pathname)) {
+                window.location.reload();
+            }
+        });
         returnToTask?.addEventListener('click', function () {
-            const href = savedHref();
+            const href = savedHref('?edit=1#task-editor-summary');
             leavingForTask = true;
             drawer.close();
-            if (window.location.pathname === href) {
-                window.location.reload();
-            } else {
-                window.location.assign(href);
-            }
+            window.location.assign(href);
+        });
+        runAfterSave?.addEventListener('click', function () {
+            const href = savedHref('?tab=manage&setup_saved=1');
+            leavingForTask = true;
+            drawer.close();
+            window.location.assign(href);
         });
         drawer.addEventListener('close', function () {
             if (leavingForTask) return;

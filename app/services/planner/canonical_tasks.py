@@ -1,5 +1,6 @@
 """Canonical local tasks. Legacy planner entry points retain their original scope."""
 
+from datetime import datetime, timezone
 from typing import Literal
 
 from pydantic import Field, StrictInt
@@ -35,6 +36,9 @@ class UpdateParticipation(BusinessSchema):
 
 class CanonicalTaskOut(TaskOut):
     visibility: Visibility
+    paused_at: datetime | None = None
+    paused_by_user_id: int | None = None
+    pause_comment: str = ""
 
 
 class Completion(BusinessSchema):
@@ -70,7 +74,13 @@ class CanonicalTaskService(PlannerService):
 
     @staticmethod
     def project(row):
-        return CanonicalTaskOut(**PlannerService.project(row).model_dump(), visibility=row.visibility)
+        return CanonicalTaskOut(
+            **PlannerService.project(row).model_dump(),
+            visibility=row.visibility,
+            paused_at=getattr(row, "paused_at", None),
+            paused_by_user_id=getattr(row, "paused_by_user_id", None),
+            pause_comment=getattr(row, "pause_comment_encrypted", None) or "",
+        )
 
     @staticmethod
     def visibility(actor_id, role):
@@ -162,6 +172,49 @@ class CanonicalTaskService(PlannerService):
                     TaskParticipant.task_id == row.id,
                 )
             )
+
+    async def _change(self, session, task_id, request, *, reschedule=False):
+        result = await super()._change(session, task_id, request, reschedule=reschedule)
+        if not reschedule and getattr(request, "status", None) == "in_progress" and result.paused_at is not None:
+            row = await session.scalar(select(Task).where(Task.id == task_id).execution_options(populate_existing=True))
+            if row is not None:
+                row.paused_at = None
+                row.paused_by_user_id = None
+                row.pause_comment_encrypted = None
+                await session.flush()
+                return result.model_copy(update={"paused_at": None, "paused_by_user_id": None, "pause_comment": ""})
+        return result
+
+    @with_db_session
+    async def pause(self, task_id: int, expected_version: int, comment: str, *, pause_schedule: bool = True, session):
+        """Pause an open task with a required actor-attributed comment and optional schedule hold."""
+        from app.models.planner.task_run import TaskTrigger
+
+        clean_comment = (comment or "").strip()
+        if not clean_comment or len(clean_comment) > 2000 or "\x00" in clean_comment:
+            raise ValueError("invalid_pause_comment")
+        identity = await self._actor(session, ActionType.UPDATE)
+        row = await self._task(session, task_id, identity, lock=True)
+        self._editable(row, expected_version)
+        row.paused_at = datetime.now(timezone.utc)
+        row.paused_by_user_id = identity[1]
+        row.pause_comment_encrypted = clean_comment
+        if row.status == "in_progress":
+            row.status = "todo"
+        if pause_schedule:
+            trigger = await session.scalar(
+                select(TaskTrigger)
+                .where(TaskTrigger.tenant_id == row.tenant_id, TaskTrigger.task_id == row.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if trigger is not None and trigger.enabled:
+                trigger.enabled = False
+                trigger.next_due_at = None
+        row.version += 1
+        await session.flush()
+        (result,) = await self.project_for_actor([row], session, identity)
+        return result
 
     @with_db_session
     async def set_participant(self, task_id, request: UpdateParticipation, session):

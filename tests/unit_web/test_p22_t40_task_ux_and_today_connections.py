@@ -85,7 +85,7 @@ def _detail_ctx(*, has_scenario: bool = False, closed: bool = False, embedded: b
             "title": "Проверить отклики по рекламе",
             "description": "Собрать комментарии за неделю",
             "status": "done" if closed else "todo",
-            "status_label": "Готово" if closed else "К выполнению",
+            "status_label": "Готово" if closed else "Ожидает",
             "priority": "medium",
             "visibility": "private",
             "visibility_label": "Личная",
@@ -109,57 +109,57 @@ def _detail_ctx(*, has_scenario: bool = False, closed: bool = False, embedded: b
 def test_task_edit_header_tabs_dissolved_manage_single_setup_and_conditional_agent():
     env = _templates()
 
-    # 1. Open task WITHOUT scenario
+    # 1. Open existing task WITHOUT scenario -> #id in main heading, Управление + Редактировать + Перейти в диалог tabs
     html_no_scenario = env.get_template("web/task_hub_detail.html").render(**_detail_ctx(has_scenario=False))
-    # Main heading shows task title; statuses sit above .task-drawer-shell (under heading); no duplicate h2 heading.
-    assert '<h1 id="page-heading">Проверить отклики по рекламе</h1>' in html_no_scenario
+    assert '<h1 id="page-heading">#9: Проверить отклики по рекламе</h1>' in html_no_scenario
     assert "task-drawer-heading" not in html_no_scenario
     assert html_no_scenario.index("task-drawer-top-bar") < html_no_scenario.index("task-drawer-shell")
     shell_start = html_no_scenario.split('aria-label="Карточка задачи">', 1)[1].lstrip()
     assert shell_start.startswith('<div class="task-drawer-tabs"')
 
-    # Item 2, 3, 4: redundant agent/automation links removed; single "Мастер настройки" + "Поручить агенту"
+    # Redundant legacy links removed; single "Мастер настройки" + "Перейти в диалог" (no "Поручить агенту" on existing tasks)
     assert "Источники, сценарий и расписание" not in html_no_scenario
     assert "Мастер настройки с агентом" not in html_no_scenario
     assert "Обсудить с агентом" not in html_no_scenario
     assert "Переключиться к агенту-помощнику" not in html_no_scenario
     assert 'href="/web/tasks/9/automation?step=type"' in html_no_scenario
     assert "Мастер настройки" in html_no_scenario
-    assert "Поручить агенту" in html_no_scenario
+    assert "Перейти в диалог" in html_no_scenario
+    assert "Поручить агенту" not in html_no_scenario
 
     # Item 6: no ui-card on full-container task-editor--panel
     assert 'class="ui-card task-editor--panel task-drawer-shell"' not in html_no_scenario
 
-    # Item 7: Управление tab removed; Закрыть/Завершить задачу + Удалить задачу at bottom with confirmation previews
-    assert 'data-hub-tab-btn="manage"' not in html_no_scenario
-    assert ">Управление<" not in html_no_scenario
+    # P22-T41: Управление tab restored with close & delete at bottom
+    assert 'data-hub-tab-btn="manage"' in html_no_scenario
+    assert "Управление" in html_no_scenario
     assert 'action="/web/tasks/9/close/preview"' in html_no_scenario
     assert "Завершить задачу" in html_no_scenario
     assert 'action="/web/tasks/9/delete/preview"' in html_no_scenario
     assert "Удалить задачу" in html_no_scenario
     assert "data-drawer-close>Закрыть<" in html_no_scenario or ">Закрыть<" in html_no_scenario
 
-    # 2. Item 8: Open task WITH scenario hides "Поручить агенту" everywhere while keeping close & delete
+    # 2. Open task WITH scenario keeps close & delete and hides "Поручить агенту"
     html_with_scenario = env.get_template("web/task_hub_detail.html").render(**_detail_ctx(has_scenario=True))
     assert "Поручить агенту" not in html_with_scenario
     assert 'data-hub-tab-btn="agent"' not in html_with_scenario
     assert 'action="/web/tasks/9/close/preview"' in html_with_scenario
     assert 'action="/web/tasks/9/delete/preview"' in html_with_scenario
 
-    # 2b. Scheduled task WITHOUT scenario (trigger present, has_scenario=False) MUST keep "Поручить агенту"
-    sched_ctx = _detail_ctx(has_scenario=False)
-    sched_ctx["task"]["trigger"] = {"enabled": True, "cron": "0 9 * * *", "timezone": "Europe/Moscow"}
-    html_sched_no_scenario = env.get_template("web/task_hub_detail.html").render(**sched_ctx)
-    assert "Поручить агенту" in html_sched_no_scenario
+    # 2b. New assist placeholder task keeps "Поручить агенту"
+    new_ctx = _detail_ctx(has_scenario=False)
+    new_ctx["task"]["title"] = "Новая задача — уточнить с агентом"
+    new_ctx["task"]["description"] = ""
+    html_new_assist = env.get_template("web/task_hub_detail.html").render(**new_ctx)
+    assert "Поручить агенту" in html_new_assist
 
-    # 2c. Non-editable viewer with agent delegation: agent tab is default and edit summary pane stays hidden
+    # 2c. Non-editable viewer defaults to manage tab and hides edit summary pane
     ro_ctx = _detail_ctx(has_scenario=False)
     ro_ctx["can_manage"] = False
     html_ro = env.get_template("web/task_hub_detail.html").render(**ro_ctx)
-    assert 'data-hub-tab-btn="agent"' in html_ro
+    assert 'data-hub-tab-btn="manage"' in html_ro
     assert 'aria-selected="true"' in html_ro
     assert '<div class="task-drawer-pane" id="task-editor-summary" data-hub-tab-pane="edit" hidden>' in html_ro
-    assert '<div class="task-drawer-pane" data-hub-tab-pane="agent" >' in html_ro
 
     # 3. Closed task hides "Завершить задачу" and "Поручить агенту", retains delete + reopen
     html_closed = env.get_template("web/task_hub_detail.html").render(**_detail_ctx(closed=True))
@@ -663,11 +663,12 @@ def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
         iframe.locator('a:has-text("Мастер настройки")').click()
         iframe.locator('input[name="task_type"][value="social"]').wait_for(state="visible")
 
-        # D. Item 7: delete confirmation inside modal closes dialog cleanly without trapping /web/tasks in iframe
+        # D. Item 7: delete confirmation inside modal (from Управление tab) closes dialog cleanly without trapping /web/tasks in iframe
         page.goto("http://test.local/web/tasks", wait_until="load")
         page.locator("#task-actions-9-trigger").click()
         page.locator('[data-task-quick-cmd="edit"]').first.click()
         dialog.wait_for(state="visible")
+        iframe.locator('[data-hub-tab-btn="manage"]').click()
         iframe.locator('form[action^="/web/tasks/9/delete/preview"] button[type="submit"]').click()
         iframe.locator('#confirm-title:has-text("Удалить задачу?")').wait_for(state="visible")
         iframe.locator('form[action^="/web/tasks/9/delete"] button[type="submit"]').click()

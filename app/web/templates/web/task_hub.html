@@ -32,7 +32,7 @@
         <input type="hidden" name="scope" value="{{ _scope }}">
         <div class="task-hub-field">
             <label for="task-hub-status-trigger">{{ icon('filter') }}<span>Статус</span></label>
-            {{ work_picker('status', 'task-hub-status', [('open', 'Текущие'), ('all', 'Все'), ('todo', 'К выполнению'), ('in_progress', 'В работе'), ('done', 'Готово'), ('cancelled', 'Отменены')], _status, 'Статус') }}
+            {{ work_picker('status', 'task-hub-status', [('open', 'Текущие'), ('all', 'Все'), ('todo', 'Ожидает'), ('in_progress', 'В работе'), ('done', 'Готово'), ('cancelled', 'Отменены')], _status, 'Статус') }}
         </div>
         <div class="task-hub-field">
             <label for="task-hub-priority-trigger">{{ icon('flag') }}<span>Приоритет</span></label>

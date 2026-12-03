@@ -8,6 +8,9 @@ the current actor.
 
 from __future__ import annotations
 
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
 from sqlalchemy import select
 
 from app.core.database import async_session_maker
@@ -22,7 +25,7 @@ from app.types import ActionType
 PAGE_SIZE = 50
 SCOPES = ("mine", "team")
 OPEN_STATUSES = ("todo", "in_progress")
-STATUS_LABELS = {"todo": "К выполнению", "in_progress": "В работе", "done": "Готово", "cancelled": "Отменено"}
+STATUS_LABELS = {"todo": "Ожидает", "in_progress": "В работе", "done": "Готово", "cancelled": "Отменено"}
 PRIORITY_LABELS = {"low": "Низкий", "medium": "Обычный", "high": "Высокий", "critical": "Критический"}
 VISIBILITY_LABELS = {"private": "Личная", "shared": "Для команды", "workspace": "Всем в пространстве"}
 RUN_STATUS_LABELS = {
@@ -130,7 +133,7 @@ async def _task_scenarios(session, identity, task_ids) -> dict[int, dict]:
     if not latest_by_task:
         return {}
 
-    may_view = _may_view_scenario(identity[2])
+    may_view = _may_view_scenario(identity[2]) and has_permission(get_current_user(), "agentscenario", ActionType.VIEW)
     scenario_ids: set[int] = set()
     parsed_by_task: dict[int, tuple[bool, int | None, str, int | None]] = {}
     for t_id, stored in latest_by_task.items():
@@ -310,6 +313,99 @@ async def members(limit=100):
         return [{"id": user_id, "username": username} for user_id, username in rows]
 
 
+async def workspace_owner_id() -> int | None:
+    """Resolve the primary active owner user ID for the current workspace."""
+    from app.core.tenant_context import current_tenant_id
+    from app.models.tenancy.workspace_role import WorkspaceRole
+
+    tenant_id = current_tenant_id()
+    if type(tenant_id) is not int or tenant_id <= 0:
+        return None
+    async with async_session_maker() as session, session.begin():
+        return await session.scalar(
+            select(TenantUser.user_id)
+            .join(WorkspaceRole, WorkspaceRole.id == TenantUser.role_id)
+            .join(User, User.id == TenantUser.user_id)
+            .where(
+                TenantUser.tenant_id == tenant_id,
+                TenantUser.is_active.is_(True),
+                User.is_active.is_(True),
+                WorkspaceRole.codename == "owner",
+            )
+            .order_by(TenantUser.id.asc())
+            .limit(1)
+        )
+
+
+async def sync_collaborators(
+    task_id: int,
+    collaborator_ids: list[int],
+    *,
+    expected_version: int,
+    session=None,
+) -> int:
+    """Sync collaborator TaskParticipants to match desired user IDs; returns final task version.
+
+    Every desired member is validated before the first write, so a rejected
+    membership never starts removing the collaborators that were kept.
+    """
+    from app.services.planner.canonical_tasks import UpdateParticipation
+
+    if session is None:
+        async with async_session_maker() as owned_session, owned_session.begin():
+            return await sync_collaborators(
+                task_id, collaborator_ids, expected_version=expected_version, session=owned_session
+            )
+
+    identity = await task_service.action_actor(session, ActionType.UPDATE)
+    row = await task_service._task(session, task_id, identity, lock=True)
+    desired = {uid for uid in collaborator_ids if isinstance(uid, int) and uid > 0 and uid != row.assignee_id}
+    if desired and row.visibility == "private":
+        raise ValueError("collaborators_require_shared_visibility")
+    if desired:
+        active = set(
+            await session.scalars(
+                select(TenantUser.user_id)
+                .join(User, User.id == TenantUser.user_id)
+                .where(
+                    TenantUser.tenant_id == row.tenant_id,
+                    TenantUser.user_id.in_(tuple(sorted(desired))),
+                    TenantUser.is_active.is_(True),
+                    User.is_active.is_(True),
+                )
+            )
+        )
+        if active != desired:
+            raise ValueError("collaborator_unavailable")
+    existing = set(
+        await session.scalars(
+            select(TaskParticipant.user_id).where(
+                TaskParticipant.tenant_id == row.tenant_id,
+                TaskParticipant.task_id == row.id,
+                TaskParticipant.role == "collaborator",
+            )
+        )
+    )
+    if desired and row.visibility == "private":
+        raise ValueError("collaborators_require_shared_visibility")
+    version = expected_version
+    for uid in sorted(existing - desired):
+        updated = await task_service.set_participant(
+            task_id,
+            UpdateParticipation(expected_version=version, user_id=uid, role="collaborator", enabled=False),
+            session=session,
+        )
+        version = updated.version
+    for uid in sorted(desired - existing):
+        updated = await task_service.set_participant(
+            task_id,
+            UpdateParticipation(expected_version=version, user_id=uid, role="collaborator", enabled=True),
+            session=session,
+        )
+        version = updated.version
+    return version
+
+
 async def create_task(
     *,
     title,
@@ -324,6 +420,7 @@ async def create_task(
     origin_id=None,
     boundary="cloud",
     thread_id=None,
+    status="todo",
     session=None,
 ):
     """Canonical creation. A saved task is work to do, never an immediate run."""
@@ -333,6 +430,7 @@ async def create_task(
         async with async_session_maker() as owned_session, owned_session.begin():
             return await create_task(
                 title=title,
+                status=status,
                 description=description,
                 due_at=due_at,
                 due_date=due_date,
@@ -347,6 +445,8 @@ async def create_task(
                 session=owned_session,
             )
     await task_service.action_actor(session, ActionType.CREATE)
+    if status not in OPEN_STATUSES:
+        raise ValueError("invalid_task_status")
     reference = await quick_origin(
         origin=origin, origin_id=origin_id, boundary=boundary, thread_id=thread_id, session=session
     )
@@ -362,7 +462,24 @@ async def create_task(
         priority=priority,
         visibility=visibility,
     )
-    return await task_service.create(request, session=session)
+    created = await task_service.create(request, session=session)
+    if status != "todo":
+        from app.services.planner.canonical_tasks import UpdateTask
+
+        return await task_service.update(
+            created.id, UpdateTask(expected_version=created.version, scope="occurrence", status=status), session=session
+        )
+    return created
+
+
+async def may_edit_plan(session, row, identity) -> bool:
+    """Whether the actor may edit the task's plan and view sources: the detail gate for projections."""
+    return (
+        row.recurrence_source == "planner"
+        and task_service.action_allowed(identity, ActionType.UPDATE)
+        and has_permission(get_current_user(), "source", ActionType.VIEW)
+        and await task_service._can_edit(session, row, identity)
+    )
 
 
 async def card(task_id, *, perms=None, boundary="cloud"):
@@ -389,6 +506,24 @@ async def card(task_id, *, perms=None, boundary="cloud"):
         )
         scenarios = await _task_scenarios(session, identity, [item.id])
         sc_info = scenarios.get(item.id, {})
+        from app.web.task_editor import PLATFORMS, read_editor_plan
+
+        # Plan values, source names and the scenario reference follow the same
+        # actor rights as the editor: only an editor who may view sources sees
+        # the detail; everyone else gets the coarse automation kind.
+        plan_values, source_names = await read_editor_plan(
+            session, row, identity=identity, detail=await may_edit_plan(session, row, identity)
+        )
+        paused_by_username = None
+        if item.paused_by_user_id:
+            paused_by_username = await session.scalar(select(User.username).where(User.id == item.paused_by_user_id))
+        task_type = plan_values.get("task_type") or ("manual" if not sc_info.get("has_scenario") else "")
+        task_type_labels = {
+            "manual": "Выполнить вручную",
+            "social": "Мониторинг соцсетей",
+            "mail": "Мониторинг почты и переписки",
+        }
+        platform = plan_values.get("platform", "")
         summary = {
             **item.model_dump(),
             **_labels(item),
@@ -397,6 +532,13 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             "has_scenario": sc_info.get("has_scenario", False),
             "scenario_name": sc_info.get("scenario_name", ""),
             "run_revision": sc_info.get("run_revision"),
+            "paused_by_username": paused_by_username or "",
+            "plan_values": plan_values,
+            "source_names": source_names,
+            "task_type_label": task_type_labels.get(
+                task_type, "Расширенный план" if plan_values.get("plan_readonly") else "Вручную"
+            ),
+            "platform_label": PLATFORMS.get(platform, platform),
             "trigger": (
                 {
                     "enabled": trigger.enabled,
@@ -427,7 +569,7 @@ async def set_schedule(task_id, *, revision, expected_version, enabled):
     )
 
 
-async def reschedule(task_id, *, expected_version, due_at=None, due_date=None, timezone_name="UTC"):
+async def reschedule(task_id, *, expected_version, due_at=None, due_date=None, timezone_name="UTC", session=None):
     from app.services.planner.contracts import TaskReschedule
 
     return await task_service.reschedule(
@@ -439,16 +581,33 @@ async def reschedule(task_id, *, expected_version, due_at=None, due_date=None, t
             due_date=due_date if due_at is None else None,
             timezone=timezone_name,
         ),
+        **({"session": session} if session is not None else {}),
     )
 
 
-async def quick_action(task_id: int, *, operation: str, expected_version: int | None = None) -> str:
-    """Execute a quick command from the task card listbox menu."""
-    from datetime import datetime, timedelta
-    from zoneinfo import ZoneInfo
+def tomorrow_deadline(task, *, now: datetime) -> tuple[datetime | None, date | None]:
+    """Tomorrow in the task timezone: the day after ``now`` there, never an incremented deadline.
 
+    A timed deadline keeps its local clock time on the new day; an all-day or
+    missing deadline becomes an all-day date. Overdue and far-future deadlines
+    are both replaced by the same tomorrow.
+    """
+    zone = ZoneInfo(task.timezone or "UTC")
+    tomorrow = now.astimezone(zone).date() + timedelta(days=1)
+    if task.due_at is not None:
+        clock = task.due_at.astimezone(zone).timetz().replace(tzinfo=None)
+        return datetime.combine(tomorrow, clock, tzinfo=zone), None
+    return None, tomorrow
+
+
+async def pause_task(task_id: int, *, expected_version: int, comment: str, pause_schedule: bool = True):
+    """Pause a task with a comment and optional schedule suspension."""
+    return await task_service.pause(task_id, expected_version, comment, pause_schedule=pause_schedule)
+
+
+async def quick_action(task_id: int, *, operation: str, expected_version: int | None = None, now=None) -> str:
+    """Execute a quick command from the task card listbox menu or management tab."""
     from app.services.planner.canonical_tasks import UpdateTask
-    from app.services.task_chat import task_chat_service
 
     task = await task_service.get(task_id)
     version = expected_version if (expected_version and expected_version > 0) else task.version
@@ -459,34 +618,33 @@ async def quick_action(task_id: int, *, operation: str, expected_version: int | 
         return "✓ Задача закрыта"
 
     if operation == "postpone":
-        tz_name = task.timezone or "UTC"
-        if task.due_at is not None:
-            new_due_at = task.due_at + timedelta(days=1)
-            new_due_date = None
-        elif task.due_date is not None:
-            new_due_at = None
-            new_due_date = task.due_date + timedelta(days=1)
-        else:
-            new_due_at = None
-            new_due_date = datetime.now(ZoneInfo(tz_name)).date() + timedelta(days=1)
+        new_due_at, new_due_date = tomorrow_deadline(task, now=now or datetime.now(timezone.utc))
         await reschedule(
             task_id,
             expected_version=version,
             due_at=new_due_at,
             due_date=new_due_date,
-            timezone_name=tz_name,
+            timezone_name=task.timezone or "UTC",
         )
-        return "✓ Срок задачи перенесён на день вперёд"
+        return "✓ Срок задачи перенесён на завтра"
 
     if operation == "start":
-        if not await task_chat_service.ai_chat_available():
-            raise PermissionError("agent_unavailable")
-        if task.status in OPEN_STATUSES and task.status != "in_progress":
+        if task.status in OPEN_STATUSES and (
+            task.status != "in_progress" or getattr(task, "paused_at", None) is not None
+        ):
             await task_service.update(
                 task_id,
                 UpdateTask(expected_version=version, scope="occurrence", status="in_progress"),
             )
         return "✓ Задача переведена в работу"
+
+    if operation == "todo":
+        if task.status in OPEN_STATUSES and task.status != "todo":
+            await task_service.update(
+                task_id,
+                UpdateTask(expected_version=version, scope="occurrence", status="todo"),
+            )
+        return "✓ Задача возвращена в статус «Ожидает»"
 
     if operation == "cancel":
         if task.status in OPEN_STATUSES:
@@ -503,6 +661,7 @@ __all__ = [
     "card",
     "can_manage_tasks",
     "create_task",
+    "may_edit_plan",
     "members",
     "pending_decisions",
     "quick_action",
@@ -510,4 +669,5 @@ __all__ = [
     "set_schedule",
     "task_cards_by_ids",
     "task_list",
+    "tomorrow_deadline",
 ]

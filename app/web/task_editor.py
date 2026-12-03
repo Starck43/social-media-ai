@@ -16,7 +16,7 @@ from app.integrations.catalog.task_capabilities import Direction, PinKind, dynam
 from app.integrations.task_resource_pins import TelegramGrantPin, VKCredentialPin
 from app.integrations.task_resources import ResourceSelection, ScopedResource, resolve_task_resource
 from app.models import AgentScenario, Platform, Source
-from app.services.execution_plan_contracts import ExecutionPlanError
+from app.services.execution_plan_contracts import ExecutionPlanError, parse_execution_plan
 from app.services.planner.canonical_tasks import task_service
 from app.services.social.connector_authorizations import AuthorizationUnavailable
 from app.services.social.telegram_grant_access import source_grant_selection
@@ -490,33 +490,20 @@ async def prepare_plan(session, task, form, *, confirmation=None):
     }
 
 
-async def load_editor_task(task_id, *, session=None):
-    """Read only the editor's supported plan shape and protect other plans from replacement."""
+def _decode_editor_plan(stored) -> dict:
+    """Decode one stored TaskPlanRevision into editor form values; raise ValueError if unsupported."""
     from app.core.pii import decrypt_pii
     from app.services.execution_plan_contracts import parse_execution_plan
 
-    if session is None:
-        async with async_session_maker() as owned_session:
-            return await load_editor_task(task_id, session=owned_session)
-
-    identity = await task_service.action_actor(session, ActionType.UPDATE)
-    task = await task_service._task(session, task_id, identity)
-    if (
-        not await task_service._can_edit(session, task, identity)
-        or task.status in {"done", "cancelled"}
-        or task.recurrence_source != "planner"
-    ):
-        raise PermissionError("task_update_denied")
-    item = task_service.project(task)
-    stored = await execution_plan_service._revision(session, task)
     if stored is None:
-        return item, {}
+        return {}
     plan = parse_execution_plan(json.dumps(json.loads(decrypt_pii(stored.definition_encrypted))["plan"]))
     steps = plan.steps
     schedule_values = {
         "schedule_type": "cron" if plan.trigger.type == "schedule" else "once",
         "schedule_cron": plan.trigger.cron or "",
         "schedule_timezone": plan.trigger.timezone or "",
+        "cron_expr": (plan.trigger.cron or "@once") if plan.trigger.type == "schedule" else "@once",
     }
     if [step.operation for step in steps] == ["messages.read_connected", "messages.group_by_sender"]:
         expected = parse_execution_plan(
@@ -532,7 +519,7 @@ async def load_editor_task(task_id, *, session=None):
         )
         if plan != expected:
             raise ValueError("unsupported_editor_plan")
-        return item, {"task_type": "mail", **schedule_values}
+        return {"task_type": "mail", **schedule_values}
     sequences = [
         ["social.collect"],
         ["social.collect", "social.analyze"],
@@ -564,7 +551,7 @@ async def load_editor_task(task_id, *, session=None):
     if set(parameters) - {"collection", "window"} or collection != supported:
         raise ValueError("unsupported_editor_plan")
     window = parameters.get("window", {})
-    return item, {
+    return {
         "task_type": "social",
         "platform": platforms.pop(),
         "city": city.get("name", ""),
@@ -580,20 +567,75 @@ async def load_editor_task(task_id, *, session=None):
         "scenario_id": steps[1].scenario_id if len(steps) > 1 else "",
         "digest": "yes" if len(steps) > 2 else "no",
         "pay_with_own_account": "yes" if plan.pay_with_own_account else "",
-        "schedule_type": "cron" if plan.trigger.type == "schedule" else "once",
-        "schedule_cron": plan.trigger.cron or "",
-        "schedule_timezone": plan.trigger.timezone or "",
+        **schedule_values,
     }
 
 
+async def read_editor_plan(session, task, *, identity=None, detail=False) -> tuple[dict, list[str]]:
+    """Read-only projection of a task's execution plan and bound source names for card rendering.
+
+    ``detail`` is granted only to an actor who may edit the plan and view sources
+    (see ``task_hub.may_edit_plan``). Everyone else, and any editor who cannot see
+    every bound source, gets the coarse automation kind marked ``plan_readonly``:
+    never source identities, search phrases or the attached scenario.
+    """
+    from app.core.pii import PIIError
+
+    stored = await execution_plan_service._revision(session, task)
+    if stored is None:
+        return {}, []
+    try:
+        values = _decode_editor_plan(stored)
+    except (ExecutionPlanError, PIIError, ValueError, KeyError, TypeError):
+        return {"plan_readonly": "yes"}, []
+    coarse = {"task_type": values["task_type"], "platform": values.get("platform", ""), "plan_readonly": "yes"}
+    if not detail or identity is None:
+        return coarse, []
+    if values.get("scenario_id"):
+        from app.services.task_chat import _may_view_scenario
+
+        if not _may_view_scenario(identity[2]) or not _allowed("agentscenario", ActionType.VIEW):
+            return coarse, []
+    source_ids = [int(sid) for sid in (values.get("source_ids") or []) if isinstance(sid, int) and sid > 0]
+    sources = await _sources(session, identity, source_ids) if source_ids else []
+    if {source["id"] for source in sources} != set(source_ids):
+        return coarse, []
+    return values, [source["name"] for source in sources]
+
+
+async def load_editor_task(task_id, *, session=None):
+    """Read only the editor's supported plan shape and protect other plans from replacement."""
+    if session is None:
+        async with async_session_maker() as owned_session:
+            return await load_editor_task(task_id, session=owned_session)
+
+    identity = await task_service.action_actor(session, ActionType.UPDATE)
+    task = await task_service._task(session, task_id, identity)
+    if (
+        not await task_service._can_edit(session, task, identity)
+        or task.status in {"done", "cancelled"}
+        or task.recurrence_source != "planner"
+    ):
+        raise PermissionError("task_update_denied")
+    item = task_service.project(task)
+    stored = await execution_plan_service._revision(session, task)
+    return item, _decode_editor_plan(stored)
+
+
 def editor_trigger(form):
-    schedule = form.get("schedule_type", "once")
+    cron_expr = (form.get("cron_expr") or "").strip()
+    schedule = form.get("schedule_type")
+    if schedule is None and cron_expr:
+        if cron_expr == "@once":
+            return {"type": "once"}
+        return {"type": "schedule", "cron": cron_expr, "timezone": form.get("schedule_timezone", "").strip()}
+    schedule = schedule or "once"
     if schedule == "once":
         return {"type": "once"}
     if schedule not in {"daily", "weekdays", "cron"}:
         raise ValueError("invalid_schedule")
     if schedule == "cron":
-        cron = form.get("schedule_cron", "").strip()
+        cron = (form.get("schedule_cron") or cron_expr).strip()
     else:
         clock = time.fromisoformat(form.get("schedule_time", ""))
         if clock.second or clock.microsecond or clock.tzinfo:
@@ -601,6 +643,38 @@ def editor_trigger(form):
         days = "1-5" if schedule == "weekdays" else "*"
         cron = f"{clock.minute} {clock.hour} * * {days}"
     return {"type": "schedule", "cron": cron, "timezone": form.get("schedule_timezone", "").strip()}
+
+
+async def save_inline_plan_if_changed(session, task_id: int, form) -> bool:
+    """Persist inline automation/search/schedule edits from the main task edit form if changed."""
+    from app.core.pii import decrypt_pii
+
+    identity = await task_service.action_actor(session, ActionType.UPDATE)
+    task = await task_service._task(session, task_id, identity, lock=True)
+    stored = await execution_plan_service._revision(session, task)
+    if stored is None:
+        return False
+    current_raw = json.dumps(json.loads(decrypt_pii(stored.definition_encrypted))["plan"], sort_keys=True)
+    plan, _ = await (
+        mail_plan(session, identity, form) if form.get("task_type") == "mail" else social_plan(session, identity, form)
+    )
+    new_raw = json.dumps(plan, sort_keys=True)
+    if parse_execution_plan(new_raw) == parse_execution_plan(current_raw):
+        return False
+    preview = await execution_plan_service.preview(task.id, new_raw, session=session)
+    if not preview["runnable"]:
+        raise ExecutionPlanError(preview["unavailable_reasons"][0])
+    published = await execution_plan_service.publish(
+        task.id, task.version, new_raw, session=session, require_runnable=True
+    )
+    await task_trigger_service.configure(
+        task.id,
+        revision=published.revision,
+        expected_version=published.task_version,
+        enabled=plan["trigger"]["type"] == "schedule",
+        session=session,
+    )
+    return True
 
 
 async def mail_plan(session, identity, form):

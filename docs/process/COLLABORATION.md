@@ -36,8 +36,12 @@ bounded fix of roughly 20 changed lines, touching no schema/migration, public
 API, auth/permission, money/certificate or subscriber-visible behaviour, and
 needing no new test. Commit it with a message naming the change and the check run
 (or `docs-only`) and report the SHA; keep it off `dev` unless the owner asked for
-`dev`. It still gets no self-acceptance and no merge on the implementer's
-authority.
+`dev`. No PR is required: when the owner asked for `dev`, push that commit to
+`dev` directly (fast-forward only, never force) and report the SHA; a small change
+in a locally ignored path (provider adapters) is not published at all. A
+task-sized change keeps the task rules below, where direct integration needs the
+explicit authorization described under [Acceptance](#acceptance). It still gets
+no self-acceptance and no merge on the implementer's authority.
 
 Create `type/<task-id>-<topic>` from the agreed revision. Independent writers use
 exclusive paths and separate worktrees. Every task branch with active work gets its

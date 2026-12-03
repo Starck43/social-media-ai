@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 from uuid import uuid4
 
@@ -650,14 +651,29 @@ async def task_hub_discovery(
     queries_match: str = Query("any"),
     city: str = Query("", max_length=120),
     city_id: int | None = Query(None, gt=0),
+    kinds: list[str] | None = Query(None),
+    limit: int = Query(10, ge=1, le=1000),
 ):
     from app.services.collection.population import PopulationError
     from app.web.task_editor import editor_discovery
 
     if not _can(request, "plannertask"):
         raise HTTPException(403, "forbidden")
+    resolved_kinds = kinds if isinstance(kinds, list) else None
+    resolved_limit = limit if isinstance(limit, int) else 10
     try:
-        result = await editor_discovery(source_id, queries, queries_match, city.strip(), city_id)
+        if resolved_kinds is None and resolved_limit == 10:
+            result = await editor_discovery(source_id, queries, queries_match, city.strip(), city_id)
+        else:
+            result = await editor_discovery(
+                source_id,
+                queries,
+                queries_match,
+                city.strip(),
+                city_id,
+                kinds=resolved_kinds,
+                limit=resolved_limit,
+            )
     except PermissionError:
         raise HTTPException(403, "Источник недоступен") from None
     except PopulationError as exc:
@@ -665,6 +681,90 @@ async def task_hub_discovery(
     except ValueError as exc:
         return JSONResponse({"hint": _editor_error(exc)}, status_code=422)
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/tasks/discovery/sandbox")
+async def task_discovery_sandbox(
+    request: Request,
+    source_id: int | None = Query(None, gt=0),
+    queries: str = Query("", max_length=10050),
+    queries_match: Literal["any", "all"] = Query("any"),
+    city: str = Query("", max_length=120),
+    city_id: int | None = Query(None, gt=0),
+    kinds: list[str] = Query(default=[]),
+    limit: int = Query(10, ge=1, le=1000),
+    run: str = Query(""),
+):
+    from app.services.collection.population import PopulationError
+    from app.web.task_editor import DEFAULT_DISCOVERY_KINDS, editor_discovery, sandbox_vk_sources
+
+    if not _can(request, "plannertask") or not has_permission(get_current_user(), "source", ActionType.VIEW):
+        raise HTTPException(403, "forbidden")
+    clean_city = city.strip()
+    should_run = bool(run == "1" or queries.strip())
+    if should_run:
+        selected_kinds = list(kinds) if (run == "1" or kinds) else list(DEFAULT_DISCOVERY_KINDS)
+    else:
+        selected_kinds = list(kinds) if kinds else list(DEFAULT_DISCOVERY_KINDS)
+
+    refusal = None
+    result = None
+    try:
+        vk_sources = await sandbox_vk_sources(source_id=source_id)
+    except PermissionError:
+        raise HTTPException(403, "Источник недоступен") from None
+    except PopulationError as exc:
+        vk_sources = []
+        refusal = {"code": exc.code, "hint": exc.hint}
+        should_run = False
+
+    if should_run:
+        try:
+            result = await editor_discovery(
+                source_id,
+                queries,
+                queries_match,
+                clean_city,
+                city_id,
+                kinds=selected_kinds,
+                limit=limit,
+                split_commas=True,
+            )
+        except PermissionError:
+            raise HTTPException(403, "Источник недоступен") from None
+        except PopulationError as exc:
+            refusal = {"code": exc.code, "hint": exc.hint}
+        except ValueError as exc:
+            refusal = {"code": str(exc), "hint": _editor_error(exc)}
+
+    normalized_queries = "\n".join(part.strip() for part in re.split(r"[,\n]", queries) if part.strip())
+    selected_city_label = ""
+    if result and result.get("city_id"):
+        match_city = next((item for item in result.get("cities", []) if item.get("id") == result["city_id"]), None)
+        if match_city:
+            selected_city_label = ", ".join(
+                part for part in (match_city.get("title"), match_city.get("region"), match_city.get("country")) if part
+            )
+
+    response = render(
+        request,
+        "web/task_discovery_sandbox.html",
+        section="tasks",
+        vk_sources=vk_sources,
+        source_id=source_id,
+        queries=queries,
+        normalized_queries=normalized_queries,
+        queries_match=queries_match,
+        city=clean_city,
+        city_id=result.get("city_id") if result else city_id,
+        selected_kinds=selected_kinds,
+        limit=limit,
+        result=result,
+        refusal=refusal,
+        selected_city_label=selected_city_label,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 async def _task_hub_chrome_context(request, *, scope="mine", status="open", priority=""):
@@ -779,6 +879,72 @@ async def task_calendar(
     )
 
 
+def _match_vk_source_id(token: str, sources: list[dict]) -> int | None:
+    """Match a VK candidate identifier against already-authorized workspace VK sources."""
+    clean = token.strip().lstrip("@").removeprefix("https://vk.com/").removeprefix("https://vk.ru/").rstrip("/")
+    if not clean:
+        return None
+    candidates = [clean]
+    for prefix in ("club", "public", "event"):
+        if clean.lower().startswith(prefix) and clean[len(prefix) :].isdigit():
+            candidates.append(f"-{clean[len(prefix) :]}")
+    if clean.lower().startswith("id") and clean[2:].isdigit():
+        candidates.append(clean[2:])
+    lookup = {cand.casefold() for cand in candidates}
+    for src in sources:
+        if src.get("platform") == "vk" and str(src.get("external_id", "")).casefold() in lookup:
+            return src["id"]
+    return None
+
+
+def _apply_sandbox_prefill(values: dict, selected: list, options: dict, params) -> tuple[bool, list[str]]:
+    """Populate task creation defaults from `/web/tasks/discovery/sandbox` query params."""
+    if not params:
+        return False, []
+    queries = (params.get("queries") or "").strip()
+    city = (params.get("city") or "").strip()
+    raw_city_id = (params.get("city_id") or "").strip()
+    usernames_raw = (params.get("usernames") or "").strip()
+    raw_list = params.getlist("candidates") if hasattr(params, "getlist") else (params.get("candidates") or [])
+    if isinstance(raw_list, str):
+        raw_list = [raw_list]
+    raw_candidates = [str(item).strip() for item in raw_list if str(item).strip()][:50]
+    req_platform = (params.get("platform") or "").strip()
+    req_type = (params.get("task_type") or "").strip()
+    has_payload = bool(queries or city or raw_city_id or usernames_raw or raw_candidates)
+    if not has_payload and not (req_type == "social" and req_platform in options["platforms"]):
+        return False, []
+
+    platform = req_platform if req_platform in options["platforms"] else ("vk" if "vk" in options["platforms"] else "")
+    if not platform:
+        return False, []
+    values["task_type"] = "social"
+    values["platform"] = platform
+    if queries:
+        parts = [part.strip() for part in re.split(r"[,\n]", queries) if part.strip()]
+        values["queries"] = "\n".join(parts)[:10050]
+    if params.get("queries_match") in {"any", "all"}:
+        values["queries_match"] = params.get("queries_match")
+    if city:
+        values["city"] = city[:120]
+    if raw_city_id.isdigit() and int(raw_city_id) > 0:
+        values["city_id"] = raw_city_id
+
+    if usernames_raw:
+        values["usernames"] = usernames_raw[:2000]
+    unmatched_candidates: list[str] = []
+    for token in raw_candidates:
+        matched_id = _match_vk_source_id(token, options.get("sources", []))
+        if matched_id is not None:
+            if matched_id not in selected:
+                selected.append(matched_id)
+        elif token not in unmatched_candidates:
+            unmatched_candidates.append(token)
+    if params.get("search_everywhere") == "yes" or (values.get("queries") and (values.get("city_id") or not selected)):
+        values["search_everywhere"] = "yes"
+    return has_payload, unmatched_candidates
+
+
 @router.get("/tasks/new")
 async def task_quick_create(
     request: Request,
@@ -830,13 +996,29 @@ async def _render_create(
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
     options = await editor_options()
     values = dict(form or {})
-    selected = form.getlist("source_ids") if hasattr(form, "getlist") else values.get("source_ids", [])
+    selected = list(form.getlist("source_ids") if hasattr(form, "getlist") else values.get("source_ids", []))
     source = next((source for source in options["sources"] if source["id"] == source_id), None)
     if source and not context:
         values.update(platform=source["platform"], task_type="social")
-        selected = [source_id]
+        if source_id not in selected:
+            selected = [*selected, source_id]
     if not context and scenario_id and any(key == scenario_id for key, _ in options["scenarios"]):
         values.update(scenario_id=scenario_id, task_type="social")
+    if form is None and task is None and not context:
+        query_params = getattr(request, "query_params", None)
+        prefilled, unmatched_candidates = _apply_sandbox_prefill(values, selected, options, query_params)
+        if prefilled and notice is None:
+            if unmatched_candidates:
+                notice = (
+                    "Параметры поиска перенесены из песочницы. Новые кандидаты ещё не подключены в «Источники»: "
+                    + ", ".join(unmatched_candidates[:10])
+                    + " — задача сохранит поиск по фразам и городу."
+                )
+            else:
+                notice = (
+                    "Параметры поиска перенесены из песочницы. "
+                    "Укажите название и сохраните или откройте «Мастер настройки»."
+                )
     return render(
         request,
         "web/task_quick_create.html",
@@ -1016,6 +1198,7 @@ def _editor_error(error):
         "population_city_ambiguous": "Уточните город. Нажмите «Проверить поиск» и выберите город из списка.",
         "population_city_invalid": "Выберите город из результатов текущего поиска.",
         "population_city_unknown": "Город не найден. Проверьте название.",
+        "population_search_unsupported": "Платформа или выбранный тип поиска не поддерживается.",
         "api_1051": "VK запретил поиск для этого подключения.",
         "invalid_queries": "Введите до 50 фраз, не длиннее 200 символов каждая.",
         "preview_required": "Параметры изменились или подтверждение устарело. Проверьте настройки снова.",

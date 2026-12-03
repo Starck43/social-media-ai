@@ -73,6 +73,7 @@
         </label>
         <input type="hidden" name="city_id" value="{{ values.get('city_id', '') }}">
         <button type="button" class="ui-control" data-discovery-check>Проверить поиск</button>
+        <a class="task-editor-back-link" href="/web/tasks/discovery/sandbox" target="_blank" rel="noopener">Открыть песочницу поиска VK ↗</a>
         <div data-discovery-result data-discovery-endpoint="/web/tasks/discovery" aria-live="polite"></div>
     </fieldset>
     {% endif %}

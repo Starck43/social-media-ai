@@ -203,7 +203,11 @@ async def test_card_combines_summary_authorized_actions_and_receipts(monkeypatch
     session.results = [trigger, [(9, "anna", "collaborator")]]
     monkeypatch.setattr(hub, "async_session_maker", lambda: session)
     monkeypatch.setattr(hub.task_service, "action_actor", AsyncMock(return_value=(4, 8, "member")))
-    monkeypatch.setattr(hub.task_service, "_task", AsyncMock(return_value=NS(id=1, tenant_id=4, owner_user_id=8)))
+    monkeypatch.setattr(
+        hub.task_service,
+        "_task",
+        AsyncMock(return_value=NS(id=1, tenant_id=4, owner_user_id=8, recurrence_source="planner")),
+    )
     monkeypatch.setattr(
         hub.task_service, "project_for_actor", AsyncMock(return_value=[_task(1, due_date="2026-11-13")])
     )

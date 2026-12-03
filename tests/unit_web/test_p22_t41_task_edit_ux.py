@@ -110,6 +110,7 @@ def _detail_ctx(*, has_scenario: bool = False, paused: bool = False, title: str 
             "visibility_label": "Для команды",
             "can_share": True,
             "version": 3,
+            "recurrence": None,
             "timezone": "Europe/Moscow",
             "due_at": None,
             "due_date": None,

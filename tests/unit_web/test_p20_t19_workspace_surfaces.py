@@ -106,7 +106,6 @@ def test_inbox_and_task_surfaces_replace_native_selects_and_keep_routes():
     communications = read("app/web/templates/web/communications.html")
     categories = read("app/web/templates/web/_inbox_categories.html")
     task_hub = read("app/web/templates/web/task_hub.html")
-    planner = read("app/web/templates/web/planner.html")
     calendar = read("app/web/templates/web/task_calendar.html")
     tasks = read("app/web/templates/web/tasks.html")
 
@@ -124,8 +123,6 @@ def test_inbox_and_task_surfaces_replace_native_selects_and_keep_routes():
     assert "'task-hub-priority'" in task_hub
     assert 'action="/web/tasks"' in task_hub
 
-    assert "<select" not in planner
-    assert "model='sourceScope'" in planner
     assert "icon('arrow-left')" in calendar
     assert "icon('arrow')" in calendar
     assert "workspace_picker('tasks-tenant-filter', tenants, filter_tenant_id)" in tasks

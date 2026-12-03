@@ -16,7 +16,7 @@ from app.integrations.catalog.task_capabilities import Direction, PinKind, dynam
 from app.integrations.task_resource_pins import TelegramGrantPin, VKCredentialPin
 from app.integrations.task_resources import ResourceSelection, ScopedResource, resolve_task_resource
 from app.models import AgentScenario, Platform, Source
-from app.services.execution_plan_contracts import ExecutionPlanError
+from app.services.execution_plan_contracts import ExecutionPlanError, parse_execution_plan
 from app.services.planner.canonical_tasks import task_service
 from app.services.social.connector_authorizations import AuthorizationUnavailable
 from app.services.social.telegram_grant_access import source_grant_selection
@@ -659,7 +659,7 @@ async def save_inline_plan_if_changed(session, task_id: int, form) -> bool:
         mail_plan(session, identity, form) if form.get("task_type") == "mail" else social_plan(session, identity, form)
     )
     new_raw = json.dumps(plan, sort_keys=True)
-    if new_raw == current_raw:
+    if parse_execution_plan(new_raw) == parse_execution_plan(current_raw):
         return False
     preview = await execution_plan_service.preview(task.id, new_raw, session=session)
     if not preview["runnable"]:

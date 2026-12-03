@@ -420,6 +420,7 @@ async def create_task(
     origin_id=None,
     boundary="cloud",
     thread_id=None,
+    status="todo",
     session=None,
 ):
     """Canonical creation. A saved task is work to do, never an immediate run."""
@@ -429,6 +430,7 @@ async def create_task(
         async with async_session_maker() as owned_session, owned_session.begin():
             return await create_task(
                 title=title,
+                status=status,
                 description=description,
                 due_at=due_at,
                 due_date=due_date,
@@ -443,6 +445,8 @@ async def create_task(
                 session=owned_session,
             )
     await task_service.action_actor(session, ActionType.CREATE)
+    if status not in OPEN_STATUSES:
+        raise ValueError("invalid_task_status")
     reference = await quick_origin(
         origin=origin, origin_id=origin_id, boundary=boundary, thread_id=thread_id, session=session
     )
@@ -458,7 +462,14 @@ async def create_task(
         priority=priority,
         visibility=visibility,
     )
-    return await task_service.create(request, session=session)
+    created = await task_service.create(request, session=session)
+    if status != "todo":
+        from app.services.planner.canonical_tasks import UpdateTask
+
+        return await task_service.update(
+            created.id, UpdateTask(expected_version=created.version, scope="occurrence", status=status), session=session
+        )
+    return created
 
 
 async def may_edit_plan(session, row, identity) -> bool:

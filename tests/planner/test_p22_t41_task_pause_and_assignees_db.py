@@ -510,3 +510,72 @@ async def test_quick_pills_persist_and_reject_stale_versions(workspace, p22_t41_
         assert stale.status_code == 409
         saved = await task_service.get(task.id)
         assert saved.priority == "high" and saved.version == version
+
+
+async def test_accepted_inline_plan_save_preserves_pause_and_manual_resume(
+    workspace, vk_sources, p22_t41_client, monkeypatch
+):
+    own, _ = vk_sources
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", True)
+    await _billing_account(workspace.user.id)
+    try:
+        with workspace.scope():
+            task_id = await _publish_social_task(p22_t41_client, own, title="Paused inline save", scenario=True)
+            current = await task_service.get(task_id)
+            paused = await task_hub.pause_task(task_id, expected_version=current.version, comment="Waiting")
+            card = await task_hub.card(task_id)
+            values = card["task"]["plan_values"]
+            edited = await p22_t41_client.post(
+                f"/web/tasks/{task_id}/edit",
+                data={
+                    **_social_form(own, title="Edited while paused"),
+                    "has_inline_plan": "1",
+                    "expected_version": str(paused.version),
+                    "scenario_id": str(values["scenario_id"]),
+                    "pay_with_own_account": "yes",
+                    "queries": "changed search",
+                },
+            )
+            assert edited.status_code == 303
+            saved = await task_service.get(task_id)
+            assert saved.title == "Edited while paused"
+            assert saved.paused_at == paused.paused_at and saved.pause_comment == "Waiting"
+            card = await task_hub.card(task_id)
+            assert card["task"]["plan_values"]["queries"] == "changed search"
+            assert card["task"]["trigger"]["enabled"] is False
+            assert card["task"]["trigger"]["next_due_at"] is None
+            # Direct schedule configuration cannot bypass the pause either.
+            await task_hub.set_schedule(
+                task_id, revision=card["task"]["run_revision"], expected_version=saved.version, enabled=True
+            )
+            assert (await task_hub.card(task_id))["task"]["trigger"]["enabled"] is False
+            # Taking into work resumes manual work; restoring autostart is explicit.
+            await task_hub.quick_action(task_id, operation="start", expected_version=saved.version)
+            resumed = await task_service.get(task_id)
+            assert resumed.paused_at is None
+            card = await task_hub.card(task_id)
+            assert card["task"]["trigger"]["enabled"] is False
+            await task_hub.set_schedule(
+                task_id, revision=card["task"]["run_revision"], expected_version=resumed.version, enabled=True
+            )
+            assert (await task_hub.card(task_id))["task"]["trigger"]["enabled"] is True
+    finally:
+        await _drop_billing_account(workspace.user.id)
+
+
+async def test_create_pills_persist_selected_values(workspace, p22_t41_client):
+    with workspace.scope():
+        response = await p22_t41_client.post(
+            "/web/tasks/new",
+            data={
+                "_csrf": "test-form-token",
+                "title": "Selected create pills",
+                "status": "in_progress",
+                "priority": "high",
+                "visibility": "shared",
+            },
+        )
+        assert response.status_code == 303
+        task_id = int(response.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
+        saved = await task_service.get(task_id)
+        assert (saved.status, saved.priority, saved.visibility) == ("in_progress", "high", "shared")

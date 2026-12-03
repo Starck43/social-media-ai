@@ -11,6 +11,31 @@
         const sourceChoices = Array.from(form.querySelectorAll("[data-source-platform]"));
         let active = "main";
 
+        function syncCreatePills() {
+            document.querySelectorAll("[data-create-pill-field]").forEach((picker) => {
+                const name = picker.dataset.createPillField;
+                const selected = value(name);
+                picker.querySelector("[data-create-pill]").value = selected;
+                const option = picker.querySelector(`[data-popover-option="${CSS.escape(selected)}"]`);
+                if (option) picker.querySelector("[data-popover-label]").textContent = option.querySelector("span").textContent;
+                picker.querySelectorAll("[data-popover-option]").forEach((item) => {
+                    item.setAttribute("aria-selected", String(item === option));
+                });
+                Array.from(picker.classList).forEach((cls) => {
+                    if (cls.startsWith(`task-hub-${name}--`)) picker.classList.remove(cls);
+                });
+                picker.classList.add(`task-hub-${name}--${selected}`);
+            });
+        }
+        document.addEventListener("input", (event) => {
+            const name = event.target.dataset?.createPill;
+            if (!name || !field(name)) return;
+            field(name).value = event.target.value;
+            field(name).dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        form.addEventListener("input", syncCreatePills);
+        syncCreatePills();
+
         function updateChoices() {
             const platform = value("platform");
             for (const choice of sourceChoices) {

@@ -36,9 +36,15 @@
 {% if not embedded_editor and not editing_task %}
 <div class="task-drawer-top-bar task-drawer-top-bar--create">
     <div class="task-hub-pills task-editor-tags">
-        <span class="task-hub-pill task-hub-status task-hub-status--todo">{{ icon('clock') }}<span>Ожидает</span></span>
-        <span class="task-hub-pill task-hub-priority task-hub-priority--medium">{{ icon('flag') }}<span>Обычный приоритет</span></span>
-        <span class="task-hub-pill task-hub-visibility task-hub-visibility--private">{{ icon('users') }}<span>Личная</span></span>
+        {% for field, options, fallback, label in [
+            ('status', [('todo', 'Ожидает'), ('in_progress', 'В работе')], 'todo', 'Статус'),
+            ('priority', [('low', 'Низкий приоритет'), ('medium', 'Обычный приоритет'), ('high', 'Высокий приоритет'), ('critical', 'Критический приоритет')], 'medium', 'Приоритет'),
+            ('visibility', [('private', 'Личная'), ('shared', 'Для команды'), ('workspace', 'Всем в пространстве')], 'private', 'Кому видно')
+        ] %}
+        <div class="task-hub-pill task-hub-{{ field }} task-hub-{{ field }}--{{ values.get(field, fallback) }}" data-create-pill-field="{{ field }}">
+            {{ work_picker('', 'create-' ~ field ~ '-pill', options, values.get(field, fallback), label, input_attrs={'data-create-pill': field}) }}
+        </div>
+        {% endfor %}
     </div>
 </div>
 {% endif %}
@@ -56,6 +62,7 @@
         {% if editing_task %}<input type="hidden" name="expected_version" value="{{ editing_task.version }}">{% endif %}
         {% if plan_preview %}<input type="hidden" name="confirmation" value="{{ plan_preview.confirmation }}">{% endif %}
         <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
+        <input type="hidden" name="status" value="{{ values.get('status', 'todo') }}">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         {% if origin %}<input type="hidden" name="origin" value="{{ origin }}"><input type="hidden" name="origin_id" value="{{ origin_id }}">{% endif %}
         {% if boundary %}<input type="hidden" name="boundary" value="{{ boundary }}">{% endif %}

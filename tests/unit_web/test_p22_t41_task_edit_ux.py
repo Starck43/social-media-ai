@@ -455,6 +455,18 @@ def test_p22_t41_browser_listbox_pills_pause_card_and_schedule_gating():
 
             # 3. Wizard schedule gating: without scenario, step="scenario" hides "Далее" and shows submit preview
             page.goto(f"http://127.0.0.1:{port}/web/tasks/new", wait_until="load")
+            page.locator("#create-priority-pill-trigger").click()
+            page.locator('#create-priority-pill-popover [data-popover-option="high"]').click()
+            assert page.locator('form [name="priority"]').input_value() == "high"
+            page.locator("#create-priority-trigger").click()
+            page.locator('#create-priority-popover [data-popover-option="low"]').click()
+            expect(page.locator("#create-priority-pill-trigger")).to_contain_text("Низкий приоритет")
+            page.locator("#create-visibility-pill-trigger").click()
+            page.locator('#create-visibility-pill-popover [data-popover-option="shared"]').click()
+            assert page.locator('form [name="visibility"]').input_value() == "shared"
+            page.locator("#create-status-pill-trigger").click()
+            page.locator('#create-status-pill-popover [data-popover-option="in_progress"]').click()
+            assert page.locator('form [name="status"]').input_value() == "in_progress"
             page.get_by_role("button", name="Мастер настройки", exact=True).click()
             page.locator('input[name="task_type"][value="social"]').check()
             page.locator('[data-task-step="type"] [data-task-next]').click()

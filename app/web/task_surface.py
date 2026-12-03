@@ -1214,6 +1214,7 @@ async def task_quick_create_post(
     due_time: str = Form(""),
     assignee_id: str = Form(""),
     priority: str = Form("medium"),
+    status: str = Form("todo"),
     visibility: str = Form("private"),
     origin: str | None = Form(None),
     origin_id: int | None = Form(None),
@@ -1270,6 +1271,7 @@ async def task_quick_create_post(
             else None
         )
         creation = dict(
+            status=status,
             title=title.strip() or ("Новая задача — уточнить с агентом" if intent == "delegate" else ""),
             description=description,
             due_at=due_at,

@@ -42,7 +42,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P6-T01](docs/tasks/p6-t01.md) Deploy-gated retention rollout — **BLOCKED** · product-owner · — · `P1` · `C3`
 - [P7-T08](docs/tasks/p7-t08.md) Deploy the application to the staging (test) environment — **IN_PROGRESS** · OpenCode · `opencode resume ses_dc96302c8ffeWXZ448vRTbx2vO` · `P1` · `C4`
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
-- [P22-T30](docs/tasks/p22-t30.md) VK search sandbox for manual query testing — **READY** · Antigravity · [request](conversation://0d2bc6ec-7151-47d3-a05f-4d984cfae41a) · `P1` · `C3`
 - [P22-T25](docs/tasks/p22-t25.md) Make triage a plan step, and let a thread become a task — **TODO** · unassigned · — · `P1` · `C4`
 - [P22-T28](docs/tasks/p22-t28.md) Make a disk folder a task source, not a settings-only listing — **IN_PROGRESS** · free-pi executor · `free-pi resume 01a226b6-baa7-706e-839a-82d3d0ee05a6` · `P1` · `C4`
 

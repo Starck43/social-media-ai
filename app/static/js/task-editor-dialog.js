@@ -43,7 +43,7 @@
         return entries.join("&");
     }
 
-    const initialDirtySnapshot = dirtyForm ? formSnapshot(dirtyForm) : "";
+    let initialDirtySnapshot = dirtyForm ? formSnapshot(dirtyForm) : "";
     const isFormDirty = () => Boolean(dirtyForm && formSnapshot(dirtyForm) !== initialDirtySnapshot);
 
     function notifyParentDirty() {
@@ -57,6 +57,13 @@
             window.parent.postMessage({ type: "task-editor-close", refresh: true }, window.location.origin);
         } else if (pageParams.get("saved") === "1") {
             window.parent.postMessage({ type: "task-editor-saved" }, window.location.origin);
+        }
+        const titleHolder = document.querySelector("[data-task-dialog-title]");
+        if (titleHolder) {
+            window.parent.postMessage(
+                { type: "task-editor-title", title: titleHolder.dataset.taskDialogTitle },
+                window.location.origin
+            );
         }
         window.addEventListener("message", (event) => {
             if (event.origin !== window.location.origin || event.source !== window.parent) return;
@@ -129,6 +136,80 @@
         }
     }
 
+    function syncCollaboratorsVisibility(visibilityValue) {
+        const collabField = document.querySelector("[data-collaborators-field]");
+        if (!collabField) return;
+        const isPrivate = visibilityValue === "private";
+        const hint = collabField.querySelector("[data-collaborators-hint]");
+        if (hint) hint.hidden = !isPrivate;
+        collabField.querySelectorAll('input[name="collaborator_ids"]').forEach((box) => {
+            box.disabled = isPrivate;
+            if (isPrivate) box.checked = false;
+        });
+    }
+
+    document.addEventListener("input", async (event) => {
+        const hidden = event.target;
+        if (hidden?.name === "visibility") {
+            syncCollaboratorsVisibility(hidden.value);
+        }
+        const picker = hidden?.closest?.("[data-pill-field]");
+        if (!picker || !hidden.matches("[data-popover-value]")) return;
+        const field = picker.getAttribute("data-pill-field");
+        const taskId = picker.getAttribute("data-task-id");
+        const value = hidden.value;
+        const selectedOption = picker.querySelector(`[data-popover-option="${CSS.escape(value)}"]`);
+        const trigger = picker.querySelector("[data-popover-trigger]");
+        const labelEl = picker.querySelector("[data-popover-label]");
+        if (labelEl && selectedOption) {
+            labelEl.textContent =
+                selectedOption.getAttribute("data-pill-display") ||
+                selectedOption.querySelector("[data-popover-option-label]")?.textContent ||
+                value;
+        }
+        if (trigger && field) {
+            const prefix = `task-hub-${field}--`;
+            Array.from(trigger.classList).forEach((cls) => {
+                if (cls.startsWith(prefix)) trigger.classList.remove(cls);
+            });
+            trigger.classList.add(`${prefix}${value}`);
+        }
+        const wasDirtyBeforePill = isFormDirty();
+        const formInput = document.querySelector(`[data-pill-input="${CSS.escape(field)}"]`);
+        if (formInput) formInput.value = value;
+        if (field === "visibility") syncCollaboratorsVisibility(value);
+        const csrfInput = document.querySelector('#task-edit input[name="_csrf"], input[name="_csrf"]');
+        const versionInput = document.querySelector("[data-task-version-input]");
+        const cardRoot = document.querySelector("[data-task-card]");
+        const currentVersion = versionInput?.value || cardRoot?.getAttribute("data-task-version") || "";
+        if (taskId && csrfInput?.value && currentVersion) {
+            try {
+                const body = new URLSearchParams({
+                    _csrf: csrfInput.value,
+                    field,
+                    value,
+                    expected_version: currentVersion,
+                });
+                const res = await fetch(`/web/tasks/${taskId}/field`, { method: "POST", body });
+                const data = await res.json();
+                if (res.ok && data?.ok && data.version) {
+                    document
+                        .querySelectorAll('input[name="expected_version"]')
+                        .forEach((inp) => (inp.value = String(data.version)));
+                    if (cardRoot) cardRoot.setAttribute("data-task-version", String(data.version));
+                    if (!wasDirtyBeforePill && dirtyForm) {
+                        initialDirtySnapshot = formSnapshot(dirtyForm);
+                        notifyParentDirty();
+                    }
+                    modalNeedsRefresh = true;
+                    if (window.self !== window.top) {
+                        window.parent.postMessage({ type: "task-editor-saved" }, window.location.origin);
+                    }
+                }
+            } catch (_) {}
+        }
+    });
+
     function formatIsoDate(offsetDays) {
         const d = new Date();
         d.setDate(d.getDate() + offsetDays);
@@ -189,6 +270,31 @@
                 tabSwitch.closest("[data-task-drawer-root]"),
                 tabSwitch.getAttribute("data-hub-tab-switch")
             );
+            return;
+        }
+
+        const pauseToggle = event.target.closest("[data-pause-toggle]");
+        if (pauseToggle) {
+            event.preventDefault();
+            const pauseCard = document.querySelector("[data-pause-card]");
+            if (pauseCard) {
+                const nextHidden = !pauseCard.hidden;
+                pauseCard.hidden = nextHidden;
+                pauseToggle.setAttribute("aria-expanded", nextHidden ? "false" : "true");
+                if (!nextHidden) {
+                    pauseCard.querySelector("textarea")?.focus();
+                }
+            }
+            return;
+        }
+
+        const pauseCancel = event.target.closest("[data-pause-cancel]");
+        if (pauseCancel) {
+            event.preventDefault();
+            const pauseCard = document.querySelector("[data-pause-card]");
+            const toggle = document.querySelector("[data-pause-toggle]");
+            if (pauseCard) pauseCard.hidden = true;
+            if (toggle) toggle.setAttribute("aria-expanded", "false");
             return;
         }
 
@@ -366,6 +472,8 @@
             } else if (event.data?.type === "task-editor-saved") {
                 iframeDirty = false;
                 needsParentRefresh = true;
+            } else if (event.data?.type === "task-editor-title" && heading && typeof event.data.title === "string") {
+                heading.textContent = event.data.title;
             } else if (event.data?.type === "task-editor-close") {
                 const refresh = Boolean(event.data.refresh || needsParentRefresh);
                 iframeDirty = false;

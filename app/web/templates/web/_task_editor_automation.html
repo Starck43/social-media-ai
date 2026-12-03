@@ -29,7 +29,9 @@
     </ul>
     <a class="ui-control" href="/settings?tab=connections" target="_blank" rel="noopener">Подключить почту или мессенджер ↗</a>
     <p class="task-editor-meta">Сейчас выполнение использует сохранённую переписку. Обновление из внешних сервисов и автоматическое выделение важных писем ещё не доступны в этом редакторе. Уточнить критерии важности можно с агентом.</p>
-    <footer class="task-editor-footer">{{ next_step("schedule") }}</footer>
+    <footer class="task-editor-footer">
+        <button class="ui-button ui-button-primary" type="submit" name="intent" value="preview">{{ 'Проверить настройки' if editing_task else 'Сохранить задачу и проверить настройки' }}</button>
+    </footer>
 </section>
 
 <section data-task-step="platform" class="task-editor-step">
@@ -144,7 +146,11 @@
     </details>
     {% endif %}
     <label class="task-editor-choice" data-analysis-only><input type="checkbox" name="pay_with_own_account" value="yes" {% if values.get('pay_with_own_account') == 'yes' %}checked{% endif %}> Оплачивать анализ из моего аккаунта</label>
-    <footer class="task-editor-footer">{{ next_step("schedule") }}</footer>
+    <p class="task-editor-meta" data-no-scenario-note>Настройка расписания автозапуска доступна только при выборе сценария.</p>
+    <footer class="task-editor-footer">
+        {{ next_step("schedule") }}
+        <button class="ui-button ui-button-primary" type="submit" name="intent" value="preview" data-no-scenario-submit hidden>{{ 'Проверить настройки' if editing_task else 'Сохранить задачу и проверить настройки' }}</button>
+    </footer>
 </section>
 
 <section data-task-step="schedule" class="task-editor-step">

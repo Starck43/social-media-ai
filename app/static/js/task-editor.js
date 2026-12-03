@@ -38,6 +38,15 @@
             schedule.querySelector("[data-schedule-time]").hidden = scheduleType === "cron";
             schedule.querySelector("[data-schedule-cron]").hidden = scheduleType !== "cron";
             const scenario = Boolean(value("scenario_id"));
+            const scenarioNext = form.querySelector('[data-task-step="scenario"] [data-task-next]');
+            const noScenarioSubmit = form.querySelector("[data-no-scenario-submit]");
+            const noScenarioNote = form.querySelector("[data-no-scenario-note]");
+            if (scenarioNext) scenarioNext.hidden = !scenario;
+            if (noScenarioSubmit) noScenarioSubmit.hidden = scenario;
+            if (noScenarioNote) noScenarioNote.hidden = scenario;
+            if (!scenario && field("schedule_type")) {
+                field("schedule_type").value = "once";
+            }
             const payer = form.querySelector("[data-analysis-only]");
             payer.hidden = !scenario;
             field("pay_with_own_account").disabled = !scenario;
@@ -195,6 +204,9 @@
                     const agentBar = panel.querySelector("[data-agent-bar]");
                     const returnManualLink = panel.querySelector("[data-return-manual]");
                     const savedTaskLink = panel.querySelector("[data-saved-task]");
+                    const returnEditLink = panel.querySelector("[data-agent-return-edit]");
+                    const agentCloseBtn = panel.querySelector("[data-agent-close]");
+                    const agentRunLink = panel.querySelector("[data-agent-run-task]");
                     if (returnManualLink) {
                         returnManualLink.href = result.manual_href;
                     }
@@ -227,10 +239,20 @@
                     window.addEventListener("message", (chatEvent) => {
                         if (chatEvent.origin !== window.location.origin || chatEvent.source !== frame.contentWindow) return;
                         if (chatEvent.data?.type === "task-chat-saved" && savedTaskLink) {
-                            if (typeof chatEvent.data.href === "string" && /^\/(?:web\/)?tasks\/\d+$/.test(chatEvent.data.href)) {
-                                savedTaskLink.href = chatEvent.data.href;
-                            }
+                            const baseHref = (typeof chatEvent.data.href === "string" && /^\/(?:web\/)?tasks\/\d+$/.test(chatEvent.data.href))
+                                ? chatEvent.data.href
+                                : savedTaskLink.href;
+                            savedTaskLink.href = baseHref;
                             savedTaskLink.hidden = false;
+                            if (returnEditLink && baseHref) {
+                                returnEditLink.href = `${baseHref}?edit=1#task-editor-summary`;
+                                returnEditLink.hidden = false;
+                            }
+                            if (agentCloseBtn) agentCloseBtn.hidden = false;
+                            if (agentRunLink && baseHref) {
+                                agentRunLink.href = `${baseHref}?tab=manage&setup_saved=1`;
+                                agentRunLink.hidden = false;
+                            }
                             if (agentBar) agentBar.hidden = false;
                             if (window.self !== window.top) {
                                 window.parent.postMessage({type: "task-editor-saved"}, window.location.origin);

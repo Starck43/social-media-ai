@@ -136,7 +136,8 @@ async def test_hydrated_task_list_and_card_gate_delegate_by_scenario_only(
                 },
             )
             assert sc_pub.status_code == 303
-            sc_id = int(sc_pub.headers["location"].rsplit("/", 1)[1])
+            assert "setup_saved=1" in sc_pub.headers["location"]
+            sc_id = int(sc_pub.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
 
             listed = await task_hub.task_list(scope="mine", status="open")
             by_id = {row["id"]: row for row in listed["items"]}
@@ -163,10 +164,11 @@ async def test_hydrated_task_list_and_card_gate_delegate_by_scenario_only(
             assert sc_card["task"]["has_scenario"] is True
             assert not any(act["reference"] == "open_task_chat" for act in sc_card["actions"]["actions"])
 
-            # Rendered detail HTML gates "Поручить агенту" by scenario presence only
+            # Rendered detail HTML shows "Перейти в диалог" for existing non-scenario tasks and hides "Поручить агенту"
             sched_detail = await p22_t40_client.get(f"/web/tasks/{sched_id}")
             assert sched_detail.status_code == 200
-            assert "Поручить агенту" in sched_detail.text
+            assert "Перейти в диалог" in sched_detail.text
+            assert "Поручить агенту" not in sched_detail.text
             assert "Завершить задачу" in sched_detail.text
             assert "Удалить задачу" in sched_detail.text
 

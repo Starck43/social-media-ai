@@ -1,5 +1,6 @@
 {% extends "web/base.html" %}
 {% from "web/_icons.html" import icon %}
+{% from "web/_pickers.html" import work_picker %}
 {% set editing_task = editing_task | default(none) %}
 {% set compose_editor = compose_editor | default(false) %}
 {% set human_fields = not editing_task or compose_editor %}
@@ -11,6 +12,7 @@
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
+<script defer src="{{ static_v('js/task-schedule.js') }}"></script>
 <script defer src="{{ static_v('js/task-editor.js') }}"></script>
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 {% endblock %}
@@ -34,9 +36,9 @@
 {% if not embedded_editor and not editing_task %}
 <div class="task-drawer-top-bar task-drawer-top-bar--create">
     <div class="task-hub-pills task-editor-tags">
-        <span class="task-hub-pill task-hub-status task-hub-status--todo">{{ icon('clock') }}<span>К выполнению</span></span>
+        <span class="task-hub-pill task-hub-status task-hub-status--todo">{{ icon('clock') }}<span>Ожидает</span></span>
         <span class="task-hub-pill task-hub-priority task-hub-priority--medium">{{ icon('flag') }}<span>Обычный приоритет</span></span>
-        <span class="task-hub-pill">{{ icon('users') }}<span>Личная</span></span>
+        <span class="task-hub-pill task-hub-visibility task-hub-visibility--private">{{ icon('users') }}<span>Личная</span></span>
     </div>
 </div>
 {% endif %}
@@ -77,7 +79,7 @@
             <div class="task-editor-fields">
                 <div class="task-editor-label">
                     <div class="task-drawer-field-head">
-                        <span>Дата срока</span>
+                        <span>Дата завершения <span class="task-editor-meta">· необязательно</span></span>
                         <span class="task-drawer-quick-dates">
                             <button type="button" class="task-drawer-quick-btn" data-quick-date="today">Сегодня</button>
                             <button type="button" class="task-drawer-quick-btn" data-quick-date="tomorrow">Завтра</button>
@@ -95,31 +97,46 @@
             </div>
 
             <div class="task-editor-fields">
-                <label class="task-editor-label">Приоритет
-                    <select class="ui-control task-editor-input" name="priority">
-                        {% for key, label in {'critical': 'Критический', 'high': 'Высокий', 'medium': 'Обычный', 'low': 'Низкий'}.items() %}
-                        <option value="{{ key }}" {% if values.get('priority', 'medium') == key %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
-                <label class="task-editor-label">Кому видно
-                    <select class="ui-control task-editor-input" name="visibility">
-                        {% for key, label in {'private': 'Только мне', 'shared': 'Команде', 'workspace': 'Всем в пространстве'}.items() %}
-                        <option value="{{ key }}" {% if values.get('visibility', 'private') == key %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
+                <div class="task-editor-label">
+                    <span>Приоритет</span>
+                    {{ work_picker('priority', 'create-priority', [('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')], values.get('priority', 'medium'), 'Приоритет') }}
+                </div>
+                <div class="task-editor-label">
+                    <span>Кому видно</span>
+                    {{ work_picker('visibility', 'create-visibility', [('private', 'Только мне'), ('shared', 'Команде'), ('workspace', 'Всем в пространстве')], values.get('visibility', 'private'), 'Кому видно') }}
+                </div>
             </div>
 
             {% if members | default([]) %}
-            <label class="task-editor-label">Исполнитель
-                <select class="ui-control task-editor-input" name="assignee_id">
-                    <option value="">Не назначать</option>
-                    {% for member in members | default([]) %}
-                    <option value="{{ member.id }}" {% if values.get('assignee_id', current_actor_id | default('')) | string == member.id | string %}selected{% endif %}>{{ member.username }}</option>
-                    {% endfor %}
-                </select>
-            </label>
+            <div class="task-editor-fields">
+                <label class="task-editor-label">Исполнитель
+                    <select class="ui-control task-editor-input" name="assignee_id">
+                        <option value="">Не назначать</option>
+                        {% for member in members | default([]) %}
+                        <option value="{{ member.id }}" {% if values.get('assignee_id', current_actor_id | default('')) | string == member.id | string %}selected{% endif %}>{{ member.username }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+
+                <div class="task-editor-label" data-collaborators-field>
+                    <span class="task-drawer-field-head">
+                        <span>Соисполнители</span>
+                        <span class="task-editor-meta" data-collaborators-hint{% if values.get('visibility', 'private') != 'private' %} hidden{% endif %}>нужна командная видимость</span>
+                    </span>
+                    <input type="hidden" name="collaborators_present" value="1">
+                    {% set selected_create_collabs = values.getlist('collaborator_ids') if values.getlist is defined else (values.get('collaborator_ids', []) or []) %}
+                    <div class="task-collaborators-list" role="group" aria-label="Соисполнители">
+                        {% for member in members | default([]) %}
+                        <label class="task-collaborator-chip">
+                            <input type="checkbox" name="collaborator_ids" value="{{ member.id }}"
+                                   {% if member.id|string in selected_create_collabs %}checked{% endif %}
+                                   {% if values.get('visibility', 'private') == 'private' %}disabled{% endif %}>
+                            <span>{{ member.username }}</span>
+                        </label>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
             {% endif %}
             {% endif %}
 
@@ -152,9 +169,13 @@
 
             {% if editing_task and values.get('platform') in automation.platforms %}
             <div class="task-editor-step-links">
-                {% for key, label in [('sources', 'Источники и фразы'), ('period', 'Период сбора'), ('scenario', 'Сценарий'), ('schedule', 'Расписание'), ('digest', 'Дайджест')] %}
+                {% for key, label in [('sources', 'Источники и фразы'), ('period', 'Период сбора'), ('scenario', 'Сценарий')] %}
                 <button type="button" class="ui-control" data-task-go="{{ key }}" aria-label="Изменить: {{ label }}">{{ label }}</button>
                 {% endfor %}
+                {% if has_scenario %}
+                <button type="button" class="ui-control" data-task-go="schedule" aria-label="Изменить: Расписание">Расписание</button>
+                <button type="button" class="ui-control" data-task-go="digest" aria-label="Изменить: Дайджест">Дайджест</button>
+                {% endif %}
             </div>
             {% endif %}
         </div>
@@ -163,7 +184,7 @@
         {% include "web/_task_editor_automation.html" %}
         {% endif %}
 
-        <p class="task-editor-meta">{{ 'Изменения сохраняются в эту же задачу.' if editing_task else 'Дата создания сохранится автоматически. Исполнитель — вы.' }} Сохранение не запускает выполнение.</p>
+        <p class="task-editor-meta">{{ 'Изменения сохраняются в эту же задачу.' if editing_task else 'Дата создания сохранится автоматически. Исполнитель по умолчанию — владелец пространства.' }} Сохранение не запускает выполнение.</p>
         <p class="task-editor-error" data-assist-error role="alert" hidden></p>
 
         <div class="task-drawer-unsaved-prompt" data-unsaved-close-prompt hidden role="alertdialog" aria-label="Несохранённые изменения">
@@ -198,6 +219,9 @@
             <a class="ui-button ui-button-icon" data-return-manual aria-label="Вернуться к форме" title="Вернуться к форме">{{ icon('arrow-left') }}</a>
             {% endif %}
             <a class="ui-button" data-saved-task target="_top" {% if not _has_real_saved_task %}hidden{% endif %}>Открыть задачу</a>
+            <a class="ui-control" data-agent-return-edit target="_top" hidden>Вернуться к редактированию</a>
+            <button type="button" class="ui-control" data-drawer-close data-agent-close hidden>Закрыть</button>
+            <a class="ui-button ui-button-primary" data-agent-run-task target="_top" hidden>Запустить</a>
         </div>
         <iframe title="Чат по создаваемой задаче" data-editor-chat></iframe>
     </section>

@@ -49,12 +49,13 @@ async def compose_get(request, task_id):
 
 
 async def save_existing(request, task_id):
+    from app.services.workspace import task_hub as hub
     from app.tasks.cron import resolve_tz
     from app.web.task_editor import prepare_plan
-    from app.web.task_surface import _deadline, _form_checked
+    from app.web.task_surface import _deadline, _form_checked, _parse_collaborator_ids, _task_redirect
 
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids",))
+    _form_checked(request, form, repeated=("source_ids", "collaborator_ids"))
     intent = form.get("intent", "save")
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
     if intent == "scenario":
@@ -114,6 +115,12 @@ async def save_existing(request, task_id):
                 ),
                 session=session,
             )
+            collaborator_ids = _parse_collaborator_ids(form)
+            if "collaborators_present" in form or "collaborator_ids" in form:
+                version = await hub.sync_collaborators(
+                    task_id, collaborator_ids, expected_version=task.version, session=session
+                )
+                task = task.model_copy(update={"version": version})
             if intent == "preview":
                 from app.web.task_editor import load_editor_task
 
@@ -129,14 +136,15 @@ async def save_existing(request, task_id):
             return await _render_create(
                 request, None, None, "cloud", None, task=task, form=form, compose=True, preview=preview, step="review"
             )
-        if is_embedded:
-            target = (
-                f"/web/tasks/{task_id}?embedded=1&close=1"
-                if close_after_save
-                else f"/web/tasks/{task_id}?embedded=1&edit=1&saved=1#task-editor-summary"
-            )
-            return RedirectResponse(target, status_code=303)
-        return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+        has_scenario = bool((form.get("scenario_id") or "").strip())
+        return _task_redirect(
+            task_id,
+            embedded=is_embedded,
+            edit=not has_scenario,
+            saved=True,
+            close=close_after_save,
+            setup_saved=has_scenario,
+        )
     if intent == "delegate":
         return await delegate_response(
             task,

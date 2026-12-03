@@ -1,0 +1,87 @@
+{# Reused legacy schedule builder UI (from task_edit.html + static/js/task-schedule.js). #}
+{% macro legacy_schedule_block(initial_cron='', timezone_name='UTC', x_data_expr=none) -%}
+{% set expr = x_data_expr if x_data_expr else ('window.taskScheduleBuilder(' ~ (initial_cron | tojson) ~ ')') %}
+<div x-data="{{ expr }}" class="task-schedule-builder">
+    <div class="task-schedule-presets">
+        <button type="button" @click="applyPreset('daily')"
+                class="ui-control task-schedule-preset"
+                :class="{ 'is-active': isPreset('daily') }">
+            Ежедневно 9:00
+        </button>
+        <button type="button" @click="applyPreset('weekly')"
+                class="ui-control task-schedule-preset"
+                :class="{ 'is-active': isPreset('weekly') }">
+            Еженедельно (пн 9:00)
+        </button>
+        <button type="button" @click="applyPreset('every_6_hours')"
+                class="ui-control task-schedule-preset"
+                :class="{ 'is-active': isPreset('every_6_hours') }">
+            Каждые 6 часов
+        </button>
+        <button type="button" @click="applyPreset('once')"
+                class="ui-control task-schedule-preset"
+                :class="{ 'is-active': isPreset('once') }">
+            Разово
+        </button>
+    </div>
+
+    <template x-if="!isOnce">
+        <div class="task-schedule-grid">
+            <div class="task-editor-fields">
+                <label class="task-editor-label">Время
+                    <input type="time" name="sched_time" x-model="time" @input="markChanged()"
+                           class="ui-control task-editor-input">
+                </label>
+                <label class="task-editor-label">Периодичность
+                    <select x-model="freq" @change="markChanged()" class="ui-control task-editor-input">
+                        <option value="daily">Каждый день</option>
+                        <option value="weekly">По дням недели</option>
+                        <option value="monthly">Каждый месяц</option>
+                        <option value="interval">Каждые N часов</option>
+                    </select>
+                </label>
+            </div>
+
+            <template x-if="freq === 'weekly'">
+                <div class="task-schedule-sub">
+                    <span class="task-editor-label">Дни недели</span>
+                    <div class="task-schedule-days">
+                        <template x-for="d in days" :key="d.value">
+                            <button type="button" @click="toggleDay(d.value)"
+                                    class="ui-control task-schedule-day"
+                                    :class="{ 'is-active': weekdays.includes(d.value) }">
+                                <span x-text="d.label"></span>
+                            </button>
+                        </template>
+                    </div>
+                </div>
+            </template>
+
+            <template x-if="freq === 'monthly'">
+                <label class="task-editor-label">День месяца
+                    <select x-model.number="monthday" @change="markChanged()" class="ui-control task-editor-input">
+                        <template x-for="d in 31" :key="d">
+                            <option :value="d" x-text="d"></option>
+                        </template>
+                    </select>
+                </label>
+            </template>
+
+            <template x-if="freq === 'interval'">
+                <label class="task-editor-label">Интервал
+                    <select x-model.number="everyHours" @change="markChanged()" class="ui-control task-editor-input">
+                        <template x-for="h in intervalOptions" :key="h">
+                            <option :value="h" x-text="h + ' ч'"></option>
+                        </template>
+                    </select>
+                </label>
+            </template>
+        </div>
+    </template>
+
+    <input type="hidden" name="cron_expr" :value="cron" value="{{ initial_cron or '@once' }}">
+    <input type="hidden" name="schedule_type" :value="isOnce ? 'once' : 'cron'" value="{{ 'once' if not initial_cron or initial_cron == '@once' else 'cron' }}">
+    <input type="hidden" name="schedule_cron" :value="isOnce ? '' : cron" value="{{ '' if not initial_cron or initial_cron == '@once' else initial_cron }}">
+    <input type="hidden" name="schedule_timezone" value="{{ timezone_name }}">
+</div>
+{%- endmacro %}

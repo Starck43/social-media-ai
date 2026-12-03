@@ -115,7 +115,7 @@ async def test_task_list_projects_labels_links_and_annotations(monkeypatch):
 
     first = page["items"][0]
     assert first["href"] == "/web/tasks/1"
-    assert first["status_label"] == "К выполнению" and first["visibility_label"] == "Личная"
+    assert first["status_label"] == "Ожидает" and first["visibility_label"] == "Личная"
     assert first["latest_run"]["status_label"] == "результат готов"
     assert first["next_run_at"] == "2026-11-10T09:00+00:00"
     assert first["delegable"] is True
@@ -216,7 +216,7 @@ async def test_card_combines_summary_authorized_actions_and_receipts(monkeypatch
 
     card = await hub.card(1)
 
-    assert card["task"]["status_label"] == "К выполнению"
+    assert card["task"]["status_label"] == "Ожидает"
     assert card["task"]["can_share"] is True
     assert "extended_href" not in card["task"]
     assert card["task"]["trigger"]["cron"] == "0 9 * * *"

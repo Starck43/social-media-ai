@@ -7,6 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TenantScopedMixin, TimestampMixin
 from app.models.planner.task import S, TaskColumns, task_constraints
+from app.models.types.encrypted import EncryptedText
 
 
 class Task(TaskColumns, Base, TenantScopedMixin, TimestampMixin):
@@ -21,6 +22,9 @@ class Task(TaskColumns, Base, TenantScopedMixin, TimestampMixin):
 
     visibility: Mapped[str] = mapped_column(String(16), nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    paused_by_user_id: Mapped[int | None] = mapped_column(ForeignKey(f"{S}.users.id", ondelete="SET NULL"))
+    pause_comment_encrypted: Mapped[str | None] = mapped_column(EncryptedText(), nullable=True)
 
 
 class TaskParticipant(Base, TenantScopedMixin):

@@ -26,6 +26,7 @@ from app.models.planner import TaskParticipant, TaskTrigger
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.tasks import PlannerConflict
 from app.services.workspace import task_hub
+from app.types import ActionType
 from app.web.task_surface import router
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
@@ -398,6 +399,19 @@ async def test_card_projects_plan_detail_only_for_source_viewing_editors(
             assert "plan_readonly" not in owner_card["task"]["plan_values"]
             assert owner_card["task"]["source_names"] == ["Synthetic VK source"]
             assert owner_card["task"]["scenario_name"] == "Projection Task scenario"
+
+        # Source access alone must not disclose a scenario reference through inline plan values.
+        with (
+            tenant_scope(workspace.tenants[0].id),
+            permission_scope(
+                workspace.user,
+                member_grants=workspace_grants("owner") - {("agentscenario", ActionType.VIEW)},
+            ),
+        ):
+            restricted_card = await task_hub.card(task_id)
+            assert restricted_card["task"]["plan_values"] == COARSE_SOCIAL_PLAN
+            assert restricted_card["task"]["source_names"] == []
+            assert restricted_card["task"]["scenario_name"] == ""
 
         # A workspace viewer may open the task but learns only the coarse automation kind.
         with (

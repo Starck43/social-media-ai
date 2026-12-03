@@ -40,7 +40,9 @@ def _common_ctx():
         **shell_context(),
         "user": NS(id=8, username="starck", role=NS(name="owner", label="Owner"), has_admin_access=lambda: False),
         "tenant": NS(id=1, name="Workspace", timezone="Europe/Moscow"),
-        "perms": NS(can=lambda *_a: True, can_manage_workspace=lambda *_a: False, is_owner=True, workspace_role="owner"),
+        "perms": NS(
+            can=lambda *_a: True, can_manage_workspace=lambda *_a: False, is_owner=True, workspace_role="owner"
+        ),
         "tabs": (("tasks", "Задачи", "/web/tasks"),),
         "active_tab": "tasks",
         "section": "tasks",
@@ -124,7 +126,11 @@ def _detail_ctx(*, has_scenario: bool = False, paused: bool = False, title: str 
             "paused_by_user_id": 8 if paused else None,
             "paused_by_username": "starck" if paused else "",
             "pause_comment": "Ждём ответ заказчика" if paused else "",
-            "trigger": ({"enabled": True, "cron": "0 9 * * *", "timezone": "Europe/Moscow", "revision": 2} if has_scenario else None),
+            "trigger": (
+                {"enabled": True, "cron": "0 9 * * *", "timezone": "Europe/Moscow", "revision": 2}
+                if has_scenario
+                else None
+            ),
             "participants": [{"user_id": 11, "username": "elena", "role": "collaborator"}],
         },
         "actions": {"actions": task_actions, "pending_decisions": [], "latest_run": None},
@@ -314,11 +320,7 @@ def test_p22_t41_browser_listbox_pills_pause_card_and_schedule_gating():
                     self.send_response(404)
                     self.end_headers()
                     return
-                ctype = (
-                    "text/css; charset=utf-8"
-                    if rel.endswith(".css")
-                    else "application/javascript; charset=utf-8"
-                )
+                ctype = "text/css; charset=utf-8" if rel.endswith(".css") else "application/javascript; charset=utf-8"
                 self.send_response(200)
                 self.send_header("Content-Type", ctype)
                 self.end_headers()

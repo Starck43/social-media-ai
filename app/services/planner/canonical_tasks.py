@@ -176,9 +176,7 @@ class CanonicalTaskService(PlannerService):
     async def _change(self, session, task_id, request, *, reschedule=False):
         result = await super()._change(session, task_id, request, reschedule=reschedule)
         if not reschedule and getattr(request, "status", None) == "in_progress" and result.paused_at is not None:
-            row = await session.scalar(
-                select(Task).where(Task.id == task_id).execution_options(populate_existing=True)
-            )
+            row = await session.scalar(select(Task).where(Task.id == task_id).execution_options(populate_existing=True))
             if row is not None:
                 row.paused_at = None
                 row.paused_by_user_id = None

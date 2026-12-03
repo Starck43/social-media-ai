@@ -38,10 +38,12 @@ def downgrade() -> None:
     quoted = bind.dialect.identifier_preparer.quote_schema(SCHEMA)
     table = f"{quoted}.tasks"
     bind.execute(sa.text(f"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE"))
-    if bind.scalar(sa.text(
-        f"SELECT EXISTS (SELECT 1 FROM {table} WHERE paused_at IS NOT NULL "
-        "OR paused_by_user_id IS NOT NULL OR pause_comment_encrypted IS NOT NULL)"
-    )):
+    if bind.scalar(
+        sa.text(
+            f"SELECT EXISTS (SELECT 1 FROM {table} WHERE paused_at IS NOT NULL "
+            "OR paused_by_user_id IS NOT NULL OR pause_comment_encrypted IS NOT NULL)"
+        )
+    ):
         raise RuntimeError("Downgrade refused: tasks contain durable pause information")
     op.drop_constraint("fk_tasks_paused_by_user", "tasks", schema=SCHEMA, type_="foreignkey")
     op.drop_column("tasks", "pause_comment_encrypted", schema=SCHEMA)

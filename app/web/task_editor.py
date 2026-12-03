@@ -181,24 +181,25 @@ def _phrases(text, match, *, split_commas: bool = False):
     return phrases
 
 
+DEFAULT_DISCOVERY_KINDS = ("person", "community")
+
+
 def _normalize_discovery_kinds(kinds) -> list[str]:
     from app.services.collection.population import PopulationError
 
     if kinds is None:
-        return ["person", "community"]
-    allowed = ("person", "community")
-    selected = []
+        return list(DEFAULT_DISCOVERY_KINDS)
+    requested: set[str] = set()
     for kind in kinds:
         value = str(kind or "").strip().lower()
-        if value not in allowed:
+        if value not in DEFAULT_DISCOVERY_KINDS:
             raise PopulationError("population_search_unsupported", hint="Доступен поиск только по людям и сообществам.")
-        if value not in selected:
-            selected.append(value)
-    if not selected:
+        requested.add(value)
+    if not requested:
         raise PopulationError(
             "population_search_unsupported", hint="Выберите хотя бы один тип поиска: люди или сообщества."
         )
-    return selected
+    return [kind for kind in DEFAULT_DISCOVERY_KINDS if kind in requested]
 
 
 def _collection(queries, match, *, discover=False, city=None):

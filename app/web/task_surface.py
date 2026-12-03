@@ -696,16 +696,16 @@ async def task_discovery_sandbox(
     run: str = Query(""),
 ):
     from app.services.collection.population import PopulationError
-    from app.web.task_editor import editor_discovery, sandbox_vk_sources
+    from app.web.task_editor import DEFAULT_DISCOVERY_KINDS, editor_discovery, sandbox_vk_sources
 
     if not _can(request, "plannertask") or not has_permission(get_current_user(), "source", ActionType.VIEW):
         raise HTTPException(403, "forbidden")
     clean_city = city.strip()
     should_run = bool(run == "1" or queries.strip())
     if should_run:
-        selected_kinds = list(kinds) if (run == "1" or kinds) else ["community", "person"]
+        selected_kinds = list(kinds) if (run == "1" or kinds) else list(DEFAULT_DISCOVERY_KINDS)
     else:
-        selected_kinds = list(kinds) if kinds else ["community", "person"]
+        selected_kinds = list(kinds) if kinds else list(DEFAULT_DISCOVERY_KINDS)
 
     refusal = None
     result = None
@@ -1198,6 +1198,7 @@ def _editor_error(error):
         "population_city_ambiguous": "Уточните город. Нажмите «Проверить поиск» и выберите город из списка.",
         "population_city_invalid": "Выберите город из результатов текущего поиска.",
         "population_city_unknown": "Город не найден. Проверьте название.",
+        "population_search_unsupported": "Платформа или выбранный тип поиска не поддерживается.",
         "api_1051": "VK запретил поиск для этого подключения.",
         "invalid_queries": "Введите до 50 фраз, не длиннее 200 символов каждая.",
         "preview_required": "Параметры изменились или подтверждение устарело. Проверьте настройки снова.",

@@ -196,9 +196,11 @@ def test_sandbox_and_editor_preview_return_identical_preview_population_results(
     api_calls = list(fake_vk.calls)
 
     fake_vk.calls.clear()
+    # Submit the sandbox form's exact checkbox order (community first, then person),
+    # matching GET /web/tasks/discovery with no kinds parameter.
     sandbox_res = client.get(
         "/web/tasks/discovery/sandbox?queries=дизайн+интерьера,+ремонт%0Aмебель&queries_match=any&city=Киров&city_id=66"
-        "&kinds=person&kinds=community&limit=10&run=1"
+        "&kinds=community&kinds=person&limit=10&run=1"
     )
     assert sandbox_res.status_code == 200
     assert sandbox_res.headers["cache-control"] == "no-store"
@@ -208,6 +210,8 @@ def test_sandbox_and_editor_preview_return_identical_preview_population_results(
     assert [call[1] for call in api_calls if call[0] == "groups"] == ["дизайн интерьера", "ремонт", "мебель"]
     assert api_payload["city_id"] == 66
     assert f"id {api_payload['city_id']}" in sandbox_res.text
+    rendered_positions = [sandbox_res.text.index(entity["href"]) for entity in api_payload["entities"]]
+    assert rendered_positions == sorted(rendered_positions)
     for entity in api_payload["entities"]:
         assert entity["name"] in sandbox_res.text
         assert entity["href"] in sandbox_res.text
@@ -292,6 +296,7 @@ def test_sandbox_refuses_empty_kinds_when_submitted(monkeypatch):
     assert "data-sandbox-refusal" in res.text
     assert "population_search_unsupported" in res.text
     assert "data-sandbox-empty" not in res.text
+    assert "поддерживается" in task_surface._editor_error(ValueError("population_search_unsupported"))
 
 
 @pytest.mark.asyncio

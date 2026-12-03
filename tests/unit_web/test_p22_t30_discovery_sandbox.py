@@ -12,11 +12,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
+from starlette.datastructures import FormData
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.services.collection import population
 from app.types import ActionType
-from app.web import task_compose, task_editor, task_surface, web_router
+from app.web import task_editor, task_surface, web_router
 
 __source_only__ = True
 
@@ -186,17 +187,25 @@ def test_sandbox_and_editor_preview_return_identical_preview_population_results(
     )
     session = _patch_vk_env(monkeypatch, fake_vk)
 
-    api_res = client.get("/web/tasks/discovery?queries=дизайн+интерьера&queries_match=any&city=Киров&city_id=66")
+    api_res = client.get(
+        "/web/tasks/discovery?queries=дизайн+интерьера,+ремонт%0Aмебель&queries_match=any&city=Киров&city_id=66"
+    )
     assert api_res.status_code == 200
     assert api_res.headers["cache-control"] == "no-store"
     api_payload = api_res.json()
+    api_calls = list(fake_vk.calls)
 
+    fake_vk.calls.clear()
     sandbox_res = client.get(
-        "/web/tasks/discovery/sandbox?queries=дизайн+интерьера&queries_match=any&city=Киров&city_id=66"
+        "/web/tasks/discovery/sandbox?queries=дизайн+интерьера,+ремонт%0Aмебель&queries_match=any&city=Киров&city_id=66"
         "&kinds=person&kinds=community&limit=10&run=1"
     )
     assert sandbox_res.status_code == 200
     assert sandbox_res.headers["cache-control"] == "no-store"
+    sandbox_calls = list(fake_vk.calls)
+
+    assert api_calls == sandbox_calls
+    assert [call[1] for call in api_calls if call[0] == "groups"] == ["дизайн интерьера", "ремонт", "мебель"]
     assert api_payload["city_id"] == 66
     assert f"id {api_payload['city_id']}" in sandbox_res.text
     for entity in api_payload["entities"]:
@@ -285,13 +294,25 @@ def test_sandbox_refuses_empty_kinds_when_submitted(monkeypatch):
     assert "data-sandbox-empty" not in res.text
 
 
-def test_sandbox_handoff_populates_canonical_task_new_entry(monkeypatch):
+@pytest.mark.asyncio
+async def test_sandbox_handoff_populates_canonical_task_new_entry_and_builds_social_plan(monkeypatch):
     client = _make_client(monkeypatch, perms={"plannertask", "source"})
     monkeypatch.setattr(
         task_surface,
         "has_permission",
         FakePermission({("plannertask", ActionType.CREATE), ("plannertask", ActionType.VIEW), "plannertask", "source"}),
     )
+    own_sources = [
+        {
+            "id": 12,
+            "external_id": "-101",
+            "query_anchor": False,
+            "name": "Студия Киров",
+            "platform": "vk",
+            "capability": "social.vk.wall",
+            "pin": {"selection": {"mode": "user", "credential_id": 27}},
+        }
+    ]
     monkeypatch.setattr(
         task_editor,
         "editor_options",
@@ -299,15 +320,7 @@ def test_sandbox_handoff_populates_canonical_task_new_entry(monkeypatch):
             return_value={
                 "platforms": {"vk": "ВКонтакте", "telegram": "Telegram"},
                 "connections": [],
-                "sources": [
-                    {
-                        "id": 12,
-                        "external_id": "-101",
-                        "query_anchor": False,
-                        "name": "Студия Киров",
-                        "platform": "vk",
-                    }
-                ],
+                "sources": own_sources,
                 "scenarios": [],
                 "can_create_scenario": False,
                 "can_digest": False,
@@ -332,10 +345,35 @@ def test_sandbox_handoff_populates_canonical_task_new_entry(monkeypatch):
     assert 'name="city" maxlength="120" value="Киров"' in res.text
     assert 'name="city_id" value="66"' in res.text
     assert 'name="source_ids" value="12" checked' in res.text
-    assert re.search(r'<textarea[^>]*name="usernames"[^>]*>7</textarea>', res.text)
+    assert re.search(r'<textarea[^>]*name="usernames"[^>]*></textarea>', res.text)
+    assert "Новые кандидаты ещё не подключены в «Источники»: 7" in res.text
     assert 'name="search_everywhere" value="yes" checked' in res.text
-    assert task_compose.has_substantive_task_input({"usernames": "7"}, title="", description="") is True
     assert "assist=1" not in res.text
+
+    # Verify the form produced for matched source + unmatched person candidate builds a valid plan via social_plan.
+    fake_vk = FakeClient(cities=KIROV_10, users=[], groups=[])
+    session = _patch_vk_env(monkeypatch, fake_vk, own_sources=own_sources)
+    produced = FormData(
+        [
+            ("task_type", "social"),
+            ("platform", "vk"),
+            ("source_ids", "12"),
+            ("usernames", ""),
+            ("queries", "дизайн интерьера\nремонт"),
+            ("queries_match", "all"),
+            ("city", "Киров"),
+            ("city_id", "66"),
+            ("search_everywhere", "yes"),
+            ("schedule_type", "once"),
+            ("digest", "no"),
+        ]
+    )
+    plan, selected = await task_editor.social_plan(session, (1, 8, "owner"), produced)
+    assert selected == own_sources
+    discovery = plan["steps"][0]["parameters"]["collection"]["discovery"]
+    assert discovery["queries"] == ["дизайн интерьера", "ремонт"]
+    assert discovery["queries_match"] == "all"
+    assert discovery["city"] == {"name": "Киров", "id": 66}
 
 
 def test_sandbox_links_present_in_automation_editor_and_sources():

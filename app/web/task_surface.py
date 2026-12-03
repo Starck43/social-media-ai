@@ -897,10 +897,10 @@ def _match_vk_source_id(token: str, sources: list[dict]) -> int | None:
     return None
 
 
-def _apply_sandbox_prefill(values: dict, selected: list, options: dict, params) -> bool:
+def _apply_sandbox_prefill(values: dict, selected: list, options: dict, params) -> tuple[bool, list[str]]:
     """Populate task creation defaults from `/web/tasks/discovery/sandbox` query params."""
     if not params:
-        return False
+        return False, []
     queries = (params.get("queries") or "").strip()
     city = (params.get("city") or "").strip()
     raw_city_id = (params.get("city_id") or "").strip()
@@ -913,11 +913,11 @@ def _apply_sandbox_prefill(values: dict, selected: list, options: dict, params) 
     req_type = (params.get("task_type") or "").strip()
     has_payload = bool(queries or city or raw_city_id or usernames_raw or raw_candidates)
     if not has_payload and not (req_type == "social" and req_platform in options["platforms"]):
-        return False
+        return False, []
 
     platform = req_platform if req_platform in options["platforms"] else ("vk" if "vk" in options["platforms"] else "")
     if not platform:
-        return False
+        return False, []
     values["task_type"] = "social"
     values["platform"] = platform
     if queries:
@@ -930,23 +930,19 @@ def _apply_sandbox_prefill(values: dict, selected: list, options: dict, params) 
     if raw_city_id.isdigit() and int(raw_city_id) > 0:
         values["city_id"] = raw_city_id
 
-    extra_usernames: list[str] = []
     if usernames_raw:
-        for item in re.split(r"[\s,]+", usernames_raw):
-            if item and item not in extra_usernames:
-                extra_usernames.append(item)
+        values["usernames"] = usernames_raw[:2000]
+    unmatched_candidates: list[str] = []
     for token in raw_candidates:
         matched_id = _match_vk_source_id(token, options.get("sources", []))
         if matched_id is not None:
             if matched_id not in selected:
                 selected.append(matched_id)
-        elif token not in extra_usernames:
-            extra_usernames.append(token)
-    if extra_usernames:
-        values["usernames"] = "\n".join(extra_usernames)[:2000]
+        elif token not in unmatched_candidates:
+            unmatched_candidates.append(token)
     if params.get("search_everywhere") == "yes" or (values.get("queries") and (values.get("city_id") or not selected)):
         values["search_everywhere"] = "yes"
-    return has_payload
+    return has_payload, unmatched_candidates
 
 
 @router.get("/tasks/new")
@@ -1010,8 +1006,19 @@ async def _render_create(
         values.update(scenario_id=scenario_id, task_type="social")
     if form is None and task is None and not context:
         query_params = getattr(request, "query_params", None)
-        if _apply_sandbox_prefill(values, selected, options, query_params) and notice is None:
-            notice = "Параметры поиска перенесены из песочницы. Укажите название и сохраните или откройте «Мастер настройки»."
+        prefilled, unmatched_candidates = _apply_sandbox_prefill(values, selected, options, query_params)
+        if prefilled and notice is None:
+            if unmatched_candidates:
+                notice = (
+                    "Параметры поиска перенесены из песочницы. Новые кандидаты ещё не подключены в «Источники»: "
+                    + ", ".join(unmatched_candidates[:10])
+                    + " — задача сохранит поиск по фразам и городу."
+                )
+            else:
+                notice = (
+                    "Параметры поиска перенесены из песочницы. "
+                    "Укажите название и сохраните или откройте «Мастер настройки»."
+                )
     return render(
         request,
         "web/task_quick_create.html",

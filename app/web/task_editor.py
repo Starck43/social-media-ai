@@ -267,7 +267,7 @@ async def editor_discovery(
     *,
     kinds: list[str] | None = None,
     limit: int = 10,
-    split_commas: bool = False,
+    split_commas: bool = True,
 ):
     from app.services.collection.population import MAX_SEARCH_PAGE, PopulationError, preview_population
     from app.services.social.vk_task_access import vk_task_access_scope

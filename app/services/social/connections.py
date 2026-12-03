@@ -39,8 +39,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
 
 from app.core.config import settings
-from app.integrations.catalog import PROVIDERS
-from app.services.social.platform_config import _BOOTSTRAP
+from app.integrations.catalog import PLATFORM_PROVIDERS, PROVIDERS
 from app.services.social.refresh_status import REFRESH_FAILURE_COOLDOWN, refresh_failure_blocks
 
 logger = logging.getLogger(__name__)
@@ -590,7 +589,7 @@ def build_workspace_connectors(
     cards: list[dict[str, Any]] = []
 
     for spec in CONNECTIONS:
-        bootstrap = _BOOTSTRAP.get(spec.platform, {})
+        provider = PLATFORM_PROVIDERS.get(spec.platform) or PROVIDERS.get(spec.platform)
         matching_rows = []
         for row in cred_list:
             if getattr(row, "platform", None) != spec.platform:
@@ -623,7 +622,8 @@ def build_workspace_connectors(
         latest_meta = sanitize_connector_meta(getattr(active_rows[0], "meta", None)) if active_rows else {}
         mounted = list(latest_meta.get("mounted_folders") or ())
         watermark = str(latest_meta.get("watermark") or "Нет данных о синхронизации")
-        boundary = str(latest_meta.get("data_boundary") or bootstrap.get("data_boundary") or spec.data_boundary)
+        provider_boundary = getattr(provider, "data_boundary", None) if provider is not None else None
+        boundary = str(latest_meta.get("data_boundary") or provider_boundary or spec.data_boundary)
 
         cards.append(
             {
@@ -634,8 +634,8 @@ def build_workspace_connectors(
                 "auth_protocol": spec.auth_protocol,
                 "credential_owner": owner_label if active_rows else "Не привязан к участнику",
                 "data_boundary": boundary,
-                "capabilities": list(bootstrap.get("capabilities", ())),
-                "write_capabilities": list(bootstrap.get("write_capabilities", ())),
+                "api_base_url": getattr(provider, "api_base_url", "") if provider is not None else "",
+                "capabilities": list(getattr(provider, "capabilities", ())) if provider is not None else [],
                 "mounted_folders": mounted,
                 "watermark": watermark,
                 "health_status": health_status,

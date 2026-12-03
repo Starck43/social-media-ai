@@ -175,10 +175,9 @@ class Settings(BaseSettings):
     )  # VK console "Защищённый ключ" — OAuth client secret
     # Deployment egress trust boundary; exact OAuth hostnames, comma-separated.
     VK_OAUTH_ALLOWED_HOSTS: str = "id.vk.ru"
-    # Legacy migration inputs only (0120). Runtime uses Platform.params.
+    # Deployment-owned callback URI; provider constants live in app.integrations.catalog.
     VK_OAUTH_BASE_URL: str = "https://id.vk.ru"  # Legacy 0120 migration input only
-    VK_REDIRECT_URI: str = "http://localhost/api/v1/social/callback"  # Legacy 0120 migration input only
-    # Endpoints, version and OAuth URLs live in Platform.params: no runtime fallback.
+    VK_REDIRECT_URI: str = "http://localhost/api/v1/social/callback"
     VK_REQUEST_TIMEOUT: float = 30.0
 
     # Bitrix24 global application (P14-T05): the OAuth client secret never travels in

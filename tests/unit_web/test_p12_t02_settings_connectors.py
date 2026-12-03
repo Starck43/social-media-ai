@@ -94,13 +94,13 @@ def test_platform_config_bootstrap_covers_all_eight_platforms():
         assert params.get("auth_type")
         assert params.get("category") in {"social", "mail", "crm", "erp", "cloud_drive", "gateway"}
         assert params.get("data_boundary") in {"cloud", "company", "local_only"}
-        assert isinstance(params.get("capabilities"), list) and len(params["capabilities"]) > 0
-        assert isinstance(params.get("write_capabilities"), list)
+        assert "write_capabilities" not in params
+        assert "rate_limit_per_hour" not in params
 
-    # Read vs write separation: cloud drives and local gateway are strictly read-only
+    # Catalog constants remain uniform across all eight platforms
     for read_only_kind in ("vk", "yandex_disk", "mailru_cloud", "local_gateway"):
-        params = platform_config.initial_platform_params(read_only_kind)
-        assert params["write_capabilities"] == []
+        params = platform_config.catalog_platform_config(read_only_kind)
+        assert params["data_boundary"] in {"cloud", "company", "local_only"}
 
 
 def test_drive_folder_mounting_and_path_traversal_guards():

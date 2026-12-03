@@ -87,7 +87,9 @@ def test_plan_comparison_and_admin_details_expose_catalog_and_expiry():
     capability_row = next(row for row in settings._plan_table() if row["key"] == "product_capabilities")
 
     assert capability_row["label"] == "Product capabilities (catalog v1)"
-    assert {capability_row[plan] for plan in Tenant.PLANS} == {"*"}
+    assert capability_row["starter"] == "connector.vk.read, connector.telegram.read"
+    assert capability_row["pro"] == "connector.vk.read, connector.vk.search, connector.telegram.read"
+    assert capability_row["business"] == "*"
     assert "plan_expires_at" in TenantAdmin.column_details_list
     assert "entitlement_policy" in TenantAdmin.column_details_list
     assert TenantAdmin.column_labels["entitlement_policy"] == "Product capabilities (static policy)"

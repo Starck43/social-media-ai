@@ -1,8 +1,9 @@
-"""Canonical non-secret platform configuration.
+"""Canonical non-secret platform configuration read from the connector catalog.
 
-Defaults are creation/migration input only. Runtime reads never fall back to
-process settings; missing or inactive catalog entries fail before provider I/O.
-Deployment and personal credentials retain their existing secure stores.
+Provider constants (`api_base_url`, `api_version`, `oauth_base_url`,
+`oauth_token_url`, `auth_type`, `category`, `data_boundary`) live on `Provider`
+in `app.integrations.catalog`. Deployment-owned `redirect_uri` stays in
+`app.core.config.settings.VK_REDIRECT_URI`.
 """
 
 from __future__ import annotations
@@ -11,120 +12,92 @@ from copy import deepcopy
 from typing import Any
 from urllib.parse import urlsplit
 
+from app.integrations.catalog import PLATFORM_PROVIDERS, PROVIDERS
+
 
 class PlatformConfigurationError(ValueError):
     """A safe, value-free configuration failure suitable for diagnostics."""
-
-
-# Bootstrap values, not a runtime fallback or a second configuration overlay.
-_BOOTSTRAP = {
-    "vk": {
-        "api_base_url": "https://api.vk.com/method",
-        "api_version": "5.199",
-        "auth_type": "oauth",
-        "oauth_base_url": "https://id.vk.ru",
-        "oauth_token_url": "https://id.vk.ru/oauth2/auth",
-        "redirect_uri": "http://localhost/api/v1/social/callback",
-        "category": "social",
-        "data_boundary": "cloud",
-        "capabilities": ["groups.getById", "wall.get", "newsfeed.search"],
-        "write_capabilities": [],
-    },
-    "telegram": {
-        "api_base_url": "https://api.telegram.org",
-        "auth_type": "bot",
-        "category": "social",
-        "data_boundary": "cloud",
-        "capabilities": ["channels.history", "dialogs.list", "messages.search"],
-        "write_capabilities": ["bot.digest.send"],
-    },
-    "email": {
-        "api_base_url": "https://imap.yandex.ru",
-        "auth_type": "imap_smtp",
-        "category": "mail",
-        "data_boundary": "company",
-        "capabilities": ["mailbox.folder.search", "message.thread.read", "attachment.extract"],
-        "write_capabilities": ["outbox.approved.send"],
-    },
-    "bitrix24": {
-        "api_base_url": "https://oauth.bitrix.info/rest",
-        "auth_type": "webhook_oauth",
-        "category": "crm",
-        "data_boundary": "company",
-        "capabilities": ["crm.deal.list", "crm.contact.list", "crm.company.list", "disk.folder.getchildren"],
-        "write_capabilities": ["crm.timeline.comment.add", "crm.deal.update"],
-    },
-    "onec": {
-        "api_base_url": "https://1c.company.local/erp/odata/standard.odata",
-        "auth_type": "odata_basic",
-        "category": "erp",
-        "data_boundary": "company",
-        "capabilities": [
-            "Catalog_Контрагенты",
-            "Document_ЗаказПоставщику",
-            "Document_СчетНаОплату",
-            "InformationRegister_ЦеныНоменклатуры",
-        ],
-        "write_capabilities": ["Document_ЗаказПоставщику.Post"],
-    },
-    "yandex_disk": {
-        "api_base_url": "https://cloud-api.yandex.net/v1/disk",
-        "auth_type": "oauth_webdav",
-        "category": "cloud_drive",
-        "data_boundary": "cloud",
-        "capabilities": ["disk.resources.list", "disk.resources.download", "document.revision.ingest"],
-        "write_capabilities": [],
-    },
-    "mailru_cloud": {
-        "api_base_url": "https://webdav.cloud.mail.ru",
-        "auth_type": "webdav_app_password",
-        "category": "cloud_drive",
-        "data_boundary": "cloud",
-        "capabilities": ["webdav.propfind.list", "webdav.file.download", "document.revision.ingest"],
-        "write_capabilities": [],
-    },
-    "local_gateway": {
-        "api_base_url": "https://gateway.local/v1",
-        "auth_type": "mtls_paired",
-        "category": "gateway",
-        "data_boundary": "local_only",
-        "capabilities": ["folder.canonical.read", "file.hash.verify"],
-        "write_capabilities": [],
-    },
-}
 
 
 def platform_key(value: Any) -> str:
     return str(getattr(value, "db_value", value)).lower()
 
 
-def bootstrap_params() -> dict[str, dict]:
-    """Return a deep copy of the bootstrap map.
+def _vk_redirect_uri() -> str:
+    try:
+        from app.core.config import settings
 
-    Creation defaults and migration defaults must come from one place: a second
-    hand-maintained copy is how the OAuth keys went missing from 0120.
-    """
-    return deepcopy(_BOOTSTRAP)
+        uri = getattr(settings, "VK_REDIRECT_URI", None)
+        if isinstance(uri, str) and uri.strip():
+            return uri.strip()
+    except Exception:
+        pass
+    return "http://localhost/api/v1/social/callback"
 
 
-def initial_platform_params(kind: Any, params: dict | None = None) -> dict:
-    """Materialize creation defaults once, preserving all supplied custom keys."""
+def catalog_platform_config(kind: Any) -> dict[str, Any]:
+    """Build non-secret platform configuration from the code-owned catalog."""
+    key = platform_key(kind)
+    provider = PLATFORM_PROVIDERS.get(key) or PROVIDERS.get(key)
+    if provider is None or not provider.api_base_url:
+        return {}
+    result: dict[str, Any] = {
+        "api_base_url": provider.api_base_url,
+        "auth_type": provider.auth_type,
+        "category": provider.category_key,
+        "data_boundary": provider.data_boundary,
+    }
+    if provider.api_version:
+        result["api_version"] = provider.api_version
+    if provider.oauth_base_url:
+        result["oauth_base_url"] = provider.oauth_base_url
+    if provider.oauth_token_url:
+        result["oauth_token_url"] = provider.oauth_token_url
+    if key == "vk":
+        result["redirect_uri"] = _vk_redirect_uri()
+    return result
+
+
+def bootstrap_params() -> dict[str, dict[str, Any]]:
+    """Return a deep copy of the catalog platform configuration map."""
+    return {key: catalog_platform_config(key) for key in PLATFORM_PROVIDERS}
+
+
+def initial_platform_params(kind: Any, params: dict | None = None) -> dict[str, Any]:
+    """Materialize catalog defaults for `kind`, applying any explicit test overrides."""
     if params is not None and not isinstance(params, dict):
         raise PlatformConfigurationError("platform_params_must_be_object")
-    result = deepcopy(_BOOTSTRAP.get(platform_key(kind), {}))
+    result = catalog_platform_config(kind)
     result.update(deepcopy(params or {}))
     return result
 
 
-def require_platform_param(platform: Any, key: str) -> str:
-    """Read the persisted JSON, rejecting incomplete config before any request."""
+def _resolve_platform_kind(platform: Any, default_kind: str | None = None) -> str:
+    if isinstance(platform, str):
+        return platform_key(platform)
+    for attr in ("platform_type", "name"):
+        val = getattr(platform, attr, None)
+        if val is not None:
+            key = platform_key(val)
+            if key in PLATFORM_PROVIDERS or key in PROVIDERS:
+                return key
+    if default_kind:
+        return platform_key(default_kind)
+    return ""
+
+
+def require_platform_param(platform: Any, key: str, *, default_kind: str | None = None) -> str:
+    """Read a required constant from the connector catalog for an active platform."""
     if getattr(platform, "is_active", True) is not True:
         raise PlatformConfigurationError("platform_inactive")
-    return require_config_param(getattr(platform, "params", None), key)
+    kind = _resolve_platform_kind(platform, default_kind=default_kind)
+    if not kind:
+        raise PlatformConfigurationError("platform_configuration_missing")
+    return require_config_param(catalog_platform_config(kind), key)
 
 
 def require_config_param(params: dict | None, key: str) -> str:
-    """Validate one value from a previously loaded JSON snapshot."""
+    """Validate one value from a configuration dictionary."""
     value = params.get(key) if isinstance(params, dict) else None
     if not isinstance(value, str) or not value.strip():
         raise PlatformConfigurationError("platform_configuration_missing")
@@ -143,8 +116,8 @@ def require_config_param(params: dict | None, key: str) -> str:
     return value
 
 
-async def load_platform_config(kind: str) -> dict:
-    """Fresh shared catalog read; no per-user variants, cache or env overlay."""
+async def load_platform_config(kind: str) -> dict[str, Any]:
+    """Read catalog constants for an active platform from app.integrations.catalog."""
     from app.models import Platform
     from app.types import PlatformType
 
@@ -155,9 +128,10 @@ async def load_platform_config(kind: str) -> dict:
     if len(rows) != 1:
         raise PlatformConfigurationError("platform_catalog_not_unique")
     platform = rows[0]
-    api_base = require_platform_param(platform, "api_base_url")
-    result = dict(platform.params)
-    result["api_base_url"] = api_base
-    if kind == "vk":
-        result["api_version"] = require_platform_param(platform, "api_version")
+    if getattr(platform, "is_active", True) is not True:
+        raise PlatformConfigurationError("platform_inactive")
+    result = catalog_platform_config(platform_type)
+    result["api_base_url"] = require_config_param(result, "api_base_url")
+    if platform_key(platform_type) == "vk":
+        result["api_version"] = require_config_param(result, "api_version")
     return result

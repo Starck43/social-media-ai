@@ -1,4 +1,4 @@
-"""Versioned product grants, independent of providers and existing resource limits."""
+"""Versioned static plan -> capability and daily quota catalog."""
 
 from dataclasses import dataclass, field
 
@@ -11,12 +11,17 @@ class PlanGrant:
     daily_quotas: dict[str, int] = field(default_factory=dict)
 
 
-# Deliberately no product packaging yet. Unknown capabilities still fail closed.
-PLAN_CATALOG = {name: PlanGrant(("*",)) for name in ("starter", "pro", "business")}
+PLAN_CATALOG = {
+    "starter": PlanGrant(("connector.vk.read", "connector.telegram.read")),
+    "pro": PlanGrant(("connector.vk.read", "connector.vk.search", "connector.telegram.read")),
+    "business": PlanGrant(("*",)),
+}
 
 
 def grants_capability(pattern: str, capability: str) -> bool:
-    """Only exact keys, '*' and namespace suffix wildcards are supported."""
-    return pattern == "*" or pattern == capability or (
-        pattern.endswith(".*") and capability.startswith(pattern[:-1])
-    )
+    if pattern == "*":
+        return True
+    if pattern.endswith(".*"):
+        prefix = pattern[:-1]
+        return capability.startswith(prefix) and len(capability) > len(prefix)
+    return pattern == capability

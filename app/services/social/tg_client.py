@@ -26,6 +26,8 @@ MODE_AUTO = "auto"  # Personal pull requires explicit new-store grant; no fallba
 class TelegramClient(BaseClient):
     """Bot API push/sending plus normalization, never a personal pull permit."""
 
+    default_platform_key: str | None = "telegram"
+
     async def collect_data(self, source: Source, content_type: str = "posts") -> list[Any] | list[dict | None]:
         """L1 no-op only; personal history requires the guarded collector path."""
         if is_bot_push(source.params):
@@ -361,7 +363,7 @@ class TelegramClient(BaseClient):
 
             from app.services.social.platform_config import require_platform_param
 
-            api_base = require_platform_param(self.platform, "api_base_url")
+            api_base = require_platform_param(self.platform, "api_base_url", default_kind="telegram")
             timeout = settings.TELEGRAM_REQUEST_TIMEOUT
             async with httpx.AsyncClient() as client:
                 resp = await client.post(

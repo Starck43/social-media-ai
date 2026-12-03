@@ -49,6 +49,23 @@ async def connection_authorize(request: Request, platform: str, next: str = ""):
     if tenant_id is None or user_id is None:
         add_flash(request, "error", "Нет активного workspace — выберите workspace и повторите")
         return RedirectResponse(BACK, status_code=302)
+    tenant = getattr(request.state, "tenant", None)
+    if hasattr(request.state, "tenant") and (tenant is None or hasattr(tenant, "plan")):
+        from app.integrations.catalog.task_capabilities import connector_product_capabilities
+        from app.services.tenancy.entitlements import decide
+
+        required_caps = connector_product_capabilities(platform)
+        if required_caps:
+            decision = decide(tenant, required_caps)
+            if not decision.allowed:
+                missing = ", ".join(item["capability"] for item in decision.denials)
+                plan_label = getattr(tenant, "plan", None) or "текущем"
+                add_flash(
+                    request,
+                    "error",
+                    f"{spec.title}: подключение недоступно на тарифе «{plan_label}» (требуется {missing}).",
+                )
+                return RedirectResponse(BACK, status_code=302)
 
     if platform == "vk":
         from app.services.social.platform_config import PlatformConfigurationError

@@ -38,16 +38,11 @@ async def action_world(personal_world):
 
 
 def _make_platform(kind: PlatformType = PlatformType.VK) -> Platform:
-    """Unsaved catalog object for client-level dry runs.
-
-    The catalog allows one row per type, so a per-test name is meaningless; the
-    bootstrap params are materialized the same way a created row would be.
-    """
+    """Unsaved catalog object for client-level dry runs."""
     return Platform(
         name=kind.db_value,
         platform_type=kind.db_value,
         base_url="https://vk.com" if kind is PlatformType.VK else "https://t.me",
-        params={},
     )
 
 

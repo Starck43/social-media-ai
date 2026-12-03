@@ -888,7 +888,7 @@ def _page_size(limit: int) -> int:
 def _api_version(client: VKClient) -> str:
     from app.services.social.platform_config import require_platform_param
 
-    return require_platform_param(client.platform, "api_version")
+    return require_platform_param(client.platform, "api_version", default_kind="vk")
 
 
 def _source_type(source: Any) -> SourceType:

@@ -43,6 +43,19 @@ async def vk_oauth_start(request: Request):
     user_id = getattr(getattr(request.state, "api_user", None), "id", None)
     if tenant_id is None or user_id is None:
         raise HTTPException(status_code=403, detail="No active workspace")
+    tenant = getattr(request.state, "tenant", None)
+    if tenant is None:
+        from app.models.managers.tenant_manager import tenants
+
+        tenant = await tenants.get(id=tenant_id)
+    from app.integrations.catalog.task_capabilities import connector_product_capabilities
+    from app.services.tenancy.entitlements import decide
+
+    required_caps = connector_product_capabilities("vk")
+    if required_caps:
+        decision = decide(tenant, required_caps)
+        if not decision.allowed:
+            raise HTTPException(status_code=403, detail=decision.to_dict())
     try:
         url = await build_authorize_url(tenant_id, user_id=user_id)
     except PlatformConfigurationError:

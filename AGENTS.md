@@ -60,7 +60,8 @@ reading.
   [delegation](docs/process/COLLABORATION.md#delegation) and
   [tests](docs/process/COLLABORATION.md#tests); persist the evidence, then stop
   owned child sessions.
-- Closeout: remove own scratch files, inventory branches and worktrees, and apply
+- Closeout: remove own scratch files, stop background processes your session
+  started, inventory branches and worktrees, and apply
   [safe cleanup](docs/process/COLLABORATION.md#git-and-cleanup). Cleanup failure
   never reopens accepted work.
 - English code/docs, brief Russian reports, Black/isort line 120. Never commit

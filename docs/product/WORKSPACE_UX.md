@@ -84,11 +84,11 @@ editor), brief (attention items).
    and cancel ([../audit/p20-t04.md](../audit/p20/p20-t04.md)).
 4. «Материалы» — citations/evidence of the last answer and attachments.
 
-**Chat dock.** «Спросить агента» uses the global conversation with an object context chip. On task cards, the separate «Поручить агенту» link opens a right-hand drawer for that specific task for open work, including scenario configuration, subject to workspace AI and task access. Both surfaces render messages and the composer through the same chat component. [P22 conversation contract](UNIVERSAL_TASKS.md#task-conversations)
+**Chat dock.** «Спросить агента» uses the global conversation with an object context chip and page-specific question suggestions (such as Today priorities, overdue tasks, and unanswered threads). On task cards, the separate «Поручить агенту» link opens a right-hand drawer for that specific task for open work without an attached scenario, subject to workspace AI and task access. Both surfaces render messages and the composer through the same chat component. [P22 conversation contract](UNIVERSAL_TASKS.md#task-conversations)
 
 ## Today page
 
-The [desktop prototype](prototypes/workspace.html) defines the P22 layout. The brief links connection warnings to the recovery controls below. «Собрано за последние 24 часа» shows observed run outcomes in a rolling window. The daily plan links deadlines and external calendar events with «Открыть →». Personal tasks completed today stay visible with muted, struck-through titles. «Ждут ответа» opens a reply drawer. A pending agent action shows its result and «Согласовать» opens the exact recipient and payload before confirmation. Settings and reauthorization links follow the viewer’s grants.
+The [desktop prototype](prototypes/workspace.html) defines the P22 layout. «Подключения» reflects real VK, Telegram and Email connection statuses and links warnings to recovery controls in Settings. «Собрано за последние 24 часа» shows observed run outcomes in a rolling window. The daily plan links deadlines and external calendar events with «Открыть →». Personal tasks completed today stay visible with muted, struck-through titles. «Ждут ответа» opens a reply drawer. A pending agent action shows its result and «Согласовать» opens the exact recipient and payload before confirmation. Settings and reauthorization links follow the viewer’s grants.
 
 **Attention item projection** (read-time, no copy): provider and kind,
 authoritative reference and route, redacted title, reason, recommended priority

@@ -59,7 +59,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P22-T21](docs/tasks/p22-t21.md) Budget and compact agent conversation context — **TODO** · unassigned · `codex resume 01a21254-6a51-7bb1-a259-488699b97b91` · `P2` · `C4`
 - [P22-T26](docs/tasks/p22-t26.md) Priority rules: sender standing and deadline pressure — **TODO** · unassigned · — · `P2` · `C3`
 - [P22-T27](docs/tasks/p22-t27.md) Connector settings live in the catalog, not in `Platform.params` — **TODO** · unassigned · — · `P2` · `C4`
-- [P22-T39](docs/tasks/p22-t39.md) Retire the legacy `/web/planner` page in favor of the task hub — **IN_PROGRESS** · free-pi executor · `free-pi resume 01a23792-c2cd-76da-9ebf-46209bd01919` · `P2` · `C2`
+- [P22-T39](docs/tasks/p22-t39.md) Retire the legacy `/web/planner` page in favor of the task hub — **READY** · free-pi executor · `free-pi resume 01a23792-c2cd-76da-9ebf-46209bd01919` · `P2` · `C2`
 
 Registered tooling follow-ups (not phase work; repo-level hygiene):
 

@@ -161,11 +161,13 @@
         const selectedOption = picker.querySelector(`[data-popover-option="${CSS.escape(value)}"]`);
         const trigger = picker.querySelector("[data-popover-trigger]");
         const labelEl = picker.querySelector("[data-popover-label]");
+        const previousLabel = labelEl?.textContent;
+        const previousClass = trigger?.className;
         if (labelEl && selectedOption) {
-            labelEl.textContent =
-                selectedOption.getAttribute("data-pill-display") ||
-                selectedOption.querySelector("[data-popover-option-label]")?.textContent ||
-                value;
+            const displayLabel = selectedOption.getAttribute("data-pill-display") ||
+                selectedOption.querySelector("[data-popover-option-label]")?.textContent || value;
+            // The shell writes its generic label after dispatching this input event.
+            queueMicrotask(() => { labelEl.textContent = displayLabel; });
         }
         if (trigger && field) {
             const prefix = `task-hub-${field}--`;
@@ -176,6 +178,7 @@
         }
         const wasDirtyBeforePill = isFormDirty();
         const formInput = document.querySelector(`[data-pill-input="${CSS.escape(field)}"]`);
+        const previousValue = formInput?.value;
         if (formInput) formInput.value = value;
         if (field === "visibility") syncCollaboratorsVisibility(value);
         const csrfInput = document.querySelector('#task-edit input[name="_csrf"], input[name="_csrf"]');
@@ -183,6 +186,10 @@
         const cardRoot = document.querySelector("[data-task-card]");
         const currentVersion = versionInput?.value || cardRoot?.getAttribute("data-task-version") || "";
         if (taskId && csrfInput?.value && currentVersion) {
+            const pillTriggers = document.querySelectorAll("[data-pill-field] [data-popover-trigger]");
+            pillTriggers.forEach((button) => { button.disabled = true; });
+            let errorEl = document.querySelector("[data-pill-error]");
+            if (errorEl) errorEl.remove();
             try {
                 const body = new URLSearchParams({
                     _csrf: csrfInput.value,
@@ -192,6 +199,7 @@
                 });
                 const res = await fetch(`/web/tasks/${taskId}/field`, { method: "POST", body });
                 const data = await res.json();
+                if (!res.ok || !data?.ok || !data.version) throw new Error("pill_save_failed");
                 if (res.ok && data?.ok && data.version) {
                     document
                         .querySelectorAll('input[name="expected_version"]')
@@ -206,7 +214,23 @@
                         window.parent.postMessage({ type: "task-editor-saved" }, window.location.origin);
                     }
                 }
-            } catch (_) {}
+            } catch (_) {
+                hidden.value = previousValue || "";
+                if (formInput) formInput.value = previousValue || "";
+                if (labelEl) labelEl.textContent = previousLabel || "";
+                if (trigger) trigger.className = previousClass || "";
+                picker.querySelectorAll("[data-popover-option]").forEach((option) => {
+                    option.setAttribute("aria-selected", String(option.dataset.popoverOption === previousValue));
+                });
+                if (field === "visibility") syncCollaboratorsVisibility(previousValue);
+                errorEl = document.createElement("p");
+                errorEl.dataset.pillError = "";
+                errorEl.setAttribute("role", "alert");
+                errorEl.textContent = "Не удалось сохранить изменение. Обновите карточку и повторите.";
+                picker.parentElement.append(errorEl);
+            } finally {
+                pillTriggers.forEach((button) => { button.disabled = false; });
+            }
         }
     });
 

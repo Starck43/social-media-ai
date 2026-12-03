@@ -37,7 +37,7 @@ def _common_ctx():
     from tests.unit_web.test_p22_t40_task_ux_and_today_connections import _common_ctx as shell_context
 
     return {
-        **shell_context(),
+        **{key: value for key, value in shell_context().items() if key not in {"current_actor_id", "can_assist"}},
         "user": NS(id=8, username="starck", role=NS(name="owner", label="Owner"), has_admin_access=lambda: False),
         "tenant": NS(id=1, name="Workspace", timezone="Europe/Moscow"),
         "perms": NS(
@@ -307,7 +307,7 @@ async def test_p22_t41_field_and_pause_endpoints(monkeypatch):
 
 
 def test_p22_t41_browser_listbox_pills_pause_card_and_schedule_gating():
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import expect, sync_playwright
 
     env = _templates()
     field_calls: list[dict] = []
@@ -386,6 +386,12 @@ def test_p22_t41_browser_listbox_pills_pause_card_and_schedule_gating():
             parsed = {k: v[0] for k, v in parse_qs(raw, keep_blank_values=True).items()}
             if self.path == "/web/tasks/9/field":
                 field_calls.append(parsed)
+                if parsed.get("value") == "low":
+                    self.send_response(409)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"error":"conflict"}')
+                    return
                 state["priority"] = parsed.get("value", state["priority"])
                 state["version"] += 1
                 payload = (
@@ -424,6 +430,13 @@ def test_p22_t41_browser_listbox_pills_pause_card_and_schedule_gating():
             page.wait_for_timeout(150)
             assert field_calls and field_calls[0]["value"] == "high"
             assert "Высокий приоритет" in page.locator("#task-pill-priority-trigger").text_content()
+
+            # A rejected save restores the persisted pill and exposes the failure.
+            page.locator("#task-pill-priority-trigger").click()
+            page.locator('#task-pill-priority-popover [data-popover-option="low"]').click()
+            expect(page.locator("[data-pill-error]")).to_be_visible()
+            expect(page.locator("#task-pill-priority-trigger")).to_contain_text("Высокий приоритет")
+            assert page.locator('[data-pill-input="priority"]').input_value() == "high"
 
             # 2. Inline pause card in Управление tab submits comment & shows pause entry
             page.locator("[data-pause-toggle]").click()

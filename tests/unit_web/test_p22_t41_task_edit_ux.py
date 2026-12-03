@@ -455,7 +455,7 @@ def test_p22_t41_browser_listbox_pills_pause_card_and_schedule_gating():
 
             # 3. Wizard schedule gating: without scenario, step="scenario" hides "Далее" and shows submit preview
             page.goto(f"http://127.0.0.1:{port}/web/tasks/new", wait_until="load")
-            page.locator('[data-task-go="type"]').click()
+            page.get_by_role("button", name="Мастер настройки", exact=True).click()
             page.locator('input[name="task_type"][value="social"]').check()
             page.locator('[data-task-step="type"] [data-task-next]').click()
             page.locator('input[name="platform"][value="vk"]').check()

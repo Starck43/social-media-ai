@@ -49,6 +49,7 @@ def _common_ctx():
         ),
         "tabs": (("tasks", "Задачи", "/web/tasks"),),
         "active_tab": "tasks",
+        "mobile_nav": [],
         "section": "tasks",
         "csrf": "test-csrf",
         "request": NS(query_params={}),

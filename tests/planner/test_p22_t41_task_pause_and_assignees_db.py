@@ -126,18 +126,27 @@ async def test_pause_comment_disables_schedule_and_resumes_on_start(workspace, v
         with workspace.scope():
             task_id = await _publish_social_task(p22_t41_client, own, title="Paused Scenario Task", scenario=True)
 
+            current = await task_service.get(task_id)
             # Empty pause comment fails closed
             with pytest.raises(ValueError, match="invalid_pause_comment"):
-                await task_hub.pause_task(task_id, expected_version=2, comment="   ")
+                await task_hub.pause_task(task_id, expected_version=current.version, comment="   ")
 
             # Stale version fails closed
             with pytest.raises(PlannerConflict):
-                await task_hub.pause_task(task_id, expected_version=1, comment="Stale")
+                await task_hub.pause_task(task_id, expected_version=current.version - 1, comment="Stale")
 
             # Valid pause saves comment, actor, timestamp, and disables active trigger
-            paused = await task_hub.pause_task(
-                task_id, expected_version=2, comment="Ожидаем данные клиента", pause_schedule=True
+            response = await p22_t41_client.post(
+                f"/web/tasks/{task_id}/pause",
+                data={
+                    "_csrf": "test-form-token",
+                    "expected_version": str(current.version),
+                    "comment": "Ожидаем данные клиента",
+                    "pause_schedule": "yes",
+                },
             )
+            assert response.status_code == 303
+            paused = await task_service.get(task_id)
             assert paused.paused_by_user_id == workspace.user.id
             assert paused.pause_comment == "Ожидаем данные клиента"
             assert paused.paused_at is not None
@@ -215,25 +224,24 @@ async def test_workspace_owner_default_assignee_and_co_assignees(workspace, p22_
             # Private visibility with co-assignees fails closed
             refused = await p22_t41_client.post(
                 "/web/tasks/new",
-                data=[
-                    ("_csrf", "test-form-token"),
-                    ("title", "Private task"),
-                    ("visibility", "private"),
-                    ("collaborator_ids", str(co1_id)),
-                ],
+                data={
+                    "_csrf": "test-form-token",
+                    "title": "Private task",
+                    "visibility": "private",
+                    "collaborator_ids": str(co1_id),
+                },
             )
             assert refused.status_code == 422
 
             # Shared visibility defaults assignee to owner and saves multiple co-assignees
             created = await p22_t41_client.post(
                 "/web/tasks/new",
-                data=[
-                    ("_csrf", "test-form-token"),
-                    ("title", "Team task with co-assignees"),
-                    ("visibility", "shared"),
-                    ("collaborator_ids", str(co1_id)),
-                    ("collaborator_ids", str(co2_id)),
-                ],
+                data={
+                    "_csrf": "test-form-token",
+                    "title": "Team task with co-assignees",
+                    "visibility": "shared",
+                    "collaborator_ids": [str(co1_id), str(co2_id)],
+                },
                 follow_redirects=False,
             )
             assert created.status_code == 303
@@ -257,15 +265,15 @@ async def test_workspace_owner_default_assignee_and_co_assignees(workspace, p22_
             # Update via /edit keeps co1, removes co2
             edited = await p22_t41_client.post(
                 f"/web/tasks/{task_id}/edit",
-                data=[
-                    ("_csrf", "test-form-token"),
-                    ("expected_version", str(saved.version)),
-                    ("title", "Team task updated"),
-                    ("visibility", "shared"),
-                    ("assignee_id", str(workspace.user.id)),
-                    ("collaborators_present", "1"),
-                    ("collaborator_ids", str(co1_id)),
-                ],
+                data={
+                    "_csrf": "test-form-token",
+                    "expected_version": str(saved.version),
+                    "title": "Team task updated",
+                    "visibility": "shared",
+                    "assignee_id": str(workspace.user.id),
+                    "collaborators_present": "1",
+                    "collaborator_ids": str(co1_id),
+                },
                 follow_redirects=False,
             )
             assert edited.status_code == 303
@@ -474,3 +482,31 @@ async def test_postpone_moves_every_deadline_to_tomorrow_in_task_timezone(worksp
             assert moved.due_at == expected_at
             assert moved.due_date == expected_day
             assert moved.version == task.version + 1
+
+
+async def test_quick_pills_persist_and_reject_stale_versions(workspace, p22_t41_client):
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Editable pills"))
+        version = task.version
+        for field, value in (("priority", "high"), ("visibility", "shared"), ("status", "in_progress")):
+            response = await p22_t41_client.post(
+                f"/web/tasks/{task.id}/field",
+                data={"_csrf": "test-form-token", "expected_version": str(version), "field": field, "value": value},
+            )
+            assert response.status_code == 200
+            version = response.json()["version"]
+            saved = await task_service.get(task.id)
+            assert getattr(saved, field) == value
+            assert saved.version == version
+        stale = await p22_t41_client.post(
+            f"/web/tasks/{task.id}/field",
+            data={
+                "_csrf": "test-form-token",
+                "expected_version": str(task.version),
+                "field": "priority",
+                "value": "low",
+            },
+        )
+        assert stale.status_code == 409
+        saved = await task_service.get(task.id)
+        assert saved.priority == "high" and saved.version == version

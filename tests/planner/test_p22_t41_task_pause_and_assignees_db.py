@@ -21,7 +21,7 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import PersonalBillingAccount, Source, Task, TenantUser, User, WorkspaceRole
+from app.models import PersonalBillingAccount, PlatformRole, Source, Task, TenantUser, User, WorkspaceRole
 from app.models.planner import TaskParticipant, TaskTrigger
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.tasks import PlannerConflict
@@ -82,7 +82,9 @@ async def _publish_social_task(
             },
         )
         assert created.status_code == 200
-        scenario_id = re.search(r'<option value="(\d+)" selected>', created.text).group(1)
+        scenario_id = re.search(
+            r'<option value="(\d+)" selected>' + re.escape(f"{title} scenario") + "</option>", created.text
+        ).group(1)
         form.update(scenario_id=scenario_id, pay_with_own_account="yes")
     preview = await client.post("/web/tasks/new", data=form)
     assert preview.status_code == 200
@@ -166,16 +168,19 @@ async def test_pause_comment_disables_schedule_and_resumes_on_start(workspace, v
 async def test_workspace_owner_default_assignee_and_co_assignees(workspace, p22_t41_client):
     async with async_session_maker() as session, session.begin():
         analyst_role_id = await session.scalar(select(WorkspaceRole.id).where(WorkspaceRole.codename == "analyst"))
+        user_role_id = await session.scalar(select(PlatformRole.id).where(PlatformRole.codename == "user"))
         co1 = User(
             username=f"p22_t41_co1_{workspace.tenants[0].id}",
             email=f"p22_t41_co1_{workspace.tenants[0].id}@example.test",
             hashed_password="synthetic",
+            role_id=user_role_id,
             is_active=True,
         )
         co2 = User(
             username=f"p22_t41_co2_{workspace.tenants[0].id}",
             email=f"p22_t41_co2_{workspace.tenants[0].id}@example.test",
             hashed_password="synthetic",
+            role_id=user_role_id,
             is_active=True,
         )
         session.add_all([co1, co2])
@@ -316,10 +321,8 @@ async def test_failed_collaborator_create_leaves_no_orphan_task(workspace, p22_t
         )
         assert response.status_code == 422
         async with async_session_maker() as session:
-            orphan = await session.scalar(
-                select(Task.id).where(Task.tenant_id == workspace.tenants[0].id, Task.title == title)
-            )
-        assert orphan is None
+            rows = list(await session.scalars(select(Task).where(Task.tenant_id == workspace.tenants[0].id)))
+        assert title not in [task_service.project(row).title for row in rows]
 
 
 @pytest.mark.parametrize(

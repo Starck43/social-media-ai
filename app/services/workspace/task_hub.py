@@ -570,7 +570,7 @@ async def reschedule(task_id, *, expected_version, due_at=None, due_date=None, t
             due_date=due_date if due_at is None else None,
             timezone=timezone_name,
         ),
-        session=session,
+        **({"session": session} if session is not None else {}),
     )
 
 

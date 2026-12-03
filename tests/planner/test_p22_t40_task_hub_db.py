@@ -77,7 +77,7 @@ async def test_hydrated_task_list_and_card_gate_delegate_by_scenario_only(
                 "/web/tasks/new", data={"_csrf": "test-form-token", "title": "Manual DB task"}
             )
             assert plain_created.status_code == 303
-            plain_id = int(plain_created.headers["location"].rsplit("/", 1)[1])
+            plain_id = int(plain_created.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
 
             # 2. Scheduled social collection task WITHOUT scenario -> has_scenario=False, delegable=True
             sched_preview = await p22_t40_client.post(
@@ -98,7 +98,7 @@ async def test_hydrated_task_list_and_card_gate_delegate_by_scenario_only(
                 },
             )
             assert sched_pub.status_code == 303
-            sched_id = int(sched_pub.headers["location"].rsplit("/", 1)[1])
+            sched_id = int(sched_pub.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
 
             # 3. Task WITH scenario attached -> has_scenario=True, delegable=False
             sc_created = await p22_t40_client.post(

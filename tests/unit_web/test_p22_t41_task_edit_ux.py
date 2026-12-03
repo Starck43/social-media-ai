@@ -41,7 +41,11 @@ def _common_ctx():
         "user": NS(id=8, username="starck", role=NS(name="owner", label="Owner"), has_admin_access=lambda: False),
         "tenant": NS(id=1, name="Workspace", timezone="Europe/Moscow"),
         "perms": NS(
-            can=lambda *_a: True, can_manage_workspace=lambda *_a: False, is_owner=True, workspace_role="owner"
+            can=lambda *_a: True,
+            can_manage_workspace=lambda *_a: False,
+            is_owner=True,
+            workspace_role="owner",
+            can_open_chat=False,
         ),
         "tabs": (("tasks", "Задачи", "/web/tasks"),),
         "active_tab": "tasks",

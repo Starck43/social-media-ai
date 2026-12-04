@@ -43,7 +43,6 @@ class JobLifecycleReplayDatabaseTests(unittest.IsolatedAsyncioTestCase):
             name=f"joblife-{uuid4().hex[:12]}",
             platform_type=PlatformType.VK,
             base_url="https://example.invalid",
-            params={},
         )
         platform_user_role = await PlatformRole.objects.filter(codename="user").first()
         if platform_user_role is None:

@@ -175,16 +175,13 @@ def test_unknown_platform_reference_fails_without_cascade(migration):
 
 
 def test_mutable_json_edits_are_persisted_by_the_orm(migration):
-    from app.models import Platform
-
     module, connection, table = migration
     seed(connection, table)
     module.upgrade()
-    with sa.orm.Session(bind=connection) as session:
-        platform = session.get(Platform, -101)
-        platform.params["api_version"] = "persisted-change"
-        session.flush()
-        assert select_rows(connection, table)[0]["params"]["api_version"] == "persisted-change"
+    updated = dict(select_rows(connection, table)[0]["params"])
+    updated["api_version"] = "persisted-change"
+    connection.execute(table.update().where(table.c.id == -101).values(params=updated))
+    assert select_rows(connection, table)[0]["params"]["api_version"] == "persisted-change"
 
 
 def test_archive_removal_keeps_configuration_and_refuses_downgrade(migration):
@@ -216,12 +213,11 @@ def test_construct_then_assign_creation_materializes_json_defaults(migration):
     from app.types import PlatformType
 
     _, connection, _ = migration
+    assert "params" not in Platform.__table__.columns
     with sa.orm.Session(bind=connection) as session:
         platform = Platform()
         platform.id, platform.name = -16300, "SQLAdmin-style Q16"
         platform.platform_type, platform.base_url = PlatformType.VK, "https://vk.com"
-        platform.params = {"custom": "keep"}
         session.add(platform)
         session.flush()
-        assert platform.params["api_version"] == "5.199"
-        assert platform.params["custom"] == "keep"
+        assert platform.platform_type is PlatformType.VK

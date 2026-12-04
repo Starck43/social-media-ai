@@ -1,12 +1,18 @@
 """Connector-owned product capability declarations and requirement derivation.
 
-These are subscription rights, not provider API scopes or credential grants.
+These are subscription rights declared in `app.integrations.catalog.task_capabilities`,
+not provider API scopes or credential grants.
 """
 
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-CAPABILITIES = frozenset({"connector.vk.read", "connector.vk.search", "connector.telegram.read"})
+from app.integrations.catalog.task_capabilities import (
+    PRODUCT_CAPABILITIES,
+    declared_product_capability,
+)
+
+CAPABILITIES = PRODUCT_CAPABILITIES
 
 
 def _value(value: Any) -> str:
@@ -19,8 +25,10 @@ def source_capabilities(sources: Iterable[Any]) -> set[str]:
         platform_row = getattr(source, "platform", None)
         platform = _value(getattr(platform_row, "platform_type", platform_row))
         operation = "search" if platform == "vk" and _value(source.source_type) == "search" else "read"
-        # Unknown adapters intentionally produce an unregistered key (fail closed).
-        required.add(f"connector.{platform or 'unknown'}.{operation}")
+        declared = declared_product_capability(platform, operation)
+        # Unknown adapters without a catalog capability fail closed with an unregistered key.
+        unknown_platform = platform or "unknown"
+        required.add(declared if declared is not None else f"connector.{unknown_platform}.{operation}")
     return required
 
 
@@ -36,9 +44,13 @@ def intent_capabilities(payload: Mapping[str, Any], *, fallback_platform: str = 
     if "vk" in platforms and (
         collection.queries or (discovery.queries and (discovery.people or discovery.communities))
     ):
-        required.add("connector.vk.search")
+        search_cap = declared_product_capability("vk", "search")
+        if search_cap:
+            required.add(search_cap)
     # A discovery can create walls; deny missing read rights before doing searches.
     if discovery.queries and (discovery.people or discovery.communities):
         if "vk" in platforms:
-            required.add("connector.vk.read")
+            read_cap = declared_product_capability("vk", "read")
+            if read_cap:
+                required.add(read_cap)
     return required

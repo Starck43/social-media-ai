@@ -65,11 +65,18 @@ class Provider:
     source_url: str = ""
     description: str = ""
     category: str = ""
+    category_key: str = ""
     icon_asset: str = ""
     availability: str = "unavailable"  # personal | mail_check | workspace_health | unavailable
     capabilities: tuple[str, ...] = ()
     setup_hint: str = ""
     auth_protocol: str = ""
+    auth_type: str = ""
+    api_base_url: str = ""
+    api_version: str | None = None
+    oauth_base_url: str | None = None
+    oauth_token_url: str | None = None
+    data_boundary: str = "cloud"
     correspondence: bool = False
 
 
@@ -82,6 +89,7 @@ _MAIL_FIELDS = (
         hint="Создайте отдельный пароль для почтового приложения. Основной пароль от почты не подходит.",
     ),
 )
+
 _CUSTOM_MAIL_FIELDS = (
     Field("account_login", "Адрес электронной почты", kind="email", example="name@example.com"),
     Field(
@@ -91,6 +99,8 @@ _CUSTOM_MAIL_FIELDS = (
         hint="Используйте отдельный пароль приложения или пароль внешнего клиента.",
     ),
 )
+
+
 MAILRU = Provider(
     id="mailru_mail",
     platform="email",
@@ -114,6 +124,7 @@ MAILRU = Provider(
     ),
     source_url="https://help.mail.ru/mail/login/mailer",
 )
+
 YANDEX_MAIL = Provider(
     id="yandex_mail",
     platform="email",
@@ -137,6 +148,7 @@ YANDEX_MAIL = Provider(
     ),
     source_url="https://yandex.ru/support/yandex-360/customers/mail/ru/mail-clients/others",
 )
+
 GMAIL = Provider(
     id="gmail",
     platform="email",
@@ -160,6 +172,7 @@ GMAIL = Provider(
     ),
     source_url="https://support.google.com/accounts/answer/185833",
 )
+
 CUSTOM_MAIL = Provider(
     id="custom_mail",
     platform="email",
@@ -173,6 +186,7 @@ CUSTOM_MAIL = Provider(
         ("send_enabled", False),
     ),
 )
+
 VK = Provider(
     id="vk",
     platform="vk",
@@ -182,18 +196,21 @@ VK = Provider(
         Method("user_token", "Личный токен", (Field("user_token", "Личный токен VK", kind="secret"),)),
     ),
 )
+
 TELEGRAM = Provider(
     id="telegram",
     platform="telegram",
     label="Telegram",
     methods=(Method("session", "Сессия MTProto", (Field("session", "Сессия Telegram", kind="secret"),)),),
 )
+
 YANDEX_DISK = Provider(
     id="yandex_disk",
     platform="yandex_disk",
     label="Яндекс.Диск",
     methods=(Method("oauth_token", "OAuth-токен", (Field("oauth_token", "OAuth-токен Яндекс.Диска", kind="secret"),)),),
 )
+
 MAILRU_CLOUD = Provider(
     id="mailru_cloud",
     platform="mailru_cloud",
@@ -209,6 +226,7 @@ MAILRU_CLOUD = Provider(
         ),
     ),
 )
+
 # Presentation is code-owned. A descriptor, field schema or icon does not
 # authorize a connection or implement a transport. Availability describes the
 # existing route, not health, account permissions or future capabilities.
@@ -234,6 +252,7 @@ BITRIX24_OAUTH_METHOD = OAuthMethod(
         "*.bitrix24.de",
     ),
 )
+
 BITRIX24 = Provider(
     "bitrix24",
     "bitrix24",
@@ -271,111 +290,158 @@ VK = replace(
     VK,
     description="Сбор закрытых сообществ и личной стены, где токен сообщества бессилен",
     category="Социальная платформа",
+    category_key="social",
     correspondence=True,
     icon_asset="icons/providers/vk.svg",
     availability="personal",
     capabilities=("personal_access",),
     setup_hint="Можно вставить личный токен вручную, но он не продлевается — OAuth надёжнее.",
     auth_protocol="VK ID OAuth 2.1 PKCE",
+    auth_type="oauth",
+    api_base_url="https://api.vk.com/method",
+    api_version="5.199",
+    oauth_base_url="https://id.vk.ru",
+    oauth_token_url="https://id.vk.ru/oauth2/auth",
+    data_boundary="cloud",
 )
 TELEGRAM = replace(
     TELEGRAM,
     description="Чтение закрытых чатов и истории, куда бот не добавлен",
     category="Мессенджер / MTProto",
+    category_key="social",
     correspondence=True,
     icon_asset="icons/providers/telegram.svg",
     availability="personal",
     capabilities=("personal_access",),
     setup_hint="Нужен api_id и api_hash с my.telegram.org и файл сессии.",
     auth_protocol="MTProto Session / Bot API",
+    auth_type="bot",
+    api_base_url="https://api.telegram.org",
+    data_boundary="cloud",
 )
 MAILRU = replace(
     MAILRU,
     description="Настройка ящика и проверка входа по IMAP.",
     category="Почтовый коннектор",
+    category_key="mail",
     correspondence=True,
     icon_asset="icons/providers/mailru-mail.svg",
     availability="mail_check",
     capabilities=("save_configuration", "imap_login_check"),
     setup_hint="Создайте отдельный пароль приложения для Почты.",
     auth_protocol="IMAP TLS",
+    auth_type="imap_smtp",
+    api_base_url="https://imap.mail.ru",
+    data_boundary="company",
 )
 YANDEX_MAIL = replace(
     YANDEX_MAIL,
     description="Настройка ящика и проверка входа по IMAP.",
     category="Почтовый коннектор",
+    category_key="mail",
     correspondence=True,
     icon_asset="icons/providers/yandex-mail.svg",
     availability="mail_check",
     capabilities=("save_configuration", "imap_login_check"),
     setup_hint="Разрешите IMAP и создайте пароль приложения.",
     auth_protocol="IMAP TLS",
+    auth_type="imap_smtp",
+    api_base_url="https://imap.yandex.ru",
+    data_boundary="company",
 )
 GMAIL = replace(
     GMAIL,
     description="Настройка Gmail и проверка входа по IMAP.",
     category="Почтовый коннектор",
+    category_key="mail",
     correspondence=True,
     icon_asset="icons/providers/gmail.svg",
     availability="mail_check",
     capabilities=("save_configuration", "imap_login_check"),
     setup_hint="Включите IMAP в Gmail и используйте пароль приложения.",
     auth_protocol="IMAP TLS",
+    auth_type="imap_smtp",
+    api_base_url="https://imap.gmail.com",
+    data_boundary="company",
 )
 CUSTOM_MAIL = replace(
     CUSTOM_MAIL,
     description="Подключение почтового сервиса по IMAP через TLS; адрес сервера определяется по домену ящика.",
     category="Почтовый коннектор",
+    category_key="mail",
     correspondence=True,
     icon_asset="icons/providers/custom-mail.svg",
     availability="mail_check",
     capabilities=("save_configuration", "imap_login_check"),
     setup_hint="Для нестандартного сервера используйте домен, для которого доступен адрес imap.<домен>.",
     auth_protocol="IMAP TLS",
+    auth_type="imap_smtp",
+    api_base_url="https://imap.yandex.ru",
+    data_boundary="company",
 )
 YANDEX_DISK = replace(
     YANDEX_DISK,
     description="Подключение папки Яндекс.Диска для просмотра списка файлов.",
     category="Облачный диск и документы",
+    category_key="cloud_drive",
     icon_asset="icons/providers/yandex-disk.svg",
     setup_hint="Войдите через Яндекс или используйте личный токен на чтение.",
     auth_protocol="OAuth 2.0",
+    auth_type="oauth_webdav",
+    api_base_url="https://cloud-api.yandex.net/v1/disk",
+    data_boundary="cloud",
     source_url="https://yandex.ru/dev/disk/rest/",
 )
 MAILRU_CLOUD = replace(
     MAILRU_CLOUD,
     description="Подключение папки Облака Mail.ru для просмотра списка файлов.",
     category="Облачный диск и документы",
+    category_key="cloud_drive",
     icon_asset="icons/providers/mailru-cloud.svg",
     setup_hint="Войдите с паролем внешнего приложения.",
     auth_protocol="WebDAV",
+    auth_type="webdav_app_password",
+    api_base_url="https://webdav.cloud.mail.ru",
+    data_boundary="cloud",
     source_url="https://id.mail.ru/security",
 )
 BITRIX24 = replace(
     BITRIX24,
     description="Синхронизация с Битрикс24 пока не реализована.",
     category="CRM / Корпоративный портал",
+    category_key="crm",
     icon_asset="icons/providers/bitrix24.svg",
     setup_hint="Форма и транспорт пока недоступны.",
     auth_protocol="REST Webhook (планируется)",
+    auth_type="webhook_oauth",
+    api_base_url="https://oauth.bitrix.info/rest",
+    data_boundary="company",
 )
 ONEC = replace(
     ONEC,
     description="Подключение 1С по публичному HTTPS: OData или HTTP-служба, проверка доступности.",
     category="Учётная система (ERP / 1С)",
+    category_key="erp",
     icon_asset="icons/providers/onec.svg",
     availability="workspace_health",
     capabilities=("health_check",),
     setup_hint="Сначала владелец или администратор разрешает точный домен в пространстве.",
     auth_protocol="HTTPS Basic / OData или HTTP-служба",
+    auth_type="odata_basic",
+    api_base_url="https://1c.company.local/erp/odata/standard.odata",
+    data_boundary="company",
 )
 LOCAL_GATEWAY = replace(
     LOCAL_GATEWAY,
     description="Подключение устройства через отдельное приложение для macOS или Windows.",
     category="Локальный шлюз",
+    category_key="gateway",
     icon_asset="icons/providers/local-gateway.svg",
     setup_hint="Веб-сопряжение пока недоступно; используется отдельный клиент с парным mTLS.",
     auth_protocol="Парный mTLS",
+    auth_type="mtls_paired",
+    api_base_url="https://gateway.local/v1",
+    data_boundary="local_only",
 )
 
 GOOGLE_CALENDAR = Provider(
@@ -397,7 +463,6 @@ GOOGLE_CALENDAR = Provider(
     ),
 )
 
-
 PROVIDERS: Mapping[str, Provider] = MappingProxyType(
     {
         p.id: p
@@ -418,6 +483,19 @@ PROVIDERS: Mapping[str, Provider] = MappingProxyType(
     }
 )
 
+# Canonical platform-level catalog lookup for the 8 PlatformType values.
+PLATFORM_PROVIDERS: Mapping[str, Provider] = MappingProxyType(
+    {
+        "vk": VK,
+        "telegram": TELEGRAM,
+        "email": YANDEX_MAIL,
+        "bitrix24": BITRIX24,
+        "onec": ONEC,
+        "yandex_disk": YANDEX_DISK,
+        "mailru_cloud": MAILRU_CLOUD,
+        "local_gateway": LOCAL_GATEWAY,
+    }
+)
 
 WORKSPACE_PROVIDERS = (MAILRU, YANDEX_MAIL, GMAIL, CUSTOM_MAIL)
 WORKSPACE_PROVIDER_IDS = frozenset(p.id for p in WORKSPACE_PROVIDERS)
@@ -442,6 +520,7 @@ def validate_input(provider_id: str, method_id: str, values: Mapping[str, object
         raise InvalidConnectorInput("unknown_auth_method")
     if not isinstance(values, Mapping) or set(values) - {field.name for field in method.fields}:
         raise InvalidConnectorInput("unknown_field")
+
     config = dict(provider.defaults)
     secrets = {}
     for field in method.fields:
@@ -466,7 +545,8 @@ def validate_input(provider_id: str, method_id: str, values: Mapping[str, object
                 or ".." in local
                 or not re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+", local)
                 or not re.fullmatch(
-                    r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+", domain
+                    r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+",
+                    domain,
                 )
             ):
                 raise InvalidConnectorInput(f"invalid_{field.name}")

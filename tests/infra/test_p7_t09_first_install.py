@@ -8,6 +8,10 @@ import pytest
 
 from scripts.setup import first_install
 
+# Every test here doubles the database session or reads source text; none opens
+# a connection, so the module may run without the seeded suite schema.
+__source_only__ = True
+
 
 class _SessionContext:
     def __init__(self, scalar_values):
@@ -119,5 +123,6 @@ def test_deploy_runs_bootstrap_only_for_stage_after_migration_before_api_start()
     stage = re.search(r"(?ms)^  staging\)\n(.*?)^    ;;$", script).group(1)
     production = re.search(r"(?ms)^  production\)\n(.*?)^    ;;$", script).group(1)
     assert stage.index("alembic upgrade head") < stage.index("scripts.setup.first_install")
-    assert stage.index("scripts.setup.first_install") < stage.index('"${bootstrap_options[@]}" api')
+    assert stage.index("alembic upgrade head") < stage.index("python -m scripts.setup.first_install")
+    assert stage.index("python -m scripts.setup.first_install") < stage.index("--force-recreate api")
     assert "scripts.setup.first_install" not in production

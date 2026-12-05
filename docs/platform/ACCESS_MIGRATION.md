@@ -31,6 +31,17 @@ rows only for the one selected active membership, with that membership role's
 rights inside it — the rule `/app` and `/api` already apply. Unknown or missing
 membership fails closed. See [ADMIN.md](ADMIN.md#admin-actor-scope).
 
+### Fresh installation and owner bootstrap
+
+A newly installed stage database is initialized by
+[`scripts/setup/first_install.py`](../../scripts/setup/first_install.py), which the
+stage deploy runs after `alembic upgrade head` and before the API starts. It seeds
+the fixed role/permission catalogs idempotently and creates the first owner only
+when the database has no accounts. The owner credentials are entered on an
+interactive terminal (hidden, confirmed); they are never passed in argv or
+environment variables. Existing installs and routine redeploys make no account or
+grant changes.
+
 ### Bootstrapping the owner without the migration (P9-T06)
 
 [`scripts/setup/bootstrap_owner.py`](../../scripts/setup/bootstrap_owner.py) is the
@@ -47,9 +58,11 @@ python -m scripts.setup.bootstrap_owner --create --login owner --email owner@exa
 
 An existing owner is reported and left alone. Promotion requires an active
 `admin`; without `--login` the command uses the sole active admin and fails when
-there are none or several. `--create` needs `--login`, `--email` and a password
-(`--password` or `P9_OWNER_PASSWORD`), because a secret on the command line ends
-up in shell history. The role catalog must exist first (`scripts/setup/roles.py`).
+there are none or several. `--create` is a recovery path for a populated
+installation; it needs `--login`, `--email` and a password (`--password` or
+`P9_OWNER_PASSWORD`). For a clean install use `first_install.py` instead, so the
+password never appears in shell history or process arguments. The role catalog
+must exist first (`scripts/setup/roles.py`).
 
 Revision `0096` separates platform roles from workspace roles and replaces
 screen-oriented permission names with stable resource/action identities. It is

@@ -88,7 +88,6 @@ class PlatformManager(BaseManager["Platform"]):
         name: str,
         platform_type: "PlatformType",
         base_url: str,
-        params: Optional[dict] = None,
         is_active: bool = True,
     ) -> "Platform":
         """
@@ -98,7 +97,6 @@ class PlatformManager(BaseManager["Platform"]):
                 name: Platform name (e.g., 'VK', 'Telegram')
                 platform_type: Type of platform
                 base_url: Base URL for the platform
-                params: API configuration parameters
                 is_active: Whether the platform is active
 
         Returns:
@@ -107,8 +105,6 @@ class PlatformManager(BaseManager["Platform"]):
         Raises:
                 ValueError: If platform with same name already exists
         """
-        from app.services.social.platform_config import initial_platform_params
-
         if await self.get_by_type(platform_type, is_active=None):
             raise ValueError("A shared platform of this type already exists")
 
@@ -120,7 +116,6 @@ class PlatformManager(BaseManager["Platform"]):
             name=name,
             platform_type=platform_type,
             base_url=base_url,
-            params=initial_platform_params(platform_type, params),
             is_active=is_active,
         )
 

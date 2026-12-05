@@ -3,8 +3,11 @@
     const frame = dialog ? dialog.querySelector("iframe") : null;
     const heading = dialog ? dialog.querySelector("#task-dialog-heading") : null;
     const returnManualBtn = dialog ? dialog.querySelector("[data-dialog-return-manual]") : null;
+    const dialogCloseBtn = dialog ? dialog.querySelector('header form[method="dialog"] button') : null;
     let returnManualHref = "";
     let opener;
+    let iframeDirty = false;
+    let needsParentRefresh = false;
 
     function setReturnManual(href) {
         returnManualHref = typeof href === "string" ? href : "";
@@ -18,6 +21,83 @@
         document.querySelectorAll("[data-embedded-field]").forEach((el) => {
             el.value = "1";
         });
+    }
+
+    const IGNORED_DIRTY_FIELDS = new Set(["_csrf", "embedded", "expected_version", "confirmation", "close_after_save"]);
+    const dirtyForm = document.querySelector("[data-track-dirty]");
+    const unsavedPrompt = document.querySelector("[data-unsaved-close-prompt]");
+    const pageParams = new URLSearchParams(window.location.search);
+    let modalNeedsRefresh = pageParams.get("saved") === "1";
+
+    function formSnapshot(form) {
+        if (!form) return "";
+        const entries = [];
+        for (const el of Array.from(form.elements)) {
+            if (!el.name || IGNORED_DIRTY_FIELDS.has(el.name) || el.disabled) continue;
+            if (el.type === "checkbox" || el.type === "radio") {
+                if (el.checked) entries.push(`${el.name}=${el.value || "on"}`);
+            } else {
+                entries.push(`${el.name}=${el.value}`);
+            }
+        }
+        return entries.join("&");
+    }
+
+    let initialDirtySnapshot = dirtyForm ? formSnapshot(dirtyForm) : "";
+    const isFormDirty = () => Boolean(dirtyForm && formSnapshot(dirtyForm) !== initialDirtySnapshot);
+
+    function notifyParentDirty() {
+        if (window.self !== window.top) {
+            window.parent.postMessage({ type: "task-editor-dirty", dirty: isFormDirty() }, window.location.origin);
+        }
+    }
+
+    if (window.self !== window.top) {
+        if (pageParams.get("close") === "1") {
+            window.parent.postMessage({ type: "task-editor-close", refresh: true }, window.location.origin);
+        } else if (pageParams.get("saved") === "1") {
+            window.parent.postMessage({ type: "task-editor-saved" }, window.location.origin);
+        }
+        const titleHolder = document.querySelector("[data-task-dialog-title]");
+        if (titleHolder) {
+            window.parent.postMessage(
+                { type: "task-editor-title", title: titleHolder.dataset.taskDialogTitle },
+                window.location.origin
+            );
+        }
+        window.addEventListener("message", (event) => {
+            if (event.origin !== window.location.origin || event.source !== window.parent) return;
+            if (event.data?.type === "task-editor-show-unsaved" && unsavedPrompt && isFormDirty()) {
+                unsavedPrompt.hidden = false;
+                unsavedPrompt.querySelector("[data-unsaved-save-close]")?.focus();
+            }
+        });
+    }
+
+    if (dirtyForm) {
+        dirtyForm.addEventListener("input", notifyParentDirty);
+        dirtyForm.addEventListener("change", notifyParentDirty);
+        dirtyForm.addEventListener("submit", () => {
+            if (window.self !== window.top) {
+                window.parent.postMessage({ type: "task-editor-dirty", dirty: false }, window.location.origin);
+            }
+        });
+    }
+
+    function requestModalClose(forceDiscard = false) {
+        if (window.self !== window.top) {
+            if (!forceDiscard && unsavedPrompt && isFormDirty()) {
+                unsavedPrompt.hidden = false;
+                unsavedPrompt.querySelector("[data-unsaved-save-close]")?.focus();
+                return true;
+            }
+            window.parent.postMessage(
+                { type: "task-editor-close", refresh: modalNeedsRefresh },
+                window.location.origin
+            );
+            return true;
+        }
+        return false;
     }
 
     function selectHubTab(root, tabName) {
@@ -55,6 +135,104 @@
             selectHubTab(drawerRoot, "edit");
         }
     }
+
+    function syncCollaboratorsVisibility(visibilityValue) {
+        const collabField = document.querySelector("[data-collaborators-field]");
+        if (!collabField) return;
+        const isPrivate = visibilityValue === "private";
+        const hint = collabField.querySelector("[data-collaborators-hint]");
+        if (hint) hint.hidden = !isPrivate;
+        collabField.querySelectorAll('input[name="collaborator_ids"]').forEach((box) => {
+            box.disabled = isPrivate;
+            if (isPrivate) box.checked = false;
+        });
+    }
+
+    document.addEventListener("input", async (event) => {
+        const hidden = event.target;
+        if (hidden?.name === "visibility") {
+            syncCollaboratorsVisibility(hidden.value);
+        }
+        const picker = hidden?.closest?.("[data-pill-field]");
+        if (!picker || !hidden.matches("[data-popover-value]")) return;
+        const field = picker.getAttribute("data-pill-field");
+        const taskId = picker.getAttribute("data-task-id");
+        const value = hidden.value;
+        const selectedOption = picker.querySelector(`[data-popover-option="${CSS.escape(value)}"]`);
+        const trigger = picker.querySelector("[data-popover-trigger]");
+        const labelEl = picker.querySelector("[data-popover-label]");
+        const previousLabel = labelEl?.textContent;
+        const previousClass = trigger?.className;
+        if (labelEl && selectedOption) {
+            const displayLabel = selectedOption.getAttribute("data-pill-display") ||
+                selectedOption.querySelector("[data-popover-option-label]")?.textContent || value;
+            // The shell writes its generic label after dispatching this input event.
+            queueMicrotask(() => { labelEl.textContent = displayLabel; });
+        }
+        if (trigger && field) {
+            const prefix = `task-hub-${field}--`;
+            Array.from(trigger.classList).forEach((cls) => {
+                if (cls.startsWith(prefix)) trigger.classList.remove(cls);
+            });
+            trigger.classList.add(`${prefix}${value}`);
+        }
+        const wasDirtyBeforePill = isFormDirty();
+        const formInput = document.querySelector(`[data-pill-input="${CSS.escape(field)}"]`);
+        const previousValue = formInput?.value;
+        if (formInput) formInput.value = value;
+        if (field === "visibility") syncCollaboratorsVisibility(value);
+        const csrfInput = document.querySelector('#task-edit input[name="_csrf"], input[name="_csrf"]');
+        const versionInput = document.querySelector("[data-task-version-input]");
+        const cardRoot = document.querySelector("[data-task-card]");
+        const currentVersion = versionInput?.value || cardRoot?.getAttribute("data-task-version") || "";
+        if (taskId && csrfInput?.value && currentVersion) {
+            const pillTriggers = document.querySelectorAll("[data-pill-field] [data-popover-trigger]");
+            pillTriggers.forEach((button) => { button.disabled = true; });
+            let errorEl = document.querySelector("[data-pill-error]");
+            if (errorEl) errorEl.remove();
+            try {
+                const body = new URLSearchParams({
+                    _csrf: csrfInput.value,
+                    field,
+                    value,
+                    expected_version: currentVersion,
+                });
+                const res = await fetch(`/web/tasks/${taskId}/field`, { method: "POST", body });
+                const data = await res.json();
+                if (!res.ok || !data?.ok || !data.version) throw new Error("pill_save_failed");
+                if (res.ok && data?.ok && data.version) {
+                    document
+                        .querySelectorAll('input[name="expected_version"]')
+                        .forEach((inp) => (inp.value = String(data.version)));
+                    if (cardRoot) cardRoot.setAttribute("data-task-version", String(data.version));
+                    if (!wasDirtyBeforePill && dirtyForm) {
+                        initialDirtySnapshot = formSnapshot(dirtyForm);
+                        notifyParentDirty();
+                    }
+                    modalNeedsRefresh = true;
+                    if (window.self !== window.top) {
+                        window.parent.postMessage({ type: "task-editor-saved" }, window.location.origin);
+                    }
+                }
+            } catch (_) {
+                hidden.value = previousValue || "";
+                if (formInput) formInput.value = previousValue || "";
+                if (labelEl) labelEl.textContent = previousLabel || "";
+                if (trigger) trigger.className = previousClass || "";
+                picker.querySelectorAll("[data-popover-option]").forEach((option) => {
+                    option.setAttribute("aria-selected", String(option.dataset.popoverOption === previousValue));
+                });
+                if (field === "visibility") syncCollaboratorsVisibility(previousValue);
+                errorEl = document.createElement("p");
+                errorEl.dataset.pillError = "";
+                errorEl.setAttribute("role", "alert");
+                errorEl.textContent = "Не удалось сохранить изменение. Обновите карточку и повторите.";
+                picker.parentElement.append(errorEl);
+            } finally {
+                pillTriggers.forEach((button) => { button.disabled = false; });
+            }
+        }
+    });
 
     function formatIsoDate(offsetDays) {
         const d = new Date();
@@ -119,6 +297,31 @@
             return;
         }
 
+        const pauseToggle = event.target.closest("[data-pause-toggle]");
+        if (pauseToggle) {
+            event.preventDefault();
+            const pauseCard = document.querySelector("[data-pause-card]");
+            if (pauseCard) {
+                const nextHidden = !pauseCard.hidden;
+                pauseCard.hidden = nextHidden;
+                pauseToggle.setAttribute("aria-expanded", nextHidden ? "false" : "true");
+                if (!nextHidden) {
+                    pauseCard.querySelector("textarea")?.focus();
+                }
+            }
+            return;
+        }
+
+        const pauseCancel = event.target.closest("[data-pause-cancel]");
+        if (pauseCancel) {
+            event.preventDefault();
+            const pauseCard = document.querySelector("[data-pause-card]");
+            const toggle = document.querySelector("[data-pause-toggle]");
+            if (pauseCard) pauseCard.hidden = true;
+            if (toggle) toggle.setAttribute("aria-expanded", "false");
+            return;
+        }
+
         const quickDateBtn = event.target.closest("[data-quick-date]");
         if (quickDateBtn) {
             event.preventDefault();
@@ -150,6 +353,49 @@
                     return;
                 }
             } catch (_) {}
+        }
+
+        const closeBtn = event.target.closest("[data-drawer-close]");
+        if (closeBtn && window.self !== window.top) {
+            event.preventDefault();
+            requestModalClose(false);
+            return;
+        }
+
+        const saveAndCloseBtn = event.target.closest("[data-unsaved-save-close]");
+        if (saveAndCloseBtn && dirtyForm) {
+            event.preventDefault();
+            if (unsavedPrompt) unsavedPrompt.hidden = true;
+            let closeField = dirtyForm.querySelector('input[name="close_after_save"]');
+            if (!closeField) {
+                closeField = document.createElement("input");
+                closeField.type = "hidden";
+                closeField.name = "close_after_save";
+                dirtyForm.append(closeField);
+            }
+            closeField.value = "1";
+            const saveBtn = dirtyForm.querySelector("[data-task-save]");
+            if (typeof dirtyForm.requestSubmit === "function") {
+                dirtyForm.requestSubmit(saveBtn || undefined);
+            } else {
+                dirtyForm.submit();
+            }
+            return;
+        }
+
+        const discardCloseBtn = event.target.closest("[data-unsaved-discard-close]");
+        if (discardCloseBtn) {
+            event.preventDefault();
+            if (unsavedPrompt) unsavedPrompt.hidden = true;
+            requestModalClose(true);
+            return;
+        }
+
+        const stayBtn = event.target.closest("[data-unsaved-stay]");
+        if (stayBtn && unsavedPrompt) {
+            event.preventDefault();
+            unsavedPrompt.hidden = true;
+            return;
         }
 
         const quickOption = event.target.closest("[data-task-quick-cmd]");
@@ -222,6 +468,15 @@
     });
 
     if (dialog && frame) {
+        if (dialogCloseBtn) {
+            dialogCloseBtn.addEventListener("click", (event) => {
+                if (iframeDirty && frame.contentWindow) {
+                    event.preventDefault();
+                    frame.contentWindow.postMessage({ type: "task-editor-show-unsaved" }, window.location.origin);
+                }
+            });
+        }
+
         if (returnManualBtn) {
             returnManualBtn.addEventListener("click", () => {
                 if (!returnManualHref) return;
@@ -236,7 +491,22 @@
             if (event.origin !== window.location.origin || !dialog.open || event.source !== frame.contentWindow) {
                 return;
             }
-            if (event.data?.type === "task-editor-mode") {
+            if (event.data?.type === "task-editor-dirty") {
+                iframeDirty = Boolean(event.data.dirty);
+            } else if (event.data?.type === "task-editor-saved") {
+                iframeDirty = false;
+                needsParentRefresh = true;
+            } else if (event.data?.type === "task-editor-title" && heading && typeof event.data.title === "string") {
+                heading.textContent = event.data.title;
+            } else if (event.data?.type === "task-editor-close") {
+                const refresh = Boolean(event.data.refresh || needsParentRefresh);
+                iframeDirty = false;
+                needsParentRefresh = false;
+                dialog.close();
+                if (refresh) {
+                    window.location.reload();
+                }
+            } else if (event.data?.type === "task-editor-mode") {
                 if (event.data.mode === "agent" && event.data.manualHref) {
                     setReturnManual(event.data.manualHref);
                 } else {
@@ -247,6 +517,7 @@
 
         frame.addEventListener("load", () => {
             if (!dialog.open) return;
+            iframeDirty = false;
             try {
                 if (frame.contentDocument?.body) {
                     frame.contentDocument.body.dataset.embedded = "1";
@@ -265,7 +536,13 @@
 
         dialog.addEventListener("close", () => {
             setReturnManual("");
+            iframeDirty = false;
             frame.removeAttribute("src");
+            if (needsParentRefresh) {
+                needsParentRefresh = false;
+                window.location.reload();
+                return;
+            }
             opener?.focus();
         });
     }

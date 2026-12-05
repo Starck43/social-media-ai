@@ -32,11 +32,10 @@
                 </span>
                 {% endif %}
             </div>
-            <a class="task-hub-title" href="{{ item.href }}?edit=1#task-editor-summary"
-               data-unified-task-editor data-unified-task-title="{{ item.title }}"
-               title="Нажмите, чтобы сразу редактировать задачу">
+            <a class="task-hub-title" href="{{ item.href }}"
+               {% if _modal %}target="_top"{% endif %}
+               title="Открыть карточку задачи">
                 <span>{{ item.title }}</span>
-                {{ icon('edit', 'task-hub-title-edit-icon') }}
             </a>
         </div>
         <div class="task-hub-row-actions">
@@ -52,13 +51,13 @@
                 </form>
                 {% else %}
                 <a class="ui-button ui-button-primary task-hub-run-btn" href="{{ item.href }}#task-editor-automation"
-                   data-unified-task-editor data-unified-task-title="{{ item.title }}" title="Запустить задачу по подключённому сценарию">
+                   data-unified-task-editor data-unified-task-title="#{{ item.id }}: {{ item.title }}" title="Запустить задачу по подключённому сценарию">
                     {{ icon('zap') }}<span>Запустить</span>
                 </a>
                 {% endif %}
             {% endif %}
 
-            {% if item.delegable %}
+            {% if item.delegable and not (item.get('has_scenario') or item.get('scenario_name')) %}
             <a class="ui-control task-hub-delegate-btn" href="/web/chat?conversation=task:{{ item.id }}" aria-haspopup="dialog" aria-controls="task-chat-drawer"
                data-task-chat-open data-task-chat-title="{{ item.title }}">
                 {{ icon('chat') }}<span>Поручить агенту</span>
@@ -94,7 +93,7 @@
                     {% endif %}
                     <button type="button" role="option" data-popover-option="edit" data-task-quick-cmd="edit"
                             data-task-edit-href="{{ item.href }}?edit=1#task-editor-summary"
-                            data-task-edit-title="{{ item.title }}" aria-selected="false">
+                            data-task-edit-title="#{{ item.id }}: {{ item.title }}" aria-selected="false">
                         {{ icon('edit') }}<span data-popover-option-label>Изменить задачу</span>
                     </button>
                     <button type="button" role="option" data-popover-option="cancel" data-task-quick-cmd="cancel" class="task-hub-option-danger" aria-selected="false">
@@ -151,15 +150,14 @@
         </div>
         <div class="task-hub-detail-links">
             <a class="task-hub-detail-link" href="{{ item.href }}?edit=1#task-editor-summary"
-               data-unified-task-editor data-unified-task-title="{{ item.title }}">
+               data-unified-task-editor data-unified-task-title="#{{ item.id }}: {{ item.title }}">
                 {{ icon('edit') }}<span>Редактировать параметры</span>
             </a>
-            <a class="task-hub-detail-link" href="{{ item.href }}#task-editor-automation"
-               data-unified-task-editor data-unified-task-title="{{ item.title }}">
-                {{ icon('bolt') }}<span>Сценарий и расписание</span>
+            <a class="task-hub-detail-link" href="{{ item.href }}/automation?step=type"
+               data-unified-task-editor data-unified-task-title="#{{ item.id }}: {{ item.title }}">
+                {{ icon('sliders') }}<span>Мастер настройки</span>
             </a>
-            <a class="task-hub-detail-link" href="{{ item.href }}"
-               data-unified-task-editor data-unified-task-title="{{ item.title }}">
+            <a class="task-hub-detail-link" href="{{ item.href }}">
                 {{ icon('arrow-right') }}<span>Открыть карточку задачи</span>
             </a>
         </div>

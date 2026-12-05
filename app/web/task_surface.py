@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Form, HTTPException, Path, Query, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from app.core.permissions import get_current_user, has_permission
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
@@ -32,6 +33,59 @@ def _form_checked(request: Request, form, *, repeated=()) -> None:
         len(form.getlist(key)) != 1 for key in form if key not in repeated
     ):
         raise HTTPException(403, "Invalid form")
+
+
+def _is_embedded(request: Request, form=None) -> bool:
+    if form is not None and form.get("embedded") == "1":
+        return True
+    return (getattr(request, "query_params", None) or {}).get("embedded") == "1"
+
+
+def _task_redirect(
+    task_id: int,
+    *,
+    embedded: bool = False,
+    edit: bool = False,
+    saved: bool = False,
+    close: bool = False,
+    tab: str | None = None,
+    setup_saved: bool = False,
+) -> RedirectResponse:
+    params: list[str] = []
+    if embedded:
+        params.append("embedded=1")
+    if close and embedded:
+        params.append("close=1")
+    else:
+        if edit:
+            params.append("edit=1")
+        if tab:
+            params.append(f"tab={tab}")
+        if saved and embedded:
+            params.append("saved=1")
+        if setup_saved:
+            params.append("setup_saved=1")
+    query = f"?{'&'.join(params)}" if params else ""
+    anchor = "#task-editor-summary" if edit and not close and embedded else ""
+    return RedirectResponse(f"/web/tasks/{task_id}{query}{anchor}", status_code=303)
+
+
+def _parse_collaborator_ids(form) -> list[int]:
+    """Collaborator IDs exactly as submitted; a malformed value is refused, never dropped.
+
+    Dropping a bad value would turn the submission into a smaller desired set and
+    silently remove the collaborators the actor never unchecked.
+    """
+    values = form.getlist("collaborator_ids") if hasattr(form, "getlist") else []
+    ids: list[int] = []
+    for raw in values:
+        text = str(raw or "").strip()
+        if not re.fullmatch(r"[1-9]\d{0,9}", text):
+            raise ValueError("invalid_collaborator")
+        val = int(text)
+        if val not in ids:
+            ids.append(val)
+    return ids
 
 
 def _deadline(due_date: str, due_time: str, timezone_name: str):
@@ -116,6 +170,7 @@ async def legacy_task_link(request, namespace, legacy_id, *, edit=False):
 async def _render_card(request, task_id, *, form=None, error=None, step=None, status=200):
     """Re-read task rights and current version before showing a submitted draft."""
     from app.services.workspace import task_hub as hub
+    from app.web.task_editor import editor_options
 
     try:
         data = await hub.card(task_id, perms=getattr(request.state, "web_perms", None))
@@ -124,6 +179,12 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
     except (PlannerUnavailable, ValueError):
         raise HTTPException(404, "Task unavailable") from None
     query_params = getattr(request, "query_params", {}) or {}
+    is_editable = any(action["reference"] == "edit" for action in data["actions"]["actions"])
+    automation = (
+        await editor_options()
+        if is_editable and (data["task"].get("plan_values") or data["task"].get("has_scenario"))
+        else {"platforms": {}, "sources": [], "scenarios": []}
+    )
     return render(
         request,
         "web/task_hub_detail.html",
@@ -133,12 +194,9 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
         form_error=error,
         edit_step=step,
         embedded_editor=query_params.get("embedded") == "1",
-        members=(
-            await hub.members()
-            if data["task"].get("can_share")
-            and any(action["reference"] == "edit" for action in data["actions"]["actions"])
-            else []
-        ),
+        setup_saved=query_params.get("setup_saved") == "1",
+        automation=automation,
+        members=(await hub.members() if data["task"].get("can_share") and is_editable else []),
         run_key=uuid4().hex,
         can_manage=hub.can_manage_tasks(),
         **data,
@@ -162,10 +220,13 @@ async def task_hub_edit(
     return_to: str = Form(""),
 ):
     form = await request.form()
-    _form_checked(request, form)
+    _form_checked(request, form, repeated=("collaborator_ids", "source_ids"))
+    from app.core.database import async_session_maker
+    from app.services.execution_plan_contracts import ExecutionPlanError
     from app.services.planner.canonical_tasks import UpdateTask
     from app.services.planner.canonical_tasks import task_service as canonical_tasks
     from app.services.workspace import task_hub as hub
+    from app.web.task_editor import save_inline_plan_if_changed
 
     try:
         sharing = {}
@@ -175,6 +236,9 @@ async def task_hub_edit(
             sharing["assignee_id"] = int(assignee_id) if assignee_id.strip() else None
         if status in {"todo", "in_progress"}:
             sharing["status"] = status
+        collaborator_ids = _parse_collaborator_ids(form)
+        if collaborator_ids and sharing.get("visibility") == "private":
+            raise ValueError("collaborators_require_shared_visibility")
         change = UpdateTask(
             expected_version=expected_version,
             scope="occurrence",
@@ -183,22 +247,35 @@ async def task_hub_edit(
             priority=priority,
             **sharing,
         )
-        updated = await canonical_tasks.update(task_id, change)
-        if "due_date" in form or "due_time" in form:
-            due_at, due_day = _deadline(due_date, due_time, updated.timezone)
-            if (
-                due_at
-                and updated.due_at
-                and updated.due_at.astimezone(due_at.tzinfo).strftime("%Y-%m-%d %H:%M") == f"{due_date} {due_time}"
-            ):
-                due_at = updated.due_at
-            await hub.reschedule(
-                task_id,
-                expected_version=updated.version,
-                due_at=due_at,
-                due_date=due_day,
-                timezone_name=updated.timezone,
-            )
+        # One transaction: basic fields, deadline, collaborators and the inline
+        # plan either all land or none does; a rejected step leaves no partial edit.
+        async with async_session_maker() as session, session.begin():
+            updated = await canonical_tasks.update(task_id, change, session=session)
+            version = updated.version
+            if "due_date" in form or "due_time" in form:
+                due_at, due_day = _deadline(due_date, due_time, updated.timezone)
+                if (
+                    due_at
+                    and updated.due_at
+                    and updated.due_at.astimezone(due_at.tzinfo).strftime("%Y-%m-%d %H:%M") == f"{due_date} {due_time}"
+                ):
+                    due_at = updated.due_at
+                rescheduled = await hub.reschedule(
+                    task_id,
+                    expected_version=version,
+                    due_at=due_at,
+                    due_date=due_day,
+                    timezone_name=updated.timezone,
+                    session=session,
+                )
+                if getattr(rescheduled, "version", None):
+                    version = rescheduled.version
+            if "collaborators_present" in form or "collaborator_ids" in form:
+                version = await hub.sync_collaborators(
+                    task_id, collaborator_ids, expected_version=version, session=session
+                )
+            if form.get("has_inline_plan") == "1":
+                await save_inline_plan_if_changed(session, task_id, form)
     except PermissionError:
         raise HTTPException(403, "Task update denied") from None
     except PlannerUnavailable:
@@ -212,17 +289,112 @@ async def task_hub_edit(
             step="main",
             status=409,
         )
-    except ValueError:
-        return await _render_card(
-            request, task_id, form=form, error="Проверьте название, дату и параметры задачи.", step="main", status=422
-        )
+    except (ValueError, ExecutionPlanError) as err:
+        msg = _editor_error(err, fallback="Проверьте название, дату и параметры задачи.")
+        return await _render_card(request, task_id, form=form, error=msg, step="main", status=422)
     add_flash(request, "success", "✓ Изменения сохранены.")
-    is_embedded = embedded == "1" or getattr(request, "query_params", {}).get("embedded") == "1"
+    is_embedded = _is_embedded(request, form)
     if return_to and return_to.startswith("/web/tasks"):
         return RedirectResponse(return_to, status_code=303)
-    if is_embedded:
-        return RedirectResponse("/web/tasks", status_code=303)
-    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+    return _task_redirect(
+        task_id,
+        embedded=is_embedded,
+        edit=True,
+        saved=True,
+        close=form.get("close_after_save") == "1",
+    )
+
+
+@router.post("/tasks/{task_id}/field")
+async def task_hub_quick_field(
+    request: Request,
+    task_id: int = Path(gt=0),
+    field: Literal["status", "priority", "visibility"] = Form(...),
+    value: str = Form(...),
+    expected_version: int = Form(..., gt=0),
+):
+    form = await request.form()
+    _form_checked(request, form)
+    from app.services.planner.canonical_tasks import UpdateTask
+    from app.services.planner.canonical_tasks import task_service as canonical_tasks
+    from app.services.workspace.task_hub import PRIORITY_LABELS, STATUS_LABELS, VISIBILITY_LABELS
+
+    allowed = {
+        "status": STATUS_LABELS,
+        "priority": PRIORITY_LABELS,
+        "visibility": VISIBILITY_LABELS,
+    }
+    if field == "status" and value not in {"todo", "in_progress"}:
+        return JSONResponse({"error": "Недопустимый статус для быстрого переключения."}, status_code=422)
+    if value not in allowed[field]:
+        return JSONResponse({"error": "Недопустимое значение."}, status_code=422)
+    try:
+        updated = await canonical_tasks.update(
+            task_id,
+            UpdateTask(expected_version=expected_version, scope="occurrence", **{field: value}),
+        )
+    except PermissionError:
+        return JSONResponse({"error": "Недостаточно прав для изменения поля."}, status_code=403)
+    except PlannerUnavailable:
+        return JSONResponse({"error": "Задача не найдена."}, status_code=404)
+    except PlannerConflict:
+        return JSONResponse({"error": "Задача была изменена; обновите карточку."}, status_code=409)
+    except ValueError:
+        return JSONResponse({"error": "Некорректное значение."}, status_code=422)
+    return JSONResponse(
+        {
+            "ok": True,
+            "version": updated.version,
+            "field": field,
+            "value": value,
+            "label": allowed[field][value],
+        }
+    )
+
+
+@router.post("/tasks/{task_id}/pause")
+async def task_hub_pause(
+    request: Request,
+    task_id: int = Path(gt=0),
+    expected_version: int = Form(..., gt=0),
+    comment: str = Form(""),
+    pause_schedule: str = Form("yes"),
+):
+    form = await request.form()
+    _form_checked(request, form)
+    from app.services.workspace import task_hub as hub
+
+    try:
+        await hub.pause_task(
+            task_id,
+            expected_version=expected_version,
+            comment=comment,
+            pause_schedule=(pause_schedule == "yes"),
+        )
+    except PermissionError:
+        raise HTTPException(403, "Task pause denied") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Task unavailable") from None
+    except PlannerConflict:
+        return await _render_card(
+            request,
+            task_id,
+            form=form,
+            error="Задача изменилась. Обновите карточку перед приостановкой.",
+            step="manage",
+            status=409,
+        )
+    except ValueError:
+        return await _render_card(
+            request,
+            task_id,
+            form=form,
+            error="Укажите комментарий для приостановки задачи.",
+            step="manage",
+            status=422,
+        )
+    add_flash(request, "success", "Задача приостановлена.")
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), tab="manage", saved=True)
 
 
 @router.post("/tasks/{task_id}/deadline")
@@ -291,7 +463,7 @@ async def task_hub_run(
     except (PlannerUnavailable, PlannerConflict, TaskRunAdmissionError, ValueError):
         raise HTTPException(409, "Запуск недоступен; обновите страницу") from None
     add_flash(request, "success", f"Запуск №{getattr(run, 'run_id', '')} принят")
-    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
 
 
 @router.post("/tasks/{task_id}/complete")
@@ -309,10 +481,11 @@ async def task_hub_complete(request: Request, task_id: int = Path(gt=0), expecte
     except (PlannerConflict, ValueError):
         raise HTTPException(409, "Task changed; reload before completing") from None
     add_flash(request, "success", "✓ Задача закрыта")
-    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
 
 
 def _confirm_page(request, task_id, kind, heading, description, lines, action, confirmation, submit, **extra):
+    embedded_editor = bool(extra.pop("embedded_editor", False) or _is_embedded(request))
     return render(
         request,
         "web/task_hub_confirm.html",
@@ -325,6 +498,7 @@ def _confirm_page(request, task_id, kind, heading, description, lines, action, c
         action=action,
         confirmation=confirmation,
         submit=submit,
+        embedded_editor=embedded_editor,
         **extra,
     )
 
@@ -361,6 +535,7 @@ async def task_hub_delete_preview(request: Request, task_id: int = Path(gt=0), s
         preview.confirmation,
         "Удалить задачу",
         delete_scope=scope,
+        embedded_editor=_is_embedded(request, form),
     )
 
 
@@ -387,6 +562,13 @@ async def task_hub_delete(
     except (PlannerConflict, ValueError):
         raise HTTPException(409, "Подтверждение устарело; повторите удаление") from None
     add_flash(request, "success", "Задача удалена; результаты запусков сохранены")
+    if _is_embedded(request, form):
+        return HTMLResponse(
+            "<!doctype html><html><body><script>"
+            "if(window.parent!==window){window.parent.postMessage({type:'task-editor-close',refresh:true},window.location.origin);}"
+            "</script></body></html>",
+            status_code=200,
+        )
     return RedirectResponse("/web/tasks", status_code=303)
 
 
@@ -430,6 +612,7 @@ async def task_hub_schedule_preview(
         schedule_revision=revision,
         schedule_enabled=enabled,
         expected_version=card["task"]["version"],
+        embedded_editor=_is_embedded(request, form),
     )
 
 
@@ -458,7 +641,7 @@ async def task_hub_schedule_confirm(
     except (PlannerConflict, ValueError):
         raise HTTPException(409, "Задача изменилась; обновите страницу") from None
     add_flash(request, "success", "Расписание включено" if enabling else "Расписание выключено")
-    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
 
 
 @router.post("/tasks/{task_id}/decisions/preview")
@@ -498,6 +681,7 @@ async def task_hub_decision_preview(
         target_revision=preview.get("target_revision"),
         source=preview.get("source"),
         reason_text=preview.get("reason"),
+        embedded_editor=_is_embedded(request, form),
     )
 
 
@@ -526,7 +710,7 @@ async def task_hub_decision_confirm(
     except (PlannerConflict, ValueError):
         raise HTTPException(409, "Подтверждение устарело; повторите решение") from None
     add_flash(request, "success", f"Решение сохранено: {outcome.get('outcome', '')}")
-    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
 
 
 @router.get("/tasks/{task_id}/automation")
@@ -534,7 +718,8 @@ async def task_automation_editor(request: Request, task_id: int = Path(gt=0)):
     from app.web.task_editor import load_editor_task
 
     task, values = await _editor_target(load_editor_task(task_id))
-    return await _render_create(request, None, None, "cloud", None, task=task, form=values)
+    step = (getattr(request, "query_params", None) or {}).get("step") or "type"
+    return await _render_create(request, None, None, "cloud", None, task=task, form=values, step=step)
 
 
 async def _editor_target(operation):
@@ -594,7 +779,8 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
             request, None, None, "cloud", None, form=form, task=task, preview=preview, step="review"
         )
     add_flash(request, "success", "Настройки выполнения сохранены.")
-    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+    has_scenario = bool((form.get("scenario_id") or "").strip())
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True, setup_saved=has_scenario)
 
 
 @router.get("/tasks/discovery")
@@ -605,14 +791,29 @@ async def task_hub_discovery(
     queries_match: str = Query("any"),
     city: str = Query("", max_length=120),
     city_id: int | None = Query(None, gt=0),
+    kinds: list[str] | None = Query(None),
+    limit: int = Query(10, ge=1, le=1000),
 ):
     from app.services.collection.population import PopulationError
     from app.web.task_editor import editor_discovery
 
     if not _can(request, "plannertask"):
         raise HTTPException(403, "forbidden")
+    resolved_kinds = kinds if isinstance(kinds, list) else None
+    resolved_limit = limit if isinstance(limit, int) else 10
     try:
-        result = await editor_discovery(source_id, queries, queries_match, city.strip(), city_id)
+        if resolved_kinds is None and resolved_limit == 10:
+            result = await editor_discovery(source_id, queries, queries_match, city.strip(), city_id)
+        else:
+            result = await editor_discovery(
+                source_id,
+                queries,
+                queries_match,
+                city.strip(),
+                city_id,
+                kinds=resolved_kinds,
+                limit=resolved_limit,
+            )
     except PermissionError:
         raise HTTPException(403, "Источник недоступен") from None
     except PopulationError as exc:
@@ -620,6 +821,90 @@ async def task_hub_discovery(
     except ValueError as exc:
         return JSONResponse({"hint": _editor_error(exc)}, status_code=422)
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/tasks/discovery/sandbox")
+async def task_discovery_sandbox(
+    request: Request,
+    source_id: int | None = Query(None, gt=0),
+    queries: str = Query("", max_length=10050),
+    queries_match: Literal["any", "all"] = Query("any"),
+    city: str = Query("", max_length=120),
+    city_id: int | None = Query(None, gt=0),
+    kinds: list[str] = Query(default=[]),
+    limit: int = Query(10, ge=1, le=1000),
+    run: str = Query(""),
+):
+    from app.services.collection.population import PopulationError
+    from app.web.task_editor import DEFAULT_DISCOVERY_KINDS, editor_discovery, sandbox_vk_sources
+
+    if not _can(request, "plannertask") or not has_permission(get_current_user(), "source", ActionType.VIEW):
+        raise HTTPException(403, "forbidden")
+    clean_city = city.strip()
+    should_run = bool(run == "1" or queries.strip())
+    if should_run:
+        selected_kinds = list(kinds) if (run == "1" or kinds) else list(DEFAULT_DISCOVERY_KINDS)
+    else:
+        selected_kinds = list(kinds) if kinds else list(DEFAULT_DISCOVERY_KINDS)
+
+    refusal = None
+    result = None
+    try:
+        vk_sources = await sandbox_vk_sources(source_id=source_id)
+    except PermissionError:
+        raise HTTPException(403, "Источник недоступен") from None
+    except PopulationError as exc:
+        vk_sources = []
+        refusal = {"code": exc.code, "hint": exc.hint}
+        should_run = False
+
+    if should_run:
+        try:
+            result = await editor_discovery(
+                source_id,
+                queries,
+                queries_match,
+                clean_city,
+                city_id,
+                kinds=selected_kinds,
+                limit=limit,
+                split_commas=True,
+            )
+        except PermissionError:
+            raise HTTPException(403, "Источник недоступен") from None
+        except PopulationError as exc:
+            refusal = {"code": exc.code, "hint": exc.hint}
+        except ValueError as exc:
+            refusal = {"code": str(exc), "hint": _editor_error(exc)}
+
+    normalized_queries = "\n".join(part.strip() for part in re.split(r"[,\n]", queries) if part.strip())
+    selected_city_label = ""
+    if result and result.get("city_id"):
+        match_city = next((item for item in result.get("cities", []) if item.get("id") == result["city_id"]), None)
+        if match_city:
+            selected_city_label = ", ".join(
+                part for part in (match_city.get("title"), match_city.get("region"), match_city.get("country")) if part
+            )
+
+    response = render(
+        request,
+        "web/task_discovery_sandbox.html",
+        section="tasks",
+        vk_sources=vk_sources,
+        source_id=source_id,
+        queries=queries,
+        normalized_queries=normalized_queries,
+        queries_match=queries_match,
+        city=clean_city,
+        city_id=result.get("city_id") if result else city_id,
+        selected_kinds=selected_kinds,
+        limit=limit,
+        result=result,
+        refusal=refusal,
+        selected_city_label=selected_city_label,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 async def _task_hub_chrome_context(request, *, scope="mine", status="open", priority=""):
@@ -734,6 +1019,72 @@ async def task_calendar(
     )
 
 
+def _match_vk_source_id(token: str, sources: list[dict]) -> int | None:
+    """Match a VK candidate identifier against already-authorized workspace VK sources."""
+    clean = token.strip().lstrip("@").removeprefix("https://vk.com/").removeprefix("https://vk.ru/").rstrip("/")
+    if not clean:
+        return None
+    candidates = [clean]
+    for prefix in ("club", "public", "event"):
+        if clean.lower().startswith(prefix) and clean[len(prefix) :].isdigit():
+            candidates.append(f"-{clean[len(prefix) :]}")
+    if clean.lower().startswith("id") and clean[2:].isdigit():
+        candidates.append(clean[2:])
+    lookup = {cand.casefold() for cand in candidates}
+    for src in sources:
+        if src.get("platform") == "vk" and str(src.get("external_id", "")).casefold() in lookup:
+            return src["id"]
+    return None
+
+
+def _apply_sandbox_prefill(values: dict, selected: list, options: dict, params) -> tuple[bool, list[str]]:
+    """Populate task creation defaults from `/web/tasks/discovery/sandbox` query params."""
+    if not params:
+        return False, []
+    queries = (params.get("queries") or "").strip()
+    city = (params.get("city") or "").strip()
+    raw_city_id = (params.get("city_id") or "").strip()
+    usernames_raw = (params.get("usernames") or "").strip()
+    raw_list = params.getlist("candidates") if hasattr(params, "getlist") else (params.get("candidates") or [])
+    if isinstance(raw_list, str):
+        raw_list = [raw_list]
+    raw_candidates = [str(item).strip() for item in raw_list if str(item).strip()][:50]
+    req_platform = (params.get("platform") or "").strip()
+    req_type = (params.get("task_type") or "").strip()
+    has_payload = bool(queries or city or raw_city_id or usernames_raw or raw_candidates)
+    if not has_payload and not (req_type == "social" and req_platform in options["platforms"]):
+        return False, []
+
+    platform = req_platform if req_platform in options["platforms"] else ("vk" if "vk" in options["platforms"] else "")
+    if not platform:
+        return False, []
+    values["task_type"] = "social"
+    values["platform"] = platform
+    if queries:
+        parts = [part.strip() for part in re.split(r"[,\n]", queries) if part.strip()]
+        values["queries"] = "\n".join(parts)[:10050]
+    if params.get("queries_match") in {"any", "all"}:
+        values["queries_match"] = params.get("queries_match")
+    if city:
+        values["city"] = city[:120]
+    if raw_city_id.isdigit() and int(raw_city_id) > 0:
+        values["city_id"] = raw_city_id
+
+    if usernames_raw:
+        values["usernames"] = usernames_raw[:2000]
+    unmatched_candidates: list[str] = []
+    for token in raw_candidates:
+        matched_id = _match_vk_source_id(token, options.get("sources", []))
+        if matched_id is not None:
+            if matched_id not in selected:
+                selected.append(matched_id)
+        elif token not in unmatched_candidates:
+            unmatched_candidates.append(token)
+    if params.get("search_everywhere") == "yes" or (values.get("queries") and (values.get("city_id") or not selected)):
+        values["search_everywhere"] = "yes"
+    return has_payload, unmatched_candidates
+
+
 @router.get("/tasks/new")
 async def task_quick_create(
     request: Request,
@@ -785,13 +1136,30 @@ async def _render_create(
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
     options = await editor_options()
     values = dict(form or {})
-    selected = form.getlist("source_ids") if hasattr(form, "getlist") else values.get("source_ids", [])
+    selected = list(form.getlist("source_ids") if hasattr(form, "getlist") else values.get("source_ids", []))
     source = next((source for source in options["sources"] if source["id"] == source_id), None)
     if source and not context:
         values.update(platform=source["platform"], task_type="social")
-        selected = [source_id]
+        if source_id not in selected:
+            selected = [*selected, source_id]
     if not context and scenario_id and any(key == scenario_id for key, _ in options["scenarios"]):
         values.update(scenario_id=scenario_id, task_type="social")
+    if form is None and task is None and not context:
+        query_params = getattr(request, "query_params", None)
+        prefilled, unmatched_candidates = _apply_sandbox_prefill(values, selected, options, query_params)
+        if prefilled and notice is None:
+            if unmatched_candidates:
+                notice = (
+                    "Параметры поиска перенесены из песочницы. Новые кандидаты ещё не подключены в «Источники»: "
+                    + ", ".join(unmatched_candidates[:10])
+                    + " — задача сохранит поиск по фразам и городу."
+                )
+            else:
+                notice = (
+                    "Параметры поиска перенесены из песочницы. "
+                    "Укажите название и сохраните или откройте «Мастер настройки»."
+                )
+    owner_assignee_id = await hub.workspace_owner_id() if task is None else None
     return render(
         request,
         "web/task_quick_create.html",
@@ -803,7 +1171,7 @@ async def _render_create(
         editing_task=task,
         compose_editor=compose,
         can_assist=await _can_assist(),
-        current_actor_id=getattr(get_current_user(), "id", None),
+        current_actor_id=owner_assignee_id or getattr(get_current_user(), "id", None),
         embedded_editor=request.query_params.get("embedded") == "1",
         editor_query=(
             ("?embedded=1&from=chat" if request.query_params.get("embedded") == "1" else "?from=chat")
@@ -846,6 +1214,7 @@ async def task_quick_create_post(
     due_time: str = Form(""),
     assignee_id: str = Form(""),
     priority: str = Form("medium"),
+    status: str = Form("todo"),
     visibility: str = Form("private"),
     origin: str | None = Form(None),
     origin_id: int | None = Form(None),
@@ -854,7 +1223,7 @@ async def task_quick_create_post(
     cancel: str = Form(""),
 ):
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids",))
+    _form_checked(request, form, repeated=("source_ids", "collaborator_ids"))
     from app.core.database import async_session_maker
     from app.services.workspace import task_hub as hub
     from app.services.workspace.task_surface import quick_origin
@@ -893,17 +1262,22 @@ async def task_quick_create_post(
             from app.services.task_editor_drafts import clean_fields
 
             clean_fields(form)
+        collaborator_ids = _parse_collaborator_ids(form)
+        if collaborator_ids and visibility == "private":
+            raise ValueError("collaborators_require_shared_visibility")
+        default_assignee = (
+            await hub.workspace_owner_id() or getattr(get_current_user(), "id", None)
+            if "assignee_id" not in form
+            else None
+        )
         creation = dict(
+            status=status,
             title=title.strip() or ("Новая задача — уточнить с агентом" if intent == "delegate" else ""),
             description=description,
             due_at=due_at,
             due_date=due_day,
             timezone_name=timezone_name,
-            assignee_id=(
-                int(assignee_id)
-                if assignee_id.strip()
-                else None if "assignee_id" in form else getattr(get_current_user(), "id", None)
-            ),
+            assignee_id=(int(assignee_id) if assignee_id.strip() else default_assignee),
             priority=priority,
             visibility=visibility,
             origin=origin,
@@ -914,13 +1288,26 @@ async def task_quick_create_post(
         if intent == "preview" and form.get("task_type") in {"social", "mail"}:
             async with async_session_maker() as session, session.begin():
                 task = await hub.create_task(**creation, session=session)
+                if collaborator_ids:
+                    version = await hub.sync_collaborators(
+                        task.id, collaborator_ids, expected_version=task.version, session=session
+                    )
+                    task = task.model_copy(update={"version": version})
                 preview = await prepare_plan(session, task, form)
             return await _render_create(
                 request, None, None, boundary, None, form=form, task=task, preview=preview, step="review", compose=True
             )
         if intent not in {"save", "delegate"}:
             raise ValueError("invalid_editor_intent")
-        task = await hub.create_task(**creation)
+        # Creation and collaborator validation form one operation: a rejected
+        # membership leaves no orphan task behind.
+        async with async_session_maker() as session, session.begin():
+            task = await hub.create_task(**creation, session=session)
+            if collaborator_ids:
+                version = await hub.sync_collaborators(
+                    task.id, collaborator_ids, expected_version=task.version, session=session
+                )
+                task = task.model_copy(update={"version": version})
     except PermissionError:
         raise HTTPException(403, "Task source unavailable") from None
     except (PlannerUnavailable, LookupError):
@@ -940,22 +1327,24 @@ async def task_quick_create_post(
             error=_editor_error(error),
         )
     if intent == "delegate":
-        from app.web.task_compose import delegate_response
+        from app.web.task_compose import delegate_response, has_substantive_task_input
 
-        has_sources = bool(form.getlist("source_ids")) if hasattr(form, "getlist") else bool(form.get("source_ids"))
-        is_fresh_assist = (
-            not title.strip()
-            and not description.strip()
-            and not (form.get("queries") or "").strip()
-            and not (form.get("scenario_id") or "").strip()
-            and not has_sources
+        return await delegate_response(
+            task,
+            form,
+            is_fresh_assist=not has_substantive_task_input(form, title=title, description=description),
         )
-        return await delegate_response(task, form, is_fresh_assist=is_fresh_assist)
     add_flash(request, "success", "Задача создана. Запуск не начат.")
-    return RedirectResponse(f"/web/tasks/{task.id}", status_code=303)
+    return _task_redirect(
+        task.id,
+        embedded=_is_embedded(request, form),
+        edit=True,
+        saved=True,
+        close=form.get("close_after_save") == "1",
+    )
 
 
-def _editor_error(error):
+def _editor_error(error, *, fallback="Проверьте заполненные параметры и доступ к источникам."):
     messages = {
         "city_requires_global_search": (
             "Для поиска по городу оставьте источники пустыми " "или включите дополнительный поиск."
@@ -969,6 +1358,7 @@ def _editor_error(error):
         "population_city_ambiguous": "Уточните город. Нажмите «Проверить поиск» и выберите город из списка.",
         "population_city_invalid": "Выберите город из результатов текущего поиска.",
         "population_city_unknown": "Город не найден. Проверьте название.",
+        "population_search_unsupported": "Платформа или выбранный тип поиска не поддерживается.",
         "api_1051": "VK запретил поиск для этого подключения.",
         "invalid_queries": "Введите до 50 фраз, не длиннее 200 символов каждая.",
         "preview_required": "Параметры изменились или подтверждение устарело. Проверьте настройки снова.",
@@ -976,8 +1366,15 @@ def _editor_error(error):
         "payer_consent_required": "Для анализа нужно разрешение на оплату из вашего аккаунта.",
         "payer_unavailable": "Подключите личный платёжный аккаунт, чтобы запускать анализ.",
         "invalid_digest": "Для дайджеста выберите сценарий анализа.",
+        "collaborators_require_shared_visibility": (
+            "Чтобы добавить соисполнителей, выберите видимость «Команде» или «Всем в пространстве»."
+        ),
+        "invalid_collaborator": "Проверьте выбранных соисполнителей и повторите сохранение.",
+        "collaborator_unavailable": (
+            "Выбранный соисполнитель не является активным участником пространства. Снимите выбор и повторите."
+        ),
     }
-    return messages.get(str(error), "Проверьте заполненные параметры и доступ к источникам.")
+    return messages.get(str(error), fallback)
 
 
 async def _save_editor_scenario(
@@ -1126,7 +1523,7 @@ async def task_compose_post(request: Request, task_id: int = Path(gt=0)):
 async def task_hub_quick_action(
     request: Request,
     task_id: int = Path(gt=0),
-    operation: Literal["close", "postpone", "start", "cancel"] = Form(...),
+    operation: Literal["close", "postpone", "start", "todo", "cancel"] = Form(...),
     expected_version: int = Form(0),
     return_to: str = Form("/web/tasks"),
 ):
@@ -1196,6 +1593,7 @@ async def task_hub_closure_preview(
         preview.confirmation,
         "Закрыть задачу" if closing else "Открыть заново",
         reactivate=reactivate if not closing else False,
+        embedded_editor=_is_embedded(request, form),
     )
 
 
@@ -1228,4 +1626,4 @@ async def task_hub_closure_confirm(
     except (PlannerConflict, ValueError):
         raise HTTPException(409, "Подтверждение устарело; повторите действие") from None
     add_flash(request, "success", "✓ Задача закрыта" if operation == "close" else "✓ Задача открыта заново")
-    return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)

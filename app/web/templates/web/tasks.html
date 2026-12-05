@@ -25,9 +25,7 @@
                 {{ workspace_picker('tasks-tenant-filter', tenants, filter_tenant_id) }}
             </form>
             {% endif %}
-            {% if perms and perms.can('plannertask', 'create') %}
-            <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><a href="/web/planner" class="ui-button ui-button-primary">Новая задача</a></div></template>
-            {% elif perms and perms.can('agenttask', 'create') %}
+            {% if perms and (perms.can('plannertask', 'create') or perms.can('agenttask', 'create')) %}
             <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><a href="/web/tasks/new" class="ui-button ui-button-primary">Новая задача</a></div></template>
             {% endif %}
         </div>

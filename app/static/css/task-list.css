@@ -1,5 +1,6 @@
 /* Unified /tasks/ workspace layout using base theme.css (slate + cyan) tokens */
 body[data-shell-section="tasks"] .shell-content {
+    width: 100%;
     max-width: 74rem;
     margin-inline: auto;
 }
@@ -254,6 +255,45 @@ body[data-shell-section="tasks"] .ui-segment {
 
 .task-hub-pill--due {
     font-weight: 500;
+}
+
+.task-hub-visibility--shared,
+.task-hub-visibility--workspace {
+    border-color: color-mix(in srgb, var(--ui-accent) 32%, var(--color-border));
+    background: color-mix(in srgb, var(--ui-accent-soft) 60%, var(--color-surface));
+    color: var(--color-text);
+}
+
+.task-hub-paused {
+    border-color: color-mix(in srgb, var(--color-warning) 48%, var(--color-border));
+    background: color-mix(in srgb, var(--color-warning) 15%, var(--color-surface));
+    color: var(--color-warning);
+}
+
+.task-pill-picker {
+    position: relative;
+    display: inline-flex;
+}
+
+.task-hub-pill--interactive {
+    cursor: pointer;
+    transition: border-color 140ms ease, filter 140ms ease;
+}
+
+.task-hub-pill--interactive:hover,
+.task-hub-pill--interactive:focus-visible {
+    border-color: var(--ui-accent);
+}
+
+.task-pill-chevron {
+    width: .75rem;
+    height: .75rem;
+    opacity: .75;
+}
+
+.task-pill-popover {
+    min-width: 11.5rem;
+    z-index: 30;
 }
 
 .task-hub-meta,

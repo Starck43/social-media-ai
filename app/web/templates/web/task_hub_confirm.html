@@ -1,10 +1,19 @@
 {% extends "web/base.html" %}
+{% set embedded_editor = embedded_editor | default(false) %}
 {% block title %}{{ heading }} — Задачи{% endblock %}
 {% block page_heading %}Подтверждение{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
 {% endblock %}
 {% block content %}
+{% if embedded_editor %}
+<style>
+    body[data-shell-section="tasks"] .shell-layout { display: block; height: auto; min-height: 100%; overflow: visible; }
+    body[data-shell-section="tasks"] .shell-page { min-height: 100%; }
+    body[data-shell-section="tasks"] :is(.shell-sidebar, .shell-page-heading, .shell-mobile-nav, #navigation-drawer) { display: none !important; }
+    body[data-shell-section="tasks"] .shell-content { padding: .75rem 1rem 1.75rem; max-width: 100%; height: auto; overflow: visible; overscroll-behavior: auto; }
+</style>
+{% endif %}
 <div class="task-editor">
     <section class="ui-card task-editor--panel" aria-labelledby="confirm-title">
         <h2 id="confirm-title" class="task-editor-question">{{ heading }}</h2>
@@ -14,10 +23,11 @@
             <div class="task-editor-item"><dt class="ui-muted">{{ label }}</dt><dd>{{ value }}</dd></div>
             {% endfor %}
         </dl>
-        <form method="post" action="{{ action }}" class="task-editor-step">
+        <form method="post" action="{{ action }}{% if embedded_editor %}?embedded=1{% endif %}" class="task-editor-step">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <input type="hidden" name="confirmation" value="{{ confirmation }}">
             <input type="hidden" name="confirm" value="yes">
+            {% if embedded_editor %}<input type="hidden" name="embedded" value="1" data-embedded-field>{% endif %}
             {% if kind == 'delete' %}<input type="hidden" name="scope" value="{{ delete_scope }}">{% endif %}
             {% if kind == 'schedule' %}<input type="hidden" name="revision" value="{{ schedule_revision }}"><input type="hidden" name="enabled" value="{{ schedule_enabled }}"><input type="hidden" name="expected_version" value="{{ expected_version }}">{% endif %}
             {% if kind == 'reopen' %}<input type="hidden" name="reactivate_schedule" value="{{ 'yes' if reactivate else 'no' }}">{% endif %}
@@ -26,7 +36,7 @@
             {% endif %}
             <div class="task-editor-footer">
                 <button class="ui-button {{ 'task-editor-danger' if kind == 'delete' else 'ui-button-primary' }}" type="submit">{{ submit }}</button>
-                <a class="ui-control" href="/web/tasks/{{ task_id }}">Отмена</a>
+                <a class="ui-control" href="/web/tasks/{{ task_id }}{% if embedded_editor %}?embedded=1{% endif %}">Отмена</a>
             </div>
         </form>
         {% if kind == 'schedule' %}

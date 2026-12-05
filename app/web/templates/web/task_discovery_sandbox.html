@@ -1,0 +1,162 @@
+{% extends "web/base.html" %}
+{% from "web/_icons.html" import icon %}
+{% block title %}Песочница поиска VK — AI Assistant{% endblock %}
+{% block page_heading %}Песочница поиска ВКонтакте{% endblock %}
+{% block page_actions %}
+<a class="ui-control" href="/web/tasks/new">{{ icon('plus') }}<span>Новая задача</span></a>
+{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
+{% endblock %}
+
+{% block content %}
+<section class="task-editor task-editor--panel ui-card" aria-label="Песочница поиска ВКонтакте" data-vk-sandbox>
+    <nav aria-label="Разделы задач">
+        <a class="task-editor-back-link" href="/web/tasks">← К задачам</a>
+    </nav>
+    <p class="task-editor-meta">Режим проверки: запросы только читают выдачу ВКонтакте и не создают источники, ленты и собранные публикации.</p>
+
+    <form method="get" action="/web/tasks/discovery/sandbox" data-sandbox-form>
+        <input type="hidden" name="run" value="1">
+        {% if result and not result.city_ambiguous and result.city_id %}
+        <input type="hidden" name="city_id" value="{{ result.city_id }}" data-sandbox-city-id>
+        {% endif %}
+
+        <label class="task-editor-label" for="sandbox-queries">Фразы для поиска
+            <textarea id="sandbox-queries" class="ui-control task-editor-input" name="queries" rows="3" maxlength="10050"
+                      placeholder="Через запятую или с новой строки">{{ queries }}</textarea>
+        </label>
+
+        <div class="task-editor-fields">
+            <label class="task-editor-label" for="sandbox-match">Совпадение фраз
+                <select id="sandbox-match" class="ui-control task-editor-input" name="queries_match">
+                    <option value="any" {% if queries_match == 'any' %}selected{% endif %}>Любая из фраз</option>
+                    <option value="all" {% if queries_match == 'all' %}selected{% endif %}>Все фразы</option>
+                </select>
+            </label>
+            <label class="task-editor-label" for="sandbox-limit">Лимит кандидатов
+                <input id="sandbox-limit" class="ui-control task-editor-input" type="number" name="limit" min="1" max="1000" value="{{ limit }}">
+            </label>
+        </div>
+
+        <div class="task-editor-fields">
+            <label class="task-editor-label" for="sandbox-city">Город (необязательно)
+                <input id="sandbox-city" class="ui-control task-editor-input" name="city" maxlength="120" value="{{ city }}" placeholder="Например: Киров">
+            </label>
+            <label class="task-editor-label" for="sandbox-source">Подключение / источник VK
+                <select id="sandbox-source" class="ui-control task-editor-input" name="source_id">
+                    <option value="">Авто (личный аккаунт VK)</option>
+                    {% for src in vk_sources %}
+                    <option value="{{ src.id }}" {% if source_id == src.id %}selected{% endif %}>{{ src.name }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+        </div>
+
+        <fieldset class="task-editor-source-list">
+            <legend class="task-editor-label">Что искать</legend>
+            <label class="task-editor-choice">
+                <input type="checkbox" name="kinds" value="community" {% if 'community' in selected_kinds %}checked{% endif %}>
+                <span>Сообщества</span>
+            </label>
+            <label class="task-editor-choice">
+                <input type="checkbox" name="kinds" value="person" {% if 'person' in selected_kinds %}checked{% endif %}>
+                <span>Люди</span>
+            </label>
+        </fieldset>
+
+        {% if result and result.city_ambiguous and result.cities %}
+        <fieldset class="task-editor-source-list" data-sandbox-city-choices>
+            <legend class="task-editor-label">Найдено несколько городов ({{ result.cities|length }}). Выберите нужный:</legend>
+            {% for item in result.cities %}
+            <label class="task-editor-choice">
+                <input type="radio" name="city_id" value="{{ item.id }}">
+                <span>{{ item.title }}{% if item.region %}, {{ item.region }}{% endif %}{% if item.country %}, {{ item.country }}{% endif %} (id {{ item.id }})</span>
+            </label>
+            {% endfor %}
+        </fieldset>
+        {% endif %}
+
+        <footer class="task-editor-footer">
+            <button type="submit" class="ui-button ui-button-primary" data-sandbox-run>
+                {{ icon('search') }}<span>{% if result and result.city_ambiguous %}Искать в выбранном городе{% else %}Проверить поиск{% endif %}</span>
+            </button>
+            {% if result and result.city_id %}
+            <a class="ui-control" href="/web/tasks/discovery/sandbox?queries={{ queries | urlencode }}&amp;queries_match={{ queries_match }}&amp;city={{ city | urlencode }}&amp;limit={{ limit }}{% for kind in selected_kinds %}&amp;kinds={{ kind }}{% endfor %}{% if source_id %}&amp;source_id={{ source_id }}{% endif %}&amp;run=1">Сбросить выбор города</a>
+            {% endif %}
+        </footer>
+    </form>
+
+    {% if refusal %}
+    <section class="task-editor-source-list" role="alert" data-sandbox-refusal>
+        <p class="task-editor-error">Отказ поиска (<code>{{ refusal.code }}</code>): {{ refusal.hint }}</p>
+        {% if refusal.code in ('api_5', 'population_auth_required', 'resource_unavailable') %}
+        <p class="task-editor-meta">
+            {% if refusal.code == 'api_5' %}Хранимый токен ВКонтакте отклонён (<code>api_5</code>). {% endif %}
+            <a class="task-editor-back-link" href="/web/settings?tab=connections">Перейти в настройки подключений →</a>
+        </p>
+        {% endif %}
+    </section>
+    {% elif result and not result.city_ambiguous %}
+    <section class="task-editor-source-list" aria-live="polite" data-sandbox-output>
+        {% if result.city_id %}
+        <p class="task-editor-meta" data-sandbox-resolved-city>
+            Выбранный город: <strong>id {{ result.city_id }}</strong>{% if selected_city_label %} — {{ selected_city_label }}{% endif %}
+        </p>
+        {% endif %}
+        {% if result.cities and result.cities|length > 1 %}
+        <details class="task-editor-description-field">
+            <summary>Все варианты города ({{ result.cities|length }})</summary>
+            <ul class="task-editor-source-list">
+                {% for item in result.cities %}
+                <li>{{ item.title }}{% if item.region %}, {{ item.region }}{% endif %}{% if item.country %}, {{ item.country }}{% endif %} (id {{ item.id }})</li>
+                {% endfor %}
+            </ul>
+        </details>
+        {% endif %}
+
+        <form method="get" action="/web/tasks/new" data-sandbox-handoff>
+            <input type="hidden" name="task_type" value="social">
+            <input type="hidden" name="platform" value="vk">
+            <input type="hidden" name="queries" value="{{ normalized_queries }}">
+            <input type="hidden" name="queries_match" value="{{ queries_match }}">
+            {% if city %}<input type="hidden" name="city" value="{{ city }}">{% endif %}
+            {% if result.city_id %}<input type="hidden" name="city_id" value="{{ result.city_id }}">{% endif %}
+            {% if source_id %}<input type="hidden" name="source_id" value="{{ source_id }}">{% endif %}
+            <input type="hidden" name="search_everywhere" value="yes">
+
+            {% if result.entities %}
+            <p class="task-editor-meta">Найдено кандидатов: {{ result.entities|length }}{% if result.limited %} (показаны первые {{ limit }}){% endif %}. Отметьте нужные для переноса в задачу:</p>
+            <ul class="task-editor-source-list" data-sandbox-results>
+                {% for item in result.entities %}
+                <li class="task-editor-choice">
+                    <label class="flex flex-wrap items-center gap-2">
+                        <input type="checkbox" name="candidates" value="{{ item.external_id }}">
+                        <span>{{ 'Человек' if item.kind == 'person' else 'Сообщество' }}</span>
+                        <strong>{{ item.name or item.external_id }}</strong>
+                        <a href="{{ item.href }}" target="_blank" rel="noopener noreferrer">{{ item.href }}</a>
+                    </label>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="task-editor-meta" data-sandbox-empty>Совпадений не найдено.</p>
+            {% endif %}
+
+            <footer class="task-editor-footer">
+                <button type="submit" class="ui-button ui-button-primary" data-sandbox-apply>Подставить в задачу</button>
+            </footer>
+        </form>
+    </section>
+    {% endif %}
+</section>
+<script>
+(() => {
+    const cityInput = document.getElementById("sandbox-city");
+    const cityIdInput = document.querySelector("[data-sandbox-city-id]");
+    if (cityInput && cityIdInput) {
+        cityInput.addEventListener("input", () => { cityIdInput.value = ""; });
+    }
+})();
+</script>
+{% endblock %}

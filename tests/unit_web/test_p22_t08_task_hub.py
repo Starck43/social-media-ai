@@ -115,7 +115,7 @@ async def test_task_list_projects_labels_links_and_annotations(monkeypatch):
 
     first = page["items"][0]
     assert first["href"] == "/web/tasks/1"
-    assert first["status_label"] == "К выполнению" and first["visibility_label"] == "Личная"
+    assert first["status_label"] == "Ожидает" and first["visibility_label"] == "Личная"
     assert first["latest_run"]["status_label"] == "результат готов"
     assert first["next_run_at"] == "2026-11-10T09:00+00:00"
     assert first["delegable"] is True
@@ -203,7 +203,11 @@ async def test_card_combines_summary_authorized_actions_and_receipts(monkeypatch
     session.results = [trigger, [(9, "anna", "collaborator")]]
     monkeypatch.setattr(hub, "async_session_maker", lambda: session)
     monkeypatch.setattr(hub.task_service, "action_actor", AsyncMock(return_value=(4, 8, "member")))
-    monkeypatch.setattr(hub.task_service, "_task", AsyncMock(return_value=NS(id=1, tenant_id=4, owner_user_id=8)))
+    monkeypatch.setattr(
+        hub.task_service,
+        "_task",
+        AsyncMock(return_value=NS(id=1, tenant_id=4, owner_user_id=8, recurrence_source="planner")),
+    )
     monkeypatch.setattr(
         hub.task_service, "project_for_actor", AsyncMock(return_value=[_task(1, due_date="2026-11-13")])
     )
@@ -216,7 +220,7 @@ async def test_card_combines_summary_authorized_actions_and_receipts(monkeypatch
 
     card = await hub.card(1)
 
-    assert card["task"]["status_label"] == "К выполнению"
+    assert card["task"]["status_label"] == "Ожидает"
     assert card["task"]["can_share"] is True
     assert "extended_href" not in card["task"]
     assert card["task"]["trigger"]["cron"] == "0 9 * * *"

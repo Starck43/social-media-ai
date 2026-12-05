@@ -7,6 +7,7 @@
 **Plan — active task cards:**
 
 - [P7-T02](../tasks/p7-t02.md) — One staging-backed operations proof
+- [P7-T08](../tasks/p7-t08.md) — Deploy the application to the staging (test) environment
 - P7-T07 — Clarify local development versus server staging/production startup commands — **ACCEPTED 2026-10-31** (notion-ai; merged in `dev` via [`c3f57bc`](https://github.com/Starck43/social-media-ai/commit/c3f57bcfcdde65abe7e6d14b1f22ba62427506b2) and [`98a356d`](https://github.com/Starck43/social-media-ai/commit/98a356dcff44316238e9affd9f4eec27721449fa), [PR #287](https://github.com/Starck43/social-media-ai/pull/287) merged as `db1e5dd3`; [audit](../audit/p7/p7-t07.md) accepted after two corrected findings)
 
 **Accepted history:**
@@ -16,5 +17,6 @@
 - [P7-T01](../audit/p7/p7-t01.md) — loopback-only database binding before production release · 2026-10-25 · `526cfd2`
 - [P7-T05](../audit/p7/p7-t05.md) — prepare isolated staging and database recovery · DONE 2026-10-29 · accepted review source `e8099a150283e86fa2258360fc8151532acd8ed8`; PR #280 merge `045150db19fc402de5b51c18b4fe037388f0846d`
 - [P7-T06](../audit/p7/p7-t06.md) — prepare a gated single-VPS deployment path · DONE 2026-10-29 · accepted source `e8099a150283e86fa2258360fc8151532acd8ed8`; PR #281 merge `02dde506b91b71431cd713c7121a434eae026f10`
+- [P7-T09](../audit/p7/p7-t09.md) — Automate safe first-install role and superuser bootstrap · DONE 2026-12-05 · accepted `c3929f92`; PR #550 merge `e9a37219a4c8000de195989419193c025a10916b`
 
 **Phase status:** Active phase; close only after every plan item is accepted.

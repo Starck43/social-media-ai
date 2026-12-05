@@ -583,132 +583,17 @@ async def test_web_errors_are_opaque(error, code):
     assert captured.value.status_code == code and "private" not in captured.value.detail
 
 
-async def test_web_forms_csrf_validation_and_mutations(monkeypatch):
+async def test_retired_planner_page_redirects_to_the_task_hub(monkeypatch):
     from app.web import planner as web
 
     app = FastAPI()
     app.include_router(web.router, prefix="/app")
-    app.state.csrf_manager = SimpleNamespace(verify_token=lambda value: value == "synthetic-csrf")
-    for method in ("create", "update", "complete", "reschedule", "delete"):
-        monkeypatch.setattr(web.planner_service, method, AsyncMock(return_value={}))
+    monkeypatch.setattr("app.web.task_surface._can", lambda request, resource: False)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://unit.invalid") as client:
-        for raw in ("", "bad", "synthetic-csrf-incorrect"):
-            assert (await client.post("/planner", data={"title": "private", "_csrf": raw})).status_code == 403
-        valid = {
-            "title": "Test",
-            "_csrf": "synthetic-csrf",
-            "assignee_id": "",
-            "due_at": "",
-            "due_date": "",
-            "recurrence": "",
-            "tags": "one, two",
-        }
-        assert (await client.post("/planner", data=valid)).status_code == 303
-        request = web.planner_service.create.await_args.args[0]
-        assert request.tags == ["one", "two"] and request.assignee_id is None and request.due_at is None
-        for field in ("assignee_id", "parent_id", "contact_id"):
-            for bad in ("0", "01", "-1", "١", "1.0"):
-                assert (await client.post("/planner", data={**valid, field: bad})).status_code == 422
-        duplicate = await client.post(
-            "/planner",
-            content="_csrf=synthetic-csrf&title=one&title=two",
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-        )
-        assert duplicate.status_code == 422
-        assert (await client.post("/planner", data={**valid, "tenant_id": "8"})).status_code == 422
-        for op, extra in (
-            ("complete", {}),
-            ("delete", {}),
-            ("edit", {"scope": "occurrence", "title": "edit"}),
-            ("reschedule", {"scope": "occurrence", "timezone": "UTC", "due_date": "2099-01-01"}),
-        ):
-            response = await client.post(
-                f"/planner/1/{op}", data={"_csrf": "synthetic-csrf", "expected_version": "1", **extra}
-            )
-            assert response.status_code == 303 and response.headers["location"] == "/planner"
-        assert (
-            await client.post("/planner/1/edit", data={"_csrf": "synthetic-csrf", "expected_version": "1"})
-        ).status_code == 422
-        assert (
-            await client.post("/planner/1/delete", data={"_csrf": "synthetic-csrf", "expected_version": "true"})
-        ).status_code == 422
-
-
-async def test_web_page_permissions_and_context(monkeypatch):
-    from app.web import planner as web
-
-    app = FastAPI()
-    app.include_router(web.router, prefix="/app")
-    monkeypatch.setattr(
-        web.planner_service, "list", AsyncMock(return_value={"items": [], "limit": 50, "next_before_id": None})
-    )
-    monkeypatch.setattr(web.planner_service, "get", AsyncMock(return_value=tasks._projection(row())))
-    monkeypatch.setattr(web, "has_permission", lambda *args: False)
-    monkeypatch.setattr(web, "get_current_user", lambda: None)
-
-    class FakeSession:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        def begin(self):
-            return self
-
-    monkeypatch.setattr(web, "async_session_maker", FakeSession)
-    monkeypatch.setattr(
-        web.event_planning_service, "is_enabled", AsyncMock(return_value={"enabled": False, "can_configure": False})
-    )
-    monkeypatch.setattr(web.event_planning_service, "greeting_task_ids", AsyncMock(return_value=set()))
-    contexts = []
-
-    def render(request, name, **context):
-        contexts.append((name, context))
-        return {"view": context["view"]}
-
-    monkeypatch.setattr(web, "render", render)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://unit.invalid") as client:
-        assert (await client.get("/planner?view=board")).json() == {"view": "board"}
-        assert (await client.get("/planner/1/edit")).status_code == 200
-    assert not contexts[0][1]["can_create"] and contexts[1][1]["editing"].id == 1
-
-
-def test_template_escapes_private_text_and_exposes_explicit_scopes():
-    from bs4 import BeautifulSoup
-
-    from app.web.deps import templates
-    from app.web.planner import PRIORITY_LABELS, STATUS_LABELS
-
-    task = tasks._projection(row(title_encrypted="<script>private</script>"))
-    context = dict(
-        request=SimpleNamespace(query_params={}),
-        user=None,
-        tenant=None,
-        perms=None,
-        csrf="synthetic-csrf",
-        section="planner",
-        view="board",
-        editing=task,
-        items=[task],
-        status_labels=STATUS_LABELS,
-        priority_labels=PRIORITY_LABELS,
-        can_create=True,
-        can_update=True,
-        can_delete=True,
-        next_before_id=2,
-        url_for=lambda name, **kwargs: "/static/" + kwargs.get("path", ""),
-        static_v=lambda path: "/static/" + path,
-    )
-    html = templates.env.get_template("web/planner.html").render(**context)
-    soup = BeautifulSoup(html, "html.parser")
-    assert "<script>private</script>" not in html and "&lt;script&gt;private&lt;/script&gt;" in html
-    forms = soup.select('form[method="post"]')
-    assert all(form.select_one('input[name="_csrf"]')["value"] == "synthetic-csrf" for form in forms)
-    scopes = [form.select_one('input[name="scope"]') for form in forms if form["action"].endswith("/reschedule")]
-    assert {value["value"] for value in scopes} == {"occurrence", "series"}
-    assert soup.select_one('a[aria-current="page"]')["href"].endswith("view=board")
-    assert "Следующие задачи" in soup.text
+        page = await client.get("/app/planner?view=board")
+        assert page.status_code == 302 and page.headers["location"] == "/web/tasks"
+        unmapped = await client.get("/app/planner/1/edit")
+        assert unmapped.status_code == 302 and unmapped.headers["location"] == "/web/tasks"
 
 
 async def test_typed_tools_register_only_with_catalog_and_honor_confirm(monkeypatch):

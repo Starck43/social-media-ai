@@ -115,6 +115,8 @@ class TaskTriggerService:
             .with_for_update()
             .execution_options(populate_existing=True)
         )
+        # Pause is authoritative even when a caller republishes or explicitly configures a plan.
+        enabled = enabled and task.paused_at is None
         if enabled:
             trigger = await self._arm(session, identity, task, trigger, stored, datetime.now(timezone.utc))
         elif trigger is not None and trigger.enabled:

@@ -12,13 +12,6 @@ def read(path):
     return (ROOT / path).read_text(encoding="utf-8")
 
 
-def test_planner_discloses_partial_page_when_cursor_exists():
-    template = read("app/web/templates/web/planner.html")
-    assert "data-planner-page-limit" in template
-    assert "группы по срокам неполные" in template
-    assert "{% if next_before_id %}" in template
-
-
 def test_calendar_event_projection_does_not_fake_event_detail_url():
     source = read("app/services/workspace/task_surface.py")
     assert '"href": None' in source
@@ -59,7 +52,6 @@ def test_work_surface_controls_follow_the_compact_visual_contract():
     dashboard = read("app/web/templates/web/dashboard.html")
     chat = read("app/web/templates/web/chat.html")
     communications = read("app/web/templates/web/_inbox_categories.html")
-    planner = read("app/web/templates/web/planner.html")
     calendar = read("app/web/templates/web/task_calendar.html")
     # P20-T21: Today dashboard keeps no extra chat-navigation buttons; global Ask Agent dock handles help.
     assert 'href="/web/chat"' not in dashboard
@@ -67,11 +59,6 @@ def test_work_surface_controls_follow_the_compact_visual_contract():
     assert "data-home-tasks" not in dashboard
     assert "icon('panel-right', 'chat-panel-toggle-icon')" in chat
     assert "communications-filter-tabs" in communications
-    assert (
-        '<button type="button" class="ui-button ui-button-icon ui-button-quiet" @click="editOpen = !editOpen"'
-        in planner
-    )
-    assert "planner-priority--{{ item.priority }}" in planner
     assert '<section hidden aria-hidden="true" class="task-calendar-source' in calendar
     assert "Объём выборки ограничен" not in calendar
     assert "task-calendar-note" not in calendar

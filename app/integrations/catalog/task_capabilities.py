@@ -38,6 +38,7 @@ class Capability:
     pin_kind: PinKind = PinKind.ACCOUNT
     platform_type: PlatformType | None = None
     dynamic_social_scope: bool = False
+    capability: str | None = None
 
 
 CAPABILITIES = MappingProxyType(
@@ -63,6 +64,17 @@ CAPABILITIES = MappingProxyType(
             pin_kind=PinKind.VK_CREDENTIAL,
             platform_type=PlatformType.VK,
             dynamic_social_scope=True,
+            capability="connector.vk.read",
+        ),
+        "vk.posts.search": Capability(
+            "vk",
+            ResourceKind.SOCIAL_SOURCE,
+            "social_collection",
+            installation_keys=("VK_SERVICE_KEY",),
+            pin_kind=PinKind.VK_CREDENTIAL,
+            platform_type=PlatformType.VK,
+            dynamic_social_scope=False,
+            capability="connector.vk.search",
         ),
         "telegram.session.read": Capability(
             "telegram",
@@ -72,12 +84,48 @@ CAPABILITIES = MappingProxyType(
             pin_kind=PinKind.GRANT,
             platform_type=PlatformType.TELEGRAM,
             dynamic_social_scope=True,
+            capability="connector.telegram.read",
         ),
         "telegram.bot.read": Capability(
-            "telegram", ResourceKind.SOCIAL_SOURCE, None, installation_keys=("TELEGRAM_BOT_TOKEN",)
+            "telegram",
+            ResourceKind.SOCIAL_SOURCE,
+            None,
+            installation_keys=("TELEGRAM_BOT_TOKEN",),
+            capability="connector.telegram.read",
         ),
     }
 )
+
+PRODUCT_CAPABILITIES: frozenset[str] = frozenset(
+    cap.capability for cap in CAPABILITIES.values() if cap.capability is not None
+)
+
+
+def declared_product_capability(platform: str, operation: str = "read") -> str | None:
+    """Resolve the catalog-declared product right for a platform operation."""
+    norm_platform = (platform or "").strip().lower()
+    norm_operation = (operation or "read").strip().lower()
+    suffix = f".{norm_operation}"
+    for key, entry in CAPABILITIES.items():
+        if entry.capability is None:
+            continue
+        entry_platform = entry.platform_type.db_value if entry.platform_type is not None else entry.provider
+        if entry_platform == norm_platform and key.endswith(suffix):
+            return entry.capability
+    return None
+
+
+def connector_product_capabilities(platform: str) -> tuple[str, ...]:
+    """Return all catalog-declared product rights required by a connector platform."""
+    norm_platform = (platform or "").strip().lower()
+    seen: list[str] = []
+    for entry in CAPABILITIES.values():
+        if entry.capability is None:
+            continue
+        entry_platform = entry.platform_type.db_value if entry.platform_type is not None else entry.provider
+        if (entry.provider == norm_platform or entry_platform == norm_platform) and entry.capability not in seen:
+            seen.append(entry.capability)
+    return tuple(seen)
 
 
 def dynamic_social_capabilities():

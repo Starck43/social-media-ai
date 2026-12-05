@@ -269,13 +269,23 @@ async def settings_page(request: Request):
 
         context.update(await settings_llm_context(request))
     elif tab == "connections":
+        import sys as _sys
+        from types import SimpleNamespace as _PlanStatus
+
+        tenant = getattr(request.state, "tenant", None)
+
+        from app.integrations.catalog import PROVIDERS, WORKSPACE_PROVIDERS
+        from app.integrations.catalog.task_capabilities import connector_product_capabilities
         from app.models.managers.user_credential_manager import user_credentials
+        from app.models.managers.workspace_connection_manager import ConnectionDenied, workspace_connections
+        from app.services.file_workspace.yandex_oauth import oauth_configured
         from app.services.social.connections import (
             CONNECTIONS,
             build_workspace_connectors,
             connection_statuses,
             credential_matches_workspace,
         )
+        from app.services.tenancy.entitlements import decide
 
         credentials = await user_credentials.web_metadata_for_user(user_id=user.id)
         statuses = {status.platform: status for status in await connection_statuses(user.id)}
@@ -291,10 +301,6 @@ async def settings_page(request: Request):
                 username=getattr(user, "username", None),
             )
         }
-        from app.integrations.catalog import PROVIDERS, WORKSPACE_PROVIDERS
-        from app.models.managers.workspace_connection_manager import ConnectionDenied, workspace_connections
-        from app.services.file_workspace.yandex_oauth import oauth_configured
-
         try:
             workspace_rows, can_configure = await workspace_connections.list_for_actor(
                 tenant_id=tenant_id, actor_id=user.id
@@ -318,27 +324,71 @@ async def settings_page(request: Request):
                 else ""
             ),
         )
-        context["connections"] = [
-            {
-                "platform": spec.platform,
-                "provider": PROVIDERS.get(spec.platform),
-                "title": spec.title,
-                "purpose": spec.purpose,
-                "is_oauth": spec.is_oauth,
-                "manual_hint": spec.manual_hint,
-                "status": statuses.get(spec.platform),
-                "manual_kinds": SELF_SERVICE_KINDS.get(spec.platform, ()),
-                "provider_forms": WORKSPACE_PROVIDERS if spec.platform == "email" else (),
-                "rows": [
-                    row
-                    for row in credentials
-                    if row.platform == spec.platform
-                    and credential_matches_workspace(getattr(row, "meta", None), tenant_id)
-                ],
-                "details": details.get(spec.platform),
-            }
-            for spec in CONNECTIONS
-        ]
+        conn_module = _sys.modules.get("app.services.social.connections")
+        connection_status_cls = getattr(conn_module, "ConnectionStatus", None) if conn_module else None
+        connection_cards = []
+        for spec in CONNECTIONS:
+            card_status = statuses.get(spec.platform)
+            card_manual_kinds = SELF_SERVICE_KINDS.get(spec.platform, ())
+            plan_allowed = True
+            unavailable_reason = ""
+            required_caps = connector_product_capabilities(spec.platform)
+            if required_caps and (tenant is None or hasattr(tenant, "plan")):
+                decision = decide(tenant, required_caps)
+                if not decision.allowed:
+                    plan_allowed = False
+                    missing = ", ".join(item["capability"] for item in decision.denials)
+                    reason_codes = ", ".join(sorted({item["reason"] for item in decision.denials}))
+                    plan_name = getattr(tenant, "plan", "") or "текущем"
+                    unavailable_reason = (
+                        f"Недоступно на тарифе «{plan_name}»: отсутствует право {missing} ({reason_codes})."
+                    )
+                    if connection_status_cls is not None:
+                        card_status = connection_status_cls(
+                            platform=spec.platform,
+                            state="unavailable",
+                            label="Недоступно по тарифу",
+                            detail=unavailable_reason,
+                            needs_action=False,
+                            can_connect=False,
+                            operator_attention=True,
+                        )
+                    else:
+                        card_status = _PlanStatus(
+                            platform=spec.platform,
+                            state="unavailable",
+                            tone="bad",
+                            label="Недоступно по тарифу",
+                            detail=unavailable_reason,
+                            needs_action=False,
+                            can_connect=False,
+                            is_configured=False,
+                        )
+                    card_manual_kinds = ()
+            connection_cards.append(
+                {
+                    "platform": spec.platform,
+                    "provider": PROVIDERS.get(spec.platform),
+                    "title": spec.title,
+                    "purpose": spec.purpose,
+                    "is_oauth": spec.is_oauth,
+                    "manual_hint": spec.manual_hint,
+                    "status": card_status,
+                    "plan_allowed": plan_allowed,
+                    "unavailable_reason": unavailable_reason,
+                    "required_capabilities": required_caps,
+                    "manual_kinds": card_manual_kinds,
+                    "provider_forms": WORKSPACE_PROVIDERS if spec.platform == "email" else (),
+                    "rows": [
+                        row
+                        for row in credentials
+                        if row.platform == spec.platform
+                        and credential_matches_workspace(getattr(row, "meta", None), tenant_id)
+                    ],
+                    "details": details.get(spec.platform),
+                }
+            )
+        context["connections"] = connection_cards
     elif tab == "channels" and manage:
         from app.models.managers.tenant_manager import TenantChannelManager
 
@@ -655,13 +705,32 @@ async def credential_store(
         return RedirectResponse(BACK, status_code=302)
 
     platform, _, kind = kind.partition("::")
-    kinds = dict(SELF_SERVICE_KINDS.get(platform.strip().lower(), ()))
+    norm_platform = platform.strip().lower()
+    kinds = dict(SELF_SERVICE_KINDS.get(norm_platform, ()))
     if not kind or kind not in kinds:
         # An unknown kind is refused rather than stored: the vault is also the
         # fallback for `bot_token` / `app_id`, and this form must not become a
         # second way to write deployment config.
         add_flash(request, "error", f"Ключ '{kind}' нельзя задать из интерфейса")
         return RedirectResponse(BACK, status_code=302)
+
+    tenant = getattr(request.state, "tenant", None)
+    if hasattr(request.state, "tenant") and (tenant is None or hasattr(tenant, "plan")):
+        from app.integrations.catalog.task_capabilities import connector_product_capabilities
+        from app.services.tenancy.entitlements import decide
+
+        required_caps = connector_product_capabilities(norm_platform)
+        if required_caps:
+            decision = decide(tenant, required_caps)
+            if not decision.allowed:
+                missing = ", ".join(item["capability"] for item in decision.denials)
+                plan_label = getattr(tenant, "plan", None) or "текущем"
+                add_flash(
+                    request,
+                    "error",
+                    f"Подключение {norm_platform} недоступно на тарифе «{plan_label}» (требуется {missing}).",
+                )
+                return RedirectResponse(f"{BACK}?tab=connections", status_code=302)
 
     if not secret.strip():
         add_flash(request, "error", "Значение не может быть пустым")
@@ -671,7 +740,7 @@ async def credential_store(
 
     await user_credentials.store(
         user_id=user_id,
-        platform=platform.strip().lower(),
+        platform=norm_platform,
         kind=kind,
         secret=secret.strip(),
         label=label.strip()[:100] or kinds[kind],

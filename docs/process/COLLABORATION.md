@@ -36,8 +36,12 @@ bounded fix of roughly 20 changed lines, touching no schema/migration, public
 API, auth/permission, money/certificate or subscriber-visible behaviour, and
 needing no new test. Commit it with a message naming the change and the check run
 (or `docs-only`) and report the SHA; keep it off `dev` unless the owner asked for
-`dev`. It still gets no self-acceptance and no merge on the implementer's
-authority.
+`dev`. No PR is required: when the owner asked for `dev`, push that commit to
+`dev` directly (fast-forward only, never force) and report the SHA; a small change
+in a locally ignored path (provider adapters) is not published at all. A
+task-sized change keeps the task rules below, where direct integration needs the
+explicit authorization described under [Acceptance](#acceptance). It still gets
+no self-acceptance and no merge on the implementer's authority.
 
 Create `type/<task-id>-<topic>` from the agreed revision. Independent writers use
 exclusive paths and separate worktrees. Every task branch with active work gets its
@@ -446,6 +450,16 @@ Integration/push/deployment requires applicable owner authorization. At closeout
 inventory `git branch --no-merged origin/dev`, `git worktree list`, `git status`;
 per candidate verify task/status/owner, HEAD, dirty/untracked files and whether
 commits are integrated — age or a repeated HEAD alone proves nothing.
+
+Running processes are part of that inventory: a dev server, static server or
+scratch database cluster a session left behind is a closeout defect, not a cache.
+Before reporting, prove what your session started and stop it — `lsof -nP
+-iTCP:<port> -sTCP:LISTEN`, `pgrep -fl "<command>"`, and any cluster under
+`/private/tmp` your run launched. Kill the process group, confirm the port is free
+and the log stopped growing, and report what was stopped. A dev server may ignore
+SIGTERM; escalate to SIGKILL rather than leaving it. Never kill a listener you did
+not start: check cwd, parent and `OPENCODE_SESSION_ID`/`AI_AGENT` first, and
+preserve another session's active run.
 
 Remove an owned, clean worktree when its owner confirms no active work remains.
 Unmerged commits: retain the branch, record branch/HEAD on the card as resume

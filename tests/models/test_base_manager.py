@@ -109,7 +109,6 @@ async def sample_data(async_session: AsyncSession):
             name="VK",
             platform_type=PlatformType.VK.db_value,  # хранится как db value через Enum столбец
             base_url="https://vk.com",
-            params={},
             is_active=True,
         ),
         Platform(
@@ -117,7 +116,6 @@ async def sample_data(async_session: AsyncSession):
             name="Telegram",
             platform_type=PlatformType.TELEGRAM.db_value,
             base_url="https://t.me",
-            params={},
             is_active=True,
         ),
     ]

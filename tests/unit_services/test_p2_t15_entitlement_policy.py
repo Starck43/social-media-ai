@@ -28,14 +28,20 @@ def _reasons(decision):
     return {item["capability"]: item["reason"] for item in decision.denials}
 
 
-@pytest.mark.parametrize("plan", ["starter", "pro", "business"])
-def test_catalog_v1_preserves_all_existing_plans_without_daily_quotas(plan):
-    grant = PLAN_CATALOG[plan]
-
+def test_catalog_v1_differentiates_plans_without_daily_quotas():
     assert CATALOG_VERSION == 1
-    assert grant.capabilities == ("*",)
-    assert grant.daily_quotas == {}
-    assert decide(_workspace(plan=plan), CAPABILITIES, now=NOW).allowed is True
+    assert PLAN_CATALOG["starter"].capabilities == (VK_READ, TG_READ)
+    assert PLAN_CATALOG["pro"].capabilities == (VK_READ, VK_SEARCH, TG_READ)
+    assert PLAN_CATALOG["business"].capabilities == ("*",)
+    for plan in ("starter", "pro", "business"):
+        assert PLAN_CATALOG[plan].daily_quotas == {}
+        assert decide(_workspace(plan=plan), [VK_READ, TG_READ], now=NOW).allowed is True
+
+    starter_search = decide(_workspace(plan="starter"), [VK_READ, VK_SEARCH], now=NOW)
+    assert starter_search.allowed is False
+    assert _reasons(starter_search) == {VK_SEARCH: "not_granted"}
+    assert decide(_workspace(plan="pro"), CAPABILITIES, now=NOW).allowed is True
+    assert decide(_workspace(plan="business"), CAPABILITIES, now=NOW).allowed is True
 
 
 @pytest.mark.parametrize(
@@ -173,7 +179,7 @@ def test_catalog_summary_is_static_and_serializes_aware_expiry():
     assert summary == {
         "plan": "pro",
         "catalog_version": CATALOG_VERSION,
-        "grants": ["*"],
+        "grants": [VK_READ, VK_SEARCH, TG_READ],
         "daily_quotas": {},
         "plan_expires_at": "2026-11-13T12:00:00+00:00",
         "capabilities": sorted(CAPABILITIES),

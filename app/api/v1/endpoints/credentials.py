@@ -94,6 +94,17 @@ async def oauth_credential(
     if tid is None:
         raise HTTPException(status_code=400, detail="No active workspace")
 
+    from app.integrations.catalog.task_capabilities import connector_product_capabilities
+    from app.models.managers.tenant_manager import tenants
+    from app.services.tenancy.entitlements import decide
+
+    tenant = await tenants.get(id=tid)
+    required_caps = connector_product_capabilities("vk")
+    if required_caps:
+        decision = decide(tenant, required_caps)
+        if not decision.allowed:
+            raise HTTPException(status_code=403, detail=decision.to_dict())
+
     try:
         url = await build_authorize_url(tid, user_id=current_user.id)
     except RuntimeError:

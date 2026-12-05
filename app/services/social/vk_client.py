@@ -42,6 +42,7 @@ class VKClient(BaseClient):
     """
 
     # Filled by collect_data() before any request parameters are built.
+    default_platform_key: str | None = "vk"
     _access_token: str | None = None
     # Resolved numeric external_id (screen_name -> id) for the current run.
     _resolved_external_id: str | None = None
@@ -403,8 +404,8 @@ class VKClient(BaseClient):
         # error 1051 ("method is not available for this profile type") for a
         # service key, yet `users.get` still maps the same nick to its id.
         logger.info(f"Resolving screen_name: {external_id}")
-        api_base = require_platform_param(self.platform, "api_base_url")
-        api_version = require_platform_param(self.platform, "api_version")
+        api_base = require_platform_param(self.platform, "api_base_url", default_kind="vk")
+        api_version = require_platform_param(self.platform, "api_version", default_kind="vk")
         auth = {"access_token": self._token(), "v": api_version}
 
         import httpx
@@ -503,7 +504,7 @@ class VKClient(BaseClient):
         # Base parameters for all requests
         base_params = {
             "access_token": self._token(),
-            "v": require_platform_param(self.platform, "api_version"),  # Configurable API version
+            "v": require_platform_param(self.platform, "api_version", default_kind="vk"),  # Configurable API version
         }
 
         # UNIFIED DATE RANGE LOGIC FOR ALL METHODS
@@ -986,7 +987,7 @@ class VKClient(BaseClient):
         payload = {
             **params,
             "access_token": token,
-            "v": require_platform_param(self.platform, "api_version"),
+            "v": require_platform_param(self.platform, "api_version", default_kind="vk"),
         }
         response = await self._fetch_page(method, payload)
         # A short-lived VK ID token expires mid-flight; renew it once instead of
@@ -1123,7 +1124,7 @@ class VKClient(BaseClient):
         payload = {
             **params,
             "access_token": token,
-            "v": require_platform_param(self.platform, "api_version"),
+            "v": require_platform_param(self.platform, "api_version", default_kind="vk"),
         }
         response = await self._make_request(method, payload)
         if not isinstance(response, dict):
@@ -1224,7 +1225,7 @@ class VKClient(BaseClient):
         if not token:
             return {"success": False, "error": "No VK token available"}
 
-        api_version = require_platform_param(self.platform, "api_version")
+        api_version = require_platform_param(self.platform, "api_version", default_kind="vk")
         params = {**payload, "access_token": token, "v": api_version}
         result = await self._make_request("wall.createComment", params)
 

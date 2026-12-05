@@ -44,16 +44,18 @@ async def compose_get(request, task_id):
     )
     values["due_date"] = values.pop("due_input")
     values["due_time"] = values.pop("due_time_input")
-    return await _render_create(request, None, None, "cloud", None, task=task, form=values, compose=True)
+    step = (getattr(request, "query_params", {}) or {}).get("step") or "main"
+    return await _render_create(request, None, None, "cloud", None, task=task, form=values, compose=True, step=step)
 
 
 async def save_existing(request, task_id):
+    from app.services.workspace import task_hub as hub
     from app.tasks.cron import resolve_tz
     from app.web.task_editor import prepare_plan
-    from app.web.task_surface import _deadline, _form_checked
+    from app.web.task_surface import _deadline, _form_checked, _parse_collaborator_ids, _task_redirect
 
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids",))
+    _form_checked(request, form, repeated=("source_ids", "collaborator_ids"))
     intent = form.get("intent", "save")
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
     if intent == "scenario":
@@ -83,7 +85,7 @@ async def save_existing(request, task_id):
         if intent == "publish":
             from app.web.task_editor import load_editor_task
 
-            await load_editor_task(task_id)
+            await load_editor_task(task_id, session=session)
             await prepare_plan(session, task, form, confirmation=form.get("confirmation", ""))
         else:
             due_at, due_day = _deadline(form.get("due_date", ""), form.get("due_time", ""), timezone_name)
@@ -113,12 +115,20 @@ async def save_existing(request, task_id):
                 ),
                 session=session,
             )
+            collaborator_ids = _parse_collaborator_ids(form)
+            if "collaborators_present" in form or "collaborator_ids" in form:
+                version = await hub.sync_collaborators(
+                    task_id, collaborator_ids, expected_version=task.version, session=session
+                )
+                task = task.model_copy(update={"version": version})
             if intent == "preview":
                 from app.web.task_editor import load_editor_task
 
                 # Reject unsupported current plans before any replacement.
-                await load_editor_task(task_id)
+                await load_editor_task(task_id, session=session)
                 preview = await prepare_plan(session, task, form)
+    is_embedded = form.get("embedded") == "1" or (getattr(request, "query_params", {}) or {}).get("embedded") == "1"
+    close_after_save = form.get("close_after_save") == "1"
     if intent in {"preview", "publish"}:
         if intent == "preview":
             from app.web.task_surface import _render_create
@@ -126,11 +136,46 @@ async def save_existing(request, task_id):
             return await _render_create(
                 request, None, None, "cloud", None, task=task, form=form, compose=True, preview=preview, step="review"
             )
-        return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+        has_scenario = bool((form.get("scenario_id") or "").strip())
+        return _task_redirect(
+            task_id,
+            embedded=is_embedded,
+            edit=not has_scenario,
+            saved=True,
+            close=close_after_save,
+            setup_saved=has_scenario,
+        )
     if intent == "delegate":
-        return await delegate_response(task, form)
+        return await delegate_response(
+            task,
+            form,
+            is_fresh_assist=not has_substantive_task_input(form, title=task.title, description=task.description),
+        )
     # Keep manual save available without granting or requiring AI access.
+    if is_embedded:
+        target = (
+            f"/web/tasks/{task_id}?embedded=1&close=1"
+            if close_after_save
+            else f"/web/tasks/{task_id}?embedded=1&edit=1&saved=1#task-editor-summary"
+        )
+        return RedirectResponse(target, status_code=303)
     return RedirectResponse(f"/web/tasks/{task_id}", status_code=303)
+
+
+PLACEHOLDER_ASSIST_TITLES = ("Новая задача — уточнить с агентом", "Новая задача")
+
+
+def has_substantive_task_input(form, *, title: str | None = None, description: str | None = None) -> bool:
+    """Return True only when title, description, or execution settings carry real intent (ignoring metadata defaults)."""
+    raw_title = (form.get("title", "") if title is None else title) or ""
+    clean_title = raw_title.strip()
+    if clean_title and clean_title not in PLACEHOLDER_ASSIST_TITLES:
+        return True
+    raw_desc = (form.get("description", "") if description is None else description) or ""
+    if raw_desc.strip():
+        return True
+    has_sources = bool(form.getlist("source_ids")) if hasattr(form, "getlist") else bool(form.get("source_ids"))
+    return bool((form.get("queries") or "").strip() or (form.get("scenario_id") or "").strip() or has_sources)
 
 
 async def _workspace_assist_experience(current_task_id: int) -> dict[str, list[str]]:
@@ -250,6 +295,17 @@ async def delegate_response(task, form, *, is_fresh_assist: bool = False):
     if is_fresh_assist:
         welcome = _build_assist_welcome(await _workspace_assist_experience(task.id))
         await seed_assist_welcome(task.id, welcome)
+    raw_title = (getattr(task, "title", "") or "").strip()
+    raw_desc = (getattr(task, "description", "") or "").strip()
+    if raw_title and raw_title not in PLACEHOLDER_ASSIST_TITLES:
+        substantive_prompt = f"Помоги проработать и настроить задачу «{raw_title[:200]}»."
+        if raw_desc:
+            substantive_prompt += f" Описание: {raw_desc[:400]}"
+    elif raw_desc:
+        substantive_prompt = f"Помоги оформить и настроить задачу по описанию: {raw_desc[:400]}"
+    else:
+        substantive_prompt = "Помоги завершить настройку этой задачи на основе выбранных параметров."
+
     return JSONResponse(
         {
             "task_id": task.id,
@@ -258,14 +314,6 @@ async def delegate_response(task, form, *, is_fresh_assist: bool = False):
             "manual_href": f"/web/tasks/{task.id}/compose?embedded=1",
             "card_href": f"/web/tasks/{task.id}",
             "is_fresh_assist": is_fresh_assist,
-            "prompt": (
-                ""
-                if is_fresh_assist
-                else (
-                    "Помоги завершить настройку этой задачи. "
-                    "Прочитай сохранённые поля через work_task_get и если чего-то не хватает, "
-                    "задай один конкретный вопрос (с вариантами ответа); когда цель ясна — обнови название и описание этой задачи."
-                )
-            ),
+            "prompt": "" if is_fresh_assist else substantive_prompt,
         }
     )

@@ -7,16 +7,14 @@
 {% macro next_step(step, label="Далее") %}
 <button class="ui-button ui-button-primary" type="button" data-task-go="{{ step }}" data-task-next>{{ label }}</button>
 {% endmacro %}
-{% if not editing_task or compose_editor %}
 <section data-task-step="type" class="task-editor-step">
     {{ step_header("Что нужно для задачи?", "main") }}
-    <label class="task-editor-choice"><input type="radio" name="task_type" value="manual" {% if task_type == "manual" %}checked{% endif %}> {{ 'Изменить только общие поля задачи' if editing_task else 'Сделаю сам' }}</label>
+    <label class="task-editor-choice"><input type="radio" name="task_type" value="manual" {% if task_type == "manual" %}checked{% endif %}> {{ 'Выполнить вручную' if editing_task else 'Сделаю сам' }}</label>
     <label class="task-editor-choice"><input type="radio" name="task_type" value="social" {% if task_type == "social" %}checked{% endif %}> Мониторинг соцсетей</label>
     <label class="task-editor-choice"><input type="radio" name="task_type" value="mail" {% if task_type == "mail" %}checked{% endif %}> Мониторинг почты и переписки</label>
     <p class="task-editor-meta">Тип помогает выбрать нужные настройки. Любой вариант сохраняется как задача.</p>
     <footer class="task-editor-footer">{{ next_step("platform") }}</footer>
 </section>
-{% else %}<input type="hidden" name="task_type" value="social">{% endif %}
 
 
 <section data-task-step="mail" class="task-editor-step">
@@ -31,11 +29,13 @@
     </ul>
     <a class="ui-control" href="/settings?tab=connections" target="_blank" rel="noopener">Подключить почту или мессенджер ↗</a>
     <p class="task-editor-meta">Сейчас выполнение использует сохранённую переписку. Обновление из внешних сервисов и автоматическое выделение важных писем ещё не доступны в этом редакторе. Уточнить критерии важности можно с агентом.</p>
-    <footer class="task-editor-footer">{{ next_step("schedule") }}</footer>
+    <footer class="task-editor-footer">
+        <button class="ui-button ui-button-primary" type="submit" name="intent" value="preview">{{ 'Проверить настройки' if editing_task else 'Сохранить задачу и проверить настройки' }}</button>
+    </footer>
 </section>
 
 <section data-task-step="platform" class="task-editor-step">
-    {{ step_header("Где искать?", "main" if editing_task and not compose_editor else "type") }}
+    {{ step_header("Где искать?", "type") }}
     <fieldset>
         <legend class="sr-only">Платформа</legend>
         {% for provider, label in automation.platforms.items() %}
@@ -75,6 +75,7 @@
         </label>
         <input type="hidden" name="city_id" value="{{ values.get('city_id', '') }}">
         <button type="button" class="ui-control" data-discovery-check>Проверить поиск</button>
+        <a class="task-editor-back-link" href="/web/tasks/discovery/sandbox" target="_blank" rel="noopener">Открыть песочницу поиска VK ↗</a>
         <div data-discovery-result data-discovery-endpoint="/web/tasks/discovery" aria-live="polite"></div>
     </fieldset>
     {% endif %}
@@ -145,7 +146,11 @@
     </details>
     {% endif %}
     <label class="task-editor-choice" data-analysis-only><input type="checkbox" name="pay_with_own_account" value="yes" {% if values.get('pay_with_own_account') == 'yes' %}checked{% endif %}> Оплачивать анализ из моего аккаунта</label>
-    <footer class="task-editor-footer">{{ next_step("schedule") }}</footer>
+    <p class="task-editor-meta" data-no-scenario-note>Настройка расписания автозапуска доступна только при выборе сценария.</p>
+    <footer class="task-editor-footer">
+        {{ next_step("schedule") }}
+        <button class="ui-button ui-button-primary" type="submit" name="intent" value="preview" data-no-scenario-submit hidden>{{ 'Проверить настройки' if editing_task else 'Сохранить задачу и проверить настройки' }}</button>
+    </footer>
 </section>
 
 <section data-task-step="schedule" class="task-editor-step">

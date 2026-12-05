@@ -40,8 +40,20 @@ them. It also does not start the separate scheduler/worker/messenger runtime.
 When that runtime is needed, start exactly one owner with `python -m app.runtime`.
 
 On API startup, `init_db()` calls SQLAlchemy `create_all`: it can create missing
-tables, but it does **not** apply Alembic migrations. Use this entry point only
-with a local development database, never a shared, staging or production DB.
+tables, but it does **not** apply Alembic migrations, and it does not seed the
+platform/workspace role and permission catalogs. Use this entry point only with a
+local development database, never a shared, staging or production DB.
+
+On a fresh local database, seed the catalogs and create the first owner once,
+before opening `/register`:
+
+```bash
+.venv/bin/python -m scripts.setup.first_install
+```
+
+The command prompts for the owner username, e-mail, workspace name and password
+on an interactive terminal. Registration only works after the platform `user`
+role exists; a fresh install without this step answers "roles are not configured".
 
 ### Local Docker alternative
 
@@ -63,10 +75,11 @@ can start the local PostgreSQL/API services:
   ```
 
   The wrapper waits for PostgreSQL/Redis, stops the API for one explicit Alembic
-  upgrade, recreates the API and proxy, and checks `/readyz` on loopback port
-  `18000`. Staging is API-only; it does not start the runtime profile. See
-  [Isolated staging Compose](#isolated-staging-compose-prepared-not-provisioned)
-  for environment and first-install details.
+  upgrade, seeds the fixed catalogs, bootstraps the first owner only on a truly
+  empty database, recreates the API and proxy, and checks `/readyz` on loopback
+  port `18000`. Staging is API-only; it does not start the runtime profile. Run
+  the first deploy from an interactive SSH terminal so the owner prompt is
+  reachable; see [First installation on an empty database](#first-installation-on-an-empty-database).
 - **Approved manual production rollout:** only after the backup, schema-review,
   production-approval, host and recovery gates below are satisfied, set the image
   to the exact immutable digest and run:
@@ -208,18 +221,29 @@ SSH/VPN access path; public ingress/TLS and host provisioning are separate work.
    # Edit .env.staging with freshly generated values before the next command.
    bash scripts/ops/staging_compose.sh config --quiet
    bash scripts/ops/staging_compose.sh up -d --wait db redis
-   # Apply one reviewed migration, then start HTTP/proxy services.
+   # Apply one reviewed migration (the API is still stopped), then initialize the
+   # fixed catalogs and, only on an empty database, the first platform owner.
    APP_IMAGE=ghcr.io/starck43/social-media-ai@sha256:<64-hex-digest> \
      bash scripts/ops/staging_compose.sh run --rm --no-deps api alembic upgrade head
+   APP_IMAGE=ghcr.io/starck43/social-media-ai@sha256:<64-hex-digest> \
+     bash scripts/ops/staging_compose.sh run --rm --no-deps -it api \
+     python -m scripts.setup.first_install
+   # Start HTTP/proxy only after the bootstrap command succeeded.
    APP_IMAGE=ghcr.io/starck43/social-media-ai@sha256:<64-hex-digest> \
      bash scripts/ops/staging_compose.sh up -d --no-deps api nginx
    bash scripts/ops/staging_compose.sh ps
    ```
 
+   For routine releases, prefer
+   `scripts/ops/deploy_vps.sh staging <immutable-image>`: it pulls the image,
+   waits for DB/Redis, stops the API, runs exactly one migration, runs the same
+   bootstrap command (non-interactive redeploys make no account changes), starts
+   API/proxy, and checks `/readyz`. The bootstrap step is intentionally inside
+   the maintenance window: a clean-database failure leaves the API stopped
+   instead of exposing a half-initialized install.
+
    The wrapper refuses unresolved placeholders, a non-private env file,
    unexpected/provider keys, a non-staging database URL, or missing Docker.
-   For routine releases use `scripts/ops/deploy_vps.sh staging <immutable-image>`
-   so the image pull, single migration, and readiness check happen in order.
    `config --quiet` avoids printing interpolated values.
 3. Take a private logical backup at any approved checkpoint:
 
@@ -234,6 +258,48 @@ SSH/VPN access path; public ingress/TLS and host provisioning are separate work.
    backups. Mode bits are not encryption: store real data only on approved,
    encrypted private storage. Never commit or attach dumps/manifests to issues or
    PRs.
+
+### First installation on an empty database
+
+A clean install has no platform/workspace roles, no permission catalog and no
+owner. The deploy runs `python -m scripts.setup.first_install` after the single
+Alembic upgrade and before the API starts. Its contract:
+
+1. Fixed role/permission catalogs are seeded idempotently on every run. This is
+   what makes `/register` usable (it needs the platform `user` role).
+2. It checks the `superuser` role first. When an owner exists, the command makes
+   **no account or grant changes** and exits successfully — a routine redeploy
+   does not prompt and does not touch existing users.
+3. Only when the database has no accounts does it prompt interactively for the
+   first owner's username, e-mail, workspace name and password (entered twice,
+   hidden). The first account is created as the single platform `superuser` and
+   becomes owner of that workspace.
+4. When accounts exist but no `superuser` does, the command fails closed instead
+   of guessing or promoting somebody. The API stays stopped; follow the
+   [owner recovery procedure](ACCESS_MIGRATION.md#bootstrapping-the-owner-without-the-migration-p9-t06)
+   under separate review.
+5. A clean database reached from a non-interactive shell (CI, cron, `docker`
+   without a TTY) also fails closed. Re-run the deploy from an interactive SSH
+   terminal.
+
+The owner password is read only from the terminal. It is never accepted as a
+command-line argument or environment variable, never printed, and never written
+to the image or a tracked file, so there is no bootstrap secret to delete after
+installation. Application logs and deploy output contain only the owner's login
+and a status line.
+
+After the first login at `/app`, register other people normally and promote the
+trusted one to platform `admin` from `/admin`. Only the owner (`superuser`) can
+change role grants; there is deliberately no second `superuser`.
+
+Production deploy does not run the first-install prompt. A production database
+must already have its owner from the reviewed access transition, or owner
+creation is an explicitly approved recovery action. Routine stage and production
+redeploys never create, replace or promote an account.
+
+If `USER_SERVICE_PLANS_ENABLED=true`, initial workspace creation needs an approved
+account service-plan provisioning step first; the bootstrap refuses instead of
+creating a workspace without a plan.
 
 ### Restore an approved sanitized copy
 
@@ -625,27 +691,26 @@ separately authorized even after successful test-schema validation.
 
 ---
 
-## Bootstrap
+## Account bootstrap
 
-After deployment, bootstrap the owner workspace:
+Account bootstrap is separate from schema migration and never happens through a
+public HTTP request:
 
-```bash
-# Create admin user (via CLI or API)
-# Via API:
-curl -X POST http://localhost:8000/api/v1/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{"username": "admin", "email": "admin@example.com", "password": "securepass123"}'
+- **Fresh stage install:** `scripts/ops/deploy_vps.sh staging <digest>` runs it
+  after the migration and before the API starts. See
+  [First installation on an empty database](#first-installation-on-an-empty-database).
+- **Local development:** run `.venv/bin/python -m scripts.setup.first_install`
+  once on the fresh development database.
+- **Existing install with an owner:** nothing to do. Routine redeploys leave
+  accounts, roles and grants unchanged.
+- **Lost owner / non-empty install without one:** use
+  `python -m scripts.setup.bootstrap_owner --verify` and the reviewed promotion
+  path in [ACCESS_MIGRATION](ACCESS_MIGRATION.md#bootstrapping-the-owner-without-the-migration-p9-t06).
+  Do not re-run the first-install command against populated data.
 
-# Set up platform credentials
-python -m cli.main credentials set vk user_token --tenant owner
-python -m cli.main credentials set telegram bot_token --tenant owner
-
-# Add a source
-# Via API or admin panel
-
-# Run first digest
-python -m cli.main digest send-now day
-```
+After the platform roles exist, ordinary accounts self-register; the owner
+promotes a trusted account to platform `admin` (or `operator`) from `/admin`.
+There is exactly one `superuser`, and no API/console path can mint another.
 
 ---
 

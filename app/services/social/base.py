@@ -14,6 +14,8 @@ logger = logging.getLogger(__name__)
 class BaseClient(ABC):
     """Base class for all social media platform clients"""
 
+    default_platform_key: str | None = None
+
     def __init__(self, platform):
         self.platform = platform
 
@@ -227,7 +229,7 @@ class BaseClient(ABC):
         """
         from app.services.social.platform_config import require_platform_param
 
-        api_base_url = require_platform_param(self.platform, "api_base_url")
+        api_base_url = require_platform_param(self.platform, "api_base_url", default_kind=self.default_platform_key)
 
         timeout = getattr(settings, "VK_REQUEST_TIMEOUT", settings.SOCIAL_REQUEST_TIMEOUT)
         async with httpx.AsyncClient() as client:

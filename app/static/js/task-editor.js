@@ -11,6 +11,31 @@
         const sourceChoices = Array.from(form.querySelectorAll("[data-source-platform]"));
         let active = "main";
 
+        function syncCreatePills() {
+            document.querySelectorAll("[data-create-pill-field]").forEach((picker) => {
+                const name = picker.dataset.createPillField;
+                const selected = value(name);
+                picker.querySelector("[data-create-pill]").value = selected;
+                const option = picker.querySelector(`[data-popover-option="${CSS.escape(selected)}"]`);
+                if (option) picker.querySelector("[data-popover-label]").textContent = option.querySelector("span").textContent;
+                picker.querySelectorAll("[data-popover-option]").forEach((item) => {
+                    item.setAttribute("aria-selected", String(item === option));
+                });
+                Array.from(picker.classList).forEach((cls) => {
+                    if (cls.startsWith(`task-hub-${name}--`)) picker.classList.remove(cls);
+                });
+                picker.classList.add(`task-hub-${name}--${selected}`);
+            });
+        }
+        document.addEventListener("input", (event) => {
+            const name = event.target.dataset?.createPill;
+            if (!name || !field(name)) return;
+            field(name).value = event.target.value;
+            field(name).dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        form.addEventListener("input", syncCreatePills);
+        syncCreatePills();
+
         function updateChoices() {
             const platform = value("platform");
             for (const choice of sourceChoices) {
@@ -38,6 +63,15 @@
             schedule.querySelector("[data-schedule-time]").hidden = scheduleType === "cron";
             schedule.querySelector("[data-schedule-cron]").hidden = scheduleType !== "cron";
             const scenario = Boolean(value("scenario_id"));
+            const scenarioNext = form.querySelector('[data-task-step="scenario"] [data-task-next]');
+            const noScenarioSubmit = form.querySelector("[data-no-scenario-submit]");
+            const noScenarioNote = form.querySelector("[data-no-scenario-note]");
+            if (scenarioNext) scenarioNext.hidden = !scenario;
+            if (noScenarioSubmit) noScenarioSubmit.hidden = scenario;
+            if (noScenarioNote) noScenarioNote.hidden = scenario;
+            if (!scenario && field("schedule_type")) {
+                field("schedule_type").value = "once";
+            }
             const payer = form.querySelector("[data-analysis-only]");
             payer.hidden = !scenario;
             field("pay_with_own_account").disabled = !scenario;
@@ -110,6 +144,10 @@
             let target = button.dataset.taskGo;
             if (active === "type" && button.hasAttribute("data-task-next")) {
                 target = {manual: "main", mail: "mail", social: "platform"}[value("task_type")] || "main";
+            }
+            if (active === "type" && target === "main" && !form.querySelector("#create-title") && form.dataset.taskReturnCard) {
+                window.location.assign(form.dataset.taskReturnCard);
+                return;
             }
             if (active === "sources" && target === "location" && form.querySelector("[data-vk-discovery]")?.disabled) target = "period";
             if (active === "period" && target === "location" && form.querySelector("[data-vk-discovery]")?.disabled) target = "sources";
@@ -191,6 +229,9 @@
                     const agentBar = panel.querySelector("[data-agent-bar]");
                     const returnManualLink = panel.querySelector("[data-return-manual]");
                     const savedTaskLink = panel.querySelector("[data-saved-task]");
+                    const returnEditLink = panel.querySelector("[data-agent-return-edit]");
+                    const agentCloseBtn = panel.querySelector("[data-agent-close]");
+                    const agentRunLink = panel.querySelector("[data-agent-run-task]");
                     if (returnManualLink) {
                         returnManualLink.href = result.manual_href;
                     }
@@ -223,11 +264,24 @@
                     window.addEventListener("message", (chatEvent) => {
                         if (chatEvent.origin !== window.location.origin || chatEvent.source !== frame.contentWindow) return;
                         if (chatEvent.data?.type === "task-chat-saved" && savedTaskLink) {
-                            if (typeof chatEvent.data.href === "string" && /^\/(?:web\/)?tasks\/\d+$/.test(chatEvent.data.href)) {
-                                savedTaskLink.href = chatEvent.data.href;
-                            }
+                            const baseHref = (typeof chatEvent.data.href === "string" && /^\/(?:web\/)?tasks\/\d+$/.test(chatEvent.data.href))
+                                ? chatEvent.data.href
+                                : savedTaskLink.href;
+                            savedTaskLink.href = baseHref;
                             savedTaskLink.hidden = false;
+                            if (returnEditLink && baseHref) {
+                                returnEditLink.href = `${baseHref}?edit=1#task-editor-summary`;
+                                returnEditLink.hidden = false;
+                            }
+                            if (agentCloseBtn) agentCloseBtn.hidden = false;
+                            if (agentRunLink && baseHref) {
+                                agentRunLink.href = `${baseHref}?tab=manage&setup_saved=1`;
+                                agentRunLink.hidden = false;
+                            }
                             if (agentBar) agentBar.hidden = false;
+                            if (window.self !== window.top) {
+                                window.parent.postMessage({type: "task-editor-saved"}, window.location.origin);
+                            }
                         }
                     });
                     frame.src = result.chat_href;
@@ -254,10 +308,6 @@
             input?.addEventListener("input", () => time.setCustomValidity(""));
         }
         showStep(form.dataset.initialStep, form.dataset.initialStep !== "main");
-        if (new URL(window.location.href).searchParams.get("assist") === "1") {
-            const delegate = form.querySelector("[data-task-delegate]");
-            if (delegate) form.requestSubmit(delegate);
-        }
     }
 })();
 

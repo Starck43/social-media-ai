@@ -116,6 +116,27 @@ def test_owner_password_mismatch_is_rejected(monkeypatch):
         first_install._owner_input()
 
 
+def test_alembic_receives_a_synchronous_driver_url():
+    from pathlib import Path
+
+    from sqlalchemy import create_engine
+
+    from app.core.database import sync_database_url
+
+    asyncpg_url = "postgresql+asyncpg://user:secret@db:5432/app"
+    assert sync_database_url(asyncpg_url) == "postgresql+psycopg://user:secret@db:5432/app"
+    assert sync_database_url("postgresql://user:secret@db:5432/app") == "postgresql+psycopg://user:secret@db:5432/app"
+    engine = create_engine(sync_database_url(asyncpg_url))
+    try:
+        assert engine.dialect.driver == "psycopg"
+    finally:
+        engine.dispose()
+
+    # Alembic builds a sync engine: handing it the raw asyncpg URL fails with
+    # MissingGreenlet before the first revision runs.
+    assert "sync_database_url(settings.POSTGRES_URL)" in Path("migrations/env.py").read_text()
+
+
 def test_deploy_runs_bootstrap_only_for_stage_after_migration_before_api_start():
     from pathlib import Path
 

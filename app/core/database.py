@@ -33,10 +33,22 @@ async_engine = create_async_engine(
 # engine cannot use it, so the URL is re-pointed at psycopg (the sync driver the
 # wheel smoke test asserts): setup scripts and migration tests use this one as
 # `app.core.database.engine`.
-engine = create_engine(
-    settings.POSTGRES_URL.replace("postgresql+asyncpg://", "postgresql+psycopg://").replace(
+
+
+def sync_database_url(url: str) -> str:
+    """Return `url` with the synchronous psycopg driver.
+
+    Every sync consumer must use this: `Settings.POSTGRES_URL` names asyncpg,
+    and handing that URL to `create_engine` fails on first use with
+    `MissingGreenlet`. Alembic (`migrations/env.py`) has the same constraint.
+    """
+    return url.replace("postgresql+asyncpg://", "postgresql+psycopg://").replace(
         "postgresql://", "postgresql+psycopg://"
-    ),
+    )
+
+
+engine = create_engine(
+    sync_database_url(settings.POSTGRES_URL),
     echo=settings.DEBUG,
     pool_pre_ping=True,
     pool_recycle=3600,

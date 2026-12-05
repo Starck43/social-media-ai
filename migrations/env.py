@@ -17,6 +17,7 @@ load_dotenv(os.path.join(project_root, ".env"))
 
 try:
     from app.core.config import settings
+    from app.core.database import sync_database_url
     from app.models import Base
 
 except ImportError as e:
@@ -28,7 +29,10 @@ target_metadata = Base.metadata
 config = context.config
 
 # Configure migration settings
-config.set_main_option("sqlalchemy.url", settings.POSTGRES_URL)
+# `Settings.POSTGRES_URL` names asyncpg (the API's driver). Alembic builds a
+# synchronous engine, so it must use the psycopg form or the first connection
+# raises `MissingGreenlet` before any revision runs.
+config.set_main_option("sqlalchemy.url", sync_database_url(settings.POSTGRES_URL))
 config.set_main_option("version_path_separator", "_")
 
 
@@ -166,7 +170,7 @@ def run_migrations_offline() -> None:
     script output.
     """
     context.configure(
-        url=settings.POSTGRES_URL,
+        url=sync_database_url(settings.POSTGRES_URL),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},

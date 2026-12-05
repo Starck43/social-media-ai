@@ -54,6 +54,14 @@ case "$target" in
     maintenance=true
     bash "$compose" stop api
     bash "$compose" run --rm --no-deps api alembic upgrade head
+    # Seed fixed catalogs and, only on a truly empty database, interactively
+    # create the first platform owner. Repeat deploys are read-only here. Avoid
+    # allocating a TTY in CI; existing installs need no interactive input.
+    bootstrap_options=(run --rm --no-deps -i)
+    if [[ -t 0 && -t 1 ]]; then
+      bootstrap_options+=(-t)
+    fi
+    bash "$compose" "${bootstrap_options[@]}" api python -m scripts.setup.first_install
     bash "$compose" up -d --no-deps --force-recreate api
     bash "$compose" up -d --no-deps --force-recreate nginx
     health_port=18000

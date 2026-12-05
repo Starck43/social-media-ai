@@ -8,6 +8,7 @@
 
 - [P7-T02](../tasks/p7-t02.md) — One staging-backed operations proof
 - [P7-T08](../tasks/p7-t08.md) — Deploy the application to the staging (test) environment
+- [P7-T09](../tasks/p7-t09.md) — Automate safe first-install role and superuser bootstrap
 - P7-T07 — Clarify local development versus server staging/production startup commands — **ACCEPTED 2026-10-31** (notion-ai; merged in `dev` via [`c3f57bc`](https://github.com/Starck43/social-media-ai/commit/c3f57bcfcdde65abe7e6d14b1f22ba62427506b2) and [`98a356d`](https://github.com/Starck43/social-media-ai/commit/98a356dcff44316238e9affd9f4eec27721449fa), [PR #287](https://github.com/Starck43/social-media-ai/pull/287) merged as `db1e5dd3`; [audit](../audit/p7/p7-t07.md) accepted after two corrected findings)
 
 **Accepted history:**

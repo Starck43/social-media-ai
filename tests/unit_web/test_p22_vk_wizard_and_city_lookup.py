@@ -1,0 +1,261 @@
+"""Isolated unit tests for VK canonical read access, city lookup, error hints, and simplified wizard."""
+
+from __future__ import annotations
+
+import ast
+import sys
+import types
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from tests.source_import_isolation import load_isolated_source
+
+ROOT = Path(__file__).resolve().parents[2]
+identifiers = load_isolated_source("vk_wiz_identifiers", ROOT / "app/utils/identifiers.py")
+policy = load_isolated_source(
+    "vk_wiz_policy",
+    ROOT / "app/services/social/vk_access.py",
+    {"app.utils.identifiers": identifiers},
+)
+refresh_status = load_isolated_source("vk_wiz_refresh_status", ROOT / "app/services/social/refresh_status.py")
+connections = load_isolated_source(
+    "vk_wiz_connections",
+    ROOT / "app/services/social/vk_connections.py",
+    {
+        "app.services.social.refresh_status": refresh_status,
+        "app.services.social.vk_access": policy,
+    },
+)
+
+
+def _mod(name: str, **attrs) -> types.ModuleType:
+    mod = types.ModuleType(name)
+    for k, v in attrs.items():
+        setattr(mod, k, v)
+    return mod
+
+
+class _FakeCol:
+    def __init__(self, name: str):
+        self.name = name
+
+
+class _FakeUserCredential:
+    id = _FakeCol("id")
+    user_id = _FakeCol("user_id")
+    is_active = _FakeCol("is_active")
+    expires_at = _FakeCol("expires_at")
+    meta = _FakeCol("meta")
+
+
+class _FakeRow:
+    def __init__(self, *, active=True, expires_at=None, meta=None, token="tok-1"):
+        self.id = 7
+        self.user_id = 3
+        self.is_active = active
+        self.expires_at = expires_at
+        self.meta = meta if meta is not None else {"scope": "vkid.personal_info"}
+        self._token = token
+
+    def reveal(self) -> str:
+        return self._token
+
+
+class _FakeQuery:
+    def __init__(self, row):
+        self._row = row
+
+    def values(self, *_cols):
+        return self
+
+    async def first(self):
+        return self._row
+
+    async def first_row(self):
+        return self._row
+
+
+class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.actor = SimpleNamespace(id=3)
+        self.membership = SimpleNamespace(tenant_id=10, is_active=True)
+        self.row = _FakeRow(expires_at=datetime.now(timezone.utc) + timedelta(hours=1))
+        self.manager = SimpleNamespace(filter=lambda **_kw: _FakeQuery(self.row))
+        self.settings = SimpleNamespace(
+            VK_SERVICE_KEY="vk-service-key-test",
+            VK_SERVICE_METHOD_GRANTS=None,
+            VK_SERVICE_GRANTED_SCOPES=None,
+            VK_SERVICE_METHOD_SCOPES={},
+        )
+        action_type = SimpleNamespace(VIEW="view", ANALYZE="analyze", UPDATE="update")
+        fake_modules = {
+            "app": _mod("app"),
+            "app.core": _mod("app.core"),
+            "app.core.permissions": _mod("app.core.permissions", get_current_user=lambda: self.actor),
+            "app.core.tenant_context": _mod(
+                "app.core.tenant_context", current_tenant_id=lambda: 10, is_bypass=lambda: False
+            ),
+            "app.core.config": _mod("app.core.config", settings=self.settings),
+            "app.types": _mod("app.types", ActionType=action_type),
+            "app.models": _mod(
+                "app.models",
+                Tenant=SimpleNamespace(objects=SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace(id=10)))),
+                User=SimpleNamespace(objects=SimpleNamespace(get=AsyncMock(return_value=self.actor))),
+            ),
+            "app.models.managers": _mod("app.models.managers"),
+            "app.models.managers.tenant_manager": _mod(
+                "app.models.managers.tenant_manager",
+                tenant_users=SimpleNamespace(
+                    web_memberships=AsyncMock(return_value=[self.membership]),
+                    member_grants=AsyncMock(
+                        return_value={("source", "view"), ("source", "analyze"), ("agenttask", "update")}
+                    ),
+                ),
+            ),
+            "app.models.managers.user_credential_manager": _mod(
+                "app.models.managers.user_credential_manager", user_credentials=self.manager
+            ),
+            "app.models.identity": _mod("app.models.identity"),
+            "app.models.identity.user_credential": _mod(
+                "app.models.identity.user_credential", UserCredential=_FakeUserCredential
+            ),
+            "app.services": _mod("app.services"),
+            "app.services.social": _mod("app.services.social"),
+            "app.services.social.credentials": _mod(
+                "app.services.social.credentials", resolve_token=AsyncMock(return_value="svc-secret")
+            ),
+            "app.utils.identifiers": identifiers,
+        }
+        self._patcher = patch.dict(sys.modules, fake_modules)
+        self._patcher.start()
+        self.addCleanup(self._patcher.stop)
+
+    async def test_canonical_read_allows_service_key_defaults_when_grants_unset(self):
+        api = policy.VKSelection("api")
+        for method in ("wall.get", "newsfeed.search", "database.getCities"):
+            dec = await connections.check_canonical_read_access(
+                api, tenant_id=10, actor_id=3, required_methods=frozenset({method})
+            )
+            self.assertTrue(dec.allowed, f"expected {method} allowed: {dec}")
+        token = await connections.resolve_selected_token(
+            api,
+            tenant_id=10,
+            actor_id=3,
+            required_methods=frozenset({"database.getCities"}),
+            canonical_read=True,
+        )
+        self.assertEqual(token, "svc-secret")
+
+    async def test_canonical_read_still_enforces_explicit_service_grants(self):
+        self.settings.VK_SERVICE_METHOD_GRANTS = ["wall.get"]
+        self.settings.VK_SERVICE_METHOD_SCOPES = {"wall.get": []}
+        api = policy.VKSelection("api")
+        ok = await connections.check_canonical_read_access(
+            api, tenant_id=10, actor_id=3, required_methods=frozenset({"wall.get"})
+        )
+        denied = await connections.check_canonical_read_access(
+            api, tenant_id=10, actor_id=3, required_methods=frozenset({"database.getCities"})
+        )
+        self.assertTrue(ok.allowed)
+        self.assertFalse(denied.allowed)
+        self.assertEqual(denied.reason, "method_not_granted")
+
+    async def test_canonical_read_allows_active_oauth_user_token_without_manual_grants(self):
+        user_sel = policy.VKSelection("user", 7)
+        # Non-canonical check_selected_access remains strictly fail-closed.
+        strict = await connections.check_selected_access(
+            user_sel, tenant_id=10, actor_id=3, required_methods=frozenset({"wall.get"})
+        )
+        self.assertFalse(strict.allowed)
+        self.assertEqual(strict.reason, "method_grants_unknown")
+        # Canonical read path allows active personal VK token for user-mode methods.
+        canonical = await connections.check_canonical_read_access(
+            user_sel, tenant_id=10, actor_id=3, required_methods=frozenset({"wall.get", "groups.search"})
+        )
+        self.assertTrue(canonical.allowed)
+        # Expired or revoked tokens still fail closed under canonical_read.
+        self.row.expires_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+        expired = await connections.check_canonical_read_access(
+            user_sel, tenant_id=10, actor_id=3, required_methods=frozenset({"wall.get"})
+        )
+        self.assertFalse(expired.allowed)
+        self.assertEqual(expired.reason, "connection_expired")
+
+    def test_population_translate_handles_selected_vk_and_connection_denied_errors(self):
+        pop_path = ROOT / "app/services/collection/population.py"
+        pop_src = pop_path.read_text(encoding="utf-8")
+        tree = ast.parse(pop_src, filename=str(pop_path))
+        wanted = {"POPULATION_HINTS", "_API_ERROR_RE", "_EXPECTED_ERROR_KINDS", "MAX_TEXT", "_SELECTED_VK_ERRORS"}
+        fns = {"PopulationError", "_brief", "_error_kind", "_translate"}
+        body = [
+            node
+            for node in tree.body
+            if (isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) in wanted)
+            or (isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in fns)
+        ]
+
+        class _AuthReq(Exception):
+            pass
+
+        scope = {"re": __import__("re"), "Any": object, "AuthorizationRequired": _AuthReq}
+        exec(compile(ast.fix_missing_locations(ast.Module(body=body, type_ignores=[])), str(pop_path), "exec"), scope)
+        translate = scope["_translate"]
+
+        err_1051 = translate(RuntimeError("vk_selected_profile_error"), hint_prefix="город не удалось определить")
+        self.assertEqual(err_1051.code, "api_1051")
+        self.assertIn("VK_SERVICE_KEY", err_1051.hint)
+        self.assertNotIn("ошибка поиска", err_1051.hint)
+
+        class VKConnectionDenied(PermissionError):
+            pass
+
+        err_denied = translate(VKConnectionDenied("method_grants_unknown"), hint_prefix="город не удалось определить")
+        self.assertEqual(err_denied.code, "population_auth_required")
+        self.assertNotIn("ошибка поиска", err_denied.hint)
+
+    def test_error_step_keeps_user_on_relevant_wizard_step(self):
+        ts_path = ROOT / "app/web/task_surface.py"
+        tree = ast.parse(ts_path.read_text(encoding="utf-8"), filename=str(ts_path))
+        fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_editor_error_step")
+        scope = {}
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])), str(ts_path), "exec"), scope)
+        step_for = scope["_editor_error_step"]
+        self.assertEqual(step_for(ValueError("resource_unavailable"), {"task_type": "social"}), "sources")
+        self.assertEqual(step_for(ValueError("population_city_ambiguous"), {"task_type": "social"}), "sources")
+        self.assertEqual(step_for(ValueError("invalid_schedule"), {"task_type": "social"}), "schedule")
+        self.assertEqual(step_for(ValueError("payer_consent_required"), {"task_type": "social"}), "scenario")
+        self.assertEqual(step_for(ValueError("mail_connection_required"), {"task_type": "mail"}), "mail")
+
+    def test_simplified_wizard_template_and_js_contracts(self):
+        auto_tpl = (ROOT / "app/web/templates/web/_task_editor_automation.html").read_text(encoding="utf-8")
+        js = (ROOT / "app/static/js/task-editor.js").read_text(encoding="utf-8")
+        self.assertNotIn("/web/tasks/discovery/sandbox", auto_tpl)
+        self.assertNotIn('data-task-step="queries"', auto_tpl)
+        self.assertNotIn('data-task-step="location"', auto_tpl)
+        self.assertNotIn('data-task-step="digest"', auto_tpl)
+        for required in (
+            'data-task-step="type"',
+            'data-task-step="mail"',
+            'data-task-step="platform"',
+            'data-task-step="sources"',
+            'data-task-step="period"',
+            'data-task-step="scenario"',
+            'data-task-step="schedule"',
+            'data-vk-city-box',
+            'data-vk-city-lookup',
+            'data-vk-cities-endpoint="/web/tasks/vk-cities"',
+            'name="city_id"',
+            'id="task-queries"',
+            'name="digest"',
+            'name="search_everywhere"',
+        ):
+            self.assertIn(required, auto_tpl)
+        self.assertIn("bindVkCityLookup", js)
+        self.assertIn("/web/tasks/vk-cities", js)
+
+
+if __name__ == "__main__":
+    unittest.main()

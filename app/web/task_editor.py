@@ -213,7 +213,7 @@ def _collection(queries, match, *, discover=False, city=None):
 
 
 async def _editor_city(identity, pin, name, selected):
-    from app.services.collection.population import choose_city, city_choices, population_client
+    from app.services.collection.population import PopulationError, choose_city, city_choices, population_client
     from app.services.social.vk_access import VKSelection
     from app.services.social.vk_connections import check_canonical_read_access
     from app.services.social.vk_task_access import vk_task_access_scope
@@ -224,13 +224,53 @@ async def _editor_city(identity, pin, name, selected):
         return [], None
     if len(name) > 120:
         raise ValueError("population_city_invalid")
-    # City lookup is a directory read. Use authorized service access when available.
+    # City lookup is a directory read. Prefer service access (database.getCities
+    # rejects personal tokens with VK error 1051).
     api = VKSelection("api")
     authority = {"tenant_id": identity[0], "actor_id": identity[1]}
     decision = await check_canonical_read_access(api, **authority, required_methods=frozenset({"database.getCities"}))
-    with vk_task_access_scope(api if decision.allowed else pin, **authority, canonical_read=True):
+    active_pin = api if decision.allowed else pin
+    if active_pin is None:
+        raise PopulationError(
+            "population_auth_required",
+            hint="Для поиска города через VK API настройте сервисный ключ VK_SERVICE_KEY или подключите VK.",
+        )
+    with vk_task_access_scope(active_pin, **authority, canonical_read=True):
         choices = await city_choices(await population_client("vk"), name, owner_user_id=identity[1])
     return choices, choose_city(choices, int(selected) if selected else None)
+
+
+async def editor_vk_cities(query: str, city_id: int | None = None) -> dict:
+    """Resolve matching VK cities and city_id via database.getCities without requiring phrases."""
+    from app.services.collection.population import PopulationError
+
+    if not _allowed("source", ActionType.VIEW):
+        raise PermissionError("source_view_required")
+    clean = (query or "").strip()
+    if len(clean) < 2:
+        return {"cities": [], "city_id": None, "city_ambiguous": False}
+    async with async_session_maker() as session:
+        identity = await task_service.action_actor(session, ActionType.UPDATE)
+    pin = None
+    try:
+        catalog = await connection_catalog(tenant_id=identity[0], actor_id=identity[1], canonical_read=True)
+    except VKConnectionDenied:
+        catalog = {}
+    candidates = [row for row in catalog.get("connections", []) if row["state"] == "connected"]
+    candidates.sort(key=lambda row: row["mode"] != "api")
+    if candidates:
+        pin = parse_vk_selection(candidates[0]["selection"])
+    if pin is None:
+        raise PopulationError(
+            "population_auth_required",
+            hint="Для поиска города подключите VK или задайте сервисный ключ VK_SERVICE_KEY.",
+        )
+    choices, selected = await _editor_city(identity, pin, clean, city_id)
+    return {
+        "cities": choices,
+        "city_id": selected,
+        "city_ambiguous": bool(choices and not selected),
+    }
 
 
 async def _resolve_vk_source_or_deny(session, identity, source_id: int) -> dict:
@@ -366,8 +406,8 @@ async def social_plan(session, identity, form, *, global_search=False):
         if not selected:
             raise ValueError("population_city_ambiguous")
         city = {"name": name, "id": selected}
-        if not global_search:
-            raise ValueError("city_requires_global_search")
+        # Specifying phrases + a resolved VK city enables city-scoped discovery automatically.
+        global_search = True
     parameters = {"collection": _collection(queries, match, discover=platform == "vk" and global_search, city=city)}
     window = form.get("window_type", "")
     if window == "rolling":

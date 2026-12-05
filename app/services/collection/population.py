@@ -156,12 +156,33 @@ def _error_kind(error: BaseException) -> str:
     return "unexpected_error"
 
 
+_SELECTED_VK_ERRORS = {
+    "vk_selected_authorization_error": ("api_5", "токен VK недействителен — переподключите VK в настройках"),
+    "vk_selected_permission_error": ("api_7", "недостаточно прав подключения VK"),
+    "vk_selected_access_error": ("api_15", "доступ к методу VK запрещён"),
+    "vk_selected_rate_limit_error": ("api_6", "слишком много запросов к VK, попробуйте чуть позже"),
+    "vk_selected_profile_error": (
+        "api_1051",
+        "метод недоступен для личного токена — проверьте сервисный ключ VK (VK_SERVICE_KEY)",
+    ),
+    "vk_selected_request_failed": ("connection_error", "не удалось связаться с VK API"),
+}
+
+
 def _translate(error: BaseException, *, query: str | None = None, hint_prefix: str | None = None) -> PopulationError:
     """Translate a provider failure into a bounded, coded PopulationError."""
     if isinstance(error, PopulationError):
         return error
     if isinstance(error, AuthorizationRequired):
         translated = PopulationError("population_auth_required", hint=_brief(getattr(error, "hint", None), 120) or None)
+    elif type(error).__name__ == "VKConnectionDenied":
+        translated = PopulationError(
+            "population_auth_required",
+            hint="проверьте подключение VK и сервисный ключ в настройках",
+        )
+    elif str(error) in _SELECTED_VK_ERRORS:
+        code, hint = _SELECTED_VK_ERRORS[str(error)]
+        translated = PopulationError(code, hint=hint)
     else:
         match = _API_ERROR_RE.search(str(error))
         if match:

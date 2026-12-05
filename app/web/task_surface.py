@@ -766,7 +766,7 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
             None,
             form=form,
             task=task,
-            step="main",
+            step="main" if isinstance(error, PlannerConflict) else _editor_error_step(error, form),
             error=(
                 "Задача изменилась. Сверьте настройки и повторите проверку."
                 if isinstance(error, PlannerConflict)
@@ -781,6 +781,28 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
     add_flash(request, "success", "Настройки выполнения сохранены.")
     has_scenario = bool((form.get("scenario_id") or "").strip())
     return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True, setup_saved=has_scenario)
+
+
+@router.get("/tasks/vk-cities")
+async def task_hub_vk_cities(
+    request: Request,
+    q: str = Query("", max_length=120),
+    city_id: int | None = Query(None, gt=0),
+):
+    from app.services.collection.population import PopulationError
+    from app.web.task_editor import editor_vk_cities
+
+    if not _can(request, "plannertask"):
+        raise HTTPException(403, "forbidden")
+    try:
+        result = await editor_vk_cities(q, city_id=city_id)
+    except PermissionError:
+        raise HTTPException(403, "Источник недоступен") from None
+    except PopulationError as exc:
+        return JSONResponse({"code": exc.code, "hint": exc.hint}, status_code=422)
+    except ValueError as exc:
+        return JSONResponse({"hint": _editor_error(exc)}, status_code=422)
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/tasks/discovery")
@@ -1344,6 +1366,34 @@ async def task_quick_create_post(
     )
 
 
+def _editor_error_step(error, form) -> str:
+    """Return the most relevant automation wizard step to re-open on validation error."""
+    code = str(error)
+    if code == "mail_connection_required" or (form and form.get("task_type") == "mail"):
+        return "mail"
+    if code in {
+        "select_resource",
+        "resource_unavailable",
+        "username_source_missing",
+        "discovery_needs_phrases",
+        "invalid_queries",
+        "population_city_ambiguous",
+        "population_city_invalid",
+        "population_city_unknown",
+        "population_auth_required",
+        "api_1051",
+        "city_requires_global_search",
+    }:
+        return "sources"
+    if code == "invalid_read_window":
+        return "period"
+    if code in {"payer_consent_required", "payer_unavailable", "invalid_scenario"}:
+        return "scenario"
+    if code in {"invalid_schedule", "invalid_digest"}:
+        return "schedule"
+    return "main"
+
+
 def _editor_error(error, *, fallback="Проверьте заполненные параметры и доступ к источникам."):
     messages = {
         "city_requires_global_search": (
@@ -1354,8 +1404,8 @@ def _editor_error(error, *, fallback="Проверьте заполненные 
         "invalid_editor_draft": "Слишком много данных для передачи агенту. Сократите запрос.",
         "select_resource": "Выберите хотя бы один источник.",
         "resource_unavailable": "Выбранный источник недоступен. Проверьте подключение и выберите источник снова.",
-        "discovery_needs_phrases": "Введите фразу для поиска людей и сообществ.",
-        "population_city_ambiguous": "Уточните город. Нажмите «Проверить поиск» и выберите город из списка.",
+        "discovery_needs_phrases": "Укажите хотя бы одну поисковую фразу (для поиска без выбранных источников или по городу).",
+        "population_city_ambiguous": "Найдено несколько городов с таким названием. Выберите нужный город из списка.",
         "population_city_invalid": "Выберите город из результатов текущего поиска.",
         "population_city_unknown": "Город не найден. Проверьте название.",
         "population_search_unsupported": "Платформа или выбранный тип поиска не поддерживается.",

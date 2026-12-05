@@ -233,6 +233,31 @@ async def check_selected_access(
     )
 
 
+def _canonical_read_snapshot(snapshot: VKAccessSnapshot | None) -> VKAccessSnapshot | None:
+    """Apply mode-scoped read defaults for canonical tasks when explicit grant lists are unset.
+
+    Explicitly configured ``VK_SERVICE_METHOD_GRANTS`` or ``meta["vk_method_grants"]``
+    always remain authoritative. ``check_selected_access`` (non-canonical path) stays
+    strictly fail-closed when grant metadata is absent.
+    """
+    if snapshot is None or snapshot.allowed_methods is not None:
+        return snapshot
+    default_methods = frozenset(method for method, modes in METHOD_MODES.items() if snapshot.mode in modes)
+    default_scopes = snapshot.method_scopes or {method: frozenset() for method in default_methods}
+    return VKAccessSnapshot(
+        tenant_id=snapshot.tenant_id,
+        mode=snapshot.mode,
+        credential_id=snapshot.credential_id,
+        owner_user_id=snapshot.owner_user_id,
+        active=snapshot.active,
+        expires_at=snapshot.expires_at,
+        granted_scopes=snapshot.granted_scopes,
+        allowed_methods=default_methods,
+        live_verified_methods=snapshot.live_verified_methods,
+        method_scopes=default_scopes,
+    )
+
+
 async def check_canonical_read_access(
     selection: VKSelection,
     *,
@@ -249,7 +274,7 @@ async def check_canonical_read_access(
     )
     return decide_vk_access(
         selection,
-        snapshot,
+        _canonical_read_snapshot(snapshot),
         tenant_id=tenant_id,
         active_member_ids=members,
         required_methods=required_methods,
@@ -273,9 +298,10 @@ async def resolve_selected_token(
     snapshot, row, members = await _authorized_snapshot(
         parsed, tenant_id=tenant_id, actor_id=actor_id, include_credential=True, canonical_read=canonical_read
     )
+    effective_snapshot = _canonical_read_snapshot(snapshot) if canonical_read else snapshot
     decision = decide_vk_access(
         parsed,
-        snapshot,
+        effective_snapshot,
         tenant_id=tenant_id,
         active_member_ids=members,
         required_methods=required_methods,

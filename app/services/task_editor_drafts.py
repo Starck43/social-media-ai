@@ -34,7 +34,7 @@ def draft_payload(content) -> dict:
 FIELDS = frozenset("""
     search_everywhere source_types task_type platform source_ids queries queries_match city city_id
     window_type rolling_days start_date end_date scenario_name scenario_prompt scenario_id
-    schedule_type schedule_time schedule_cron schedule_timezone digest usernames
+    schedule_type schedule_time schedule_cron cron_expr schedule_timezone digest usernames
     """.split())
 
 

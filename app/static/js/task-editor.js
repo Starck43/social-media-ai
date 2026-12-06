@@ -10,7 +10,196 @@
         const assignee = field("assignee_id");
         const sourceChoices = Array.from(form.querySelectorAll("[data-source-platform]"));
         const sourceTypeChoices = Array.from(form.querySelectorAll("[data-source-type-platform]"));
+        const stepper = form.querySelector("[data-wizard-stepper]");
+        const mainHint = form.querySelector("[data-main-hint]");
+        const draftStatus = form.closest(".task-editor")?.querySelector("[data-draft-status]");
+        const draftBar = form.closest(".task-editor")?.querySelector("[data-draft-bar]");
+        const draftEndpoint = form.dataset.draftEndpoint || "";
+        const draftStorageKey = `task-wizard-draft:${form.dataset.taskId || "new"}`;
+        const WIZARD_STEPS = new Set(["type", "mail", "platform", "sources", "period", "scenario", "schedule", "review"]);
+        const DRAFT_FIELDS = [
+            "task_type", "platform", "source_ids", "source_types", "usernames",
+            "queries", "queries_match", "city", "city_id",
+            "window_type", "rolling_days", "start_date", "end_date",
+            "scenario_id", "schedule_type", "schedule_time", "schedule_cron",
+            "cron_expr", "schedule_timezone", "digest",
+        ];
         let active = "main";
+        let draftTimer = null;
+        let draftController = null;
+        let hasUserInteracted = false;
+
+        function setDraftStatus(text) {
+            if (!draftStatus) return;
+            draftStatus.textContent = text;
+            draftStatus.hidden = !text;
+            if (draftBar) draftBar.hidden = !text;
+        }
+
+        function serializeWizardDraft() {
+            const payload = {};
+            const data = new FormData(form);
+            for (const key of DRAFT_FIELDS) {
+                if (key === "source_ids" || key === "source_types") {
+                    const list = data.getAll(key).map(String);
+                    if (list.length) payload[key] = list;
+                } else if (data.has(key)) {
+                    payload[key] = String(data.get(key) || "");
+                }
+            }
+            return payload;
+        }
+
+        function saveSessionDraft() {
+            try {
+                window.sessionStorage.setItem(draftStorageKey, JSON.stringify(serializeWizardDraft()));
+            } catch (_) {
+                // Ignore storage quota or private mode restrictions.
+            }
+        }
+
+        function clearSessionDraft() {
+            try {
+                window.sessionStorage.removeItem(draftStorageKey);
+            } catch (_) {
+                // Ignore storage errors.
+            }
+        }
+
+        function restoreSessionDraft() {
+            // Existing tasks rely on authoritative server-side drafts; sessionStorage only assists /web/tasks/new.
+            if (form.dataset.taskId) return;
+            if (form.closest(".task-editor")?.querySelector(".task-editor-error, .task-editor-notice")) return;
+            let parsed = null;
+            try {
+                const raw = window.sessionStorage.getItem(draftStorageKey);
+                if (!raw) return;
+                parsed = JSON.parse(raw);
+            } catch (_) {
+                return;
+            }
+            if (!parsed || typeof parsed !== "object") return;
+            for (const key of DRAFT_FIELDS) {
+                if (!(key in parsed)) continue;
+                const val = parsed[key];
+                if (key === "source_ids" || key === "source_types") {
+                    const wanted = new Set(Array.isArray(val) ? val.map(String) : []);
+                    form.querySelectorAll(`input[name="${key}"]`).forEach((input) => {
+                        input.checked = wanted.has(String(input.value));
+                    });
+                    continue;
+                }
+                const radios = form.querySelectorAll(`input[type="radio"][name="${key}"]`);
+                if (radios.length) {
+                    radios.forEach((radio) => {
+                        radio.checked = radio.value === String(val);
+                    });
+                    continue;
+                }
+                const ctrl = field(key);
+                if (ctrl && typeof val === "string" && "value" in ctrl) {
+                    ctrl.value = val;
+                }
+            }
+        }
+
+        async function saveServerDraft() {
+            saveSessionDraft();
+            if (!draftEndpoint) return;
+            draftController?.abort();
+            const controller = new AbortController();
+            draftController = controller;
+            const payload = new FormData(form);
+            payload.delete("pay_with_own_account");
+            payload.delete("intent");
+            payload.delete("confirmation");
+            try {
+                const response = await fetch(draftEndpoint, {
+                    method: "POST",
+                    body: payload,
+                    signal: controller.signal,
+                    headers: { Accept: "application/json" },
+                });
+                if (!controller.signal.aborted && response.ok) {
+                    setDraftStatus("Черновик сохранён");
+                }
+            } catch (_) {
+                // Keep quiet on offline/abort so navigation stays uninterrupted.
+            }
+        }
+
+        function scheduleDraftSave(immediate = false) {
+            if (!hasUserInteracted && !immediate) return;
+            clearTimeout(draftTimer);
+            if (immediate) {
+                saveServerDraft();
+                return;
+            }
+            draftTimer = setTimeout(saveServerDraft, 650);
+        }
+
+        function wizardStepSequence() {
+            const type = value("task_type") || "manual";
+            if (type === "manual") {
+                return [{ id: "type", label: "Тип задачи" }];
+            }
+            if (type === "mail") {
+                return [
+                    { id: "type", label: "Тип задачи" },
+                    { id: "mail", label: "Почта и переписка" },
+                    { id: "review", label: "Проверка" },
+                ];
+            }
+            const seq = [
+                { id: "type", label: "Тип задачи" },
+                { id: "platform", label: "Платформа" },
+                { id: "sources", label: "Источники" },
+                { id: "period", label: "Период" },
+                { id: "scenario", label: "Сценарий" },
+            ];
+            if (value("scenario_id")) {
+                seq.push({ id: "schedule", label: "Расписание" });
+            }
+            seq.push({ id: "review", label: "Проверка" });
+            return seq;
+        }
+
+        function renderStepper() {
+            if (!stepper) return;
+            const steps = wizardStepSequence();
+            if (!WIZARD_STEPS.has(active) || steps.length <= 1) {
+                stepper.hidden = true;
+                return;
+            }
+            const currentIdx = steps.findIndex((item) => item.id === active);
+            stepper.hidden = false;
+            stepper.replaceChildren();
+            steps.forEach((item, idx) => {
+                if (idx > 0) {
+                    const sep = document.createElement("span");
+                    sep.className = "task-wizard-sep";
+                    sep.setAttribute("aria-hidden", "true");
+                    sep.textContent = "›";
+                    stepper.append(sep);
+                }
+                const hasPanel = panels.some((panel) => panel.dataset.taskStep === item.id);
+                const isDone = currentIdx > idx && hasPanel;
+                const el = document.createElement(isDone ? "button" : "span");
+                if (isDone) {
+                    el.type = "button";
+                    el.dataset.taskGo = item.id;
+                }
+                el.className = "task-wizard-step " + (idx === currentIdx ? "is-active" : isDone ? "is-done" : "is-upcoming");
+                if (idx === currentIdx) el.setAttribute("aria-current", "step");
+                const num = document.createElement("span");
+                num.className = "task-wizard-step-num";
+                num.textContent = String(idx + 1);
+                const label = document.createElement("span");
+                label.textContent = item.label;
+                el.append(num, label);
+                stepper.append(el);
+            });
+        }
 
         function syncCreatePills() {
             document.querySelectorAll("[data-create-pill-field]").forEach((picker) => {
@@ -134,7 +323,12 @@
             if (value("task_type") === "mail") details.push("Почта и переписка");
             summary.textContent = details.join(" · ");
             summary.hidden = !details.length;
+            if (mainHint) mainHint.hidden = active !== "main";
             updateChoices();
+            renderStepper();
+            if (WIZARD_STEPS.has(previous) && previous !== active && hasUserInteracted) {
+                scheduleDraftSave(true);
+            }
             if (focus) {
                 const target = active === "main"
                     ? controls.querySelector('[data-task-go="' + previous + '"]') || field("title")
@@ -214,6 +408,10 @@
             if (active === "schedule" && value("task_type") === "mail" && !button.hasAttribute("data-task-next")) {
                 target = "mail";
             }
+            if (active === "review" && !button.hasAttribute("data-task-next") && button.classList.contains("task-editor-back")) {
+                target = value("task_type") === "mail" ? "mail" : (value("scenario_id") ? "schedule" : "scenario");
+            }
+            hasUserInteracted = true;
             showStep(target);
         });
         form.addEventListener("change", (event) => {
@@ -225,6 +423,17 @@
                 input.setCustomValidity("");
             }
             updateChoices();
+            renderStepper();
+            if (WIZARD_STEPS.has(active)) {
+                hasUserInteracted = true;
+                scheduleDraftSave(false);
+            }
+        });
+        form.addEventListener("input", () => {
+            if (WIZARD_STEPS.has(active)) {
+                hasUserInteracted = true;
+                scheduleDraftSave(false);
+            }
         });
         form.addEventListener("keydown", (event) => {
             if (event.key === "Enter" && active === "main" && event.target === field("title")) {
@@ -354,6 +563,11 @@
                 return;
             }
             if (event.submitter?.value === "scenario") return;
+            if (event.submitter?.value === "publish" || event.submitter?.value === "save") {
+                clearSessionDraft();
+            } else if (WIZARD_STEPS.has(active)) {
+                saveSessionDraft();
+            }
             if (time?.value && !date.value) {
                 event.preventDefault();
                 showStep("timing");
@@ -363,7 +577,8 @@
         for (const input of [date, time]) {
             input?.addEventListener("input", () => time.setCustomValidity(""));
         }
-        showStep(form.dataset.initialStep, form.dataset.initialStep !== "main");
+        restoreSessionDraft();
+        showStep(form.dataset.initialStep, false);
     }
 })();
 

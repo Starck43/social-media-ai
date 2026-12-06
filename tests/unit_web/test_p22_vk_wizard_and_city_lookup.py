@@ -368,5 +368,96 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('elif platform == "vk" and not queries and (global_search or has_anchor):', te_src)
 
 
+    def test_draft_persistence_and_repeated_source_types_wiring(self):
+        drafts_path = ROOT / "app/services/task_editor_drafts.py"
+        drafts_src = drafts_path.read_text(encoding="utf-8")
+        tree = ast.parse(drafts_src, filename=str(drafts_path))
+        wanted_funcs = {"_draft_value", "clean_fields"}
+        wanted_assigns = {"FIELDS"}
+        nodes = [
+            node
+            for node in tree.body
+            if (isinstance(node, ast.FunctionDef) and node.name in wanted_funcs)
+            or (isinstance(node, ast.Assign) and any(getattr(t, "id", "") in wanted_assigns for t in node.targets))
+        ]
+        import json as _json
+        from collections.abc import Mapping as _Mapping
+
+        scope = {"json": _json, "Mapping": _Mapping}
+        exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), str(drafts_path), "exec"), scope)
+
+        class _MultiForm(dict):
+            def __init__(self, items):
+                super().__init__()
+                self._lists = {}
+                for k, v in items:
+                    self._lists.setdefault(k, []).append(v)
+                    self[k] = v
+
+            def getlist(self, k):
+                return list(self._lists.get(k, []))
+
+        sample = _MultiForm(
+            [
+                ("_csrf", "secret-token"),
+                ("task_type", "social"),
+                ("platform", "vk"),
+                ("source_ids", "11"),
+                ("source_ids", "22"),
+                ("source_types", "user"),
+                ("source_types", "group"),
+                ("usernames", "durov"),
+                ("city", "Киров"),
+                ("city_id", "66"),
+                ("cron_expr", "0 9 * * 1-5"),
+                ("pay_with_own_account", "yes"),
+            ]
+        )
+        cleaned = scope["clean_fields"](sample)
+        self.assertEqual(cleaned["task_type"], "social")
+        self.assertEqual(cleaned["source_ids"], ["11", "22"])
+        self.assertEqual(cleaned["source_types"], ["user", "group"])
+        self.assertEqual(cleaned["cron_expr"], "0 9 * * 1-5")
+        self.assertEqual(cleaned["city_id"], "66")
+        self.assertNotIn("pay_with_own_account", cleaned)
+        self.assertNotIn("_csrf", cleaned)
+
+        surf_src = (ROOT / "app/web/task_surface.py").read_text(encoding="utf-8")
+        compose_src = (ROOT / "app/web/task_compose.py").read_text(encoding="utf-8")
+        # Every form_checked call with source_ids must also allow repeated source_types
+        for filename, text in [("task_surface.py", surf_src), ("task_compose.py", compose_src)]:
+            for line in text.splitlines():
+                if "_form_checked(" in line and '"source_ids"' in line:
+                    self.assertIn('"source_types"', line, f"Missing source_types in {filename}: {line}")
+
+        self.assertIn('@router.post("/tasks/{task_id}/automation/draft")', surf_src)
+        self.assertIn("draft = await read_draft(task_id)", surf_src)
+        self.assertIn("await save_draft(task.id, task.version, form)", surf_src)
+
+    def test_cleaner_wizard_markup_stepper_and_focus_hygiene(self):
+        auto_tpl = (ROOT / "app/web/templates/web/_task_editor_automation.html").read_text(encoding="utf-8")
+        qc_tpl = (ROOT / "app/web/templates/web/task_quick_create.html").read_text(encoding="utf-8")
+        css = (ROOT / "app/static/css/task-editor.css").read_text(encoding="utf-8")
+        js = (ROOT / "app/static/js/task-editor.js").read_text(encoding="utf-8")
+
+        self.assertIn("data-wizard-stepper", auto_tpl)
+        self.assertIn("task-editor-choice-card", auto_tpl)
+        self.assertIn("task-editor-footer--split", auto_tpl)
+        # No floating arrow button inside step_header and no duplicate К задаче link inside review step
+        self.assertNotIn('aria-label="Назад" hidden>←</button>', auto_tpl)
+        review_section = auto_tpl.split('data-task-step="review"')[1]
+        self.assertNotIn(">К задаче<", review_section)
+
+        self.assertIn("data-draft-endpoint", qc_tpl)
+        self.assertIn("data-draft-status", qc_tpl)
+        self.assertIn("task-editor-top-bar", qc_tpl)
+
+        self.assertIn("h2:focus", css)
+        self.assertIn(".task-wizard-stepper[hidden]", css)
+
+        self.assertIn("renderStepper()", js)
+        self.assertIn("saveServerDraft", js)
+        self.assertIn("clearSessionDraft", js)
+
 if __name__ == "__main__":
     unittest.main()

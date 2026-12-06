@@ -220,7 +220,7 @@ async def task_hub_edit(
     return_to: str = Form(""),
 ):
     form = await request.form()
-    _form_checked(request, form, repeated=("collaborator_ids", "source_ids"))
+    _form_checked(request, form, repeated=("collaborator_ids", "source_ids", "source_types"))
     from app.core.database import async_session_maker
     from app.services.execution_plan_contracts import ExecutionPlanError
     from app.services.planner.canonical_tasks import UpdateTask
@@ -715,11 +715,38 @@ async def task_hub_decision_confirm(
 
 @router.get("/tasks/{task_id}/automation")
 async def task_automation_editor(request: Request, task_id: int = Path(gt=0)):
+    from app.services.task_editor_drafts import read_draft
     from app.web.task_editor import load_editor_task
 
     task, values = await _editor_target(load_editor_task(task_id))
+    draft: dict = {}
+    try:
+        draft = await read_draft(task_id) or {}
+    except Exception:
+        draft = {}
+    merged = {**values, **draft} if draft else values
     step = (getattr(request, "query_params", None) or {}).get("step") or "type"
-    return await _render_create(request, None, None, "cloud", None, task=task, form=values, step=step)
+    notice = "Восстановлен сохранённый черновик настройки." if draft else None
+    return await _render_create(
+        request, None, None, "cloud", None, task=task, form=merged, step=step, notice=notice
+    )
+
+
+@router.post("/tasks/{task_id}/automation/draft")
+async def task_automation_draft(request: Request, task_id: int = Path(gt=0)):
+    from app.services.task_editor_drafts import save_draft
+    from app.web.task_editor import load_editor_task
+
+    form = await request.form()
+    _form_checked(request, form, repeated=("source_ids", "source_types"))
+    task, _ = await _editor_target(load_editor_task(task_id))
+    try:
+        raw_version = (form.get("expected_version") or "").strip()
+        expected_version = int(raw_version) if raw_version.isdigit() else task.version
+        await save_draft(task.id, expected_version, form)
+    except (PermissionError, PlannerConflict, ValueError):
+        return JSONResponse({"ok": False}, status_code=409, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
 
 
 async def _editor_target(operation):
@@ -736,10 +763,11 @@ async def _editor_target(operation):
 @router.post("/tasks/{task_id}/automation")
 async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
     from app.core.database import async_session_maker
+    from app.services.task_editor_drafts import save_draft
     from app.web.task_editor import load_editor_task, prepare_plan
 
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids",))
+    _form_checked(request, form, repeated=("source_ids", "source_types"))
     task, _ = await _editor_target(load_editor_task(task_id))
     intent = form.get("intent")
     if intent == "scenario":
@@ -758,6 +786,11 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
     except PlannerUnavailable:
         raise HTTPException(404, "Task unavailable") from None
     except (PlannerConflict, ValueError) as error:
+        if not isinstance(error, PlannerConflict):
+            try:
+                await save_draft(task.id, task.version, form)
+            except Exception:
+                pass
         return await _render_create(
             request,
             None,
@@ -775,6 +808,10 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
             status=409 if isinstance(error, PlannerConflict) else 422,
         )
     if preview is not None:
+        try:
+            await save_draft(task.id, task.version, form)
+        except Exception:
+            pass
         return await _render_create(
             request, None, None, "cloud", None, form=form, task=task, preview=preview, step="review"
         )
@@ -1245,7 +1282,7 @@ async def task_quick_create_post(
     cancel: str = Form(""),
 ):
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids", "collaborator_ids"))
+    _form_checked(request, form, repeated=("source_ids", "source_types", "collaborator_ids"))
     from app.core.database import async_session_maker
     from app.services.workspace import task_hub as hub
     from app.services.workspace.task_surface import quick_origin

@@ -812,7 +812,9 @@ admitted inputs, checkpoints and run result details are compacted. Active and
 unknown-outcome runs remain intact; minimal run receipts and Jobs retain identity
 for idempotent admission, usage accounting and audit. Independently stored collected
 content, analysis, digests and billing records follow their own retention policies.
-The setting takes effect as runs settle or a new overlap is recorded.
+The setting takes effect as runs settle, a new overlap is recorded, or the scheduler
+performs its bounded periodic catch-up for old tasks. Expired Job payload/results
+are compacted too; Job identity, status, timestamps and accounting fields remain.
 
 A scheduled task's deadline is the inclusive final execution boundary. A date-only
 deadline covers the whole day in the task timezone. Without a deadline the cron

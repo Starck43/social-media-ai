@@ -182,3 +182,92 @@ async def test_completed_day_filter_uses_workspace_timezone_and_explicit_done_ke
             ),
         )
         assert changed.status == "done" and changed.version > completed.version
+
+
+async def test_last_scheduled_skip_waits_for_manual_run_and_unknown_blocks_completion(workspace):
+    task, ref, trigger = await _scheduled(workspace)
+    async with async_session_maker() as session, session.begin():
+        (await session.get(Task, task.id)).due_at = trigger.next_due_at
+    with workspace.scope():
+        manual = await task_run_service.admit_manual(
+            task.id, expected_revision=ref.revision, request_key="last-overlap"
+        )
+    with tenant_scope(workspace.tenants[0].id):
+        stats = await task_trigger_service.tick(workspace.tenants[0].id, trigger.next_due_at)
+        assert stats["enqueued"] == 0
+    await _settle(workspace, manual, "unknown")
+    with tenant_scope(workspace.tenants[0].id):
+        await task_trigger_service.tick(workspace.tenants[0].id, trigger.next_due_at + timedelta(seconds=1))
+    with workspace.scope():
+        assert (await task_service.get(task.id)).status == "in_progress"
+    # Reconciliation settles the ambiguous run; the exhausted schedule can now close.
+    await _settle(workspace, manual, "done")
+    with tenant_scope(workspace.tenants[0].id):
+        await task_trigger_service.tick(workspace.tenants[0].id, trigger.next_due_at + timedelta(seconds=2))
+    with workspace.scope():
+        assert (await task_service.get(task.id)).status == "done"
+
+
+async def test_completed_schedule_can_change_date_and_explicitly_return_to_work(workspace):
+    from app.services.commands.task_closure import task_closure_service
+
+    task, ref, trigger = await _scheduled(workspace)
+    with workspace.scope():
+        preview = await task_closure_service.preview(task.id, operation="close")
+        await task_closure_service.confirm(task.id, operation="close", confirmation=preview.confirmation)
+        done = await task_service.get(task.id)
+        await task_service.reschedule(
+            task.id,
+            TaskReschedule(
+                expected_version=done.version,
+                scope="occurrence",
+                due_at=datetime.now(timezone.utc) + timedelta(days=2),
+                timezone="UTC",
+            ),
+        )
+        preview = await task_closure_service.preview(task.id, operation="reopen", reactivate_schedule=True)
+        await task_closure_service.confirm(
+            task.id, operation="reopen", reactivate_schedule=True, confirmation=preview.confirmation
+        )
+        opened = await task_service.get(task.id)
+        assert opened.status == "in_progress" and opened.completed_at is None
+        async with async_session_maker() as session:
+            row = await session.get(TaskTrigger, trigger.trigger_id)
+            assert row.enabled and row.next_due_at is not None
+
+
+async def test_dashboard_reads_canonical_tasks_and_filters_completions_before_limit(workspace):
+    from app.services.planner.canonical_tasks import CreateTask
+    from app.services.workspace.today import TodayRepository
+
+    with workspace.scope():
+        done = await task_service.create(CreateTask(title="Finished today"))
+        await task_service.complete(done.id, done.version)
+        for number in range(4):
+            stale = await task_service.create(CreateTask(title=f"Old completion {number}"))
+            await task_service.complete(stale.id, stale.version)
+            async with async_session_maker() as session, session.begin():
+                (await session.get(Task, stale.id)).completed_at = datetime.now(timezone.utc) - timedelta(days=2)
+        items = await TodayRepository().planner_tasks(workspace.tenants[0].id, limit=1)
+        assert [item.id for item in items] == [done.id]
+        assert items[0].canonical_task is True
+
+
+async def test_periodic_retention_reduces_old_history_without_new_admission(workspace, monkeypatch):
+    task, ref, _ = await _publish(workspace)
+    monkeypatch.setattr(settings, "TASK_RUN_HISTORY_LIMIT", 4)
+    receipts = []
+    with workspace.scope():
+        for number in range(4):
+            receipt = await task_run_service.admit_manual(
+                task.id, expected_revision=ref.revision, request_key=f"catchup-{number}"
+            )
+            await _settle(workspace, receipt)
+            receipts.append(receipt)
+    monkeypatch.setattr(settings, "TASK_RUN_HISTORY_LIMIT", 1)
+    with tenant_scope(workspace.tenants[0].id):
+        await task_trigger_service.tick(workspace.tenants[0].id, datetime.now(timezone.utc))
+    with workspace.scope():
+        assert len((await task_run_service.list_receipts(task.id))["items"]) == 1
+    async with async_session_maker() as session:
+        assert (await session.get(TaskRun, receipts[0].run_id)).admitted_inputs_encrypted == ""

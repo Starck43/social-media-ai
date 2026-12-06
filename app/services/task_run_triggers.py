@@ -224,6 +224,10 @@ class TaskTriggerService:
                     type(exc).__name__,
                 )
                 stats["failed"] += 1
+        from app.services.task_run_history import compact_tenant_history
+
+        async with async_session_maker() as session, session.begin():
+            await compact_tenant_history(session, tenant_id)
         return stats
 
     async def _consume(self, session, tenant_id: int, observed: _DueTrigger, now: datetime) -> str | None:

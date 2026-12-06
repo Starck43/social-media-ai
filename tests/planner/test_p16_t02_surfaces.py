@@ -97,5 +97,3 @@ def test_dispatch_job_is_bootstrapped_each_minute():
     from app.tasks.bootstrap import DEFAULT_TASKS
 
     assert DEFAULT_TASKS["planner-reminders-dispatch"] == ("* * * * *", "planner.reminders.dispatch", {})
-
-

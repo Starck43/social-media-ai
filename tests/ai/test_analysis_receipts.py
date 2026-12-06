@@ -12,8 +12,8 @@ from app.core.permissions import operator_permission_scope
 from app.core.tenant_context import tenant_scope
 from app.main import create_application
 from app.models import (
-    AIAnalytics,
     AgentScenario,
+    AIAnalytics,
     AnalyzedContentReceipt,
     Platform,
     PlatformRole,
@@ -173,9 +173,7 @@ async def test_receipt_is_specific_to_analysis_context(receipt_context):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("force_reanalyze", [False, True])
-async def test_deleted_analytics_receipt_skips_analyzer_before_provider(
-    receipt_context, monkeypatch, force_reanalyze
-):
+async def test_deleted_analytics_receipt_skips_analyzer_before_provider(receipt_context, monkeypatch, force_reanalyze):
     from unittest.mock import AsyncMock
 
     from app.services.ai.scenario_schema import compile_scenario_output
@@ -254,12 +252,16 @@ async def test_analytics_and_receipt_rollback_together(receipt_context):
         finally:
             await session.close()
 
-        assert await AIAnalytics.objects.filter(
-            source_id=receipt_source.id, analysis_fingerprint=fingerprint
-        ).first() is None
-        assert await AnalyzedContentReceipt.objects.filter(
-            source_id=receipt_source.id, content_hash=digest, analysis_fingerprint=fingerprint
-        ).first() is None
+        assert (
+            await AIAnalytics.objects.filter(source_id=receipt_source.id, analysis_fingerprint=fingerprint).first()
+            is None
+        )
+        assert (
+            await AnalyzedContentReceipt.objects.filter(
+                source_id=receipt_source.id, content_hash=digest, analysis_fingerprint=fingerprint
+            ).first()
+            is None
+        )
 
 
 @pytest.mark.asyncio

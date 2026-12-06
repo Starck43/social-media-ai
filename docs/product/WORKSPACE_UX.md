@@ -105,7 +105,7 @@ and can read in this workspace. Users can open this view directly without creati
 Finding a sender opens their history across mailboxes, messengers
 and social inboxes. Each message identifies its account and original thread. Account, channel
 and date filters narrow that view. A connection requiring sign-in appears in coverage while
-available messages from the other accounts remain visible. [Sender identity and coverage](../tasks/p22-t10.md)
+available messages from the other accounts remain visible. [Sender identity and coverage](../archive/tasks/p22-t10.md)
 
 Each inbox needs its own correspondence read grant. For example, reading public VK posts gives
 no access to private VK messages. The earlier mail and messenger paths are P15-T01 and P15-T02.

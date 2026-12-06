@@ -148,7 +148,11 @@ async def test_calendar_keeps_only_owned_planner_items_and_preserves_independent
     monkeypatch.setattr(surface, "get_current_user", lambda: object())
     monkeypatch.setattr(surface, "async_session_maker", FakeSession)
     monkeypatch.setattr(surface, "planner_service", NS(calendar_range=planner_list))
-    monkeypatch.setattr(surface, "calendar_service", NS(events_range=AsyncMock(return_value={"state": "range_unavailable"}), events=calendar_events))
+    monkeypatch.setattr(
+        surface,
+        "calendar_service",
+        NS(events_range=AsyncMock(return_value={"state": "range_unavailable"}), events=calendar_events),
+    )
     monkeypatch.setattr(surface, "_agent_page", agent_page)
 
     result = await surface.calendar_view(
@@ -397,7 +401,9 @@ def test_calendar_template_exposes_unavailable_provider_state(status):
     env = _task_surface_templates()
     context = _tab_context()
     context.update(
-        today="2026-11-01", year=2026, month=11,
+        today="2026-11-01",
+        year=2026,
+        month=11,
         providers=[
             {"kind": "planner", "status": "available", "items": [], "next_before_id": None},
             {"kind": "event", "status": status, "items": [], "next_before_id": None},
@@ -419,7 +425,7 @@ def test_calendar_template_exposes_unavailable_provider_state(status):
     assert "Нет доступа к этому типу элементов" in html
     assert 'aria-label="Разделы задач"' in html
     assert 'aria-labelledby="calendar-event"' in html
-    assert "data-today=\"2026-11-01\"" in html
+    assert 'data-today="2026-11-01"' in html
     assert "data-timezone" not in html
     assert "Часовой пояс" not in html
 
@@ -705,9 +711,15 @@ async def test_quick_create_post_reports_missing_source_without_creating_planner
 async def test_task_hub_renders_the_unified_list_for_a_planner_only_actor(task_surface_client, monkeypatch):
     client = task_surface_client.client
     task_surface_client.grants.discard(("agenttask", surface.ActionType.VIEW))
-    listed = AsyncMock(return_value={
-        "items": [], "scope": "mine", "next_before_id": None, "can_team": True, "can_manage": True,
-    })
+    listed = AsyncMock(
+        return_value={
+            "items": [],
+            "scope": "mine",
+            "next_before_id": None,
+            "can_team": True,
+            "can_manage": True,
+        }
+    )
     monkeypatch.setattr("app.services.workspace.task_hub.task_list", listed)
     monkeypatch.setattr(
         "app.services.workspace.task_hub.pending_decisions",
@@ -736,51 +748,81 @@ async def test_calendar_local_inventory_is_not_month_grid(monkeypatch):
     monkeypatch.setattr(surface, "has_permission", FakePermission({"plannertask"}))
     monkeypatch.setattr(surface, "get_current_user", lambda: object())
     monkeypatch.setattr(surface, "async_session_maker", FakeSession)
-    monkeypatch.setattr(surface, "planner_service", NS(calendar_range=AsyncMock(return_value={"items": [], "next_before_id": None})))
-    inventory={"id": 7, "source": {"deleted": False, "payload": {"summary": "Old event", "start": {"dateTime": "2025-01-01T00:00:00Z"}}}}
-    calendar=NS(events_range=AsyncMock(return_value={"state":"range_unavailable"}), events=AsyncMock(return_value={"state":"available", "items":[inventory], "next_before_id":None}))
+    monkeypatch.setattr(
+        surface, "planner_service", NS(calendar_range=AsyncMock(return_value={"items": [], "next_before_id": None}))
+    )
+    inventory = {
+        "id": 7,
+        "source": {
+            "deleted": False,
+            "payload": {"summary": "Old event", "start": {"dateTime": "2025-01-01T00:00:00Z"}},
+        },
+    }
+    calendar = NS(
+        events_range=AsyncMock(return_value={"state": "range_unavailable"}),
+        events=AsyncMock(return_value={"state": "available", "items": [inventory], "next_before_id": None}),
+    )
     monkeypatch.setattr(surface, "calendar_service", calendar)
-    result=await surface.calendar_view(timezone_name="UTC", year=2026, month=11)
-    provider=next(item for item in result["providers"] if item["kind"] == "event")
+    result = await surface.calendar_view(timezone_name="UTC", year=2026, month=11)
+    provider = next(item for item in result["providers"] if item["kind"] == "event")
     assert provider["status"] == "available" and provider["range_complete"] is False
     assert provider["grid_eligible"] is False and provider["items"][0]["title"] == "Old event"
 
+
 @pytest.mark.asyncio
 async def test_calendar_agent_next_cursor_is_month_scoped_and_propagated(monkeypatch):
-    monkeypatch.setattr(surface, 'has_permission', FakePermission({'agenttask'}))
-    monkeypatch.setattr(surface, 'get_current_user', lambda: object())
-    monkeypatch.setattr(surface, 'async_session_maker', FakeSession)
+    monkeypatch.setattr(surface, "has_permission", FakePermission({"agenttask"}))
+    monkeypatch.setattr(surface, "get_current_user", lambda: object())
+    monkeypatch.setattr(surface, "async_session_maker", FakeSession)
     at = datetime(2026, 11, 10, 12, tzinfo=timezone.utc)
-    page = AsyncMock(return_value=([NS(id=77, name='Schedule', next_run_at=at)], False))
-    monkeypatch.setattr(surface, '_agent_page', page)
-    result = await surface.calendar_view(year=2026, month=11, timezone_name='UTC')
-    agent = result['providers'][2]
-    assert (agent['next_agent_at'], agent['next_agent_id']) == (at.isoformat(), 77)
-    await surface.calendar_view(year=2026, month=11, timezone_name='UTC', after_agent_at=at.isoformat(), after_agent_id=77)
+    page = AsyncMock(return_value=([NS(id=77, name="Schedule", next_run_at=at)], False))
+    monkeypatch.setattr(surface, "_agent_page", page)
+    result = await surface.calendar_view(year=2026, month=11, timezone_name="UTC")
+    agent = result["providers"][2]
+    assert (agent["next_agent_at"], agent["next_agent_id"]) == (at.isoformat(), 77)
+    await surface.calendar_view(
+        year=2026, month=11, timezone_name="UTC", after_agent_at=at.isoformat(), after_agent_id=77
+    )
     assert page.await_args.args[3] == (at, 77)
-    with pytest.raises(ValueError, match='invalid_agent_cursor'):
+    with pytest.raises(ValueError, match="invalid_agent_cursor"):
         await surface.calendar_view(year=2026, month=10, after_agent_at=at.isoformat(), after_agent_id=77)
-    with pytest.raises(ValueError, match='invalid_agent_cursor'):
+    with pytest.raises(ValueError, match="invalid_agent_cursor"):
         await surface.calendar_view(year=2026, month=11, after_agent_at=at.isoformat())
+
 
 @pytest.mark.asyncio
 async def test_incomplete_google_range_is_list_only_not_month_grid(monkeypatch):
-    monkeypatch.setattr(surface, 'has_permission', FakePermission({'plannertask'}))
-    monkeypatch.setattr(surface, 'get_current_user', lambda: object())
-    monkeypatch.setattr(surface, 'async_session_maker', FakeSession)
-    monkeypatch.setattr(surface, 'planner_service', NS(calendar_range=AsyncMock(return_value={'items': [], 'next_before_id': None})))
-    monkeypatch.setattr(surface, 'calendar_service', NS(events_range=AsyncMock(return_value={
-        'state': 'available', 'complete': False, 'items': [{'title': 'Partial', 'when': '2026-11-10T09:00:00Z'}]})))
-    result = await surface.calendar_view(timezone_name='UTC', year=2026, month=11)
-    event = result['providers'][1]
-    assert event['status'] == 'available' and event['range_complete'] is False
-    assert event['grid_eligible'] is False and event['items'][0]['title'] == 'Partial'
-    assert not event.get('inventory_only', False)
+    monkeypatch.setattr(surface, "has_permission", FakePermission({"plannertask"}))
+    monkeypatch.setattr(surface, "get_current_user", lambda: object())
+    monkeypatch.setattr(surface, "async_session_maker", FakeSession)
+    monkeypatch.setattr(
+        surface, "planner_service", NS(calendar_range=AsyncMock(return_value={"items": [], "next_before_id": None}))
+    )
+    monkeypatch.setattr(
+        surface,
+        "calendar_service",
+        NS(
+            events_range=AsyncMock(
+                return_value={
+                    "state": "available",
+                    "complete": False,
+                    "items": [{"title": "Partial", "when": "2026-11-10T09:00:00Z"}],
+                }
+            )
+        ),
+    )
+    result = await surface.calendar_view(timezone_name="UTC", year=2026, month=11)
+    event = result["providers"][1]
+    assert event["status"] == "available" and event["range_complete"] is False
+    assert event["grid_eligible"] is False and event["items"][0]["title"] == "Partial"
+    assert not event.get("inventory_only", False)
+
 
 @pytest.mark.asyncio
 async def test_calendar_route_mixed_google_transport_falls_back_to_labelled_inventory(task_surface_client, monkeypatch):
     """Exercise HTTP route, range adapter and fallback with no provider I/O."""
     from fastapi.responses import JSONResponse
+
     from app.integrations.calendar.google import GoogleCalendar
     from app.services.calendar.service import CalendarService
     from app.services.planner.tasks import planner_service
@@ -789,33 +831,55 @@ async def test_calendar_route_mixed_google_transport_falls_back_to_labelled_inve
         async def scalar(self, _query):
             return NS(connection_id=7)
 
-    monkeypatch.setattr(surface, 'async_session_maker', ChoiceSession)
-    monkeypatch.setattr(surface, 'has_permission', FakePermission({'plannertask'}))
-    monkeypatch.setattr(surface, 'get_current_user', lambda: NS(id=8))
-    monkeypatch.setattr(planner_service, '_actor', AsyncMock(return_value=(42, 8, 'member')))
-    monkeypatch.setattr(planner_service, 'calendar_range', AsyncMock(return_value={'items': [], 'next_before_id': None}))
-    adapter = GoogleCalendar('synthetic-token', 'primary')
-    adapter._request = AsyncMock(return_value={'items': [
-        {'summary': 'Timed event', 'start': {'dateTime': '2026-03-02T10:00:00Z'}},
-        {'summary': 'All day', 'start': {'date': '2026-03-08'}},
-    ]})
+    monkeypatch.setattr(surface, "async_session_maker", ChoiceSession)
+    monkeypatch.setattr(surface, "has_permission", FakePermission({"plannertask"}))
+    monkeypatch.setattr(surface, "get_current_user", lambda: NS(id=8))
+    monkeypatch.setattr(planner_service, "_actor", AsyncMock(return_value=(42, 8, "member")))
+    monkeypatch.setattr(
+        planner_service, "calendar_range", AsyncMock(return_value={"items": [], "next_before_id": None})
+    )
+    adapter = GoogleCalendar("synthetic-token", "primary")
+    adapter._request = AsyncMock(
+        return_value={
+            "items": [
+                {"summary": "Timed event", "start": {"dateTime": "2026-03-02T10:00:00Z"}},
+                {"summary": "All day", "start": {"date": "2026-03-08"}},
+            ]
+        }
+    )
     svc = CalendarService()
-    monkeypatch.setattr(svc, '_connection', AsyncMock(return_value=NS(id=7, is_active=True, state='verified', provider_id='google_calendar')))
-    monkeypatch.setattr(svc, '_adapter', AsyncMock(return_value=adapter))
+    monkeypatch.setattr(
+        svc,
+        "_connection",
+        AsyncMock(return_value=NS(id=7, is_active=True, state="verified", provider_id="google_calendar")),
+    )
+    monkeypatch.setattr(svc, "_adapter", AsyncMock(return_value=adapter))
     inventory = [
-        {'id': 1, 'source': {'deleted': False, 'payload': {'summary': 'Timed event', 'start': {'dateTime': '2026-03-02T10:00:00Z'}}}},
-        {'id': 2, 'source': {'deleted': False, 'payload': {'summary': 'All day', 'start': {'date': '2026-03-08'}}}},
+        {
+            "id": 1,
+            "source": {
+                "deleted": False,
+                "payload": {"summary": "Timed event", "start": {"dateTime": "2026-03-02T10:00:00Z"}},
+            },
+        },
+        {"id": 2, "source": {"deleted": False, "payload": {"summary": "All day", "start": {"date": "2026-03-08"}}}},
     ]
-    monkeypatch.setattr(svc, 'events', AsyncMock(return_value={'state': 'available', 'items': inventory, 'next_before_id': None}))
-    monkeypatch.setattr(surface, 'calendar_service', svc)
-    monkeypatch.setattr(task_surface_client.routes, 'render', lambda _request, _template, **context: JSONResponse(context['providers'][1]))
+    monkeypatch.setattr(
+        svc, "events", AsyncMock(return_value={"state": "available", "items": inventory, "next_before_id": None})
+    )
+    monkeypatch.setattr(surface, "calendar_service", svc)
+    monkeypatch.setattr(
+        task_surface_client.routes,
+        "render",
+        lambda _request, _template, **context: JSONResponse(context["providers"][1]),
+    )
 
-    response = await task_surface_client.client.get('/tasks/calendar?year=2026&month=3')
+    response = await task_surface_client.client.get("/tasks/calendar?year=2026&month=3")
     assert response.status_code == 200
     provider = response.json()
-    assert provider['status'] == 'available' and provider['inventory_only'] is True
-    assert provider['grid_eligible'] is False and provider['range_complete'] is False
-    assert [item['title'] for item in provider['items']] == ['Timed event', 'All day']
+    assert provider["status"] == "available" and provider["inventory_only"] is True
+    assert provider["grid_eligible"] is False and provider["range_complete"] is False
+    assert [item["title"] for item in provider["items"]] == ["Timed event", "All day"]
     svc.events.assert_awaited_once()
     adapter._request.assert_awaited_once()
 
@@ -836,8 +900,15 @@ async def test_calendar_route_takes_the_timezone_from_the_tenant(monkeypatch):
     monkeypatch.setattr(routes, "task_tabs", lambda _request: [])
     monkeypatch.setattr(routes, "render", lambda _request, _name, **context: context)
 
-    defaults = dict(year=2026, month=11, before_planner=None, before_event=None,
-                    before_agent=None, after_agent_at=None, after_agent_id=None)
+    defaults = dict(
+        year=2026,
+        month=11,
+        before_planner=None,
+        before_event=None,
+        before_agent=None,
+        after_agent_at=None,
+        after_agent_id=None,
+    )
     await routes.task_calendar(NS(state=NS(tenant=NS(timezone="Asia/Tokyo"))), **defaults)
     assert captured["timezone_name"] == "Asia/Tokyo"
 

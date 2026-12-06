@@ -115,9 +115,12 @@ def _capture_query(query, kwargs):
 async def test_retry_context_accepts_only_exact_task_tenant_source_and_window():
     from app.services.ai.analysis_retry import parse_staged_window
 
-    window = {key: value.isoformat() for key, value in parse_staged_window(
-        {"start_date": "2026-09-10T12:30:00+00:00", "end_date": "2026-09-10T19:45:00+00:00"}
-    ).items()}
+    window = {
+        key: value.isoformat()
+        for key, value in parse_staged_window(
+            {"start_date": "2026-09-10T12:30:00+00:00", "end_date": "2026-09-10T19:45:00+00:00"}
+        ).items()
+    }
     job = NS(
         id=20,
         tenant_id=7,
@@ -156,9 +159,12 @@ async def test_retry_context_accepts_only_exact_task_tenant_source_and_window():
 async def test_retry_context_rejects_mismatched_tracked_job_before_backlog_read(payload_change):
     from app.services.ai.analysis_retry import parse_staged_window
 
-    original_window = {key: value.isoformat() for key, value in parse_staged_window(
-        {"start_date": "2026-09-10T12:30:00+00:00", "end_date": "2026-09-10T19:45:00+00:00"}
-    ).items()}
+    original_window = {
+        key: value.isoformat()
+        for key, value in parse_staged_window(
+            {"start_date": "2026-09-10T12:30:00+00:00", "end_date": "2026-09-10T19:45:00+00:00"}
+        ).items()
+    }
     payload = {"retry_analytics_id": 1127, "source_ids": [2939], "staged_window": original_window}
     payload.update({key: value for key, value in payload_change.items() if not key.startswith("_")})
     job = NS(
@@ -189,9 +195,12 @@ async def test_retry_context_rejects_mismatched_tracked_job_before_backlog_read(
 async def test_saved_retry_results_match_identity_only_by_source_date_and_window():
     from app.services.ai.analysis_retry import parse_staged_window
 
-    window = {key: value.isoformat() for key, value in parse_staged_window(
-        {"start_date": "2026-09-10T12:30:00+00:00", "end_date": "2026-09-10T19:45:00+00:00"}
-    ).items()}
+    window = {
+        key: value.isoformat()
+        for key, value in parse_staged_window(
+            {"start_date": "2026-09-10T12:30:00+00:00", "end_date": "2026-09-10T19:45:00+00:00"}
+        ).items()
+    }
     date_range = {"start": window["start_date"], "end": window["end_date"]}
     job = NS(
         id=20,
@@ -200,7 +209,9 @@ async def test_saved_retry_results_match_identity_only_by_source_date_and_window
         status="done",
         agent_task_id=None,
         payload={"retry_analytics_id": 1127, "source_ids": [2939], "staged_window": window},
-        result={"per_source": [{"source_id": 2939, "analytics_ids": [1140, 1141]}, {"source_id": 1, "analytics_ids": [999]}]},
+        result={
+            "per_source": [{"source_id": 2939, "analytics_ids": [1140, 1141]}, {"source_id": 1, "analytics_ids": [999]}]
+        },
     )
     first = NS(
         id=1140,
@@ -227,9 +238,7 @@ async def test_saved_retry_results_match_identity_only_by_source_date_and_window
         "content_window_start": data.get("start"),
         "content_window_end": data.get("end"),
     }
-    context = await scope["_analysis_retry_context"](
-        NS(), row, display, retry_job_id=20, origin_url="/analytics/1127"
-    )
+    context = await scope["_analysis_retry_context"](NS(), row, display, retry_job_id=20, origin_url="/analytics/1127")
     assert context["saved_analyses"][0]["same_identity"] is True
     assert context["saved_analyses"][1]["same_identity"] is False
     assert context["saved_analyses"][0]["id"] == 1140
@@ -247,9 +256,7 @@ async def test_saved_retry_results_match_identity_only_by_source_date_and_window
         ("failed", "failed", "failed"),
     ],
 )
-def test_retry_job_state_distinguishes_queue_live_heartbeat_and_unconfirmed(
-    job_status, projected_status, expected
-):
+def test_retry_job_state_distinguishes_queue_live_heartbeat_and_unconfirmed(job_status, projected_status, expected):
     scope = functions("_retry_job_state")
     scope["project_job"] = lambda *_args: {
         "job_id": 20,
@@ -410,12 +417,10 @@ def test_pending_retry_adoption_predicate_is_exact_and_one_shot():
     from app.models.managers.job_manager import JobManager
     from app.services.ai.analysis_retry import parse_staged_window
 
-    window = parse_staged_window(
-        {"start_date": "2026-09-10T12:30:00+00:00", "end_date": "2026-09-10T19:45:00+00:00"}
-    )
-    now = parse_staged_window(
-        {"start_date": "2026-10-20T12:30:00+00:00", "end_date": "2026-10-20T19:45:00+00:00"}
-    )["end_date"]
+    window = parse_staged_window({"start_date": "2026-09-10T12:30:00+00:00", "end_date": "2026-09-10T19:45:00+00:00"})
+    now = parse_staged_window({"start_date": "2026-10-20T12:30:00+00:00", "end_date": "2026-10-20T19:45:00+00:00"})[
+        "end_date"
+    ]
     job = NS(
         tenant_id=7,
         job_type="analyze",
@@ -463,9 +468,7 @@ async def test_actual_adopt_manager_stamps_exact_job_under_mocked_transaction():
     from app.models.managers.job_manager import JobManager
     from app.services.ai.analysis_retry import parse_staged_window
 
-    window = parse_staged_window(
-        {"start_date": "2026-09-10T12:30:00+00:00", "end_date": "2026-09-10T19:45:00+00:00"}
-    )
+    window = parse_staged_window({"start_date": "2026-09-10T12:30:00+00:00", "end_date": "2026-09-10T19:45:00+00:00"})
     now = datetime.now(timezone.utc)
     job = NS(
         id=1763,
@@ -544,9 +547,7 @@ async def test_actual_adopt_manager_rolls_back_if_stamp_flush_fails():
     from app.models.managers.job_manager import JobManager
     from app.services.ai.analysis_retry import parse_staged_window
 
-    window = parse_staged_window(
-        {"start_date": "2026-09-10T12:30:00+00:00", "end_date": "2026-09-10T19:45:00+00:00"}
-    )
+    window = parse_staged_window({"start_date": "2026-09-10T12:30:00+00:00", "end_date": "2026-09-10T19:45:00+00:00"})
     job = NS(
         id=1763,
         tenant_id=7,
@@ -646,13 +647,13 @@ async def test_resume_route_only_launches_after_authenticated_manager_ack(denied
         get_current_user=lambda: NS(id=81),
         current_tenant_id=lambda: 7,
         is_bypass=lambda: False,
-        launch_job_background=lambda job_id, **kwargs: launched.append((job_id, kwargs, manager.adopt_pending_analysis_retry.await_count)),
+        launch_job_background=lambda job_id, **kwargs: launched.append(
+            (job_id, kwargs, manager.adopt_pending_analysis_retry.await_count)
+        ),
     )
     actor_id = 82 if denied == "actor" else 81
     request = NS(state=NS(web_user=NS(id=actor_id)))
-    response = await scope["analytics_resume_pending_retry"](
-        request, 1127, 1763, token="csrf", tenant_id=7
-    )
+    response = await scope["analytics_resume_pending_retry"](request, 1127, 1763, token="csrf", tenant_id=7)
     if denied in ("csrf", "actor", "manager"):
         assert not launched
         if denied == "manager":
@@ -696,7 +697,9 @@ async def test_retry_status_requires_analytics_view_and_refreshes_only_terminal_
         AIAnalytics=analytics,
         tenant_scope=lambda _tenant_id: nullcontext(),
         render_analysis=lambda *_args, **_kwargs: {"title": "analysis"},
-        _safe_analytics_return=lambda value: value if isinstance(value, str) and value.startswith("/analytics/") else None,
+        _safe_analytics_return=lambda value: (
+            value if isinstance(value, str) and value.startswith("/analytics/") else None
+        ),
         _analysis_retry_context=AsyncMock(return_value={"status": "done"}),
         render=lambda *_args, **_kwargs: NS(headers={}),
     )

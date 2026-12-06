@@ -25,17 +25,50 @@ EXPECTED_IMPORTS = {
     "app.services.collection.intent": {"app.core.config"},
     "app.services.social.vk_access": {"app.utils.identifiers"},
     "app.services.task_contracts": {"app.services.task_plans"},
-    "app.services.task_plans": {"app.services.collection.intent", "app.services.social.vk_access"},
+    "app.services.task_plans": {
+        "app.integrations.catalog.task_capabilities",
+        "app.services.collection.intent",
+        "app.services.social.vk_access",
+    },
     "app.services.task_preparation": {"app.services.task_plans"},
     # P11-T14: one reviewed pure edge, including its empty parent initializer.
     "app.utils": set(),
     "app.utils.identifiers": set(),
+    # P22 task catalog edge: task_plans validates platforms against the pure
+    # catalog; the app.types initializer pulls every enum module, and each of
+    # those names the DatabaseEnum mixin. No app.models/ORM shell is reached.
+    "app.integrations": set(),
+    "app.integrations.catalog": set(),
+    "app.integrations.catalog.task_capabilities": {"app.types"},
+    "app.types": {"app.types.enums", "app.types.enums.user_types"},
+    "app.types.enums": {
+        "app.types.enums.analysis_types",
+        "app.types.enums.bot_types",
+        "app.types.enums.content_types",
+        "app.types.enums.job_types",
+        "app.types.enums.llm_types",
+        "app.types.enums.notification_types",
+        "app.types.enums.platform_types",
+        "app.types.enums.user_types",
+    },
+    "app.types.enums.analysis_types": {"app.utils.db_enums"},
+    "app.types.enums.bot_types": {"app.utils.db_enums"},
+    "app.types.enums.content_types": {"app.utils.db_enums"},
+    "app.types.enums.job_types": {"app.utils.db_enums"},
+    "app.types.enums.llm_types": {"app.types.enums.content_types", "app.utils.db_enums"},
+    "app.types.enums.notification_types": {"app.utils.db_enums"},
+    "app.types.enums.platform_types": {"app.utils.db_enums"},
+    "app.types.enums.user_types": {"app.utils.db_enums"},
+    "app.utils.db_enums": {"app.core.config"},
 }
 # Explicit per-module third-party dependencies, never an app-wide exemption.
 EXTERNAL_IMPORTS = {
     "app.core.config": {"dotenv", "pydantic", "pydantic_settings"},
     "app.core.settings_views": {"pydantic"},
     "app.services.task_contracts": {"pydantic"},
+    # The DatabaseEnum mixin is SQLAlchemy-typed by design; the library edge
+    # is reviewed here, it is not an app.models persistence edge.
+    "app.utils.db_enums": {"sqlalchemy", "sqlalchemy.orm"},
 }
 
 

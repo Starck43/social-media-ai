@@ -33,5 +33,3 @@ async def test_worker_skipped_outcome_produces_no_notification(monkeypatch):
     )
     assert await _post_ordinary_outcome(receipt) == receipt
     notify.assert_not_awaited()
-
-

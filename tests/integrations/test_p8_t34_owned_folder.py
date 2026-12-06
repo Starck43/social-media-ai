@@ -411,9 +411,7 @@ async def test_assembled_settings_save_and_disable_without_provider_io(workspace
     async def login(client, user):
         page = await client.get("/login")
         csrf = csrf_re.search(page.text).group(1)
-        response = await client.post(
-            "/login", data={"username": user.username, "password": password, "_csrf": csrf}
-        )
+        response = await client.post("/login", data={"username": user.username, "password": password, "_csrf": csrf})
         assert response.status_code in (302, 303)
 
     transport = httpx.ASGITransport(app=app)
@@ -433,13 +431,9 @@ async def test_assembled_settings_save_and_disable_without_provider_io(workspace
         }
         assert (await client.post("/settings/yandex-connections", data={**form, "_csrf": "bad"})).status_code == 403
         assert (
-            await client.post(
-                "/settings/yandex-connections", data={k: v for k, v in form.items() if k != "scope_ack"}
-            )
+            await client.post("/settings/yandex-connections", data={k: v for k, v in form.items() if k != "scope_ack"})
         ).status_code == 400
-        assert (
-            await client.post("/settings/yandex-connections", data={**form, "tenant_id": "123"})
-        ).status_code == 400
+        assert (await client.post("/settings/yandex-connections", data={**form, "tenant_id": "123"})).status_code == 400
         duplicate = urlencode([*form.items(), ("scope_ack", "on")])
         assert (
             await client.post(
@@ -707,16 +701,12 @@ async def test_assembled_browse_csrf_privacy_and_authorization(workspace_data, p
     async def login_and_get_browse_token(client, user, connection_id):
         login = await client.get("/login")
         csrf = re.search(r'name="_csrf" value="([^"]+)"', login.text).group(1)
-        response = await client.post(
-            "/login", data={"username": user.username, "password": password, "_csrf": csrf}
-        )
+        response = await client.post("/login", data={"username": user.username, "password": password, "_csrf": csrf})
         assert response.status_code in (302, 303)
         settings_page = await client.get("/settings?tab=connections")
         parsed = _FormsParser.parse(settings_page.text)
         form = next(
-            form
-            for form in parsed.forms
-            if form["action"] == f"/settings/yandex-connections/{connection_id}/browse"
+            form for form in parsed.forms if form["action"] == f"/settings/yandex-connections/{connection_id}/browse"
         )
         return form["fields"]["_csrf"]
 
@@ -884,9 +874,7 @@ async def test_settings_oauth_consent_verifies_and_stores_only_the_selected_fold
         login = await client.get("/login")
         login_csrf = re.search(csrf_pattern, login.text).group(1)
         assert (
-            await client.post(
-                "/login", data={"username": actor.username, "password": password, "_csrf": login_csrf}
-            )
+            await client.post("/login", data={"username": actor.username, "password": password, "_csrf": login_csrf})
         ).status_code in (302, 303)
         page = await client.get(settings_path)
         oauth_form = page.text.split(f'action="{start_path}"', 1)[1].split("</form>", 1)[0]

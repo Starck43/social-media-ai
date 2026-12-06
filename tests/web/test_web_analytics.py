@@ -808,15 +808,12 @@ async def test_theme_card_count_matches_drill_and_chain_navigation(client, drill
     birthday_link = next(
         link
         for link in links
-        if urlparse(link).path == "/analytics/group"
-        and parse_qs(urlparse(link).query)["value"] == [data["birthday"]]
+        if urlparse(link).path == "/analytics/group" and parse_qs(urlparse(link).query)["value"] == [data["birthday"]]
     )
     response = await client.get(birthday_link)
     assert _drill_ids(response.text) == data["ids"][:2]
     chain = next(
-        link
-        for link in _analytics_links(response.text)
-        if urlparse(link).path == "/analytics/chains/drill-celebration"
+        link for link in _analytics_links(response.text) if urlparse(link).path == "/analytics/chains/drill-celebration"
     )
     assert parse_qs(urlparse(chain).query)["days"] == ["7"]
     detail = await client.get(chain)
@@ -825,16 +822,12 @@ async def test_theme_card_count_matches_drill_and_chain_navigation(client, drill
     assert parse_qs(urlparse(back).query)["days"] == ["7"]
     listing = await client.get(back)
     assert listing.status_code == 200
-    assert any(
-        urlparse(link).path == "/analytics/chains/drill-celebration" for link in _analytics_links(listing.text)
-    )
+    assert any(urlparse(link).path == "/analytics/chains/drill-celebration" for link in _analytics_links(listing.text))
     top = await client.get("/analytics?days=7")
     assert any(urlparse(link).path == "/analytics/chains/drill-celebration" for link in _analytics_links(top.text))
     direct = await client.get("/analytics?group_by=topic_chains&days=7")
     assert direct.status_code == 200
-    assert any(
-        urlparse(link).path == "/analytics/chains/drill-celebration" for link in _analytics_links(direct.text)
-    )
+    assert any(urlparse(link).path == "/analytics/chains/drill-celebration" for link in _analytics_links(direct.text))
 
 
 async def test_drilldown_viewer_read_only_and_tenant_isolation(client, drill_records):
@@ -935,9 +928,7 @@ async def test_drilldown_chain_link_requires_two_entries_in_opened_scope(client,
     # An ID alone does not mean a multi-entry chain exists.
     with tenant_scope(data["tenant_id"]):
         await AIAnalytics.objects.update_by_id(data["ids"][4], topic_chain_id="drill-singleton")
-    group = await client.get(
-        "/analytics/group", params={"axis": "sources", "value": data["sources"][1], "days": "all"}
-    )
+    group = await client.get("/analytics/group", params={"axis": "sources", "value": data["sources"][1], "days": "all"})
     assert group.status_code == 200
     assert not any("/analytics/chains/" in urlparse(link).path for link in _analytics_links(group.text))
     # Cross-filtered group has one matching row; opened timeline has two rows.
@@ -947,9 +938,7 @@ async def test_drilldown_chain_link_requires_two_entries_in_opened_scope(client,
     assert _drill_ids(group.text) == [data["ids"][1]]
     assert "Цепочка · 2 анализ(ов)" in group.text
     chain = next(
-        link
-        for link in _analytics_links(group.text)
-        if urlparse(link).path == "/analytics/chains/drill-celebration"
+        link for link in _analytics_links(group.text) if urlparse(link).path == "/analytics/chains/drill-celebration"
     )
     detail = await client.get(chain)
     assert "Drill row 1" in detail.text and "Drill row 2" in detail.text
@@ -981,9 +970,7 @@ async def test_chain_back_restores_exact_group_and_group_back_restores_main(clie
     assert "← К группам" in group.text
     assert main in _analytics_links(group.text)
     chain_link = next(
-        link
-        for link in _analytics_links(group.text)
-        if urlparse(link).path == "/analytics/chains/drill-celebration"
+        link for link in _analytics_links(group.text) if urlparse(link).path == "/analytics/chains/drill-celebration"
     )
     assert parse_qs(urlparse(chain_link).query)["return_to"] == [group_link]
     chain = await client.get(chain_link)
@@ -1021,9 +1008,7 @@ async def test_invalid_return_falls_back_without_external_links(client, drill_re
     )
     assert group.status_code == 200
     assert all("evil.example" not in link for link in _analytics_links(group.text))
-    chain = await client.get(
-        "/analytics/chains/drill-celebration", params={"days": 7, "return_to": "//evil.example"}
-    )
+    chain = await client.get("/analytics/chains/drill-celebration", params={"days": 7, "return_to": "//evil.example"})
     assert chain.status_code == 200
     assert "← Все цепочки" in chain.text
     assert all("evil.example" not in link for link in _analytics_links(chain.text))
@@ -1183,9 +1168,7 @@ async def test_titles_are_identical_in_group_chronology_detail_chain_and_dashboa
         for row_id, payload in zip(data["ids"][:3], specs):
             await AIAnalytics.objects.filter(id=row_id).update(summary_data=payload)
 
-    group = await client.get(
-        "/analytics/group", params={"axis": "sources", "value": data["sources"][0], "days": "all"}
-    )
+    group = await client.get("/analytics/group", params={"axis": "sources", "value": data["sources"][0], "days": "all"})
     chronology = await client.get("/analytics", params={"group_by": "days", "days": "all"})
     dashboard = await client.get("/app")
     chain = await client.get("/analytics/chains/drill-celebration", params={"days": "all"})

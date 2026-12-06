@@ -391,8 +391,7 @@ async def test_delete_refuses_the_last_source_of_a_running_task():
 
 @pytest.mark.tenancy
 async def test_delete_refuses_a_paused_tasks_last_source_and_preserves_scope():
-    """A paused task cannot lose its last explicit source and later widen.
-    """
+    """A paused task cannot lose its last explicit source and later widen."""
     from app.core.permissions import service_permission_scope
     from app.models import AgentTask
     from app.models.managers.agent_task_manager import AgentTaskManager

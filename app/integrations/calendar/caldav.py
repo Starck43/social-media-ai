@@ -226,10 +226,10 @@ class YandexCalendar:
 
         body = (
             '<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
-            '<d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter>'
+            "<d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter>"
             '<c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">'
             f'<c:time-range start="{stamp(start_utc)}" end="{stamp(end_utc)}"/>'
-            '</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>'
+            "</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>"
         )
         rows = await self._report_range(body)
         # A CalDAV REPORT response has no standard page token. An empty

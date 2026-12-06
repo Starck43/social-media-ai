@@ -916,9 +916,7 @@ async def test_cancellation_partial_failure_and_chat_workspace_projection(monkey
     assert prog_card["can_cancel"] is True
     assert prog_card["cancel_url"] == "/chat/workspace/tasks/42/cancel"
     assert len(prog_card["steps"]) == 3
-    assert any(
-        a["kind"] == "cancel" and a["href"] == "/chat/workspace/tasks/42/cancel" for a in prog_card["actions"]
-    )
+    assert any(a["kind"] == "cancel" and a["href"] == "/chat/workspace/tasks/42/cancel" for a in prog_card["actions"])
     assert "draft" in card_by_type
     assert card_by_type["draft"]["status"] == "draft_only"
 

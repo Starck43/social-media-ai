@@ -480,8 +480,11 @@ class CalendarService:
         semantics can be represented without asserting false completeness.
         """
         identity = await planner_service._actor(session, ActionType.VIEW)
-        choice = await session.scalar(select(CalendarChoice).where(
-            CalendarChoice.tenant_id == identity[0], CalendarChoice.owner_user_id == identity[1]))
+        choice = await session.scalar(
+            select(CalendarChoice).where(
+                CalendarChoice.tenant_id == identity[0], CalendarChoice.owner_user_id == identity[1]
+            )
+        )
         if choice is None or choice.connection_id is None:
             raise PlannerConflict("calendar_choice_required")
         conn = await self._connection(session, choice.connection_id, identity, verified=False)

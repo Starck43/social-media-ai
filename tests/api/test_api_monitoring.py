@@ -1,7 +1,8 @@
-import pytest
-import uuid
-import secrets
 import re
+import secrets
+import uuid
+
+import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.main import create_application
@@ -49,7 +50,7 @@ async def _get_jwt_token(client: AsyncClient, username: str, password: str = "se
     resp = await client.post(
         "/api/v1/auth/login",
         data={"username": username, "password": password},
-        headers={"Content-Type": "application/x-www-form-urlencoded"}
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
     )
     assert resp.status_code == 200
     return resp.json()["access_token"]
@@ -71,7 +72,7 @@ async def test_get_source_analytics_returns_new_fields():
                 name=f"tg_test_{uuid.uuid4().hex[:8]}",
                 platform_type=PlatformType.TELEGRAM.db_value,
                 base_url="https://t.me",
-                params={}
+                params={},
             )
             src = await Source.objects.create(
                 platform_id=platform.id,
@@ -79,7 +80,7 @@ async def test_get_source_analytics_returns_new_fields():
                 source_type=SourceType.CHANNEL.name,
                 external_id="test",
                 params={},
-                is_active=True
+                is_active=True,
             )
 
             # Call the endpoint via the test client (authenticated via JWT)
@@ -97,4 +98,5 @@ async def test_get_source_analytics_returns_new_fields():
         finally:
             await User.objects.delete_user(user.id)
             from app.models.managers.tenant_manager import tenants
+
             await tenants.delete_by_id(tenant_id)

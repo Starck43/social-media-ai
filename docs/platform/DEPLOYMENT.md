@@ -104,6 +104,56 @@ The repository assets are prepared, not a live server instruction: no VPS was
 accessed or changed while reviewing these commands. The historical development
 and systemd sketches later in this file are not current installation procedures.
 
+### One-command self-host install (fresh VPS)
+
+For a person who receives the repository link and installs on their own server,
+the supported sequence above is wrapped in one interactive command. It defaults
+to the production profile because staging deliberately keeps the scheduler off:
+
+```bash
+sudo apt-get update && sudo apt-get install -y git python3
+# Docker Engine + Compose v2 must be installed and working (`docker compose version`).
+git clone https://github.com/Starck43/social-media-ai.git /opt/social-media-ai
+cd /opt/social-media-ai && git checkout master
+
+python3 scripts/ops/selfhost_install.py --public-url https://app.example.com --dry-run
+python3 scripts/ops/selfhost_install.py --public-url https://app.example.com
+```
+
+The installer refuses an already-configured host, a missing Docker/Compose, and a
+non-interactive shell. On a fresh host it:
+
+1. resolves the published image from the checked-out commit (`sha-<HEAD>`) or an
+   explicit `--image` tag/digest, and pins the immutable digest;
+2. generates `SECRET_KEY`, `CREDENTIALS_KEY` and `POSTGRES_PASSWORD`, and writes
+   `.env.production` with mode `600` (a free Docker subnet is picked when the
+   documented one is taken);
+3. starts PostgreSQL/Redis, applies the Alembic head and runs
+   `scripts.setup.first_install`, which prompts for the first owner's username,
+   e-mail, workspace and password on the terminal — the password is never a
+   command-line argument, environment value or file;
+4. runs `scripts/ops/deploy_vps.sh production` and checks `/readyz` on loopback
+   port `8226`.
+
+Use `--runtime` to start the `app.runtime` profile after the install so scheduled
+searches and digests run; without it the API works but scheduled work stays off.
+On production this flag is an explicit decision by whoever owns that host: the
+runtime profile stays gated by P6-T01 and owner acceptance elsewhere, and
+`DATA_RETENTION_MONTHS=1` makes retention irreversible once it runs.
+`--target staging` installs the validation profile instead (requires
+`--public-url`, no scheduler, one-month retention). `--resume` continues an
+interrupted install that already wrote its env file; it refuses a completed
+install so that backups and migrations keep going through the reviewed wrapper.
+`--dry-run` prints the plan and the exact image reference without touching the
+host.
+
+The command never prints or stores the owner password and does not replace the
+wrappers: the installer runs the initial `alembic upgrade head` before the owner
+prompt, then `deploy_vps.sh` repeats it as a no-op head check and keeps the
+backup, image-approval and readiness sequence. Nginx/TLS is still a separate host
+step; see [the host-vhost example](../../nginx/vps-sites.conf.example).
+
+
 ## Supported single-VPS topology (prepared, not provisioned)
 
 The supported deployment target is the Python modular monolith described in

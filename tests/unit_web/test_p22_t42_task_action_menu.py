@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from jinja2 import Environment, FileSystemLoader
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _render_task_card(item: dict) -> str:
+    env = Environment(loader=FileSystemLoader(ROOT / "app/web/templates"), autoescape=True)
+    env.filters["human_dt"] = lambda value, tz=None: str(value)
+    return env.get_template("web/_task_item_card.html").render(
+        item=item,
+        csrf="csrf-token",
+        can_assist=True,
+        run_key="test-run",
+    )
+
+
+def _task(*, has_scenario: bool) -> dict:
+    return {
+        "id": 42 if has_scenario else 41,
+        "title": "Собрать сводку",
+        "description": "",
+        "status": "todo",
+        "status_label": "К выполнению",
+        "priority": "medium",
+        "priority_label": "Обычный",
+        "visibility_label": "Личная",
+        "href": f"/web/tasks/{42 if has_scenario else 41}",
+        "delegable": True,
+        "has_scenario": has_scenario,
+        "scenario_name": "Сводка VK" if has_scenario else "",
+        "run_revision": 7 if has_scenario else None,
+        "due_at": None,
+        "due_date": None,
+        "next_run_at": None,
+        "latest_run": None,
+        "version": 3,
+    }
+
+
+def test_task_action_menu_uses_scenario_run_or_agent_delegation():
+    manual_html = _render_task_card(_task(has_scenario=False))
+
+    assert "Поручить агенту" in manual_html
+    assert 'href="/web/chat?conversation=task:41"' in manual_html
+    assert "data-task-chat-open" in manual_html
+    assert "Выполнить сейчас" not in manual_html
+    assert "Приступить к выполнению" not in manual_html
+
+    unavailable_html = _render_task_card({**_task(has_scenario=False), "delegable": False})
+    assert "Поручить агенту" not in unavailable_html
+
+    scenario_html = _render_task_card(_task(has_scenario=True))
+
+    assert "Выполнить сейчас" in scenario_html
+    assert "Поручить агенту" not in scenario_html
+    assert 'action="/web/tasks/42/run"' in scenario_html
+    assert 'class="task-hub-inline-form" data-task-run-form' in scenario_html
+    assert 'name="expected_revision" value="7"' in scenario_html
+    assert 'name="request_key" value="test-run-42"' in scenario_html
+    assert 'data-task-quick-cmd="run"' in scenario_html
+    assert 'data-task-quick-cmd="start"' not in scenario_html

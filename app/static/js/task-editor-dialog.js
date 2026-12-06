@@ -410,6 +410,17 @@
                 }
                 return;
             }
+            if (cmd === "run") {
+                const runForm = row?.querySelector("[data-task-run-form]");
+                if (runForm) {
+                    if (typeof runForm.requestSubmit === "function") runForm.requestSubmit();
+                    else runForm.submit();
+                    return;
+                }
+                const runEditor = row?.querySelector("[data-task-run-editor]");
+                if (runEditor) openEditorUrl(runEditor.href, runEditor.dataset.unifiedTaskTitle, quickOption);
+                return;
+            }
             if (row && cmd) {
                 const form = row.querySelector("[data-task-quick-form]");
                 const opInput = form ? form.querySelector('input[name="operation"]') : null;

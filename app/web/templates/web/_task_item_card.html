@@ -46,7 +46,7 @@
         <div class="task-hub-row-actions">
             {% if (item.get('run_revision') or item.get('has_scenario')) and item.status in ('todo', 'in_progress') %}
                 {% if item.get('run_revision') %}
-                <form method="post" action="/web/tasks/{{ item.id }}/run" class="task-hub-inline-form">
+                <form method="post" action="/web/tasks/{{ item.id }}/run" class="task-hub-inline-form" data-task-run-form>
                     <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
                     <input type="hidden" name="expected_revision" value="{{ item.get('run_revision') }}">
                     <input type="hidden" name="request_key" value="{{ (run_key | default('run')) ~ '-' ~ item.id }}">
@@ -55,7 +55,7 @@
                     </button>
                 </form>
                 {% else %}
-                <a class="ui-button ui-button-primary task-hub-run-btn" href="{{ item.href }}#task-editor-automation"
+                <a class="ui-button ui-button-primary task-hub-run-btn" href="{{ item.href }}#task-editor-automation" data-task-run-editor
                    data-unified-task-editor data-unified-task-title="#{{ item.id }}: {{ item.title }}" title="Запустить задачу по подключённому сценарию">
                     {{ icon('zap') }}<span>Запустить</span>
                 </a>
@@ -86,15 +86,21 @@
                 </button>
                 <div id="{{ _id_prefix }}-popover" class="shell-popover-panel task-hub-actions-panel" hidden role="listbox" aria-label="Быстрые команды">
                     <button type="button" role="option" data-popover-option="close" data-task-quick-cmd="close" aria-selected="false">
-                        {{ icon('check') }}<span data-popover-option-label>Закрыть</span>
+                        {{ icon('circle-check') }}<span data-popover-option-label>Закрыть</span>
                     </button>
                     <button type="button" role="option" data-popover-option="postpone" data-task-quick-cmd="postpone" aria-selected="false">
                         {{ icon('clock') }}<span data-popover-option-label>Отложить на день</span>
                     </button>
-                    {% if (can_assist | default(false)) or item.delegable or item.get('has_scenario') %}
-                    <button type="button" role="option" data-popover-option="start" data-task-quick-cmd="start" aria-selected="false">
-                        {{ icon('play') }}<span data-popover-option-label>Приступить к выполнению</span>
+                    {% if item.get('has_scenario') and item.status in ('todo', 'in_progress') %}
+                    <button type="button" role="option" data-popover-option="run" data-task-quick-cmd="run" aria-selected="false">
+                        {{ icon('play') }}<span data-popover-option-label>Выполнить сейчас</span>
                     </button>
+                    {% elif item.delegable %}
+                    <a role="option" data-popover-option="delegate" href="/web/chat?conversation=task:{{ item.id }}"
+                       aria-haspopup="dialog" aria-controls="task-chat-drawer" aria-selected="false"
+                       data-task-chat-open data-task-chat-title="{{ item.title }}">
+                        {{ icon('bot') }}<span data-popover-option-label>Поручить агенту</span>
+                    </a>
                     {% endif %}
                     <button type="button" role="option" data-popover-option="edit" data-task-quick-cmd="edit"
                             data-task-edit-href="{{ item.href }}?edit=1#task-editor-summary"
@@ -102,7 +108,7 @@
                         {{ icon('edit') }}<span data-popover-option-label>Изменить задачу</span>
                     </button>
                     <button type="button" role="option" data-popover-option="cancel" data-task-quick-cmd="cancel" class="task-hub-option-danger" aria-selected="false">
-                        {{ icon('close') }}<span data-popover-option-label>Отменить задачу</span>
+                        {{ icon('circle-close') }}<span data-popover-option-label>Отменить задачу</span>
                     </button>
                 </div>
             </div>

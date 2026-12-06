@@ -354,16 +354,9 @@ body[data-shell-section="tasks"] .ui-segment {
     font-weight: 600;
 }
 
-.task-hub-actions-panel {
-    min-width: 14.5rem;
-}
+.shell-popover.task-hub-actions-picker .task-hub-actions-panel { left: auto; right: 0; width: min(18rem, calc(100vw - 32px)); }
 
-.task-hub-actions-panel [data-popover-option] {
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    gap: .55rem;
-}
+.shell-popover.task-hub-actions-picker .task-hub-actions-panel [data-popover-option] { display: flex; align-items: center; justify-content: flex-start; gap: .65rem; min-height: 48px; }
 
 .task-hub-actions-panel [data-popover-option] .ui-icon {
     width: 1rem;
@@ -376,6 +369,14 @@ body[data-shell-section="tasks"] .ui-segment {
 .task-hub-actions-panel .task-hub-option-danger .ui-icon {
     color: var(--color-danger);
 }
+
+.task-hub-actions-panel [data-task-quick-cmd="close"] .ui-icon { color: var(--color-success); }
+.task-hub-actions-panel [data-task-quick-cmd="run"],
+.task-hub-actions-panel [data-popover-option="delegate"],
+.task-hub-actions-panel [data-task-quick-cmd="run"] .ui-icon,
+.task-hub-actions-panel [data-popover-option="delegate"] .ui-icon { color: var(--ui-accent); }
+.task-hub-actions-panel [data-popover-option="delegate"] { border-color: transparent; background: transparent; font-weight: 400; }
+.task-hub-actions-panel .task-hub-option-danger { margin-top: .35rem; padding-top: .65rem; border-top: 1px solid var(--color-border); border-radius: 0; }
 
 .task-hub-expand-btn {
     padding-inline: .55rem;

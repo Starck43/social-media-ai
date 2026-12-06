@@ -62,13 +62,6 @@
                 {% endif %}
             {% endif %}
 
-            {% if item.delegable and not (item.get('has_scenario') or item.get('scenario_name')) %}
-            <a class="ui-control task-hub-delegate-btn" href="/web/chat?conversation=task:{{ item.id }}" aria-haspopup="dialog" aria-controls="task-chat-drawer"
-               data-task-chat-open data-task-chat-title="{{ item.title }}">
-                {{ icon('chat') }}<span>Поручить агенту</span>
-            </a>
-            {% endif %}
-
             <form method="post" action="/web/tasks/{{ item.id }}/quick-action" class="task-hub-quick-form" data-task-quick-form hidden>
                 <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
                 <input type="hidden" name="expected_version" value="{{ item.get('version', 1) }}">

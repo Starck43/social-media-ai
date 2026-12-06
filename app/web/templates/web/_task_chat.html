@@ -13,9 +13,9 @@
         aria-labelledby="task-chat-title">
     <header class="shell-dialog-heading">
         <div class="min-w-0 flex-1">
-            <h2 id="task-chat-title">Разговор по задаче</h2>
+            <h2 id="task-chat-title">Диалог с агентом</h2>
             <p class="chat-conversation-meta truncate">
-                <span data-task-chat-task title="{{ single.title if single else '' }}">{{ single.title if single else '' }}</span>
+                <span data-task-chat-task title="{{ single.title if single else '' }}">{% if single %}ID{{ single.task_id }}: {{ single.title }}{% endif %}</span>
                 {% if single and single.scenario|default('') %}<span> · {{ single.scenario }}</span>{% endif %}
                 {% if single and single.step|default('') %}<span> · шаг: {{ single.step }}</span>{% endif %}
             </p>
@@ -86,9 +86,12 @@
             if (trigger.hasAttribute('data-task-chat-title')) {
                 const embedded = new URL(trigger.href, window.location.origin);
                 embedded.searchParams.set('embedded', '1');
-                title.textContent = trigger.dataset.taskChatTitle;
+                const conversationValue = embedded.searchParams.get('conversation') || '';
+                const taskMatch = /^task:(\d+)$/.exec(conversationValue);
+                const taskTitle = trigger.dataset.taskChatTitle || '';
+                title.textContent = taskMatch && taskTitle ? 'ID' + taskMatch[1] + ': ' + taskTitle : taskTitle;
                 if (full) full.href = trigger.href;
-                drawer.dataset.taskChatConversation = embedded.searchParams.get('conversation') || '';
+                drawer.dataset.taskChatConversation = conversationValue;
                 if (frame.src !== embedded.href) frame.src = embedded.href;
             }
             event.preventDefault();

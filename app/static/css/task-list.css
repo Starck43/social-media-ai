@@ -354,7 +354,7 @@ body[data-shell-section="tasks"] .ui-segment {
     font-weight: 600;
 }
 
-.shell-popover.task-hub-actions-picker .task-hub-actions-panel { left: auto; right: 0; width: min(18rem, calc(100vw - 32px)); }
+.shell-popover.task-hub-actions-picker .task-hub-actions-panel { left: auto; right: 0; width: min(13rem, calc(100vw - 32px)); }
 
 .shell-popover.task-hub-actions-picker .task-hub-actions-panel [data-popover-option] { display: flex; align-items: center; justify-content: flex-start; gap: .65rem; min-height: 48px; }
 

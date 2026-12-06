@@ -265,7 +265,7 @@ def test_source_name_and_edit_value_are_inert_on_source_detail(page_env, payload
     assert not parsed.elements("script")
     assert payload in "".join(parsed.text)
     assert next(attrs["value"] for attrs in parsed.elements("input") if attrs.get("name") == "name") == payload
-    assert any(attrs.get("action") == "/sources/7" for _, attrs in parsed.tags)
+    assert any(attrs.get("action") == "/web/sources/7" for _, attrs in parsed.tags)
     assert "Настройки источника" in "".join(parsed.text)
     # The fixture models a non-admin source detail page; the destructive raw
     # cleanup form is shown only when the route grants its explicit admin flag.
@@ -284,7 +284,7 @@ def test_source_detail_raw_cleanup_form_requires_admin_context(page_env):
         (
             attrs
             for tag, attrs in parsed.tags
-            if tag == "form" and attrs.get("action") == "/sources/7/delete-unprocessed"
+            if tag == "form" and attrs.get("action") == "/web/sources/7/delete-unprocessed"
         ),
         None,
     )

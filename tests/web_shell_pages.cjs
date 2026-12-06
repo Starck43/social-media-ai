@@ -468,10 +468,10 @@ const report = { cases: [], interactions: [], failures: [] };
         await p.context.close();
       }
     }
+    // Source creation/edit moved into the task wizard and the settings dialog,
+    // so the standalone source page no longer has a page-action dialog.
     for (const [name, flag] of [
-      ["sources", "openAdd"],
       ["tasks", "openAdd"],
-      ["source_detail", "openEdit"],
       ["task_detail", "openEdit"],
     ]) {
       const f = await setup(name, 1440);

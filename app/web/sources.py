@@ -216,10 +216,17 @@ async def _delete_blockers(sources: list[Any], lane_tasks: dict[int, Any]) -> di
     return blockers
 
 
-@router.get("")
-@router.get("/")
-async def sources_list(request: Request):
-    user = getattr(request.state, "web_user", None)
+def _safe_source_return(raw: str | None, default: str) -> str:
+    """Only source/settings pages survive as a post-action return target."""
+    value = (raw or "").strip()
+    prefixes = ("/web/sources", "/web/settings", "/sources", "/settings")
+    if value.startswith(prefixes) and not value.startswith("//"):
+        return value
+    return default
+
+
+async def _sources_overview(request: Request, *, platform: str | None = None) -> dict[str, Any]:
+    """Everything the sources list, settings tab and wizard dialog share."""
     is_superuser = False
     filter_tenant_id, tenants = await tenant_filter_context(request, is_superuser)
 
@@ -242,6 +249,10 @@ async def sources_list(request: Request):
             .select_related("platform")
             .order_by(Source.created_at.desc())
         )
+
+    if platform:
+        sources = [source for source in sources if source.platform.platform_type.db_value == platform]
+
     # The per-row badge and the banner are per-source (whose token is used), not
     # per-caller, so both are computed from the rows actually rendered above.
     # One pass, one set of queries: `_connection_banners` reads the same mapping.
@@ -272,38 +283,38 @@ async def sources_list(request: Request):
 
     delete_blockers = await _delete_blockers(sources, lane_tasks)
 
-    user_sources = await (
-        Source.objects.filter(
-            tenant_id=request.state.tenant_id,
-            source_type=SourceType.USER,
-            owner_task_id__isnull=True,
-        )
-        .select_related("platform")
-        .order_by(Source.name, Source.id)
-    )
-    user_sources_data = [
-        {"id": s.id, "name": s.name or s.external_id, "platform": s.platform.platform_type.db_value}
-        for s in user_sources
-    ]
+    return {
+        "sources": sources,
+        "source_connections": source_connections,
+        "service_only_source_ids": service_only_source_ids,
+        "connection_banners": connection_banners,
+        "lane_tasks": lane_tasks,
+        "delete_blockers": delete_blockers,
+        "stale_sources": stale_sources,
+        "is_superuser": is_superuser,
+        "tenants": tenants,
+        "filter_tenant_id": filter_tenant_id,
+    }
+
+
+@router.get("")
+@router.get("/")
+async def sources_list(request: Request):
+    return render(request, "web/sources.html", section="sources", **(await _sources_overview(request)))
+
+
+@router.get("/dialog")
+async def sources_dialog(request: Request, platform: str = ""):
+    """Compact platform-filtered list for the task wizard's in-page modal."""
+    platform = (platform or "").strip()
+    overview = await _sources_overview(request, platform=platform or None)
     return render(
         request,
-        "web/sources.html",
+        "web/_sources_dialog_content.html",
         section="sources",
-        sources=sources,
-        platforms=await _platforms(),
-        source_types=list(SourceType),
-        modes=COLLECTION_MODES,
-        members=await _workspace_members(request.state.tenant_id) if request.state.tenant_id else [],
-        user_sources_json=user_sources_data,
-        source_connections=source_connections,
-        service_only_source_ids=service_only_source_ids,
-        connection_banners=connection_banners,
-        lane_tasks=lane_tasks,
-        delete_blockers=delete_blockers,
-        stale_sources=stale_sources,
-        is_superuser=is_superuser,
-        tenants=tenants,
-        filter_tenant_id=filter_tenant_id,
+        platform=platform,
+        return_to=f"/web/sources/dialog?platform={platform}" if platform else "/web/sources/dialog",
+        **overview,
     )
 
 
@@ -422,14 +433,16 @@ async def source_edit(
     token_owner: str = Form(""),
     token: str = Form("", alias="_csrf"),
     tenant_id: int | None = Form(default=None),
+    dialog_view: str = Form(""),
 ):
+    back = f"/sources/{source_id}/dialog" if dialog_view else f"/sources/{source_id}"
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/sources", status_code=302)
+        return RedirectResponse(back, status_code=302)
 
     tenant_id = action_tenant_id(request, tenant_id)
 
-    denied = guard_web(request, "source", "update", back="/sources")
+    denied = guard_web(request, "source", "update", back=back)
     if denied is not None:
         return denied
 
@@ -442,14 +455,14 @@ async def source_edit(
         source = await Source.objects.get(id=source_id, tenant_id=tenant_id)
         if source is None:
             add_flash(request, "error", "Источник не найден")
-            return RedirectResponse("/sources", status_code=302)
+            return RedirectResponse(back, status_code=302)
 
         # Platform and source_type: required for full edit, optional for quick edit.
         if platform:
             platform_row = await _resolve_platform(platform)
             if platform_row is None:
                 add_flash(request, "error", f"Платформа '{platform}' не найдена")
-                return RedirectResponse("/sources", status_code=302)
+                return RedirectResponse(back, status_code=302)
         else:
             platform_row = source.platform
 
@@ -457,7 +470,7 @@ async def source_edit(
             st = SourceType.get_by_value(source_type)
             if st is None:
                 add_flash(request, "error", f"Тип источника '{source_type}' не найден")
-                return RedirectResponse("/sources", status_code=302)
+                return RedirectResponse(back, status_code=302)
         else:
             st = source.source_type
 
@@ -471,7 +484,7 @@ async def source_edit(
             )
             if dup is not None and dup.id != source.id:
                 add_flash(request, "error", "Источник с таким ID уже существует")
-                return RedirectResponse("/sources", status_code=302)
+                return RedirectResponse(back, status_code=302)
 
         # Selection is not a source property; saving drops the removed key.
         params = dict(source.params or {})
@@ -481,7 +494,7 @@ async def source_edit(
         if mode:
             if mode not in dict(COLLECTION_MODES):
                 add_flash(request, "error", f"Неизвестный режим сбора: {mode}")
-                return RedirectResponse("/sources", status_code=302)
+                return RedirectResponse(back, status_code=302)
             params["mode"] = mode
 
         # An empty box means "fall back to the workspace owner", so the key is
@@ -492,7 +505,7 @@ async def source_edit(
             owner_id, owner_error = _validate_token_owner(token_owner, member_ids)
             if owner_error:
                 add_flash(request, "error", owner_error)
-                return RedirectResponse("/sources", status_code=302)
+                return RedirectResponse(back, status_code=302)
             if owner_id is None:
                 params.pop("token_owner", None)
             else:
@@ -514,10 +527,10 @@ async def source_edit(
                 "error",
                 "Сначала уберите выбор Telegram-аккаунта в настройках источника, затем измените цель и выберите аккаунт заново.",
             )
-            return RedirectResponse(f"/sources/{source_id}", status_code=303)
+            return RedirectResponse(back, status_code=303)
 
     add_flash(request, "success", "Источник обновлён")
-    return RedirectResponse(f"/sources/{source_id}", status_code=302)
+    return RedirectResponse(back, status_code=302)
 
 
 @router.post("/{source_id}/toggle")
@@ -551,9 +564,8 @@ async def source_toggle(
     return RedirectResponse(f"/sources/{source_id}", status_code=302)
 
 
-@router.get("/{source_id}")
-async def source_detail(request: Request, source_id: int):
-    """Show source settings, source-level statistics, and linked tasks."""
+async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any]:
+    """The detail page and its dialog share one tenant-safe read path."""
     from app.core.tenant_context import tenant_scope
     from app.models.analysis.ai_analytics import AIAnalytics
     from app.web.tasks import _diagnostics_admin
@@ -566,13 +578,7 @@ async def source_detail(request: Request, source_id: int):
         if source is not None and not is_superuser and source.tenant_id != request.state.tenant_id:
             source = None
         if source is None:
-            return render(
-                request,
-                "web/source_detail.html",
-                section="sources",
-                source=None,
-                filter_tenant_id=filter_tenant_id,
-            )
+            return {"source": None, "filter_tenant_id": filter_tenant_id}
         analytics = await (
             AIAnalytics.objects.filter(source_id=source.id).order_by(AIAnalytics.created_at.desc()).limit(10)
         )
@@ -594,7 +600,14 @@ async def source_detail(request: Request, source_id: int):
     if can_view_tasks:
         task_manager = AgentTaskManager()
         with tenant_scope(source.tenant_id):
-            task_models = await task_manager.for_source(source.id, source.tenant_id, source_is_active=source.is_active)
+            # «Связанные с источником задачи» names explicitly linked tasks.
+            # The all-active fallback belongs to execution, not to this card.
+            task_models = await task_manager.for_source(
+                source.id,
+                source.tenant_id,
+                source_is_active=source.is_active,
+                include_all_active=False,
+            )
             workspace_active_source_ids = await task_manager.get_workspace_active_source_ids()
             effective_schedules = await task_manager.effective_active_map(task_models, workspace_active_source_ids)
         schedules = [_schedule_view(task, effective_schedules.get(task.id, False)) for task in task_models]
@@ -642,38 +655,56 @@ async def source_detail(request: Request, source_id: int):
         )
         given_up = await CollectedItem.objects.exhausted_count(source.id)
 
+    return {
+        "source": source,
+        "filter_tenant_id": filter_tenant_id,
+        "mode": _mode_view(mode_key),
+        "modes": COLLECTION_MODES,
+        "mode_labels": _MODE_LABELS,
+        "members": members,
+        "token_owner": token_owner,
+        "orphaned_owner_id": owner_id if owner_id is not None and token_owner is None else None,
+        "owner_label": owner_label,
+        "owner_connection": owner_connection,
+        "schedules": schedules,
+        "can_view_tasks": can_view_tasks,
+        "delete_blocker": delete_blocker,
+        "can_update": perms_can(request, "source", "update"),
+        "can_delete": perms_can(request, "source", "delete"),
+        "can_delete_unprocessed": _diagnostics_admin(request),
+        "is_superuser": is_superuser,
+        "is_ready": is_ready,
+        "readiness_hint": readiness_hint,
+        "pending_count": pending_count,
+        "given_up": given_up,
+        "analytics_count": analytics_count,
+        "recent_count": len(recent),
+        "sentiment_label": sentiment_label,
+        "cost_usd": float(cost_cents) / 100,
+        "last_checked_label": _last_checked_label(source.last_checked),
+        "platforms": await _platforms(),
+        "source_types": list(SourceType),
+    }
+
+
+@router.get("/{source_id}")
+async def source_detail(request: Request, source_id: int):
+    """Show source settings, source-level statistics, and linked tasks."""
+    return render(
+        request, "web/source_detail.html", section="sources", **(await _source_detail_data(request, source_id))
+    )
+
+
+@router.get("/{source_id}/dialog")
+async def source_detail_dialog(request: Request, source_id: int):
+    """The same detail body, rendered for the settings/wizard edit modal."""
+    data = await _source_detail_data(request, source_id)
     return render(
         request,
-        "web/source_detail.html",
+        "web/_source_detail_body.html",
         section="sources",
-        source=source,
-        filter_tenant_id=filter_tenant_id,
-        mode=_mode_view(mode_key),
-        modes=COLLECTION_MODES,
-        mode_labels=_MODE_LABELS,
-        members=members,
-        token_owner=token_owner,
-        orphaned_owner_id=owner_id if owner_id is not None and token_owner is None else None,
-        owner_label=owner_label,
-        owner_connection=owner_connection,
-        schedules=schedules,
-        can_view_tasks=can_view_tasks,
-        delete_blocker=delete_blocker,
-        can_update=perms_can(request, "source", "update"),
-        can_delete=perms_can(request, "source", "delete"),
-        can_delete_unprocessed=_diagnostics_admin(request),
-        is_superuser=is_superuser,
-        is_ready=is_ready,
-        readiness_hint=readiness_hint,
-        pending_count=pending_count,
-        given_up=given_up,
-        analytics_count=analytics_count,
-        recent_count=len(recent),
-        sentiment_label=sentiment_label,
-        cost_usd=float(cost_cents) / 100,
-        last_checked_label=_last_checked_label(source.last_checked),
-        platforms=await _platforms(),
-        source_types=list(SourceType),
+        dialog_view=True,
+        **data,
     )
 
 
@@ -1305,14 +1336,17 @@ async def source_delete(
     source_id: int,
     token: str = Form("", alias="_csrf"),
     tenant_id: int | None = Form(default=None),
+    return_to: str = Form(""),
 ):
+    list_back = _safe_source_return(return_to, "/sources")
+    detail_back = _safe_source_return(return_to, f"/sources/{source_id}")
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/sources", status_code=302)
+        return RedirectResponse(list_back, status_code=302)
 
     tenant_id = action_tenant_id(request, tenant_id)
 
-    denied = guard_web(request, "source", "delete", back="/sources")
+    denied = guard_web(request, "source", "delete", back=list_back)
     if denied is not None:
         return denied
 
@@ -1327,7 +1361,7 @@ async def source_delete(
                 source = await Source.objects.get(id=source_id, tenant_id=tenant_id, session=session)
                 if source is None:
                     add_flash(request, "error", "Источник не найден")
-                    return RedirectResponse("/sources", status_code=302)
+                    return RedirectResponse(list_back, status_code=302)
 
                 # An orphan lane may be deleted once nothing reads it. A paused
                 # task's final explicit link is not an orphan: resume would
@@ -1343,7 +1377,7 @@ async def source_delete(
             "error",
             "Не удалось проверить связи задач источника; проверьте или удалите связанную задачу перед удалением источника",
         )
-        return RedirectResponse(f"/sources/{source_id}", status_code=302)
+        return RedirectResponse(detail_back, status_code=302)
     finally:
         await session.close()
 
@@ -1370,11 +1404,11 @@ async def source_delete(
                     f"Источник — единственный у задач {names}: выберите им другие источники "
                     "или удалите эти задачи, прежде чем удалять источник",
                 )
-        return RedirectResponse(f"/sources/{source_id}", status_code=302)
+        return RedirectResponse(detail_back, status_code=302)
 
     if removal is None:
         add_flash(request, "error", "Источник не найден")
-        return RedirectResponse("/sources", status_code=302)
+        return RedirectResponse(list_back, status_code=302)
 
     add_flash(request, "success", f"Источник '{removal.name}' удалён вместе с его аналитикой")
-    return RedirectResponse("/sources", status_code=302)
+    return RedirectResponse(list_back, status_code=302)

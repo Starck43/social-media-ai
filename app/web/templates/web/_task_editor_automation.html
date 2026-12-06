@@ -30,6 +30,7 @@
     ]
 } %}
 {% set platform_source_types = automation.get('source_types') or default_source_types %}
+{% set current_platform = values.get('platform') or (automation.platforms.keys() | list | first if automation.platforms else '') %}
 {% set raw_selected_types = values.getlist('source_types') if values.getlist is defined else (values.get('source_types') or []) %}
 {% if raw_selected_types is string %}{% set raw_selected_types = [raw_selected_types] %}{% endif %}
 {% set selected_source_types = raw_selected_types if raw_selected_types else (['user', 'group', 'public', 'page', 'search', 'channel', 'supergroup'] if values.get('search_everywhere') == 'yes' else ['user', 'group', 'public', 'page', 'channel', 'supergroup']) %}
@@ -147,7 +148,9 @@
             <textarea id="task-usernames" class="ui-control task-editor-input" name="usernames" rows="2" maxlength="2000" placeholder="Например: durov, https://vk.com/club123 или @channel — через пробел или с новой строки">{{ values.get('usernames', '') }}</textarea>
             <div class="task-editor-sources-foot">
                 <span class="task-editor-meta">Должен быть выбран хотя бы один источник, указан username или заданы поисковые фразы.</span>
-                <a class="task-editor-back-link" href="/sources" target="_blank" rel="noopener">Управление источниками ↗</a>
+                <button type="button" class="task-editor-back-link"
+                        data-sources-dialog-open
+                        data-sources-dialog-url="/web/sources/dialog?platform={{ current_platform|urlencode }}">Управление источниками</button>
             </div>
         </div>
     </fieldset>

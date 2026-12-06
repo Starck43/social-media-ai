@@ -1,0 +1,211 @@
+/* Source list dialog and the compact settings table. */
+.sources-dialog {
+    box-sizing: border-box;
+    width: min(100vw - 2rem, 90rem);
+    max-width: none;
+    max-height: calc(100dvh - 2rem);
+    padding: 0;
+    overflow: hidden;
+}
+
+.sources-dialog form {
+    margin: 0;
+}
+
+.sources-dialog-body {
+    min-height: 0;
+    max-height: calc(100dvh - 8rem);
+    overflow: auto;
+    padding: 0 1.25rem 1.25rem;
+}
+
+.sources-dialog--detail .sources-dialog-body {
+    padding-top: 0.25rem;
+}
+
+.sources-dialog-loading,
+.sources-dialog-note {
+    margin: 0 0 0.75rem;
+    color: var(--color-text-secondary);
+    font-size: 0.875rem;
+}
+
+.sources-dialog-flashes {
+    display: grid;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+}
+
+.sources-dialog-flash {
+    margin: 0;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--color-border);
+    border-radius: 0.5rem;
+    font-size: 0.875rem;
+}
+
+.sources-dialog-flash--success {
+    border-color: var(--color-success);
+    color: var(--color-success);
+}
+
+.sources-dialog-flash--error {
+    border-color: var(--color-danger, #e11d48);
+    color: var(--color-danger, #e11d48);
+}
+
+.sources-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--color-border);
+    border-radius: 0.75rem;
+    background: var(--color-surface);
+}
+
+.sources-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+}
+
+.sources-table th {
+    padding: 0.65rem 0.85rem;
+    border-bottom: 1px solid var(--color-border);
+    color: var(--color-text-secondary);
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-align: left;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.sources-table td {
+    padding: 0.65rem 0.85rem;
+    border-bottom: 1px solid var(--color-border);
+    color: var(--color-text);
+    vertical-align: middle;
+}
+
+.sources-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+.sources-table tbody tr:hover {
+    background: var(--color-surface-secondary);
+}
+
+.sources-table-name {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--color-text);
+    font: inherit;
+    font-weight: 600;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.sources-table-name:hover,
+.sources-table-name:focus-visible {
+    color: var(--color-cyan-600);
+    text-decoration: underline;
+}
+
+.sources-table-meta {
+    display: block;
+    margin-top: 0.15rem;
+    color: var(--color-text-secondary);
+    font-size: 0.75rem;
+    font-weight: 400;
+}
+
+.sources-table-date {
+    color: var(--color-text-secondary);
+    white-space: nowrap;
+}
+
+.sources-status {
+    display: inline-block;
+    padding: 0.1rem 0.5rem;
+    border-radius: 999px;
+    background: var(--color-surface-secondary);
+    color: var(--color-text-secondary);
+    font-size: 0.72rem;
+    white-space: nowrap;
+}
+
+.sources-status--active {
+    background: color-mix(in srgb, var(--color-success) 12%, transparent);
+    color: var(--color-success);
+}
+
+.sources-status--attention {
+    margin-left: 0.25rem;
+    background: color-mix(in srgb, var(--color-amber-600, #d97706) 14%, transparent);
+    color: var(--color-amber-700, #b45309);
+}
+
+.sources-table-actions {
+    width: 3rem;
+    text-align: right;
+}
+
+.sources-delete {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    border: 1px solid var(--color-border);
+    border-radius: 0.45rem;
+    background: transparent;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+}
+
+.sources-delete:hover,
+.sources-delete:focus-visible {
+    border-color: var(--color-danger, #e11d48);
+    background: color-mix(in srgb, var(--color-danger, #e11d48) 8%, transparent);
+    color: var(--color-danger, #e11d48);
+}
+
+.sources-delete[hidden] {
+    display: none;
+}
+
+.sources-table-blocked {
+    color: var(--color-text-secondary);
+    font-size: 0.72rem;
+    white-space: nowrap;
+}
+
+.sources-table-empty {
+    margin: 0;
+    padding: 1.25rem;
+    color: var(--color-text-secondary);
+    font-size: 0.875rem;
+}
+
+.sources-connect-vk {
+    margin-top: 0.5rem;
+}
+
+@media (max-width: 640px) {
+    .sources-dialog {
+        width: calc(100vw - 1rem);
+        max-height: calc(100dvh - 1rem);
+    }
+
+    .sources-dialog-body {
+        max-height: calc(100dvh - 6rem);
+        padding: 0 0.75rem 0.75rem;
+    }
+
+    .sources-table th,
+    .sources-table td {
+        padding: 0.5rem;
+    }
+}

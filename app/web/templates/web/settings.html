@@ -9,13 +9,14 @@
 {% block extra_head %}
 {{ super() }}
 {% if tab == 'models' %}<link rel="stylesheet" href="{{ static_v('css/settings-llm.css') }}"><script defer src="{{ static_v('js/settings-llm.js') }}"></script>{% endif %}
+{% if tab == 'sources' %}<link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}"><script defer src="{{ static_v('js/sources-dialog.js') }}"></script>{% endif %}
 <link rel="stylesheet" href="{{ static_v('css/settings.css') }}">
 <script defer src="{{ static_v('js/settings.js') }}"></script>
 {% endblock %}
 {% block content %}
 <div class="settings-page">
-    {% set section_labels = {'account': 'Мой аккаунт', 'connections': 'Мои подключения', 'workspace': 'Пространство', 'team': 'Команда', 'agent': 'Агент для чата', 'channels': 'Каналы доставки', 'models': 'Модели ИИ'} %}
-    {% set section_hints = {'account': 'Профиль и показ уведомлений.', 'connections': 'Ваши аккаунты и ключи для сбора данных. Они не принадлежат команде.', 'workspace': 'Название, часовой пояс расписаний и лимиты команды.', 'team': 'Роли участников действуют только в этом пространстве и не меняют роль аккаунта.', 'agent': 'Модель и параметры ответов для всех чатов этого пространства.', 'channels': 'Куда отправлять дайджесты пространства.', 'models': 'Ваши провайдеры и модели, общие для всех ваших пространств.'} %}
+    {% set section_labels = {'account': 'Мой аккаунт', 'connections': 'Мои подключения', 'sources': 'Источники', 'workspace': 'Пространство', 'team': 'Команда', 'agent': 'Агент для чата', 'channels': 'Каналы доставки', 'models': 'Модели ИИ'} %}
+    {% set section_hints = {'account': 'Профиль и показ уведомлений.', 'connections': 'Ваши аккаунты и ключи для сбора данных. Они не принадлежат команде.', 'sources': 'Все источники соцсетей workspace, новые сверху. Название открывает настройку источника.', 'workspace': 'Название, часовой пояс расписаний и лимиты команды.', 'team': 'Роли участников действуют только в этом пространстве и не меняют роль аккаунта.', 'agent': 'Модель и параметры ответов для всех чатов этого пространства.', 'channels': 'Куда отправлять дайджесты пространства.', 'models': 'Ваши провайдеры и модели, общие для всех ваших пространств.'} %}
     <div class="settings-layout">
         <aside class="settings-sidebar">
             <details class="settings-menu" open>
@@ -618,6 +619,23 @@
                     <p class="text-sm font-medium">Коннекторы по выбранному фильтру не найдены.</p>
                     <button type="button" class="ui-control settings-connector-btn" data-connectors-reset>Сбросить фильтр</button>
                 </div>
+            {# ── sources ────────────────────────────────────────────────────── #}
+            {% elif tab == 'sources' %}
+                <section class="mt-5" aria-label="Источники соцсетей">
+                    {% set return_to = '/web/settings?tab=sources' %}
+                    {% set dialog_mode = false %}
+                    {% set show_created = true %}
+                    {% set show_lane = true %}
+                    {% include "web/_sources_table.html" %}
+                    <p class="mt-3 text-sm ui-muted">
+                        {% if perms and perms.can('plannertask', 'create') %}
+                        Новые источники появляются здесь после мастера настройки задачи.
+                        {% else %}
+                        Источники создаются мастером настройки задачи.
+                        {% endif %}
+                    </p>
+                </section>
+                {% include "web/_sources_dialog.html" %}
             {# ── channels ────────────────────────────────────────────────────── #}
             {% else %}
                 <section class="mt-6 ui-card" aria-label="Каналы доставки">

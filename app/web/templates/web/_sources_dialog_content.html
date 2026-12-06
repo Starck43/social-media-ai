@@ -1,0 +1,16 @@
+<div class="sources-dialog-content">
+    <p class="sources-dialog-note">
+        {% if platform %}
+            Источники выбранной платформы ({{ {'vk': 'ВКонтакте', 'telegram': 'Telegram'}.get(platform, platform) }}).
+        {% else %}
+            Все источники workspace, новые сверху.
+        {% endif %}
+        Нажмите на название, чтобы изменить источник.
+    </p>
+    {% set dialog_mode = true %}
+    {% set show_created = false %}
+    {% set show_lane = false %}
+    {% set table_id = 'sources-dialog-table' %}
+    {% set show_flashes = true %}
+    {% include "web/_sources_table.html" %}
+</div>

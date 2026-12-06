@@ -409,9 +409,12 @@ async def test_member_role_decides_for_a_non_owner() -> None:
 
             page = await m.get("/sources")
             assert page.status_code == 200
-            assert CREATE_BUTTON in page.text, "MANAGER keeps the source create button"
+            assert CREATE_BUTTON not in page.text, "the standalone list no longer creates sources"
 
-            token = CSRF_RE.search(page.text).group(1)
+            # Creation moved to the task wizard; the POST stays authorized, so
+            # borrow the token from the tasks page that still renders a form.
+            token_page = await m.get("/tasks")
+            token = CSRF_RE.search(token_page.text).group(1)
             resp = await m.post(
                 "/sources",
                 data={

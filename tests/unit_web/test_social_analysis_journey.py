@@ -145,11 +145,12 @@ def test_source_and_scenario_pages_point_to_their_next_setup_step():
     source = (ROOT / "app/web/templates/web/source_detail.html").read_text()
     scenario = (ROOT / "app/web/templates/web/scenario_wizard.html").read_text()
 
-    assert "/tasks?create=1&amp;source_id={{ source.id }}" in source
-    assert "Добавить задачу" not in source  # one source-to-task action, no duplicate collect/analyze buttons
+    assert "/tasks?create=1&amp;source_id={{ source.id }}" not in source
+    assert "Создать задачу для источника" not in source
+    assert "Добавить задачу" not in source  # no duplicate collect/analyze buttons
     assert "{% if usage is not none %}" in scenario
-    assert "{% if can_create_tasks and draft.is_active %}" in scenario
-    assert "/tasks?create=1&amp;scenario_id={{ scenario_id }}" in scenario
+    assert "{% if (canonical_create or can_create_tasks) and draft.is_active %}" in scenario
+    assert "/web/tasks?create=1&scenario_id=" in scenario
     assert "Активируйте сценарий, чтобы создать задачу по нему." in scenario
 
 

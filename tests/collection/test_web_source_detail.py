@@ -104,10 +104,12 @@ async def _make_source(tenant_id: int, name: str, external_id: str, params: dict
 
 
 async def _drop(user: User | None, tenant_id: int | None) -> None:
-    if user is not None:
-        await User.objects.delete_user(user.id)
+    # The registering user owns the workspace, so the workspace goes first:
+    # deleting the account while it still holds a tenant is refused (409).
     if tenant_id is not None:
         await tenants.delete_by_id(tenant_id)
+    if user is not None:
+        await User.objects.delete_user(user.id)
 
 
 # ── token_owner validation (unit) ─────────────────────────────────────────
@@ -210,7 +212,8 @@ async def test_detail_page_explains_how_the_source_collects() -> None:
             assert "Статистика источника" in page.text
             assert "Настройки источника" in page.text
             assert "Связанные с источником задачи" in page.text
-            assert f"/tasks?create=1&amp;source_id={source_id}" in page.text
+            assert "Создать задачу для источника" not in page.text
+            assert f"source_id={source_id}" not in page.text
             assert 'id="source-analysis-progress"' not in page.text
             assert "Последние анализы" not in page.text
             assert dict(COLLECTION_MODES)[MODE_USER] in page.text
@@ -357,8 +360,8 @@ async def test_source_name_is_text_in_list_detail_title_dialog_and_input(read_on
     class SourceNameParser(HTMLParser):
         def __init__(self, source_id):
             super().__init__()
-            self.source_href = f"/sources/{source_id}"
-            self.delete_action = f"/sources/{source_id}/delete"
+            self.source_href = f"/web/sources/{source_id}"
+            self.delete_action = f"/web/sources/{source_id}/delete"
             self.active = {}
             self.texts = {"title": [], "h1": [], "source-link": []}
             self.values = []
@@ -438,12 +441,12 @@ async def test_source_name_is_text_in_list_detail_title_dialog_and_input(read_on
         assert stored_name not in listing.text and stored_name not in detail.text
         if read_only:
             # A read-only viewer gets no delete action and no confirmation.
-            assert f'action="/sources/{source.id}/delete"' not in detail.text
+            assert f'action="/web/sources/{source.id}/delete"' not in detail.text
             assert not detail_parser.confirms
         else:
             # The delete action lives on the source page (owner decision): it
             # shows for a user with the delete right, with its confirmation.
-            assert f'action="/sources/{source.id}/delete"' in detail.text
+            assert f'action="/web/sources/{source.id}/delete"' in detail.text
             assert detail_parser.confirms
         with tenant_scope(tenant_id):
             unchanged = await Source.objects.get(id=source.id)

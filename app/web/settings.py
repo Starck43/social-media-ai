@@ -43,6 +43,7 @@ BACK = "/settings"
 TABS: tuple[str, ...] = (
     "account",
     "connections",
+    "sources",
     "models",
     "workspace",
     "team",
@@ -256,6 +257,10 @@ async def settings_page(request: Request):
             role_labels=ROLE_LABELS,
             member_role_keys={m.id: member_roles.key_of(m) for m in memberships},
         )
+    elif tab == "sources":
+        from .sources import _sources_overview
+
+        context.update(await _sources_overview(request))
     elif tab == "models":
         from .settings_llm import settings_llm_context
 

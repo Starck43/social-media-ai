@@ -18,9 +18,11 @@
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}">
 <script src="{{ static_v('js/task-schedule.js') }}"></script>
 <script defer src="{{ static_v('js/task-editor.js') }}"></script>
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
+<script defer src="{{ static_v('js/sources-dialog.js') }}"></script>
 {% endblock %}
 
 {% block content %}
@@ -246,4 +248,5 @@
         <iframe title="Чат по создаваемой задаче" data-editor-chat></iframe>
     </section>
 </section>
+{% include "web/_sources_dialog.html" %}
 {% endblock %}

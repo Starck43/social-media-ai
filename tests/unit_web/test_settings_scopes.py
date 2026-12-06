@@ -40,7 +40,7 @@ def extracted():
         node.args.defaults = [ast.Constant(None) for _ in node.args.defaults]
         node.args.kw_defaults = [ast.Constant(None) if n is not None else None for n in node.args.kw_defaults]
     ns = {
-        "TABS": ("account", "connections", "models", "workspace", "team", "agent", "channels"),
+        "TABS": ("account", "connections", "sources", "models", "workspace", "team", "agent", "channels"),
         "MANAGER_TABS": frozenset({"agent", "channels"}),
         "BACK": "/settings",
         "HTMLResponse": HTMLResponse,

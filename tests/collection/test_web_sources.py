@@ -95,10 +95,12 @@ async def _platform_value() -> str:
 
 
 async def _drop(user: User | None, tenant_id: int | None) -> None:
-    if user is not None:
-        await User.objects.delete_user(user.id)
+    # The registering user owns the workspace, so the workspace goes first:
+    # deleting the account while it still holds a tenant is refused (409).
     if tenant_id is not None:
         await tenants.delete_by_id(tenant_id)
+    if user is not None:
+        await User.objects.delete_user(user.id)
 
 
 async def _make_source(client: AsyncClient, name: str, mode: str = "pull", owner_id: int | None = None) -> int:
@@ -210,7 +212,7 @@ async def test_task_scoped_query_lane_is_listed_with_its_owning_task_named():
         assert lane.name in page.text, "a task-owned lane is listed with the workspace sources"
         assert "Поиск задачи" in page.text, "the lane row is badged as a task's own search"
         assert task.name in page.text, "the badge names the owning task"
-        assert f'href="/tasks/{task.id}"' in page.text, "the badge links to the owning task"
+        assert f'href="/web/tasks/{task.id}"' in page.text, "the badge links to the owning task"
         assert visible.name in page.text
         # The owner is active, so list and detail render a disabled delete
         # control with the same task-specific reason. The source remains
@@ -219,11 +221,11 @@ async def test_task_scoped_query_lane_is_listed_with_its_owning_task_named():
             f"Используется активной задачей №{task.id} «{task.name}» — "
             "остановите поиск или удалите источник в задаче"
         )
-        lane_row = page.text.split(f'<a href="/sources/{lane.id}"', 1)[1].split("</tr>", 1)[0]
+        lane_row = page.text.split(f'<a href="/web/sources/{lane.id}"', 1)[1].split("</tr>", 1)[0]
         assert '<button type="button" disabled' in lane_row
         assert f'title="{reason}"' in lane_row
-        assert f'action="/sources/{lane.id}/delete"' not in lane_row
-        assert f'action="/sources/{visible.id}/delete"' in page.text
+        assert f'action="/web/sources/{lane.id}/delete"' not in lane_row
+        assert f'action="/web/sources/{visible.id}/delete"' in page.text
         detail = await client.get(f"/sources/{lane.id}")
         assert detail.status_code == 200
         assert f'title="{reason}"' in detail.text
@@ -237,7 +239,7 @@ async def test_task_scoped_query_lane_is_listed_with_its_owning_task_named():
 
         with tenant_scope(tenant_id):
             active = await AgentTaskManager().get_workspace_active_source_ids()
-            resolved = await _resolve_sources(SimpleNamespace(id=task.id, tenant_id=tenant_id, sources=[]))
+            resolved = await _resolve_sources(SimpleNamespace(id=task.id, tenant_id=tenant_id, sources=[], payload={}))
         assert visible.id in active
         assert lane.id not in active
         resolved_ids = {source.id for source in resolved}
@@ -298,15 +300,15 @@ async def test_delete_removes_a_workspace_source_and_lands_on_the_list():
 
         detail = await client.get(f"/sources/{source.id}")
         assert detail.status_code == 200
-        assert f'action="/sources/{source.id}/delete"' in detail.text
+        assert f'action="/web/sources/{source.id}/delete"' in detail.text
         assert 'data-confirm-title="Удалить источник?"' in detail.text
         listing = await client.get("/sources")
-        assert f'action="/sources/{source.id}/delete"' in listing.text
+        assert f'action="/web/sources/{source.id}/delete"' in listing.text
         # The list's delete action is an icon (a trash SVG with title and
         # aria-label), not a text button: the shared confirm dialog carries
         # the wording, so the bare icon stays safe.
         delete_form = re.search(
-            rf'<form[^>]*action="/sources/{source.id}/delete".*?</form>',
+            rf'<form[^>]*action="/web/sources/{source.id}/delete".*?</form>',
             listing.text,
             re.DOTALL,
         )
@@ -434,7 +436,7 @@ async def test_delete_refuses_a_paused_tasks_last_source_and_preserves_scope():
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "update"):
             await AgentTaskManager().update_by_id(task.id, is_active=True)
         with tenant_scope(tenant_id):
-            resolved = await _resolve_sources(SimpleNamespace(id=task.id, tenant_id=tenant_id, sources=[]))
+            resolved = await _resolve_sources(SimpleNamespace(id=task.id, tenant_id=tenant_id, sources=[], payload={}))
         assert {row.id for row in resolved} == {source.id}
     finally:
         if source is not None:
@@ -527,7 +529,7 @@ async def test_delete_refuses_another_workspaces_source():
             await _login(intruder_client, other.username)
             detail = await intruder_client.get(f"/sources/{source.id}")
             assert detail.status_code == 200
-            assert f'action="/sources/{source.id}/delete"' not in detail.text
+            assert f'action="/web/sources/{source.id}/delete"' not in detail.text
 
             token = await _csrf(intruder_client, "/sources")
             resp = await intruder_client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
@@ -577,14 +579,14 @@ async def test_delete_refuses_a_task_owned_query_lane():
 
         detail = await client.get(f"/sources/{source.id}")
         assert detail.status_code == 200
-        assert f'action="/sources/{source.id}/delete"' not in detail.text
+        assert f'action="/web/sources/{source.id}/delete"' not in detail.text
         reason = (
             f"Используется активной задачей №{task.id} «{task.name}» — "
             "остановите поиск или удалите источник в задаче"
         )
         assert f'title="{reason}"' in detail.text
         listing = await client.get("/sources")
-        row = listing.text.split(f'<a href="/sources/{source.id}"', 1)[1].split("</tr>", 1)[0]
+        row = listing.text.split(f'<a href="/web/sources/{source.id}"', 1)[1].split("</tr>", 1)[0]
         assert '<button type="button" disabled' in row
         assert f'title="{reason}"' in row
 
@@ -631,11 +633,11 @@ async def test_a_paused_orphan_lane_keeps_enabled_delete_controls():
         )
 
         listing = await client.get("/sources")
-        row = listing.text.split(f'<a href="/sources/{source.id}"', 1)[1].split("</tr>", 1)[0]
-        assert f'action="/sources/{source.id}/delete"' in row
+        row = listing.text.split(f'<a href="/web/sources/{source.id}"', 1)[1].split("</tr>", 1)[0]
+        assert f'action="/web/sources/{source.id}/delete"' in row
         assert '<button type="button" disabled' not in row
         detail = await client.get(f"/sources/{source.id}")
-        assert f'action="/sources/{source.id}/delete"' in detail.text
+        assert f'action="/web/sources/{source.id}/delete"' in detail.text
 
         token = await _csrf(client, f"/sources/{source.id}")
         response = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
@@ -691,7 +693,7 @@ async def test_delete_refuses_a_source_an_active_task_reads():
         # The page says so up front: no delete action, the task named instead.
         detail = await client.get(f"/sources/{source.id}")
         assert detail.status_code == 200
-        assert f'action="/sources/{source.id}/delete"' not in detail.text
+        assert f'action="/web/sources/{source.id}/delete"' not in detail.text
         assert "Используется активной задачей" in detail.text
         assert f"№{task.id}" in detail.text
         assert "удалите источник в настройках задачи" in detail.text
@@ -747,7 +749,7 @@ async def test_delete_requires_the_source_delete_permission():
             await _login(viewer_client, member.username)
             detail = await viewer_client.get(f"/sources/{source.id}")
             assert detail.status_code == 200
-            assert f'action="/sources/{source.id}/delete"' not in detail.text
+            assert f'action="/web/sources/{source.id}/delete"' not in detail.text
 
             token = await _csrf(viewer_client, "/sources")
             resp = await viewer_client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
@@ -811,8 +813,8 @@ async def test_sources_page_reports_stale_and_never_checked_sources():
         # fresh one is not.
         assert "устарел" in page.text
         assert "не проверялся" in page.text
-        assert f'<a href="/sources/{fresh.id}"' in page.text
-        fresh_row = page.text.split(f'<a href="/sources/{fresh.id}"', 1)[1].split("</tr>", 1)[0]
+        assert f'<a href="/web/sources/{fresh.id}"' in page.text
+        fresh_row = page.text.split(f'<a href="/web/sources/{fresh.id}"', 1)[1].split("</tr>", 1)[0]
         assert "устарел" not in fresh_row and "не проверялся" not in fresh_row
     finally:
         for source_id in created:

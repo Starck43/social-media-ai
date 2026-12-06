@@ -1,0 +1,286 @@
+"""Rendered checks for P22-T48: source management from settings and the wizard.
+
+The task moved source management out of the standalone list: creation belongs
+to the task wizard, the wizard opens a compact platform-filtered dialog, and
+Settings owns the full list. The detail page loses its «create task» shortcut,
+names only explicitly linked tasks and offers VK authorization when the owner's
+key needs action.
+
+These are rendered-template checks: no runtime import, no database. Routes are
+asserted by their templates and by the small source-level guards below.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+import pytest
+from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, StrictUndefined, select_autoescape
+
+__source_only__ = True
+
+ROOT = Path(__file__).resolve().parents[2]
+TEMPLATES = ROOT / "app/web/templates"
+
+
+class Perms:
+    def __init__(self, allow: bool = True) -> None:
+        self.allow = allow
+
+    def can(self, model, verb):
+        return self.allow
+
+    def can_manage_workspace(self, tenant_id):
+        return True
+
+
+def _source(source_id: int, name: str, platform: str = "vk", **extra) -> NS:
+    values = dict(
+        id=source_id,
+        name=name,
+        external_id=f"ext{source_id}",
+        is_active=True,
+        created_at=datetime(2026, 12, 1, 9, 0),
+        owner_task_id=None,
+        tenant_id=7,
+        params={},
+        platform=NS(
+            id=1 if platform == "vk" else 2,
+            name="ВКонтакте" if platform == "vk" else "Telegram",
+            platform_type=NS(db_value=platform),
+        ),
+        source_type=NS(db_value="user", display_name="Пользователь"),
+    )
+    values.update(extra)
+    return NS(**values)
+
+
+def _connection(**extra) -> NS:
+    values = dict(
+        platform="vk",
+        state="reauth",
+        tone="bad",
+        label="Нужен вход",
+        detail="Ключ VK истёк",
+        needs_action=True,
+        can_connect=True,
+    )
+    values.update(extra)
+    return NS(**values)
+
+
+@pytest.fixture
+def env() -> Environment:
+    environment = Environment(
+        loader=ChoiceLoader(
+            [
+                DictLoader({"web/base.html": "<html><body>{% block content %}{% endblock %}</body></html>"}),
+                FileSystemLoader(TEMPLATES),
+            ]
+        ),
+        autoescape=select_autoescape(["html"]),
+        undefined=StrictUndefined,
+    )
+    environment.filters["human_dt"] = lambda value, tz=None: value.strftime("%d.%m.%Y") if value else "—"
+    environment.filters["ui_label"] = lambda value: str(value)
+    return environment
+
+
+def _table_context(**extra) -> dict:
+    context = dict(
+        sources=[],
+        source_connections={},
+        service_only_source_ids=set(),
+        connection_banners=[],
+        lane_tasks={},
+        delete_blockers={},
+        stale_sources=None,
+        is_superuser=False,
+        tenants=[],
+        filter_tenant_id=None,
+        perms=Perms(),
+        csrf="csrf-token",
+        _tz="Europe/Moscow",
+        return_to="/web/settings?tab=sources",
+        dialog_mode=False,
+        show_created=True,
+        show_lane=True,
+        flashes=[],
+    )
+    context.update(extra)
+    return context
+
+
+def _detail_context(source: NS, **extra) -> dict:
+    context = dict(
+        source=source,
+        filter_tenant_id=None,
+        mode=NS(key="pull", label="Публичный сбор", hint="Читает открытые данные", is_push=False),
+        modes=[("pull", "hint")],
+        mode_labels={"pull": "Публичный сбор"},
+        members=[],
+        token_owner=None,
+        orphaned_owner_id=None,
+        owner_label="Владелец workspace",
+        owner_connection=None,
+        schedules=[],
+        can_view_tasks=True,
+        delete_blocker=None,
+        can_update=True,
+        can_delete=True,
+        can_delete_unprocessed=False,
+        is_superuser=False,
+        is_ready=True,
+        readiness_hint="",
+        pending_count=0,
+        given_up=0,
+        analytics_count=0,
+        recent_count=0,
+        sentiment_label="—",
+        cost_usd=0.0,
+        last_checked_label="—",
+        platforms=[NS(id=1, name="ВКонтакте", platform_type=NS(db_value="vk"))],
+        source_types=[NS(db_value="user", display_name="Пользователь")],
+        csrf="csrf-token",
+        flashes=[],
+        dialog_view=True,
+    )
+    context.update(extra)
+    return context
+
+
+def test_dialog_lists_the_compact_columns_only(env: Environment) -> None:
+    """The wizard dialog shows name/platform/type/status/delete, nothing else."""
+    page = env.get_template("web/_sources_dialog_content.html").render(
+        **_table_context(
+            platform="vk",
+            sources=[_source(1, "Стена сообщества")],
+            show_created=False,
+            show_lane=False,
+            dialog_mode=True,
+            table_id="sources-dialog-table",
+            show_flashes=True,
+            return_to="/web/sources/dialog?platform=vk",
+        )
+    )
+    assert "Стена сообщества" in page
+    assert "ВКонтакте" in page
+    assert "Пользователь" in page
+    assert "активен" in page
+    for heading in ("Название", "Платформа", "Тип", "Статус"):
+        assert heading in page
+    for absent in ("Внешний ID", "Доступ", "Режим", "Создан", "Поиск задачи"):
+        assert absent not in page
+    assert 'data-source-dialog-url="/web/sources/1/dialog"' in page
+    assert 'hx-post="/web/sources/1/delete"' in page
+    assert 'name="return_to" value="/web/sources/dialog?platform=vk"' in page
+
+
+def test_dialog_platform_note_names_the_filter(env: Environment) -> None:
+    page = env.get_template("web/_sources_dialog_content.html").render(
+        **_table_context(
+            platform="telegram",
+            sources=[],
+            show_created=False,
+            show_lane=False,
+            dialog_mode=True,
+            table_id="sources-dialog-table",
+        )
+    )
+    assert "Источники выбранной платформы (Telegram)" in page
+    assert "Для этой платформы пока нет источников." in page
+
+
+def test_sources_page_offers_no_manual_creation(env: Environment) -> None:
+    """Creation moved to the task wizard; the list only reads and deletes."""
+    source = _source(3, "Рабочая стена")
+    page = env.get_template("web/sources.html").render(**_table_context(sources=[source]))
+    assert source.name in page
+    assert 'action="/web/sources"' not in page
+    assert 'name="external_id"' not in page
+    assert "Добавить источник" not in page
+    assert "Пока нет источников" not in page
+    assert 'action="/web/sources/3/delete"' in page
+
+
+def test_sources_page_empty_state_points_to_the_wizard(env: Environment) -> None:
+    page = env.get_template("web/sources.html").render(**_table_context())
+    assert "Источники создаются мастером настройки задачи." in page
+    assert "Добавить" not in page
+
+
+def test_settings_has_a_sources_tab_and_shared_table() -> None:
+    settings = (TEMPLATES / "web/settings.html").read_text()
+    assert "'sources': 'Источники'" in settings
+    assert "tab == 'sources'" in settings
+    assert 'include "web/_sources_table.html"' in settings
+    assert 'include "web/_sources_dialog.html"' in settings
+    assert "tab == 'sources'" in (TEMPLATES / "web/settings.html").read_text()
+    tabs = (ROOT / "app/web/settings.py").read_text()
+    assert '"sources",' in tabs
+
+
+def test_settings_table_opens_the_same_edit_dialog(env: Environment) -> None:
+    page = env.get_template("web/_sources_table.html").render(
+        **_table_context(sources=[_source(4, "Канал новостей", platform="telegram")])
+    )
+    assert "Создан" in page
+    assert 'data-source-dialog-url="/web/sources/4/dialog"' in page
+    assert 'name="return_to" value="/web/settings?tab=sources"' in page
+    assert 'action="/web/sources/4/delete"' in page
+
+
+def test_wizard_link_opens_the_dialog_in_page() -> None:
+    automation = (TEMPLATES / "web/_task_editor_automation.html").read_text()
+    assert "data-sources-dialog-open" in automation
+    assert 'data-sources-dialog-url="/web/sources/dialog?platform=' in automation
+    assert "{{ current_platform|urlencode }}" in automation
+    assert "Управление источниками" in automation
+    link = automation.split("data-sources-dialog-open", 1)[1].split("</button>", 1)[0]
+    assert 'target="_blank"' not in link
+    assert 'href="/sources"' not in link
+
+
+def test_wizard_page_carries_the_dialog_and_its_script() -> None:
+    quick = (TEMPLATES / "web/task_quick_create.html").read_text()
+    assert 'include "web/_sources_dialog.html"' in quick
+    assert "js/sources-dialog.js" in quick
+    assert "css/sources-dialog.css" in quick
+
+
+def test_detail_offers_vk_authorization_when_the_key_needs_action(env: Environment) -> None:
+    page = env.get_template("web/_source_detail_body.html").render(
+        **_detail_context(_source(5, "Стена"), owner_connection=_connection())
+    )
+    assert "Сбор и доступ" in page
+    assert 'href="/connections/vk/authorize"' in page
+    assert "Войти в VK заново" in page
+
+
+def test_detail_hides_the_vk_button_when_nothing_needs_action(env: Environment) -> None:
+    page = env.get_template("web/_source_detail_body.html").render(
+        **_detail_context(
+            _source(6, "Стена"),
+            owner_connection=_connection(state="connected", tone="ok", label="Подключено", needs_action=False),
+        )
+    )
+    assert "/connections/vk/authorize" not in page
+    assert "Подключить VK" not in page
+
+
+def test_detail_lists_only_explicitly_linked_tasks(env: Environment) -> None:
+    page = env.get_template("web/_source_detail_body.html").render(**_detail_context(_source(7, "Стена")))
+    assert "Связанные с источником задачи" in page
+    assert "Задач, в которых указан этот источник, пока нет." in page
+    assert "Создать задачу для источника" not in page
+    assert "source_id=" not in page
+
+
+def test_detail_backend_does_not_use_the_all_active_fallback() -> None:
+    sources = (ROOT / "app/web/sources.py").read_text()
+    assert "include_all_active=False" in sources
+    # The source-detail read path must be the one that opts out, not a copy.
+    detail = sources.split("async def _source_detail_data", 1)[1].split("@router.get", 1)[0]
+    assert "include_all_active=False" in detail

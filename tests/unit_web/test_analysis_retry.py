@@ -524,13 +524,13 @@ def test_source_detail_shows_entity_settings_stats_and_one_task_cta():
     )
     html = source_html(schedules=[task])
     assert "Настройки источника" in html
-    assert html.count('href="/tasks/new?source_id=2939"') == 1
+    assert 'href="/tasks/new?source_id=2939"' not in html
     assert 'name="mode"' in html
     assert 'name="token_owner"' in html
     assert 'name="is_active"' in html
     assert "Связанные с источником задачи" in html
-    assert 'href="/tasks/51"' in html
-    assert html.count("Создать задачу для источника") == 1
+    assert 'href="/web/tasks/51"' in html
+    assert "Создать задачу для источника" not in html
     assert "progress" not in html.lower()
     assert "Повторить анализ" not in html
     assert "Последние анализы" not in html
@@ -539,16 +539,16 @@ def test_source_detail_shows_entity_settings_stats_and_one_task_cta():
 def test_source_detail_permission_gates_settings_task_list_and_cta():
     html = source_html(rights=False, can_view_tasks=False, can_create_tasks=False)
     assert "У вас нет права изменять настройки источника." in html
-    assert 'method="post" action="/sources/2939"' not in html
+    assert 'method="post" action="/web/sources/2939"' not in html
     assert "Нет доступа к просмотру задач." in html
     assert "Создать задачу для источника" not in html
 
 
-def test_source_create_cta_does_not_require_task_view_permission():
+def test_source_create_cta_is_gone_even_with_create_permission():
     html = source_html(rights=False, can_view_tasks=False, can_create_tasks=True)
     assert "Нет доступа к просмотру задач." in html
-    assert html.count("Создать задачу для источника") == 1
-    assert html.count('href="/tasks?create=1&amp;source_id=2939"') == 1
+    assert "Создать задачу для источника" not in html
+    assert "source_id=2939" not in html
 
 
 def source_edit_scope(form_data):

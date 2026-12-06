@@ -23,7 +23,7 @@ async function asyncTest(name, fn) { await fn(); checks.push(name); }
         await editor.load();
         editor.value={...defaults,tasks:false};
         await editor.save();
-        assert.equal(calls.at(-1).url,'/app/notifications/preferences');
+        assert.equal(calls.at(-1).url,'/web/notifications/preferences');
         assert.equal(calls.at(-1).options.method,'POST');
         assert.equal(JSON.parse(calls.at(-1).options.body)._csrf,'csrf-token');
         assert.equal(events.at(-1).detail.value.tasks,false);
@@ -90,6 +90,6 @@ async function asyncTest(name, fn) { await fn(); checks.push(name); }
         sandbox.fetch=oldFetch;
     });
     test('count and list share filters while mandatory notices remain', () => { const bell=sandbox.notificationsBell('mock',7,101); bell.preferences={...defaults,tasks:false,connections:false}; bell.items=['task','connection','notification'].map(kind=>({key:kind,kind})); assert.equal(bell.visibleItems().length,1); assert.equal(bell.badge(),'1'); bell.hasMore=true; assert.equal(bell.badge(),'1'); bell.error='unknown'; assert.equal(bell.badge(),'1 · ?'); });
-    await asyncTest('reset restores server defaults', async () => { const editor=sandbox.notificationPreferences(101,'csrf-token'); editor.loading=false; await editor.restore(); assert.equal(calls.at(-1).url,'/app/notifications/preferences/reset'); assert.equal(editor.value.popup,false); });
+    await asyncTest('reset restores server defaults', async () => { const editor=sandbox.notificationPreferences(101,'csrf-token'); editor.loading=false; await editor.restore(); assert.equal(calls.at(-1).url,'/web/notifications/preferences/reset'); assert.equal(editor.value.popup,false); });
     console.log(JSON.stringify({passed:checks.length,failed:0,checks},null,2));
 })().catch(error=>{console.error(error);process.exitCode=1;});

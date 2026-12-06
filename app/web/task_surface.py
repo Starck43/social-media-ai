@@ -1609,7 +1609,7 @@ async def task_compose_post(request: Request, task_id: int = Path(gt=0)):
 async def task_hub_quick_action(
     request: Request,
     task_id: int = Path(gt=0),
-    operation: Literal["close", "postpone", "start", "todo", "cancel"] = Form(...),
+    operation: Literal["close", "postpone", "start", "resume", "todo", "cancel"] = Form(...),
     expected_version: int = Form(0),
     return_to: str = Form("/web/tasks"),
 ):

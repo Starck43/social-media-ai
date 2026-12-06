@@ -163,8 +163,16 @@ async def test_pause_comment_disables_schedule_and_resumes_on_start(workspace, v
             assert card["task"]["pause_comment"] == "Ожидаем данные клиента"
 
             # Taking task into work clears pause metadata
-            msg = await task_hub.quick_action(task_id, operation="start", expected_version=paused.version)
-            assert "возобновлена" in msg
+            response = await p22_t41_client.post(
+                f"/web/tasks/{task_id}/quick-action",
+                data={
+                    "_csrf": "test-form-token",
+                    "operation": "resume",
+                    "expected_version": str(paused.version),
+                    "return_to": f"/web/tasks/{task_id}?tab=manage",
+                },
+            )
+            assert response.status_code == 303
             resumed = await task_service.get(task_id)
             assert resumed.status == "in_progress"
             assert resumed.paused_at is None

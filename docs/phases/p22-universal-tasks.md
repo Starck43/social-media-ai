@@ -65,3 +65,5 @@ T01 and T02 supply the foundations for T03. T06 owns legacy writes and migration
 - PlannerTask, AgentTask, Job, AgentScenario, Platform, WorkspaceConnection, SourceObject, UnifiedMessage, MessageThread and BusinessCommand model definitions. Planner visibility and completion, linked assignments, social credentials and provider task projections informed the design.
 
 Open cards describe the remaining implementation and checks. Accepted entries link to their review and verification evidence.
+
+47. [P22-T47 — Task run progress, bounded history and schedule-driven lifecycle](../tasks/p22-t47.md) — active.

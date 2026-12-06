@@ -19,7 +19,8 @@ class ApplicationDouble:
         self.options = options
         self.state = SimpleNamespace()
         self.routers = []
-        self.middleware = []
+        self.middleware_stack = []
+        self.http_middleware = []
         self.exception_handlers = {}
 
     def add_exception_handler(self, exception, handler):
@@ -28,8 +29,18 @@ class ApplicationDouble:
     def include_router(self, router, **options):
         self.routers.append((router, options))
 
+    def add_api_route(self, path, endpoint, **options):
+        self.routers.append((endpoint, options))
+
     def add_middleware(self, middleware, **options):
-        self.middleware.append((middleware, options))
+        self.middleware_stack.append((middleware, options))
+
+    def middleware(self, middleware_type):
+        def register(function):
+            self.http_middleware.append((middleware_type, function))
+            return function
+
+        return register
 
 
 def application_for(environment, *, debug=False, cors=False):
@@ -59,6 +70,7 @@ def application_for(environment, *, debug=False, cors=False):
             "CORSMiddleware",
             "health_router",
             "web_router",
+            "chat_root_router",
             "lifespan",
         )
     }
@@ -68,6 +80,8 @@ def application_for(environment, *, debug=False, cors=False):
         "FastAPI": ApplicationDouble,
         "settings": settings,
         "entry": SimpleNamespace(router=object()),
+        "work_tasks": SimpleNamespace(router=object()),
+        "Request": object(),
         "add_pagination": lambda app: None,
         "CSRFTokenManager": lambda **options: options,
         "BUSINESS_TAGS": {},
@@ -76,7 +90,9 @@ def application_for(environment, *, debug=False, cors=False):
     module = ast.Module(body=selected, type_ignores=[])
     exec(compile(ast.fix_missing_locations(module), str(path), "exec"), namespace)
     application = namespace["create_application"]()
-    options = [kwargs for middleware, kwargs in application.middleware if middleware is tokens["SessionMiddleware"]]
+    options = [
+        kwargs for middleware, kwargs in application.middleware_stack if middleware is tokens["SessionMiddleware"]
+    ]
     if len(options) != 1:
         raise RuntimeError("Expected one session middleware")
     return application, tokens, options[0]
@@ -113,7 +129,7 @@ class WebSessionCookieSecurityTests(unittest.TestCase):
     def test_middleware_registration_order_is_preserved(self):
         application, tokens, _ = application_for("production", cors=True)
         self.assertEqual(
-            [kind for kind, _ in application.middleware],
+            [kind for kind, _ in application.middleware_stack],
             [
                 tokens[name]
                 for name in (

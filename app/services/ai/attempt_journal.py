@@ -486,9 +486,9 @@ def _resolved_tariff(record: dict[str, Any], tariffs: dict[Any, Any]) -> Any:
     return tariffs.get(_tariff_identity(record))
 
 
-async def resolve_tariffs(identities: set[tuple[Any, str | None, str | None]]) -> dict[
-    tuple[Any, str | None, str | None], Optional[dict[str, Any]]
-]:
+async def resolve_tariffs(
+    identities: set[tuple[Any, str | None, str | None]],
+) -> dict[tuple[Any, str | None, str | None], Optional[dict[str, Any]]]:
     """Resolve tariffs by dispatch row ID, or unique provider/model identity."""
     from app.models import LLMModel
 
@@ -498,7 +498,9 @@ async def resolve_tariffs(identities: set[tuple[Any, str | None, str | None]]) -
         model = None
         try:
             if row_id is not None:
-                candidate = await LLMModel.objects.filter(id=row_id, is_active=True).prefetch_related("provider").first()
+                candidate = (
+                    await LLMModel.objects.filter(id=row_id, is_active=True).prefetch_related("provider").first()
+                )
                 candidate_provider = getattr(getattr(candidate, "provider", None), "name", None)
                 if (
                     candidate is not None

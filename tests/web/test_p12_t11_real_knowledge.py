@@ -86,9 +86,7 @@ async def actor(monkeypatch):
     try:
         login = await client.get("/login")
         token = CSRF.search(login.text).group(1)
-        response = await client.post(
-            "/login", data={"username": tag, "password": "test-password-long", "_csrf": token}
-        )
+        response = await client.post("/login", data={"username": tag, "password": "test-password-long", "_csrf": token})
         assert response.status_code in (302, 303), response.text
         yield SimpleNamespace(user=user, tenant=tenant, member=membership, client=client, send=send)
     finally:

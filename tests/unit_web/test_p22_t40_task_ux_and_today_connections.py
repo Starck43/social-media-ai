@@ -602,7 +602,8 @@ def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
 
         # A. Item 6: full container /web/tasks/9 removes card border/bg and expands panel to full parent width
         page.goto("http://test.local/web/tasks/9", wait_until="load")
-        metrics = page.evaluate("""() => {
+        metrics = page.evaluate(
+            """() => {
                 const sc = document.querySelector('.shell-content');
                 const scCs = getComputedStyle(sc);
                 const detail = document.querySelector('.task-editor--detail');
@@ -616,7 +617,8 @@ def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
                     bg: cs.backgroundColor,
                     paddingLeft: cs.paddingLeft
                 };
-            }""")
+            }"""
+        )
         assert abs(metrics["panelWidth"] - metrics["scContentWidth"]) <= 2
         assert abs(metrics["panelWidth"] - metrics["detailWidth"]) <= 2
         assert metrics["borderTop"] == "0px"

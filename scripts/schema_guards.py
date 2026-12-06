@@ -751,6 +751,8 @@ GUARD_TRIGGERS: tuple[GuardTrigger, ...] = (
             "outbox_reply_evidence",
             "outbox_targets",
             "planner_tasks",
+            # 0158 attaches the same marker to the unified tasks table.
+            "tasks",
             "thread_triage_decisions",
             "unified_messages",
         )

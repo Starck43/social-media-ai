@@ -172,16 +172,12 @@ async def test_cleanup_requires_valid_csrf_and_admin_membership():
             with tenant_scope(bypass=True):
                 item = await _raw_item(tenant_id, source.id, "a")
 
-            bad_csrf = await client.post(
-                f"/sources/{source.id}/delete-unprocessed", data={"_csrf": "invalid"}
-            )
+            bad_csrf = await client.post(f"/sources/{source.id}/delete-unprocessed", data={"_csrf": "invalid"})
             assert bad_csrf.status_code == 200
             assert "Сессия истекла" in bad_csrf.text
 
             valid_csrf = await _csrf(client, f"/sources/{source.id}")
-            non_admin = await client.post(
-                f"/sources/{source.id}/delete-unprocessed", data={"_csrf": valid_csrf}
-            )
+            non_admin = await client.post(f"/sources/{source.id}/delete-unprocessed", data={"_csrf": valid_csrf})
             assert non_admin.status_code == 200
             assert "только администратор" in non_admin.text
             with tenant_scope(bypass=True):
@@ -244,9 +240,7 @@ async def test_cleanup_refuses_queued_or_running_source_job(job_type: str, statu
             job_id = job.id
             await _login(client, admin.username)
             token = await _csrf(client, f"/sources/{source.id}")
-            response = await client.post(
-                f"/sources/{source.id}/delete-unprocessed", data={"_csrf": token}
-            )
+            response = await client.post(f"/sources/{source.id}/delete-unprocessed", data={"_csrf": token})
             assert response.status_code == 200
             busy_message = "пока сбор или анализ ожидает запуска или выполняется"
             assert busy_message in response.text
@@ -287,9 +281,7 @@ async def test_cleanup_deletes_raw_rows_but_preserves_analytics_and_analysis_rec
                 )
             await _login(client, admin.username)
             token = await _csrf(client, f"/sources/{source.id}")
-            response = await client.post(
-                f"/sources/{source.id}/delete-unprocessed", data={"_csrf": token}
-            )
+            response = await client.post(f"/sources/{source.id}/delete-unprocessed", data={"_csrf": token})
             assert response.status_code == 200
             assert "Удалено необработанных записей: 2" in response.text
             with tenant_scope(bypass=True):

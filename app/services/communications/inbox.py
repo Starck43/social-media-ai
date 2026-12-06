@@ -183,7 +183,15 @@ async def list_inbox_threads(
         return {"items": [], "next_before_id": None}
 
     contact_ids = [th.contact_id for th in threads if th.contact_id is not None]
-    contacts = list((await session.execute(select(Contact).where(Contact.tenant_id == tenant_id, Contact.id.in_(contact_ids)))).scalars().all()) if contact_ids else []
+    contacts = (
+        list(
+            (await session.execute(select(Contact).where(Contact.tenant_id == tenant_id, Contact.id.in_(contact_ids))))
+            .scalars()
+            .all()
+        )
+        if contact_ids
+        else []
+    )
     contact_names = {c.id: c.display_name_encrypted for c in contacts}
 
     # Optional message-level metadata filters (direction, date range, or sender/recipient metadata search)

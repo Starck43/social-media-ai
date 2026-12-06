@@ -219,9 +219,7 @@ async def test_editor_creates_an_optional_scenario_and_previews_the_digest(
             }
             preview = await editor_client.post("/web/tasks/new", data=preview_data)
             assert preview.status_code == 200 and "со сводкой в разделе" in preview.text
-            editor = re.search(
-                r'<form method="post" action="(/web/tasks/\d+/automation)"', preview.text
-            ).group(1)
+            editor = re.search(r'<form method="post" action="(/web/tasks/\d+/automation)"', preview.text).group(1)
             token = re.search(r'name="confirmation" value="([^"]+)"', preview.text).group(1)
             saved = await editor_client.post(
                 editor,

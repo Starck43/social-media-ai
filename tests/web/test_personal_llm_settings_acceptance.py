@@ -140,9 +140,7 @@ class CatalogCase:
         self.clients[user.id] = client
         response = await client.get("/login")
         token = self.token(response)
-        response = await client.post(
-            "/login", data={"username": username, "password": self.password, "_csrf": token}
-        )
+        response = await client.post("/login", data={"username": username, "password": self.password, "_csrf": token})
         assert response.status_code == 302
         assert not response.headers["location"].startswith("/login")
         assert not await TenantUserManager().web_memberships(user.id)

@@ -38,6 +38,8 @@ DESTINATIONS = {
 
 def task_destination(task_id):
     return f"/tasks/{task_id}" if positive_id(task_id) else DESTINATIONS["agenttask"]
+
+
 EVENT_LABELS = {
     "report_ready": ("Результат готов", "Откройте раздел, чтобы посмотреть результат."),
     "api_error": ("Сообщение об ошибке", "Операция потребовала внимания. Проверьте доступный раздел."),

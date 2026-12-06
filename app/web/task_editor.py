@@ -207,7 +207,13 @@ async def _sources(session, identity, ids=None):
 
 
 async def editor_options():
-    empty = {"platforms": {}, "source_types": PLATFORM_SOURCE_TYPES, "sources": [], "scenarios": [], "can_create_scenario": False}
+    empty = {
+        "platforms": {},
+        "source_types": PLATFORM_SOURCE_TYPES,
+        "sources": [],
+        "scenarios": [],
+        "can_create_scenario": False,
+    }
     if not all(_allowed("plannertask", action) for action in (ActionType.VIEW, ActionType.UPDATE)):
         return empty
     if not _allowed("source", ActionType.VIEW):

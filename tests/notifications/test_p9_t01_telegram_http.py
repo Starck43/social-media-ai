@@ -108,9 +108,7 @@ async def test_web_default_off_and_fresh_kill_switch(http_world, monkeypatch):
     monkeypatch.setenv("P9_TELEGRAM_MESSAGE_ENABLED", "0")
     listing = await w.client.get("/actions")
     assert 'action="/actions/telegram-message"' not in listing.text
-    assert (
-        await w.client.post("/actions/telegram-message", data=form(w, idempotency_key="off"))
-    ).status_code == 403
+    assert (await w.client.post("/actions/telegram-message", data=form(w, idempotency_key="off"))).status_code == 403
     assert (
         await w.client.post(f"{path}/execute-telegram", data={"_csrf": w.csrf, "payload_hash": row.payload_hash})
     ).status_code == 403

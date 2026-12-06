@@ -90,11 +90,7 @@ def classify_platform_params(
 
 def _emit_drop_report(platform_type: str, report: dict[str, list[str]]) -> bool:
     """Emit a visible WARNING log under alembic.ini root level when keys or values are dropped."""
-    if not (
-        report.get("dropped_dead_keys")
-        or report.get("dropped_custom_keys")
-        or report.get("malformed_params")
-    ):
+    if not (report.get("dropped_dead_keys") or report.get("dropped_custom_keys") or report.get("malformed_params")):
         return False
     logger.warning(
         "p22t27_platform_params_dropped platform=%s dead_dropped=%s custom_dropped=%s malformed=%s",

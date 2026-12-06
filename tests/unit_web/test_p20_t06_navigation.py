@@ -85,11 +85,7 @@ def test_template_orders_accessible_groups_and_exposes_drawer_button():
     # With a tenant, headings and links use the same source order.
     tenant = SimpleNamespace(id=1, name="Example")
     html = template.render(menu_id="desktop", user=user, tenant=tenant, nav=nav.NAV_ITEMS, workspaces=[], perms=None)
-    offsets = [
-        html.index(f'class="shell-nav-group">{label}</h2>')
-        for label in nav.NAV_GROUP_LABELS.values()
-        if label
-    ]
+    offsets = [html.index(f'class="shell-nav-group">{label}</h2>') for label in nav.NAV_GROUP_LABELS.values() if label]
     assert offsets == sorted(offsets)
     base = (ROOT / "app/web/templates/web/base.html").read_text()
     assert 'aria-label="Быстрая навигация"' not in base

@@ -8,8 +8,7 @@ from types import SimpleNamespace
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from app.web import task_progress
-from app.web import task_presenters
+from app.web import task_presenters, task_progress
 
 __source_only__ = True
 
@@ -32,19 +31,11 @@ def _job(*, status="running", locked_at=None, attempts=4, result=None):
 def test_running_progress_requires_aware_heartbeat_within_90_seconds():
     now = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
 
-    assert task_progress.progress_heartbeat_fresh(
-        _job(locked_at=now - timedelta(seconds=90)), now=now
-    )
-    assert not task_progress.progress_heartbeat_fresh(
-        _job(locked_at=now - timedelta(seconds=91)), now=now
-    )
-    assert not task_progress.progress_heartbeat_fresh(
-        _job(locked_at=now + timedelta(seconds=1)), now=now
-    )
+    assert task_progress.progress_heartbeat_fresh(_job(locked_at=now - timedelta(seconds=90)), now=now)
+    assert not task_progress.progress_heartbeat_fresh(_job(locked_at=now - timedelta(seconds=91)), now=now)
+    assert not task_progress.progress_heartbeat_fresh(_job(locked_at=now + timedelta(seconds=1)), now=now)
     assert not task_progress.progress_heartbeat_fresh(_job(locked_at=None), now=now)
-    assert not task_progress.progress_heartbeat_fresh(
-        _job(locked_at=datetime(2026, 11, 20, 11, 59, 30)), now=now
-    )
+    assert not task_progress.progress_heartbeat_fresh(_job(locked_at=datetime(2026, 11, 20, 11, 59, 30)), now=now)
 
 
 def test_terminal_error_keeps_attempt_snapshot_available():
@@ -143,6 +134,8 @@ def test_presenter_uses_same_freshness_guard_for_live_snapshot(monkeypatch):
 def test_detail_fallback_orders_active_jobs_outside_recent_window():
     source = (ROOT / "app/web/task_routes.py").read_text(encoding="utf-8")
     detail = source.split("async def task_detail(", 1)[1].split("async def task_latest_progress(", 1)[0]
-    fallback = detail.split("# The running job may be outside the recent-10 window.", 1)[1].split("if running_job is not None:", 1)[0]
+    fallback = detail.split("# The running job may be outside the recent-10 window.", 1)[1].split(
+        "if running_job is not None:", 1
+    )[0]
     assert 'status__in=["pending", "running"]' in fallback
-    assert '.order_by(Job.created_at.desc(), Job.id.desc()).first()' in fallback
+    assert ".order_by(Job.created_at.desc(), Job.id.desc()).first()" in fallback

@@ -1,4 +1,5 @@
 """Bounded, current per-source progress for the assignment list."""
+
 from datetime import datetime, timezone
 from typing import Any
 

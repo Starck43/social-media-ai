@@ -22,7 +22,6 @@ from .task_shared import (
     timedelta,
     timezone,
 )
-
 from .task_source_coverage import source_coverage
 
 

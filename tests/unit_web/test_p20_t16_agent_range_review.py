@@ -43,9 +43,7 @@ class _Query:
 
 def _compiled(criteria):
     compiled = [criterion.compile(dialect=sqlite.dialect()) for criterion in criteria]
-    return "\n".join(str(item) for item in compiled), [
-        value for item in compiled for value in item.params.values()
-    ]
+    return "\n".join(str(item) for item in compiled), [value for item in compiled for value in item.params.values()]
 
 
 @pytest.mark.asyncio
@@ -122,13 +120,9 @@ def test_manager_query_retains_context_tenant_guard(monkeypatch):
     manager = AgentTaskManager()
     with tenant_context.tenant_scope(42):
         query = manager.get_queryset()
-    sql = "\n".join(
-        str(criterion.compile(dialect=sqlite.dialect())) for criterion in query._criterion
-    )
+    sql = "\n".join(str(criterion.compile(dialect=sqlite.dialect())) for criterion in query._criterion)
     params = [
-        value
-        for criterion in query._criterion
-        for value in criterion.compile(dialect=sqlite.dialect()).params.values()
+        value for criterion in query._criterion for value in criterion.compile(dialect=sqlite.dialect()).params.values()
     ]
 
     assert "tenant_id" in sql
@@ -152,41 +146,65 @@ async def test_range_rejects_naive_or_empty_intervals(start, end):
             include_source_based=False,
         )
 
+
 @pytest.mark.asyncio
 async def test_calendar_agent_caller_requires_source_permission_and_filters_prune(monkeypatch):
     from app.services.workspace import task_surface
     from app.types import ActionType
-    monkeypatch.setattr(task_surface, 'actor_identity', AsyncMock(return_value=(42,8,'member')))
-    monkeypatch.setattr(task_surface, 'workspace_grants', lambda role: {('source',ActionType.VIEW)})
-    monkeypatch.setattr(task_surface, 'get_current_user', lambda: object())
-    monkeypatch.setattr(task_surface, 'has_permission', lambda *args: False)
-    mock=AsyncMock(return_value={'items':[NS(job_type='prune'),NS(job_type='notify')], 'complete':False})
-    monkeypatch.setattr(AgentTaskManager, 'upcoming_effective_range', mock)
-    rows, complete = await task_surface._agent_page(object(), datetime(2026,11,1,tzinfo=timezone.utc), datetime(2026,12,1,tzinfo=timezone.utc))
-    assert [row.job_type for row in rows] == ['notify'] and complete is False
-    assert mock.await_args.kwargs['include_source_based'] is False
+
+    monkeypatch.setattr(task_surface, "actor_identity", AsyncMock(return_value=(42, 8, "member")))
+    monkeypatch.setattr(task_surface, "workspace_grants", lambda role: {("source", ActionType.VIEW)})
+    monkeypatch.setattr(task_surface, "get_current_user", lambda: object())
+    monkeypatch.setattr(task_surface, "has_permission", lambda *args: False)
+    mock = AsyncMock(return_value={"items": [NS(job_type="prune"), NS(job_type="notify")], "complete": False})
+    monkeypatch.setattr(AgentTaskManager, "upcoming_effective_range", mock)
+    rows, complete = await task_surface._agent_page(
+        object(), datetime(2026, 11, 1, tzinfo=timezone.utc), datetime(2026, 12, 1, tzinfo=timezone.utc)
+    )
+    assert [row.job_type for row in rows] == ["notify"] and complete is False
+    assert mock.await_args.kwargs["include_source_based"] is False
+
 
 @pytest.mark.asyncio
 async def test_agent_range_cursor_orders_equal_timestamps_and_filters_prune_before_limit(monkeypatch):
     manager = AgentTaskManager()
     captured = {}
+
     def fake_filter(*criteria, **kwargs):
-        captured['criteria'] = criteria
-        captured['query'] = _Query([])
-        return captured['query']
-    monkeypatch.setattr(manager, 'filter', fake_filter)
+        captured["criteria"] = criteria
+        captured["query"] = _Query([])
+        return captured["query"]
+
+    monkeypatch.setattr(manager, "filter", fake_filter)
     at = datetime(2026, 11, 12, 10, tzinfo=timezone.utc)
-    await manager.upcoming_effective_range(start=datetime(2026,11,1,tzinfo=timezone.utc),
-        end=datetime(2026,12,1,tzinfo=timezone.utc), include_source_based=False,
-        limit=50, after=(at, 77), include_prune=False)
-    sql, params = _compiled(captured['criteria'])
-    assert 'next_run_at >' in sql and 'next_run_at =' in sql and 'id >' in sql
-    assert at in params and 77 in params and 'prune' in params
-    assert captured['query'].limit_value == 51
+    await manager.upcoming_effective_range(
+        start=datetime(2026, 11, 1, tzinfo=timezone.utc),
+        end=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        include_source_based=False,
+        limit=50,
+        after=(at, 77),
+        include_prune=False,
+    )
+    sql, params = _compiled(captured["criteria"])
+    assert "next_run_at >" in sql and "next_run_at =" in sql and "id >" in sql
+    assert at in params and 77 in params and "prune" in params
+    assert captured["query"].limit_value == 51
+
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('cursor', [(datetime(2026,11,1),1), (datetime(2026,12,1,tzinfo=timezone.utc),1), (datetime(2026,11,1,tzinfo=timezone.utc),0)])
+@pytest.mark.parametrize(
+    "cursor",
+    [
+        (datetime(2026, 11, 1), 1),
+        (datetime(2026, 12, 1, tzinfo=timezone.utc), 1),
+        (datetime(2026, 11, 1, tzinfo=timezone.utc), 0),
+    ],
+)
 async def test_agent_range_rejects_invalid_composite_cursor(cursor):
     with pytest.raises(ValueError):
-        await AgentTaskManager().upcoming_effective_range(start=datetime(2026,11,1,tzinfo=timezone.utc),
-            end=datetime(2026,12,1,tzinfo=timezone.utc), include_source_based=False, after=cursor)
+        await AgentTaskManager().upcoming_effective_range(
+            start=datetime(2026, 11, 1, tzinfo=timezone.utc),
+            end=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            include_source_based=False,
+            after=cursor,
+        )

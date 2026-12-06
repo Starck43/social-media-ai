@@ -185,7 +185,7 @@ def _visible_tab(request: Request, tenant_id: int | None, visible: tuple[str, ..
 async def settings_page(request: Request):
     """Resolve access/tab first; load only the selected scope, never hidden-tab data."""
     if not request.query_params.get("tab"):
-        return RedirectResponse(f"{BACK}?tab=account", status_code=302)
+        return RedirectResponse(f"{request.url.path}?tab=account", status_code=302)
     tenant_id = request.state.tenant_id
     visible_tabs = _visible_tabs(request, tenant_id)
     if not visible_tabs:

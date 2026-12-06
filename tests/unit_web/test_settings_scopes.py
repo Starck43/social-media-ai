@@ -340,10 +340,9 @@ def test_old_bookmarks_keep_semantics():
 @pytest.mark.asyncio
 async def test_missing_tab_lands_on_account():
     ns = extracted()
-    resp = await ns["settings_page"](NS(query_params={}))
+    resp = await ns["settings_page"](NS(query_params={}, url=NS(path="/web/settings")))
     assert resp.status_code == 302
-    assert resp.headers["location"] == "/settings?tab=account"
-
+    assert resp.headers["location"] == "/web/settings?tab=account"
 
 
 def test_no_workspace_exception_is_limited_to_personal_account_and_settings_read():

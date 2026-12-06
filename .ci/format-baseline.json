@@ -221,7 +221,6 @@
   "tests/collection/test_web_sources.py": {"sha256":"7cb4fa1edf19209dc94ad45bfaf2a0e1db3614388ac6f7b795dcc895e06ac0a9","tools":["black"]},
   "tests/config/test_p2_t16_yookassa_settings.py": {"sha256":"b58621f7865c23a5d17b73303a82de5cb7f48d74261fe2a7ff02df917fbf884c","tools":["black"]},
   "tests/digest_permission_support.py": {"sha256":"0023aaff362ebb71ebeb79ae6582734ca7f8047f9bffb3e89a4308d6e9c2c1a8","tools":["black"]},
-  "tests/infra/test_pr197_offline_gates.py": {"sha256":"f13553d55108a525b57a7dcb4093b7f89575404c41ad1bf2fcddb6f9cd3f04fe","tools":["black"]},
   "tests/jobs/test_digest_job_delivery.py": {"sha256":"33cd92389acf666d26b25b08e49d3211c0293c2e91321a23aac8961004eda904","tools":["black","isort"]},
   "tests/jobs/test_digest_run_claim.py": {"sha256":"b56c7b2b7d7e0599adb697a0e6b9e5d2b90a93740f3658427dbb86551d444f84","tools":["black"]},
   "tests/jobs/test_dispatcher_log_privacy.py": {"sha256":"759d845d8aa4abaa5fb3595848b0fafc6ed69b5c3f5d93c3e70353a568c38cd8","tools":["black"]},

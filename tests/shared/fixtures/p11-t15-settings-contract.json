@@ -65,9 +65,39 @@
     "factory": false,
     "required": false
   },
+  "API_DOCS_ENABLED": {
+    "annotation": "bool | None",
+    "default": null,
+    "factory": false,
+    "required": false
+  },
   "API_V1_STR": {
     "annotation": "<class 'str'>",
     "default": "/api/v1",
+    "factory": false,
+    "required": false
+  },
+  "ATTACHMENT_MAX_FILE_BYTES": {
+    "annotation": "<class 'int'>",
+    "default": 5242880,
+    "factory": false,
+    "required": false
+  },
+  "ATTACHMENT_MAX_TOTAL_BYTES": {
+    "annotation": "<class 'int'>",
+    "default": 10485760,
+    "factory": false,
+    "required": false
+  },
+  "ATTACHMENT_SPOOL_TTL_SECONDS": {
+    "annotation": "<class 'int'>",
+    "default": 900,
+    "factory": false,
+    "required": false
+  },
+  "ATTACHMENT_STORAGE_DIR": {
+    "annotation": "pathlib.Path | None",
+    "default": null,
     "factory": false,
     "required": false
   },
@@ -77,6 +107,30 @@
       "http://localhost:3000",
       "http://localhost:8000"
     ],
+    "factory": false,
+    "required": false
+  },
+  "BITRIX24_APP_SECRET_FILE": {
+    "annotation": "<class 'str'>",
+    "default": "",
+    "factory": false,
+    "required": false
+  },
+  "BITRIX24_APP_SECRET_NAME": {
+    "annotation": "<class 'str'>",
+    "default": "client_secret",
+    "factory": false,
+    "required": false
+  },
+  "BITRIX24_LEGACY_ENV_CREDENTIALS": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
+  "CALENDAR_EVENT_WRITE_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
     "factory": false,
     "required": false
   },
@@ -134,6 +188,36 @@
     "factory": false,
     "required": false
   },
+  "FILE_CATALOG_UI_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
+  "FILE_PRIVATE_RESULTS_UI_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
+  "FILE_WORKSPACE_ACTIONS_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
+  "GOOGLE_CALENDAR_CLIENT_ID": {
+    "annotation": "<class 'str'>",
+    "default": "",
+    "factory": false,
+    "required": false
+  },
+  "GOOGLE_CALENDAR_CLIENT_SECRET": {
+    "annotation": "<class 'pydantic.types.SecretStr'>",
+    "default": "<secret>",
+    "factory": false,
+    "required": false
+  },
   "HOST": {
     "annotation": "<class 'str'>",
     "default": "0.0.0.0",
@@ -149,6 +233,12 @@
   "JOB_RETRY_BACKOFF_SECONDS": {
     "annotation": "<class 'int'>",
     "default": 300,
+    "factory": false,
+    "required": false
+  },
+  "KILL_CALENDAR_EVENT_WRITE": {
+    "annotation": "<class 'bool'>",
+    "default": false,
     "factory": false,
     "required": false
   },
@@ -176,9 +266,99 @@
     "factory": false,
     "required": false
   },
+  "LLM_DISPATCH_SEAM_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
+  "LLM_MANAGED_CREDENTIAL_REFS": {
+    "annotation": "dict[str, str]",
+    "default": "<required>",
+    "factory": true,
+    "required": false
+  },
+  "LLM_RATE_CONCURRENCY": {
+    "annotation": "<class 'int'>",
+    "default": 0,
+    "factory": false,
+    "required": false
+  },
+  "LLM_RATE_LEASE_TTL_SECONDS": {
+    "annotation": "<class 'float'>",
+    "default": 60.0,
+    "factory": false,
+    "required": false
+  },
+  "LLM_RATE_LOCK_TIMEOUT_MS": {
+    "annotation": "<class 'int'>",
+    "default": 250,
+    "factory": false,
+    "required": false
+  },
+  "LLM_RATE_MAX_WAIT_SECONDS": {
+    "annotation": "<class 'float'>",
+    "default": 8.0,
+    "factory": false,
+    "required": false
+  },
+  "LLM_RATE_RPM": {
+    "annotation": "<class 'int'>",
+    "default": 0,
+    "factory": false,
+    "required": false
+  },
+  "LLM_RATE_TPM": {
+    "annotation": "<class 'int'>",
+    "default": 0,
+    "factory": false,
+    "required": false
+  },
   "LLM_REQUEST_DELAY": {
     "annotation": "<class 'int'>",
     "default": 1000,
+    "factory": false,
+    "required": false
+  },
+  "LOCAL_CONNECTOR_CA_CERT": {
+    "annotation": "<class 'str'>",
+    "default": "",
+    "factory": false,
+    "required": false
+  },
+  "LOCAL_CONNECTOR_CA_KEY": {
+    "annotation": "<class 'pydantic.types.SecretStr'>",
+    "default": "<secret>",
+    "factory": false,
+    "required": false
+  },
+  "LOCAL_CONNECTOR_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
+  "LOCAL_CONNECTOR_KEY_ID": {
+    "annotation": "<class 'str'>",
+    "default": "local-gateway-v1",
+    "factory": false,
+    "required": false
+  },
+  "LOCAL_CONNECTOR_PAIRING_KEY": {
+    "annotation": "<class 'pydantic.types.SecretStr'>",
+    "default": "<secret>",
+    "factory": false,
+    "required": false
+  },
+  "LOCAL_CONNECTOR_SECURITY_REVIEWED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
+  "LOCAL_CONNECTOR_SIGNING_KEY": {
+    "annotation": "<class 'pydantic.types.SecretStr'>",
+    "default": "<secret>",
     "factory": false,
     "required": false
   },
@@ -278,6 +458,18 @@
     "factory": false,
     "required": false
   },
+  "PII_ENCRYPTION_KEYS": {
+    "annotation": "str | None",
+    "default": null,
+    "factory": false,
+    "required": false
+  },
+  "PII_INDEX_KEY": {
+    "annotation": "str | None",
+    "default": null,
+    "factory": false,
+    "required": false
+  },
   "PORT": {
     "annotation": "<class 'int'>",
     "default": 8000,
@@ -289,6 +481,18 @@
     "default": "<required>",
     "factory": false,
     "required": true
+  },
+  "PUBLIC_BASE_URL": {
+    "annotation": "<class 'str'>",
+    "default": "",
+    "factory": false,
+    "required": false
+  },
+  "RATE_LIMIT_KEY": {
+    "annotation": "pydantic.types.SecretStr | None",
+    "default": null,
+    "factory": false,
+    "required": false
   },
   "REDIS_URL": {
     "annotation": "<class 'str'>",
@@ -410,6 +614,12 @@
     "factory": false,
     "required": false
   },
+  "TELEGRAM_ACCOUNT_RUNTIME_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
+    "factory": false,
+    "required": false
+  },
   "TELEGRAM_ADMIN_CHAT_ID": {
     "annotation": "str | None",
     "default": null,
@@ -467,6 +677,18 @@
   "TOKEN_URL": {
     "annotation": "<class 'str'>",
     "default": "/api/v1/auth/login",
+    "factory": false,
+    "required": false
+  },
+  "UNSUBSCRIBE_TOKEN_TTL_SECONDS": {
+    "annotation": "<class 'int'>",
+    "default": 7776000,
+    "factory": false,
+    "required": false
+  },
+  "USER_SERVICE_PLANS_ENABLED": {
+    "annotation": "<class 'bool'>",
+    "default": false,
     "factory": false,
     "required": false
   },
@@ -528,6 +750,18 @@
     "annotation": "dict[str, list[str]]",
     "default": "<required>",
     "factory": true,
+    "required": false
+  },
+  "YANDEX_DISK_CLIENT_ID": {
+    "annotation": "<class 'str'>",
+    "default": "",
+    "factory": false,
+    "required": false
+  },
+  "YANDEX_DISK_CLIENT_SECRET": {
+    "annotation": "<class 'pydantic.types.SecretStr'>",
+    "default": "<secret>",
+    "factory": false,
     "required": false
   },
   "YOOKASSA_HTTP_TIMEOUT": {

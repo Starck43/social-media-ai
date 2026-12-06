@@ -3,11 +3,11 @@ const sandbox = {document: {documentElement: {dataset: {}, style: {setProperty()
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync('app/static/js/shell.js', 'utf8'), sandbox);
 const bell = sandbox.notificationsBell('fixture', 7, 101);
-const delivery = {key:'delivery:8:101:abcdef0123456789',kind:'delivery',scope:'personal',user_id:101,workspace_id:8,title:'safe',message:'counts',created_at:'2026-10-26',destination:'/app/notifications/delivery/8',action:'open',read_id:null};
+const delivery = {key:'delivery:8:101:abcdef0123456789',kind:'delivery',scope:'personal',user_id:101,workspace_id:8,title:'safe',message:'counts',created_at:'2026-10-26',destination:'/notifications/delivery/8',action:'open',read_id:null};
 let checks = 0;
 function check(actual, expected) { assert.equal(actual, expected); checks++; }
 check(bell.validItem(delivery), true);
-for (const changes of [{user_id:102}, {scope:'workspace'}, {workspace_id:0}, {read_id:9}, {action:'read'}, {key:'delivery:7:101:x'}, {destination:'https://evil.invalid'}, {destination:'/app/notifications/delivery/7'}]) check(bell.validItem({...delivery,...changes}), false);
+for (const changes of [{user_id:102}, {scope:'workspace'}, {workspace_id:0}, {read_id:9}, {action:'read'}, {key:'delivery:7:101:x'}, {destination:'https://evil.invalid'}, {destination:'/notifications/delivery/7'}]) check(bell.validItem({...delivery,...changes}), false);
 bell.items = [delivery];
 check(bell.hasUnread(), false);
 check(bell.visibleItems().length, 1);

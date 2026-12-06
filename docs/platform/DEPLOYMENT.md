@@ -17,7 +17,9 @@ commands. Do not run old examples as a supposedly read-only migration diagnostic
 
 There is **no supported `dev` deployment profile for a server**. Use the isolated
 `staging` profile for remote pre-release validation; production is a separate,
-explicitly gated rollout.
+explicitly gated rollout. [Deployment methods](#deployment-methods-first-install-and-routine-updates)
+maps every situation — local, first staging/production install, and routine
+deploys after a `master` merge — to its entry point.
 
 ### Local Python development (no Docker for the API)
 
@@ -153,6 +155,141 @@ prompt, then `deploy_vps.sh` repeats it as a no-op head check and keeps the
 backup, image-approval and readiness sequence. Nginx/TLS is still a separate host
 step; see [the host-vhost example](../../nginx/vps-sites.conf.example).
 
+## Deployment methods: first install and routine updates
+
+Pick the method by the situation; the wrappers and image rules underneath are the
+same:
+
+| Situation | Method | Entry point |
+| --- | --- | --- |
+| Local workstation | Python process against local PostgreSQL/Redis | `python app/main.py` |
+| Fresh VPS, first production install | one-command installer | `python3 scripts/ops/selfhost_install.py` |
+| Fresh VPS, first staging install | one-command installer, staging target | `python3 scripts/ops/selfhost_install.py --target staging --public-url https://stage.example.com` |
+| Routine release on a host managed by GitHub Actions | merge to `master`, CI builds, gated deploy job | push to `master` |
+| Routine release on any host, or a deploy the CI job does not cover | manual wrapper with a pinned digest | `deploy_vps.sh <target> <image@sha256:...>` |
+| Staging refresh from the same candidate build | manual wrapper with the `master` digest | `deploy_vps.sh staging <image@sha256:...>` |
+
+The installer is a **first-install** tool only: it refuses an existing
+`.env.<target>` or `.deployed-image.<target>` and a completed install under
+`--resume`. Every later rollout uses `deploy_vps.sh`, which keeps the lock,
+snapshot, migration, image-approval and readiness sequence. Never delete the env
+file or run the installer again to "update": `CREDENTIALS_KEY` protects stored
+provider tokens, and a new key makes them unreadable.
+
+### Which branch feeds which environment
+
+- `dev` is the integration branch. Pushing to `dev`, a feature branch or a pull
+  request builds and deploys nothing; changes reach a server only after they are
+  on `master`.
+- `master` is the only branch whose pushes build the image. Each commit is
+  published as `ghcr.io/starck43/social-media-ai:sha-<full commit sha>`; the
+  deploy step pins the immutable `@sha256:` digest of that build.
+- **staging** is an environment, not a branch: there is no `stage`/`staging`
+  branch and the workflow does not deploy staging. The staging host runs the
+  image built from an approved `master` commit, deployed manually with
+  `deploy_vps.sh staging`.
+- **production** runs the same candidate image after the production gates and
+  the protected Environment approval. A build is promoted staging → production,
+  so what was verified is exactly what is released.
+
+If a `stage` branch is introduced later, it needs an explicit workflow entry and
+its own gates; nothing in this repository deploys such a branch today.
+
+### First install: production
+
+On the VPS, clone into the directory the host will keep using. A host driven by
+the GitHub deployment job must use the fixed `VPS_DEPLOY_DIR`,
+`/opt/social-media-ai/production`; a standalone third-party host may use any
+path.
+
+```bash
+git clone https://github.com/Starck43/social-media-ai.git /opt/social-media-ai/production
+cd /opt/social-media-ai/production
+git checkout master
+python3 scripts/ops/selfhost_install.py --public-url https://app.example.com --dry-run
+python3 scripts/ops/selfhost_install.py --public-url https://app.example.com --runtime
+```
+
+The command prepares `.env.production`, pins the digest of the checked-out
+commit, migrates, asks for the first owner on the terminal and runs
+`deploy_vps.sh production`. This is the only step that creates the owner. Add
+`--runtime` only when the host is allowed to run scheduled work (P6-T01 and the
+irreversible retention warning above).
+
+### First install: staging
+
+```bash
+git clone https://github.com/Starck43/social-media-ai.git /opt/social-media-ai/staging
+cd /opt/social-media-ai/staging
+git checkout master
+python3 scripts/ops/selfhost_install.py --target staging --public-url https://stage.example.com --dry-run
+python3 scripts/ops/selfhost_install.py --target staging --public-url https://stage.example.com
+```
+
+Staging requires `--public-url`, never starts the scheduler, keeps one-month
+retention and runs against its own database volume. It is the place to verify a
+`master` build before production; do not copy production keys, tokens or `.env`
+into it.
+
+### Routine deploy after merging to `master` (GitHub-managed host)
+
+1. Merge the reviewed change into `master`. The `validate-config` and
+   `build-and-push` jobs run without any server access and publish the commit
+   tag.
+2. Production deploy runs only when all of these hold:
+   `PRODUCTION_DEPLOY_ENABLED=true`, `PRODUCTION_BACKUP_READY=true`,
+   `PRODUCTION_MIGRATIONS_APPROVED_SHA` equal to the full `master` commit SHA,
+   and the `production` Environment approval is granted. The job copies only
+   Compose/Nginx/operations support files and runs the wrapper with the build
+   digest; env files stay on the host.
+3. Leave the gates off while validating: the image is still built, the deploy
+   step is skipped, and the host is untouched. A skipped deploy is the expected
+   result, not a failure.
+4. Promote to production only after the same digest passed staging. To roll
+   forward staging, use the manual staging command below, because the workflow
+   has no staging deploy job.
+
+### Manual deploy or update on any host
+
+Use this for a self-hosted VPS without Actions, for staging, or for a deploy the
+gates intentionally skip. First record the current digest (it is the rollback
+reference):
+
+```bash
+cat .deployed-image.production   # or .deployed-image.staging
+```
+
+Then update the checkout and the image, and run the wrapper with the resolved
+digest and the explicit production approval:
+
+```bash
+git fetch origin master && git checkout master && git pull --ff-only
+IMAGE_TAG="ghcr.io/starck43/social-media-ai:sha-$(git rev-parse HEAD)"
+docker pull "$IMAGE_TAG"
+IMAGE_REF="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE_TAG")"
+
+PRODUCTION_MIGRATIONS_APPROVED_IMAGE="$IMAGE_REF" APP_IMAGE="$IMAGE_REF" \
+  bash scripts/ops/deploy_vps.sh production "$IMAGE_REF"
+```
+
+For staging, run the same pull/digest commands and `deploy_vps.sh staging
+"$IMAGE_REF"`; the staging wrapper needs no production approval variable. A
+routine deploy never prompts for the owner and never changes accounts. The
+wrapper creates the protected production snapshot, stops the API, applies exactly
+one migration, recreates API/proxy, restarts a previously running runtime and
+checks `/readyz`; it fails closed and leaves the API stopped on a migration
+error. The successful digest is stored in `.deployed-image.<target>`.
+
+### Rollback
+
+The wrapper is a forward-deploy tool, not a downgrade tool: re-running it with an
+older digest still applies any pending migrations. For a bad release, first check
+whether a migration ran; if it did, restore the protected snapshot (or an
+authorized backup) through the separately approved recovery procedure before
+redeploying the known-good digest. If only application code is at fault and the
+schema is compatible, redeploy the previous digest with the same manual command.
+Keep the recorded `sha256:` digests (or the host's `.deployed-image.<target>`) as
+the source of the rollback target.
 
 ## Supported single-VPS topology (prepared, not provisioned)
 
@@ -399,7 +536,10 @@ a registry credential to the VPS; configure a read-only GHCR pull login on the
 server first. Deployment paths are fixed as
 `/opt/social-media-ai/staging` and `/opt/social-media-ai/production` using the
 environment variable `VPS_DEPLOY_DIR`. Deploy variables remain unset/false by
-default, so preparing this workflow does not start a deployment.
+default, so preparing this workflow does not start a deployment. The workflow has
+no staging deploy job: staging is rolled forward manually with the same
+`master`-built digest, as described in
+[Deployment methods](#deployment-methods-first-install-and-routine-updates).
 
 ---
 

@@ -77,6 +77,11 @@
   box-shadow: 0 1px 2px rgb(15 23 42 / 0.04);
   transition: border-color 150ms ease, box-shadow 150ms ease;
 }
+/* The card owns no padding: the header carries it, so a collapsed card is exactly
+   one clickable block. */
+.settings-page .settings-connector-card {
+  padding: 0;
+}
 .settings-connector-card:hover {
   border-color: color-mix(in srgb, var(--color-border-strong) 70%, var(--ui-accent));
 }
@@ -428,10 +433,19 @@ html.dark .settings-page .settings-danger {
   gap: 16px;
   align-items: start;
 }
-@media (min-width: 1024px) {
-  .settings-connectors-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+/* Connectors live in stable columns (filled by settings.js), so expanding one card
+   only pushes down the cards below it in the same column. */
+.settings-connectors-grid[data-connector-columns="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.settings-connectors-grid[data-connector-columns="3"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.settings-connectors-col {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 16px;
 }
 .settings-connector-card[hidden],
 .settings-connectors-empty[hidden] {
@@ -447,9 +461,48 @@ html.dark .settings-page .settings-danger {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-accent) 35%, transparent);
 }
 .settings-connector-top {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 12px;
+  padding: 16px 18px;
+}
+.settings-connector-toggle {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.settings-connector-toggle:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+.settings-connector-chevron {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin-top: 7px;
+  border-right: 1.6px solid var(--color-text-secondary);
+  border-bottom: 1.6px solid var(--color-text-secondary);
+  transform: rotate(45deg) translate(-2px, -2px);
+  transition: transform 150ms ease;
+  opacity: 0.75;
+}
+.settings-connector-card:has(.settings-connector-toggle[aria-expanded="true"]) .settings-connector-chevron {
+  transform: rotate(225deg) translate(-2px, -2px);
+}
+.settings-connector-body {
+  padding: 0 18px 16px;
+}
+.settings-connector-body[hidden] {
+  display: none;
 }
 .settings-connector-head-body {
   flex: 1 1 0;
@@ -457,16 +510,19 @@ html.dark .settings-page .settings-danger {
 }
 .settings-connector-title-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
 }
 .settings-connector-title {
+  min-width: 0;
   margin: 0;
   font-size: 15px;
   line-height: 1.3;
   font-weight: 600;
   color: var(--color-text);
+  overflow-wrap: anywhere;
 }
 .settings-connector-badge-wrap {
   flex-shrink: 0;
@@ -689,6 +745,10 @@ details[open] > .settings-connector-summary::after {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+/* Narrow connector columns must not squeeze the gate text next to its button. */
+.settings-connector-plan-gate-inner > :first-child {
+  flex: 1 1 180px;
 }
 html.dark .settings-connector-plan-gate {
   background: rgba(225, 29, 72, 0.14);

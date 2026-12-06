@@ -92,6 +92,116 @@ def test_env_file_is_private_and_never_overwritten(tmp_path, monkeypatch):
         installer.write_env("production", "ENVIRONMENT=production\n")
 
 
+def test_resume_refuses_a_completed_install(tmp_path, monkeypatch):
+    monkeypatch.setattr(installer, "ROOT", tmp_path)
+    env_file = tmp_path / ".env.production"
+    env_file.write_text("ENVIRONMENT=production\n", encoding="utf-8")
+    env_file.chmod(0o600)
+    (tmp_path / ".deployed-image.production").write_text(DIGEST + "\n", encoding="utf-8")
+    with pytest.raises(installer.InstallError, match="already completed"):
+        installer.existing_install("production", True)
+
+
+def test_resume_needs_the_previous_env_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(installer, "ROOT", tmp_path)
+    with pytest.raises(installer.InstallError, match="interrupted install"):
+        installer.existing_install("production", True)
+
+
+def test_overlapping_host_network_is_treated_as_used():
+    used = {ipaddress.ip_network("172.30.40.0/22")}
+    assert installer.pick_subnet(used, "172.30.42.0/24", False) == ipaddress.ip_network("172.30.0.0/24")
+    with pytest.raises(installer.InstallError, match="overlaps"):
+        installer.pick_subnet(used, "172.30.42.0/24", True)
+
+
+def test_missing_docker_is_refused(monkeypatch):
+    monkeypatch.setattr(installer.shutil, "which", lambda _name: None)
+    with pytest.raises(installer.InstallError, match="Docker is required"):
+        installer.check_runtime_dependencies()
+
+
+def test_non_interactive_shell_is_refused_before_any_pull(monkeypatch):
+    monkeypatch.setattr(installer.shutil, "which", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(
+        installer.subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, "", "")
+    )
+    monkeypatch.setattr(installer, "interactive_terminal", lambda: False)
+    with pytest.raises(installer.InstallError, match="interactive"):
+        installer.check_runtime_dependencies()
+
+
+def test_production_steps_use_one_migration_and_the_approved_digest():
+    steps = installer.step_commands("production", DIGEST)
+    titles = [title for title, _command, _env in steps]
+    assert titles == [
+        "Start PostgreSQL and Redis",
+        "Apply one reviewed migration",
+        "Create the first platform owner",
+        "Deploy API and proxy and verify readiness",
+    ]
+    commands = [command for _title, command, _env in steps]
+    assert sum("alembic" in command for command in commands) == 1
+    assert commands[1][-3:] == ["alembic", "upgrade", "head"]
+    assert steps[3][2]["APP_IMAGE"] == steps[3][2]["PRODUCTION_MIGRATIONS_APPROVED_IMAGE"] == DIGEST
+    assert commands[3][-1] == DIGEST
+
+    staging = installer.step_commands("staging", DIGEST)
+    assert len(staging) == 1
+    assert staging[0][1][-2:] == ["staging", DIGEST]
+
+
+def _fake_docker(tmp_path: Path) -> tuple[Path, Path]:
+    binary_dir = tmp_path / "bin"
+    binary_dir.mkdir(exist_ok=True)
+    docker = binary_dir / "docker"
+    docker.write_text('#!/usr/bin/env bash\nprintf \'%s\\n\' "$*" >> "${DOCKER_LOG:?}"\nexit 0\n', encoding="utf-8")
+    docker.chmod(0o755)
+    return binary_dir, tmp_path / "docker.log"
+
+
+def _wrapper_repo(tmp_path: Path, target: str) -> Path:
+    repo = tmp_path / "repo"
+    (repo / "scripts/ops").mkdir(parents=True)
+    (repo / "docker").mkdir()
+    shutil.copy2(ROOT / "scripts/ops" / f"{target}_compose.sh", repo / "scripts/ops" / f"{target}_compose.sh")
+    shutil.copy2(ROOT / "docker" / f"docker-compose.{target}.yml", repo / "docker" / f"docker-compose.{target}.yml")
+    values = installer.env_values(
+        target,
+        password="f" * 64,
+        secret_key="s" * 80,
+        credentials_key=base64.urlsafe_b64encode(b"k" * 32).decode(),
+        public_url="https://app.example.com",
+        subnet=ipaddress.ip_network(installer.PROFILES[target]["preferred_subnet"]),
+    )
+    env_file = repo / f".env.{target}"
+    env_file.write_text(installer.render_env(target, values), encoding="utf-8")
+    env_file.chmod(0o600)
+    return repo
+
+
+@pytest.mark.parametrize("target", ["production", "staging"])
+def test_generated_env_passes_the_real_wrapper_validation(tmp_path, target):
+    repo = _wrapper_repo(tmp_path, target)
+    binary_dir, log = _fake_docker(tmp_path)
+    env = {
+        **os.environ,
+        "PATH": f"{binary_dir}{os.pathsep}{os.environ['PATH']}",
+        "DOCKER_LOG": str(log),
+        "APP_IMAGE": DIGEST,
+    }
+    result = subprocess.run(
+        ["bash", str(repo / "scripts/ops" / f"{target}_compose.sh"), "config", "--quiet"],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "compose" in log.read_text(encoding="utf-8")
+
+
 def test_proxy_address_comes_from_the_subnet_and_tiny_subnets_are_rejected():
     subnet = ipaddress.ip_network("172.30.42.0/24")
     assert installer.proxy_ip(subnet) == ipaddress.ip_address("172.30.42.2")

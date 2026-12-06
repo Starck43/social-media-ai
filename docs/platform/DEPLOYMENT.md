@@ -128,7 +128,7 @@ non-interactive shell. On a fresh host it:
 2. generates `SECRET_KEY`, `CREDENTIALS_KEY` and `POSTGRES_PASSWORD`, and writes
    `.env.production` with mode `600` (a free Docker subnet is picked when the
    documented one is taken);
-3. starts PostgreSQL/Redis, applies exactly one Alembic migration and runs
+3. starts PostgreSQL/Redis, applies the Alembic head and runs
    `scripts.setup.first_install`, which prompts for the first owner's username,
    e-mail, workspace and password on the terminal — the password is never a
    command-line argument, environment value or file;
@@ -137,15 +137,21 @@ non-interactive shell. On a fresh host it:
 
 Use `--runtime` to start the `app.runtime` profile after the install so scheduled
 searches and digests run; without it the API works but scheduled work stays off.
+On production this flag is an explicit decision by whoever owns that host: the
+runtime profile stays gated by P6-T01 and owner acceptance elsewhere, and
+`DATA_RETENTION_MONTHS=1` makes retention irreversible once it runs.
 `--target staging` installs the validation profile instead (requires
 `--public-url`, no scheduler, one-month retention). `--resume` continues an
-interrupted install that already wrote its env file. `--dry-run` prints the plan
-and the exact image reference without touching the host.
+interrupted install that already wrote its env file; it refuses a completed
+install so that backups and migrations keep going through the reviewed wrapper.
+`--dry-run` prints the plan and the exact image reference without touching the
+host.
 
 The command never prints or stores the owner password and does not replace the
-wrappers: migration order, image approvals and readiness checks remain in
-`deploy_vps.sh`. Nginx/TLS is still a separate host step; see
-[the host-vhost example](../../nginx/vps-sites.conf.example).
+wrappers: the installer runs the initial `alembic upgrade head` before the owner
+prompt, then `deploy_vps.sh` repeats it as a no-op head check and keeps the
+backup, image-approval and readiness sequence. Nginx/TLS is still a separate host
+step; see [the host-vhost example](../../nginx/vps-sites.conf.example).
 
 
 ## Supported single-VPS topology (prepared, not provisioned)

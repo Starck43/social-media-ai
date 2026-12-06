@@ -175,19 +175,23 @@ def proxy_ip(subnet: ipaddress.IPv4Network) -> ipaddress.IPv4Address:
     return address
 
 
+def _overlaps(candidate: ipaddress.IPv4Network, used: set[ipaddress.IPv4Network]) -> bool:
+    return any(candidate.overlaps(existing) for existing in used)
+
+
 def pick_subnet(used: set[ipaddress.IPv4Network], preferred: str, explicit: bool) -> ipaddress.IPv4Network:
-    """Use the documented range unless it is taken, then scan the same /16."""
+    """Use the documented range unless it overlaps a host network, then scan the /16."""
     try:
         candidate = ipaddress.ip_network(preferred, strict=True)
     except ValueError as exc:
         raise InstallError(f"Invalid Docker subnet: {preferred}") from exc
-    if candidate not in used:
+    if not _overlaps(candidate, used):
         return candidate
     if explicit:
-        raise InstallError(f"Docker subnet {candidate} is already used on this host; pass another --subnet.")
+        raise InstallError(f"Docker subnet {candidate} overlaps a network on this host; pass another --subnet.")
     for third in range(256):
         alternative = ipaddress.ip_network(f"172.30.{third}.0/24")
-        if alternative not in used:
+        if not _overlaps(alternative, used):
             return alternative
     raise InstallError("No free /24 subnet left in 172.30.0.0/16; pass --subnet explicitly.")
 
@@ -340,6 +344,14 @@ def existing_install(target: str, resume: bool) -> None:
         mode = env_path.stat().st_mode & 0o777
         if mode & 0o077:
             raise InstallError(f"{profile['env_file']} must be private (chmod 600).")
+        if deployed.exists():
+            # A completed install must not be re-run through the fresh-install path:
+            # deploy_vps.sh performs the backup/migration/recreate under the
+            # documented operator approval, not under this installer.
+            raise InstallError(
+                f"{profile['deployed_file']} exists; this install already completed. "
+                "Use scripts/ops/deploy_vps.sh for upgrades instead of --resume."
+            )
         return
     if env_path.exists():
         raise InstallError(
@@ -365,6 +377,10 @@ def check_repository_files(target: str) -> None:
         raise InstallError(f"Repository layout is incomplete; missing: {', '.join(missing)}.")
 
 
+def interactive_terminal() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
 def check_runtime_dependencies() -> None:
     if not shutil.which("docker"):
         raise InstallError("Docker is required; install Docker Engine and Compose v2 first.")
@@ -374,7 +390,7 @@ def check_runtime_dependencies() -> None:
         subprocess.run(["docker", "compose", "version"], capture_output=True, check=True)
     except (OSError, subprocess.CalledProcessError) as exc:
         raise InstallError("Docker Compose v2 is required (`docker compose`, not `docker-compose`).") from exc
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+    if not interactive_terminal():
         raise InstallError(
             "This is an interactive installation: the first owner password is read from the terminal "
             "and is never accepted as an argument. Re-run from an interactive SSH session."

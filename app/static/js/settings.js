@@ -52,6 +52,23 @@
 
   const columnsFor = (width) => (width >= 560 ? 2 : 1);
 
+  // Collapsed cards in one row share the tallest height, so the grid reads as neat
+  // rows; an expanded card grows on its own and only moves its column.
+  const equalizeRows = (visible, count) => {
+    for (const card of cards) card.style.minHeight = "";
+    if (count < 2) return;
+    for (let start = 0; start < visible.length; start += count) {
+      const row = visible.slice(start, start + count);
+      if (row.length < 2) continue;
+      const collapsed = row.filter((card) => card.querySelector(".settings-connector-body")?.hidden);
+      if (collapsed.length === 0) continue;
+      const tallest = Math.ceil(
+        Math.max(...collapsed.map((card) => card.getBoundingClientRect().height)),
+      );
+      for (const card of row) card.style.minHeight = `${tallest}px`;
+    }
+  };
+
   // Stable columns: a card keeps its column while filtering, resizing or expanding,
   // so an expansion never reflows the whole grid.
   const layoutColumns = () => {
@@ -68,6 +85,7 @@
     const hidden = cards.filter((card) => card.hidden);
     grid.setAttribute("data-connector-columns", String(count));
     grid.replaceChildren(...columns, ...hidden);
+    equalizeRows(visible, count);
   };
 
   const applyFilter = () => {
@@ -88,10 +106,23 @@
     }
   };
 
+  let gridWidth = Math.round(grid.clientWidth || 0);
   if (typeof ResizeObserver !== "undefined") {
+    // Re-flow only when the column count or the width changes: equalizing heights
+    // changes the grid's height, and that must not trigger another pass.
     new ResizeObserver(() => {
-      if (columnsFor(grid.clientWidth || 0) !== columnCount) applyFilter();
+      const width = Math.round(grid.clientWidth || 0);
+      if (columnsFor(width) !== columnCount || width !== gridWidth) {
+        gridWidth = width;
+        applyFilter();
+      }
     }).observe(grid);
+  }
+
+  // Late webfonts and icons change the measured heights, so size the rows again
+  // once the page has settled.
+  if (document.readyState !== "complete") {
+    window.addEventListener("load", applyFilter, { once: true });
   }
 
   for (const tab of filterTabs) {

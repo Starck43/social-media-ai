@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
@@ -26,7 +26,7 @@ from app.types import ActionType
 PAGE_SIZE = 50
 SCOPES = ("mine", "team")
 OPEN_STATUSES = ("todo", "in_progress")
-STATUS_LABELS = {"todo": "Ожидает", "in_progress": "В работе", "done": "Готово", "cancelled": "Отменено"}
+STATUS_LABELS = {"todo": "Ожидает", "in_progress": "В работе", "done": "Завершено", "cancelled": "Отменено"}
 PRIORITY_LABELS = {"low": "Низкий", "medium": "Обычный", "high": "Высокий", "critical": "Критический"}
 VISIBILITY_LABELS = {"private": "Личная", "shared": "Для команды", "workspace": "Всем в пространстве"}
 RUN_STATUS_LABELS = {
@@ -210,7 +210,9 @@ def _apply_task_filters(query, identity, *, scope="mine", status="open", priorit
     query = query.where(Task.tenant_id == identity[0], task_service.visibility(identity[1], identity[2]))
     query = task_service.filter_list(query, identity, "team" if scope == "team" else "mine")
     if status == "open":
-        query = query.where(Task.status.in_(OPEN_STATUSES))
+        from app.services.workspace.task_queries import default_task_visibility
+
+        query = query.where(default_task_visibility())
     elif status != "all":
         query = query.where(Task.status == status)
     if priority is not None:
@@ -575,8 +577,8 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             **_deadline_fields(item),
         }
     actions = await canonical_task_actions(task_id, perms=perms, boundary=boundary)
-    receipts = await task_run_service.list_receipts(task_id, limit=10)
-    return {"task": summary, "actions": actions, "receipts": receipts["items"]}
+    receipts = await run_history(task_id)
+    return {"task": summary, "actions": actions, "receipts": receipts}
 
 
 async def set_schedule(task_id, *, revision, expected_version, enabled):
@@ -647,15 +649,9 @@ async def quick_action(task_id: int, *, operation: str, expected_version: int | 
         )
         return "✓ Срок задачи перенесён на завтра"
 
-    if operation == "start":
-        if task.status in OPEN_STATUSES and (
-            task.status != "in_progress" or getattr(task, "paused_at", None) is not None
-        ):
-            await task_service.update(
-                task_id,
-                UpdateTask(expected_version=version, scope="occurrence", status="in_progress"),
-            )
-        return "✓ Задача переведена в работу"
+    if operation in {"start", "resume"}:
+        await task_service.resume(task_id, version)
+        return "✓ Задача возобновлена"
 
     if operation == "todo":
         if task.status in OPEN_STATUSES and task.status != "todo":
@@ -690,3 +686,36 @@ __all__ = [
     "task_list",
     "tomorrow_deadline",
 ]
+
+
+async def run_history(task_id):
+    """The polling endpoint and initial card use exactly the same task visibility gate."""
+    from app.core.config import settings
+    from app.models import Job
+    from app.web.task_progress import canonical_run_progress
+
+    async with async_session_maker() as session, session.begin():
+        identity = await task_service.action_actor(session, ActionType.VIEW)
+        row = await task_service._task(session, task_id, identity)
+        runs = list(
+            await session.scalars(
+                select(TaskRun)
+                .where(
+                    TaskRun.tenant_id == row.tenant_id,
+                    TaskRun.task_id == row.id,
+                    TaskRun.admitted_inputs_encrypted != "",
+                )
+                .order_by(case((TaskRun.status.in_(("pending", "running")), 0), else_=1), TaskRun.id.desc())
+                .limit(settings.TASK_RUN_HISTORY_LIMIT)
+            )
+        )
+        jobs = {
+            job.id: job
+            for job in await session.scalars(
+                select(Job).where(
+                    Job.tenant_id == row.tenant_id,
+                    Job.id.in_([run.job_id for run in runs if run.job_id]),
+                )
+            )
+        }
+        return [canonical_run_progress(run, jobs.get(run.job_id)) for run in runs]

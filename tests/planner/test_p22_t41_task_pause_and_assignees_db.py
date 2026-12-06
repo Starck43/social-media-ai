@@ -164,7 +164,7 @@ async def test_pause_comment_disables_schedule_and_resumes_on_start(workspace, v
 
             # Taking task into work clears pause metadata
             msg = await task_hub.quick_action(task_id, operation="start", expected_version=paused.version)
-            assert "в работу" in msg
+            assert "возобновлена" in msg
             resumed = await task_service.get(task_id)
             assert resumed.status == "in_progress"
             assert resumed.paused_at is None
@@ -488,7 +488,7 @@ async def test_quick_pills_persist_and_reject_stale_versions(workspace, p22_t41_
     with workspace.scope():
         task = await task_service.create(CreateTask(title="Editable pills"))
         version = task.version
-        for field, value in (("priority", "high"), ("visibility", "shared"), ("status", "in_progress")):
+        for field, value in (("priority", "high"), ("visibility", "shared")):
             response = await p22_t41_client.post(
                 f"/web/tasks/{task.id}/field",
                 data={"_csrf": "test-form-token", "expected_version": str(version), "field": field, "value": value},
@@ -498,6 +498,17 @@ async def test_quick_pills_persist_and_reject_stale_versions(workspace, p22_t41_
             saved = await task_service.get(task.id)
             assert getattr(saved, field) == value
             assert saved.version == version
+        denied_status = await p22_t41_client.post(
+            f"/web/tasks/{task.id}/field",
+            data={
+                "_csrf": "test-form-token",
+                "expected_version": str(version),
+                "field": "status",
+                "value": "in_progress",
+            },
+        )
+        assert denied_status.status_code == 422
+        assert (await task_service.get(task.id)).status == "todo"
         stale = await p22_t41_client.post(
             f"/web/tasks/{task.id}/field",
             data={

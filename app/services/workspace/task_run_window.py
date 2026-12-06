@@ -149,6 +149,7 @@ async def run_window(*, hours=24, limit=50, before_at=None, before_id=None, now=
             .join(Task, and_(Task.tenant_id == TaskRun.tenant_id, Task.id == TaskRun.task_id))
             .where(
                 TaskRun.tenant_id == identity[0],
+                TaskRun.admitted_inputs_encrypted != "",
                 task_service.visibility(identity[1], identity[2]),
                 TaskRun.effective_at >= start,
                 TaskRun.effective_at <= end,

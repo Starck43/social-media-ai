@@ -486,7 +486,7 @@ function notificationsBell(csrf, workspaceId, userId) {
                 item.key.startsWith(`delivery:${item.workspace_id}:${userId}:`) &&
                 item.destination === `/notifications/delivery/${item.workspace_id}`;
             return item.kind === 'connection' && item.workspace_id === workspaceId && item.read_id === null &&
-                item.action === 'open' && item.destination === '/web/settings?tab=connections';
+                item.action === 'open' && item.destination === '/settings?tab=connections';
         },
         reconcile(data) {
             const unavailable = data.unavailable ?? [];

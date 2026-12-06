@@ -24,6 +24,7 @@ class NoApplicationImports(importlib.abc.MetaPathFinder):
 class FixtureNavigationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        sys.path.insert(0, str(ROOT))
         sys.meta_path.insert(0, NoApplicationImports())
         cls.layout = runpy.run_path(str(ROOT / "tests/shared/settings_layout_fixtures.py"))
         cls.llm = runpy.run_path(str(ROOT / "tests/shared/settings_llm_fixtures.py"))
@@ -38,7 +39,7 @@ class FixtureNavigationTests(unittest.TestCase):
                 self.assertIn('id="page-content"', html)
                 self.assertIn('name="_csrf"', html)
             owner = (Path(folder) / "settings-owner-workspace.html").read_text()
-            self.assertIn("synthetic-fixture-policy", owner)
+            self.assertIn("Источники", owner)
             self.assertFalse(any(name.startswith("app.") for name in sys.modules))
 
     def test_llm_rendering_preserves_catalog_empty_and_no_workspace_modes(self):

@@ -13,7 +13,7 @@ const item = (id, kind = 'notification', read_id = id) => ({
     key: kind === 'notification' ? `notification:user:101:${id}` : `connection:7:101:vk:reauth`,
     id, user_id: 101, kind, scope: 'personal', workspace_id: kind === 'notification' ? 8 : 7,
     title: 'Safe title', message: 'Safe summary', state: 'unread', created_at: '',
-    destination: kind === 'connection' ? '/app/settings?tab=connections' : `/app/notifications/open/${id}`,
+    destination: kind === 'connection' ? '/settings?tab=connections' : `/notifications/open/${id}`,
     action: kind === 'connection' ? 'open' : 'read', read_id,
 });
 const snapshot = (items, extra = {}) => ({ context, notifications: items, count: items.length, has_more: false, complete: true, task_events_authorized: true, ...extra });

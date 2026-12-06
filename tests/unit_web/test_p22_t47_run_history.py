@@ -128,7 +128,7 @@ def test_browser_progress_polling_updates_without_reloading_editor():
     final_html = template.get_template("web/_task_run_history.html").render(receipts=[done])
     static = Path(__file__).resolve().parents[2] / "app" / "static"
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
+        browser = playwright.chromium.launch(channel="chromium")
         for width, theme in ((1280, "dark"), (390, "light")):
             page = browser.new_page(viewport={"width": width, "height": 1000})
 

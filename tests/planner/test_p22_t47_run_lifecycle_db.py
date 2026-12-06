@@ -155,7 +155,7 @@ async def test_completed_day_filter_uses_workspace_timezone_and_explicit_done_ke
         tenant.timezone = "Europe/Kirov"
         row = await session.get(Task, task.id)
         row.status = "done"
-        row.completed_at = datetime(2026, 12, 6, 20, 10, tzinfo=timezone.utc)
+        row.completed_at = datetime(2026, 12, 6, 21, 10, tzinfo=timezone.utc)
     async with async_session_maker() as session:
         # The same UTC day spans two local dates. It must be hidden after local midnight.
         visible = select(Task.id).where(

@@ -207,7 +207,8 @@ def test_p22_t41_pills_header_tabs_manage_content_and_scenario_display():
     assert 'name="queries"' in edit_sc and "отклики\nремонт" in edit_sc
     assert 'name="city"' in edit_sc and 'value="Москва"' in edit_sc
     assert "task-schedule-builder" in edit_sc
-    assert "Ежедневно 9:00" in edit_sc and "Еженедельно (пн 9:00)" in edit_sc and "Каждые 6 часов" in edit_sc
+    # Concise preset labels (changed 2026-12-06 with the shared schedule builder).
+    assert "Ежедневно 09:00" in edit_sc and "Еженедельно (Пн)" in edit_sc and "Каждые 6 ч" in edit_sc
     assert "Запустить сейчас" in html_sc
 
     # 3. setup_saved=True offers 3 options: Return to editing, Close, Run

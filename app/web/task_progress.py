@@ -268,7 +268,7 @@ CANONICAL_STATUS_LABELS = {
     "running": "Выполняется",
     "done": "Выполнено",
     "failed": "Ошибка",
-    "cancelled": "Отменено",
+    "cancelled": "Отменён",
     "unknown": "Результат требует проверки",
     "skipped": "Пропущен: предыдущий запуск ещё выполняется",
 }
@@ -364,8 +364,12 @@ def canonical_run_progress(run, job=None):
                 )
             elif first_unfinished and run.status in {"failed", "cancelled", "unknown", "skipped"}:
                 phase.update(note=label, state=run.status)
+            elif run.status in {"failed", "cancelled", "unknown", "skipped"}:
+                phase.update(note="Не выполнялся", state="skipped")
             elif run.status == "done":
                 phase.update(note="Этап не подтверждён", state="unknown")
+            elif not first_unfinished:
+                phase.update(note="Начнётся после предыдущего этапа")
             first_unfinished = False
         metrics = ((current_attempt_snapshot(job) or {}).get("records") or {}).get(key) if job is not None else None
         if metrics and phase["state"] == "running" and not done:

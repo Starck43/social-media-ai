@@ -76,3 +76,14 @@ def test_browser_header_pill_heights_and_placement():
                 assert min(box["top"] for box in boxes) >= title["y"] + title["height"]
             page.close()
         browser.close()
+
+
+def test_cancelled_run_has_no_waiting_phases_and_analysis_explains_dependency():
+    from app.web.task_progress import canonical_run_progress
+    from tests.unit_web.test_p22_t47_run_history import _run
+
+    cancelled = canonical_run_progress(_run("cancelled"))
+    assert cancelled["status_label"] == "Отменён"
+    assert all(phase["note"] != "Ожидает" for phase in cancelled["phases"])
+    waiting = canonical_run_progress(_run("pending"))
+    assert waiting["phases"][1]["note"] == "Начнётся после предыдущего этапа"

@@ -1345,3 +1345,9 @@ dialog.task-editor-dialog::backdrop {
 .task-run-card-heading { display:flex; flex-wrap:wrap; justify-content:space-between; gap:.5rem; font-size:.875rem; }
 .task-run-card-heading time { opacity:.7; font-size:.75rem; }
 .task-run-phases { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:1.25rem; margin-top:.75rem; }
+
+.shell-page-heading .task-drawer-top-bar { margin:.5rem 0 0; }
+.task-hub-pills.task-editor-tags > .task-hub-pill,
+.task-hub-pills.task-editor-tags .task-hub-pill--interactive {
+    min-height: 2rem; height: 2rem; box-sizing: border-box; display:inline-flex; align-items:center;
+}

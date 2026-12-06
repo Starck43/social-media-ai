@@ -553,7 +553,7 @@ async def canonical_task_actions(task_id, *, perms=None, boundary="cloud"):
                 # its accepted one-click completion with the usual successor.
                 actions.append({"reference": "complete", "label": "Завершить"})
             actions.append({"reference": "close", "label": "Закрыть", "confirmation_required": True})
-            if active_run is None:
+            if active_run is None or latest is not None:
                 try:
                     await authorize_task_run(session, task.id)
                     reference = await execution_plan_service.get_reference(task.id, session=session)
@@ -562,7 +562,43 @@ async def canonical_task_actions(task_id, *, perms=None, boundary="cloud"):
                             task.id, reference.revision, session=session
                         )
                         validate_admissible_plan(admitted.plan)
-                        actions.append({"reference": "run", "label": "Запустить", "revision": reference.revision})
+                        if active_run is None:
+                            actions.append({"reference": "run", "label": "Запустить", "revision": reference.revision})
+                        else:
+                            from app.models import Job
+
+                            waiting = await session.scalar(
+                                select(TaskRun).where(
+                                    TaskRun.id == active_run,
+                                    TaskRun.tenant_id == task.tenant_id,
+                                )
+                            )
+                            job = await session.scalar(
+                                select(Job).where(
+                                    Job.id == waiting.job_id,
+                                    Job.tenant_id == task.tenant_id,
+                                    Job.task_run_id == waiting.id,
+                                )
+                            )
+                            if (
+                                waiting.status == "pending"
+                                and not waiting.result
+                                and not waiting.checkpoint_encrypted
+                                and job is not None
+                                and job.status == "pending"
+                                and job.attempts == 0
+                                and job.started_at is None
+                                and job.locked_at is None
+                                and job.finished_at is None
+                            ):
+                                actions.append(
+                                    {
+                                        "reference": "retry_run",
+                                        "label": "Повторить запуск сценария",
+                                        "revision": reference.revision,
+                                        "replace_run_id": waiting.id,
+                                    }
+                                )
                 except (ExecutionPlanError, TaskRunAdmissionError, PermissionError):
                     pass
             if trigger is not None and (trigger.principal_id == identity[1] or not trigger.enabled):

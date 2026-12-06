@@ -3,33 +3,6 @@
 {% from "web/_task_schedule_fields.html" import legacy_schedule_block %}
 {% set embedded_editor = embedded_editor | default(false) %}
 
-{% block title %}#{{ task.id }}: {{ task.title }} — Задачи{% endblock %}
-{% block page_heading %}#{{ task.id }}: {{ task.title }}{% endblock %}
-
-{% block extra_head %}
-<link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
-<link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
-<script src="{{ static_v('js/task-schedule.js') }}"></script>
-<script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
-<script defer src="{{ static_v('js/task-run-history.js') }}"></script>
-{% if 'open_task_chat' in actions.actions | map(attribute='reference') | list %}
-<link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
-{% endif %}
-{% endblock %}
-
-{% block page_actions %}
-<a class="ui-control task-editor-back" href="/web/tasks" aria-label="К списку задач">{{ icon('arrow-left') }}<span>К списку задач</span></a>
-{% endblock %}
-
-{% block content %}
-{% if embedded_editor %}
-<style>
-    body[data-shell-section="tasks"] .shell-layout { display: block; height: auto; min-height: 100%; overflow: visible; }
-    body[data-shell-section="tasks"] .shell-page { min-height: 100%; }
-    body[data-shell-section="tasks"] :is(.shell-sidebar, .shell-page-heading, .shell-mobile-nav, #navigation-drawer) { display: none !important; }
-    body[data-shell-section="tasks"] .shell-content { padding: .75rem 1rem 1.75rem; max-width: 100%; height: auto; overflow: visible; overscroll-behavior: auto; }
-</style>
-{% endif %}
 {% set refs = actions.actions | map(attribute='reference') | list %}
 {% set editable = can_manage and 'edit' in refs %}
 {% set has_scenario = task.get('has_scenario') or (task.get('scenario_name') | default('') | trim != '') %}
@@ -61,6 +34,38 @@
 {% set _manage_return = '/web/tasks/' ~ task.id ~ ('?embedded=1&tab=manage' if embedded_editor else '?tab=manage') %}
 {% set _automation = automation | default({'platforms': {}, 'sources': [], 'scenarios': []}) %}
 
+
+{% block title %}#{{ task.id }}: {{ task.title }} — Задачи{% endblock %}
+{% block page_heading %}#{{ task.id }}: {{ task.title }}{% endblock %}
+
+{% block page_context %}{% include "web/_task_header_pills.html" %}{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
+<script src="{{ static_v('js/task-schedule.js') }}"></script>
+<script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
+<script defer src="{{ static_v('js/task-run-history.js') }}"></script>
+{% if 'open_task_chat' in actions.actions | map(attribute='reference') | list %}
+<link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
+{% endif %}
+{% endblock %}
+
+{% block page_actions %}
+<a class="ui-control task-editor-back" href="/web/tasks" aria-label="К списку задач">{{ icon('arrow-left') }}<span>К списку задач</span></a>
+{% endblock %}
+
+{% block content %}
+{% if embedded_editor %}
+<style>
+    body[data-shell-section="tasks"] .shell-layout { display: block; height: auto; min-height: 100%; overflow: visible; }
+    body[data-shell-section="tasks"] .shell-page { min-height: 100%; }
+    body[data-shell-section="tasks"] :is(.shell-sidebar, .shell-mobile-nav, #navigation-drawer) { display: none !important; }
+    body[data-shell-section="tasks"] .shell-page-heading h1 { display:none; }
+    body[data-shell-section="tasks"] .shell-content { padding: .75rem 1rem 1.75rem; max-width: 100%; height: auto; overflow: visible; overscroll-behavior: auto; }
+</style>
+{% endif %}
+
 <div class="task-editor task-editor--detail"
      data-task-card="{{ task.id }}"
      data-task-version="{{ task.version }}"
@@ -83,75 +88,6 @@
             {"label": "Итоги и следующий шаг", "prompt": "Подведи краткий итог по задаче «" ~ task.title ~ "» и предложи следующий шаг."}
         ]
     } | tojson }}</script>
-
-    <div class="task-drawer-top-bar">
-        <div class="task-hub-pills task-editor-tags">
-            <span class="task-hub-pill task-hub-status task-hub-status--{{ task.status }}{% if task.status == 'done' %} task-editor-status-complete{% endif %}">
-                {% if task.status == 'done' %}{{ icon('check') }}<span>Завершено</span>
-                {% elif task.status == 'in_progress' %}{{ icon('play') }}<span>{{ task.status_label }}</span>
-                {% elif task.status == 'cancelled' %}{{ icon('close') }}<span>{{ task.status_label }}</span>
-                {% else %}{{ icon('clock') }}<span>{{ task.status_label }}</span>{% endif %}
-            </span>
-
-            {% if task.get('paused_at') %}
-            <span class="task-hub-pill task-hub-paused" title="{{ task.get('pause_comment', '') }}">
-                {{ icon('clock') }}<span>Приостановлена</span>
-            </span>
-            {% endif %}
-
-            {% if editable %}
-            <div class="shell-popover task-pill-picker" data-shell-popover data-popover-select data-pill-field="priority" data-task-id="{{ task.id }}">
-                <input type="hidden" value="{{ current_priority }}" data-popover-value>
-                <button id="task-pill-priority-trigger" type="button"
-                        class="task-hub-pill task-hub-priority task-hub-priority--{{ current_priority }} task-hub-pill--interactive"
-                        data-popover-trigger aria-expanded="false" aria-controls="task-pill-priority-popover"
-                        aria-haspopup="listbox" aria-label="Приоритет">
-                    {{ icon('flag') }}
-                    <span data-popover-label>{{ priorities.get(current_priority, current_priority) }} приоритет</span>
-                    {{ icon('chevron-down', 'task-pill-chevron') }}
-                </button>
-                <div id="task-pill-priority-popover" class="shell-popover-panel task-pill-popover" hidden role="listbox" aria-label="Приоритет задачи">
-                    {% for key, label in priorities.items() %}
-                    <button type="button" role="option" data-popover-option="{{ key }}" data-pill-display="{{ label }} приоритет" aria-selected="{{ 'true' if current_priority == key else 'false' }}">
-                        <span data-popover-option-label>{{ label }}</span>
-                        <span class="shell-theme-check" aria-hidden="true">✓</span>
-                    </button>
-                    {% endfor %}
-                </div>
-            </div>
-            {% else %}
-            <span class="task-hub-pill task-hub-priority task-hub-priority--{{ task.priority }}">
-                {{ icon('flag') }}<span>{{ priorities.get(task.priority, task.priority) }} приоритет</span>
-            </span>
-            {% endif %}
-
-            {% if editable and task.get('can_share', false) %}
-            <div class="shell-popover task-pill-picker" data-shell-popover data-popover-select data-pill-field="visibility" data-task-id="{{ task.id }}">
-                <input type="hidden" value="{{ current_visibility }}" data-popover-value>
-                <button id="task-pill-visibility-trigger" type="button"
-                        class="task-hub-pill task-hub-visibility task-hub-visibility--{{ current_visibility }} task-hub-pill--interactive"
-                        data-popover-trigger aria-expanded="false" aria-controls="task-pill-visibility-popover"
-                        aria-haspopup="listbox" aria-label="Видимость">
-                    {{ icon('users') }}
-                    <span data-popover-label>{{ visibilities.get(current_visibility, task.visibility_label) }}</span>
-                    {{ icon('chevron-down', 'task-pill-chevron') }}
-                </button>
-                <div id="task-pill-visibility-popover" class="shell-popover-panel task-pill-popover" hidden role="listbox" aria-label="Видимость задачи">
-                    {% for key, label in visibilities.items() %}
-                    <button type="button" role="option" data-popover-option="{{ key }}" aria-selected="{{ 'true' if current_visibility == key else 'false' }}">
-                        <span data-popover-option-label>{{ label }}</span>
-                        <span class="shell-theme-check" aria-hidden="true">✓</span>
-                    </button>
-                    {% endfor %}
-                </div>
-            </div>
-            {% else %}
-            <span class="task-hub-pill task-hub-visibility task-hub-visibility--{{ task.visibility }}">
-                {{ icon('users') }}<span>{{ task.visibility_label }}</span>
-            </span>
-            {% endif %}
-        </div>
-    </div>
 
     {% if setup_saved | default(false) %}
     <div class="task-drawer-setup-complete" role="status" data-setup-complete-prompt>
@@ -292,6 +228,18 @@
                         </form>
                         {% endif %}
 
+                        {% if 'retry_run' in refs %}
+                        {% set retry = actions.actions | selectattr('reference', 'equalto', 'retry_run') | first %}
+                        <form method="post" action="/web/tasks/{{ task.id }}/run{{ _emb_q }}">
+                            <input type="hidden" name="_csrf" value="{{ csrf }}">
+                            <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
+                            <input type="hidden" name="request_key" value="{{ run_key|default('') }}">
+                            <input type="hidden" name="expected_revision" value="{{ retry.revision }}">
+                            <input type="hidden" name="replace_run_id" value="{{ retry.replace_run_id }}">
+                            <p class="task-editor-meta">Предыдущий ожидающий запуск будет отменён. Если обработчик не работает, повтор также останется в очереди.</p>
+                            <button class="ui-button ui-button-primary" type="submit">{{ icon('refresh') }}<span>Повторить запуск сценария</span></button>
+                        </form>
+                        {% endif %}
                         {% if 'run' in refs %}
                         {% set run_action = actions.actions | selectattr('reference', 'equalto', 'run') | first %}
                         <form method="post" action="/web/tasks/{{ task.id }}/run{{ _emb_q }}">

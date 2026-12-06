@@ -36,3 +36,42 @@ def test_waiting_reason_distinguishes_queue_from_started_retry_and_localizes_tim
     assert "T" not in human_datetime(now, tz="Europe/Kirov")
     run.status = "skipped"
     assert "предыдущий запуск" in run_waiting_reason(run, job, now=now)
+
+
+def test_browser_header_pill_heights_and_placement():
+    from pathlib import Path
+
+    from playwright.sync_api import sync_playwright
+
+    static = Path(__file__).resolve().parents[2] / "app/static"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chromium")
+        for embedded in (False, True):
+            ctx = _detail_ctx(has_scenario=True)
+            ctx["embedded_editor"] = embedded
+            html = _templates().get_template("web/task_hub_detail.html").render(**ctx)
+            page = browser.new_page(viewport={"width": 1100, "height": 900})
+
+            def handle(route):
+                path = route.request.url.split("http://task.test", 1)[-1].split("?", 1)[0]
+                asset = static / path.removeprefix("/static/")
+                if path.startswith("/static/") and asset.is_file():
+                    route.fulfill(status=200, path=str(asset))
+                elif path == "/web/tasks/9":
+                    route.fulfill(status=200, content_type="text/html", body=html)
+                else:
+                    route.fulfill(status=200, body="")
+
+            page.route("http://task.test/**", handle)
+            page.goto("http://task.test/web/tasks/9")
+            page.wait_for_load_state("networkidle")
+            boxes = page.locator("header .task-hub-pills .task-hub-pill").evaluate_all(
+                "els => els.map(el => ({height:el.getBoundingClientRect().height, top:el.getBoundingClientRect().top}))"
+            )
+            assert len(boxes) >= 3
+            assert all(box["height"] == 32 for box in boxes)
+            if not embedded:
+                title = page.locator("header h1").bounding_box()
+                assert min(box["top"] for box in boxes) >= title["y"] + title["height"]
+            page.close()
+        browser.close()

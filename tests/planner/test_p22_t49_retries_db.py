@@ -9,9 +9,13 @@ from sqlalchemy import select
 from app.core.database import async_session_maker
 from app.models import Job
 from app.models.planner import TaskRun
+from app.services.planner.canonical_tasks import CreateTask, task_service
+from app.services.planner.tasks import PlannerUnavailable
+from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 from app.services.workspace.task_run_window import grouped_run_window
 from tests.jobs.test_p22_t04_run_admission_db import _publish
+from tests.planner.test_p22_t41_task_pause_and_assignees_db import p22_t41_client
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -23,8 +27,10 @@ async def test_group_before_limit_and_prefer_pending_over_later_skips(workspace)
         first = await task_run_service.admit_manual(task.id, expected_revision=ref.revision, request_key="first")
         for number in range(8):
             await task_run_service.admit_manual(task.id, expected_revision=ref.revision, request_key=f"skip-{number}")
+        admitted = await execution_plan_service.load_for_admission(task.id, ref.revision)
         for number in range(6):
-            other, other_ref, _ = await _publish(workspace)
+            other = await task_service.create(CreateTask(title=f"Other task {number}"))
+            other_ref = await execution_plan_service.publish(other.id, other.version, admitted.plan.model_dump_json())
             await task_run_service.admit_manual(
                 other.id, expected_revision=other_ref.revision, request_key=f"other-{number}"
             )
@@ -117,7 +123,26 @@ async def test_wrong_revision_and_cross_tenant_retry_preserve_original(workspace
             )
         assert (await task_run_service.get_receipt(old.run_id)).status == "pending"
     with workspace.scope(1):
-        with pytest.raises((ValueError, PermissionError)):
+        with pytest.raises((PlannerUnavailable, PermissionError)):
             await task_run_service.admit_manual(
                 task.id, expected_revision=ref.revision, request_key="foreign", replace_run_id=old.run_id
             )
+
+
+async def test_http_retry_cancels_the_bound_waiting_run(workspace, p22_t41_client):
+    task, ref, _ = await _publish(workspace)
+    with workspace.scope():
+        old = await task_run_service.admit_manual(task.id, expected_revision=ref.revision, request_key="initial-http")
+        response = await p22_t41_client.post(
+            f"/web/tasks/{task.id}/run",
+            data={
+                "_csrf": "test-form-token",
+                "expected_revision": str(ref.revision),
+                "request_key": "http-retry",
+                "replace_run_id": str(old.run_id),
+            },
+        )
+        assert response.status_code == 303
+        assert (await task_run_service.get_receipt(old.run_id)).status == "cancelled"
+        page = await task_run_service.list_receipts(task.id)
+        assert [row.status for row in page["items"]] == ["pending", "cancelled"]

@@ -67,6 +67,6 @@ T01 and T02 supply the foundations for T03. T06 owns legacy writes and migration
 Open cards describe the remaining implementation and checks. Accepted entries link to their review and verification evidence.
 
 47. [P22-T47 — Task run progress, bounded history and schedule-driven lifecycle](../audit/p22/p22-t47.md). DONE 2026-12-06 at `c9af1772` (source `ff1560aa`, PR [#564](https://github.com/Starck43/social-media-ai/pull/564)). Run progress, bounded history and schedule-driven lifecycle.
-48. [P22-T48 — Source management from settings and the task wizard](../tasks/p22-t48.md) — active.
+48. [P22-T48 — Source management from settings and the task wizard](../tasks/p22-t48.md) — READY for review (`type/P22-T48-sources-dialog-settings`).
 
 49. [P22-T49 — Group dashboard runs, explain waiting and retry scenarios](../audit/p22/p22-t49.md). DONE 2026-12-06 at `ac04ec91` (source `28336c7a`, PR [#565](https://github.com/Starck43/social-media-ai/pull/565)). Grouping before limit, truthful waiting/retry UI and safe pending-run replacement.

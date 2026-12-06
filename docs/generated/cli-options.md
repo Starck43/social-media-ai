@@ -359,6 +359,10 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main worktasks results | run_id | argument | int range | yes | null |
 | python -m cli.main worktasks run | task_id | argument | int range | yes | null |
 | python -m cli.main worktasks run | --request-key | option | str | no | null |
+| python -m cli.main worktasks run-window | --hours | option | int range | no | 24 |
+| python -m cli.main worktasks run-window | --limit | option | int range | no | 50 |
+| python -m cli.main worktasks run-window | --before-at | option | str | no | null |
+| python -m cli.main worktasks run-window | --before-id | option | int range | no | null |
 | python -m cli.main worktasks runs | task_id | argument | int range | yes | null |
 | python -m cli.main worktasks runs | --limit | option | int range | no | 50 |
 | python -m cli.main worktasks runs | --before-id | option | int range | no | null |

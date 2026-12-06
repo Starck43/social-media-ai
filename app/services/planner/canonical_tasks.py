@@ -187,7 +187,7 @@ class CanonicalTaskService(PlannerService):
 
     @with_db_session
     async def pause(self, task_id: int, expected_version: int, comment: str, *, pause_schedule: bool = True, session):
-        """Pause an open task with a required actor-attributed comment and optional schedule hold."""
+        """Pause an open task and all future schedule admissions, with actor attribution."""
         from app.models.planner.task_run import TaskTrigger
 
         clean_comment = (comment or "").strip()
@@ -247,6 +247,8 @@ class CanonicalTaskService(PlannerService):
     async def reschedule(self, task_id, request, session):
         identity = await self._actor(session, ActionType.UPDATE)
         row = await self._task(session, task_id, identity, lock=True)
+        if row.recurrence_source != "planner":
+            raise PlannerConflict("planner_source_unavailable")
         if row.status != "done":
             return await self._change(session, task_id, request, reschedule=True)
         # Completed work permits only a new deadline. Reopening remains an explicit command.

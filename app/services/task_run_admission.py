@@ -41,8 +41,6 @@ class TaskRunReceipt:
     status: str
     result: dict | None
     replayed: bool
-    effective_at: datetime | None = None
-    scheduled: bool = False
 
 
 _STEP_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -111,8 +109,6 @@ def _receipt(run: TaskRun, *, replayed: bool = False) -> TaskRunReceipt:
         run.status,
         _permitted_result(run.result),
         replayed,
-        run.effective_at,
-        run.trigger_id is not None,
     )
 
 

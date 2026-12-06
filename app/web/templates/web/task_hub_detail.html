@@ -38,6 +38,7 @@
 {% set is_new_assist = (task.title in ('Новая задача — уточнить с агентом', 'Новая задача')) and not (task.description | default('') | trim) and not has_scenario and not plan_values %}
 {% set can_show_agent = (delegation is not none) and is_new_assist %}
 {% set values = form_values | default({}, true) %}
+{% set run_labels = {'pending':'В очереди', 'running':'Выполняется', 'done':'Выполнено', 'failed':'Ошибка', 'cancelled':'Отменено', 'unknown':'Результат требует проверки', 'skipped':'Пропущен'} %}
 {% set statuses = {'todo': 'Ожидает', 'in_progress': 'В работе'} %}
 {% set priorities = {'critical': 'Критический', 'high': 'Высокий', 'medium': 'Обычный', 'low': 'Низкий'} %}
 {% set visibilities = {'private': 'Личная', 'shared': 'Для команды', 'workspace': 'Всем в пространстве'} %}
@@ -75,7 +76,7 @@
         "context_type": "page",
         "context_id": "task:" ~ task.id,
         "boundary": "cloud",
-        "summary": task.status_label ~ (" · последний запуск: " ~ actions["latest_run"].status if actions.get("latest_run") else ""),
+        "summary": task.status_label ~ (" · последний запуск: " ~ run_labels.get(actions["latest_run"].status, "Статус уточняется") if actions.get("latest_run") else ""),
         "suggestions": [
             {"label": "План и шаги по задаче", "prompt": "Помоги составить чёткий план выполнения задачи «" ~ task.title ~ "» с учётом текущих параметров."},
             {"label": "Что мешает выполнению?", "prompt": "Проверь ограничения, подключения и возможные риски по задаче «" ~ task.title ~ "»."},
@@ -231,7 +232,7 @@
                     </div>
                     <div>
                         <dt class="ui-muted text-xs">Последний запуск</dt>
-                        <dd>{% if actions.get('latest_run') %}№{{ actions['latest_run'].run_id }}: {{ {'pending':'В очереди', 'running':'Выполняется', 'done':'Выполнено', 'failed':'Ошибка', 'cancelled':'Отменено', 'unknown':'Результат требует проверки', 'skipped':'Пропущен'}.get(actions['latest_run'].status, 'Статус уточняется') }}{% else %}Запусков не было{% endif %}</dd>
+                        <dd>{% if actions.get('latest_run') %}№{{ actions['latest_run'].run_id }}: {{ run_labels.get(actions['latest_run'].status, 'Статус уточняется') }}{% else %}Запусков не было{% endif %}</dd>
                     </div>
                     <div>
                         <dt class="ui-muted text-xs">Исполнитель</dt>

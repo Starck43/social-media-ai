@@ -271,3 +271,26 @@ async def test_periodic_retention_reduces_old_history_without_new_admission(work
         assert len((await task_run_service.list_receipts(task.id))["items"]) == 1
     async with async_session_maker() as session:
         assert (await session.get(TaskRun, receipts[0].run_id)).admitted_inputs_encrypted == ""
+
+
+async def test_completed_external_task_deadline_remains_source_owned(workspace):
+    from app.services.planner.tasks import PlannerConflict
+
+    task, _, _ = await _publish(workspace)
+    async with async_session_maker() as session, session.begin():
+        row = await session.get(Task, task.id)
+        row.recurrence_source = "calendar"
+        row.status = "done"
+        row.completed_at = datetime.now(timezone.utc)
+    with workspace.scope():
+        current = await task_service.get(task.id)
+        with pytest.raises(PlannerConflict, match="planner_source_unavailable"):
+            await task_service.reschedule(
+                task.id,
+                TaskReschedule(
+                    expected_version=current.version,
+                    scope="occurrence",
+                    due_at=datetime.now(timezone.utc) + timedelta(days=1),
+                    timezone="UTC",
+                ),
+            )

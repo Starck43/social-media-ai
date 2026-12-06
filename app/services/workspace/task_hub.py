@@ -504,7 +504,6 @@ async def may_edit_plan(session, row, identity) -> bool:
 
 async def card(task_id, *, perms=None, boundary="cloud"):
     """Card projection: the task summary, its receipts and its authorized actions."""
-    from app.services.task_run_admission import task_run_service
     from app.services.workspace.task_surface import canonical_task_actions
 
     async with async_session_maker() as session, session.begin():

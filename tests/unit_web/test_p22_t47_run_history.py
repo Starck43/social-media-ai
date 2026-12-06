@@ -157,3 +157,12 @@ def test_browser_progress_polling_updates_without_reloading_editor():
             assert history.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
             page.close()
         browser.close()
+
+
+def test_latest_run_summary_and_dock_context_use_russian_status():
+    ctx = _detail_ctx()
+    ctx["actions"]["latest_run"] = {"run_id": 1, "status": "pending"}
+    soup = BeautifulSoup(_templates().get_template("web/task_hub_detail.html").render(**ctx), "html.parser")
+    context = json.loads(soup.select_one("[data-dock-context-data]").string)
+    assert context["summary"].endswith("последний запуск: В очереди")
+    assert "pending" not in soup.get_text()

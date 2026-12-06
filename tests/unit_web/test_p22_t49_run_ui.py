@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from bs4 import BeautifulSoup
 
 from app.web.deps import human_datetime
-from app.web.task_progress import run_waiting_reason
 from tests.unit_web.test_p22_t41_task_edit_ux import _detail_ctx, _templates
 
 __source_only__ = True
@@ -25,6 +24,8 @@ def test_pills_are_inside_heading_with_retry_form_and_target_binding():
 
 
 def test_waiting_reason_distinguishes_queue_from_started_retry_and_localizes_time():
+    from app.web.task_progress import run_waiting_reason
+
     now = datetime.now(timezone.utc)
     run = SimpleNamespace(status="pending", result=None)
     job = SimpleNamespace(attempts=0, started_at=None, run_at=now - timedelta(minutes=5))

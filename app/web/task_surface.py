@@ -449,17 +449,22 @@ async def task_hub_run(
     task_id: int = Path(gt=0),
     expected_revision: int = Form(..., gt=0),
     request_key: str = Form(..., min_length=1, max_length=128),
+    replace_run_id: int | None = Form(None, gt=0),
 ):
     form = await request.form()
     _form_checked(request, form)
     from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 
     try:
-        run = await task_run_service.admit_manual(task_id, expected_revision=expected_revision, request_key=request_key)
+        run = await task_run_service.admit_manual(
+            task_id, expected_revision=expected_revision, request_key=request_key, replace_run_id=replace_run_id
+        )
     except PermissionError:
         raise HTTPException(403, "Run denied") from None
     except (PlannerUnavailable, PlannerConflict, TaskRunAdmissionError, ValueError):
-        raise HTTPException(409, "Запуск недоступен; обновите страницу") from None
+        raise HTTPException(
+            409, "Повтор недоступен: запуск уже начат или изменился. Обновите страницу и проверьте историю."
+        ) from None
     add_flash(request, "success", f"Запуск №{getattr(run, 'run_id', '')} принят")
     return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
 

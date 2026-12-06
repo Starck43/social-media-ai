@@ -78,11 +78,15 @@
         {% for run in runs_24h %}
         <article class="today-run-card">
             <div class="today-run-meta">
-                <span>{{ run.source_label or run.origin_label }}</span>
+                <span>{{ run.source_label or run.origin_label }} · Запусков: {{ run.attempts|default(1) }}</span>
                 <span>{{ run.at|human_dt(tz=_tz) if run.at else '' }}</span>
             </div>
             <a href="/web/tasks/{{ run.task_id }}?run_id={{ run.run_id }}#run-{{ run.run_id }}" class="today-run-title hover:underline">{{ run.title }}</a>
             <div class="today-run-sub">{% if run.scenario %}Сценарий · {{ run.scenario }}{% else %}{{ run.origin_label or 'Сбор данных' }}{% endif %}</div>
+            {% if run.waiting_reason|default('') %}
+            <p class="today-run-sub">{{ run.waiting_reason }}</p>
+            <a class="today-run-sub hover:underline" href="/web/tasks/{{ run.task_id }}?tab=manage#task-actions-heading">Причина и действия →</a>
+            {% endif %}
             {% if run.observed is not none %}
             <div class="today-run-metric"><strong>{{ run.observed }}</strong></div>
             {% endif %}

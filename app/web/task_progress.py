@@ -274,6 +274,26 @@ CANONICAL_STATUS_LABELS = {
 }
 
 
+def run_waiting_reason(run, job=None, *, now=None):
+    """Only observed queue facts; never infer that a worker is stopped from silence."""
+    current = now or datetime.now(timezone.utc)
+    if run.status == "skipped":
+        return "Эта попытка пропущена: предыдущий запуск ещё не завершён. Откройте задачу и проверьте его состояние."
+    if run.status == "cancelled" and (run.result or {}).get("reason") == "superseded":
+        return "Отменён: заменён новым ручным запуском."
+    if run.status == "unknown":
+        return "Результат предыдущей попытки не подтверждён. Перед повтором требуется проверить её результат."
+    if run.status != "pending":
+        return ""
+    if job is None:
+        return "Запуск ожидает обработки, но запись обработчика недоступна. Обновите страницу или обратитесь к администратору."
+    if getattr(job, "attempts", 0) or getattr(job, "started_at", None) is not None:
+        return "Обработчик уже начинал выполнение и ожидает повторной попытки. Автоматическую попытку нельзя безопасно заменить новым запуском."
+    if job.run_at > current:
+        return "Запуск поставлен в очередь на назначенное время."
+    return "Запуск в очереди: обработчик ещё не принял его. При длительном ожидании проверьте работу обработчика; можно повторить запуск вручную."
+
+
 def canonical_run_progress(run, job=None):
     """Use the run's pinned steps, never the task's subsequently edited plan."""
     import json
@@ -290,6 +310,7 @@ def canonical_run_progress(run, job=None):
         "status_label": label,
         "effective_at": run.effective_at,
         "scheduled": run.trigger_id is not None,
+        "waiting_reason": run_waiting_reason(run, job),
         "phases": [],
         "live": run.status in {"pending", "running"},
     }

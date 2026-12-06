@@ -257,6 +257,9 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(required, auto_tpl)
         self.assertIn("bindVkCityLookup", js)
         self.assertIn("/web/tasks/vk-cities", js)
+        # Phrase preview must use the same «Типы источников» scope as the task.
+        self.assertIn('input[name="source_types"]:checked', js)
+        self.assertIn('params.append("source_types", input.value)', js)
 
 
 

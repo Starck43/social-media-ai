@@ -851,14 +851,17 @@ async def task_hub_discovery(
     city: str = Query("", max_length=120),
     city_id: int | None = Query(None, gt=0),
     kinds: list[str] | None = Query(None),
+    source_types: list[str] | None = Query(None),
     limit: int = Query(10, ge=1, le=1000),
 ):
     from app.services.collection.population import PopulationError
-    from app.web.task_editor import editor_discovery
+    from app.web.task_editor import discovery_kinds_from_source_types, editor_discovery
 
     if not _can(request, "plannertask"):
         raise HTTPException(403, "forbidden")
     resolved_kinds = kinds if isinstance(kinds, list) else None
+    if resolved_kinds is None and isinstance(source_types, list) and source_types:
+        resolved_kinds = discovery_kinds_from_source_types(source_types)
     resolved_limit = limit if isinstance(limit, int) else 10
     try:
         if resolved_kinds is None and resolved_limit == 10:

@@ -83,6 +83,19 @@ def _discovery_flags(selected_types: list[str]) -> tuple[bool, bool]:
     return people, communities
 
 
+def discovery_kinds_from_source_types(selected_types: list[str]) -> list[str] | None:
+    """Translate the wizard's source-type checkboxes into population search kinds.
+
+    A task limited to «Группа»/«Публичная страница» must not get personal VK
+    profiles in a phrase preview either. `None` keeps the editor's default (both
+    kinds), which is what an empty or non-people/community selection means.
+    """
+    people, communities = _discovery_flags(selected_types)
+    if people and communities:
+        return None
+    return [kind for kind, enabled in (("person", people), ("community", communities)) if enabled]
+
+
 def _normalize_username(raw: str) -> str:
     value = raw.strip().lstrip("@")
     for prefix in (

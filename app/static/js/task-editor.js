@@ -613,6 +613,11 @@ function bindDiscovery(form) {
         const params = new URLSearchParams({
             queries, queries_match: field("queries_match").value, city: field("city").value,
         });
+        // Preview with the same scope the task will collect: a «Группа»-only task
+        // must not show personal VK profiles in the phrase matches.
+        for (const input of form.querySelectorAll('input[name="source_types"]:checked')) {
+            if (!input.disabled) params.append("source_types", input.value);
+        }
         if (source) params.set("source_id", source.value);
         if (field("city_id").value) params.set("city_id", field("city_id").value);
         try {

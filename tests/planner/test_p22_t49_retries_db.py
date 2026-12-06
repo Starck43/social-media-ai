@@ -13,7 +13,6 @@ from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
-from app.services.workspace.task_run_window import grouped_run_window
 from tests.jobs.test_p22_t04_run_admission_db import _publish
 from tests.planner.test_p22_t41_task_pause_and_assignees_db import p22_t41_client
 
@@ -22,6 +21,8 @@ pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
 async def test_group_before_limit_and_prefer_pending_over_later_skips(workspace):
+    from app.services.workspace.task_run_window import grouped_run_window
+
     with workspace.scope():
         task, ref, _ = await _publish(workspace)
         first = await task_run_service.admit_manual(task.id, expected_revision=ref.revision, request_key="first")

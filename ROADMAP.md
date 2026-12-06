@@ -46,8 +46,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 ### Priority P2
 
-- [P22-T49](docs/tasks/p22-t49.md) Group dashboard runs and explain/retry queued scenarios — **READY** (awaiting independent verdict) · Codex · `codex resume 01a24839-e318-73e2-9475-5d119c98271c` · `P2` · `C4`
-
 - [P22-T48](docs/tasks/p22-t48.md) Source management from settings and the task wizard — **IN_PROGRESS** · OpenCode · — · `P2` · `C4`
 
 - [P2-T09](docs/tasks/p2-t09.md) production billing verification — **TODO** (gate: production activation/cutover; not claimable before it) · unassigned · — · `P2` · `C4`

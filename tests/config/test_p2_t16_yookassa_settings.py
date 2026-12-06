@@ -16,8 +16,13 @@ from pydantic import BaseModel, Field, SecretStr, ValidationError, field_validat
 
 ROOT = Path(__file__).resolve().parents[2]
 FIELDS = {
-    "SUBSCRIPTION_PAYMENT_PROVIDER", "SUBSCRIPTION_PAYMENT_MODE", "SUBSCRIPTION_CHECKOUT_ENABLED",
-    "YOOKASSA_SHOP_ID", "YOOKASSA_SECRET_KEY", "YOOKASSA_RETURN_URL", "YOOKASSA_HTTP_TIMEOUT",
+    "SUBSCRIPTION_PAYMENT_PROVIDER",
+    "SUBSCRIPTION_PAYMENT_MODE",
+    "SUBSCRIPTION_CHECKOUT_ENABLED",
+    "YOOKASSA_SHOP_ID",
+    "YOOKASSA_SECRET_KEY",
+    "YOOKASSA_RETURN_URL",
+    "YOOKASSA_HTTP_TIMEOUT",
 }
 VALIDATORS = {"_yookassa_shop_id", "_yookassa_return_url"}
 
@@ -26,20 +31,33 @@ def settings_contract():
     tree = ast.parse((ROOT / "app/core/config.py").read_text())
     settings = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Settings")
     nodes = [
-        node for node in settings.body
+        node
+        for node in settings.body
         if (isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id in FIELDS)
         or (isinstance(node, ast.FunctionDef) and node.name in VALIDATORS)
     ]
     if len(nodes) != len(FIELDS) + len(VALIDATORS):
         raise AssertionError("Payment field/validator inventory changed; review the isolated contract")
     namespace = {
-        "__name__": "p2_t16_extracted_settings", "BaseModel": BaseModel,
-        "Field": Field, "SecretStr": SecretStr, "Literal": Literal, "field_validator": field_validator,
+        "__name__": "p2_t16_extracted_settings",
+        "BaseModel": BaseModel,
+        "Field": Field,
+        "SecretStr": SecretStr,
+        "Literal": Literal,
+        "field_validator": field_validator,
     }
-    isolated = ast.Module(body=[ast.ClassDef(
-        name="PaymentSettingsContract", bases=[ast.Name(id="BaseModel", ctx=ast.Load())],
-        keywords=[], body=nodes, decorator_list=[],
-    )], type_ignores=[])
+    isolated = ast.Module(
+        body=[
+            ast.ClassDef(
+                name="PaymentSettingsContract",
+                bases=[ast.Name(id="BaseModel", ctx=ast.Load())],
+                keywords=[],
+                body=nodes,
+                decorator_list=[],
+            )
+        ],
+        type_ignores=[],
+    )
     exec(compile(ast.fix_missing_locations(isolated), "<p2-t16-field-contract>", "exec"), namespace)
     return namespace["PaymentSettingsContract"]
 
@@ -79,15 +97,27 @@ class YooKassaSettingsContractTests(unittest.TestCase):
                 self.Settings(YOOKASSA_SHOP_ID=value)
 
     def test_allowed_return_urls(self):
-        for value in ("https://example.com/settings", "https://example.com:443/return",
-                      "https://example.com:8443/return?status=pending"):
+        for value in (
+            "https://example.com/settings",
+            "https://example.com:443/return",
+            "https://example.com:8443/return?status=pending",
+        ):
             with self.subTest(value=value):
                 self.assertEqual(self.Settings(YOOKASSA_RETURN_URL=value).YOOKASSA_RETURN_URL, value)
 
     def test_unsafe_return_urls_rejected(self):
-        for value in ("http://example.com", "//example.com", "https:///missing", "https://user:pass@example.com",
-                      "https://example.com/#token", "https://example.com:99999/return", "https://example.com:80",
-                      "https://example.com/a b", "https://example.com/a\nb", "javascript:alert(1)"):
+        for value in (
+            "http://example.com",
+            "//example.com",
+            "https:///missing",
+            "https://user:pass@example.com",
+            "https://example.com/#token",
+            "https://example.com:99999/return",
+            "https://example.com:80",
+            "https://example.com/a b",
+            "https://example.com/a\nb",
+            "javascript:alert(1)",
+        ):
             with self.subTest(value=value), self.assertRaises(ValidationError):
                 self.Settings(YOOKASSA_RETURN_URL=value)
 

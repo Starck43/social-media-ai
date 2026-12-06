@@ -1225,7 +1225,11 @@ async def list_triaged_threads(
         if len(thread_ids) > 100 or any(not _positive_int(tid) for tid in thread_ids):
             raise ValueError("thread_ids must contain at most 100 positive ids")
         if not thread_ids:
-            return {"items": [], "counts_by_category": {cat: 0 for cat in TRIAGE_CATEGORIES}, "skipped_revoked_connections": 0}
+            return {
+                "items": [],
+                "counts_by_category": {cat: 0 for cat in TRIAGE_CATEGORIES},
+                "skipped_revoked_connections": 0,
+            }
     stmt = select(MessageThread).where(MessageThread.tenant_id == tenant_id)
     if thread_ids is not None:
         stmt = stmt.where(MessageThread.id.in_(thread_ids))

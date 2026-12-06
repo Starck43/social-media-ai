@@ -76,13 +76,7 @@ async def communications_page(
     norm_triage_cat = triage_category if triage_category in TRIAGE_CATEGORIES else None
     can_connect_messages = hasattr(request, "state") and perms_can(request, "source", "create")
     inbox_filter_active = bool(
-        norm_triage_cat
-        or channel
-        or contact_id
-        or is_read is not None
-        or q
-        or before_id
-        or is_archived is not None
+        norm_triage_cat or channel or contact_id or is_read is not None or q or before_id or is_archived is not None
     )
 
     if current_tenant_id() is not None:

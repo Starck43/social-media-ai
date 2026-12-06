@@ -199,7 +199,6 @@ async def test_inbox_detail_query_is_tenant_fenced(monkeypatch):
     assert "message_threads.id = 7" in sql
 
 
-
 def test_inbox_unavailable_message_hides_external_url_and_body():
     message = NS(
         id=9,

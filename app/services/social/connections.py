@@ -183,11 +183,7 @@ class ConnectionStatus:
             return ""
         if self.platform == "telegram":
             return "/settings/telegram-accounts/workspace"
-        return (
-            f"/connections/{self.platform}/authorize?next=/sources"
-            if self.is_oauth
-            else "/settings?tab=connections"
-        )
+        return f"/connections/{self.platform}/authorize?next=/sources" if self.is_oauth else "/settings?tab=connections"
 
 
 def _utc(value: Optional[datetime]) -> Optional[datetime]:

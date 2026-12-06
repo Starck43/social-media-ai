@@ -244,15 +244,15 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
             'data-task-step="period"',
             'data-task-step="scenario"',
             'data-task-step="schedule"',
-            'data-vk-city-box',
-            'data-vk-city-lookup',
+            "data-vk-city-box",
+            "data-vk-city-lookup",
             'data-vk-cities-endpoint="/web/tasks/vk-cities"',
             'name="city_id"',
             'id="task-queries"',
             'name="digest"',
             'name="source_types"',
-            'task-editor-sources-card',
-            'legacy_schedule_block',
+            "task-editor-sources-card",
+            "legacy_schedule_block",
         ):
             self.assertIn(required, auto_tpl)
         self.assertIn("bindVkCityLookup", js)
@@ -262,14 +262,12 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('params.append("source_types", input.value)', js)
         # Missing access is fixed at the point of need, not only in settings.
         self.assertIn("data-vk-connect", auto_tpl)
-        self.assertIn('/connections/vk/authorize', auto_tpl)
+        self.assertIn("/connections/vk/authorize", auto_tpl)
         self.assertIn('data.code === "population_auth_required"', js)
         self.assertIn('connect.href = "/connections/vk/authorize"', js)
         progress_tpl = (ROOT / "app/web/templates/web/task_run_progress.html").read_text(encoding="utf-8")
         self.assertIn('"/connections/vk/authorize"', progress_tpl)
         self.assertIn('"population_auth_required"', progress_tpl)
-
-
 
     def test_no_raw_cron_or_search_everywhere_and_concise_task_schedules(self):
         auto_tpl = (ROOT / "app/web/templates/web/_task_editor_automation.html").read_text(encoding="utf-8")
@@ -338,12 +336,16 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
             or (isinstance(node, ast.Assign) and any(getattr(t, "id", "") in assign_names for t in node.targets))
         ]
         import re as _re
+
         class _FakeST:
             def __init__(self, v):
                 self.db_value = v
+
             def __repr__(self):
                 return self.db_value
+
         _all_st = {v: _FakeST(v) for v in ("user", "group", "public", "page", "event", "search", "channel")}
+
         class _FakeSourceType:
             USER = _all_st["user"]
             GROUP = _all_st["group"]
@@ -351,9 +353,11 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
             PAGE = _all_st["page"]
             EVENT = _all_st["event"]
             SEARCH = _all_st["search"]
+
             @classmethod
             def get_by_value(cls, val):
                 return _all_st.get(val)
+
         scope = {
             "re": _re,
             "SourceType": _FakeSourceType,
@@ -375,9 +379,10 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scope["_discovery_flags"]([]), (True, True))
 
         # Verify social_plan code allows selected sources with empty queries even when city is present
-        self.assertIn('if platform == "vk" and queries and (form.get("city", "").strip() or form.get("city_id")):', te_src)
+        self.assertIn(
+            'if platform == "vk" and queries and (form.get("city", "").strip() or form.get("city_id")):', te_src
+        )
         self.assertIn('elif platform == "vk" and not queries and (global_search or has_anchor):', te_src)
-
 
     def test_draft_persistence_and_repeated_source_types_wiring(self):
         drafts_path = ROOT / "app/services/task_editor_drafts.py"
@@ -395,7 +400,9 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         from collections.abc import Mapping as _Mapping
 
         scope = {"json": _json, "Mapping": _Mapping}
-        exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), str(drafts_path), "exec"), scope)
+        exec(
+            compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), str(drafts_path), "exec"), scope
+        )
 
         class _MultiForm(dict):
             def __init__(self, items):
@@ -528,7 +535,9 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
             "app.models": _mod("app.models", PersonalBillingAccount=object(), User=object()),
         }
         with patch.dict(sys.modules, fake_mods_owner):
-            payer = await validate_plan_payer(SimpleNamespace(get=AsyncMock(), scalar=AsyncMock(return_value=None)), plan_llm, 42)
+            payer = await validate_plan_payer(
+                SimpleNamespace(get=AsyncMock(), scalar=AsyncMock(return_value=None)), plan_llm, 42
+            )
         self.assertEqual(payer, 42)
 
         # 2. Superuser with PERSONAL_BILLING_ENABLED=True -> returns principal_id without blocking
@@ -555,13 +564,16 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Анализ оплачивается из вашего аккаунта", auto_tpl)
         self.assertIn('"pay_with_own_account": bool(scenario_id),', te_src)
 
-        self.assertIn("{% if not embedded_editor and editing_task and not compose_editor and editing_task.title %}", qc_tpl)
+        self.assertIn(
+            "{% if not embedded_editor and editing_task and not compose_editor and editing_task.title %}", qc_tpl
+        )
 
         self.assertNotIn("x-data=", sched_tpl)
         self.assertIn("data-schedule-builder", sched_tpl)
         self.assertIn("data-sched-preset=", sched_tpl)
         self.assertIn("data-sched-day=", sched_tpl)
         self.assertIn("initTaskScheduleBuilders", sched_js)
+
 
 if __name__ == "__main__":
     unittest.main()

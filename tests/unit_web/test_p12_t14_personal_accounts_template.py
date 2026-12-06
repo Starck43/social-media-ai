@@ -44,9 +44,7 @@ def test_states_are_strict_accessible_and_do_not_imply_provider_health(mode):
     assert "не завершает сессию на стороне Telegram" in html
     assert any(tag == "a" and a.get("href") == "/settings/telegram-accounts" for tag, a in doc.tags)
     assert not any(tag == "img" for tag, _ in doc.tags)
-    forms = [
-        (a, fields) for a, fields in doc.forms if a.get("action", "").startswith("/settings/telegram-accounts/")
-    ]
+    forms = [(a, fields) for a, fields in doc.forms if a.get("action", "").startswith("/settings/telegram-accounts/")]
     assert len(forms) == (1 if mode in {"active", "reauth", "unsafe"} else 0)
     for form, fields in forms:
         assert form["method"] == "post" and form["action"].endswith("/12/revoke")

@@ -25,7 +25,9 @@ def test_cleaned_draft_renders_its_controls_selected():
     """The stored value is what the editor form checks, not an English flag."""
     from app.web.deps import templates
 
-    fields = clean_fields({"digest": True, "source_types": ["user", "group"], "search_everywhere": True, "scenario_id": 9})
+    fields = clean_fields(
+        {"digest": True, "source_types": ["user", "group"], "search_everywhere": True, "scenario_id": 9}
+    )
     html = templates.env.get_template("web/_task_editor_automation.html").render(
         values=fields,
         task_type="social",

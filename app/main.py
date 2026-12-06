@@ -24,8 +24,8 @@ from starlette.websockets import WebSocket
 from app.admin.csrf import AdminCSRFMiddleware, CSRFTokenManager
 from app.admin.scope import AdminScopeMiddleware
 from app.api.v1 import entry
-from app.api.v2 import tasks as work_tasks
 from app.api.v1.conventions import BUSINESS_TAGS, openapi_options
+from app.api.v2 import tasks as work_tasks
 from app.core.api_scope import ApiScopeMiddleware
 from app.core.config import settings
 from app.core.database import async_engine, init_db
@@ -235,6 +235,7 @@ async def legacy_app_prefix(request: Request, call_next):
 @app.get("/", tags=["Root"])
 async def root():
     return RedirectResponse("/web/")
+
 
 # "/" is served by the dashboard route in the web router; the old /app/ redirect
 # would now be a self-loop.

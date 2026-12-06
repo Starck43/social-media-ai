@@ -199,8 +199,7 @@ async def test_destination_requires_fresh_planner_visibility(monkeypatch):
 
     monkeypatch.setattr(tasks.planner_service, "get", AsyncMock(return_value=SimpleNamespace(id=11)))
     assert (
-        await service.destination(SimpleNamespace(tenant_id=7, related_entity_id=19), 3)
-        == "/planner/11/edit#reminders"
+        await service.destination(SimpleNamespace(tenant_id=7, related_entity_id=19), 3) == "/planner/11/edit#reminders"
     )
     tasks.planner_service.get.side_effect = PermissionError
     assert await service.destination(SimpleNamespace(tenant_id=7, related_entity_id=19), 3) is None

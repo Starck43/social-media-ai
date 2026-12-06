@@ -32,9 +32,7 @@ def response(status, body=b"", *, headers=None):
 
 def multistatus(*rows):
     return (
-        b'<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
-        + b"".join(rows)
-        + b"</d:multistatus>"
+        b'<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">' + b"".join(rows) + b"</d:multistatus>"
     )
 
 
@@ -87,8 +85,7 @@ async def test_range_projects_only_bounded_nonrecurring_events_and_never_writes(
     report = multistatus(
         prop_response(
             "/cal/alice/work/later.ics",
-            b'<d:getetag>"later"</d:getetag>'
-            + calendar_data(event("later", "20261120T090000Z", summary="Later")),
+            b'<d:getetag>"later"</d:getetag>' + calendar_data(event("later", "20261120T090000Z", summary="Later")),
         ),
         prop_response(
             "/cal/alice/work/earlier.ics",
@@ -147,9 +144,12 @@ async def test_range_rejects_exception_set_without_returning_partial_items():
         b"END:VCALENDAR\r\n"
     )
     client = YandexCalendar(
-        "alice", "password", "/cal/alice/work/", transport=Transport(
+        "alice",
+        "password",
+        "/cal/alice/work/",
+        transport=Transport(
             [response(207, multistatus(prop_response("/cal/alice/work/series.ics", calendar_data(raw))))]
-        )
+        ),
     )
 
     result = await client.range_events(start=START, end=END)

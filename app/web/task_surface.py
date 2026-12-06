@@ -727,9 +727,7 @@ async def task_automation_editor(request: Request, task_id: int = Path(gt=0)):
     merged = {**values, **draft} if draft else values
     step = (getattr(request, "query_params", None) or {}).get("step") or "type"
     notice = "Восстановлен сохранённый черновик настройки." if draft else None
-    return await _render_create(
-        request, None, None, "cloud", None, task=task, form=merged, step=step, notice=notice
-    )
+    return await _render_create(request, None, None, "cloud", None, task=task, form=merged, step=step, notice=notice)
 
 
 @router.post("/tasks/{task_id}/automation/draft")

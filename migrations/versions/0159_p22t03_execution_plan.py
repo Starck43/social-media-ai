@@ -71,12 +71,16 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     s = settings.DB_SCHEMA
-    op.execute(sa.text(f"""DO $$ BEGIN
+    op.execute(
+        sa.text(
+            f"""DO $$ BEGIN
             LOCK TABLE "{s}".task_plan_revisions IN ACCESS EXCLUSIVE MODE;
             IF EXISTS (SELECT 1 FROM "{s}".task_plan_revisions) THEN
                 RAISE EXCEPTION 'Cannot downgrade while task plan revisions exist';
             END IF;
-            END $$"""))
+            END $$"""
+        )
+    )
     op.drop_table("task_bindings", schema=s)
     op.drop_table("task_plan_revisions", schema=s)
     op.drop_constraint("uq_source_tenant_id", "sources", schema=s, type_="unique")

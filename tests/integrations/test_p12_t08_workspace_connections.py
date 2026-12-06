@@ -296,9 +296,7 @@ async def test_settings_routes_save_check_csrf_and_foreign_id(workspace_data, mo
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="https://test.invalid", follow_redirects=False
     ) as client:
-        assert (
-            await client.post("/settings/workspace-connections", data={**form, "_csrf": "bad"})
-        ).status_code == 403
+        assert (await client.post("/settings/workspace-connections", data={**form, "_csrf": "bad"})).status_code == 403
         for extra in (
             {"tenant_id": str(workspace_data.tenants[1].id)},
             {"imap_host": "evil"},

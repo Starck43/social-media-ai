@@ -393,7 +393,7 @@ async def preview_population(
     count = max(1, min(limit, MAX_SEARCH_PAGE))
     per_phrase = []
     limited = False
-    for query in (() if pending_city else queries):
+    for query in () if pending_city else queries:
         found = []
         for kind in kinds:
             rows = await _search_kind(

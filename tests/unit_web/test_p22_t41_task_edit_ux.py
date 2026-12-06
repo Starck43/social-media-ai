@@ -153,8 +153,8 @@ def test_p22_t41_pills_header_tabs_manage_content_and_scenario_display():
     assert '<h1 id="page-heading">#9: Проверить отклики</h1>' in html
     assert 'class="task-drawer-id"' not in html
 
-    # Interactive custom UI listboxes on Status, Priority, and Visibility (with personal class)
-    assert 'data-pill-field="status"' in html and "task-hub-status" in html
+    # P22-T47: status follows lifecycle actions; priority and visibility remain editable.
+    assert 'data-pill-field="status"' not in html and "task-hub-status" in html
     assert 'data-pill-field="priority"' in html and "task-hub-priority" in html
     assert 'data-pill-field="visibility"' in html and "task-hub-visibility" in html
     assert 'role="listbox"' in html
@@ -177,11 +177,11 @@ def test_p22_t41_pills_header_tabs_manage_content_and_scenario_display():
         "Запусков не было",
         "Ждут моего решения",
         "Решений не требуется.",
-        "Результаты и история запусков (0)",
+        "Результаты и история запусков",
         "Запусков ещё не было.",
         "Перенести задачу на завтра",
         "Приостановить задачу",
-        "Взять в работу",
+        "Возобновить задачу",
         "Завершить задачу",
         "Удалить задачу",
         "Ждём ответ заказчика",

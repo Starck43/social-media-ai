@@ -1,0 +1,23 @@
+{% from "web/_run_progress.html" import progress_bar %}
+<h3 id="task-results-card" class="task-drawer-section-label">Результаты и история запусков</h3>
+{% if receipts %}
+<ul class="task-run-history" data-live="{{ 'true' if receipts|selectattr('live')|list else 'false' }}">
+    {% for receipt in receipts %}
+    <li id="run-{{ receipt.run_id }}" class="task-run-card" data-run-state="{{ receipt.status }}">
+        <div class="task-run-card-heading">
+            <strong>{{ receipt.status_label }}</strong>
+            <time>{{ receipt.effective_at|human_dt(tz=_tz|default('UTC')) }}</time>
+        </div>
+        <p class="task-editor-meta">{{ 'По расписанию' if receipt.scheduled else 'Ручной запуск' }}</p>
+        <div class="task-run-phases">
+        {% for phase in receipt.phases %}
+            <section class="task-run-phase" data-phase="{{ phase.key }}">
+                {{ progress_bar(phase.label, state=phase.state, percent=phase.percent, processed=phase.processed if phase.total is not none else none, total=phase.total, note=phase.note) }}
+                {% if phase.processed is not none and phase.total is none %}<p class="task-editor-meta">Обработано записей: {{ phase.processed }}</p>{% endif %}
+            </section>
+        {% endfor %}
+        </div>
+    </li>
+    {% endfor %}
+</ul>
+{% else %}<p class="task-editor-meta">Запусков ещё не было.</p>{% endif %}

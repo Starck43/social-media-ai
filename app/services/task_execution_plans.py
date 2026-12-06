@@ -153,7 +153,9 @@ async def validate_plan_payer(session, plan, principal_id):
         return None
     if not settings.PERSONAL_BILLING_ENABLED:
         return principal_id
-    actor = await session.get(User, principal_id)
+    from sqlalchemy.orm import selectinload
+
+    actor = await session.scalar(select(User).where(User.id == principal_id).options(selectinload(User.role)))
     if actor is not None and getattr(actor, "is_superuser", False):
         return principal_id
     if not plan.pay_with_own_account:

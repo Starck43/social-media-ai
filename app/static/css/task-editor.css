@@ -1338,3 +1338,10 @@ dialog.task-editor-dialog::backdrop {
         flex-direction: row;
     }
 }
+
+/* Bounded run history shares progress bars across both application themes. */
+.task-run-history { display:grid; gap:1rem; margin:0; padding:0; list-style:none; }
+.task-run-card { padding:1rem; border:1px solid var(--border-color, #64748b40); border-radius:var(--app-radius, .75rem); }
+.task-run-card-heading { display:flex; flex-wrap:wrap; justify-content:space-between; gap:.5rem; font-size:.875rem; }
+.task-run-card-heading time { opacity:.7; font-size:.75rem; }
+.task-run-phases { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:1.25rem; margin-top:.75rem; }

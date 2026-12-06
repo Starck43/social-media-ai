@@ -482,24 +482,39 @@ class TodayRepository:
     async def planner_tasks(self, workspace_id: int, limit: int = PROVIDER_LIMIT) -> list[Any]:
         from types import SimpleNamespace
 
+        from sqlalchemy import select
+
+        from app.core.database import async_session_maker
         from app.core.tenant_context import current_tenant_id, is_bypass
-        from app.services.planner.tasks import planner_service
+        from app.models.planner import Task
+        from app.services.planner.canonical_tasks import task_service
+        from app.services.workspace.task_queries import default_task_visibility
+        from app.types import ActionType
 
         if is_bypass() or current_tenant_id() != workspace_id:
             raise PermissionError("planner_scope_denied")
         page_limit = min(limit * 3, 100)
-        todo = await planner_service.list(limit=page_limit, status="todo")
-        in_progress = await planner_service.list(limit=page_limit, status="in_progress")
-        done = await planner_service.list(limit=page_limit, status="done")
-        # Slice active and completed separately so recently closed items never crowd out active work.
-        active = sorted(todo["items"] + in_progress["items"], key=lambda item: item.id, reverse=True)[:page_limit]
-        completed = sorted(done["items"], key=lambda item: item.id, reverse=True)[:page_limit]
-        return [SimpleNamespace(tenant_id=workspace_id, **task.model_dump()) for task in active + completed]
+        async with async_session_maker() as session, session.begin():
+            identity = await task_service.action_actor(session, ActionType.VIEW)
+            query = select(Task).where(
+                Task.tenant_id == workspace_id,
+                task_service.visibility(identity[1], identity[2]),
+                default_task_visibility(),
+            )
+            rows = []
+            for statuses in (("todo", "in_progress"), ("done",)):
+                rows.extend(
+                    await session.scalars(
+                        query.where(Task.status.in_(statuses)).order_by(Task.id.desc()).limit(page_limit)
+                    )
+                )
+            items = await task_service.project_for_actor(rows, session, identity)
+        return [SimpleNamespace(tenant_id=workspace_id, canonical_task=True, **task.model_dump()) for task in items]
 
     async def planner_schedule(self, task_id: int):
-        from app.services.planner.tasks import planner_service
+        from app.services.planner.canonical_tasks import task_service
 
-        return await planner_service.get(task_id)
+        return await task_service.get(task_id)
 
     async def followups(self, workspace_id: int, limit: int = PROVIDER_LIMIT) -> list[Any]:
         from app.models import KnowledgeSnippet
@@ -1128,7 +1143,7 @@ class TodayProjection:
                     )[:140]
                     items.append(
                         {
-                            "item_key": f"plan:planner:{self.workspace_id}:{ptask.id}",
+                            "item_key": f"plan:{'task' if getattr(ptask, 'canonical_task', False) else 'planner'}:{self.workspace_id}:{ptask.id}",
                             "kind": "planner_task",
                             "id": ptask.id,
                             "title": title,
@@ -1149,7 +1164,11 @@ class TodayProjection:
                                 )
                             ),
                             "action_label": "Открыть →",
-                            "href": f"/planner/{ptask.id}/edit",
+                            "href": (
+                                f"/web/tasks/{ptask.id}"
+                                if getattr(ptask, "canonical_task", False)
+                                else f"/planner/{ptask.id}/edit"
+                            ),
                             "chat_url": "/chat",
                             "created_at": _iso_or_empty(due_at or due_d),
                             "stale_or_unavailable": source_unavail,

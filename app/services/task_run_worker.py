@@ -91,6 +91,9 @@ async def project_job_status(session, tenant_id, run_id, job_id, status, *, code
         run.result = {**(run.result or {}), "code": code}
     if status in {"done", "failed", "cancelled", "unknown"}:
         run.checkpoint_encrypted = None
+        from app.services.task_run_history import compact_history
+
+        await compact_history(session, tenant_id, run.task_id)
 
 
 async def _locked_run(session, claim):

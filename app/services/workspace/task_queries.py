@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import Date, and_, cast, exists, func, or_, select
 
 from app.core.database import async_session_maker
 from app.models.planner import Task, TaskDecision, TaskDecisionLink, TaskTrigger
@@ -79,6 +79,22 @@ def day_bounds(timezone_name="UTC", *, now=None):
     start = datetime.combine(today, time.min, tzinfo=zone)
     end = start + timedelta(days=1)
     return today, start, end
+
+
+def default_task_visibility(*, now=None):
+    """Keep today's completions in default views, in the workspace display timezone."""
+    from app.models import Tenant
+
+    zone = func.coalesce(
+        select(Tenant.timezone).where(Tenant.id == Task.tenant_id).correlate(Task).scalar_subquery(), "UTC"
+    )
+    return or_(
+        Task.status.in_(OPEN_STATUSES),
+        and_(
+            Task.status == "done",
+            cast(func.timezone(zone, Task.completed_at), Date) == cast(func.timezone(zone, now or func.now()), Date),
+        ),
+    )
 
 
 def _open():

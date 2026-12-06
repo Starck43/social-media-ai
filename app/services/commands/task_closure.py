@@ -32,7 +32,7 @@ from app.services.task_run_triggers import task_trigger_service
 from app.types import ActionType
 
 CLOSURE_TTL_SECONDS = 600
-OPERATIONS = {"close": "done", "reopen": "todo"}
+OPERATIONS = {"close": "done", "reopen": "in_progress"}
 CLOSED_STATUSES = frozenset({"done", "cancelled"})
 TOKEN_FIELDS = 7
 
@@ -254,7 +254,8 @@ async def _arm_paused(session, identity, task, state, now):
 
 
 async def _reopen(session, identity, task, state, reactivate, now):
-    task.status, task.completed_at, task.version = "todo", None, task.version + 1
+    task.status, task.completed_at, task.version = "in_progress", None, task.version + 1
+    task.paused_at = task.paused_by_user_id = task.pause_comment_encrypted = None
     if reactivate:
         await _arm_paused(session, identity, task, state, now)
     await session.flush()

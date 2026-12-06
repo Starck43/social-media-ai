@@ -2,15 +2,16 @@
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import Date, and_, cast, func, or_, select
 
 from app.core.database import async_session_maker, with_db_session
 from app.core.permissions import get_current_user, permission_scope
 from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
 from app.models import Tenant, User
-from app.models.planner import Task
+from app.models.planner import Task, TaskRun
 from app.models.planner.task_run import TaskTrigger
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.planner.canonical_tasks import task_service
@@ -58,6 +59,46 @@ def _deactivate(trigger: TaskTrigger) -> None:
     trigger.next_due_at = None
 
 
+def schedule_cutoff(task):
+    """The task deadline is inclusive; an all-day deadline ends in its own timezone."""
+    if task.due_at is not None:
+        return task.due_at
+    if task.due_date is not None:
+        return datetime.combine(task.due_date + timedelta(days=1), time.min, ZoneInfo(task.timezone)) - timedelta(
+            microseconds=1
+        )
+    return None
+
+
+def exhausted_schedule():
+    """SQL equivalent of next_due_at > schedule_cutoff, before page/scan limits."""
+    return or_(
+        and_(Task.due_at.is_not(None), TaskTrigger.next_due_at > Task.due_at),
+        and_(
+            Task.due_date.is_not(None),
+            cast(func.timezone(Task.timezone, TaskTrigger.next_due_at), Date) > Task.due_date,
+        ),
+    )
+
+
+async def finish_exhausted_schedule(session, task, trigger, now):
+    active = await session.scalar(
+        select(TaskRun.id)
+        .where(
+            TaskRun.tenant_id == task.tenant_id,
+            TaskRun.task_id == task.id,
+            TaskRun.status.in_(("pending", "running", "unknown")),
+        )
+        .limit(1)
+    )
+    if active is not None:
+        return False
+    _deactivate(trigger)
+    task.status, task.completed_at = "done", now
+    task.version += 1
+    return True
+
+
 class TaskTriggerService:
     async def _arm_schedule(self, session, identity, task, stored) -> tuple[str, str]:
         """The validated schedule of the published revision, under launch rules."""
@@ -75,6 +116,9 @@ class TaskTriggerService:
         cron, zone = await self._arm_schedule(session, identity, task, stored)
         if trigger is None or not trigger.enabled or trigger.revision != stored.revision:
             due = _next_occurrence(cron, zone, now)
+            cutoff = schedule_cutoff(task)
+            if cutoff is not None and due > cutoff:
+                raise ExecutionPlanError("schedule_deadline_elapsed")
             if trigger is None:
                 trigger = TaskTrigger(tenant_id=task.tenant_id, task_id=task.id)
                 session.add(trigger)
@@ -84,6 +128,9 @@ class TaskTriggerService:
             trigger.timezone_name = zone
             trigger.enabled = True
             trigger.next_due_at = due
+            task.version += 1
+        if task.status != "in_progress":
+            task.status = "in_progress"
             task.version += 1
         return trigger
 
@@ -150,10 +197,11 @@ class TaskTriggerService:
         async with async_session_maker() as session:
             rows = await session.execute(
                 select(TaskTrigger.id, TaskTrigger.task_id, TaskTrigger.principal_id, TaskTrigger.next_due_at)
+                .join(Task, and_(Task.tenant_id == TaskTrigger.tenant_id, Task.id == TaskTrigger.task_id))
                 .where(
                     TaskTrigger.tenant_id == tenant_id,
                     TaskTrigger.enabled.is_(True),
-                    TaskTrigger.next_due_at <= now,
+                    or_(TaskTrigger.next_due_at <= now, exhausted_schedule()),
                 )
                 .order_by(TaskTrigger.next_due_at, TaskTrigger.id)
             )
@@ -176,6 +224,10 @@ class TaskTriggerService:
                     type(exc).__name__,
                 )
                 stats["failed"] += 1
+        from app.services.task_run_history import compact_tenant_history
+
+        async with async_session_maker() as session, session.begin():
+            await compact_tenant_history(session, tenant_id)
         return stats
 
     async def _consume(self, session, tenant_id: int, observed: _DueTrigger, now: datetime) -> str | None:
@@ -232,6 +284,7 @@ class TaskTriggerService:
         if (
             task.deleted_at is not None
             or task.status in {"done", "cancelled"}
+            or task.paused_at is not None
             or stored is None
             or stored.revision != trigger.revision
             or not principal_authorized
@@ -240,6 +293,13 @@ class TaskTriggerService:
             _deactivate(trigger)
             logger.info("canonical_trigger_deactivated tenant_id=%s trigger_id=%s", tenant_id, trigger.id)
             return "failed"
+
+        cutoff = schedule_cutoff(task)
+        if cutoff is not None and observed.occurrence_at > cutoff:
+            await finish_exhausted_schedule(session, task, trigger, now)
+            return None
+        if observed.occurrence_at > now:
+            return None
 
         try:
             following = _next_occurrence(trigger.cron_expression, trigger.timezone_name, now)

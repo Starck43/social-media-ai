@@ -234,8 +234,6 @@ async def task_hub_edit(
             sharing["visibility"] = visibility
         if "assignee_id" in form:
             sharing["assignee_id"] = int(assignee_id) if assignee_id.strip() else None
-        if status in {"todo", "in_progress"}:
-            sharing["status"] = status
         collaborator_ids = _parse_collaborator_ids(form)
         if collaborator_ids and sharing.get("visibility") == "private":
             raise ValueError("collaborators_require_shared_visibility")
@@ -324,7 +322,7 @@ async def task_hub_quick_field(
         "priority": PRIORITY_LABELS,
         "visibility": VISIBILITY_LABELS,
     }
-    if field == "status" and value not in {"todo", "in_progress"}:
+    if field == "status":
         return JSONResponse({"error": "Недопустимый статус для быстрого переключения."}, status_code=422)
     if value not in allowed[field]:
         return JSONResponse({"error": "Недопустимое значение."}, status_code=422)
@@ -1611,7 +1609,7 @@ async def task_compose_post(request: Request, task_id: int = Path(gt=0)):
 async def task_hub_quick_action(
     request: Request,
     task_id: int = Path(gt=0),
-    operation: Literal["close", "postpone", "start", "todo", "cancel"] = Form(...),
+    operation: Literal["close", "postpone", "start", "resume", "todo", "cancel"] = Form(...),
     expected_version: int = Form(0),
     return_to: str = Form("/web/tasks"),
 ):
@@ -1715,3 +1713,16 @@ async def task_hub_closure_confirm(
         raise HTTPException(409, "Подтверждение устарело; повторите действие") from None
     add_flash(request, "success", "✓ Задача закрыта" if operation == "close" else "✓ Задача открыта заново")
     return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
+
+
+@router.get("/tasks/{task_id}/run-history", response_class=HTMLResponse)
+async def task_run_history(request: Request, task_id: int = Path(gt=0)):
+    from app.services.workspace.task_hub import run_history
+
+    try:
+        receipts = await run_history(task_id)
+    except PermissionError:
+        raise HTTPException(403, "Task unavailable") from None
+    except (PlannerUnavailable, ValueError):
+        raise HTTPException(404, "Task unavailable") from None
+    return render(request, "web/_task_run_history.html", receipts=receipts)

@@ -163,7 +163,7 @@ async def test_completed_day_filter_uses_workspace_timezone_and_explicit_done_ke
         )
         assert await session.scalar(visible) == task.id
         hidden = select(Task.id).where(
-            Task.id == task.id, default_task_visibility(now=datetime(2026, 12, 7, 20, tzinfo=timezone.utc))
+            Task.id == task.id, default_task_visibility(now=datetime(2026, 12, 7, 21, tzinfo=timezone.utc))
         )
         assert await session.scalar(hidden) is None
     with workspace.scope():

@@ -1,6 +1,6 @@
 """Bounded execution details; compact receipts retain replay protection."""
 
-from sqlalchemy import func, select
+from sqlalchemy import Text, cast, func, select
 
 from app.core.config import settings
 from app.models import Job
@@ -23,6 +23,7 @@ async def compact_history(session, tenant_id, task_id):
             )
             .order_by(TaskRun.id.desc())
             .offset(settings.TASK_RUN_HISTORY_LIMIT)
+            .limit(100)
             .with_for_update(skip_locked=True)
         )
     )
@@ -60,7 +61,7 @@ async def compact_tenant_history(session, tenant_id):
                 Job.tenant_id == tenant_id,
                 TaskRun.admitted_inputs_encrypted == "",
                 Job.status.in_(TERMINAL),
-                (Job.result.is_not(None) | Job.error.is_not(None)),
+                (cast(Job.result, Text).not_in(("null",)) | Job.error.is_not(None)),
             )
             .order_by(Job.id)
             .limit(100)

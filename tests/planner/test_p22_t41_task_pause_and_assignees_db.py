@@ -560,16 +560,13 @@ async def test_accepted_inline_plan_save_preserves_pause_and_manual_resume(
                 task_id, revision=card["task"]["run_revision"], expected_version=saved.version, enabled=True
             )
             assert (await task_hub.card(task_id))["task"]["trigger"]["enabled"] is False
-            # Taking into work resumes manual work; restoring autostart is explicit.
+            # P22-T47: resuming revalidates and restores autostart atomically.
             await task_hub.quick_action(task_id, operation="start", expected_version=saved.version)
             resumed = await task_service.get(task_id)
-            assert resumed.paused_at is None
+            assert resumed.paused_at is None and resumed.status == "in_progress"
             card = await task_hub.card(task_id)
-            assert card["task"]["trigger"]["enabled"] is False
-            await task_hub.set_schedule(
-                task_id, revision=card["task"]["run_revision"], expected_version=resumed.version, enabled=True
-            )
-            assert (await task_hub.card(task_id))["task"]["trigger"]["enabled"] is True
+            assert card["task"]["trigger"]["enabled"] is True
+            assert card["task"]["trigger"]["next_due_at"] is not None
     finally:
         await _drop_billing_account(workspace.user.id)
 

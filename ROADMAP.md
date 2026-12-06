@@ -57,7 +57,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P22-T21](docs/tasks/p22-t21.md) Budget and compact agent conversation context — **TODO** · unassigned · `codex resume 01a21254-6a51-7bb1-a259-488699b97b91` · `P2` · `C4`
 - [P22-T26](docs/tasks/p22-t26.md) Priority rules: sender standing and deadline pressure — **TODO** · unassigned · — · `P2` · `C3`
 - [P22-T43](docs/tasks/p22-t43.md) Account-first settings and removal of low-value blocks — **READY** (owner-authorized merge into `dev` `4df8baa8`) · OpenCode · `opencode resume ses_db50d9555ffecYYrjFbW31rN1q` · `P2` · `C3`
-- [P22-T44](docs/tasks/p22-t44.md) Phrase preview honours the selected source types — **IN_PROGRESS** · OpenCode · `opencode resume ses_db50d9555ffecYYrjFbW31rN1q` · `P2` · `C2`
+- [P22-T44](docs/tasks/p22-t44.md) Phrase preview honours the selected source types — **READY** (merged into `dev` `67670aea`, audit pending) · OpenCode · `opencode resume ses_db50d9555ffecYYrjFbW31rN1q` · `P2` · `C2`
 - [P22-T42](docs/tasks/p22-t42.md) Task action menu icons and scenario-aware quick action — **IN_PROGRESS** · OpenCode · `opencode resume ses_db50d9555ffecYYrjFbW31rN1q` · `P3` · `C2`
 
 Registered tooling follow-ups (not phase work; repo-level hygiene):

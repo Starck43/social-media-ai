@@ -625,7 +625,21 @@ function bindDiscovery(form) {
             const data = await response.json();
             if (request.signal.aborted) return;
             if (!response.ok) {
-                output.textContent = data.hint || data.detail || "Поиск недоступен.";
+                output.replaceChildren();
+                const message = document.createElement("p");
+                message.textContent = data.hint || data.detail || "Поиск недоступен.";
+                output.append(message);
+                // Missing or expired personal access is fixed in one click, here
+                // rather than only in settings.
+                if (data.code === "population_auth_required" || data.code === "task_connection_owner_required") {
+                    const connect = document.createElement("a");
+                    connect.className = "task-editor-back-link";
+                    connect.href = "/connections/vk/authorize";
+                    connect.target = "_blank";
+                    connect.rel = "noopener";
+                    connect.textContent = "Подключить VK ↗";
+                    output.append(connect);
+                }
                 return;
             }
             field("city_id").value = data.city_id || "";

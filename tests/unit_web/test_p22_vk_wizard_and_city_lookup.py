@@ -260,6 +260,14 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         # Phrase preview must use the same «Типы источников» scope as the task.
         self.assertIn('input[name="source_types"]:checked', js)
         self.assertIn('params.append("source_types", input.value)', js)
+        # Missing access is fixed at the point of need, not only in settings.
+        self.assertIn("data-vk-connect", auto_tpl)
+        self.assertIn('/connections/vk/authorize', auto_tpl)
+        self.assertIn('data.code === "population_auth_required"', js)
+        self.assertIn('connect.href = "/connections/vk/authorize"', js)
+        progress_tpl = (ROOT / "app/web/templates/web/task_run_progress.html").read_text(encoding="utf-8")
+        self.assertIn('"/connections/vk/authorize"', progress_tpl)
+        self.assertIn('"population_auth_required"', progress_tpl)
 
 
 

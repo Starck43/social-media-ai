@@ -198,7 +198,9 @@
         <p class="task-editor-meta">ID города определяется через VK API (<code>database.getCities</code>) и сохраняется в параметрах задачи. Применяется при поиске по фразам.</p>
         <div class="task-editor-discovery-inline" data-vk-discovery>
             <button type="button" class="ui-control" data-discovery-check>Проверить совпадения в VK</button>
+            <a class="task-editor-back-link" href="/connections/vk/authorize" target="_blank" rel="noopener" data-vk-connect>Подключить или обновить доступ к VK ↗</a>
             <div data-discovery-result data-discovery-endpoint="/web/tasks/discovery" aria-live="polite"></div>
+            <p class="task-editor-meta">Поиск людей и сообществ идёт от имени личного аккаунта VK. Подключение откроется в новой вкладке — черновик задачи останется на месте.</p>
         </div>
     </fieldset>
     {% endif %}

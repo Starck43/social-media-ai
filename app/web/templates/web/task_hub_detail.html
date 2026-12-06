@@ -334,7 +334,7 @@
                             {{ icon('clock') }}<span>Приостановить задачу с указанием комментария</span>
                         </button>
 
-                        {% if has_scenario and ('schedule' in refs) %}
+                        {% if 'schedule' in refs %}
                         {% set schedule = actions.actions | selectattr('reference', 'equalto', 'schedule') | first %}
                         <form method="post" action="/web/tasks/{{ task.id }}/schedule/preview{{ _emb_q }}">
                             <input type="hidden" name="_csrf" value="{{ csrf }}">

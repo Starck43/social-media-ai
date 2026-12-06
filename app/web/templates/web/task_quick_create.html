@@ -9,6 +9,12 @@
 {% set automation = automation | default({'platforms': {}}) %}
 {% block title %}{{ 'Редактор задачи' if compose_editor else ('Выполнение задачи' if editing_task else 'Новая задача') }} — AI Assistant{% endblock %}
 {% block page_heading %}{{ 'Редактор задачи' if compose_editor else ('Выполнение задачи' if editing_task else 'Новая задача') }}{% endblock %}
+{% block page_actions %}
+{% if not embedded_editor %}
+{% set _page_back_href = '/web/tasks/' ~ editing_task.id if editing_task else (cancel_href | default(context.href if context else '/web/tasks')) %}
+<a class="ui-control" href="{{ _page_back_href }}">← {{ 'К задаче' if editing_task else 'Назад' }}</a>
+{% endif %}
+{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
@@ -49,14 +55,9 @@
 </div>
 {% endif %}
 <section class="task-editor task-editor--panel task-drawer-shell ui-card" aria-label="{{ 'Редактор задачи' if compose_editor else ('Выполнение задачи' if editing_task else 'Новая задача') }}" data-task-create="progressive">
-    {% if not embedded_editor or (editing_task and not compose_editor) %}
+    {% if editing_task and not compose_editor and editing_task.title %}
     <div class="task-editor-top-bar">
-        {% if not embedded_editor %}
-        <nav aria-label="Разделы задач"><a class="task-editor-back-link" href="{{ return_href }}">← {{ 'К задаче' if editing_task else 'Назад' }}</a></nav>
-        {% endif %}
-        {% if editing_task and not compose_editor and editing_task.title %}
-        <span class="task-editor-top-task" title="{{ editing_task.title }}">#{{ editing_task.id }} · {{ editing_task.title }}</span>
-        {% endif %}
+        <span class="task-editor-top-task" title="#{{ editing_task.id }} · {{ editing_task.title }}">#{{ editing_task.id }} · {{ editing_task.title }}</span>
         <span class="task-editor-draft-status" data-draft-status aria-live="polite" hidden></span>
     </div>
     {% else %}
@@ -190,12 +191,9 @@
 
             {% if editing_task and values.get('platform') in automation.platforms %}
             <div class="task-editor-step-links">
-                {% for key, label in [('sources', 'Источники и фразы'), ('period', 'Период сбора'), ('scenario', 'Сценарий')] %}
+                {% for key, label in [('sources', 'Источники и фразы'), ('period', 'Период сбора'), ('scenario', 'Сценарий'), ('schedule', 'Расписание и сводка')] %}
                 <button type="button" class="ui-control" data-task-go="{{ key }}" aria-label="Изменить: {{ label }}">{{ label }}</button>
                 {% endfor %}
-                {% if has_scenario %}
-                <button type="button" class="ui-control" data-task-go="schedule" aria-label="Изменить: Расписание и сводка">Расписание и сводка</button>
-                {% endif %}
             </div>
             {% endif %}
         </div>

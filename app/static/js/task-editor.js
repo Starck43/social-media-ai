@@ -156,11 +156,9 @@
                 { id: "sources", label: "Источники" },
                 { id: "period", label: "Период" },
                 { id: "scenario", label: "Сценарий" },
+                { id: "schedule", label: "Расписание" },
+                { id: "review", label: "Проверка" },
             ];
-            if (value("scenario_id")) {
-                seq.push({ id: "schedule", label: "Расписание" });
-            }
-            seq.push({ id: "review", label: "Проверка" });
             return seq;
         }
 
@@ -283,18 +281,15 @@
             } else {
                 schedule.hidden = false;
             }
-            const scenario = Boolean(value("scenario_id"));
-            const scenarioNext = form.querySelector('[data-task-step="scenario"] [data-task-next]');
-            const noScenarioSubmit = form.querySelector("[data-no-scenario-submit]");
-            const noScenarioNote = form.querySelector("[data-no-scenario-note]");
-            if (scenarioNext) scenarioNext.hidden = !scenario;
-            if (noScenarioSubmit) noScenarioSubmit.hidden = scenario;
-            if (noScenarioNote) noScenarioNote.hidden = scenario;
-            if (!scenario && field("schedule_type")) {
-                field("schedule_type").value = "once";
-                if (field("cron_expr")) field("cron_expr").value = "@once";
-                if (field("schedule_cron")) field("schedule_cron").value = "";
+            const isSocialTask = value("task_type") === "social";
+            const socialOnlyOpt = form.querySelector('select[name="scenario_id"] option[data-social-only-option]');
+            if (socialOnlyOpt) {
+                socialOnlyOpt.hidden = !isSocialTask;
+                socialOnlyOpt.disabled = !isSocialTask;
             }
+            const scenario = Boolean(value("scenario_id"));
+            const noScenarioNote = form.querySelector("[data-no-scenario-note]");
+            if (noScenarioNote) noScenarioNote.hidden = scenario;
             const payer = form.querySelector("[data-analysis-only]");
             payer.hidden = !scenario;
             field("pay_with_own_account").disabled = !scenario;
@@ -409,7 +404,7 @@
                 target = "mail";
             }
             if (active === "review" && !button.hasAttribute("data-task-next") && button.classList.contains("task-editor-back")) {
-                target = value("task_type") === "mail" ? "mail" : (value("scenario_id") ? "schedule" : "scenario");
+                target = value("task_type") === "mail" ? "mail" : "schedule";
             }
             hasUserInteracted = true;
             showStep(target);

@@ -1085,11 +1085,12 @@ dialog.task-editor-dialog::backdrop {
 
 .task-editor-top-bar {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: .55rem .85rem;
-    padding-bottom: .75rem;
-    margin-bottom: 1rem;
+    flex-wrap: nowrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: .75rem 1rem;
+    padding-bottom: .85rem;
+    margin-bottom: 1.1rem;
     border-bottom: 1px solid var(--color-border);
 }
 
@@ -1117,18 +1118,19 @@ dialog.task-editor-dialog::backdrop {
 }
 
 .task-editor-top-task {
-    font-size: .8125rem;
-    font-weight: 500;
-    color: var(--color-text-secondary);
-    padding-inline-start: .75rem;
-    border-left: 1px solid var(--color-border);
-    max-width: 26rem;
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 1.0625rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--color-text);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
 .task-editor-draft-status {
+    flex: 0 0 auto;
     margin-inline-start: auto;
     font-size: .75rem;
     font-weight: 500;

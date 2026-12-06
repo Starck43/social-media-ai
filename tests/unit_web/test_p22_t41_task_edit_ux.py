@@ -475,12 +475,13 @@ def test_p22_t41_browser_listbox_pills_pause_card_and_schedule_gating():
             page.locator('input[name="source_ids"][value="12"]').check()
             page.locator('[data-task-step="sources"] [data-task-next]').click()
             page.locator('[data-task-step="period"] [data-task-next]').click()
-            assert page.locator('[data-task-step="scenario"] [data-task-next]').is_hidden()
-            assert page.locator("[data-no-scenario-submit]").is_visible()
-
-            # Selecting a scenario reveals "Далее" -> leads to schedule step
-            page.locator('select[name="scenario_id"]').select_option("4")
+            # Collect-only tasks (no scenario) can still proceed to schedule step
             assert page.locator('[data-task-step="scenario"] [data-task-next]').is_visible()
+            assert page.locator('[data-analysis-only]').is_hidden()
+
+            # Selecting a scenario reveals analysis payment option and leads to schedule step
+            page.locator('select[name="scenario_id"]').select_option("4")
+            assert page.locator('[data-analysis-only]').is_visible()
             page.locator('[data-task-step="scenario"] [data-task-next]').click()
             assert page.locator('[data-task-step="schedule"]').is_visible()
 

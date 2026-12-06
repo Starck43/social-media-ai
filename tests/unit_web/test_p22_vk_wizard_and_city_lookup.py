@@ -459,5 +459,34 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("saveServerDraft", js)
         self.assertIn("clearSessionDraft", js)
 
+    def test_header_without_inline_back_link_collect_only_schedule_and_clean_review(self):
+        qc_tpl = (ROOT / "app/web/templates/web/task_quick_create.html").read_text(encoding="utf-8")
+        auto_tpl = (ROOT / "app/web/templates/web/_task_editor_automation.html").read_text(encoding="utf-8")
+        detail_tpl = (ROOT / "app/web/templates/web/task_hub_detail.html").read_text(encoding="utf-8")
+        css = (ROOT / "app/static/css/task-editor.css").read_text(encoding="utf-8")
+        js = (ROOT / "app/static/js/task-editor.js").read_text(encoding="utf-8")
+        te_src = (ROOT / "app/web/task_editor.py").read_text(encoding="utf-8")
+
+        # 1. Card header has no "К задаче" link before the title; back link lives in page_actions outside card
+        self.assertIn("{% block page_actions %}", qc_tpl)
+        top_bar_section = qc_tpl.split('<div class="task-editor-top-bar">')[1].split("</div>")[0]
+        self.assertNotIn("К задаче", top_bar_section)
+        self.assertIn("task-editor-top-task", top_bar_section)
+        self.assertNotIn("max-width: 26rem", css)
+        self.assertIn("flex: 1 1 auto;", css)
+
+        # 2. Collect-only tasks can still configure schedule & social-only option is gated by task_type
+        self.assertIn("data-social-only-option", auto_tpl)
+        self.assertNotIn("data-no-scenario-submit", auto_tpl)
+        self.assertNotIn("Без сценария расписание и сводка не требуются", auto_tpl)
+        self.assertIn('{ id: "schedule", label: "Расписание" }', js)
+        self.assertIn("socialOnlyOpt.disabled = !isSocialTask", js)
+        self.assertIn("{% if 'schedule' in refs %}", detail_tpl)
+
+        # 3. Review step hides internal L1/L2 service-key jargon; VK Source rows default to auto mode
+        self.assertNotIn("Поиск по людям и сообществам недоступен с сервисным подключением", auto_tpl)
+        self.assertIn('params={"mode": "auto"}', te_src)
+        self.assertIn('params={"query": queries[0], "mode": "auto"}', te_src)
+
 if __name__ == "__main__":
     unittest.main()

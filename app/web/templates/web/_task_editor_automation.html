@@ -234,10 +234,10 @@
 </section>
 
 <section data-task-step="scenario" class="task-editor-step">
-    {{ step_header("Сценарий анализа", "Можно только собрать публикации или сразу запустить обработку по сценарию.") }}
+    {{ step_header("Сценарий анализа", "Выберите сценарий для анализа публикаций или оставьте только сбор — расписание задаётся на следующем шаге.") }}
     <label class="task-editor-label">Сценарий
         <select class="ui-control task-editor-input" name="scenario_id">
-            <option value="">Только собрать публикации</option>
+            <option value="" data-social-only-option>Только собрать публикации</option>
             {% for id, name in automation.scenarios %}
             <option value="{{ id }}" {% if values.get('scenario_id', '')|string == id|string %}selected{% endif %}>{{ name }}</option>
             {% endfor %}
@@ -256,13 +256,10 @@
     </details>
     {% endif %}
     <label class="task-editor-choice" data-analysis-only><input type="checkbox" name="pay_with_own_account" value="yes" {% if values.get('pay_with_own_account') == 'yes' %}checked{% endif %}> Оплачивать анализ из моего аккаунта</label>
-    <p class="task-editor-meta" data-no-scenario-note>Без сценария расписание и сводка не требуются — можно сразу проверить и сохранить настройки.</p>
+    <p class="task-editor-meta" data-no-scenario-note>Без сценария задача только соберёт публикации по выбранным источникам и расписанию.</p>
     <footer class="task-editor-footer task-editor-footer--split">
         {{ back_step("period") }}
-        <div class="task-editor-footer-actions">
-            {{ next_step("schedule") }}
-            <button class="ui-button ui-button-primary" type="submit" name="intent" value="preview" data-no-scenario-submit hidden>{{ 'Проверить настройки' if editing_task else 'Сохранить задачу и проверить настройки' }}</button>
-        </div>
+        {{ next_step("schedule") }}
     </footer>
 </section>
 
@@ -307,8 +304,8 @@
     <dl class="task-editor-facts">
         <div><dt>Источники</dt><dd>{{ plan_preview.sources | join(', ') }}</dd></div>
         {% if plan_preview.queries %}<div><dt>Что искать</dt><dd>{{ plan_preview.queries | join(', ') }}</dd></div>{% endif %}
-        {% if plan_preview.discovery.queries %}
-        <div><dt>Люди и сообщества</dt><dd>{{ 'Автоматический поиск' if plan_preview.personal_search else 'Поиск по людям и сообществам недоступен с сервисным подключением' }}{% if plan_preview.discovery.city %} · {{ plan_preview.discovery.city.name }} (VK {{ plan_preview.discovery.city.id }}){% endif %}</dd></div>
+        {% if plan_preview.discovery and plan_preview.discovery.city %}
+        <div><dt>Город</dt><dd>{{ plan_preview.discovery.city.name }} (VK ID {{ plan_preview.discovery.city.id }})</dd></div>
         {% endif %}
         {% if plan_preview.window %}
         <div><dt>Период сбора</dt><dd>{% if plan_preview.window.type == 'fixed' %}{{ plan_preview.window.start }} — {{ plan_preview.window.end }}{% else %}Последние {{ plan_preview.window.days }} дней{% endif %}</dd></div>
@@ -320,7 +317,7 @@
     {% if task_type == 'mail' %}<p class="task-editor-meta">Группировка сохранённой переписки; свежесть данных отображается в результате. Это не проверка новых писем.</p>{% endif %}
     <p class="task-editor-meta">{{ 'Автоматические запуски начнутся по расписанию.' if plan_preview.scheduled else 'Первый запуск можно сделать из карточки задачи.' }}</p>
     <footer class="task-editor-footer task-editor-footer--split">
-        {{ back_step("mail" if task_type == "mail" else ("schedule" if (plan_preview.scheduled or values.get('scenario_id')) else "scenario")) }}
+        {{ back_step("mail" if task_type == "mail" else "schedule") }}
         <button class="ui-button ui-button-primary" type="submit" name="intent" value="publish">{{ 'Включить расписание' if plan_preview.scheduled else 'Сохранить выполнение' }}</button>
     </footer>
 </section>

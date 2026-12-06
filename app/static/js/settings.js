@@ -50,7 +50,7 @@
     });
   }
 
-  const columnsFor = (width) => (width >= 840 ? 3 : width >= 560 ? 2 : 1);
+  const columnsFor = (width) => (width >= 560 ? 2 : 1);
 
   // Stable columns: a card keeps its column while filtering, resizing or expanding,
   // so an expansion never reflows the whole grid.

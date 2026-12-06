@@ -433,13 +433,11 @@ html.dark .settings-page .settings-danger {
   gap: 16px;
   align-items: start;
 }
-/* Connectors live in stable columns (filled by settings.js), so expanding one card
-   only pushes down the cards below it in the same column. */
+/* Connectors live in stable columns (filled by settings.js): two on a normal
+   screen, one on a narrow one, so expanding a card only pushes down the cards
+   below it in the same column. */
 .settings-connectors-grid[data-connector-columns="2"] {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.settings-connectors-grid[data-connector-columns="3"] {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .settings-connectors-col {
   display: flex;

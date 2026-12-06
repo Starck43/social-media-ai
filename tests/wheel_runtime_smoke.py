@@ -81,6 +81,9 @@ allowed = {
     "app.services.social",
     "app.services.social.vk_access",
     "app.services.task_plans",
+    "app.integrations",
+    "app.integrations.catalog",
+    "app.integrations.catalog.task_capabilities",
     "app.services.task_contracts",
     "app.services.task_preparation",
     "app.services.task_creation",
@@ -143,6 +146,9 @@ modules = (
     # This is a narrow import-time check for the extracted plan/contract core.
     # It does not classify all of app.agent or app.core as a particular layer.
     "app.services.task_plans",
+    "app.integrations",
+    "app.integrations.catalog",
+    "app.integrations.catalog.task_capabilities",
     "app.services.task_contracts",
     "app.services.task_preparation",
     "app.services.task_creation",

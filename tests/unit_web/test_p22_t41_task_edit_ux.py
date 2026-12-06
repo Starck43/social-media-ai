@@ -472,16 +472,16 @@ def test_p22_t41_browser_listbox_pills_pause_card_and_schedule_gating():
             page.locator('[data-task-step="type"] [data-task-next]').click()
             page.locator('input[name="platform"][value="vk"]').check()
             page.locator('[data-task-step="platform"] [data-task-next]').click()
-            page.locator('[data-task-step="queries"] [data-task-next]').click()
+            page.locator('input[name="source_ids"][value="12"]').check()
             page.locator('[data-task-step="sources"] [data-task-next]').click()
-            page.locator('[data-task-step="location"] [data-task-next]').click()
             page.locator('[data-task-step="period"] [data-task-next]').click()
-            assert page.locator('[data-task-step="scenario"] [data-task-next]').is_hidden()
-            assert page.locator("[data-no-scenario-submit]").is_visible()
-
-            # Selecting a scenario reveals "Далее" -> leads to schedule step
-            page.locator('select[name="scenario_id"]').select_option("4")
+            # Collect-only tasks (no scenario) can still proceed to schedule step
             assert page.locator('[data-task-step="scenario"] [data-task-next]').is_visible()
+            assert page.locator('[data-no-scenario-note]').is_visible()
+
+            # Selecting a scenario hides the collect-only note and leads to schedule step
+            page.locator('select[name="scenario_id"]').select_option("4")
+            assert page.locator('[data-no-scenario-note]').is_hidden()
             page.locator('[data-task-step="scenario"] [data-task-next]').click()
             assert page.locator('[data-task-step="schedule"]').is_visible()
 

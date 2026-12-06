@@ -40,7 +40,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 - [P4-T01](docs/tasks/p4-t01.md) staging operator-recovery evidence — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Deploy-gated retention rollout — **BLOCKED** · product-owner · — · `P1` · `C3`
-- [P7-T08](docs/tasks/p7-t08.md) Deploy the application to the staging (test) environment — **IN_PROGRESS** · OpenCode · `opencode resume ses_dc96302c8ffeWXZ448vRTbx2vO` · `P1` · `C4`
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 - [P22-T25](docs/tasks/p22-t25.md) Make triage a plan step, and let a thread become a task — **TODO** · unassigned · — · `P1` · `C4`
 - [P22-T28](docs/tasks/p22-t28.md) Make a disk folder a task source, not a settings-only listing — **IN_PROGRESS** · free-pi executor · `free-pi resume 01a226b6-baa7-706e-839a-82d3d0ee05a6` · `P1` · `C4`
@@ -57,6 +56,8 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P22-T20](docs/tasks/p22-t20.md) Page older chat messages and saved task conversations — **TODO** · unassigned · `codex resume 01a21254-6a51-7bb1-a259-488699b97b91` · `P2` · `C4`
 - [P22-T21](docs/tasks/p22-t21.md) Budget and compact agent conversation context — **TODO** · unassigned · `codex resume 01a21254-6a51-7bb1-a259-488699b97b91` · `P2` · `C4`
 - [P22-T26](docs/tasks/p22-t26.md) Priority rules: sender standing and deadline pressure — **TODO** · unassigned · — · `P2` · `C3`
+- [P22-T42](docs/tasks/p22-t42.md) Task action menu icons and scenario-aware quick action — **IN_PROGRESS** · OpenCode · `opencode resume ses_db50d9555ffecYYrjFbW31rN1q` · `P3` · `C2`
+- [P22-T45](docs/tasks/p22-t45.md) Connect VK where it is needed and renew the hourly token — **READY** (merged into `dev` `9927522c`, audit pending) · OpenCode · `opencode resume ses_db50d9555ffecYYrjFbW31rN1q` · `P2` · `C3`
 
 Registered tooling follow-ups (not phase work; repo-level hygiene):
 

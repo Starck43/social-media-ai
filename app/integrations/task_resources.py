@@ -121,11 +121,14 @@ async def _social_issue(session, tenant_id, actor_id, capability, selection, *, 
         if vk_access.mode == "api" and any(not getattr(settings, key, None) for key in capability.installation_keys):
             return ResolutionIssue.INSTALLATION
         check_access = check_canonical_read_access if canonical_vk else check_selected_access
+        from app.types import SourceType
+
+        vk_method = "newsfeed.search" if getattr(source, "source_type", None) == SourceType.SEARCH else "wall.get"
         decision = await check_access(
             vk_access,
             tenant_id=tenant_id,
             actor_id=actor_id,
-            required_methods=frozenset({"wall.get"}),
+            required_methods=frozenset({vk_method}),
         )
         if not decision.allowed:
             return ResolutionIssue.REAUTH if vk_access.mode == "user" else ResolutionIssue.UNAVAILABLE

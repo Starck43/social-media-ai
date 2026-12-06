@@ -9,10 +9,16 @@
 {% set automation = automation | default({'platforms': {}}) %}
 {% block title %}{{ 'Редактор задачи' if compose_editor else ('Выполнение задачи' if editing_task else 'Новая задача') }} — AI Assistant{% endblock %}
 {% block page_heading %}{{ 'Редактор задачи' if compose_editor else ('Выполнение задачи' if editing_task else 'Новая задача') }}{% endblock %}
+{% block page_actions %}
+{% if not embedded_editor %}
+{% set _page_back_href = '/web/tasks/' ~ editing_task.id if editing_task else (cancel_href | default(context.href if context else '/web/tasks')) %}
+<a class="ui-control" href="{{ _page_back_href }}">← {{ 'К задаче' if editing_task else 'Назад' }}</a>
+{% endif %}
+{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
-<script defer src="{{ static_v('js/task-schedule.js') }}"></script>
+<script src="{{ static_v('js/task-schedule.js') }}"></script>
 <script defer src="{{ static_v('js/task-editor.js') }}"></script>
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 {% endblock %}
@@ -49,16 +55,25 @@
 </div>
 {% endif %}
 <section class="task-editor task-editor--panel task-drawer-shell ui-card" aria-label="{{ 'Редактор задачи' if compose_editor else ('Выполнение задачи' if editing_task else 'Новая задача') }}" data-task-create="progressive">
-    {% if not embedded_editor %}<nav aria-label="Разделы задач"><a class="task-editor-back-link" href="{{ return_href }}">← {{ 'К задаче' if editing_task else 'Назад' }}</a></nav>{% endif %}
+    {% if not embedded_editor and editing_task and not compose_editor and editing_task.title %}
+    <div class="task-editor-top-bar">
+        <span class="task-editor-top-task" title="#{{ editing_task.id }} · {{ editing_task.title }}">#{{ editing_task.id }} · {{ editing_task.title }}</span>
+        <span class="task-editor-draft-status" data-draft-status aria-live="polite" hidden></span>
+    </div>
+    {% else %}
+    <div class="task-editor-top-bar task-editor-top-bar--compact" data-draft-bar hidden>
+        <span class="task-editor-draft-status" data-draft-status aria-live="polite" hidden></span>
+    </div>
+    {% endif %}
 
     {% if context %}
     <p class="task-editor-origin">Из <a href="{{ context.href }}">{{ 'переписки' if context.kind == 'message' else 'документа' }}</a></p>
     {% endif %}
 
     {% if form_error | default(false) %}<p class="task-editor-error" role="alert">{{ form_error }}</p>{% endif %}
-    {% if form_notice | default(false) %}<p class="task-editor-meta" role="status">{{ form_notice }}</p>{% endif %}
+    {% if form_notice | default(false) %}<p class="task-editor-notice" role="status">{{ form_notice }}</p>{% endif %}
 
-    <form method="post" action="{{ (return_href ~ ('/compose' if compose_editor else '/automation') if editing_task else '/web/tasks/new') ~ (editor_query | default('')) }}" data-task-editor data-task-id="{{ editing_task.id if editing_task else '' }}" data-initial-step="{{ edit_step | default('main', true) }}" data-task-return-card="{{ card_return_href }}"{% if human_fields %} data-track-dirty{% endif %}>
+    <form method="post" action="{{ (return_href ~ ('/compose' if compose_editor else '/automation') if editing_task else '/web/tasks/new') ~ (editor_query | default('')) }}" data-task-editor data-task-id="{{ editing_task.id if editing_task else '' }}" data-draft-endpoint="{{ '/web/tasks/' ~ editing_task.id ~ '/automation/draft' if editing_task else '' }}" data-initial-step="{{ edit_step | default('main', true) }}" data-task-return-card="{{ card_return_href }}"{% if human_fields %} data-track-dirty{% endif %}>
         {% if editing_task %}<input type="hidden" name="expected_version" value="{{ editing_task.version }}">{% endif %}
         {% if plan_preview %}<input type="hidden" name="confirmation" value="{{ plan_preview.confirmation }}">{% endif %}
         <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
@@ -176,13 +191,9 @@
 
             {% if editing_task and values.get('platform') in automation.platforms %}
             <div class="task-editor-step-links">
-                {% for key, label in [('sources', 'Источники и фразы'), ('period', 'Период сбора'), ('scenario', 'Сценарий')] %}
+                {% for key, label in [('sources', 'Источники и фразы'), ('period', 'Период сбора'), ('scenario', 'Сценарий'), ('schedule', 'Расписание и сводка')] %}
                 <button type="button" class="ui-control" data-task-go="{{ key }}" aria-label="Изменить: {{ label }}">{{ label }}</button>
                 {% endfor %}
-                {% if has_scenario %}
-                <button type="button" class="ui-control" data-task-go="schedule" aria-label="Изменить: Расписание">Расписание</button>
-                <button type="button" class="ui-control" data-task-go="digest" aria-label="Изменить: Дайджест">Дайджест</button>
-                {% endif %}
             </div>
             {% endif %}
         </div>
@@ -191,7 +202,9 @@
         {% include "web/_task_editor_automation.html" %}
         {% endif %}
 
-        <p class="task-editor-meta">{{ 'Изменения сохраняются в эту же задачу.' if editing_task else 'Дата создания сохранится автоматически. Исполнитель по умолчанию — владелец пространства.' }} Сохранение не запускает выполнение.</p>
+        {% if human_fields %}
+        <p class="task-editor-meta" data-main-hint>{{ 'Изменения сохраняются в эту же задачу.' if editing_task else 'Дата создания сохранится автоматически. Исполнитель по умолчанию — владелец пространства.' }} Сохранение не запускает выполнение.</p>
+        {% endif %}
         <p class="task-editor-error" data-assist-error role="alert" hidden></p>
 
         <div class="task-drawer-unsaved-prompt" data-unsaved-close-prompt hidden role="alertdialog" aria-label="Несохранённые изменения">

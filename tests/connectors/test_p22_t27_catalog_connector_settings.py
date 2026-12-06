@@ -611,13 +611,34 @@ class CatalogConnectorSettingsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Подключить в 1 клик", template)
 
         for cls in (
+            ".settings-connectors-hero",
+            ".settings-connectors-summary",
             ".settings-connectors-controls",
             ".settings-connector-filters",
+            ".settings-connector-search-icon",
+            ".settings-connector-pill",
             ".settings-connector-quickbar",
+            ".settings-connector-drawer--dashed",
+            ".settings-connector-tech",
             ".settings-connector-dl-row",
             ".settings-connector-plan-gate",
+            "html.dark .settings-page .settings-connector-btn--primary",
         ):
             self.assertIn(cls, css)
+        for marker in (
+            "settings-connectors-hero",
+            "settings-connectors-summary",
+            "settings-connector-search-icon",
+            "settings-connector-pill",
+            "settings-connector-drawer--dashed",
+            "settings-connector-tech",
+        ):
+            self.assertIn(marker, template)
+        yandex_tpl = (ROOT / "app/web/templates/web/_yandex_disk_connections.html").read_text()
+        mail_tpl = (ROOT / "app/web/templates/web/_mail_connections.html").read_text()
+        self.assertNotIn("<details open", yandex_tpl)
+        self.assertIn("settings-connector-drawer--dashed", yandex_tpl)
+        self.assertIn("settings-connector-drawer--dashed", mail_tpl)
         self.assertIn("data-connector-filter", js)
         self.assertIn("data-connectors-search", js)
 

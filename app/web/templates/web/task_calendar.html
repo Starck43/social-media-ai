@@ -98,7 +98,7 @@
 </dialog>
 {% endif %}
 
-{% if _page.get('items', [])|selectattr('delegable')|list %}
+{% if _cards.values()|selectattr('delegable')|list %}
 {% set task_chat_list = true %}
 {% include "web/_task_chat.html" %}
 {% endif %}

@@ -220,7 +220,7 @@ async def task_hub_edit(
     return_to: str = Form(""),
 ):
     form = await request.form()
-    _form_checked(request, form, repeated=("collaborator_ids", "source_ids"))
+    _form_checked(request, form, repeated=("collaborator_ids", "source_ids", "source_types"))
     from app.core.database import async_session_maker
     from app.services.execution_plan_contracts import ExecutionPlanError
     from app.services.planner.canonical_tasks import UpdateTask
@@ -715,11 +715,38 @@ async def task_hub_decision_confirm(
 
 @router.get("/tasks/{task_id}/automation")
 async def task_automation_editor(request: Request, task_id: int = Path(gt=0)):
+    from app.services.task_editor_drafts import read_draft
     from app.web.task_editor import load_editor_task
 
     task, values = await _editor_target(load_editor_task(task_id))
+    draft: dict = {}
+    try:
+        draft = await read_draft(task_id) or {}
+    except Exception:
+        draft = {}
+    merged = {**values, **draft} if draft else values
     step = (getattr(request, "query_params", None) or {}).get("step") or "type"
-    return await _render_create(request, None, None, "cloud", None, task=task, form=values, step=step)
+    notice = "Восстановлен сохранённый черновик настройки." if draft else None
+    return await _render_create(
+        request, None, None, "cloud", None, task=task, form=merged, step=step, notice=notice
+    )
+
+
+@router.post("/tasks/{task_id}/automation/draft")
+async def task_automation_draft(request: Request, task_id: int = Path(gt=0)):
+    from app.services.task_editor_drafts import save_draft
+    from app.web.task_editor import load_editor_task
+
+    form = await request.form()
+    _form_checked(request, form, repeated=("source_ids", "source_types"))
+    task, _ = await _editor_target(load_editor_task(task_id))
+    try:
+        raw_version = (form.get("expected_version") or "").strip()
+        expected_version = int(raw_version) if raw_version.isdigit() else task.version
+        await save_draft(task.id, expected_version, form)
+    except (PermissionError, PlannerConflict, ValueError):
+        return JSONResponse({"ok": False}, status_code=409, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
 
 
 async def _editor_target(operation):
@@ -736,10 +763,11 @@ async def _editor_target(operation):
 @router.post("/tasks/{task_id}/automation")
 async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
     from app.core.database import async_session_maker
+    from app.services.task_editor_drafts import save_draft
     from app.web.task_editor import load_editor_task, prepare_plan
 
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids",))
+    _form_checked(request, form, repeated=("source_ids", "source_types"))
     task, _ = await _editor_target(load_editor_task(task_id))
     intent = form.get("intent")
     if intent == "scenario":
@@ -758,6 +786,11 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
     except PlannerUnavailable:
         raise HTTPException(404, "Task unavailable") from None
     except (PlannerConflict, ValueError) as error:
+        if not isinstance(error, PlannerConflict):
+            try:
+                await save_draft(task.id, task.version, form)
+            except Exception:
+                pass
         return await _render_create(
             request,
             None,
@@ -766,7 +799,7 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
             None,
             form=form,
             task=task,
-            step="main",
+            step="main" if isinstance(error, PlannerConflict) else _editor_error_step(error, form),
             error=(
                 "Задача изменилась. Сверьте настройки и повторите проверку."
                 if isinstance(error, PlannerConflict)
@@ -775,12 +808,38 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
             status=409 if isinstance(error, PlannerConflict) else 422,
         )
     if preview is not None:
+        try:
+            await save_draft(task.id, task.version, form)
+        except Exception:
+            pass
         return await _render_create(
             request, None, None, "cloud", None, form=form, task=task, preview=preview, step="review"
         )
     add_flash(request, "success", "Настройки выполнения сохранены.")
     has_scenario = bool((form.get("scenario_id") or "").strip())
     return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True, setup_saved=has_scenario)
+
+
+@router.get("/tasks/vk-cities")
+async def task_hub_vk_cities(
+    request: Request,
+    q: str = Query("", max_length=120),
+    city_id: int | None = Query(None, gt=0),
+):
+    from app.services.collection.population import PopulationError
+    from app.web.task_editor import editor_vk_cities
+
+    if not _can(request, "plannertask"):
+        raise HTTPException(403, "forbidden")
+    try:
+        result = await editor_vk_cities(q, city_id=city_id)
+    except PermissionError:
+        raise HTTPException(403, "Источник недоступен") from None
+    except PopulationError as exc:
+        return JSONResponse({"code": exc.code, "hint": exc.hint}, status_code=422)
+    except ValueError as exc:
+        return JSONResponse({"hint": _editor_error(exc)}, status_code=422)
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/tasks/discovery")
@@ -792,14 +851,17 @@ async def task_hub_discovery(
     city: str = Query("", max_length=120),
     city_id: int | None = Query(None, gt=0),
     kinds: list[str] | None = Query(None),
+    source_types: list[str] | None = Query(None),
     limit: int = Query(10, ge=1, le=1000),
 ):
     from app.services.collection.population import PopulationError
-    from app.web.task_editor import editor_discovery
+    from app.web.task_editor import discovery_kinds_from_source_types, editor_discovery
 
     if not _can(request, "plannertask"):
         raise HTTPException(403, "forbidden")
     resolved_kinds = kinds if isinstance(kinds, list) else None
+    if resolved_kinds is None and isinstance(source_types, list) and source_types:
+        resolved_kinds = discovery_kinds_from_source_types(source_types)
     resolved_limit = limit if isinstance(limit, int) else 10
     try:
         if resolved_kinds is None and resolved_limit == 10:
@@ -1223,7 +1285,7 @@ async def task_quick_create_post(
     cancel: str = Form(""),
 ):
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids", "collaborator_ids"))
+    _form_checked(request, form, repeated=("source_ids", "source_types", "collaborator_ids"))
     from app.core.database import async_session_maker
     from app.services.workspace import task_hub as hub
     from app.services.workspace.task_surface import quick_origin
@@ -1344,6 +1406,34 @@ async def task_quick_create_post(
     )
 
 
+def _editor_error_step(error, form) -> str:
+    """Return the most relevant automation wizard step to re-open on validation error."""
+    code = str(error)
+    if code == "mail_connection_required" or (form and form.get("task_type") == "mail"):
+        return "mail"
+    if code in {
+        "select_resource",
+        "resource_unavailable",
+        "username_source_missing",
+        "discovery_needs_phrases",
+        "invalid_queries",
+        "population_city_ambiguous",
+        "population_city_invalid",
+        "population_city_unknown",
+        "population_auth_required",
+        "api_1051",
+        "city_requires_global_search",
+    }:
+        return "sources"
+    if code == "invalid_read_window":
+        return "period"
+    if code in {"payer_consent_required", "payer_unavailable", "invalid_scenario"}:
+        return "scenario"
+    if code in {"invalid_schedule", "invalid_digest"}:
+        return "schedule"
+    return "main"
+
+
 def _editor_error(error, *, fallback="Проверьте заполненные параметры и доступ к источникам."):
     messages = {
         "city_requires_global_search": (
@@ -1354,8 +1444,8 @@ def _editor_error(error, *, fallback="Проверьте заполненные 
         "invalid_editor_draft": "Слишком много данных для передачи агенту. Сократите запрос.",
         "select_resource": "Выберите хотя бы один источник.",
         "resource_unavailable": "Выбранный источник недоступен. Проверьте подключение и выберите источник снова.",
-        "discovery_needs_phrases": "Введите фразу для поиска людей и сообществ.",
-        "population_city_ambiguous": "Уточните город. Нажмите «Проверить поиск» и выберите город из списка.",
+        "discovery_needs_phrases": "Укажите хотя бы одну поисковую фразу (для поиска без выбранных источников или по городу).",
+        "population_city_ambiguous": "Найдено несколько городов с таким названием. Выберите нужный город из списка.",
         "population_city_invalid": "Выберите город из результатов текущего поиска.",
         "population_city_unknown": "Город не найден. Проверьте название.",
         "population_search_unsupported": "Платформа или выбранный тип поиска не поддерживается.",

@@ -9,7 +9,7 @@ Covers all acceptance criteria in `docs/tasks/p20-t07.md` and `docs/product/WORK
 - Action links to authoritative owning routes
 - «Моё / Команда» switch (`scope=mine|team`, default `mine`) within existing roles
 - Per-actor dismiss / snooze / seen state storing only item keys + state (`D11`, `D23/D24`)
-- Start-page selection (`O-2`) in `/settings?tab=account` and safe fallback to `/` («Сегодня»)
+- «Сегодня» is always the entry page; no user-selected start page remains
 """
 
 from __future__ import annotations
@@ -27,14 +27,10 @@ from app.services.workspace.today import (
     PROVIDER_LIMIT,
     TODAY_SECTION_ORDER,
     TodayProjection,
-    available_start_pages,
     clear_today_state_for_tests,
     get_actor_item_states,
-    get_user_start_page,
     normalize_scope,
     record_actor_item_state,
-    resolve_start_page,
-    set_user_start_page,
 )
 from app.web.dashboard import _offers, _today_projection_for_request, today_item_state
 
@@ -724,81 +720,18 @@ async def test_today_item_state_endpoint_enforces_csrf_and_auth():
 
 
 @pytest.mark.asyncio
-async def test_start_page_selection_and_safe_fallback():
-    """Start page defaults to 'dashboard' (/), redirects when permitted, and falls back to / when denied."""
-    session: dict = {}
-    assert get_user_start_page(10, session=session) == "dashboard"
-
-    perms_with_planner = FakePerms({("planner.task", "view")}, chat=True)
-    opts = available_start_pages(perms_with_planner)
-    opt_keys = [o["key"] for o in opts]
-    assert "dashboard" in opt_keys
-    assert "planner" in opt_keys
-    assert "chat" in opt_keys
-    assert "sources" not in opt_keys  # Not permitted for this actor
-
-    # Select 'planner' as start page
-    set_user_start_page(10, "planner", session=session)
-    res_ok = resolve_start_page(10, perms_with_planner, session=session)
-    assert res_ok == {
-        "preferred_key": "planner",
-        "effective_key": "planner",
-        "href": "/web/planner",
-        "fell_back": False,
-    }
-
-    # Default entry to / redirects to /planner when permitted
-    req_default = NS(
-        state=NS(tenant_id=7, web_user=NS(id=10), web_perms=perms_with_planner, today_repository=FakeTodayRepository()),
+async def test_today_is_always_the_entry_page():
+    """`/` always renders «Сегодня»; a legacy session start page cannot redirect away."""
+    perms = FakePerms({("planner.task", "view")}, chat=True)
+    req = NS(
+        state=NS(tenant_id=7, web_user=NS(id=10), web_perms=perms, today_repository=FakeTodayRepository()),
         query_params={},
-        session=session,
+        session={"start_page": "planner"},
     )
-    outcome_redirect = await _today_projection_for_request(
-        req_default, 7, req_default.state.web_user, perms_with_planner, []
-    )
-    assert "redirect" in outcome_redirect
-    assert outcome_redirect["redirect"].headers["location"] == "/web/planner"
-
-    # Explicit ?view=today stays on «Сегодня» even when start_page is 'planner'
-    req_explicit = NS(
-        state=NS(tenant_id=7, web_user=NS(id=10), web_perms=perms_with_planner, today_repository=FakeTodayRepository()),
-        query_params={"view": "today"},
-        session=session,
-    )
-    outcome_explicit = await _today_projection_for_request(
-        req_explicit, 7, req_explicit.state.web_user, perms_with_planner, []
-    )
-    assert "today" in outcome_explicit
-
-    # When switching to a workspace where 'planner' is NOT permitted, resolve_start_page safely falls back to /
-    perms_no_planner = FakePerms(set(), chat=False)
-    res_fallback = resolve_start_page(10, perms_no_planner, session=session)
-    assert res_fallback == {
-        "preferred_key": "planner",
-        "effective_key": "dashboard",
-        "href": "/",
-        "fell_back": True,
-    }
-    req_fallback = NS(
-        state=NS(tenant_id=8, web_user=NS(id=10), web_perms=perms_no_planner, today_repository=FakeTodayRepository()),
-        query_params={},
-        session=session,
-    )
-    outcome_fallback = await _today_projection_for_request(
-        req_fallback, 8, req_fallback.state.web_user, perms_no_planner, []
-    )
-    assert "redirect" not in outcome_fallback
-    assert outcome_fallback["today"]["start_page"]["fell_back"] is True
-
-    html = _render_dashboard(outcome_fallback["today"], perms=perms_no_planner)
-    assert "data-start-page-fallback" in html
-    assert "открыта страница «Сегодня»" in html
-
-    # Invalid start page key raises ValueError
-    with pytest.raises(ValueError):
-        set_user_start_page(10, "nonexistent_page", session=session)
-    with pytest.raises(ValueError):
-        set_user_start_page(10, "settings", session=session)
+    outcome = await _today_projection_for_request(req, 7, req.state.web_user, perms, [])
+    assert "redirect" not in outcome
+    assert "today" in outcome
+    assert "start_page" not in outcome["today"]
 
 
 @pytest.mark.asyncio
@@ -922,58 +855,3 @@ async def test_partial_provider_errors_keep_surviving_items_in_same_section():
     assert "Часть элементов плана временно недоступна" in snap["by_key"]["today_plan"]["reason"]
     assert len(snap["by_key"]["attention"]["items"]) == 1
     assert "Часть сигналов внимания временно недоступна" in snap["by_key"]["attention"]["reason"]
-
-
-@pytest.mark.asyncio
-async def test_settings_account_start_page_template_and_route():
-    """Verify /settings?tab=account renders the start-page selector and POST /settings/start-page updates it."""
-    import app.web.settings as settings_mod
-
-    orig_csrf = settings_mod.ensure_csrf
-    settings_mod.ensure_csrf = lambda req, tok: tok == "valid-csrf"
-    try:
-        req = NS(
-            state=NS(web_user=NS(id=10, username="alice", is_active=True), tenant_id=7),
-            session={},
-        )
-        resp = await settings_mod.start_page_update(req, start_page="communications", token="valid-csrf")
-        assert resp.status_code == 303
-        assert get_user_start_page(10, session=req.session) == "communications"
-
-        # Invalid start page key redirects with error flash and leaves previous value intact
-        resp_bad = await settings_mod.start_page_update(req, start_page="settings", token="valid-csrf")
-        assert resp_bad.status_code == 302
-        assert get_user_start_page(10, session=req.session) == "communications"
-    finally:
-        settings_mod.ensure_csrf = orig_csrf
-
-    env = Environment(
-        loader=ChoiceLoader(
-            [
-                DictLoader(
-                    {
-                        "web/base.html": "<html>{% block content %}{% endblock %}</html>",
-                    }
-                ),
-                FileSystemLoader(ROOT / "app/web/templates"),
-            ]
-        ),
-        autoescape=select_autoescape(("html", "htm", "xml"), default_for_string=True),
-    )
-    env.filters["ui_label"] = str
-    env.globals["static_v"] = lambda path: "/static/" + path
-    env.globals["url_for"] = lambda name, **kw: "/static/" + kw.get("path", "")
-    perms = FakePerms(ALL_RIGHTS, chat=True)
-    html = env.get_template("web/settings.html").render(
-        tab="account",
-        visible_tabs=["account", "connections"],
-        user=NS(id=10, username="alice", email="alice@example.com", has_admin_access=lambda: False),
-        tenant=NS(id=7, name="WS 7"),
-        perms=perms,
-        csrf="csrf-123",
-        start_page_options=available_start_pages(perms),
-        current_start_page="communications",
-    )
-    assert "data-settings-start-page" in html
-    assert 'action="/web/settings/start-page"' in html
-    assert '<option value="communications" selected>' in html

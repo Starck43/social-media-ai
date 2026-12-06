@@ -157,12 +157,6 @@
     {% if today is defined and today %}
     {% set total_hidden = ((today.by_key.get('today_plan') or {}).get('hidden_count', 0) + (today.by_key.get('awaiting_reply') or {}).get('hidden_count', 0) + (today.by_key.get('decisions') or {}).get('hidden_count', 0)) %}
     <div data-today-workspace data-workspace-id="{{ today.workspace_id or '' }}" data-user-id="{{ today.user_id or '' }}" class="space-y-5">
-        {% if today.start_page is defined and today.start_page.fell_back %}
-        <div data-start-page-fallback role="status" class="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3 text-sm text-amber-900 dark:text-amber-200">
-            Выбранная стартовая страница ({{ today.start_page.preferred_key }}) недоступна в этом пространстве — открыта страница «Сегодня».
-        </div>
-        {% endif %}
-
         <div data-today-toolbar class="ui-filter-panel flex flex-wrap items-center justify-between gap-3">
             <div class="ui-segments" data-today-scope-switch role="group" aria-label="Охват страницы Сегодня">
                 <a href="/?view=today&amp;scope=mine{% if today.include_dismissed %}&amp;show_dismissed=1{% endif %}"

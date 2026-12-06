@@ -58,7 +58,7 @@ async def test_paid_social_publication_requires_enabled_personal_billing(workspa
     from app.models import AgentScenario
     from app.schemas.work_tasks import PlanDraft
 
-    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", False)
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", True)
     async with async_session_maker() as session, session.begin():
         scenario = AgentScenario(tenant_id=workspace.tenants[0].id, name="Synthetic", base_prompt="Analyze")
         session.add(scenario)

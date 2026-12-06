@@ -155,9 +155,9 @@ async def test_editor_back_keyboard_and_layout(workspace, vk_sources, editor_cli
                 await page.get_by_role("button", name="Далее").press("Enter")
                 await page.get_by_role("checkbox", name="Synthetic VK source").check()
                 await page.locator("#task-queries").fill("news\nreleases")
-                for _ in range(4):
+                for _ in range(2):
                     await page.get_by_role("button", name="Далее").press("Enter")
-                for _ in range(4):
+                for _ in range(2):
                     await page.get_by_role("button", name="Назад", exact=True).press("Enter")
                 assert await page.get_by_role("checkbox", name="Synthetic VK source").is_checked()
                 assert await page.locator("#task-queries").input_value() == "news\nreleases"

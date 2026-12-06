@@ -289,15 +289,81 @@ class VKConnectionAdapterTests(unittest.IsolatedAsyncioTestCase):
             expires_at=datetime.now(timezone.utc) - timedelta(seconds=1),
             meta={"vk_method_grants": ["wall.get"]},
         )
-        expired = await connections.check_selected_access(
-            self.selection, tenant_id=10, actor_id=3, required_methods=frozenset({"wall.get"})
-        )
+        with patch.object(connections, "_renew_if_expiring", AsyncMock(return_value=None)):
+            expired = await connections.check_selected_access(
+                self.selection, tenant_id=10, actor_id=3, required_methods=frozenset({"wall.get"})
+            )
         self.assertEqual(expired.reason, "connection_expired")
         self.manager.projection = FakeRow(active=False, meta={"vk_method_grants": ["wall.get"]})
         revoked = await connections.check_selected_access(
             self.selection, tenant_id=10, actor_id=3, required_methods=frozenset({"wall.get"})
         )
         self.assertEqual(revoked.reason, "connection_revoked")
+
+    async def test_expired_personal_token_is_renewed_instead_of_asking_for_reauth(self):
+        expired = datetime.now(timezone.utc) - timedelta(seconds=1)
+        fresh = datetime.now(timezone.utc) + timedelta(minutes=55)
+        row = FakeRow(
+            expires_at=expired,
+            meta={"scope": "wall", "vk_method_grants": ["wall.get"], "vk_method_scopes": {"wall.get": ["wall"]}},
+        )
+        self.manager.entity = row
+        self.manager.projection = row
+
+        async def renew(_user_id):
+            # The real renewal rewrites the stored expiry in the same row.
+            row.expires_at = fresh
+            return row.secret
+
+        renewal = AsyncMock(side_effect=renew)
+        with patch.object(connections, "_renew_if_expiring", renewal):
+            checked = await connections.check_selected_access(
+                self.selection, tenant_id=10, actor_id=3, required_methods=frozenset({"wall.get"})
+            )
+            token = await connections.resolve_selected_token(
+                self.selection, tenant_id=10, actor_id=3, required_methods=frozenset({"wall.get"})
+            )
+        # The first call renews; the second sees the fresh expiry and skips it.
+        self.assertEqual(renewal.await_count, 1)
+        self.assertTrue(checked.allowed)
+        self.assertEqual(token, row.secret)
+
+    async def test_failed_renewal_keeps_the_reauthorization_verdict(self):
+        row = FakeRow(
+            expires_at=datetime.now(timezone.utc) - timedelta(seconds=1),
+            meta={"scope": "wall", "vk_method_grants": ["wall.get"], "vk_method_scopes": {"wall.get": ["wall"]}},
+        )
+        self.manager.entity = row
+        self.manager.projection = row
+        with patch.object(connections, "_renew_if_expiring", AsyncMock(return_value=None)) as renewal:
+            checked = await connections.check_selected_access(
+                self.selection, tenant_id=10, actor_id=3, required_methods=frozenset({"wall.get"})
+            )
+            with self.assertRaisesRegex(connections.VKConnectionDenied, "connection_expired"):
+                await connections.resolve_selected_token(
+                    self.selection, tenant_id=10, actor_id=3, required_methods=frozenset({"wall.get"})
+                )
+        self.assertEqual(renewal.await_count, 2)
+        self.assertFalse(checked.allowed)
+        self.assertEqual(checked.reason, "connection_expired")
+
+    async def test_service_mode_never_attempts_a_personal_renewal(self):
+        self.settings.VK_SERVICE_KEY = "service-key"
+        self.settings.VK_SERVICE_METHOD_GRANTS = ["wall.get"]
+        self.settings.VK_SERVICE_GRANTED_SCOPES = ["wall"]
+        self.settings.VK_SERVICE_METHOD_SCOPES = {"wall.get": ["wall"]}
+        with patch.object(connections, "_renew_if_expiring", AsyncMock(return_value="unused")) as renewal:
+            checked = await connections.check_selected_access(
+                policy.VKSelection("api"),
+                tenant_id=10,
+                actor_id=3,
+                required_methods=frozenset({"wall.get"}),
+            )
+        self.assertTrue(checked.allowed)
+        renewal.assert_not_awaited()
+        self.settings.VK_SERVICE_KEY = None
+        self.settings.VK_SERVICE_METHOD_GRANTS = None
+        self.settings.VK_SERVICE_GRANTED_SCOPES = None
 
     async def test_tenant_context_mismatch_denies_before_vault_query(self):
         with patch.dict(

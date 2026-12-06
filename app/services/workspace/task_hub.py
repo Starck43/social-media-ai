@@ -20,6 +20,7 @@ from app.models.planner import Task, TaskParticipant, TaskRun, TaskTrigger
 from app.models.tenancy.tenant_user import TenantUser
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.contracts import TaskOut
+from app.tasks.cron import cron_to_human
 from app.types import ActionType
 
 PAGE_SIZE = 50
@@ -81,13 +82,27 @@ async def _latest_runs(session, task_ids) -> dict[int, dict]:
     return latest
 
 
-async def _next_runs(session, task_ids) -> dict[int, object]:
+async def _task_triggers(session, task_ids) -> dict[int, dict]:
     if not task_ids:
         return {}
-    rows = await session.scalars(
-        select(TaskTrigger).where(TaskTrigger.task_id.in_(tuple(task_ids)), TaskTrigger.enabled)
-    )
-    return {row.task_id: row.next_due_at for row in rows if row.next_due_at is not None}
+    rows = await session.scalars(select(TaskTrigger).where(TaskTrigger.task_id.in_(tuple(task_ids))))
+    result: dict[int, dict] = {}
+    for row in rows:
+        cron_expr = (row.cron_expression or "").strip()
+        label = cron_to_human(cron_expr) if cron_expr and cron_expr != "@once" else ""
+        result[row.task_id] = {
+            "next_run_at": row.next_due_at if row.enabled else None,
+            "schedule_cron": cron_expr,
+            "schedule_enabled": bool(row.enabled),
+            "schedule_label": label,
+            "schedule_timezone": row.timezone_name or "",
+        }
+    return result
+
+
+async def _next_runs(session, task_ids) -> dict[int, object]:
+    triggers = await _task_triggers(session, task_ids)
+    return {task_id: info["next_run_at"] for task_id, info in triggers.items() if info["next_run_at"] is not None}
 
 
 async def _delegable(session, task_ids) -> set[int]:
@@ -207,7 +222,7 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
     items = await task_service.project_for_actor(rows, session, identity) if rows else []
     ids = [item.id for item in items]
     latest = await _latest_runs(session, ids)
-    next_runs = await _next_runs(session, ids)
+    triggers = await _task_triggers(session, ids)
     scenarios = await _task_scenarios(session, identity, ids)
     delegable = await _delegable(
         session,
@@ -224,7 +239,10 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
             **_labels(item),
             "href": f"/web/tasks/{item.id}",
             "latest_run": latest.get(item.id),
-            "next_run_at": next_runs.get(item.id),
+            "next_run_at": triggers.get(item.id, {}).get("next_run_at"),
+            "schedule_cron": triggers.get(item.id, {}).get("schedule_cron", ""),
+            "schedule_enabled": triggers.get(item.id, {}).get("schedule_enabled", False),
+            "schedule_label": triggers.get(item.id, {}).get("schedule_label", ""),
             "delegable": item.id in delegable,
             "editable": item.id in editable,
             "has_scenario": scenarios.get(item.id, {}).get("has_scenario", False),
@@ -543,6 +561,7 @@ async def card(task_id, *, perms=None, boundary="cloud"):
                 {
                     "enabled": trigger.enabled,
                     "cron": trigger.cron_expression,
+                    "schedule_label": cron_to_human(trigger.cron_expression),
                     "timezone": trigger.timezone_name,
                     "next_due_at": trigger.next_due_at,
                     "revision": trigger.revision,

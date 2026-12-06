@@ -1,4 +1,4 @@
-"""Read-time «Сегодня» home projection, actor state, and start-page fallback (P20-T07).
+"""Read-time «Сегодня» home projection and actor state (P20-T07).
 
 Invariants (`docs/product/WORKSPACE_UX.md#today-page`, `docs/tasks/p20-t07.md`):
 - Read-time projection over owning modules: no duplicate task/action/message tables.
@@ -13,8 +13,6 @@ Invariants (`docs/product/WORKSPACE_UX.md#today-page`, `docs/tasks/p20-t07.md`):
 - «Моё / Команда» (`scope="mine" | "team"`, default `"mine"`) widens only within the caller's role and permissions.
 - Per-actor dismiss/snooze/seen state stores only `{item_key, state, until_iso, updated_at_iso}`,
   never copying module rows, bodies, or approval state (`D11`, `D23/D24`).
-- Start-page preference (`O-2`) defaults to `/` («Сегодня») and falls back safely to `/`
-  whenever a chosen section is unavailable or unpermitted for the active workspace.
 """
 
 from __future__ import annotations
@@ -27,9 +25,6 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.integrations.catalog import PROVIDERS, WORKSPACE_PROVIDER_IDS
-from app.web.nav import START_PAGE_ITEMS, allows
-
-NAV_BY_KEY = {item.key: item for item in START_PAGE_ITEMS}
 
 logger = logging.getLogger(__name__)
 
@@ -95,8 +90,7 @@ VALID_SCOPES = frozenset({"mine", "team"})
 VALID_ITEM_OPERATIONS = frozenset({"seen", "snooze", "dismiss", "restore"})
 MANAGER_ROLES = frozenset({"owner", "admin", "manager", "OWNER", "ADMIN", "MANAGER"})
 
-# Per-user start page and per-actor Today item state (process-level + session-backed; no schema migration).
-_USER_START_PAGES: dict[int, str] = {}
+# Per-actor Today item state (process-level + session-backed; no schema migration).
 _ACTOR_ITEM_STATES: dict[tuple[int, int], dict[str, dict[str, str | None]]] = {}
 
 
@@ -261,92 +255,6 @@ def _today_brief_lines(brief_data: dict[str, Any], context: dict[str, Any]) -> l
     return lines
 
 
-# ------------------------------------------------ Start-page preference (O-2) ----
-
-
-def available_start_pages(perms: Any, nav_items=START_PAGE_ITEMS) -> list[dict[str, str]]:
-    """Return ready, permitted navigation items that the user can pick as start page."""
-    options: list[dict[str, str]] = []
-    for item in nav_items:
-        if not item.ready:
-            continue
-        if item.key == "settings":
-            continue
-        if item.key == "dashboard" or allows(item, perms):
-            options.append(
-                {
-                    "key": item.key,
-                    "label": "Сегодня (по умолчанию)" if item.key == "dashboard" else item.label,
-                    "href": item.href,
-                }
-            )
-    if not any(opt["key"] == "dashboard" for opt in options):
-        options.insert(0, {"key": "dashboard", "label": "Сегодня (по умолчанию)", "href": "/"})
-    return options
-
-
-def get_user_start_page(user_id: int | None, session: dict[str, Any] | None = None) -> str:
-    if isinstance(session, dict):
-        sess_val = session.get("start_page")
-        if isinstance(sess_val, str) and sess_val in NAV_BY_KEY and sess_val != "settings":
-            return sess_val
-    if _positive_int(user_id):
-        stored = _USER_START_PAGES.get(int(user_id))
-        if isinstance(stored, str) and stored in NAV_BY_KEY and stored != "settings":
-            return stored
-    return "dashboard"
-
-
-def set_user_start_page(
-    user_id: int | None,
-    page_key: str,
-    *,
-    session: dict[str, Any] | None = None,
-) -> str:
-    """Validate and save per-user start page key (defaults to 'dashboard' on unknown keys)."""
-    cleaned = (page_key or "").strip().lower()
-    if cleaned not in NAV_BY_KEY or cleaned == "settings":
-        raise ValueError("invalid_start_page")
-    if _positive_int(user_id):
-        _USER_START_PAGES[int(user_id)] = cleaned
-    if isinstance(session, dict):
-        session["start_page"] = cleaned
-    return cleaned
-
-
-def resolve_start_page(
-    user_id: int | None,
-    perms: Any,
-    *,
-    session: dict[str, Any] | None = None,
-    nav_items=START_PAGE_ITEMS,
-) -> dict[str, Any]:
-    """Resolve user's preferred start page with safe fallback to '/' ('Сегодня')."""
-    preferred_key = get_user_start_page(user_id, session=session)
-    by_key = {item.key: item for item in nav_items}
-    item = by_key.get(preferred_key)
-    if preferred_key == "dashboard":
-        return {
-            "preferred_key": "dashboard",
-            "effective_key": "dashboard",
-            "href": "/",
-            "fell_back": False,
-        }
-    if item is None or not item.ready or not allows(item, perms):
-        return {
-            "preferred_key": preferred_key,
-            "effective_key": "dashboard",
-            "href": "/",
-            "fell_back": True,
-        }
-    return {
-        "preferred_key": preferred_key,
-        "effective_key": item.key,
-        "href": item.href,
-        "fell_back": False,
-    }
-
-
 # ------------------------------------ Per-actor dismiss/snooze/seen state ----
 
 
@@ -452,7 +360,6 @@ def record_actor_item_state(
 
 def clear_today_state_for_tests() -> None:
     """Reset in-memory Today state between isolated unit tests."""
-    _USER_START_PAGES.clear()
     _ACTOR_ITEM_STATES.clear()
 
 

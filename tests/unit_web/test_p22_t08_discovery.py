@@ -176,6 +176,41 @@ async def test_route_reports_refusals_with_their_code(monkeypatch, error, status
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source_types", "expected_kinds"),
+    [
+        (["group"], ["community"]),
+        (["public", "page", "event"], ["community"]),
+        (["user"], ["person"]),
+        (["user", "group"], None),
+        (["search"], None),
+        (None, None),
+    ],
+)
+async def test_route_previews_only_the_selected_source_types(monkeypatch, source_types, expected_kinds):
+    """A «Группа»-only task must not preview personal VK profiles."""
+    seen = {}
+
+    async def fake_editor(source_id, text, match, city, city_id, **kwargs):
+        seen.update(kwargs)
+        return {"entities": [], "cities": KIROV, "city_id": 66, "city_ambiguous": False}
+
+    monkeypatch.setattr(task_surface, "has_permission", FakePermission({"plannertask"}))
+    monkeypatch.setattr(task_editor, "editor_discovery", fake_editor)
+    response = await task_surface.task_hub_discovery(
+        FakeRequest(),
+        source_id=None,
+        queries="дизайн интерьера",
+        queries_match="any",
+        city="",
+        city_id=None,
+        source_types=source_types,
+    )
+    assert response.status_code == 200
+    assert seen.get("kinds") == expected_kinds
+
+
+@pytest.mark.asyncio
 async def test_route_turns_a_foreign_source_into_403(monkeypatch):
     async def fake_editor(*_args, **_kwargs):
         raise PermissionError("source_view_required")

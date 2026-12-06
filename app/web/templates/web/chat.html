@@ -34,7 +34,7 @@
     body[data-shell-section="chat"] .chat-page { flex: 1 1 auto; height: 100%; min-height: 0; padding: 0; width: 100%; overflow: hidden; }
     body[data-shell-section="chat"] .chat-workspace-grid { flex: 1 1 auto; height: 100%; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
     body[data-shell-section="chat"] .chat-window { height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border: 0; border-radius: 0; }
-    body[data-shell-section="chat"] .chat-messages { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 4px; }
+    body[data-shell-section="chat"] .chat-messages { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 </style>
 {% endif %}
 {% endblock %}
@@ -64,11 +64,11 @@
     {% endif %}
     <p class="chat-header-hint">
         {% if is_owner %}
-        Вы владелец workspace — агент будет подтверждать записи, которые меняют его настройки.
+        Вы владелец пространства — агент будет подтверждать записи, которые меняют его настройки.
         {% elif member_level %}
-        Ваш уровень — «{{ member_level.label }}». Агент отвечает по данным этого workspace и выполняет только действия, разрешённые этому уровню.
+        Ваш уровень — «{{ member_level.label }}». Агент отвечает по данным этого пространства и выполняет только действия, разрешённые этому уровню.
         {% else %}
-        Агент отвечает по данным этого workspace и может читать их без подтверждения.
+        Агент отвечает по данным этого пространства и может читать их без подтверждения.
         {% endif %}
     </p>
 
@@ -85,9 +85,11 @@
     <div class="chat-workspace-grid">
     <section class="chat-window" aria-label="Диалог с агентом">
         <div class="chat-conversation-line min-w-0" data-chat-conversation-line>
+            {% if not is_embedded %}
             <span class="chat-conversation-title truncate block max-w-full" data-chat-conversation-title :title="conversation?.title || ''" x-text="conversation?.title || 'Основной чат'"></span>
             <span class="chat-conversation-meta" x-show="conversation?.kind === 'task'" x-cloak
                   x-text="[conversation?.scenario, conversation?.step].filter(Boolean).join(' · ')"></span>
+            {% endif %}
             <span class="chat-conversation-meta" x-show="conversation?.available === false" x-cloak role="alert"
                   data-chat-conversation-unavailable>Разговор недоступен — выберите основной чат.</span>
             <span class="chat-conversation-meta" x-show="conversation?.available !== false && conversation?.kind === 'task' && conversation?.delegation === false" x-cloak role="status"
@@ -349,7 +351,7 @@
         <p x-show="awaitingConfirmation" x-cloak class="chat-notice" role="status">Помощник ждёт подтверждения. Ответьте на его вопрос перед сменой задачи.</p>
         <p x-show="draftNotice" x-cloak class="chat-notice" role="status" x-text="draftNotice"></p>
         <!-- Composer -->
-        <form @submit.prevent="sendMessage()" class="chat-composer" x-ref="form">
+        <form @submit.prevent="sendMessage()" class="chat-composer m-4" x-ref="form">
             <div class="chat-context-chips flex flex-wrap items-center gap-2" data-chat-context-chips aria-live="polite" x-show="workspaceTaskId || evidenceContext" x-cloak>
                 <div class="chat-context-label" x-show="workspaceTaskId" x-cloak data-context-chip data-context-type="task">
                     <span x-text="workspaceTask ? 'Контекст сообщения: ' + workspaceTask.name : 'Контекст сообщения: задача #' + workspaceTaskId"></span>

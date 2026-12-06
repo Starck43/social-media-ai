@@ -572,7 +572,6 @@
 }
 
 .ui-shell .chat-composer {
-    margin-top: 10px;
     padding: 12px 16px;
     border-radius: 16px;
     box-shadow: var(--chat-surface-shadow);
@@ -654,9 +653,8 @@
 dialog.shell-right-panel.chat-task-drawer {
     width: min(100%, 38rem);
     max-width: 100%;
-    height: calc(100dvh - 24px);
-    max-height: calc(100dvh - 24px);
-    margin-block: 12px;
+    height: 100vh;
+    margin-block: 0;
     padding: 0;
     border-radius: 14px 0 0 14px;
     box-shadow: -12px 0 40px rgb(2 6 23 / .45);

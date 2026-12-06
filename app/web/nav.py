@@ -151,15 +151,11 @@ NAV_ITEMS: tuple[NavItem, ...] = (
 
 # Setup surfaces stay reachable without sitting in the daily sidebar: connections
 # (1C), the job queue and settings live behind the account menu and deep links.
-SETTINGS_SECTION = NavItem("settings", "/web/settings", "Настройки", icon="settings")
 SOURCES_SECTION = NavItem(
     "sources", "/web/sources", "Источники", required_permission="collection.source.view", icon="database"
 )
 
-# A direct planner start-page preference remains valid after consolidating the
-# sidebar. Start-page choices and navigation entries have different purposes.
 PLANNER_SECTION = NavItem("planner", "/web/planner", "Мои дела", required_permission="planner.task.view")
-START_PAGE_ITEMS = (*NAV_ITEMS, PLANNER_SECTION, SETTINGS_SECTION)
 
 # Proposed O-3 composition; More is a drawer button in the template.
 MOBILE_NAV_KEYS: tuple[str, ...] = ("dashboard", "chat", "communications", "tasks")

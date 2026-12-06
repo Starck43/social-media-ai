@@ -66,6 +66,9 @@
         {% if summary.population.error_code and not summary.population.note %}
         <p class="mt-1 text-sm text-amber-800 dark:text-amber-300">Ошибка поиска: {{ summary.population.error_code }}{% if summary.population.error_hint %} — {{ summary.population.error_hint }}{% endif %}</p>
         {% endif %}
+        {% if summary.population.error_code in ("population_auth_required", "task_connection_owner_required") %}
+        <p class="mt-1 text-sm"><a href="/connections/vk/authorize" target="_blank" rel="noopener" class="underline">Подключить или обновить доступ к VK ↗</a></p>
+        {% endif %}
     </div>
     {% endif %}
     {% if summary.lane_runs %}

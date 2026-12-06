@@ -22,6 +22,11 @@
                     {{ icon('sparkles') }}<span>{{ item.get('scenario_name') or 'Сценарий подключён' }}</span>
                 </span>
                 {% endif %}
+                {% if item.get('schedule_label') %}
+                <span class="task-hub-pill task-hub-pill--schedule{% if not item.get('schedule_enabled', True) %} task-hub-pill--schedule-paused{% endif %}" title="Расписание запуска">
+                    {{ icon('clock') }}<span>{{ item.get('schedule_label') }}{% if not item.get('schedule_enabled', True) %} (пауза){% endif %}</span>
+                </span>
+                {% endif %}
                 {% if item.due_at %}
                 <span class="task-hub-pill task-hub-pill--due">
                     {{ icon('clock') }}<span>Срок: <time datetime="{{ item.due_at }}">{{ item.due_at|human_dt(tz=_tz|default('UTC')) }}</time></span>
@@ -41,7 +46,7 @@
         <div class="task-hub-row-actions">
             {% if (item.get('run_revision') or item.get('has_scenario')) and item.status in ('todo', 'in_progress') %}
                 {% if item.get('run_revision') %}
-                <form method="post" action="/web/tasks/{{ item.id }}/run" class="task-hub-inline-form">
+                <form method="post" action="/web/tasks/{{ item.id }}/run" class="task-hub-inline-form" data-task-run-form>
                     <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
                     <input type="hidden" name="expected_revision" value="{{ item.get('run_revision') }}">
                     <input type="hidden" name="request_key" value="{{ (run_key | default('run')) ~ '-' ~ item.id }}">
@@ -50,18 +55,11 @@
                     </button>
                 </form>
                 {% else %}
-                <a class="ui-button ui-button-primary task-hub-run-btn" href="{{ item.href }}#task-editor-automation"
+                <a class="ui-button ui-button-primary task-hub-run-btn" href="{{ item.href }}#task-editor-automation" data-task-run-editor
                    data-unified-task-editor data-unified-task-title="#{{ item.id }}: {{ item.title }}" title="Запустить задачу по подключённому сценарию">
                     {{ icon('zap') }}<span>Запустить</span>
                 </a>
                 {% endif %}
-            {% endif %}
-
-            {% if item.delegable and not (item.get('has_scenario') or item.get('scenario_name')) %}
-            <a class="ui-control task-hub-delegate-btn" href="/web/chat?conversation=task:{{ item.id }}" aria-haspopup="dialog" aria-controls="task-chat-drawer"
-               data-task-chat-open data-task-chat-title="{{ item.title }}">
-                {{ icon('chat') }}<span>Поручить агенту</span>
-            </a>
             {% endif %}
 
             <form method="post" action="/web/tasks/{{ item.id }}/quick-action" class="task-hub-quick-form" data-task-quick-form hidden>
@@ -81,15 +79,21 @@
                 </button>
                 <div id="{{ _id_prefix }}-popover" class="shell-popover-panel task-hub-actions-panel" hidden role="listbox" aria-label="Быстрые команды">
                     <button type="button" role="option" data-popover-option="close" data-task-quick-cmd="close" aria-selected="false">
-                        {{ icon('check') }}<span data-popover-option-label>Закрыть</span>
+                        {{ icon('circle-check') }}<span data-popover-option-label>Закрыть</span>
                     </button>
                     <button type="button" role="option" data-popover-option="postpone" data-task-quick-cmd="postpone" aria-selected="false">
                         {{ icon('clock') }}<span data-popover-option-label>Отложить на день</span>
                     </button>
-                    {% if (can_assist | default(false)) or item.delegable or item.get('has_scenario') %}
-                    <button type="button" role="option" data-popover-option="start" data-task-quick-cmd="start" aria-selected="false">
-                        {{ icon('play') }}<span data-popover-option-label>Приступить к выполнению</span>
+                    {% if item.get('has_scenario') and item.status in ('todo', 'in_progress') %}
+                    <button type="button" role="option" data-popover-option="run" data-task-quick-cmd="run" aria-selected="false">
+                        {{ icon('play') }}<span data-popover-option-label>Выполнить сейчас</span>
                     </button>
+                    {% elif item.delegable %}
+                    <a role="option" data-popover-option="delegate" href="/web/chat?conversation=task:{{ item.id }}"
+                       aria-haspopup="dialog" aria-controls="task-chat-drawer" aria-selected="false"
+                       data-task-chat-open data-task-chat-title="{{ item.title }}">
+                        {{ icon('bot') }}<span data-popover-option-label>Поручить агенту</span>
+                    </a>
                     {% endif %}
                     <button type="button" role="option" data-popover-option="edit" data-task-quick-cmd="edit"
                             data-task-edit-href="{{ item.href }}?edit=1#task-editor-summary"
@@ -97,7 +101,7 @@
                         {{ icon('edit') }}<span data-popover-option-label>Изменить задачу</span>
                     </button>
                     <button type="button" role="option" data-popover-option="cancel" data-task-quick-cmd="cancel" class="task-hub-option-danger" aria-selected="false">
-                        {{ icon('close') }}<span data-popover-option-label>Отменить задачу</span>
+                        {{ icon('circle-close') }}<span data-popover-option-label>Отменить задачу</span>
                     </button>
                 </div>
             </div>
@@ -135,6 +139,15 @@
                 <span class="task-hub-detail-label">{{ icon('sparkles') }}<span>Сценарий</span></span>
                 <span class="task-hub-detail-value">{{ item.get('scenario_name') or ('Подключён' if item.get('has_scenario') else 'Не подключён') }}</span>
             </div>
+            {% if item.get('schedule_label') or item.get('has_scenario') or item.get('scenario_name') %}
+            <div class="task-hub-detail-item">
+                <span class="task-hub-detail-label">{{ icon('clock') }}<span>Расписание</span></span>
+                <span class="task-hub-detail-value">
+                    {% if item.get('schedule_label') %}{{ item.get('schedule_label') }}{% if not item.get('schedule_enabled', True) %} (пауза){% endif %}
+                    {% else %}Разовая{% endif %}
+                </span>
+            </div>
+            {% endif %}
             {% if item.next_run_at %}
             <div class="task-hub-detail-item">
                 <span class="task-hub-detail-label">{{ icon('clock-check') }}<span>Следующий запуск</span></span>

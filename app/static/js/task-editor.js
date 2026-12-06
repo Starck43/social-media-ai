@@ -9,7 +9,195 @@
         const time = field("due_time");
         const assignee = field("assignee_id");
         const sourceChoices = Array.from(form.querySelectorAll("[data-source-platform]"));
+        const sourceTypeChoices = Array.from(form.querySelectorAll("[data-source-type-platform]"));
+        const stepper = form.querySelector("[data-wizard-stepper]");
+        const mainHint = form.querySelector("[data-main-hint]");
+        const draftStatus = form.closest(".task-editor")?.querySelector("[data-draft-status]");
+        const draftBar = form.closest(".task-editor")?.querySelector("[data-draft-bar]");
+        const draftEndpoint = form.dataset.draftEndpoint || "";
+        const draftStorageKey = `task-wizard-draft:${form.dataset.taskId || "new"}`;
+        const WIZARD_STEPS = new Set(["type", "mail", "platform", "sources", "period", "scenario", "schedule", "review"]);
+        const DRAFT_FIELDS = [
+            "task_type", "platform", "source_ids", "source_types", "usernames",
+            "queries", "queries_match", "city", "city_id",
+            "window_type", "rolling_days", "start_date", "end_date",
+            "scenario_id", "schedule_type", "schedule_time", "schedule_cron",
+            "cron_expr", "schedule_timezone", "digest",
+        ];
         let active = "main";
+        let draftTimer = null;
+        let draftController = null;
+        let hasUserInteracted = false;
+
+        function setDraftStatus(text) {
+            if (!draftStatus) return;
+            draftStatus.textContent = text;
+            draftStatus.hidden = !text;
+            if (draftBar) draftBar.hidden = !text;
+        }
+
+        function serializeWizardDraft() {
+            const payload = {};
+            const data = new FormData(form);
+            for (const key of DRAFT_FIELDS) {
+                if (key === "source_ids" || key === "source_types") {
+                    const list = data.getAll(key).map(String);
+                    if (list.length) payload[key] = list;
+                } else if (data.has(key)) {
+                    payload[key] = String(data.get(key) || "");
+                }
+            }
+            return payload;
+        }
+
+        function saveSessionDraft() {
+            try {
+                window.sessionStorage.setItem(draftStorageKey, JSON.stringify(serializeWizardDraft()));
+            } catch (_) {
+                // Ignore storage quota or private mode restrictions.
+            }
+        }
+
+        function clearSessionDraft() {
+            try {
+                window.sessionStorage.removeItem(draftStorageKey);
+            } catch (_) {
+                // Ignore storage errors.
+            }
+        }
+
+        function restoreSessionDraft() {
+            // Existing tasks rely on authoritative server-side drafts; sessionStorage only assists /web/tasks/new.
+            if (form.dataset.taskId) return;
+            if (form.closest(".task-editor")?.querySelector(".task-editor-error, .task-editor-notice")) return;
+            let parsed = null;
+            try {
+                const raw = window.sessionStorage.getItem(draftStorageKey);
+                if (!raw) return;
+                parsed = JSON.parse(raw);
+            } catch (_) {
+                return;
+            }
+            if (!parsed || typeof parsed !== "object") return;
+            for (const key of DRAFT_FIELDS) {
+                if (!(key in parsed)) continue;
+                const val = parsed[key];
+                if (key === "source_ids" || key === "source_types") {
+                    const wanted = new Set(Array.isArray(val) ? val.map(String) : []);
+                    form.querySelectorAll(`input[name="${key}"]`).forEach((input) => {
+                        input.checked = wanted.has(String(input.value));
+                    });
+                    continue;
+                }
+                const radios = form.querySelectorAll(`input[type="radio"][name="${key}"]`);
+                if (radios.length) {
+                    radios.forEach((radio) => {
+                        radio.checked = radio.value === String(val);
+                    });
+                    continue;
+                }
+                const ctrl = field(key);
+                if (ctrl && typeof val === "string" && "value" in ctrl) {
+                    ctrl.value = val;
+                }
+            }
+        }
+
+        async function saveServerDraft() {
+            saveSessionDraft();
+            if (!draftEndpoint) return;
+            draftController?.abort();
+            const controller = new AbortController();
+            draftController = controller;
+            const payload = new FormData(form);
+            payload.delete("pay_with_own_account");
+            payload.delete("intent");
+            payload.delete("confirmation");
+            try {
+                const response = await fetch(draftEndpoint, {
+                    method: "POST",
+                    body: payload,
+                    signal: controller.signal,
+                    headers: { Accept: "application/json" },
+                });
+                if (!controller.signal.aborted && response.ok) {
+                    setDraftStatus("Черновик сохранён");
+                }
+            } catch (_) {
+                // Keep quiet on offline/abort so navigation stays uninterrupted.
+            }
+        }
+
+        function scheduleDraftSave(immediate = false) {
+            if (!hasUserInteracted && !immediate) return;
+            clearTimeout(draftTimer);
+            if (immediate) {
+                saveServerDraft();
+                return;
+            }
+            draftTimer = setTimeout(saveServerDraft, 650);
+        }
+
+        function wizardStepSequence() {
+            const type = value("task_type") || "manual";
+            if (type === "manual") {
+                return [{ id: "type", label: "Тип задачи" }];
+            }
+            if (type === "mail") {
+                return [
+                    { id: "type", label: "Тип задачи" },
+                    { id: "mail", label: "Почта и переписка" },
+                    { id: "review", label: "Проверка" },
+                ];
+            }
+            const seq = [
+                { id: "type", label: "Тип задачи" },
+                { id: "platform", label: "Платформа" },
+                { id: "sources", label: "Источники" },
+                { id: "period", label: "Период" },
+                { id: "scenario", label: "Сценарий" },
+                { id: "schedule", label: "Расписание" },
+                { id: "review", label: "Проверка" },
+            ];
+            return seq;
+        }
+
+        function renderStepper() {
+            if (!stepper) return;
+            const steps = wizardStepSequence();
+            if (!WIZARD_STEPS.has(active) || steps.length <= 1) {
+                stepper.hidden = true;
+                return;
+            }
+            const currentIdx = steps.findIndex((item) => item.id === active);
+            stepper.hidden = false;
+            stepper.replaceChildren();
+            steps.forEach((item, idx) => {
+                if (idx > 0) {
+                    const sep = document.createElement("span");
+                    sep.className = "task-wizard-sep";
+                    sep.setAttribute("aria-hidden", "true");
+                    sep.textContent = "›";
+                    stepper.append(sep);
+                }
+                const hasPanel = panels.some((panel) => panel.dataset.taskStep === item.id);
+                const isDone = currentIdx > idx && hasPanel;
+                const el = document.createElement(isDone ? "button" : "span");
+                if (isDone) {
+                    el.type = "button";
+                    el.dataset.taskGo = item.id;
+                }
+                el.className = "task-wizard-step " + (idx === currentIdx ? "is-active" : isDone ? "is-done" : "is-upcoming");
+                if (idx === currentIdx) el.setAttribute("aria-current", "step");
+                const num = document.createElement("span");
+                num.className = "task-wizard-step-num";
+                num.textContent = String(idx + 1);
+                const label = document.createElement("span");
+                label.textContent = item.label;
+                el.append(num, label);
+                stepper.append(el);
+            });
+        }
 
         function syncCreatePills() {
             document.querySelectorAll("[data-create-pill-field]").forEach((picker) => {
@@ -38,18 +226,43 @@
 
         function updateChoices() {
             const platform = value("platform");
+            let visibleSources = 0;
             for (const choice of sourceChoices) {
                 const input = choice.querySelector("input");
                 choice.hidden = choice.dataset.sourcePlatform !== platform;
                 input.disabled = choice.hidden;
+                if (!choice.hidden) visibleSources += 1;
+            }
+            let visibleSourceTypes = 0;
+            for (const typeChoice of sourceTypeChoices) {
+                const input = typeChoice.querySelector("input");
+                typeChoice.hidden = typeChoice.dataset.sourceTypePlatform !== platform;
+                if (input) input.disabled = typeChoice.hidden;
+                if (!typeChoice.hidden) visibleSourceTypes += 1;
+            }
+            const sourceTypesBox = form.querySelector("[data-source-types-box]");
+            if (sourceTypesBox) sourceTypesBox.hidden = visibleSourceTypes === 0;
+            const emptySources = form.querySelector("[data-sources-empty]");
+            if (emptySources) emptySources.hidden = visibleSources > 0 || !platform;
+            const sourcesHeading = form.querySelector("[data-sources-heading]");
+            if (sourcesHeading) {
+                sourcesHeading.textContent = platform === "vk"
+                    ? "Источники и поиск ВКонтакте"
+                    : platform === "telegram"
+                        ? "Источники Telegram"
+                        : "Источники и параметры сбора";
+            }
+            const vkQueriesHint = form.querySelector("[data-vk-queries-hint]");
+            if (vkQueriesHint) vkQueriesHint.hidden = platform !== "vk";
+            const tgQueriesHint = form.querySelector("[data-tg-queries-hint]");
+            if (tgQueriesHint) tgQueriesHint.hidden = platform !== "telegram";
+            const cityBox = form.querySelector("[data-vk-city-box]");
+            if (cityBox) {
+                cityBox.hidden = platform !== "vk";
+                cityBox.disabled = platform !== "vk";
             }
             const discovery = form.querySelector("[data-vk-discovery]");
-            const selectedSources = sourceChoices.filter((choice) => !choice.hidden && choice.querySelector("input").checked);
-            const globalSearch = (!selectedSources.length && !value("usernames").trim()) ||
-                selectedSources.some((choice) => choice.dataset.queryAnchor === "yes") || field("search_everywhere")?.checked;
-            if (discovery) discovery.hidden = discovery.disabled = platform !== "vk" || !globalSearch;
-            const broader = form.querySelector("[data-vk-broader]");
-            if (broader) broader.hidden = platform !== "vk";
+            if (discovery) discovery.hidden = platform !== "vk";
             const fixedWindow = form.querySelector("[data-window-fields]");
             if (fixedWindow) fixedWindow.hidden = value("window_type") !== "fixed";
             const rolling = form.querySelector("[data-rolling-days]");
@@ -58,26 +271,34 @@
             if (save) save.value = ["social", "mail"].includes(value("task_type")) ? "preview" : "save";
             const schedule = form.querySelector("[data-schedule-fields]");
             if (!schedule) return;
-            const scheduleType = value("schedule_type");
-            schedule.hidden = scheduleType === "once";
-            schedule.querySelector("[data-schedule-time]").hidden = scheduleType === "cron";
-            schedule.querySelector("[data-schedule-cron]").hidden = scheduleType !== "cron";
-            const scenario = Boolean(value("scenario_id"));
-            const scenarioNext = form.querySelector('[data-task-step="scenario"] [data-task-next]');
-            const noScenarioSubmit = form.querySelector("[data-no-scenario-submit]");
-            const noScenarioNote = form.querySelector("[data-no-scenario-note]");
-            if (scenarioNext) scenarioNext.hidden = !scenario;
-            if (noScenarioSubmit) noScenarioSubmit.hidden = scenario;
-            if (noScenarioNote) noScenarioNote.hidden = scenario;
-            if (!scenario && field("schedule_type")) {
-                field("schedule_type").value = "once";
+            const legacyTime = schedule.querySelector("[data-schedule-time]");
+            const legacyCron = schedule.querySelector("[data-schedule-cron]");
+            if (legacyTime || legacyCron) {
+                const scheduleType = value("schedule_type");
+                schedule.hidden = scheduleType === "once";
+                if (legacyTime) legacyTime.hidden = scheduleType === "cron";
+                if (legacyCron) legacyCron.hidden = scheduleType !== "cron";
+            } else {
+                schedule.hidden = false;
             }
+            const isSocialTask = value("task_type") === "social";
+            const socialOnlyOpt = form.querySelector('select[name="scenario_id"] option[data-social-only-option]');
+            if (socialOnlyOpt) {
+                socialOnlyOpt.hidden = !isSocialTask;
+                socialOnlyOpt.disabled = !isSocialTask;
+            }
+            const scenario = Boolean(value("scenario_id"));
+            const noScenarioNote = form.querySelector("[data-no-scenario-note]");
+            if (noScenarioNote) noScenarioNote.hidden = scenario;
             const payer = form.querySelector("[data-analysis-only]");
-            payer.hidden = !scenario;
-            field("pay_with_own_account").disabled = !scenario;
+            if (payer) payer.hidden = !scenario;
+            const payerInput = field("pay_with_own_account");
+            if (payerInput) payerInput.disabled = !scenario;
             const digest = field("digest");
             if (!scenario) digest.value = "no";
             digest.querySelector('option[value="yes"]')?.toggleAttribute("disabled", !scenario);
+            const digestField = form.querySelector("[data-digest-field]");
+            if (digestField) digestField.hidden = !scenario;
             form.querySelector("[data-digest-note]").hidden = scenario;
         }
 
@@ -98,7 +319,12 @@
             if (value("task_type") === "mail") details.push("Почта и переписка");
             summary.textContent = details.join(" · ");
             summary.hidden = !details.length;
+            if (mainHint) mainHint.hidden = active !== "main";
             updateChoices();
+            renderStepper();
+            if (WIZARD_STEPS.has(previous) && previous !== active && hasUserInteracted) {
+                scheduleDraftSave(true);
+            }
             if (focus) {
                 const target = active === "main"
                     ? controls.querySelector('[data-task-go="' + previous + '"]') || field("title")
@@ -122,11 +348,37 @@
                 }
                 return false;
             }
-            if (active === "sources" && value("platform") !== "vk" && !value("usernames").trim()) {
-                const inputs = sourceChoices.map((choice) => choice.querySelector("input")).filter((input) => !input.disabled);
-                if (!inputs.some((input) => input.checked)) {
-                    inputs[0]?.setCustomValidity("Выберите хотя бы один источник.");
-                    inputs[0]?.reportValidity();
+            if (active === "sources") {
+                const visibleTypeInputs = sourceTypeChoices
+                    .map((choice) => choice.querySelector("input"))
+                    .filter((input) => input && !input.disabled);
+                if (visibleTypeInputs.length && !visibleTypeInputs.some((input) => input.checked)) {
+                    visibleTypeInputs[0].setCustomValidity("Выберите хотя бы один тип источника.");
+                    visibleTypeInputs[0].reportValidity();
+                    return false;
+                }
+                const visibleSourceInputs = sourceChoices
+                    .map((choice) => choice.querySelector("input"))
+                    .filter((input) => input && !input.disabled);
+                const hasSelectedSource = visibleSourceInputs.some((input) => input.checked);
+                const hasUsernames = Boolean(value("usernames").trim());
+                const hasQueries = Boolean(value("queries").trim());
+                const platform = value("platform");
+                if (platform === "vk") {
+                    if (!hasSelectedSource && !hasUsernames && !hasQueries) {
+                        const anchor = visibleSourceInputs[0] || field("usernames") || field("queries");
+                        if (anchor) {
+                            anchor.setCustomValidity("Выберите хотя бы один источник, укажите username или введите поисковые фразы.");
+                            anchor.reportValidity();
+                        }
+                        return false;
+                    }
+                } else if (!hasSelectedSource && !hasUsernames) {
+                    const anchor = visibleSourceInputs[0] || field("usernames");
+                    if (anchor) {
+                        anchor.setCustomValidity("Выберите хотя бы один источник или укажите username.");
+                        anchor.reportValidity();
+                    }
                     return false;
                 }
             }
@@ -149,15 +401,13 @@
                 window.location.assign(form.dataset.taskReturnCard);
                 return;
             }
-            if (active === "sources" && target === "location" && form.querySelector("[data-vk-discovery]")?.disabled) target = "period";
-            if (active === "period" && target === "location" && form.querySelector("[data-vk-discovery]")?.disabled) target = "sources";
             if (active === "schedule" && value("task_type") === "mail" && !button.hasAttribute("data-task-next")) {
                 target = "mail";
             }
-            if (active === "schedule" && value("task_type") === "mail" && button.hasAttribute("data-task-next")) {
-                form.requestSubmit(form.querySelector('[name="intent"][value="preview"]'));
-                return;
+            if (active === "review" && !button.hasAttribute("data-task-next") && button.classList.contains("task-editor-back")) {
+                target = value("task_type") === "mail" ? "mail" : "schedule";
             }
+            hasUserInteracted = true;
             showStep(target);
         });
         form.addEventListener("change", (event) => {
@@ -165,10 +415,21 @@
             if (name === "platform" || name === "task_type") {
                 for (const choice of sourceChoices) choice.querySelector("input").checked = false;
             }
-            for (const input of form.querySelectorAll('input[name="platform"], input[name="source_ids"]')) {
+            for (const input of form.querySelectorAll('input[name="platform"], input[name="source_ids"], input[name="source_types"], textarea[name="usernames"], textarea[name="queries"]')) {
                 input.setCustomValidity("");
             }
             updateChoices();
+            renderStepper();
+            if (WIZARD_STEPS.has(active)) {
+                hasUserInteracted = true;
+                scheduleDraftSave(false);
+            }
+        });
+        form.addEventListener("input", () => {
+            if (WIZARD_STEPS.has(active)) {
+                hasUserInteracted = true;
+                scheduleDraftSave(false);
+            }
         });
         form.addEventListener("keydown", (event) => {
             if (event.key === "Enter" && active === "main" && event.target === field("title")) {
@@ -298,6 +559,11 @@
                 return;
             }
             if (event.submitter?.value === "scenario") return;
+            if (event.submitter?.value === "publish" || event.submitter?.value === "save") {
+                clearSessionDraft();
+            } else if (WIZARD_STEPS.has(active)) {
+                saveSessionDraft();
+            }
             if (time?.value && !date.value) {
                 event.preventDefault();
                 showStep("timing");
@@ -307,7 +573,8 @@
         for (const input of [date, time]) {
             input?.addEventListener("input", () => time.setCustomValidity(""));
         }
-        showStep(form.dataset.initialStep, form.dataset.initialStep !== "main");
+        restoreSessionDraft();
+        showStep(form.dataset.initialStep, false);
     }
 })();
 
@@ -323,6 +590,10 @@ function bindDiscovery(form) {
         button.disabled = false;
     }
     form.addEventListener("input", (event) => {
+        if (["queries", "usernames"].includes(event.target.name)) {
+            event.target.setCustomValidity("");
+            for (const input of form.querySelectorAll('input[name="source_ids"]')) input.setCustomValidity("");
+        }
         if (!["platform", "source_ids", "queries", "queries_match", "city"].includes(event.target.name)) return;
         if (event.target.name === "city" || event.target.name === "platform") field("city_id").value = "";
         reset();
@@ -342,6 +613,11 @@ function bindDiscovery(form) {
         const params = new URLSearchParams({
             queries, queries_match: field("queries_match").value, city: field("city").value,
         });
+        // Preview with the same scope the task will collect: a «Группа»-only task
+        // must not show personal VK profiles in the phrase matches.
+        for (const input of form.querySelectorAll('input[name="source_types"]:checked')) {
+            if (!input.disabled) params.append("source_types", input.value);
+        }
         if (source) params.set("source_id", source.value);
         if (field("city_id").value) params.set("city_id", field("city_id").value);
         try {
@@ -349,7 +625,21 @@ function bindDiscovery(form) {
             const data = await response.json();
             if (request.signal.aborted) return;
             if (!response.ok) {
-                output.textContent = data.hint || data.detail || "Поиск недоступен.";
+                output.replaceChildren();
+                const message = document.createElement("p");
+                message.textContent = data.hint || data.detail || "Поиск недоступен.";
+                output.append(message);
+                // Missing or expired personal access is fixed in one click, here
+                // rather than only in settings.
+                if (data.code === "population_auth_required" || data.code === "task_connection_owner_required") {
+                    const connect = document.createElement("a");
+                    connect.className = "task-editor-back-link";
+                    connect.href = "/connections/vk/authorize";
+                    connect.target = "_blank";
+                    connect.rel = "noopener";
+                    connect.textContent = "Подключить VK ↗";
+                    output.append(connect);
+                }
                 return;
             }
             field("city_id").value = data.city_id || "";
@@ -393,4 +683,126 @@ function bindDiscovery(form) {
     }
     button.addEventListener("click", preview);
 }
-document.querySelectorAll("[data-task-editor]").forEach(bindDiscovery);
+function bindVkCityLookup(form) {
+    const cityInput = form.elements.namedItem("city");
+    const cityIdInput = form.elements.namedItem("city_id");
+    const button = form.querySelector("[data-vk-city-lookup]");
+    const output = form.querySelector("[data-vk-city-result]");
+    if (!cityInput || !cityIdInput || !output) return;
+    const endpoint = output.dataset.vkCitiesEndpoint || "/web/tasks/vk-cities";
+    let current = null;
+    let timer = null;
+
+    function renderSelected(label, id) {
+        output.replaceChildren();
+        const pill = document.createElement("span");
+        pill.className = "task-editor-city-pill";
+        pill.textContent = `Выбран город: ${label} (VK ID ${id})`;
+        const clearBtn = document.createElement("button");
+        clearBtn.type = "button";
+        clearBtn.className = "task-editor-city-clear";
+        clearBtn.setAttribute("aria-label", "Очистить город");
+        clearBtn.textContent = "×";
+        clearBtn.addEventListener("click", () => {
+            cityInput.value = "";
+            cityIdInput.value = "";
+            output.replaceChildren();
+            cityInput.focus();
+        });
+        pill.append(" ", clearBtn);
+        output.append(pill);
+    }
+
+    async function lookup(manual = false) {
+        const query = cityInput.value.trim();
+        current?.abort();
+        if (!query) {
+            cityIdInput.value = "";
+            output.replaceChildren();
+            return;
+        }
+        if (query.length < 2) {
+            if (manual) output.textContent = "Введите минимум 2 буквы названия города.";
+            return;
+        }
+        const request = new AbortController();
+        current = request;
+        if (button) button.disabled = true;
+        output.textContent = "Ищем город в VK…";
+        const params = new URLSearchParams({ q: query });
+        if (cityIdInput.value) params.set("city_id", cityIdInput.value);
+        try {
+            const response = await fetch(`${endpoint}?${params}`, { signal: request.signal });
+            const data = await response.json();
+            if (request.signal.aborted) return;
+            if (!response.ok) {
+                cityIdInput.value = "";
+                output.textContent = data.hint || data.detail || "Не удалось определить город.";
+                return;
+            }
+            const cities = Array.isArray(data.cities) ? data.cities : [];
+            if (!cities.length) {
+                cityIdInput.value = "";
+                output.textContent = "Город не найден. Проверьте написание.";
+                return;
+            }
+            if (data.city_id) {
+                const match = cities.find((item) => item.id === data.city_id) || cities[0];
+                cityIdInput.value = String(data.city_id);
+                const label = [match.title, match.region].filter(Boolean).join(", ");
+                renderSelected(label || query, data.city_id);
+                return;
+            }
+            cityIdInput.value = "";
+            const wrap = document.createElement("label");
+            wrap.className = "task-editor-label";
+            wrap.textContent = "Найдено несколько городов — выберите нужный:";
+            const select = document.createElement("select");
+            select.className = "ui-control task-editor-input";
+            select.setAttribute("data-vk-city-select", "1");
+            select.add(new Option("Выберите город из списка…", ""));
+            for (const city of cities) {
+                const label = [city.title, city.region, city.country].filter(Boolean).join(", ");
+                select.add(new Option(`${label} (ID ${city.id})`, String(city.id)));
+            }
+            select.addEventListener("change", () => {
+                if (!select.value) {
+                    cityIdInput.value = "";
+                    return;
+                }
+                const picked = cities.find((item) => String(item.id) === select.value);
+                cityIdInput.value = select.value;
+                if (picked) {
+                    cityInput.value = picked.title || cityInput.value;
+                    renderSelected([picked.title, picked.region].filter(Boolean).join(", "), picked.id);
+                }
+            });
+            wrap.append(select);
+            output.replaceChildren(wrap);
+            if (manual) select.focus();
+        } catch {
+            if (!request.signal.aborted) output.textContent = "Поиск города временно недоступен.";
+        } finally {
+            if (!request.signal.aborted && button) button.disabled = false;
+        }
+    }
+
+    cityInput.addEventListener("input", () => {
+        cityIdInput.value = "";
+        clearTimeout(timer);
+        if (!cityInput.value.trim()) {
+            current?.abort();
+            output.replaceChildren();
+            return;
+        }
+        timer = setTimeout(() => lookup(false), 350);
+    });
+    button?.addEventListener("click", () => {
+        clearTimeout(timer);
+        lookup(true);
+    });
+}
+document.querySelectorAll("[data-task-editor]").forEach((form) => {
+    bindDiscovery(form);
+    bindVkCityLookup(form);
+});

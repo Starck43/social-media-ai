@@ -107,15 +107,6 @@ def _plan_table() -> list[dict[str, Any]]:
                 value = f"{value} дн."
             entry[plan] = value
         rows.append(entry)
-    from app.services.tenancy.plan_catalog import CATALOG_VERSION, PLAN_CATALOG
-
-    rows.append(
-        {
-            "key": "product_capabilities",
-            "label": f"Product capabilities (catalog v{CATALOG_VERSION})",
-            **{plan: ", ".join(PLAN_CATALOG[plan].capabilities) for plan in Tenant.PLANS},
-        }
-    )
     return rows
 
 
@@ -135,13 +126,13 @@ def _guard_workspace_settings(request: Request, tenant_id: int | None) -> Redire
 
 
 def _tab_of(request: Request) -> str:
-    tab = request.query_params.get("tab") or "workspace"
+    tab = request.query_params.get("tab") or "account"
     # `credentials` was this tab's old name. Redirecting to the renamed one is
     # not cosmetic: an old bookmark that silently rendered the workspace tab
     # would look like the credentials tab had been deleted.
     if tab == "credentials":
         tab = "connections"
-    return tab if tab in TABS else "workspace"
+    return tab if tab in TABS else "account"
 
 
 def _personal_access(request: Request) -> bool:
@@ -193,6 +184,8 @@ def _visible_tab(request: Request, tenant_id: int | None, visible: tuple[str, ..
 @router.get("/")
 async def settings_page(request: Request):
     """Resolve access/tab first; load only the selected scope, never hidden-tab data."""
+    if not request.query_params.get("tab"):
+        return RedirectResponse(f"{request.url.path}?tab=account", status_code=302)
     tenant_id = request.state.tenant_id
     visible_tabs = _visible_tabs(request, tenant_id)
     if not visible_tabs:
@@ -221,7 +214,6 @@ async def settings_page(request: Request):
                 plan_labels=_plan_labels(),
                 plan_rows=_plan_table(),
                 plan_usage=await _plan_usage(tenant, perms),
-                entitlement_policy=tenant.entitlement_policy,
             )
         else:
             # Explicit member read contract: no budget/prompt/channel/plan configuration.
@@ -395,50 +387,10 @@ async def settings_page(request: Request):
         context.update(
             channels=await TenantChannelManager().filter(tenant_id=tenant_id), action_types=ActionType.choices()
         )
-    elif tab == "account":
-        from app.services.workspace.today import available_start_pages, get_user_start_page
-
-        context.update(
-            start_page_options=available_start_pages(perms),
-            current_start_page=get_user_start_page(
-                getattr(user, "id", None),
-                getattr(request, "session", None) if isinstance(getattr(request, "session", None), dict) else None,
-            ),
-        )
 
     response = render(request, "web/settings.html", section="settings", **context)
     response.headers["Cache-Control"] = "no-store"
     return response
-
-
-@router.post("/start-page")
-async def start_page_update(
-    request: Request,
-    start_page: str = Form("dashboard"),
-    token: str = Form("", alias="_csrf"),
-):
-    """Save the user's preferred start page (O-2) with safe fallback if unpermitted."""
-    from app.services.workspace.today import set_user_start_page
-
-    if not _personal_access(request):
-        add_flash(request, "error", "Только для вошедшего пользователя")
-        return RedirectResponse(f"{BACK}?tab=account", status_code=302)
-    if not ensure_csrf(request, token):
-        add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse(f"{BACK}?tab=account", status_code=302)
-    user = getattr(request.state, "web_user", None)
-    session = getattr(request, "session", None)
-    try:
-        set_user_start_page(
-            getattr(user, "id", None),
-            start_page,
-            session=session if isinstance(session, dict) else None,
-        )
-    except ValueError:
-        add_flash(request, "error", "Некорректная стартовая страница")
-        return RedirectResponse(f"{BACK}?tab=account", status_code=302)
-    add_flash(request, "success", "Стартовая страница сохранена.")
-    return RedirectResponse(f"{BACK}?tab=account", status_code=303)
 
 
 async def _plan_usage(tenant: Any, perms: Any) -> dict[str, str]:

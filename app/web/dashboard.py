@@ -384,33 +384,15 @@ async def _today_projection_for_request(
     perms,
     recent_results: list[dict],
 ) -> dict:
-    from fastapi.responses import RedirectResponse
-
     from app.services.workspace.today import (
         TodayProjection,
         get_actor_item_states,
         normalize_scope,
-        resolve_start_page,
     )
 
     query_params = getattr(request, "query_params", None) or {}
     session = getattr(request, "session", None)
     user_id = getattr(user, "id", None) if user is not None else None
-
-    start_res = resolve_start_page(user_id, perms, session=session if isinstance(session, dict) else None)
-    explicit_today = (
-        query_params.get("view") in {"today", "overview"}
-        or "scope" in query_params
-        or "show_dismissed" in query_params
-        or "tenant_id" in query_params
-    )
-    if (
-        not explicit_today
-        and start_res["effective_key"] != "dashboard"
-        and not start_res["fell_back"]
-        and start_res["href"] != "/"
-    ):
-        return {"redirect": RedirectResponse(start_res["href"], status_code=302)}
 
     scope = normalize_scope(query_params.get("scope"))
     show_dismissed = str(query_params.get("show_dismissed") or "") == "1"
@@ -437,7 +419,6 @@ async def _today_projection_for_request(
         tz=tz_name,
     )
     snapshot = await projection.snapshot(merged_results=recent_results)
-    snapshot["start_page"] = start_res
     return {"today": snapshot}
 
 

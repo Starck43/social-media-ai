@@ -33,6 +33,37 @@ def _field(value: str) -> str:
     return f"{int(value):02d}" if value.isdigit() else value
 
 
+def _expand_dow(dow: str) -> list[int]:
+    """Expand a 5-field cron day-of-week spec (e.g. '1-5', '1,3,5', '0') into sorted 1..7 ints."""
+    days: set[int] = set()
+    for part in dow.split(","):
+        token = part.strip()
+        if not token:
+            return []
+        if "-" in token:
+            bounds = token.split("-", 1)
+            if not (bounds[0].isdigit() and bounds[1].isdigit()):
+                return []
+            start, end = int(bounds[0]), int(bounds[1])
+            if start < 0 or start > 7 or end < 0 or end > 7:
+                return []
+            norm_start = 7 if start == 0 else start
+            norm_end = 7 if end == 0 else end
+            if norm_start <= norm_end:
+                days.update(range(norm_start, norm_end + 1))
+            else:
+                days.update(range(norm_start, 8))
+                days.update(range(1, norm_end + 1))
+        elif token.isdigit():
+            val = int(token)
+            if val < 0 or val > 7:
+                return []
+            days.add(7 if val == 0 else val)
+        else:
+            return []
+    return sorted(days)
+
+
 def cron_to_human(cron_expr: str | None) -> str:
     """Convert a cron expression to a human-readable Russian string."""
     if not cron_expr:
@@ -49,11 +80,20 @@ def cron_to_human(cron_expr: str | None) -> str:
     if day_of_month == "*" and month == "*" and dow == "*":
         return f"Ежедневно в {_field(hour)}:{_field(minute)}"
     if day_of_month == "*" and month == "*" and dow != "*":
-        try:
-            days = "-".join(DOW_RU[int(d)] for d in dow.split(",") if d.isdigit())
-        except (ValueError, IndexError):
-            days = dow
-        return f"Еженедельно ({days}) в {_field(hour)}:{_field(minute)}"
+        expanded = _expand_dow(dow)
+        clock = f"{_field(hour)}:{_field(minute)}"
+        if expanded == [1, 2, 3, 4, 5]:
+            return f"По будням в {clock}"
+        if expanded == [6, 7]:
+            return f"По выходным в {clock}"
+        if expanded == [1, 2, 3, 4, 5, 6, 7]:
+            return f"Ежедневно в {clock}"
+        if len(expanded) == 1:
+            return f"Еженедельно ({DOW_RU[expanded[0]]}) в {clock}"
+        if expanded:
+            days = ", ".join(DOW_RU[d] for d in expanded)
+            return f"{days} в {clock}"
+        return f"Еженедельно ({dow}) в {clock}"
     if day_of_month != "*" and month == "*" and dow == "*":
         return f"Ежемесячно {day_of_month}-го в {_field(hour)}:{_field(minute)}"
     if day_of_month != "*" and month != "*" and dow == "*" and minute.isdigit() and hour.isdigit():

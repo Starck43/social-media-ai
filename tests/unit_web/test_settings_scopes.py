@@ -202,13 +202,6 @@ def gateway(monkeypatch):
             build_workspace_connectors=lambda **kwargs: [],
             credential_matches_workspace=lambda meta, tenant_id: True,
         ),
-        # The account tab reads the start-page preference; `today` reaches the
-        # real `app.web` package initializer, which is outside this isolated
-        # fixture, so it is declared as a dependency like the ORM doubles.
-        "app.services.workspace.today": dict(
-            available_start_pages=lambda perms: [],
-            get_user_start_page=lambda user_id, session: "dashboard",
-        ),
         "app.services.ai.llm_client": dict(default_model_sort_key=lambda m: m.name),
         "app.services.ai.personal_catalog": dict(chat_model_options=model_options),
     }
@@ -339,9 +332,18 @@ async def test_inactive_personal_mutations_never_reach_vault(gateway, function, 
 
 def test_old_bookmarks_keep_semantics():
     ns = extracted()
-    assert ns["_tab_of"](request("../../admin")) == "workspace"
+    assert ns["_tab_of"](request("../../admin")) == "account"
     assert ns["_tab_of"](request("credentials")) == "connections"
     assert ns["_tab_of"](request("account")) == "account"
+
+
+@pytest.mark.asyncio
+async def test_missing_tab_lands_on_account():
+    ns = extracted()
+    resp = await ns["settings_page"](NS(query_params={}))
+    assert resp.status_code == 302
+    assert resp.headers["location"] == "/settings?tab=account"
+
 
 
 def test_no_workspace_exception_is_limited_to_personal_account_and_settings_read():

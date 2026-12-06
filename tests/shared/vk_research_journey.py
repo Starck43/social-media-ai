@@ -4,12 +4,34 @@ No application package import, settings initialization, database or provider.
 These IDs are fictional; integration runners must allocate their own records.
 """
 
+from enum import Enum
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 from tests.source_import_isolation import load_isolated_source
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+class _CatalogPlatformType(Enum):
+    """ORM-free stand-in for the PlatformType members the task catalog names.
+
+    The real enum inherits the SQLAlchemy DatabaseEnum mixin, which the
+    source-only lane forbids; the catalog only stores the member and reads
+    db_value, so identity plus db_value is the production shape it needs.
+    """
+
+    VK = ("vk", "ВКонтакте", "🔵")
+    TELEGRAM = ("telegram", "Telegram", "✈️")
+
+    def __init__(self, db_value, display_name, emoji):
+        self._db_value = db_value
+        self._display_name = display_name
+        self._emoji = emoji
+
+    @property
+    def db_value(self):
+        return self._db_value
 
 
 def module(name, **attributes):
@@ -60,10 +82,19 @@ def load_plan_modules():
             )
         },
     )
+    capabilities = load_isolated_source(
+        "_p8_t41_task_capabilities",
+        ROOT / "app/integrations/catalog/task_capabilities.py",
+        {"app.types": module("app.types", PlatformType=_CatalogPlatformType)},
+    )
     plans = load_isolated_source(
         "_p8_t41_plans",
         ROOT / "app/services/task_plans.py",
-        {"app.services.collection.intent": intent, "app.services.social.vk_access": policy},
+        {
+            "app.services.collection.intent": intent,
+            "app.services.social.vk_access": policy,
+            "app.integrations.catalog.task_capabilities": capabilities,
+        },
     )
     preparation = load_isolated_source(
         "_p8_t41_preparation",

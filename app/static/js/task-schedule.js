@@ -221,4 +221,127 @@
             },
         };
     };
+
+
+    function bindScheduleBuilder(root) {
+        if (!root || root.dataset.scheduleBound === "1") return;
+        root.dataset.scheduleBound = "1";
+
+        const initialCron = (root.dataset.initialCron || "@once").trim();
+        const initialTz = (root.dataset.initialTimezone || "").trim();
+        const state = window.taskScheduleBuilder(initialCron, initialTz);
+
+        const presetBtns = Array.from(root.querySelectorAll("[data-sched-preset]"));
+        const summaryEl = root.querySelector("[data-sched-summary]");
+        const detailsEl = root.querySelector("[data-sched-details]");
+        const freqSelect = root.querySelector("[data-sched-freq]");
+        const timeWrap = root.querySelector("[data-sched-time-wrap]");
+        const timeInput = root.querySelector("[data-sched-time]");
+        const intervalWrap = root.querySelector("[data-sched-interval-wrap]");
+        const intervalSelect = root.querySelector("[data-sched-interval]");
+        const daysWrap = root.querySelector("[data-sched-days-wrap]");
+        const dayBtns = Array.from(root.querySelectorAll("[data-sched-day]"));
+        const monthdayWrap = root.querySelector("[data-sched-monthday-wrap]");
+        const monthdaySelect = root.querySelector("[data-sched-monthday]");
+        const tzInput = root.querySelector("[data-sched-tz-input]");
+
+        const cronHidden = root.querySelector("[data-sched-cron]");
+        const typeHidden = root.querySelector("[data-sched-type]");
+        const legacyCronHidden = root.querySelector("[data-sched-legacy-cron]");
+        const tzHidden = root.querySelector("[data-sched-tz]");
+
+        function syncDOM(emitChange = false) {
+            const cronVal = state.cron;
+            const isOnce = state.isOnce;
+
+            if (summaryEl) summaryEl.textContent = state.humanSummary;
+            if (detailsEl) detailsEl.hidden = isOnce;
+            if (freqSelect) freqSelect.value = state.freq;
+            if (timeWrap) timeWrap.hidden = state.freq === "interval";
+            if (timeInput && document.activeElement !== timeInput) timeInput.value = state.time;
+            if (intervalWrap) intervalWrap.hidden = state.freq !== "interval";
+            if (intervalSelect) intervalSelect.value = String(state.everyHours);
+            if (daysWrap) daysWrap.hidden = state.freq !== "weekly";
+            if (monthdayWrap) monthdayWrap.hidden = state.freq !== "monthly";
+            if (monthdaySelect) monthdaySelect.value = String(state.monthday);
+            if (tzInput && document.activeElement !== tzInput) tzInput.value = state.timezone;
+
+            for (const btn of presetBtns) {
+                const active = state.isPreset(btn.dataset.schedPreset);
+                btn.classList.toggle("is-active", active);
+                btn.setAttribute("aria-pressed", active ? "true" : "false");
+            }
+            for (const btn of dayBtns) {
+                const dayVal = Number(btn.dataset.schedDay);
+                const active = state.weekdays.includes(dayVal);
+                btn.classList.toggle("is-active", active);
+                btn.setAttribute("aria-pressed", active ? "true" : "false");
+            }
+
+            if (cronHidden) cronHidden.value = cronVal;
+            if (typeHidden) typeHidden.value = isOnce ? "once" : "cron";
+            if (legacyCronHidden) legacyCronHidden.value = isOnce ? "" : cronVal;
+            if (tzHidden) tzHidden.value = state.timezone;
+
+            if (emitChange && cronHidden) {
+                cronHidden.dispatchEvent(new Event("change", { bubbles: true }));
+            }
+        }
+
+        for (const btn of presetBtns) {
+            btn.addEventListener("click", () => {
+                state.applyPreset(btn.dataset.schedPreset);
+                syncDOM(true);
+            });
+        }
+        freqSelect?.addEventListener("change", () => {
+            state.dirty = true;
+            state.isOnce = false;
+            state.freq = freqSelect.value;
+            syncDOM(true);
+        });
+        timeInput?.addEventListener("input", () => {
+            state.dirty = true;
+            state.isOnce = false;
+            state.time = timeInput.value || "09:00";
+            syncDOM(true);
+        });
+        intervalSelect?.addEventListener("change", () => {
+            state.dirty = true;
+            state.isOnce = false;
+            state.everyHours = Number(intervalSelect.value) || 6;
+            syncDOM(true);
+        });
+        for (const btn of dayBtns) {
+            btn.addEventListener("click", () => {
+                state.isOnce = false;
+                state.freq = "weekly";
+                state.toggleDay(Number(btn.dataset.schedDay));
+                syncDOM(true);
+            });
+        }
+        monthdaySelect?.addEventListener("change", () => {
+            state.dirty = true;
+            state.isOnce = false;
+            state.monthday = Number(monthdaySelect.value) || 1;
+            syncDOM(true);
+        });
+        tzInput?.addEventListener("input", () => {
+            state.timezone = tzInput.value.trim();
+            syncDOM(true);
+        });
+
+        syncDOM(false);
+    }
+
+    function initAllScheduleBuilders() {
+        document.querySelectorAll("[data-schedule-builder]").forEach(bindScheduleBuilder);
+    }
+
+    window.initTaskScheduleBuilders = initAllScheduleBuilders;
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", initAllScheduleBuilders);
+    } else {
+        initAllScheduleBuilders();
+    }
 })();

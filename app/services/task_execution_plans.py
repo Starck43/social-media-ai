@@ -145,16 +145,19 @@ def validate_authored_parameters(plan):
 
 
 async def validate_plan_payer(session, plan, principal_id):
-    """Resolve only the executing member's explicit personal-account consent."""
+    """Resolve executing member as payer; enforce PersonalBillingAccount only when personal billing is enabled."""
     from app.core.config import settings
-    from app.models import PersonalBillingAccount
+    from app.models import PersonalBillingAccount, User
 
     if not any(OPERATIONS[step.operation].llm for step in plan.steps) or plan.dry_run:
         return None
+    if not settings.PERSONAL_BILLING_ENABLED:
+        return principal_id
+    actor = await session.get(User, principal_id)
+    if actor is not None and getattr(actor, "is_superuser", False):
+        return principal_id
     if not plan.pay_with_own_account:
         raise ExecutionPlanError("payer_consent_required")
-    if not settings.PERSONAL_BILLING_ENABLED:
-        raise ExecutionPlanError("payer_unavailable")
     account = await session.scalar(
         select(PersonalBillingAccount).where(
             PersonalBillingAccount.user_id == principal_id,

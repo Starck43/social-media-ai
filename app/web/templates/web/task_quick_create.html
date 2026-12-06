@@ -55,7 +55,7 @@
 </div>
 {% endif %}
 <section class="task-editor task-editor--panel task-drawer-shell ui-card" aria-label="{{ 'Редактор задачи' if compose_editor else ('Выполнение задачи' if editing_task else 'Новая задача') }}" data-task-create="progressive">
-    {% if editing_task and not compose_editor and editing_task.title %}
+    {% if not embedded_editor and editing_task and not compose_editor and editing_task.title %}
     <div class="task-editor-top-bar">
         <span class="task-editor-top-task" title="#{{ editing_task.id }} · {{ editing_task.title }}">#{{ editing_task.id }} · {{ editing_task.title }}</span>
         <span class="task-editor-draft-status" data-draft-status aria-live="polite" hidden></span>

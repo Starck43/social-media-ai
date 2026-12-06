@@ -488,5 +488,69 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('params={"mode": "auto"}', te_src)
         self.assertIn('params={"query": queries[0], "mode": "auto"}', te_src)
 
+    async def test_validate_plan_payer_allows_owner_mode_and_superuser(self):
+        plans_path = ROOT / "app/services/task_execution_plans.py"
+        plans_src = plans_path.read_text(encoding="utf-8")
+        tree = ast.parse(plans_src, filename=str(plans_path))
+        fn = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "validate_plan_payer")
+
+        class _Err(Exception):
+            pass
+
+        scope = {
+            "OPERATIONS": {"social.analyze": SimpleNamespace(llm=True), "social.collect": SimpleNamespace(llm=False)},
+            "ExecutionPlanError": _Err,
+            "select": lambda *a, **k: SimpleNamespace(where=lambda *wa, **wk: None),
+        }
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])), str(plans_path), "exec"), scope)
+        validate_plan_payer = scope["validate_plan_payer"]
+
+        plan_llm = SimpleNamespace(
+            steps=[SimpleNamespace(operation="social.analyze")],
+            dry_run=False,
+            pay_with_own_account=True,
+        )
+
+        # 1. Owner mode (PERSONAL_BILLING_ENABLED=False) -> returns principal_id without requiring PersonalBillingAccount
+        fake_mods_owner = {
+            "app.core.config": _mod("app.core.config", settings=SimpleNamespace(PERSONAL_BILLING_ENABLED=False)),
+            "app.models": _mod("app.models", PersonalBillingAccount=object(), User=object()),
+        }
+        with patch.dict(sys.modules, fake_mods_owner):
+            payer = await validate_plan_payer(SimpleNamespace(get=AsyncMock(), scalar=AsyncMock(return_value=None)), plan_llm, 42)
+        self.assertEqual(payer, 42)
+
+        # 2. Superuser with PERSONAL_BILLING_ENABLED=True -> returns principal_id without blocking
+        fake_mods_su = {
+            "app.core.config": _mod("app.core.config", settings=SimpleNamespace(PERSONAL_BILLING_ENABLED=True)),
+            "app.models": _mod("app.models", PersonalBillingAccount=object(), User=object()),
+        }
+        su_session = SimpleNamespace(
+            get=AsyncMock(return_value=SimpleNamespace(id=7, is_superuser=True)),
+            scalar=AsyncMock(return_value=None),
+        )
+        with patch.dict(sys.modules, fake_mods_su):
+            payer_su = await validate_plan_payer(su_session, plan_llm, 7)
+        self.assertEqual(payer_su, 7)
+
+    def test_no_payer_checkbox_no_duplicate_modal_title_and_vanilla_schedule_builder(self):
+        auto_tpl = (ROOT / "app/web/templates/web/_task_editor_automation.html").read_text(encoding="utf-8")
+        qc_tpl = (ROOT / "app/web/templates/web/task_quick_create.html").read_text(encoding="utf-8")
+        sched_tpl = (ROOT / "app/web/templates/web/_task_schedule_fields.html").read_text(encoding="utf-8")
+        sched_js = (ROOT / "app/static/js/task-schedule.js").read_text(encoding="utf-8")
+        te_src = (ROOT / "app/web/task_editor.py").read_text(encoding="utf-8")
+
+        self.assertNotIn("Оплачивать анализ из моего аккаунта", auto_tpl)
+        self.assertNotIn("Анализ оплачивается из вашего аккаунта", auto_tpl)
+        self.assertIn('"pay_with_own_account": bool(scenario_id),', te_src)
+
+        self.assertIn("{% if not embedded_editor and editing_task and not compose_editor and editing_task.title %}", qc_tpl)
+
+        self.assertNotIn("x-data=", sched_tpl)
+        self.assertIn("data-schedule-builder", sched_tpl)
+        self.assertIn("data-sched-preset=", sched_tpl)
+        self.assertIn("data-sched-day=", sched_tpl)
+        self.assertIn("initTaskScheduleBuilders", sched_js)
+
 if __name__ == "__main__":
     unittest.main()

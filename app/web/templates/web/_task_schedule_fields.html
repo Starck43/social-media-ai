@@ -1,113 +1,72 @@
-{# Visual schedule builder UI (reused in automation wizard, task card inline edit, and task_edit). #}
+{# Visual schedule builder UI (vanilla JS, zero CDN/Alpine dependency; reused in automation wizard and task inline edit). #}
 {% macro legacy_schedule_block(initial_cron='', timezone_name='UTC', x_data_expr=none, show_timezone=false) -%}
 {% set normalized_cron = initial_cron if initial_cron else '@once' %}
-{% set expr = x_data_expr if x_data_expr else ('window.taskScheduleBuilder(' ~ (normalized_cron | tojson) ~ ', ' ~ (timezone_name | tojson) ~ ')') %}
-<div x-data="{{ expr }}" class="task-schedule-builder" data-schedule-builder>
+<div class="task-schedule-builder"
+     data-schedule-builder
+     data-initial-cron="{{ normalized_cron }}"
+     data-initial-timezone="{{ timezone_name }}">
     <div class="task-schedule-presets" role="group" aria-label="Быстрый выбор расписания">
-        <button type="button" @click="applyPreset('once')"
-                class="ui-control task-schedule-preset"
-                :class="{ 'is-active': isPreset('once') }">
-            Разово
-        </button>
-        <button type="button" @click="applyPreset('daily')"
-                class="ui-control task-schedule-preset"
-                :class="{ 'is-active': isPreset('daily') }">
-            Ежедневно 09:00
-        </button>
-        <button type="button" @click="applyPreset('weekdays')"
-                class="ui-control task-schedule-preset"
-                :class="{ 'is-active': isPreset('weekdays') }">
-            По будням 09:00
-        </button>
-        <button type="button" @click="applyPreset('weekly')"
-                class="ui-control task-schedule-preset"
-                :class="{ 'is-active': isPreset('weekly') }">
-            Еженедельно (Пн)
-        </button>
-        <button type="button" @click="applyPreset('every_6_hours')"
-                class="ui-control task-schedule-preset"
-                :class="{ 'is-active': isPreset('every_6_hours') }">
-            Каждые 6 ч
-        </button>
+        <button type="button" class="ui-control task-schedule-preset" data-sched-preset="once" aria-pressed="{{ 'true' if normalized_cron == '@once' else 'false' }}">Разово</button>
+        <button type="button" class="ui-control task-schedule-preset" data-sched-preset="daily" aria-pressed="false">Ежедневно 09:00</button>
+        <button type="button" class="ui-control task-schedule-preset" data-sched-preset="weekdays" aria-pressed="false">По будням 09:00</button>
+        <button type="button" class="ui-control task-schedule-preset" data-sched-preset="weekly" aria-pressed="false">Еженедельно (Пн)</button>
+        <button type="button" class="ui-control task-schedule-preset" data-sched-preset="every_6_hours" aria-pressed="false">Каждые 6 ч</button>
     </div>
 
     <div class="task-schedule-preview" data-schedule-preview aria-live="polite">
         <span class="task-schedule-preview-label">Режим запуска:</span>
-        <strong class="task-schedule-preview-value" x-text="humanSummary">{{ 'Разово (по кнопке «Запустить»)' if normalized_cron == '@once' else normalized_cron }}</strong>
+        <strong class="task-schedule-preview-value" data-sched-summary>{{ 'Разово (по кнопке «Запустить»)' if normalized_cron == '@once' else normalized_cron }}</strong>
     </div>
 
-    <template x-if="!isOnce">
-        <div class="task-schedule-grid">
-            <div class="task-editor-fields">
-                <label class="task-editor-label">Периодичность
-                    <select x-model="freq" @change="markChanged()" class="ui-control task-editor-input">
-                        <option value="daily">Каждый день</option>
-                        <option value="weekly">По дням недели</option>
-                        <option value="monthly">Каждый месяц</option>
-                        <option value="interval">Каждые N часов</option>
-                    </select>
-                </label>
-                <template x-if="freq !== 'interval'">
-                    <label class="task-editor-label">Время запуска
-                        <input type="time" name="sched_time" x-model="time" @input="markChanged()"
-                               class="ui-control task-editor-input">
-                    </label>
-                </template>
-                <template x-if="freq === 'interval'">
-                    <label class="task-editor-label">Интервал
-                        <select x-model.number="everyHours" @change="markChanged()" class="ui-control task-editor-input">
-                            <template x-for="h in intervalOptions" :key="h">
-                                <option :value="h" x-text="'Каждые ' + h + ' ч'"></option>
-                            </template>
-                        </select>
-                    </label>
-                </template>
-            </div>
-
-            <template x-if="freq === 'weekly'">
-                <div class="task-schedule-sub">
-                    <span class="task-editor-label">Дни недели</span>
-                    <div class="task-schedule-days" role="group" aria-label="Дни недели">
-                        <template x-for="d in days" :key="d.value">
-                            <button type="button" @click="toggleDay(d.value)"
-                                    class="ui-control task-schedule-day"
-                                    :aria-pressed="weekdays.includes(d.value) ? 'true' : 'false'"
-                                    :class="{ 'is-active': weekdays.includes(d.value) }">
-                                <span x-text="d.label"></span>
-                            </button>
-                        </template>
-                    </div>
-                </div>
-            </template>
-
-            <template x-if="freq === 'monthly'">
-                <label class="task-editor-label">День месяца
-                    <select x-model.number="monthday" @change="markChanged()" class="ui-control task-editor-input">
-                        <template x-for="d in 31" :key="d">
-                            <option :value="d" x-text="d + '-го числа'"></option>
-                        </template>
-                    </select>
-                </label>
-            </template>
-
-            {% if show_timezone %}
-            <label class="task-editor-label">Часовой пояс
-                <input class="ui-control task-editor-input" name="schedule_timezone" maxlength="100"
-                       x-model="timezone" value="{{ timezone_name }}">
+    <div class="task-schedule-grid" data-sched-details {% if normalized_cron == '@once' %}hidden{% endif %}>
+        <div class="task-editor-fields">
+            <label class="task-editor-label">Периодичность
+                <select class="ui-control task-editor-input" data-sched-freq>
+                    <option value="daily">Каждый день</option>
+                    <option value="weekly">По дням недели</option>
+                    <option value="monthly">Каждый месяц</option>
+                    <option value="interval">Каждые N часов</option>
+                </select>
             </label>
-            {% endif %}
+            <label class="task-editor-label" data-sched-time-wrap>Время запуска
+                <input type="time" class="ui-control task-editor-input" data-sched-time value="09:00">
+            </label>
+            <label class="task-editor-label" data-sched-interval-wrap hidden>Интервал
+                <select class="ui-control task-editor-input" data-sched-interval>
+                    {% for h in [1, 2, 3, 4, 6, 8, 12] %}
+                    <option value="{{ h }}" {% if h == 6 %}selected{% endif %}>Каждые {{ h }} ч</option>
+                    {% endfor %}
+                </select>
+            </label>
         </div>
-    </template>
 
-    <input type="hidden" name="cron_expr" :value="cron" value="{{ normalized_cron }}">
-    <input type="hidden" name="schedule_type" :value="isOnce ? 'once' : 'cron'" value="{{ 'once' if normalized_cron == '@once' else 'cron' }}">
-    <input type="hidden" name="schedule_cron" :value="isOnce ? '' : cron" value="{{ '' if normalized_cron == '@once' else normalized_cron }}">
-    {% if not show_timezone %}
-    <input type="hidden" name="schedule_timezone" value="{{ timezone_name }}">
-    {% else %}
-    <template x-if="isOnce">
-        <input type="hidden" name="schedule_timezone" :value="timezone" value="{{ timezone_name }}">
-    </template>
-    {% endif %}
+        <div class="task-schedule-sub" data-sched-days-wrap hidden>
+            <span class="task-editor-label">Дни недели</span>
+            <div class="task-schedule-days" role="group" aria-label="Дни недели">
+                {% for val, lbl in [(1, 'Пн'), (2, 'Вт'), (3, 'Ср'), (4, 'Чт'), (5, 'Пт'), (6, 'Сб'), (7, 'Вс')] %}
+                <button type="button" class="ui-control task-schedule-day" data-sched-day="{{ val }}" aria-pressed="{{ 'true' if val <= 5 else 'false' }}">{{ lbl }}</button>
+                {% endfor %}
+            </div>
+        </div>
+
+        <label class="task-editor-label" data-sched-monthday-wrap hidden>День месяца
+            <select class="ui-control task-editor-input" data-sched-monthday>
+                {% for d in range(1, 32) %}
+                <option value="{{ d }}">{{ d }}-го числа</option>
+                {% endfor %}
+            </select>
+        </label>
+
+        {% if show_timezone %}
+        <label class="task-editor-label">Часовой пояс
+            <input class="ui-control task-editor-input" data-sched-tz-input maxlength="100" value="{{ timezone_name }}">
+        </label>
+        {% endif %}
+    </div>
+
+    <input type="hidden" name="cron_expr" data-sched-cron value="{{ normalized_cron }}">
+    <input type="hidden" name="schedule_type" data-sched-type value="{{ 'once' if normalized_cron == '@once' else 'cron' }}">
+    <input type="hidden" name="schedule_cron" data-sched-legacy-cron value="{{ '' if normalized_cron == '@once' else normalized_cron }}">
+    <input type="hidden" name="schedule_timezone" data-sched-tz value="{{ timezone_name }}">
 </div>
 {%- endmacro %}

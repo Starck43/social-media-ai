@@ -291,8 +291,9 @@
             const noScenarioNote = form.querySelector("[data-no-scenario-note]");
             if (noScenarioNote) noScenarioNote.hidden = scenario;
             const payer = form.querySelector("[data-analysis-only]");
-            payer.hidden = !scenario;
-            field("pay_with_own_account").disabled = !scenario;
+            if (payer) payer.hidden = !scenario;
+            const payerInput = field("pay_with_own_account");
+            if (payerInput) payerInput.disabled = !scenario;
             const digest = field("digest");
             if (!scenario) digest.value = "no";
             digest.querySelector('option[value="yes"]')?.toggleAttribute("disabled", !scenario);

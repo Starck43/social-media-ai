@@ -621,7 +621,7 @@ async def social_plan(session, identity, form, *, global_search=False):
         "bindings": bindings,
         "steps": steps,
         "trigger": trigger,
-        "pay_with_own_account": bool(scenario_id and form.get("pay_with_own_account") == "yes"),
+        "pay_with_own_account": bool(scenario_id),
     }, sources
 
 

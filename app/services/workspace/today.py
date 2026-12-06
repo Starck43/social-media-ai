@@ -482,10 +482,10 @@ class TodayRepository:
     async def planner_tasks(self, workspace_id: int, limit: int = PROVIDER_LIMIT) -> list[Any]:
         from types import SimpleNamespace
 
-        from app.core.tenant_context import current_tenant_id, is_bypass
         from sqlalchemy import select
 
         from app.core.database import async_session_maker
+        from app.core.tenant_context import current_tenant_id, is_bypass
         from app.models.planner import Task
         from app.services.planner.canonical_tasks import task_service
         from app.services.workspace.task_queries import default_task_visibility

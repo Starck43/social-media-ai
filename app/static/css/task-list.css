@@ -354,9 +354,16 @@ body[data-shell-section="tasks"] .ui-segment {
     font-weight: 600;
 }
 
-.shell-popover.task-hub-actions-picker .task-hub-actions-panel { left: auto; right: 0; width: min(18rem, calc(100vw - 32px)); }
+.task-hub-actions-panel {
+    min-width: 14.5rem;
+}
 
-.shell-popover.task-hub-actions-picker .task-hub-actions-panel [data-popover-option] { display: flex; align-items: center; justify-content: flex-start; gap: .65rem; min-height: 48px; }
+.task-hub-actions-panel [data-popover-option] {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: .55rem;
+}
 
 .task-hub-actions-panel [data-popover-option] .ui-icon {
     width: 1rem;
@@ -369,11 +376,6 @@ body[data-shell-section="tasks"] .ui-segment {
 .task-hub-actions-panel .task-hub-option-danger .ui-icon {
     color: var(--color-danger);
 }
-
-.task-hub-actions-panel [data-task-quick-cmd="close"] .ui-icon { color: var(--color-success); }
-.task-hub-actions-panel [data-task-quick-cmd="start"],
-.task-hub-actions-panel [data-task-quick-cmd="start"] .ui-icon { color: var(--ui-accent); }
-.task-hub-actions-panel .task-hub-option-danger { margin-top: .35rem; padding-top: .65rem; border-top: 1px solid var(--color-border); border-radius: 0; }
 
 .task-hub-expand-btn {
     padding-inline: .55rem;
@@ -448,6 +450,33 @@ body[data-shell-section="tasks"] .ui-segment {
     color: var(--color-text);
 }
 
+.task-hub-detail-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .75rem 1.15rem;
+}
+
+.task-hub-detail-link {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    font-size: .8125rem;
+    font-weight: 600;
+    color: var(--ui-accent);
+    text-decoration: none;
+}
+
+.task-hub-detail-link:hover,
+.task-hub-detail-link:focus-visible {
+    text-decoration: underline;
+}
+
+.task-hub-detail-link .ui-icon {
+    width: .9rem;
+    height: .9rem;
+}
+
 .task-hub-row[data-work-status="done"] .task-hub-title {
     text-decoration: line-through;
     color: var(--color-text-secondary);
@@ -482,4 +511,17 @@ body[data-shell-section="tasks"] .ui-segment {
         flex: 1 1 auto;
         justify-content: center;
     }
+}
+
+
+.task-hub-pill--schedule {
+    border-color: color-mix(in srgb, var(--ui-accent, #0ea5e9) 35%, var(--color-border));
+    background: color-mix(in srgb, var(--ui-accent, #0ea5e9) 9%, var(--color-surface));
+    color: var(--color-text);
+}
+
+.task-hub-pill--schedule-paused {
+    border-color: var(--color-border);
+    background: color-mix(in srgb, var(--color-text) 4%, var(--color-surface));
+    color: var(--color-text-secondary);
 }

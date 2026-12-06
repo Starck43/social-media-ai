@@ -25,7 +25,7 @@ def test_cleaned_draft_renders_its_controls_selected():
     """The stored value is what the editor form checks, not an English flag."""
     from app.web.deps import templates
 
-    fields = clean_fields({"digest": True, "search_everywhere": True, "scenario_id": 9})
+    fields = clean_fields({"digest": True, "source_types": ["user", "group"], "search_everywhere": True, "scenario_id": 9})
     html = templates.env.get_template("web/_task_editor_automation.html").render(
         values=fields,
         task_type="social",
@@ -47,7 +47,9 @@ def test_cleaned_draft_renders_its_controls_selected():
     )
     assert 'name="digest"' in html
     assert 'value="yes" selected' in html
-    assert 'name="search_everywhere" value="yes" checked' in html
+    assert 'name="search_everywhere"' not in html
+    assert 'name="source_types" value="user" checked' in html
+    assert 'name="source_types" value="group" checked' in html
     assert 'value="9" selected' in html
 
 

@@ -22,6 +22,11 @@
                     {{ icon('sparkles') }}<span>{{ item.get('scenario_name') or 'Сценарий подключён' }}</span>
                 </span>
                 {% endif %}
+                {% if item.get('schedule_label') %}
+                <span class="task-hub-pill task-hub-pill--schedule{% if not item.get('schedule_enabled', True) %} task-hub-pill--schedule-paused{% endif %}" title="Расписание запуска">
+                    {{ icon('clock') }}<span>{{ item.get('schedule_label') }}{% if not item.get('schedule_enabled', True) %} (пауза){% endif %}</span>
+                </span>
+                {% endif %}
                 {% if item.due_at %}
                 <span class="task-hub-pill task-hub-pill--due">
                     {{ icon('clock') }}<span>Срок: <time datetime="{{ item.due_at }}">{{ item.due_at|human_dt(tz=_tz|default('UTC')) }}</time></span>
@@ -135,6 +140,15 @@
                 <span class="task-hub-detail-label">{{ icon('sparkles') }}<span>Сценарий</span></span>
                 <span class="task-hub-detail-value">{{ item.get('scenario_name') or ('Подключён' if item.get('has_scenario') else 'Не подключён') }}</span>
             </div>
+            {% if item.get('schedule_label') or item.get('has_scenario') or item.get('scenario_name') %}
+            <div class="task-hub-detail-item">
+                <span class="task-hub-detail-label">{{ icon('clock') }}<span>Расписание</span></span>
+                <span class="task-hub-detail-value">
+                    {% if item.get('schedule_label') %}{{ item.get('schedule_label') }}{% if not item.get('schedule_enabled', True) %} (пауза){% endif %}
+                    {% else %}Разовая{% endif %}
+                </span>
+            </div>
+            {% endif %}
             {% if item.next_run_at %}
             <div class="task-hub-detail-item">
                 <span class="task-hub-detail-label">{{ icon('clock-check') }}<span>Следующий запуск</span></span>
@@ -147,6 +161,19 @@
                 <span class="task-hub-detail-value">{{ item.latest_run.status_label }}</span>
             </div>
             {% endif %}
+        </div>
+        <div class="task-hub-detail-links">
+            <a class="task-hub-detail-link" href="{{ item.href }}?edit=1#task-editor-summary"
+               data-unified-task-editor data-unified-task-title="#{{ item.id }}: {{ item.title }}">
+                {{ icon('edit') }}<span>Редактировать параметры</span>
+            </a>
+            <a class="task-hub-detail-link" href="{{ item.href }}/automation?step=type"
+               data-unified-task-editor data-unified-task-title="#{{ item.id }}: {{ item.title }}">
+                {{ icon('sliders') }}<span>Мастер настройки</span>
+            </a>
+            <a class="task-hub-detail-link" href="{{ item.href }}">
+                {{ icon('arrow-right') }}<span>Открыть карточку задачи</span>
+            </a>
         </div>
     </div>
 </li>

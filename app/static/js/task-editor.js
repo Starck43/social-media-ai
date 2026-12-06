@@ -9,6 +9,7 @@
         const time = field("due_time");
         const assignee = field("assignee_id");
         const sourceChoices = Array.from(form.querySelectorAll("[data-source-platform]"));
+        const sourceTypeChoices = Array.from(form.querySelectorAll("[data-source-type-platform]"));
         let active = "main";
 
         function syncCreatePills() {
@@ -45,6 +46,15 @@
                 input.disabled = choice.hidden;
                 if (!choice.hidden) visibleSources += 1;
             }
+            let visibleSourceTypes = 0;
+            for (const typeChoice of sourceTypeChoices) {
+                const input = typeChoice.querySelector("input");
+                typeChoice.hidden = typeChoice.dataset.sourceTypePlatform !== platform;
+                if (input) input.disabled = typeChoice.hidden;
+                if (!typeChoice.hidden) visibleSourceTypes += 1;
+            }
+            const sourceTypesBox = form.querySelector("[data-source-types-box]");
+            if (sourceTypesBox) sourceTypesBox.hidden = visibleSourceTypes === 0;
             const emptySources = form.querySelector("[data-sources-empty]");
             if (emptySources) emptySources.hidden = visibleSources > 0 || !platform;
             const sourcesHeading = form.querySelector("[data-sources-heading]");
@@ -66,8 +76,6 @@
             }
             const discovery = form.querySelector("[data-vk-discovery]");
             if (discovery) discovery.hidden = platform !== "vk";
-            const broader = form.querySelector("[data-vk-broader]");
-            if (broader) broader.hidden = platform !== "vk";
             const fixedWindow = form.querySelector("[data-window-fields]");
             if (fixedWindow) fixedWindow.hidden = value("window_type") !== "fixed";
             const rolling = form.querySelector("[data-rolling-days]");
@@ -76,10 +84,16 @@
             if (save) save.value = ["social", "mail"].includes(value("task_type")) ? "preview" : "save";
             const schedule = form.querySelector("[data-schedule-fields]");
             if (!schedule) return;
-            const scheduleType = value("schedule_type");
-            schedule.hidden = scheduleType === "once";
-            schedule.querySelector("[data-schedule-time]").hidden = scheduleType === "cron";
-            schedule.querySelector("[data-schedule-cron]").hidden = scheduleType !== "cron";
+            const legacyTime = schedule.querySelector("[data-schedule-time]");
+            const legacyCron = schedule.querySelector("[data-schedule-cron]");
+            if (legacyTime || legacyCron) {
+                const scheduleType = value("schedule_type");
+                schedule.hidden = scheduleType === "once";
+                if (legacyTime) legacyTime.hidden = scheduleType === "cron";
+                if (legacyCron) legacyCron.hidden = scheduleType !== "cron";
+            } else {
+                schedule.hidden = false;
+            }
             const scenario = Boolean(value("scenario_id"));
             const scenarioNext = form.querySelector('[data-task-step="scenario"] [data-task-next]');
             const noScenarioSubmit = form.querySelector("[data-no-scenario-submit]");
@@ -89,6 +103,8 @@
             if (noScenarioNote) noScenarioNote.hidden = scenario;
             if (!scenario && field("schedule_type")) {
                 field("schedule_type").value = "once";
+                if (field("cron_expr")) field("cron_expr").value = "@once";
+                if (field("schedule_cron")) field("schedule_cron").value = "";
             }
             const payer = form.querySelector("[data-analysis-only]");
             payer.hidden = !scenario;
@@ -142,11 +158,37 @@
                 }
                 return false;
             }
-            if (active === "sources" && value("platform") !== "vk" && !value("usernames").trim()) {
-                const inputs = sourceChoices.map((choice) => choice.querySelector("input")).filter((input) => !input.disabled);
-                if (!inputs.some((input) => input.checked)) {
-                    inputs[0]?.setCustomValidity("Выберите хотя бы один источник.");
-                    inputs[0]?.reportValidity();
+            if (active === "sources") {
+                const visibleTypeInputs = sourceTypeChoices
+                    .map((choice) => choice.querySelector("input"))
+                    .filter((input) => input && !input.disabled);
+                if (visibleTypeInputs.length && !visibleTypeInputs.some((input) => input.checked)) {
+                    visibleTypeInputs[0].setCustomValidity("Выберите хотя бы один тип источника.");
+                    visibleTypeInputs[0].reportValidity();
+                    return false;
+                }
+                const visibleSourceInputs = sourceChoices
+                    .map((choice) => choice.querySelector("input"))
+                    .filter((input) => input && !input.disabled);
+                const hasSelectedSource = visibleSourceInputs.some((input) => input.checked);
+                const hasUsernames = Boolean(value("usernames").trim());
+                const hasQueries = Boolean(value("queries").trim());
+                const platform = value("platform");
+                if (platform === "vk") {
+                    if (!hasSelectedSource && !hasUsernames && !hasQueries) {
+                        const anchor = visibleSourceInputs[0] || field("usernames") || field("queries");
+                        if (anchor) {
+                            anchor.setCustomValidity("Выберите хотя бы один источник, укажите username или введите поисковые фразы.");
+                            anchor.reportValidity();
+                        }
+                        return false;
+                    }
+                } else if (!hasSelectedSource && !hasUsernames) {
+                    const anchor = visibleSourceInputs[0] || field("usernames");
+                    if (anchor) {
+                        anchor.setCustomValidity("Выберите хотя бы один источник или укажите username.");
+                        anchor.reportValidity();
+                    }
                     return false;
                 }
             }
@@ -169,17 +211,6 @@
                 window.location.assign(form.dataset.taskReturnCard);
                 return;
             }
-            if (active === "sources" && button.hasAttribute("data-task-next") && value("platform") === "vk") {
-                const cityVal = value("city").trim();
-                if (cityVal && !value("queries").trim()) {
-                    const qInput = field("queries");
-                    if (qInput) {
-                        qInput.setCustomValidity("Укажите хотя бы одну фразу, чтобы использовать фильтр по городу.");
-                        qInput.reportValidity();
-                        return;
-                    }
-                }
-            }
             if (active === "schedule" && value("task_type") === "mail" && !button.hasAttribute("data-task-next")) {
                 target = "mail";
             }
@@ -190,7 +221,7 @@
             if (name === "platform" || name === "task_type") {
                 for (const choice of sourceChoices) choice.querySelector("input").checked = false;
             }
-            for (const input of form.querySelectorAll('input[name="platform"], input[name="source_ids"], textarea[name="queries"]')) {
+            for (const input of form.querySelectorAll('input[name="platform"], input[name="source_ids"], input[name="source_types"], textarea[name="usernames"], textarea[name="queries"]')) {
                 input.setCustomValidity("");
             }
             updateChoices();
@@ -348,7 +379,10 @@ function bindDiscovery(form) {
         button.disabled = false;
     }
     form.addEventListener("input", (event) => {
-        if (event.target.name === "queries") event.target.setCustomValidity("");
+        if (["queries", "usernames"].includes(event.target.name)) {
+            event.target.setCustomValidity("");
+            for (const input of form.querySelectorAll('input[name="source_ids"]')) input.setCustomValidity("");
+        }
         if (!["platform", "source_ids", "queries", "queries_match", "city"].includes(event.target.name)) return;
         if (event.target.name === "city" || event.target.name === "platform") field("city_id").value = "";
         reset();

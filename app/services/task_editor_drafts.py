@@ -32,7 +32,7 @@ def draft_payload(content) -> dict:
 
 
 FIELDS = frozenset("""
-    search_everywhere task_type platform source_ids queries queries_match city city_id
+    search_everywhere source_types task_type platform source_ids queries queries_match city city_id
     window_type rolling_days start_date end_date scenario_name scenario_prompt scenario_id
     schedule_type schedule_time schedule_cron schedule_timezone digest usernames
     """.split())
@@ -62,7 +62,10 @@ def clean_fields(form):
         raise ValueError("invalid_editor_draft")
     raw_fields = {key: form[key] for key in sorted(FIELDS) if key in form}
     if hasattr(form, "getlist"):
-        raw_fields["source_ids"] = form.getlist("source_ids")
+        if "source_ids" in form:
+            raw_fields["source_ids"] = form.getlist("source_ids")
+        if "source_types" in form:
+            raw_fields["source_types"] = form.getlist("source_types")
     fields: dict[str, str | list[str]] = {}
     for key, value in raw_fields.items():
         if value is None:

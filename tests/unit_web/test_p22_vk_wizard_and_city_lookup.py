@@ -250,11 +250,122 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
             'name="city_id"',
             'id="task-queries"',
             'name="digest"',
-            'name="search_everywhere"',
+            'name="source_types"',
+            'task-editor-sources-card',
+            'legacy_schedule_block',
         ):
             self.assertIn(required, auto_tpl)
         self.assertIn("bindVkCityLookup", js)
         self.assertIn("/web/tasks/vk-cities", js)
+
+
+
+    def test_no_raw_cron_or_search_everywhere_and_concise_task_schedules(self):
+        auto_tpl = (ROOT / "app/web/templates/web/_task_editor_automation.html").read_text(encoding="utf-8")
+        card_tpl = (ROOT / "app/web/templates/web/_task_item_card.html").read_text(encoding="utf-8")
+        detail_tpl = (ROOT / "app/web/templates/web/task_hub_detail.html").read_text(encoding="utf-8")
+        js = (ROOT / "app/static/js/task-editor.js").read_text(encoding="utf-8")
+
+        # 1. No search_everywhere checkbox and no buried <details> on sources step
+        sources_section = auto_tpl.split('data-task-step="sources"', 1)[1].split('data-task-step="period"', 1)[0]
+        self.assertNotIn('name="search_everywhere"', auto_tpl)
+        self.assertNotIn("<details", sources_section)
+        self.assertIn('name="source_ids"', sources_section)
+        self.assertIn('name="usernames"', sources_section)
+        self.assertIn('name="source_types"', sources_section)
+
+        # 2. No city-without-phrases JS blocker when sources are selected
+        self.assertNotIn("Укажите хотя бы одну фразу, чтобы использовать фильтр по городу.", js)
+
+        # 3. No raw cron selector in wizard schedule step
+        self.assertNotIn("Выражение cron", auto_tpl)
+        self.assertIn("legacy_schedule_block(", auto_tpl)
+
+        # 4. Task card & detail display concise human-readable schedule_label
+        self.assertIn("item.get('schedule_label')", card_tpl)
+        self.assertIn("task-hub-pill--schedule", card_tpl)
+        self.assertIn("task.trigger.get('schedule_label')", detail_tpl)
+
+    def test_cron_to_human_concise_weekdays_and_custom_days(self):
+        cron_path = ROOT / "app/tasks/cron.py"
+        tree = ast.parse(cron_path.read_text(encoding="utf-8"), filename=str(cron_path))
+        wanted = {"DOW_RU", "_field", "_expand_dow", "cron_to_human"}
+        nodes = [
+            node
+            for node in tree.body
+            if (isinstance(node, ast.FunctionDef) and node.name in wanted)
+            or (isinstance(node, ast.Assign) and any(getattr(t, "id", "") in wanted for t in node.targets))
+        ]
+        scope = {}
+        exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), str(cron_path), "exec"), scope)
+        cron_to_human = scope["cron_to_human"]
+
+        self.assertEqual(cron_to_human(None), "—")
+        self.assertEqual(cron_to_human("@once"), "Разово")
+        self.assertEqual(cron_to_human("0 9 * * *"), "Ежедневно в 09:00")
+        self.assertEqual(cron_to_human("0 9 * * 1-5"), "По будням в 09:00")
+        self.assertEqual(cron_to_human("0 9 * * 1,2,3,4,5"), "По будням в 09:00")
+        self.assertEqual(cron_to_human("0 10 * * 6,7"), "По выходным в 10:00")
+        self.assertEqual(cron_to_human("0 10 * * 6-7"), "По выходным в 10:00")
+        self.assertEqual(cron_to_human("0 5 * * 1"), "Еженедельно (Пн) в 05:00")
+        self.assertEqual(cron_to_human("30 8 * * 1,3,5"), "Пн, Ср, Пт в 08:30")
+        self.assertEqual(cron_to_human("0 */6 * * *"), "Каждые 6 ч")
+        self.assertEqual(cron_to_human("0 4 1 * *"), "Ежемесячно 1-го в 04:00")
+
+    def test_social_plan_allows_sources_without_phrases_and_phrases_without_sources(self):
+        te_path = ROOT / "app/web/task_editor.py"
+        te_src = te_path.read_text(encoding="utf-8")
+        tree = ast.parse(te_src, filename=str(te_path))
+
+        # Verify pure helpers: _selected_source_types, _discovery_flags, _normalize_username, _infer_vk_source_type
+        helper_names = {"_selected_source_types", "_discovery_flags", "_normalize_username", "_infer_vk_source_type"}
+        assign_names = {"_VK_COMMUNITY_SOURCE_TYPES"}
+        nodes = [
+            node
+            for node in tree.body
+            if (isinstance(node, ast.FunctionDef) and node.name in helper_names)
+            or (isinstance(node, ast.Assign) and any(getattr(t, "id", "") in assign_names for t in node.targets))
+        ]
+        import re as _re
+        class _FakeST:
+            def __init__(self, v):
+                self.db_value = v
+            def __repr__(self):
+                return self.db_value
+        _all_st = {v: _FakeST(v) for v in ("user", "group", "public", "page", "event", "search", "channel")}
+        class _FakeSourceType:
+            USER = _all_st["user"]
+            GROUP = _all_st["group"]
+            PUBLIC = _all_st["public"]
+            PAGE = _all_st["page"]
+            EVENT = _all_st["event"]
+            SEARCH = _all_st["search"]
+            @classmethod
+            def get_by_value(cls, val):
+                return _all_st.get(val)
+        scope = {
+            "re": _re,
+            "SourceType": _FakeSourceType,
+            "PLATFORM_SOURCE_TYPES": {
+                "vk": [{"value": v} for v in ("user", "group", "public", "page", "event", "search")],
+                "telegram": [{"value": v} for v in ("channel", "group", "supergroup", "chat", "user")],
+            },
+        }
+        exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), str(te_path), "exec"), scope)
+
+        self.assertEqual(scope["_normalize_username"]("https://vk.com/club12345?from=top"), "club12345")
+        self.assertEqual(scope["_normalize_username"]("@durov"), "durov")
+        self.assertEqual(scope["_infer_vk_source_type"]("club123", ["user"]).db_value, "group")
+        self.assertEqual(scope["_infer_vk_source_type"]("public99", ["user"]).db_value, "public")
+        self.assertEqual(scope["_infer_vk_source_type"]("durov", ["group"]).db_value, "group")
+        self.assertEqual(scope["_discovery_flags"](["user"]), (True, False))
+        self.assertEqual(scope["_discovery_flags"](["group", "public"]), (False, True))
+        self.assertEqual(scope["_discovery_flags"](["user", "group"]), (True, True))
+        self.assertEqual(scope["_discovery_flags"]([]), (True, True))
+
+        # Verify social_plan code allows selected sources with empty queries even when city is present
+        self.assertIn('if platform == "vk" and queries and (form.get("city", "").strip() or form.get("city_id")):', te_src)
+        self.assertIn('elif platform == "vk" and not queries and (global_search or has_anchor):', te_src)
 
 
 if __name__ == "__main__":

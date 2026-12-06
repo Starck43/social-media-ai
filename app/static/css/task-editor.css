@@ -957,3 +957,119 @@ dialog.task-editor-dialog::backdrop {
 .task-editor-discovery-inline {
     margin-top: .65rem;
 }
+
+
+/* Unified Sources + New Usernames card & multi-select SourceType chips */
+.task-editor-sources-card {
+    margin: 0;
+    padding: .9rem 1rem;
+    border: 1px solid var(--color-border);
+    border-radius: .75rem;
+    background: color-mix(in srgb, var(--color-text) 2%, var(--color-surface));
+    display: grid;
+    gap: .75rem;
+}
+
+.task-editor-sources-card > .task-editor-legend {
+    padding-inline: .35rem;
+}
+
+.task-editor-source-item {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+}
+
+.task-editor-source-item[hidden] {
+    display: none;
+}
+
+.task-editor-source-name {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.task-editor-source-badge {
+    font-size: .75rem;
+    line-height: 1.2;
+    padding: .15rem .45rem;
+    border-radius: .4rem;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface);
+    color: var(--color-text-secondary);
+    white-space: nowrap;
+}
+
+.task-editor-usernames-box {
+    padding-top: .7rem;
+    border-top: 1px solid var(--color-border);
+    display: grid;
+    gap: .4rem;
+}
+
+.task-editor-sources-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+}
+
+.task-editor-source-types-box {
+    border: 0;
+    padding-inline: 0;
+    padding-bottom: 0;
+    margin-inline: 0;
+}
+
+.task-editor-type-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .45rem;
+    margin-top: .45rem;
+}
+
+.task-editor-type-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+    padding: .35rem .65rem;
+    border-radius: .55rem;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface);
+    font-size: .8125rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color .15s ease, background-color .15s ease, color .15s ease;
+}
+
+.task-editor-type-chip:has(input:checked) {
+    border-color: var(--ui-accent, var(--color-cyan-600));
+    background: var(--ui-accent-soft, color-mix(in srgb, var(--color-cyan-600) 12%, var(--color-surface)));
+    color: var(--ui-accent, var(--color-cyan-700));
+}
+
+.task-editor-type-chip[hidden] {
+    display: none;
+}
+
+.task-schedule-preview {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem;
+    padding: .55rem .75rem;
+    border-radius: .6rem;
+    border: 1px solid var(--color-border);
+    background: color-mix(in srgb, var(--color-text) 3%, var(--color-surface));
+    font-size: .875rem;
+}
+
+.task-schedule-preview-label {
+    color: var(--color-text-secondary);
+}
+
+.task-schedule-preview-value {
+    font-weight: 600;
+    color: var(--color-text);
+}

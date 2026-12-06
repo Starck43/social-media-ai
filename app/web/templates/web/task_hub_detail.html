@@ -9,7 +9,7 @@
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
-<script defer src="{{ static_v('js/task-schedule.js') }}"></script>
+<script src="{{ static_v('js/task-schedule.js') }}"></script>
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 {% if 'open_task_chat' in actions.actions | map(attribute='reference') | list %}
 <link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
@@ -248,7 +248,7 @@
                     </div>
                     <div>
                         <dt class="ui-muted text-xs">Запуск</dt>
-                        <dd>{% if task.trigger and task.trigger.enabled %}По расписанию ({{ task.trigger.cron }} · {{ task.trigger.timezone }}){% elif task.trigger %}Расписание выключено{% else %}Автоматическое выполнение не настроено{% endif %}</dd>
+                        <dd>{% if task.trigger and task.trigger.enabled %}{{ task.trigger.get('schedule_label') or task.trigger.cron }}{% if task.trigger.timezone %} · {{ task.trigger.timezone }}{% endif %}{% elif task.trigger %}{{ task.trigger.get('schedule_label') or 'Расписание' }} (пауза){% else %}Автоматическое выполнение не настроено{% endif %}</dd>
                     </div>
                     <div>
                         <dt class="ui-muted text-xs">Последний запуск</dt>
@@ -368,7 +368,7 @@
                         {% if task.trigger and task.trigger.enabled %}
                         <label class="task-editor-choice">
                             <input type="checkbox" name="pause_schedule" value="yes" checked>
-                            <span>Приостановить регулярное расписание ({{ task.trigger.cron }})</span>
+                            <span>Приостановить регулярное расписание ({{ task.trigger.get('schedule_label') or task.trigger.cron }})</span>
                         </label>
                         {% else %}
                         <input type="hidden" name="pause_schedule" value="no">
@@ -562,8 +562,8 @@
                         </div>
                         {% if has_scenario %}
                         <span class="task-hub-pill task-hub-pill--scenario">
-                            {% if task.trigger and task.trigger.enabled %}Расписание активно
-                            {% elif task.trigger %}Расписание выключено
+                            {% if task.trigger and task.trigger.enabled %}{{ task.trigger.get('schedule_label') or 'Расписание активно' }}
+                            {% elif task.trigger %}{{ task.trigger.get('schedule_label') or 'Расписание' }} (пауза)
                             {% else %}Сценарий подключён{% endif %}
                         </span>
                         {% endif %}

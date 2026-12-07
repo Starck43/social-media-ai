@@ -82,6 +82,25 @@ async def _latest_runs(session, task_ids) -> dict[int, dict]:
     return latest
 
 
+async def _active_runs(session, task_ids) -> dict[int, dict]:
+    """Newest pending/running receipt per listed task, bounded by the page."""
+    if not task_ids:
+        return {}
+    rows = await session.scalars(
+        select(TaskRun)
+        .where(TaskRun.task_id.in_(tuple(task_ids)), TaskRun.status.in_(("pending", "running")))
+        .distinct(TaskRun.task_id)
+        .order_by(TaskRun.task_id, TaskRun.id.desc())
+    )
+    active: dict[int, dict] = {}
+    for run in rows:
+        active.setdefault(
+            run.task_id,
+            {"id": run.id, "status": run.status, "status_label": RUN_STATUS_LABELS.get(run.status, run.status)},
+        )
+    return active
+
+
 async def _task_triggers(session, task_ids) -> dict[int, dict]:
     if not task_ids:
         return {}
@@ -224,6 +243,7 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
     items = await task_service.project_for_actor(rows, session, identity) if rows else []
     ids = [item.id for item in items]
     latest = await _latest_runs(session, ids)
+    active = await _active_runs(session, ids)
     triggers = await _task_triggers(session, ids)
     scenarios = await _task_scenarios(session, identity, ids)
     delegable = await _delegable(
@@ -241,6 +261,7 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
             **_labels(item),
             "href": f"/web/tasks/{item.id}",
             "latest_run": latest.get(item.id),
+            "active_run": active.get(item.id),
             "next_run_at": triggers.get(item.id, {}).get("next_run_at"),
             "schedule_cron": triggers.get(item.id, {}).get("schedule_cron", ""),
             "schedule_enabled": triggers.get(item.id, {}).get("schedule_enabled", False),
@@ -733,3 +754,39 @@ async def run_history(task_id):
             )
         }
         return [canonical_run_progress(run, jobs.get(run.job_id)) for run in runs]
+
+
+async def run_status(task_id, run_id):
+    """One authorized run with the same phases as the history card."""
+    from app.models import Job
+    from app.services.task_run_outcomes import run_outcome
+    from app.web.task_progress import canonical_run_progress
+
+    async with async_session_maker() as session, session.begin():
+        identity = await task_service.action_actor(session, ActionType.VIEW)
+        row = await task_service._task(session, task_id, identity)
+        run = await session.scalar(
+            select(TaskRun).where(
+                TaskRun.tenant_id == row.tenant_id,
+                TaskRun.task_id == row.id,
+                TaskRun.id == run_id,
+            )
+        )
+        if run is None:
+            raise ValueError("run_unavailable")
+        job = None
+        if run.job_id:
+            job = await session.scalar(select(Job).where(Job.tenant_id == row.tenant_id, Job.id == run.job_id))
+        receipt = canonical_run_progress(run, job)
+        outcome = run_outcome(run)
+        stored_id, status, title = row.id, run.status, row.title_encrypted
+    return {
+        "task_id": stored_id,
+        "task_title": title,
+        "task_url": f"/web/tasks/{stored_id}",
+        "run_id": run_id,
+        "status": status,
+        "terminal": status not in {"pending", "running"},
+        "receipt": receipt,
+        "outcome": outcome,
+    }

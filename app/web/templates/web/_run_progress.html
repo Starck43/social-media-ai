@@ -17,6 +17,15 @@
 </div>
 {%- endmacro %}
 
+{% macro canonical_phases(phases) -%}
+{% for phase in phases %}
+<section class="task-run-phase" data-phase="{{ phase.key }}">
+    {{ progress_bar(phase.label, state=phase.state, percent=phase.percent, processed=phase.processed if phase.total is not none else none, total=phase.total, note=phase.note) }}
+    {% if phase.processed is not none and phase.total is none %}<p class="task-editor-meta">Обработано записей: {{ phase.processed }}</p>{% endif %}
+</section>
+{% endfor %}
+{%- endmacro %}
+
 {% macro record_progress(view, compact=false) -%}
 {% if view %}
 <div class="run-records{% if compact %} run-records--compact{% endif %}" data-record-progress data-run-state="{{ view.state }}">

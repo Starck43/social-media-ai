@@ -49,9 +49,12 @@
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/task-run-progress.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/task-run-modal.css') }}">
 <script src="{{ static_v('js/task-schedule.js') }}"></script>
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 <script defer src="{{ static_v('js/task-run-history.js') }}"></script>
+<script defer src="{{ static_v('js/task-run-modal.js') }}"></script>
 {% if 'open_task_chat' in actions.actions | map(attribute='reference') | list %}
 <link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
 {% endif %}
@@ -110,7 +113,8 @@
             {% endif %}
             {% if 'run' in refs %}
             {% set setup_run_action = actions.actions | selectattr('reference', 'equalto', 'run') | first %}
-            <form method="post" action="/web/tasks/{{ task.id }}/run{{ _emb_q }}">
+            <form method="post" action="/web/tasks/{{ task.id }}/run{{ _emb_q }}" data-task-run-form
+                  data-task-run-title="#{{ task.id }}: {{ task.title }}" data-task-run-task-url="/web/tasks/{{ task.id }}">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
                 <input type="hidden" name="request_key" value="{{ run_key | default('') }}">
@@ -237,7 +241,8 @@
 
                         {% if 'retry_run' in refs %}
                         {% set retry = actions.actions | selectattr('reference', 'equalto', 'retry_run') | first %}
-                        <form method="post" action="/web/tasks/{{ task.id }}/run{{ _emb_q }}">
+                        <form method="post" action="/web/tasks/{{ task.id }}/run{{ _emb_q }}" data-task-run-form
+                              data-task-run-title="#{{ task.id }}: {{ task.title }}" data-task-run-task-url="/web/tasks/{{ task.id }}">
                             <input type="hidden" name="_csrf" value="{{ csrf }}">
                             <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
                             <input type="hidden" name="request_key" value="{{ run_key|default('') }}">
@@ -249,7 +254,8 @@
                         {% endif %}
                         {% if 'run' in refs %}
                         {% set run_action = actions.actions | selectattr('reference', 'equalto', 'run') | first %}
-                        <form method="post" action="/web/tasks/{{ task.id }}/run{{ _emb_q }}">
+                        <form method="post" action="/web/tasks/{{ task.id }}/run{{ _emb_q }}" data-task-run-form
+                              data-task-run-title="#{{ task.id }}: {{ task.title }}" data-task-run-task-url="/web/tasks/{{ task.id }}">
                             <input type="hidden" name="_csrf" value="{{ csrf }}">
                             <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
                             <input type="hidden" name="request_key" value="{{ run_key | default('') }}">
@@ -664,4 +670,5 @@
 {% endwith %}
 {% endif %}
 {% if editable %}{% include "web/_task_editor_dialog.html" %}{% endif %}
+{% include "web/_task_run_modal.html" %}
 {% endblock %}

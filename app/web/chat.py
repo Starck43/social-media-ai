@@ -341,6 +341,8 @@ def _editor_draft_display(content):
         "visibility": "Видимость",
         "task_type": "Тип",
         "platform": "Платформа",
+        "platforms": "Платформы",
+        "source_types": "Типы источников",
         "source_ids": "Источники",
         "queries": "Фразы",
         "queries_match": "Совпадение",
@@ -357,6 +359,7 @@ def _editor_draft_display(content):
         "schedule_timezone": "Часовой пояс",
         "digest": "Сводка",
         "usernames": "Пользователи",
+        "last_error": "Ошибка сохранения",
     }
     terms = {
         "manual": "Вручную",
@@ -372,8 +375,12 @@ def _editor_draft_display(content):
         "once": "По кнопке",
         "daily": "Ежедневно",
         "weekdays": "По будням",
+        "since": "Начиная с",
         "rolling": "Последние дни",
         "fixed": "Между датами",
+        "vk": "ВКонтакте",
+        "telegram": "Telegram",
+        "max": "MAX",
         "any": "Любая фраза",
         "all": "Все фразы",
         "no": "Нет",
@@ -390,7 +397,7 @@ def _editor_draft_display(content):
         for key, value in fields.items():
             if key not in labels or value in (None, "", []):
                 continue
-            rendered = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+            rendered = ", ".join(terms.get(str(v), str(v)) for v in value) if isinstance(value, list) else str(value)
             lines.append(f"{labels[key]}: {terms.get(rendered, rendered)}")
         return "\n".join(lines)
     except (ValueError, KeyError, TypeError):
@@ -809,17 +816,22 @@ async def chat_send(
                 f"[Разговор по задаче: #{scope.task_id} {scope.title}"
                 + (f" | сценарий: {scope.scenario_name}" if scope.scenario_name else "")
                 + (f" | шаг: {scope.step}" if scope.step else "")
-                + " | Сначала прочитай work_task_get (включая editor_draft) и scenario_list. "
-                + "Сразу предложи конкретный подходящий сценарий (название и ID) и черновик настроек перед показом длинного списка вопросов; "
-                + "задавай не больше одного короткого уточняющего вопроса только по действительно недостающему параметру. "
-                + "Когда пользователь описал цель или выбрал сценарий, не ограничивайся обещанием вроде «зафиксирую/уточню»: "
-                + "если название задачи ещё шаблонное («Новая задача…») или описание пустое, сразу вызови work_task_edit "
-                + "(scope='occurrence', expected_version из work_task_get), чтобы задать понятные title и description, "
-                + "и сохрани параметры через work_task_editor_draft. "
-                + "После work_task_edit / work_task_editor_draft / work_task_publish прямо сообщи, что именно сохранено в задаче. "
-                + "Не показывай в ответе служебные имена инструментов и коды статусов "
+                + " | Сначала прочитай work_task_get (включая editor_draft, title, description и last_error) "
+                + "и scenario_list. Если в editor_draft есть last_error, сначала понятно объясни пользователю "
+                + "причину ошибки сохранения и предложи, как её исправить. "
+                + "Используй данные из черновика, заголовка и описания задачи, не переспрашивая уже заполненное; "
+                + "сразу предложи подходящий сценарий (название и ID) или «Только собрать публикации» "
+                + "и черновик настроек перед показом длинного списка вопросов; задавай не больше одного короткого "
+                + "уточняющего вопроса только по действительно недостающему параметру. "
+                + "Когда пользователь описал цель или выбрал сценарий, не ограничивайся обещанием: "
+                + "если название задачи ещё шаблонное («Новая задача…») или описание пустое, сразу вызови "
+                + "work_task_edit (scope='occurrence', expected_version из work_task_get), чтобы задать "
+                + "понятные title и description, и сохрани параметры через work_task_editor_draft. "
+                + "После work_task_edit / work_task_editor_draft / work_task_publish прямо сообщи, что именно "
+                + "сохранено в задаче. Не показывай служебные имена инструментов и коды статусов "
                 + "(todo, in_progress): говори по-русски о результате. "
-                + "Не создавай дубликат через work_task_create; подключения, оплата и запуск требуют отдельных разрешений.]\n"
+                + "Не создавай дубликат через work_task_create; подключения, оплата и запуск требуют "
+                + "отдельных разрешений.]\n"
                 + text
             )
     # An explicit selection is context, never authority. Validate it again at

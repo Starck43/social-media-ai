@@ -100,7 +100,7 @@
         return false;
     }
 
-    function selectHubTab(root, tabName) {
+    function selectHubTab(root, tabName, opts = {}) {
         if (!root || !tabName) return;
         const buttons = root.querySelectorAll("[data-hub-tab-btn]");
         const panes = root.querySelectorAll("[data-hub-tab-pane]");
@@ -110,16 +110,97 @@
             btn.setAttribute("aria-selected", active ? "true" : "false");
             if (active) matched = true;
         });
-        if (!matched) return;
+        const hasPane = Array.from(panes).some((pane) => pane.getAttribute("data-hub-tab-pane") === tabName);
+        if (!matched && !hasPane) return;
         panes.forEach((pane) => {
             const active = pane.getAttribute("data-hub-tab-pane") === tabName;
             pane.hidden = !active;
             if (active && tabName === "agent") {
                 const agentFrame = pane.querySelector("[data-hub-agent-frame]");
-                if (agentFrame && !agentFrame.getAttribute("src") && agentFrame.dataset.src) {
-                    agentFrame.setAttribute("src", agentFrame.dataset.src);
+                if (agentFrame) {
+                    const handoffPrompt = (agentFrame.dataset.assistHandoffPrompt || "").trim();
+                    const sendHandoff = () => {
+                        if (!opts.triggerAssist || agentFrame.dataset.assistPromptSent === "1" || !handoffPrompt) return;
+                        agentFrame.dataset.assistPromptSent = "1";
+                        try {
+                            agentFrame.contentWindow?.postMessage(
+                                { type: "task-editor-prompt", text: handoffPrompt },
+                                window.location.origin
+                            );
+                        } catch (_) {}
+                    };
+                    if (!agentFrame.getAttribute("src") && agentFrame.dataset.src) {
+                        delete agentFrame.dataset.assistPromptSent;
+                        if (opts.triggerAssist && handoffPrompt) {
+                            agentFrame.addEventListener("load", sendHandoff, { once: true });
+                        }
+                        agentFrame.setAttribute("src", agentFrame.dataset.src);
+                    } else {
+                        sendHandoff();
+                    }
                 }
             }
+        });
+    }
+
+    function syncInlinePlanEditor(container) {
+        if (!container) return;
+        const platformInputs = Array.from(container.querySelectorAll('input[name="platforms"]'));
+        if (platformInputs.length) {
+            const activePlatforms = new Set(platformInputs.filter((el) => el.checked).map((el) => el.value));
+            container.querySelectorAll("[data-inline-source-platform]").forEach((row) => {
+                const allowed = activePlatforms.has(row.dataset.inlineSourcePlatform);
+                row.hidden = !allowed;
+                const box = row.querySelector('input[name="source_ids"]');
+                if (box) {
+                    box.disabled = !allowed;
+                    if (!allowed) box.checked = false;
+                }
+            });
+            const seenTypes = new Set();
+            container.querySelectorAll("[data-inline-type-platform]").forEach((chip) => {
+                const typeVal = chip.dataset.inlineTypeValue || "";
+                const allowed = activePlatforms.has(chip.dataset.inlineTypePlatform) && !seenTypes.has(typeVal);
+                if (allowed) seenTypes.add(typeVal);
+                chip.hidden = !allowed;
+                const box = chip.querySelector('input[name="source_types"]');
+                if (box) box.disabled = !allowed;
+            });
+            const vkCity = container.querySelector("[data-inline-vk-city]");
+            if (vkCity) {
+                const hasVk = activePlatforms.has("vk");
+                vkCity.hidden = !hasVk;
+                const cityInput = vkCity.querySelector('input[name="city"]');
+                if (cityInput) cityInput.disabled = !hasVk;
+            }
+        }
+        const windowSelect = container.querySelector("[data-inline-window-type]");
+        const endWrap = container.querySelector("[data-inline-window-end]");
+        if (windowSelect && endWrap) {
+            const isFixed = windowSelect.value === "fixed";
+            endWrap.hidden = !isFixed;
+            const endInput = endWrap.querySelector('input[name="end_date"]');
+            if (endInput) endInput.disabled = !isFixed;
+        }
+        const scenarioInput = container.querySelector('input[name="scenario_id"]');
+        const digestWrap = container.querySelector("[data-inline-digest-field]");
+        if (scenarioInput && digestWrap) {
+            const hasAnalysis = Boolean((scenarioInput.value || "").trim());
+            digestWrap.hidden = !hasAnalysis;
+            const digestSelect = digestWrap.querySelector('select[name="digest"]');
+            if (digestSelect) {
+                digestSelect.disabled = !hasAnalysis;
+                if (!hasAnalysis) digestSelect.value = "no";
+            }
+        }
+    }
+
+    const inlinePlanBox = document.querySelector("[data-inline-plan-editor]");
+    if (inlinePlanBox) {
+        syncInlinePlanEditor(inlinePlanBox);
+        inlinePlanBox.addEventListener("change", () => syncInlinePlanEditor(inlinePlanBox));
+        inlinePlanBox.addEventListener("input", (event) => {
+            if (event.target?.name === "scenario_id") syncInlinePlanEditor(inlinePlanBox);
         });
     }
 
@@ -292,7 +373,8 @@
             event.preventDefault();
             selectHubTab(
                 tabSwitch.closest("[data-task-drawer-root]"),
-                tabSwitch.getAttribute("data-hub-tab-switch")
+                tabSwitch.getAttribute("data-hub-tab-switch"),
+                { triggerAssist: tabSwitch.hasAttribute("data-delegate-assist") }
             );
             return;
         }

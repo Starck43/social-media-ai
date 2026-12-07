@@ -49,9 +49,14 @@ _MAX_HEADER_BYTES = 8192
 
 
 def date_window(window, effective_at):
-    end = effective_at.date() if window.type == "rolling" else window.end
-    start = end - timedelta(days=window.days - 1) if window.type == "rolling" else window.start
-    return start, end
+    if window.type == "rolling":
+        end = effective_at.date()
+        start = end - timedelta(days=window.days - 1)
+        return start, end
+    if window.type == "since":
+        end = max(effective_at.date(), window.start)
+        return window.start, end
+    return window.start, window.end
 
 
 def _criteria(window, effective_at):

@@ -70,6 +70,7 @@ def test_platform_type_and_source_type_drive_folder_expansion():
         "yandex_disk": "Яндекс.Диск",
         "mailru_cloud": "Облако Mail.ru",
         "local_gateway": "Локальный шлюз",
+        "max": "MAX",
     }
     assert {p.db_value: p.display_name for p in PlatformType} == expected_platforms
     for db_val in expected_platforms:

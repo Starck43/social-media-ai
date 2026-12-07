@@ -1378,3 +1378,43 @@ dialog.task-editor-dialog::backdrop {
 .task-hub-pills.task-editor-tags .task-hub-pill--interactive {
     min-height: 2rem; height: 2rem; box-sizing: border-box; display:inline-flex; align-items:center;
 }
+
+/* P22-T51: Unfinished setup choice block & inline editable automation fields */
+.task-draft-notice {
+    display: grid;
+    gap: .4rem;
+    padding: .75rem .9rem;
+    border-radius: .65rem;
+    border: 1px solid var(--border-color, #64748b40);
+    background: var(--surface-subtle, rgba(148, 163, 184, .08));
+}
+.task-setup-choice-block {
+    display: grid;
+    gap: .75rem;
+}
+.task-setup-choice-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: .75rem;
+}
+.task-setup-choice-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: .75rem;
+    padding: .9rem;
+    border: 1px solid var(--border-color, #64748b40);
+    border-radius: .75rem;
+    background: var(--surface-card, transparent);
+}
+.task-setup-choice-body {
+    display: grid;
+    gap: .35rem;
+}
+.task-inline-source-list {
+    display: grid;
+    gap: .4rem;
+    max-height: 14rem;
+    overflow-y: auto;
+    padding-right: .25rem;
+}

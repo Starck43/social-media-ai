@@ -16,14 +16,21 @@
         const draftBar = form.closest(".task-editor")?.querySelector("[data-draft-bar]");
         const draftEndpoint = form.dataset.draftEndpoint || "";
         const draftStorageKey = `task-wizard-draft:${form.dataset.taskId || "new"}`;
-        const WIZARD_STEPS = new Set(["type", "mail", "platform", "sources", "period", "scenario", "schedule", "review"]);
+        const WIZARD_STEPS = new Set(["type", "mail", "platform", "sources", "period", "scenario", "schedule"]);
         const DRAFT_FIELDS = [
-            "task_type", "platform", "source_ids", "source_types", "usernames",
+            "task_type", "platform", "platforms", "source_ids", "source_types", "usernames",
             "queries", "queries_match", "city", "city_id",
-            "window_type", "rolling_days", "start_date", "end_date",
+            "window_type", "start_date", "end_date",
             "scenario_id", "schedule_type", "schedule_time", "schedule_cron",
             "cron_expr", "schedule_timezone", "digest",
         ];
+
+        function selectedPlatforms() {
+            const boxes = Array.from(form.querySelectorAll('input[name="platforms"]:checked'));
+            if (boxes.length) return boxes.map((input) => input.value);
+            const radio = form.querySelector('input[name="platform"]:checked');
+            return radio ? [radio.value] : [];
+        }
         let active = "main";
         let draftTimer = null;
         let draftController = null;
@@ -40,7 +47,7 @@
             const payload = {};
             const data = new FormData(form);
             for (const key of DRAFT_FIELDS) {
-                if (key === "source_ids" || key === "source_types") {
+                if (key === "source_ids" || key === "source_types" || key === "platforms") {
                     const list = data.getAll(key).map(String);
                     if (list.length) payload[key] = list;
                 } else if (data.has(key)) {
@@ -82,8 +89,8 @@
             for (const key of DRAFT_FIELDS) {
                 if (!(key in parsed)) continue;
                 const val = parsed[key];
-                if (key === "source_ids" || key === "source_types") {
-                    const wanted = new Set(Array.isArray(val) ? val.map(String) : []);
+                if (key === "source_ids" || key === "source_types" || key === "platforms") {
+                    const wanted = new Set(Array.isArray(val) ? val.map(String) : (val ? [String(val)] : []));
                     form.querySelectorAll(`input[name="${key}"]`).forEach((input) => {
                         input.checked = wanted.has(String(input.value));
                     });
@@ -147,19 +154,16 @@
                 return [
                     { id: "type", label: "Тип задачи" },
                     { id: "mail", label: "Почта и переписка" },
-                    { id: "review", label: "Проверка" },
                 ];
             }
-            const seq = [
+            return [
                 { id: "type", label: "Тип задачи" },
                 { id: "platform", label: "Платформа" },
                 { id: "sources", label: "Источники" },
                 { id: "period", label: "Период" },
                 { id: "scenario", label: "Сценарий" },
                 { id: "schedule", label: "Расписание" },
-                { id: "review", label: "Проверка" },
             ];
-            return seq;
         }
 
         function renderStepper() {
@@ -225,7 +229,11 @@
         syncCreatePills();
 
         function updateChoices() {
-            const platform = value("platform");
+            const platforms = selectedPlatforms();
+            const platformSet = new Set(platforms);
+            const platform = platforms[0] || "";
+            const hasVk = platformSet.has("vk");
+            const hasTgOrMax = platformSet.has("telegram") || platformSet.has("max");
             // The source dialog is filtered by the platform the operator just
             // chose, not by the server-rendered default.
             const sourcesDialog = form.querySelector("[data-sources-dialog-open]");
@@ -237,46 +245,61 @@
             let visibleSources = 0;
             for (const choice of sourceChoices) {
                 const input = choice.querySelector("input");
-                choice.hidden = choice.dataset.sourcePlatform !== platform;
+                choice.hidden = !platformSet.has(choice.dataset.sourcePlatform);
                 input.disabled = choice.hidden;
                 if (!choice.hidden) visibleSources += 1;
             }
             let visibleSourceTypes = 0;
+            const seenTypeValues = new Set();
             for (const typeChoice of sourceTypeChoices) {
                 const input = typeChoice.querySelector("input");
-                typeChoice.hidden = typeChoice.dataset.sourceTypePlatform !== platform;
+                const typeVal = typeChoice.dataset.sourceTypeValue || input?.value || "";
+                const allowed = platformSet.has(typeChoice.dataset.sourceTypePlatform) && !seenTypeValues.has(typeVal);
+                if (allowed) seenTypeValues.add(typeVal);
+                typeChoice.hidden = !allowed;
                 if (input) input.disabled = typeChoice.hidden;
                 if (!typeChoice.hidden) visibleSourceTypes += 1;
             }
             const sourceTypesBox = form.querySelector("[data-source-types-box]");
             if (sourceTypesBox) sourceTypesBox.hidden = visibleSourceTypes === 0;
             const emptySources = form.querySelector("[data-sources-empty]");
-            if (emptySources) emptySources.hidden = visibleSources > 0 || !platform;
+            if (emptySources) emptySources.hidden = visibleSources > 0 || !platforms.length;
             const sourcesHeading = form.querySelector("[data-sources-heading]");
             if (sourcesHeading) {
-                sourcesHeading.textContent = platform === "vk"
-                    ? "Источники и поиск ВКонтакте"
-                    : platform === "telegram"
-                        ? "Источники Telegram"
-                        : "Источники и параметры сбора";
+                if (platforms.length > 1) {
+                    sourcesHeading.textContent = "Источники выбранных платформ";
+                } else if (platform === "vk") {
+                    sourcesHeading.textContent = "Источники и поиск ВКонтакте";
+                } else if (platform === "telegram") {
+                    sourcesHeading.textContent = "Источники Telegram";
+                } else if (platform === "max") {
+                    sourcesHeading.textContent = "Источники MAX";
+                } else {
+                    sourcesHeading.textContent = "Источники и параметры сбора";
+                }
             }
             const vkQueriesHint = form.querySelector("[data-vk-queries-hint]");
-            if (vkQueriesHint) vkQueriesHint.hidden = platform !== "vk";
+            if (vkQueriesHint) vkQueriesHint.hidden = !hasVk;
             const tgQueriesHint = form.querySelector("[data-tg-queries-hint]");
-            if (tgQueriesHint) tgQueriesHint.hidden = platform !== "telegram";
+            if (tgQueriesHint) tgQueriesHint.hidden = !hasTgOrMax;
             const cityBox = form.querySelector("[data-vk-city-box]");
             if (cityBox) {
-                cityBox.hidden = platform !== "vk";
-                cityBox.disabled = platform !== "vk";
+                cityBox.hidden = !hasVk;
+                cityBox.disabled = !hasVk;
             }
             const discovery = form.querySelector("[data-vk-discovery]");
-            if (discovery) discovery.hidden = platform !== "vk";
-            const fixedWindow = form.querySelector("[data-window-fields]");
-            if (fixedWindow) fixedWindow.hidden = value("window_type") !== "fixed";
-            const rolling = form.querySelector("[data-rolling-days]");
-            if (rolling) rolling.hidden = value("window_type") !== "rolling";
+            if (discovery) discovery.hidden = !hasVk;
+            const windowType = value("window_type") || "since";
+            const windowFields = form.querySelector("[data-window-fields]");
+            if (windowFields) windowFields.hidden = false;
+            const endField = form.querySelector("[data-window-end-field]");
+            if (endField) {
+                endField.hidden = windowType !== "fixed";
+                const endInput = endField.querySelector("input");
+                if (endInput) endInput.disabled = windowType !== "fixed";
+            }
             const save = form.querySelector("[data-task-save]");
-            if (save) save.value = ["social", "mail"].includes(value("task_type")) ? "preview" : "save";
+            if (save) save.value = ["social", "mail"].includes(value("task_type")) ? "publish" : "save";
             const schedule = form.querySelector("[data-schedule-fields]");
             if (!schedule) return;
             const legacyTime = schedule.querySelector("[data-schedule-time]");
@@ -323,7 +346,7 @@
                 details.push([day, month, year].join(".") + (time.value ? " " + time.value : ""));
             }
             if (assignee?.value) details.push(assignee.selectedOptions[0].label);
-            if (value("task_type") === "social" && value("platform")) details.push("Мониторинг соцсетей");
+            if (value("task_type") === "social" && selectedPlatforms().length) details.push("Мониторинг соцсетей");
             if (value("task_type") === "mail") details.push("Почта и переписка");
             summary.textContent = details.join(" · ");
             summary.hidden = !details.length;
@@ -348,10 +371,11 @@
         }
 
         function validateSelection() {
-            if (active === "platform" && !value("platform")) {
-                const first = form.querySelector('input[name="platform"]');
+            const platforms = selectedPlatforms();
+            if (active === "platform" && !platforms.length) {
+                const first = form.querySelector('input[name="platforms"], input[name="platform"]');
                 if (first) {
-                    first.setCustomValidity("Выберите платформу.");
+                    first.setCustomValidity("Выберите хотя бы одну платформу.");
                     first.reportValidity();
                 }
                 return false;
@@ -371,8 +395,7 @@
                 const hasSelectedSource = visibleSourceInputs.some((input) => input.checked);
                 const hasUsernames = Boolean(value("usernames").trim());
                 const hasQueries = Boolean(value("queries").trim());
-                const platform = value("platform");
-                if (platform === "vk") {
+                if (platforms.includes("vk")) {
                     if (!hasSelectedSource && !hasUsernames && !hasQueries) {
                         const anchor = visibleSourceInputs[0] || field("usernames") || field("queries");
                         if (anchor) {
@@ -388,6 +411,30 @@
                         anchor.reportValidity();
                     }
                     return false;
+                }
+            }
+            if (active === "period") {
+                const windowType = value("window_type") || "since";
+                const startInput = field("start_date");
+                const endInput = field("end_date");
+                if (startInput) startInput.setCustomValidity("");
+                if (endInput) endInput.setCustomValidity("");
+                if (startInput && !startInput.value) {
+                    startInput.setCustomValidity("Укажите дату начала сбора.");
+                    startInput.reportValidity();
+                    return false;
+                }
+                if (windowType === "fixed" && endInput) {
+                    if (!endInput.value) {
+                        endInput.setCustomValidity("Укажите дату окончания периода.");
+                        endInput.reportValidity();
+                        return false;
+                    }
+                    if (startInput?.value && endInput.value < startInput.value) {
+                        endInput.setCustomValidity("Дата окончания не может быть раньше даты начала.");
+                        endInput.reportValidity();
+                        return false;
+                    }
                 }
             }
             return true;
@@ -420,10 +467,17 @@
         });
         form.addEventListener("change", (event) => {
             const name = event.target.name;
-            if (name === "platform" || name === "task_type") {
+            if (name === "task_type") {
                 for (const choice of sourceChoices) choice.querySelector("input").checked = false;
+            } else if (name === "platforms" || name === "platform") {
+                const allowed = new Set(selectedPlatforms());
+                for (const choice of sourceChoices) {
+                    if (!allowed.has(choice.dataset.sourcePlatform)) {
+                        choice.querySelector("input").checked = false;
+                    }
+                }
             }
-            for (const input of form.querySelectorAll('input[name="platform"], input[name="source_ids"], input[name="source_types"], textarea[name="usernames"], textarea[name="queries"]')) {
+            for (const input of form.querySelectorAll('input[name="platforms"], input[name="platform"], input[name="source_ids"], input[name="source_types"], textarea[name="usernames"], textarea[name="queries"], input[name="start_date"], input[name="end_date"]')) {
                 input.setCustomValidity("");
             }
             updateChoices();
@@ -433,7 +487,10 @@
                 scheduleDraftSave(false);
             }
         });
-        form.addEventListener("input", () => {
+        form.addEventListener("input", (event) => {
+            if (event.target?.name === "scenario_id") {
+                updateChoices();
+            }
             if (WIZARD_STEPS.has(active)) {
                 hasUserInteracted = true;
                 scheduleDraftSave(false);

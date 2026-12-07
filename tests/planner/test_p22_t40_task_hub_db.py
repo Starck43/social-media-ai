@@ -111,7 +111,11 @@ async def test_hydrated_task_list_and_card_gate_delegate_by_scenario_only(
                 },
             )
             assert sc_created.status_code == 200
-            scenario_id = re.search(r'<option value="(\d+)" selected>Brand Pulse</option>', sc_created.text).group(1)
+            scenario_id = re.search(
+                r'name="scenario_id" value="(\d+)".*?data-popover-option="\1" aria-selected="true"><span data-popover-option-label>Brand Pulse</span>',
+                sc_created.text,
+                re.S,
+            ).group(1)
             sc_preview = await p22_t40_client.post(
                 "/web/tasks/new",
                 data=_social_form(

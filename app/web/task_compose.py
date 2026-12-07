@@ -48,14 +48,55 @@ async def compose_get(request, task_id):
     return await _render_create(request, None, None, "cloud", None, task=task, form=values, compose=True, step=step)
 
 
+async def _apply_task_updates(session, task_id, task, version, form, timezone_name, hub):
+    from app.web.task_surface import _deadline, _parse_collaborator_ids
+
+    has_human_fields = "title" in form
+    if has_human_fields:
+        due_at, due_day = _deadline(form.get("due_date", ""), form.get("due_time", ""), timezone_name)
+        sharing = {}
+        selected_assignee = int(form["assignee_id"]) if form.get("assignee_id") else None
+        if selected_assignee != task.assignee_id:
+            sharing["assignee_id"] = selected_assignee
+        if form.get("visibility", "private") != task.visibility:
+            sharing["visibility"] = form.get("visibility", "private")
+        changes = UpdateTask(
+            expected_version=version,
+            scope="occurrence",
+            title=form.get("title", ""),
+            description=form.get("description", ""),
+            priority=form.get("priority", "medium"),
+            **sharing,
+        )
+        task = await task_service.update(task_id, changes, session=session)
+        task = await task_service.reschedule(
+            task_id,
+            TaskReschedule(
+                expected_version=task.version,
+                scope="occurrence",
+                due_at=due_at,
+                due_date=due_day,
+                timezone=timezone_name,
+            ),
+            session=session,
+        )
+    collaborator_ids = _parse_collaborator_ids(form)
+    if "collaborators_present" in form or "collaborator_ids" in form:
+        version = await hub.sync_collaborators(
+            task_id, collaborator_ids, expected_version=task.version, session=session
+        )
+        task = task.model_copy(update={"version": version})
+    return task
+
+
 async def save_existing(request, task_id):
     from app.services.workspace import task_hub as hub
     from app.tasks.cron import resolve_tz
     from app.web.task_editor import prepare_plan
-    from app.web.task_surface import _deadline, _form_checked, _parse_collaborator_ids, _task_redirect
+    from app.web.task_surface import _form_checked, _task_redirect
 
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids", "source_types", "collaborator_ids"))
+    _form_checked(request, form, repeated=("source_ids", "source_types", "platforms", "collaborator_ids"))
     intent = form.get("intent", "save")
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
     if intent == "scenario":
@@ -77,55 +118,40 @@ async def save_existing(request, task_id):
             raise PermissionError("agent_assistance_unavailable")
     if intent not in {"save", "delegate", "preview", "publish"}:
         raise ValueError("invalid_editor_intent")
-    async with async_session_maker() as session, session.begin():
-        task = await task_service.get(task_id, session=session)
-        version = int(form.get("expected_version", ""))
-        if version != task.version:
-            raise PlannerConflict("task_stale")
-        if intent == "publish":
+    confirmation_token = (form.get("confirmation") or "").strip() if intent == "publish" else ""
+    if intent == "publish" and confirmation_token:
+        # Confirmation tokens sign `task.version`, so verify and publish the
+        # plan before mutating human task fields.
+        async with async_session_maker() as session, session.begin():
+            task = await task_service.get(task_id, session=session)
+            version = int(form.get("expected_version", ""))
+            if version != task.version:
+                raise PlannerConflict("task_stale")
             from app.web.task_editor import load_editor_task
 
             await load_editor_task(task_id, session=session)
-            await prepare_plan(session, task, form, confirmation=form.get("confirmation", ""))
-        else:
-            due_at, due_day = _deadline(form.get("due_date", ""), form.get("due_time", ""), timezone_name)
-            sharing = {}
-            selected_assignee = int(form["assignee_id"]) if form.get("assignee_id") else None
-            if selected_assignee != task.assignee_id:
-                sharing["assignee_id"] = selected_assignee
-            if form.get("visibility", "private") != task.visibility:
-                sharing["visibility"] = form.get("visibility", "private")
-            changes = UpdateTask(
-                expected_version=version,
-                scope="occurrence",
-                title=form.get("title", ""),
-                description=form.get("description", ""),
-                priority=form.get("priority", "medium"),
-                **sharing,
-            )
-            task = await task_service.update(task_id, changes, session=session)
-            task = await task_service.reschedule(
-                task_id,
-                TaskReschedule(
-                    expected_version=task.version,
-                    scope="occurrence",
-                    due_at=due_at,
-                    due_date=due_day,
-                    timezone=timezone_name,
-                ),
-                session=session,
-            )
-            collaborator_ids = _parse_collaborator_ids(form)
-            if "collaborators_present" in form or "collaborator_ids" in form:
-                version = await hub.sync_collaborators(
-                    task_id, collaborator_ids, expected_version=task.version, session=session
-                )
-                task = task.model_copy(update={"version": version})
-            if intent == "preview":
+            await prepare_plan(session, task, form, confirmation=confirmation_token)
+        if "title" in form or "collaborators_present" in form or "collaborator_ids" in form:
+            async with async_session_maker() as session, session.begin():
+                task = await task_service.get(task_id, session=session)
+                task = await _apply_task_updates(session, task_id, task, task.version, form, timezone_name, hub)
+    else:
+        async with async_session_maker() as session, session.begin():
+            task = await task_service.get(task_id, session=session)
+            version = int(form.get("expected_version", ""))
+            if version != task.version:
+                raise PlannerConflict("task_stale")
+            if intent in {"preview", "publish"}:
                 from app.web.task_editor import load_editor_task
 
-                # Reject unsupported current plans before any replacement.
+                # Reject unsupported current plans before mutating any task fields.
                 await load_editor_task(task_id, session=session)
+            task = await _apply_task_updates(session, task_id, task, version, form, timezone_name, hub)
+        if intent == "publish":
+            async with async_session_maker() as session, session.begin():
+                await prepare_plan(session, task, form, direct_publish=True)
+        elif intent == "preview":
+            async with async_session_maker() as session, session.begin():
                 preview = await prepare_plan(session, task, form)
     is_embedded = form.get("embedded") == "1" or (getattr(request, "query_params", {}) or {}).get("embedded") == "1"
     close_after_save = form.get("close_after_save") == "1"
@@ -136,14 +162,13 @@ async def save_existing(request, task_id):
             return await _render_create(
                 request, None, None, "cloud", None, task=task, form=form, compose=True, preview=preview, step="review"
             )
-        has_scenario = bool((form.get("scenario_id") or "").strip())
         return _task_redirect(
             task_id,
             embedded=is_embedded,
-            edit=not has_scenario,
+            edit=False,
             saved=True,
             close=close_after_save,
-            setup_saved=has_scenario,
+            setup_saved=True,
         )
     if intent == "delegate":
         return await delegate_response(
@@ -277,8 +302,18 @@ def _build_assist_welcome(experience: dict[str, list[str]]) -> str:
 
 
 async def delegate_response(task, form, *, is_fresh_assist: bool = False):
+    raw_error = (form.get("last_error", "") if hasattr(form, "get") else "").strip()
+    if not raw_error:
+        try:
+            existing_draft = await read_draft(task.id)
+            raw_error = str((existing_draft or {}).get("last_error") or "").strip()
+        except Exception:
+            raw_error = ""
     try:
-        await save_draft(task.id, task.version, form, fresh_assist=is_fresh_assist)
+        draft_kwargs: dict = {"fresh_assist": is_fresh_assist}
+        if raw_error:
+            draft_kwargs["last_error"] = raw_error
+        await save_draft(task.id, task.version, form, **draft_kwargs)
     except (PermissionError, PlannerConflict, ValueError):
         # The Task has committed. Return its identity even when chat access was
         # revoked in the meantime, so retrying cannot create another task.
@@ -304,7 +339,11 @@ async def delegate_response(task, form, *, is_fresh_assist: bool = False):
     elif raw_desc:
         substantive_prompt = f"Помоги оформить и настроить задачу по описанию: {raw_desc[:400]}"
     else:
-        substantive_prompt = "Помоги завершить настройку этой задачи на основе выбранных параметров."
+        substantive_prompt = "Помоги завершить настройку этой задачи на основе сохранённого черновика."
+    if raw_error:
+        substantive_prompt += (
+            f" При попытке сохранения возникла ошибка: {raw_error[:300]}. Объясни причину и помоги исправить настройки."
+        )
 
     return JSONResponse(
         {

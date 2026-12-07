@@ -321,6 +321,9 @@ async def task_result(task_id: int, *, job_id: int | None = None, limit: int = 5
                         for att in item.get("attachments", [])
                     ],
                     **({"parent_permalink": item["parent_permalink"]} if item.get("parent_permalink") else {}),
+                    **({"published_at": item["published_at"]} if item.get("published_at") else {}),
+                    **({"author_name": item["author_name"]} if item.get("author_name") else {}),
+                    **({"metrics": item["metrics"]} if item.get("metrics") else {}),
                     **(
                         {"source_id": item["source_id"]}
                         if type(item.get("source_id")) is int

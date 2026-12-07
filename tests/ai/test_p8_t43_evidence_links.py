@@ -298,7 +298,10 @@ def test_missing_malformed_duplicate_expired_and_unsafe_urls_do_not_fabricate_or
             "attachments": [
                 {"type": "image", "url": SAFE_IMAGE_URL},
                 {"type": "photo", "url": SAFE_IMAGE_URL},  # duplicate URL on same post
-                {"type": "image", "url": f"{SAFE_IMAGE_URL}?sig=expired_token"},  # signed/query URL rejected
+                {
+                    "type": "image",
+                    "url": "https://cdn.example.org/impg/photo_1080.jpg?sig=expired_token",
+                },  # non-provider query URL rejected
                 {"type": "video", "url": None},  # missing video URL
                 {"type": "doc", "url": "https://vk.com/doc1"},  # unsupported attachment type
             ],

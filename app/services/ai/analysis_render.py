@@ -68,6 +68,18 @@ def safe_original_url(value: Any) -> str | None:
     return value
 
 
+# Provider media CDNs whose links require their query string to remain fetchable
+# (mirrors `app.utils.content_attachments._PROVIDER_MEDIA_HOSTS`, P8-T52 owner choice B).
+_PROVIDER_MEDIA_HOSTS = ("userapi.com", "vkuser.net")
+
+
+def _is_provider_media_host(host: str | None) -> bool:
+    if not host:
+        return False
+    cleaned = host.rstrip(".").lower()
+    return any(cleaned == suffix or cleaned.endswith("." + suffix) for suffix in _PROVIDER_MEDIA_HOSTS)
+
+
 def safe_media_url(value: Any) -> str | None:
     """Conservative HTTPS media URL validation without downloading or DNS resolution."""
     if (
@@ -86,7 +98,7 @@ def safe_media_url(value: Any) -> str | None:
             or not host
             or parsed.username is not None
             or parsed.password is not None
-            or parsed.query
+            or (parsed.query and not _is_provider_media_host(host))
             or parsed.fragment
             or parsed.port not in (None, 443)
         ):
@@ -183,6 +195,15 @@ def extract_post_evidence(summary_data: dict[str, Any]) -> list[dict[str, Any]]:
 
         content_type = "comment" if str(raw.get("content_type") or "").lower() == "comment" else "post"
         published_at = raw.get("published_at") if isinstance(raw.get("published_at"), str) else None
+        raw_author = raw.get("author_name")
+        author_name = " ".join(raw_author.split())[:120] if isinstance(raw_author, str) and raw_author.strip() else None
+        raw_metrics = raw.get("metrics")
+        metrics: dict[str, int] = {}
+        if isinstance(raw_metrics, dict):
+            for mkey in ("reactions", "likes", "comments", "shares", "views"):
+                mval = metric_number(raw_metrics.get(mkey))
+                if mval is not None:
+                    metrics[mkey] = int(mval)
         source_id = (
             raw.get("source_id")
             if type(raw.get("source_id")) is int
@@ -204,6 +225,10 @@ def extract_post_evidence(summary_data: dict[str, Any]) -> list[dict[str, Any]]:
             entry["parent_permalink"] = parent_permalink
         if published_at:
             entry["published_at"] = published_at
+        if author_name:
+            entry["author_name"] = author_name
+        if metrics:
+            entry["metrics"] = metrics
         if source_id is not None:
             entry["source_id"] = source_id
         if tenant_id is not None:

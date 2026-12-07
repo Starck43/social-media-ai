@@ -85,9 +85,19 @@ def _safe_analytics_return(value: str | None) -> str | None:
     path = unquote(parsed.path)
     if "\\" in path or any(ord(char) < 32 for char in path):
         return None
-    static = {"/app", "/analytics", "/analytics/", "/analytics/group", "/analytics/chains"}
+    static = {
+        "/app",
+        "/analytics",
+        "/analytics/",
+        "/analytics/group",
+        "/analytics/chains",
+        "/web/analytics",
+        "/web/analytics/",
+        "/web/analytics/group",
+        "/web/analytics/chains",
+    }
     if path not in static and not re.fullmatch(
-        r"/(?:analytics/[0-9]+|sources/[0-9]+|tasks/[0-9]+|analytics/chains/[\w-]+)", path
+        r"/(?:web/)?(?:analytics/[0-9]+|sources/[0-9]+|tasks/[0-9]+|analytics/chains/[\w-]+)", path
     ):
         return None
     return value
@@ -95,6 +105,8 @@ def _safe_analytics_return(value: str | None) -> str | None:
 
 def _analysis_back_label(url: str, fallback: str = "К списку анализов") -> str:
     path = urlsplit(url).path
+    if path.startswith("/web/"):
+        path = path[4:]
     if re.fullmatch(r"/analytics/[0-9]+", path):
         return "К анализу"
     if path.startswith("/analytics/chains/"):
@@ -103,7 +115,7 @@ def _analysis_back_label(url: str, fallback: str = "К списку анализ
         return "К источнику"
     if re.fullmatch(r"/tasks/[0-9]+", path):
         return "К задаче"
-    if path == "/app":
+    if path in ("/app", "/"):
         return "На главную"
     return fallback
 
@@ -378,6 +390,7 @@ async def analytics_group(request: Request, axis: str, value: str, entity_type: 
     denied = guard_web(request, "aianalytics", "view", back="/app")
     if denied is not None:
         return denied
+    entity_type = entity_type or None
     if axis not in DRILL_LABELS:
         raise HTTPException(status_code=400, detail=f"Use axis: {', '.join(DRILL_LABELS)}")
     if entity_type is not None and entity_type not in ("person", "brand", "org"):
@@ -596,6 +609,14 @@ async def _fetch_grouped(
                     return_to=_analytics_origin(request, days_key),
                 )
 
+    def _axis_url(axis_value: str) -> str:
+        url = request.url.include_query_params(group_by=axis_value)
+        if axis_value != "entities":
+            url = url.remove_query_params("entity_type")
+        if axis_value != "days":
+            url = url.remove_query_params("group_by_period")
+        return url.path + (f"?{url.query}" if url.query else "")
+
     return {
         "groups": result.get("groups", []),
         "axis": result.get("axis", "themes"),
@@ -605,7 +626,7 @@ async def _fetch_grouped(
         "sentiment": sentiment,
         "filter_return_to": _safe_analytics_return(request.query_params.get("return_to")),
         "media": media,
-        "axis_urls": {value: str(request.url.include_query_params(group_by=value)) for value, _ in axes_for_counts},
+        "axis_urls": {value: _axis_url(value) for value, _ in axes_for_counts},
         "entity_urls": {
             value: str(request.url.include_query_params(group_by="entities", entity_type=value))
             for value in ("brand", "person", "org")
@@ -1443,6 +1464,9 @@ async def analytics_detail(request: Request, analysis_id: int):
     if row is None:
         return render(request, "web/not_found.html", status_code=404)
     display = render_analysis(row.summary_data, source_name=row.source.name if row.source else None)
+    for ev in display.get("post_evidence") or []:
+        if ev.get("published_at"):
+            ev["published_dt"] = universal_date_parser(ev["published_at"])
     # A direct historic permalink should not lose its own chain to the default
     # current-month session window. Navigation links carry an explicit period.
     days, days_key = _resolve_days(request) if request.query_params.get("days") is not None else (None, "all")

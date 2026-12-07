@@ -466,12 +466,17 @@ def task_result_cmd(
             table.add_column("ID")
             table.add_column("Title")
             table.add_column("Summary")
+            table.add_column("Evidence")
             table.add_column("URL")
             for analysis in result["analyses"]:
+                ev_list = analysis.get("post_evidence") or []
+                media_cnt = sum(len(item.get("media_urls") or []) for item in ev_list)
+                ev_info = f"{len(ev_list)} posts / {media_cnt} media" if ev_list else "—"
                 table.add_row(
                     str(analysis["id"]),
                     analysis["title"],
                     analysis["summary"] or "—",
+                    ev_info,
                     analysis["url"],
                 )
             rprint(table)

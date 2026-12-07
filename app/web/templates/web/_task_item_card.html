@@ -44,9 +44,20 @@
             </a>
         </div>
         <div class="task-hub-row-actions">
-            {% if (item.get('run_revision') or item.get('has_scenario')) and item.status in ('todo', 'in_progress') %}
+            {% if item.get('active_run') %}
+            <button type="button" class="ui-button task-hub-run-btn task-hub-run-btn--active"
+                    data-task-run-open
+                    data-task-run-status-url="/web/tasks/{{ item.id }}/runs/{{ item.active_run.id }}/status"
+                    data-task-run-task-url="{{ item.href }}"
+                    data-task-run-title="#{{ item.id }}: {{ item.title }}"
+                    title="Запуск уже выполняется: откройте ход выполнения">
+                <span class="task-hub-run-spinner" aria-hidden="true"></span>
+                <span>{% if item.active_run.status == 'pending' %}В очереди{% else %}Выполняется{% endif %}</span>
+            </button>
+            {% elif (item.get('run_revision') or item.get('has_scenario')) and item.status in ('todo', 'in_progress') %}
                 {% if item.get('run_revision') %}
-                <form method="post" action="/web/tasks/{{ item.id }}/run" class="task-hub-inline-form" data-task-run-form>
+                <form method="post" action="/web/tasks/{{ item.id }}/run" class="task-hub-inline-form" data-task-run-form
+                      data-task-run-title="#{{ item.id }}: {{ item.title }}" data-task-run-task-url="{{ item.href }}">
                     <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
                     <input type="hidden" name="expected_revision" value="{{ item.get('run_revision') }}">
                     <input type="hidden" name="request_key" value="{{ (run_key | default('run')) ~ '-' ~ item.id }}">

@@ -67,3 +67,17 @@ def test_task_action_menu_uses_scenario_run_or_agent_delegation():
     assert 'name="request_key" value="test-run-42"' in scenario_html
     assert 'data-task-quick-cmd="run"' in scenario_html
     assert 'data-task-quick-cmd="start"' not in scenario_html
+
+
+def test_an_active_run_replaces_the_second_launch_control():
+    item = {
+        **_task(has_scenario=True),
+        "active_run": {"id": 9, "status": "running", "status_label": "выполняется"},
+    }
+
+    html = _render_task_card(item)
+
+    assert "data-task-run-open" in html
+    assert 'data-task-run-status-url="/web/tasks/42/runs/9/status"' in html
+    assert "data-task-run-form" not in html
+    assert "Выполняется" in html

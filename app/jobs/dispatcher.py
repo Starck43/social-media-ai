@@ -238,6 +238,47 @@ def _job_success_message(job: Any, result: dict | None) -> str:
     return f"Задача «{label}» успешно завершена." + (f" {detail}" if detail else "")
 
 
+async def _notify_canonical_run(claim: Any) -> None:
+    """Bell notification for a finished canonical run; bounded status only.
+
+    The run's permission-filtered result surface stays on the task page. This
+    message carries the status, fixed code explanation and counters only.
+    """
+    from sqlalchemy import select
+
+    from app.core.database import async_session_maker
+    from app.models import Job
+    from app.models.planner import Task, TaskRun
+    from app.services.notifications.service import notify
+    from app.services.task_run_outcomes import notification_summary
+    from app.types import NotificationType
+
+    async with async_session_maker() as session:
+        job = await session.scalar(select(Job).where(Job.id == claim.job_id, Job.tenant_id == claim.tenant_id))
+        if job is None or job.task_run_id is None:
+            return
+        run = await session.scalar(
+            select(TaskRun).where(TaskRun.id == job.task_run_id, TaskRun.tenant_id == claim.tenant_id)
+        )
+        if run is None or run.status not in {"done", "failed", "cancelled", "unknown"}:
+            return
+        task = await session.scalar(select(Task).where(Task.id == run.task_id, Task.tenant_id == claim.tenant_id))
+        if task is None:
+            return
+        title, message, tone = notification_summary(task.title_encrypted, run)
+        task_id, run_id = task.id, run.id
+    await notify.create(
+        title=title,
+        message=message,
+        ntype=NotificationType.API_ERROR if tone == "error" else NotificationType.REPORT_READY,
+        entity_type="task",
+        entity_id=task_id,
+        recipient_user_ids=[claim.initiated_by_user_id] if claim.initiated_by_user_id else [],
+        severity="action_required" if tone == "error" else ("warning" if tone == "warning" else "info"),
+        dedup_key=f"task-run:{run_id}:outcome",
+    )
+
+
 async def _notify_job_result(job: Any, *, success: bool, error: str | None = None, result: dict | None = None) -> None:
     """Create a tenant-scoped Notification for a finished job.
 
@@ -308,8 +349,14 @@ async def _post_ordinary_outcome(receipt: JobOutcomeReceipt) -> JobOutcomeReceip
         return receipt
     success = receipt.acknowledgement == OutcomeAck.DONE
     _log_job(logging.INFO if success else logging.ERROR, "job_done" if success else "job_failed_terminal", claim)
-    # Canonical runs have their own permission-filtered result surface.
+    # Canonical runs keep their permission-filtered result surface on the task
+    # page, but the initiating person still gets one bounded bell notification.
     if claim.job_type == "task.execute":
+        try:
+            await _notify_canonical_run(claim)
+        except Exception:  # noqa: BLE001 — a failing notification must never break the worker
+            _log_job(logging.ERROR, "job_notification_projection_failed", claim, error_code="notification_write_failed")
+            receipt = replace(receipt, notification_projection_failed=True)
         return receipt
     if success and isinstance(receipt.result, dict) and receipt.result.get("status") == "skipped":
         return receipt

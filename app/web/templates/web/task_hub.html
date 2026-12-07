@@ -11,7 +11,10 @@
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 <link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/task-run-progress.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/task-run-modal.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
+<script defer src="{{ static_v('js/task-run-modal.js') }}"></script>
 {% endblock %}
 
 {% block content %}
@@ -68,4 +71,5 @@
 {% if (can_create | default(false)) or page['items'] %}
 {% include "web/_task_editor_dialog.html" %}
 {% endif %}
+{% include "web/_task_run_modal.html" %}
 {% endblock %}

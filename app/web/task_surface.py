@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from app.core.permissions import get_current_user, has_permission
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.types import ActionType
-from app.web.deps import add_flash, ensure_csrf, render
+from app.web.deps import add_flash, ensure_csrf, render, request_timezone
 
 router = APIRouter()
 # Legacy planner/agent pages keep their own tab set; the hub owns the unified list.
@@ -33,6 +33,94 @@ def _form_checked(request: Request, form, *, repeated=()) -> None:
         len(form.getlist(key)) != 1 for key in form if key not in repeated
     ):
         raise HTTPException(403, "Invalid form")
+
+
+def _wants_json(request: Request) -> bool:
+    """The run modal asks for a receipt; a plain form keeps its redirect."""
+    return (
+        "application/json" in (request.headers.get("accept") or "")
+        or (request.headers.get("x-requested-with") or "").lower() == "xmlhttprequest"
+    )
+
+
+_RUN_ADMISSION_ERRORS: dict[str, tuple[str, str, str]] = {
+    "reauth_required": (
+        "Нужно заново подключить доступ к источнику",
+        "Сохранённая авторизация истекла, поэтому запуск не начат.",
+        "Откройте задачу и обновите подключение источника.",
+    ),
+    "payer_consent_required": (
+        "Нужно подтверждение оплаты",
+        "План задачи использует модель, а оплата не подтверждена.",
+        "Откройте задачу и подтвердите оплату запуска.",
+    ),
+    "resource_unavailable": (
+        "Источник или подключение недоступны",
+        "Привязанный к сценарию источник больше не разрешается.",
+        "Проверьте подключения в карточке задачи.",
+    ),
+    "plan_revision_unavailable": (
+        "Сценарий задачи изменился",
+        "Опубликованный план больше не совпадает с открытой страницей.",
+        "Обновите страницу и запустите снова.",
+    ),
+    "task_closed": (
+        "Задача закрыта",
+        "Закрытая задача не принимает новые запуски.",
+        "Откройте задачу заново, если работа ещё нужна.",
+    ),
+    "task_run_denied": ("Нет права на запуск", "Запуск требует права изменения задачи.", ""),
+    "task_view_denied": ("Нет доступа к задаче", "Задача недоступна этому пользователю.", ""),
+    "retry_unavailable": (
+        "Повтор недоступен",
+        "Предыдущий запуск уже начался или изменился.",
+        "Обновите страницу и проверьте историю запусков.",
+    ),
+    "retry_requires_review": (
+        "Сначала проверьте предыдущий запуск",
+        "У предыдущей попытки уже есть результат или контрольная точка.",
+        "Откройте историю запусков задачи.",
+    ),
+    "request_key_conflict": (
+        "Запуск уже был отправлен",
+        "Тот же запрос уже создан с другими параметрами.",
+        "Обновите страницу перед новой попыткой.",
+    ),
+    "invalid_execution_plan": ("Сценарий задачи некорректен", "", "Проверьте шаги сценария в редакторе."),
+    "unsupported_execution_operation": ("Шаг сценария не поддерживается", "", ""),
+    "unsupported_execution_effects": ("Эффекты сценария не поддерживаются", "", ""),
+    "unsupported_execution_parameters": ("Параметры шага не поддерживаются", "", ""),
+    "active_run": (
+        "Предыдущий запуск ещё выполняется",
+        "Новый запуск не создан, чтобы не мешать текущему.",
+        "Дождитесь завершения или откройте историю запусков.",
+    ),
+}
+
+
+def _error_code(error: Exception, fallback: str) -> str:
+    """Only a short machine code leaves the server; free text stays internal."""
+    raw = getattr(error, "code", None) or str(error)
+    return raw if isinstance(raw, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", raw) else fallback
+
+
+def _run_error(code: str, task_id: int) -> dict:
+    title, message, hint = _RUN_ADMISSION_ERRORS.get(
+        code,
+        (
+            "Запуск не начат",
+            "Задача или её сценарий изменились.",
+            "Обновите страницу и проверьте историю запусков.",
+        ),
+    )
+    return {
+        "ok": False,
+        "code": code,
+        "title": title,
+        "message": message,
+        "hint": hint,
+        "task_url": f"/web/tasks/{task_id}",
+    }
 
 
 def _is_embedded(request: Request, form=None) -> bool:
@@ -478,12 +566,32 @@ async def task_hub_run(
         run = await task_run_service.admit_manual(
             task_id, expected_revision=expected_revision, request_key=request_key, replace_run_id=replace_run_id
         )
-    except PermissionError:
+    except PermissionError as error:
+        if _wants_json(request):
+            return JSONResponse(_run_error(_error_code(error, "task_run_denied"), task_id), status_code=403)
         raise HTTPException(403, "Run denied") from None
-    except (PlannerUnavailable, PlannerConflict, TaskRunAdmissionError, ValueError):
-        raise HTTPException(
-            409, "Повтор недоступен: запуск уже начат или изменился. Обновите страницу и проверьте историю."
-        ) from None
+    except PlannerUnavailable:
+        if _wants_json(request):
+            return JSONResponse(_run_error("task_unavailable", task_id), status_code=404)
+        raise HTTPException(404, "Task unavailable") from None
+    except (PlannerConflict, TaskRunAdmissionError, ValueError) as error:
+        code = _error_code(error, "run_unavailable")
+        if _wants_json(request):
+            return JSONResponse(_run_error(code, task_id), status_code=409)
+        raise HTTPException(409, _run_error(code, task_id)["message"]) from None
+    if _wants_json(request):
+        return JSONResponse(
+            {
+                "ok": True,
+                "run_id": run.run_id,
+                "job_id": run.job_id,
+                "status": run.status,
+                "replayed": run.replayed,
+                "title": f"Запуск №{run.run_id}",
+                "status_url": f"/web/tasks/{task_id}/runs/{run.run_id}/status",
+                "task_url": f"/web/tasks/{task_id}",
+            }
+        )
     add_flash(request, "success", f"Запуск №{getattr(run, 'run_id', '')} принят")
     return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
 
@@ -1750,3 +1858,39 @@ async def task_run_history(request: Request, task_id: int = Path(gt=0)):
     except (PlannerUnavailable, ValueError):
         raise HTTPException(404, "Task unavailable") from None
     return render(request, "web/_task_run_history.html", receipts=receipts)
+
+
+@router.get("/tasks/{task_id}/runs/{run_id}/status")
+async def task_run_status(request: Request, task_id: int = Path(gt=0), run_id: int = Path(gt=0)):
+    """Poll one run for the launch modal; the same visibility gate as its card."""
+    from app.services.workspace.task_hub import run_status
+    from app.web.deps import templates
+
+    try:
+        view = await run_status(task_id, run_id)
+    except PermissionError:
+        raise HTTPException(403, "Task unavailable") from None
+    except (PlannerUnavailable, ValueError):
+        raise HTTPException(404, "Run unavailable") from None
+    html = templates.get_template("web/_task_run_live.html").render(
+        receipt=view["receipt"],
+        outcome=view["outcome"],
+        task_title=view["task_title"],
+        _tz=request_timezone(request),
+    )
+    outcome = view["outcome"]
+    return JSONResponse(
+        {
+            "ok": True,
+            "run_id": view["run_id"],
+            "title": f"Запуск №{view['run_id']}",
+            "status": view["status"],
+            "status_label": view["receipt"]["status_label"],
+            "terminal": view["terminal"],
+            "tone": outcome["tone"],
+            "outcome_title": outcome["title"],
+            "outcome_message": " ".join(part for part in (outcome["message"], outcome["hint"]) if part),
+            "task_url": view["task_url"],
+            "html": html,
+        }
+    )

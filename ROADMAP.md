@@ -43,6 +43,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 - [P22-T25](docs/tasks/p22-t25.md) Make triage a plan step, and let a thread become a task — **TODO** · unassigned · — · `P1` · `C4`
 - [P22-T28](docs/tasks/p22-t28.md) Make a disk folder a task source, not a settings-only listing — **TODO** · unassigned · — · `P1` · `C4`
+- [P8-T55](docs/tasks/p8-t55.md) Preserve provider photo URLs in analytics evidence, tidy post/media cards, fix analytics links, and stabilize scenario image analysis — **IN_PROGRESS** · Antigravity · `agy session 62b23153-b5ab-4dc0-a694-8103634da38b` · `P1` · `C3`
 
 ### Priority P2
 

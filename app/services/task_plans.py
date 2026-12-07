@@ -22,7 +22,7 @@ from app.services.collection.intent import (
 from app.services.social.vk_access import VKSelection, VKSelectionError, parse_vk_selection
 
 TaskSourceScope = Literal["selected", "discovery", "all"]
-TaskWindowType = Literal["fixed", "rolling"]
+TaskWindowType = Literal["fixed", "since", "rolling"]
 TaskTriggerType = Literal["once", "schedule"]
 
 
@@ -191,11 +191,12 @@ def parse_task_plan(raw: Mapping[str, Any], *, legacy: bool = False) -> TaskPlan
         raise TaskPlanError("task_plan_collection_invalid")
     collection_input = dict(collection_raw)
     window_input = raw.get("window")
-    if isinstance(window_input, Mapping) and window_input.get("type") == "fixed":
+    if isinstance(window_input, Mapping) and window_input.get("type") in {"fixed", "since"}:
         # The top-level window is authoritative; keep the legacy collection
         # date fields synchronized for existing collectors.
         existing_window = collection_input.get("date_window")
-        expected_window = {"start": window_input.get("start"), "end": window_input.get("end")}
+        expected_end = None if window_input.get("type") == "since" else window_input.get("end")
+        expected_window = {"start": window_input.get("start"), "end": expected_end}
         if existing_window is None:
             collection_input["date_window"] = expected_window
         elif existing_window != expected_window:
@@ -390,7 +391,7 @@ def apply_parsed_task_plan(payload: Mapping[str, Any] | None, plan: TaskPlan, *,
     result["collection"] = collection_block(plan.collection)
     if plan.pipeline is not None:
         result["collect_before_analyze"] = "collect" in plan.pipeline.stages
-    if plan.window is not None and plan.window.type == "fixed":
+    if plan.window is not None and plan.window.type in {"fixed", "since"}:
         result["cli_dates"] = {
             "start_date": plan.window.start.isoformat() if plan.window.start else None,
             "end_date": plan.window.end.isoformat() if plan.window.end else None,
@@ -510,6 +511,15 @@ def _parse_window(raw: Any, collection: CollectionIntent) -> TaskWindow | None:
         if collection.start_date != start or collection.end_date != end:
             raise TaskPlanError("task_plan_window_collection_mismatch")
         return TaskWindow("fixed", start, end)
+    if window_type == "since":
+        if raw.get("end") is not None or raw.get("days") is not None:
+            raise TaskPlanError("task_plan_window_invalid")
+        start = _parse_iso_date(raw.get("start"), "start")
+        if start is None:
+            raise TaskPlanError("task_plan_fixed_start_required")
+        if collection.start_date != start or collection.end_date is not None:
+            raise TaskPlanError("task_plan_window_collection_mismatch")
+        return TaskWindow("since", start=start)
     if window_type == "rolling":
         days = raw.get("days")
         if type(days) is not int or not 1 <= days <= _WINDOW_DAYS_MAX:
@@ -639,9 +649,12 @@ def materialize_task_plan_window(payload: Mapping[str, Any], now: Any, *, timezo
         return result
     collection_window = raw.get("window")
     digest_window = raw.get("digest", {}).get("window") if isinstance(raw.get("digest"), Mapping) else None
-    collection_rolling = isinstance(collection_window, Mapping) and collection_window.get("type") == "rolling"
+    collection_dynamic = isinstance(collection_window, Mapping) and collection_window.get("type") in {
+        "rolling",
+        "since",
+    }
     digest_rolling = isinstance(digest_window, Mapping) and digest_window.get("type") == "rolling"
-    if not collection_rolling and not digest_rolling:
+    if not collection_dynamic and not digest_rolling:
         return result
     if not isinstance(now, datetime) or now.utcoffset() is None:
         raise TaskPlanError("task_plan_run_time_invalid")
@@ -655,12 +668,18 @@ def materialize_task_plan_window(payload: Mapping[str, Any], now: Any, *, timezo
     local_day = now.astimezone(zone).date()
 
     window = plan.get("window")
-    if isinstance(window, Mapping) and window.get("type") == "rolling":
-        days = window.get("days")
-        if type(days) is not int or not 1 <= days <= _WINDOW_DAYS_MAX:
-            raise TaskPlanError("task_plan_rolling_days_invalid")
-        end = local_day
-        start = end - timedelta(days=days - 1)
+    if isinstance(window, Mapping) and window.get("type") in {"rolling", "since"}:
+        if window.get("type") == "rolling":
+            days = window.get("days")
+            if type(days) is not int or not 1 <= days <= _WINDOW_DAYS_MAX:
+                raise TaskPlanError("task_plan_rolling_days_invalid")
+            end = local_day
+            start = end - timedelta(days=days - 1)
+        else:
+            start = _parse_iso_date(window.get("start"), "start")
+            if start is None:
+                raise TaskPlanError("task_plan_fixed_start_required")
+            end = max(local_day, start)
         plan["window"] = {"type": "fixed", "start": start.isoformat(), "end": end.isoformat()}
         collection = plan.get("collection")
         if not isinstance(collection, Mapping):

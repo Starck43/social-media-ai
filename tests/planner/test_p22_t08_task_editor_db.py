@@ -80,7 +80,7 @@ async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, 
         invalid = await editor_client.post(editor, data=_preview_form(foreign, expected_version="1"))
         assert invalid.status_code == 422 and "Выбранный источник недоступен" in invalid.text
         info = await editor_client.post(editor, data=_preview_form(own, expected_version="1"))
-        assert info.status_code == 200 and "По будням в 09:15" in info.text
+        assert info.status_code == 200 and 'name="confirmation"' in info.text
         confirmation = re.search(r'name="confirmation" value="([^"]+)"', info.text).group(1)
         assert await _state(task_id) == (0, 0, None)
 
@@ -90,7 +90,7 @@ async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, 
         assert await _state(task_id) == (0, 0, None)
 
         published = await editor_client.post(editor, data=data)
-        assert published.status_code == 303 and published.headers["location"] == target
+        assert published.status_code == 303 and published.headers["location"].split("?", 1)[0] == target
         revisions, runs, trigger = await _state(task_id)
         assert (revisions, runs, trigger.enabled, trigger.cron_expression) == (1, 0, True, "15 9 * * 1-5")
         assert (await editor_client.post(editor, data=data)).status_code == 409
@@ -151,12 +151,13 @@ async def test_editor_back_keyboard_and_layout(workspace, vk_sources, editor_cli
                 await page.get_by_role("button", name="Мастер настройки").press("Enter")
                 await page.get_by_role("radio", name="Мониторинг соцсетей").check()
                 await page.get_by_role("button", name="Далее").press("Enter")
-                await page.get_by_role("radio", name="ВКонтакте").check()
+                await page.get_by_role("checkbox", name="ВКонтакте").check()
                 await page.get_by_role("button", name="Далее").press("Enter")
                 await page.get_by_role("checkbox", name="Synthetic VK source").check()
                 await page.locator("#task-queries").fill("news\nreleases")
-                for _ in range(2):
-                    await page.get_by_role("button", name="Далее").press("Enter")
+                await page.get_by_role("button", name="Далее").press("Enter")
+                await page.locator('input[name="start_date"]').fill("2026-04-01")
+                await page.get_by_role("button", name="Далее").press("Enter")
                 for _ in range(2):
                     await page.get_by_role("button", name="Назад").press("Enter")
                 assert await page.get_by_role("checkbox", name="Synthetic VK source").is_checked()
@@ -210,7 +211,11 @@ async def test_editor_creates_an_optional_scenario_and_previews_the_digest(
                 },
             )
             assert created.status_code == 200
-            scenario_id = re.search(r'<option value="(\d+)" selected>Transit summary</option>', created.text).group(1)
+            scenario_id = re.search(
+                r'name="scenario_id" value="(\d+)".*?data-popover-option="\1" aria-selected="true"><span data-popover-option-label>Transit summary</span>',
+                created.text,
+                re.S,
+            ).group(1)
             preview_data = {
                 **data,
                 "scenario_id": scenario_id,
@@ -218,7 +223,7 @@ async def test_editor_creates_an_optional_scenario_and_previews_the_digest(
                 "pay_with_own_account": "yes",
             }
             preview = await editor_client.post("/web/tasks/new", data=preview_data)
-            assert preview.status_code == 200 and "со сводкой в разделе" in preview.text
+            assert preview.status_code == 200 and "Добавлять сводку в раздел" in preview.text
             editor = re.search(
                 r'<form method="post" action="(/web/tasks/\d+/(?:automation|compose))"', preview.text
             ).group(1)
@@ -334,9 +339,10 @@ async def test_review_step_republishes_the_previewed_plan(workspace, vk_sources,
         preview_data = {name: [value] for name, value in _preview_form(own, expected_version="1").items()}
         # The wizard submits the checked chips in DOM order; the last one is «Пользователь».
         preview_data["source_types"] = ["group", "public", "page", "search", "user"]
-        preview_data["window_type"] = [""]
+        preview_data["window_type"] = ["since"]
+        preview_data["start_date"] = ["2026-04-01"]
         preview = await editor_client.post(editor, data=preview_data)
-        assert preview.status_code == 200 and 'data-task-step="review"' in preview.text
+        assert preview.status_code == 200 and 'name="confirmation"' in preview.text
         publish_data = _browser_form(preview.text)
         publish_data["intent"] = "publish"
         publish = await editor_client.post(editor, data=publish_data)

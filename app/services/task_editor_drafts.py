@@ -31,13 +31,11 @@ def draft_payload(content) -> dict:
     return payload
 
 
-FIELDS = frozenset(
-    """
-    search_everywhere source_types task_type platform source_ids queries queries_match city city_id
+FIELDS = frozenset("""
+    search_everywhere source_types task_type platform platforms source_ids queries queries_match city city_id
     window_type rolling_days start_date end_date scenario_name scenario_prompt scenario_id
-    schedule_type schedule_time schedule_cron cron_expr schedule_timezone digest usernames
-    """.split()
-)
+    schedule_type schedule_time schedule_cron cron_expr schedule_timezone digest usernames last_error
+    """.split())
 
 
 def _draft_value(value):
@@ -68,6 +66,8 @@ def clean_fields(form):
             raw_fields["source_ids"] = form.getlist("source_ids")
         if "source_types" in form:
             raw_fields["source_types"] = form.getlist("source_types")
+        if "platforms" in form:
+            raw_fields["platforms"] = form.getlist("platforms")
     fields: dict[str, str | list[str]] = {}
     for key, value in raw_fields.items():
         if value is None:
@@ -126,10 +126,16 @@ async def read_draft(task_id, *, session=None):
         return {}
 
 
-async def save_draft(task_id, expected_version, fields, *, fresh_assist: bool = False):
+async def save_draft(task_id, expected_version, fields, *, fresh_assist: bool = False, last_error: str | None = None):
     if type(expected_version) is not int or expected_version <= 0:
         raise ValueError("invalid_editor_draft")
     fields = clean_fields(fields)
+    if last_error is not None:
+        cleaned_error = str(last_error).strip()[:500]
+        if cleaned_error:
+            fields["last_error"] = cleaned_error
+        else:
+            fields.pop("last_error", None)
     # Allocate only through the actor/workspace-scoped conversation service.
     scope = await task_chat_service.ensure_task_conversation(task_id)
     async with async_session_maker() as session, session.begin():

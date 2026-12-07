@@ -52,7 +52,8 @@ def test_cleaned_draft_renders_its_controls_selected():
     assert 'name="search_everywhere"' not in html
     assert 'name="source_types" value="user" checked' in html
     assert 'name="source_types" value="group" checked' in html
-    assert 'value="9" selected' in html
+    assert 'name="scenario_id" value="9"' in html
+    assert 'data-popover-option="9" aria-selected="true"' in html
 
 
 def test_browser_form_still_keeps_repeated_source_ids():

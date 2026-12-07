@@ -32,7 +32,7 @@ from app.web.task_surface import router
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 MOSCOW = ZoneInfo("Europe/Moscow")
-COARSE_SOCIAL_PLAN = {"task_type": "social", "platform": "vk", "plan_readonly": "yes"}
+COARSE_SOCIAL_PLAN = {"task_type": "social", "platform": "vk", "platforms": ["vk"], "plan_readonly": "yes"}
 
 
 @pytest_asyncio.fixture
@@ -83,7 +83,11 @@ async def _publish_social_task(
         )
         assert created.status_code == 200
         scenario_id = re.search(
-            r'<option value="(\d+)" selected>' + re.escape(f"{title} scenario") + "</option>", created.text
+            r'name="scenario_id" value="(\d+)".*?data-popover-option="\1" aria-selected="true"><span data-popover-option-label>'
+            + re.escape(f"{title} scenario")
+            + r"</span>",
+            created.text,
+            re.S,
         ).group(1)
         form.update(scenario_id=scenario_id, pay_with_own_account="yes")
     preview = await client.post("/web/tasks/new", data=form)

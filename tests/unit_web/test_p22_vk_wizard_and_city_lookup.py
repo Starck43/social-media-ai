@@ -376,10 +376,8 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scope["_discovery_flags"]([]), (True, True))
 
         # Verify social_plan code allows selected sources with empty queries even when city is present
-        self.assertIn(
-            'if platform == "vk" and queries and (form.get("city", "").strip() or form.get("city_id")):', te_src
-        )
-        self.assertIn('elif platform == "vk" and not queries and (global_search or has_anchor):', te_src)
+        self.assertIn('if has_vk and queries and (form.get("city", "").strip() or form.get("city_id")):', te_src)
+        self.assertIn("elif has_vk and not queries and (global_search or has_anchor):", te_src)
 
     def test_draft_persistence_and_repeated_source_types_wiring(self):
         drafts_path = ROOT / "app/services/task_editor_drafts.py"
@@ -447,7 +445,7 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIn('@router.post("/tasks/{task_id}/automation/draft")', surf_src)
         self.assertIn("draft = await read_draft(task_id)", surf_src)
-        self.assertIn("await save_draft(task.id, task.version, form)", surf_src)
+        self.assertIn("await save_draft(task.id, task.version, form, last_error=", surf_src)
 
     def test_cleaner_wizard_markup_stepper_and_focus_hygiene(self):
         auto_tpl = (ROOT / "app/web/templates/web/_task_editor_automation.html").read_text(encoding="utf-8")
@@ -458,10 +456,11 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("data-wizard-stepper", auto_tpl)
         self.assertIn("task-editor-choice-card", auto_tpl)
         self.assertIn("task-editor-footer--split", auto_tpl)
-        # No floating arrow button inside step_header and no duplicate К задаче link inside review step
+        # No floating arrow button inside step_header; review step removed in favor of direct save on schedule
         self.assertNotIn('aria-label="Назад" hidden>←</button>', auto_tpl)
-        review_section = auto_tpl.split('data-task-step="review"')[1]
-        self.assertNotIn(">К задаче<", review_section)
+        self.assertNotIn('data-task-step="review"', auto_tpl)
+        schedule_section = auto_tpl.split('data-task-step="schedule"')[1]
+        self.assertIn('name="intent" value="publish"', schedule_section)
 
         self.assertIn("data-draft-endpoint", qc_tpl)
         self.assertIn("data-draft-status", qc_tpl)
@@ -490,13 +489,14 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("max-width: 26rem", css)
         self.assertIn("flex: 1 1 auto;", css)
 
-        # 2. Collect-only tasks can still configure schedule & social-only option is gated by task_type
-        self.assertIn("data-social-only-option", auto_tpl)
+        # 2. Collect-only tasks can still configure schedule & scenario uses custom listbox popover_select
+        self.assertIn("popover_select('scenario_id'", auto_tpl)
+        self.assertIn("Только собрать публикации", auto_tpl)
         self.assertNotIn("data-no-scenario-submit", auto_tpl)
         self.assertNotIn("Без сценария расписание и сводка не требуются", auto_tpl)
         self.assertIn('{ id: "schedule", label: "Расписание" }', js)
-        self.assertIn("socialOnlyOpt.disabled = !isSocialTask", js)
-        self.assertIn("{% if 'schedule' in refs %}", detail_tpl)
+        self.assertIn("data-inline-plan-editor", detail_tpl)
+        self.assertIn("web/_task_schedule_fields.html", detail_tpl)
 
         # 3. Review step hides internal L1/L2 service-key jargon; VK Source rows default to auto mode
         self.assertNotIn("Поиск по людям и сообществам недоступен с сервисным подключением", auto_tpl)

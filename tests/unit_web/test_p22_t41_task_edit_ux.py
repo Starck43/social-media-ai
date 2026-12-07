@@ -159,12 +159,13 @@ def test_p22_t41_pills_header_tabs_manage_content_and_scenario_display():
     assert 'data-pill-field="visibility"' in html and "task-hub-visibility" in html
     assert 'role="listbox"' in html
 
-    # Tabs: Управление, Редактировать, Чат с агентом; no Поручить агенту on existing task
+    # Tabs: Управление, Редактировать, Чат с агентом; unconfigured open task shows setup choice block
     assert 'data-hub-tab-btn="manage"' in html
     assert 'data-hub-tab-btn="edit"' in html
     assert "Чат с агентом" in html
     assert 'href="/web/chat?conversation=task:9"' in html
-    assert "Поручить агенту" not in html
+    assert "data-setup-choice-block" in html
+    assert "Поручить агенту" in html
 
     # Управление tab content & actions & pause comment messaging placeholder
     manage_pane = html.split('data-hub-tab-pane="manage"', 1)[1].split('data-hub-tab-pane="edit"', 1)[0]
@@ -471,17 +472,19 @@ def test_p22_t41_browser_listbox_pills_pause_card_and_schedule_gating():
             page.get_by_role("button", name="Мастер настройки", exact=True).click()
             page.locator('input[name="task_type"][value="social"]').check()
             page.locator('[data-task-step="type"] [data-task-next]').click()
-            page.locator('input[name="platform"][value="vk"]').check()
+            page.locator('input[name="platforms"][value="vk"]').check()
             page.locator('[data-task-step="platform"] [data-task-next]').click()
             page.locator('input[name="source_ids"][value="12"]').check()
             page.locator('[data-task-step="sources"] [data-task-next]').click()
+            page.locator('input[name="start_date"]').fill("2026-04-01")
             page.locator('[data-task-step="period"] [data-task-next]').click()
             # Collect-only tasks (no scenario) can still proceed to schedule step
             assert page.locator('[data-task-step="scenario"] [data-task-next]').is_visible()
             assert page.locator("[data-no-scenario-note]").is_visible()
 
             # Selecting a scenario hides the collect-only note and leads to schedule step
-            page.locator('select[name="scenario_id"]').select_option("4")
+            page.locator("#wizard-scenario-trigger").click()
+            page.locator('#wizard-scenario-popover [data-popover-option="4"]').click()
             assert page.locator("[data-no-scenario-note]").is_hidden()
             page.locator('[data-task-step="scenario"] [data-task-next]').click()
             assert page.locator('[data-task-step="schedule"]').is_visible()

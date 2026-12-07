@@ -53,7 +53,7 @@ class ParameterBlock(BaseModel):
 class ReadWindow(ParameterBlock):
     """Where a read starts and ends; the same shape the plan contract stores."""
 
-    type: Literal["fixed", "rolling"]
+    type: Literal["fixed", "since", "rolling"]
     start: date | None = None
     end: date | None = None
     days: Annotated[int, Field(gt=0, le=365)] | None = None
@@ -75,6 +75,9 @@ class ReadWindow(ParameterBlock):
     def check_window(self):
         if self.type == "rolling":
             if self.days is None or self.start is not None or self.end is not None:
+                raise ValueError("invalid_read_window")
+        elif self.type == "since":
+            if self.days is not None or self.start is None or self.end is not None:
                 raise ValueError("invalid_read_window")
         elif (
             self.days is not None

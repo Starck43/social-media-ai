@@ -94,10 +94,11 @@ def _form_values(form) -> dict:
         return {}
     if not hasattr(form, "getlist"):
         return dict(form)
+    repeated_keys = {"source_ids", "source_types", "platforms", "collaborator_ids"}
     values: dict = {}
     for key in form.keys():
         items = form.getlist(key)
-        values[key] = items if len(items) > 1 else items[0]
+        values[key] = items if (key in repeated_keys or len(items) > 1) else items[0]
     return values
 
 
@@ -227,9 +228,7 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
     query_params = getattr(request, "query_params", {}) or {}
     is_editable = any(action["reference"] == "edit" for action in data["actions"]["actions"])
     automation = (
-        await editor_options()
-        if is_editable and (data["task"].get("plan_values") or data["task"].get("has_scenario"))
-        else {"platforms": {}, "sources": [], "scenarios": []}
+        await editor_options() if is_editable else {"platforms": {}, "source_types": {}, "sources": [], "scenarios": []}
     )
     return render(
         request,
@@ -266,7 +265,7 @@ async def task_hub_edit(
     return_to: str = Form(""),
 ):
     form = await request.form()
-    _form_checked(request, form, repeated=("collaborator_ids", "source_ids", "source_types"))
+    _form_checked(request, form, repeated=("collaborator_ids", "source_ids", "source_types", "platforms"))
     from app.core.database import async_session_maker
     from app.services.execution_plan_contracts import ExecutionPlanError
     from app.services.planner.canonical_tasks import UpdateTask
@@ -809,12 +808,12 @@ async def task_automation_draft(request: Request, task_id: int = Path(gt=0)):
     from app.web.task_editor import load_editor_task
 
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids", "source_types"))
+    _form_checked(request, form, repeated=("source_ids", "source_types", "platforms"))
     task, _ = await _editor_target(load_editor_task(task_id))
     try:
         raw_version = (form.get("expected_version") or "").strip()
         expected_version = int(raw_version) if raw_version.isdigit() else task.version
-        await save_draft(task.id, expected_version, form)
+        await save_draft(task.id, expected_version, form, last_error="")
     except (PermissionError, PlannerConflict, ValueError):
         return JSONResponse({"ok": False}, status_code=409, headers={"Cache-Control": "no-store"})
     return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
@@ -838,7 +837,7 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
     from app.web.task_editor import load_editor_task, prepare_plan
 
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids", "source_types"))
+    _form_checked(request, form, repeated=("source_ids", "source_types", "platforms"))
     task, _ = await _editor_target(load_editor_task(task_id))
     intent = form.get("intent")
     if intent == "scenario":
@@ -848,18 +847,28 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
     try:
         if form.get("expected_version") != str(task.version):
             raise PlannerConflict("stale_task")
+        confirmation_token = (form.get("confirmation") or "").strip()
         async with async_session_maker() as session, session.begin():
             preview = await prepare_plan(
-                session, task, form, confirmation=form.get("confirmation", "") if intent == "publish" else None
+                session,
+                task,
+                form,
+                confirmation=confirmation_token if (intent == "publish" and confirmation_token) else None,
+                direct_publish=(intent == "publish" and not confirmation_token),
             )
     except PermissionError:
         raise HTTPException(403, "Task update denied") from None
     except PlannerUnavailable:
         raise HTTPException(404, "Task unavailable") from None
     except (PlannerConflict, ValueError) as error:
+        error_text = (
+            "Задача изменилась. Сверьте настройки и повторите сохранение."
+            if isinstance(error, PlannerConflict)
+            else _editor_error(error)
+        )
         if not isinstance(error, PlannerConflict):
             try:
-                await save_draft(task.id, task.version, form)
+                await save_draft(task.id, task.version, form, last_error=error_text)
             except Exception:
                 pass
         return await _render_create(
@@ -871,24 +880,19 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
             form=form,
             task=task,
             step="main" if isinstance(error, PlannerConflict) else _editor_error_step(error, form),
-            error=(
-                "Задача изменилась. Сверьте настройки и повторите проверку."
-                if isinstance(error, PlannerConflict)
-                else _editor_error(error)
-            ),
+            error=error_text,
             status=409 if isinstance(error, PlannerConflict) else 422,
         )
     if preview is not None:
         try:
-            await save_draft(task.id, task.version, form)
+            await save_draft(task.id, task.version, form, last_error="")
         except Exception:
             pass
         return await _render_create(
             request, None, None, "cloud", None, form=form, task=task, preview=preview, step="review"
         )
     add_flash(request, "success", "Настройки выполнения сохранены.")
-    has_scenario = bool((form.get("scenario_id") or "").strip())
-    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True, setup_saved=has_scenario)
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True, setup_saved=True)
 
 
 @router.get("/tasks/vk-cities")
@@ -1271,7 +1275,13 @@ async def _render_create(
     selected = list(form.getlist("source_ids") if hasattr(form, "getlist") else values.get("source_ids", []))
     source = next((source for source in options["sources"] if source["id"] == source_id), None)
     if source and not context:
-        values.update(platform=source["platform"], task_type="social")
+        values.update(
+            platform=source["platform"],
+            platforms=[source["platform"]],
+            task_type="social",
+        )
+        if source.get("source_type") and not values.get("source_types"):
+            values["source_types"] = [source["source_type"]]
         if source_id not in selected:
             selected = [*selected, source_id]
     if not context and scenario_id and any(key == scenario_id for key, _ in options["scenarios"]):
@@ -1355,7 +1365,7 @@ async def task_quick_create_post(
     cancel: str = Form(""),
 ):
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids", "source_types", "collaborator_ids"))
+    _form_checked(request, form, repeated=("source_ids", "source_types", "platforms", "collaborator_ids"))
     from app.core.database import async_session_maker
     from app.services.workspace import task_hub as hub
     from app.services.workspace.task_surface import quick_origin
@@ -1417,7 +1427,7 @@ async def task_quick_create_post(
             boundary=boundary,
             thread_id=thread_id,
         )
-        if intent == "preview" and form.get("task_type") in {"social", "mail"}:
+        if intent in {"preview", "publish"} and form.get("task_type") in {"social", "mail"}:
             async with async_session_maker() as session, session.begin():
                 task = await hub.create_task(**creation, session=session)
                 if collaborator_ids:
@@ -1425,7 +1435,16 @@ async def task_quick_create_post(
                         task.id, collaborator_ids, expected_version=task.version, session=session
                     )
                     task = task.model_copy(update={"version": version})
-                preview = await prepare_plan(session, task, form)
+                preview = await prepare_plan(session, task, form, direct_publish=(intent == "publish"))
+            if intent == "publish":
+                add_flash(request, "success", "Задача и настройки выполнения сохранены.")
+                return _task_redirect(
+                    task.id,
+                    embedded=_is_embedded(request, form),
+                    saved=True,
+                    close=form.get("close_after_save") == "1",
+                    setup_saved=True,
+                )
             return await _render_create(
                 request, None, None, boundary, None, form=form, task=task, preview=preview, step="review", compose=True
             )
@@ -1446,8 +1465,8 @@ async def task_quick_create_post(
         raise HTTPException(404, "Task source unavailable") from None
     except (PlannerConflict, ValueError) as error:
         error_step = "main"
-        if intent == "preview":
-            error_step = "mail" if form.get("task_type") == "mail" else "sources"
+        if intent in {"preview", "publish"}:
+            error_step = _editor_error_step(error, form)
         return await _render_create(
             request,
             origin,
@@ -1484,6 +1503,8 @@ def _editor_error_step(error, form) -> str:
     if code in {
         "select_resource",
         "resource_unavailable",
+        "max_sources_unavailable",
+        "task_plan_platform_unsupported",
         "username_source_missing",
         "discovery_needs_phrases",
         "invalid_queries",
@@ -1513,6 +1534,12 @@ def _editor_error(error, *, fallback="Проверьте заполненные 
         "username_source_missing": "Добавьте указанный username в источники или поручите подключение агенту.",
         "invalid_editor_draft": "Слишком много данных для передачи агенту. Сократите запрос.",
         "select_resource": "Выберите хотя бы один источник.",
+        "max_sources_unavailable": (
+            "Для платформы MAX пока нет подключённых источников сбора — "
+            "выберите источники VK/Telegram или поручите настройку агенту."
+        ),
+        "task_plan_platform_unsupported": "Выбранная платформа пока не поддерживается для сбора.",
+        "invalid_read_window": "Укажите корректную дату начала (и дату окончания для диапазона).",
         "resource_unavailable": "Выбранный источник недоступен. Проверьте подключение и выберите источник снова.",
         "discovery_needs_phrases": "Укажите хотя бы одну поисковую фразу (для поиска без выбранных источников или по городу).",
         "population_city_ambiguous": "Найдено несколько городов с таким названием. Выберите нужный город из списка.",
@@ -1617,11 +1644,27 @@ async def task_compose_post(request: Request, task_id: int = Path(gt=0)):
     except (PlannerConflict, ValueError) as error:
         form = await request.form()
         from app.services.planner.canonical_tasks import task_service
+        from app.services.task_editor_drafts import save_draft
 
         try:
             task = await task_service.get(task_id)
         except LookupError:
             raise HTTPException(404, "Task unavailable") from None
+        error_text = (
+            "Задача изменилась. Сверьте данные с карточкой перед сохранением."
+            if isinstance(error, PlannerConflict)
+            else _editor_error(error)
+        )
+        if not isinstance(error, PlannerConflict):
+            try:
+                await save_draft(task.id, task.version, form, last_error=error_text)
+            except Exception:
+                pass
+        step = (
+            "main"
+            if isinstance(error, PlannerConflict) or form.get("intent") not in {"preview", "publish"}
+            else _editor_error_step(error, form)
+        )
         return await _render_create(
             request,
             None,
@@ -1631,11 +1674,8 @@ async def task_compose_post(request: Request, task_id: int = Path(gt=0)):
             task=task,
             form=form,
             compose=True,
-            error=(
-                "Задача изменилась. Сверьте данные с карточкой перед сохранением."
-                if isinstance(error, PlannerConflict)
-                else _editor_error(error)
-            ),
+            step=step,
+            error=error_text,
             status=409 if isinstance(error, PlannerConflict) else 422,
         )
 

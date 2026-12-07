@@ -169,7 +169,7 @@ async def _task_scenarios(session, identity, task_ids) -> dict[int, dict]:
 
     may_view = _may_view_scenario(identity[2]) and has_permission(get_current_user(), "agentscenario", ActionType.VIEW)
     scenario_ids: set[int] = set()
-    parsed_by_task: dict[int, tuple[bool, int | None, str, int | None]] = {}
+    parsed_by_task: dict[int, tuple[bool, bool, int | None, str, int | None]] = {}
     for t_id, stored in latest_by_task.items():
         rev = int(stored.revision) if getattr(stored, "revision", None) else None
         try:
@@ -177,20 +177,23 @@ async def _task_scenarios(session, identity, task_ids) -> dict[int, dict]:
             scenario_steps = [step for step in plan.steps if step.scenario_id is not None]
         except (ExecutionPlanError, PIIError, ValueError, KeyError, TypeError):
             # Fail closed on undecodable plans: treat scenario as attached without leaking names.
-            parsed_by_task[t_id] = (True, None, "", None)
+            parsed_by_task[t_id] = (True, False, None, "", None)
             continue
 
+        is_collect_only = bool(
+            plan.steps and not scenario_steps and any(step.operation == "social.collect" for step in plan.steps)
+        )
         has_scenario = bool(scenario_steps)
         run_rev = rev if plan.steps else None
         ref_id: int | None = None
-        fallback_name = ""
-        if has_scenario and may_view:
+        fallback_name = "Только собрать публикации" if is_collect_only else ""
+        if scenario_steps and may_view:
             last_step = scenario_steps[-1]
             ref_id = int(last_step.scenario_id)
             scenario_ids.add(ref_id)
             snapshot = (methodology.get("scenarios") or {}).get(str(ref_id)) or {}
             fallback_name = str(snapshot.get("name") or last_step.name or "")
-        parsed_by_task[t_id] = (has_scenario, ref_id, fallback_name, run_rev)
+        parsed_by_task[t_id] = (has_scenario, is_collect_only, ref_id, fallback_name, run_rev)
 
     scenario_names: dict[int, str] = {}
     if scenario_ids:
@@ -207,10 +210,14 @@ async def _task_scenarios(session, identity, task_ids) -> dict[int, dict]:
     return {
         t_id: {
             "has_scenario": has_scenario,
-            "scenario_name": (scenario_names.get(ref_id) or fallback_name) if (has_scenario and may_view) else "",
+            "scenario_name": (
+                (scenario_names.get(ref_id) or fallback_name)
+                if ((has_scenario or is_collect_only) and (ref_id is None or may_view))
+                else ""
+            ),
             "run_revision": run_rev,
         }
-        for t_id, (has_scenario, ref_id, fallback_name, run_rev) in parsed_by_task.items()
+        for t_id, (has_scenario, is_collect_only, ref_id, fallback_name, run_rev) in parsed_by_task.items()
     }
 
 
@@ -563,7 +570,16 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             "social": "Мониторинг соцсетей",
             "mail": "Мониторинг почты и переписки",
         }
-        platform = plan_values.get("platform", "")
+        from app.services.task_editor_drafts import read_draft
+
+        try:
+            editor_draft = await read_draft(item.id, session=session) if not plan_values else {}
+        except (PermissionError, ValueError, LookupError):
+            editor_draft = {}
+        platforms_list = plan_values.get("platforms") or (
+            [plan_values["platform"]] if plan_values.get("platform") else []
+        )
+        platform_label = ", ".join(PLATFORMS.get(p, p) for p in platforms_list)
         summary = {
             **item.model_dump(),
             **_labels(item),
@@ -574,11 +590,13 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             "run_revision": sc_info.get("run_revision"),
             "paused_by_username": paused_by_username or "",
             "plan_values": plan_values,
+            "editor_draft": editor_draft,
             "source_names": source_names,
             "task_type_label": task_type_labels.get(
                 task_type, "Расширенный план" if plan_values.get("plan_readonly") else "Вручную"
             ),
-            "platform_label": PLATFORMS.get(platform, platform),
+            "platforms": platforms_list,
+            "platform_label": platform_label,
             "trigger": (
                 {
                     "enabled": trigger.enabled,

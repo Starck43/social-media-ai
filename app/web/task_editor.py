@@ -28,7 +28,8 @@ from app.services.task_run_triggers import task_trigger_service
 from app.tasks.cron import cron_to_human
 from app.types import ActionType, SourceType
 
-PLATFORMS = {"vk": "ВКонтакте", "telegram": "Telegram"}
+PLATFORMS = {"vk": "ВКонтакте", "telegram": "Telegram", "max": "MAX"}
+PLATFORM_ORDER = ("vk", "telegram", "max")
 
 VK_SOURCE_TYPES = (
     SourceType.USER,
@@ -45,19 +46,42 @@ TELEGRAM_SOURCE_TYPES = (
     SourceType.CHAT,
     SourceType.USER,
 )
+MAX_SOURCE_TYPES = (
+    SourceType.CHANNEL,
+    SourceType.GROUP,
+    SourceType.CHAT,
+    SourceType.USER,
+)
 PLATFORM_SOURCE_TYPES = {
     "vk": [{"value": st.db_value, "label": st.display_name} for st in VK_SOURCE_TYPES],
     "telegram": [{"value": st.db_value, "label": st.display_name} for st in TELEGRAM_SOURCE_TYPES],
-}
-DEFAULT_PLATFORM_SOURCE_TYPES = {
-    "vk": ("user", "group", "public", "page"),
-    "telegram": ("channel", "group", "supergroup"),
+    "max": [{"value": st.db_value, "label": st.display_name} for st in MAX_SOURCE_TYPES],
 }
 _VK_COMMUNITY_SOURCE_TYPES = frozenset({"group", "public", "page", "event"})
 
 
-def _selected_source_types(form, platform: str) -> list[str]:
-    allowed = {item["value"] for item in PLATFORM_SOURCE_TYPES.get(platform, ())}
+def _selected_platforms(form) -> list[str]:
+    """Read selected social platforms from multi-select `platforms` or legacy single `platform`."""
+    raw = form.getlist("platforms") if hasattr(form, "getlist") else form.get("platforms")
+    if isinstance(raw, str):
+        raw = [raw]
+    if not raw:
+        single = form.get("platform")
+        raw = [single] if single else []
+    selected: list[str] = []
+    for item in raw:
+        val = str(item or "").strip().lower()
+        if val in PLATFORMS and val not in selected:
+            selected.append(val)
+    return sorted(selected, key=lambda key: PLATFORM_ORDER.index(key) if key in PLATFORM_ORDER else 99)
+
+
+def _selected_source_types(form, platforms: str | list[str] | tuple[str, ...] | set[str]) -> list[str]:
+    if isinstance(platforms, str):
+        platform_list = [platforms] if platforms else []
+    else:
+        platform_list = [str(p or "").strip().lower() for p in platforms if p]
+    allowed = {item["value"] for platform in platform_list for item in PLATFORM_SOURCE_TYPES.get(platform, ())}
     if not allowed:
         return []
     raw = form.getlist("source_types") if hasattr(form, "getlist") else form.get("source_types")
@@ -71,6 +95,18 @@ def _selected_source_types(form, platform: str) -> list[str]:
         if val in allowed and val not in seen:
             seen.append(val)
     return seen
+
+
+def _derive_source_types(sources: list[dict], *, has_discovery: bool = False) -> list[str]:
+    """Derive exact source_types checkboxes from bound source records instead of defaulting all types."""
+    derived: list[str] = []
+    for source in sources:
+        st = str(source.get("source_type") or "").strip().lower()
+        if st and st not in derived:
+            derived.append(st)
+    if has_discovery and SourceType.SEARCH.db_value not in derived:
+        derived.append(SourceType.SEARCH.db_value)
+    return derived
 
 
 def _discovery_flags(selected_types: list[str]) -> tuple[bool, bool]:
@@ -476,9 +512,10 @@ async def editor_discovery(
 
 
 async def social_plan(session, identity, form, *, global_search=False):
-    platform = form.get("platform")
+    platforms = _selected_platforms(form)
+    has_vk = "vk" in platforms
     ids = [int(value) for value in form.getlist("source_ids")]
-    selected_types = _selected_source_types(form, platform or "")
+    selected_types = _selected_source_types(form, platforms)
     usernames = form.get("usernames", "").replace(",", " ").split()
     if usernames:
         available = await _sources(session, identity)
@@ -492,14 +529,14 @@ async def social_plan(session, identity, form, *, global_search=False):
                 (
                     source
                     for source in available
-                    if source["platform"] == platform and str(source["external_id"]).casefold() == name.casefold()
+                    if source["platform"] in platforms and str(source["external_id"]).casefold() == name.casefold()
                 ),
                 None,
             )
             if source is not None:
                 matched.append(source["id"])
                 continue
-            if platform == "vk" and _allowed("source", ActionType.CREATE):
+            if has_vk and _allowed("source", ActionType.CREATE):
                 if vk_platform is None:
                     catalog = await connection_catalog(tenant_id=identity[0], actor_id=identity[1], canonical_read=True)
                     if not any(row["state"] == "connected" for row in catalog.get("connections", [])):
@@ -536,21 +573,27 @@ async def social_plan(session, identity, form, *, global_search=False):
                     )
                     await session.flush()
                     matched.append(created_source.id)
+            elif "max" in platforms:
+                raise ValueError("max_sources_unavailable")
             else:
                 raise ValueError("username_source_missing")
         ids = sorted(set(ids + matched))
-    if not ids and platform == "vk":
+    if not ids and "max" in platforms:
+        raise ValueError("max_sources_unavailable")
+    if not ids and has_vk:
         return await discovery_plan(session, identity, form)
-    if not ids or len(ids) > 100 or len(set(ids)) != len(ids) or platform not in PLATFORMS:
+    if not ids or len(ids) > 100 or len(set(ids)) != len(ids) or not platforms:
         raise ValueError("select_resource")
     sources = await _sources(session, identity, ids)
-    if len(sources) != len(ids) or any(source["platform"] != platform for source in sources):
+    if "max" in platforms and not any(source["platform"] == "max" for source in sources):
+        raise ValueError("max_sources_unavailable")
+    if len(sources) != len(ids) or any(source["platform"] not in platforms for source in sources):
         raise ValueError("resource_unavailable")
     has_anchor = any(source["query_anchor"] for source in sources)
     match = form.get("queries_match", "any")
     queries = _phrases(form.get("queries", ""), match)
     discover = bool(
-        platform == "vk"
+        has_vk
         and queries
         and (
             global_search
@@ -560,14 +603,14 @@ async def social_plan(session, identity, form, *, global_search=False):
         )
     )
     city = None
-    if platform == "vk" and queries and (form.get("city", "").strip() or form.get("city_id")):
+    if has_vk and queries and (form.get("city", "").strip() or form.get("city_id")):
         from app.services.collection.population import PopulationError
 
         name = form.get("city", "").strip()
+        vk_source = next((source for source in sources if source["platform"] == "vk"), None)
+        vk_pin = parse_vk_selection(vk_source["pin"]["selection"]) if vk_source else None
         try:
-            _, selected = await _editor_city(
-                identity, parse_vk_selection(sources[0]["pin"]["selection"]), name, form.get("city_id")
-            )
+            _, selected = await _editor_city(identity, vk_pin, name, form.get("city_id"))
         except PopulationError as exc:
             raise ValueError(exc.code) from exc
         if not selected:
@@ -575,7 +618,7 @@ async def social_plan(session, identity, form, *, global_search=False):
         city = {"name": name, "id": selected}
         # Specifying phrases + a resolved VK city enables city-scoped discovery automatically.
         discover = True
-    elif platform == "vk" and not queries and (global_search or has_anchor):
+    elif has_vk and not queries and (global_search or has_anchor):
         # Search-anchor tasks without concrete wall sources still require at least one phrase.
         raise ValueError("discovery_needs_phrases")
     people, communities = _discovery_flags(selected_types)
@@ -589,11 +632,20 @@ async def social_plan(session, identity, form, *, global_search=False):
             communities=communities,
         )
     }
-    window = form.get("window_type", "")
-    if window == "rolling":
-        parameters["window"] = {"type": window, "days": int(form.get("rolling_days", ""))}
+    window = (form.get("window_type") or "").strip()
+    if window == "since":
+        start_date = (form.get("start_date") or "").strip()
+        if not start_date:
+            raise ValueError("invalid_read_window")
+        parameters["window"] = {"type": "since", "start": start_date}
     elif window == "fixed":
-        parameters["window"] = {"type": window, "start": form.get("start_date"), "end": form.get("end_date")}
+        parameters["window"] = {
+            "type": "fixed",
+            "start": (form.get("start_date") or "").strip() or None,
+            "end": (form.get("end_date") or "").strip() or None,
+        }
+    elif window == "rolling":
+        parameters["window"] = {"type": "rolling", "days": int(form.get("rolling_days", ""))}
     elif window:
         raise ValueError("invalid_read_window")
     bindings = [
@@ -652,20 +704,25 @@ def _claims(identity, task, raw):
     return [*identity[:2], task.id, task.version, hashlib.sha256(raw.encode()).hexdigest()]
 
 
-async def prepare_plan(session, task, form, *, confirmation=None):
+async def prepare_plan(session, task, form, *, confirmation=None, direct_publish=False):
     identity = await task_service.action_actor(session, ActionType.UPDATE)
     plan, sources = await (
         mail_plan(session, identity, form) if form.get("task_type") == "mail" else social_plan(session, identity, form)
     )
     raw = json.dumps(plan, sort_keys=True)
     claims = _claims(identity, task, raw)
-    if confirmation is not None:
-        try:
-            confirmed = _serializer().loads(confirmation, max_age=600)
-        except BadData:
-            confirmed = None
-        if confirmed != claims:
-            raise ExecutionPlanError("preview_required")
+    if direct_publish or confirmation is not None:
+        if direct_publish:
+            preview = await execution_plan_service.preview(task.id, raw, session=session)
+            if not preview["runnable"]:
+                raise ExecutionPlanError(preview["unavailable_reasons"][0])
+        else:
+            try:
+                confirmed = _serializer().loads(confirmation, max_age=600)
+            except BadData:
+                confirmed = None
+            if confirmed != claims:
+                raise ExecutionPlanError("preview_required")
         published = await execution_plan_service.publish(
             task.id, task.version, raw, session=session, require_runnable=True
         )
@@ -750,7 +807,7 @@ def _decode_editor_plan(stored) -> dict:
         or plan.social_plan is not None
         or plan.legacy_effects is not None
         or plan.dry_run
-        or len(platforms) != 1
+        or not platforms
         or None in platforms
         or any(step.parameters for step in steps[1:])
         or any(binding.name != f"source_{binding.resource_id}" for binding in plan.bindings)
@@ -760,7 +817,7 @@ def _decode_editor_plan(stored) -> dict:
     collection = parameters.get("collection", {})
     discovery = collection.get("discovery", {})
     city = discovery.get("city") or {}
-    has_discovery = platforms == {"vk"} and bool(discovery.get("queries"))
+    has_discovery = "vk" in platforms and bool(discovery.get("queries"))
     disc_people = bool(discovery.get("people", True)) if has_discovery else True
     disc_communities = bool(discovery.get("communities", True)) if has_discovery else True
     supported = _collection(
@@ -773,23 +830,23 @@ def _decode_editor_plan(stored) -> dict:
     )
     if set(parameters) - {"collection", "window"} or collection != supported:
         raise ValueError("unsupported_editor_plan")
-    platform_key = platforms.pop()
-    if platform_key == "vk":
-        decoded_types: list[str] = []
+    sorted_platforms = sorted(
+        platforms,
+        key=lambda key: PLATFORM_ORDER.index(key) if key in PLATFORM_ORDER else 99,
+    )
+    platform_key = sorted_platforms[0]
+    decoded_types: list[str] = []
+    if has_discovery:
         if disc_people:
             decoded_types.append("user")
         if disc_communities:
             decoded_types.extend(["group", "public", "page"])
-        if has_discovery:
-            decoded_types.append("search")
-        if not decoded_types:
-            decoded_types = list(DEFAULT_PLATFORM_SOURCE_TYPES["vk"])
-    else:
-        decoded_types = list(DEFAULT_PLATFORM_SOURCE_TYPES.get(platform_key, ()))
+        decoded_types.append("search")
     window = parameters.get("window", {})
     return {
         "task_type": "social",
         "platform": platform_key,
+        "platforms": sorted_platforms,
         "city": city.get("name", ""),
         "city_id": city.get("id", ""),
         "source_ids": [binding.resource_id for binding in plan.bindings],
@@ -825,7 +882,12 @@ async def read_editor_plan(session, task, *, identity=None, detail=False) -> tup
         values = _decode_editor_plan(stored)
     except (ExecutionPlanError, PIIError, ValueError, KeyError, TypeError):
         return {"plan_readonly": "yes"}, []
-    coarse = {"task_type": values["task_type"], "platform": values.get("platform", ""), "plan_readonly": "yes"}
+    coarse = {
+        "task_type": values["task_type"],
+        "platform": values.get("platform", ""),
+        "platforms": values.get("platforms", [values["platform"]] if values.get("platform") else []),
+        "plan_readonly": "yes",
+    }
     if not detail or identity is None:
         return coarse, []
     if values.get("scenario_id"):
@@ -837,6 +899,13 @@ async def read_editor_plan(session, task, *, identity=None, detail=False) -> tup
     sources = await _sources(session, identity, source_ids) if source_ids else []
     if {source["id"] for source in sources} != set(source_ids):
         return coarse, []
+    if values.get("task_type") == "social" and sources:
+        derived_types = _derive_source_types(
+            sources,
+            has_discovery=values.get("search_everywhere") == "yes",
+        )
+        if derived_types:
+            values = {**values, "source_types": derived_types}
     return values, [source["name"] for source in sources]
 
 
@@ -856,7 +925,18 @@ async def load_editor_task(task_id, *, session=None):
         raise PermissionError("task_update_denied")
     item = task_service.project(task)
     stored = await execution_plan_service._revision(session, task)
-    return item, _decode_editor_plan(stored)
+    values = _decode_editor_plan(stored)
+    if values.get("task_type") == "social":
+        source_ids = [int(sid) for sid in (values.get("source_ids") or []) if isinstance(sid, int) and sid > 0]
+        if source_ids:
+            sources = await _sources(session, identity, source_ids)
+            derived_types = _derive_source_types(
+                sources,
+                has_discovery=values.get("search_everywhere") == "yes",
+            )
+            if derived_types:
+                values = {**values, "source_types": derived_types}
+    return item, values
 
 
 def editor_trigger(form):

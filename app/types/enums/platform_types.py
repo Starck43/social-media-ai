@@ -18,6 +18,7 @@ class PlatformType(DatabaseEnum, Enum):
     YANDEX_DISK = ("yandex_disk", "Яндекс.Диск", "☁️")
     MAILRU_CLOUD = ("mailru_cloud", "Облако Mail.ru", "🌩️")
     LOCAL_GATEWAY = ("local_gateway", "Локальный шлюз", "🖧")
+    MAX = ("max", "MAX", "💬")
 
     def __init__(self, db_value, display_name, emoji):
         self._db_value = db_value

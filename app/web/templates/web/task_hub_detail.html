@@ -1,21 +1,27 @@
 {% extends "web/base.html" %}
 {% from "web/_icons.html" import icon %}
 {% from "web/_task_schedule_fields.html" import legacy_schedule_block %}
+{% from "web/_pickers.html" import popover_select %}
 {% set embedded_editor = embedded_editor | default(false) %}
 
 {% set refs = actions.actions | map(attribute='reference') | list %}
 {% set editable = can_manage and 'edit' in refs %}
-{% set has_scenario = task.get('has_scenario') or (task.get('scenario_name') | default('') | trim != '') %}
+{% set plan_values = task.get('plan_values') or {} %}
+{% set editor_draft = task.get('editor_draft') or {} %}
+{% set has_draft = editor_draft | length > 0 %}
+{% set draft_error = editor_draft.get('last_error', '') %}
+{% set has_configured_plan = plan_values | length > 0 %}
+{% set has_scenario = task.get('has_scenario') or (task.get('scenario_name') | default('') | trim != '') or (plan_values.get('task_type') == 'social') %}
 {% set delegation = actions.actions | selectattr('reference', 'equalto', 'delegate_task') | first | default(none) %}
 {% set dialog = actions.actions | selectattr('reference', 'equalto', 'open_task_chat') | first | default(none) %}
-{% set plan_values = task.get('plan_values') or {} %}
 {% set is_new_assist = (task.title in ('Новая задача — уточнить с агентом', 'Новая задача')) and not (task.description | default('') | trim) and not has_scenario and not plan_values %}
-{% set can_show_agent = (delegation is not none) and is_new_assist %}
 {% set can_delegate_run = delegation is not none %}
 {% set can_open_dialog = dialog is not none %}
-{# The wizard and the agent are onboarding offers: once the task is configured and its
-   scenario is connected, editing continues in the card instead. #}
-{% set needs_setup = not (plan_values and has_scenario) %}
+{# The wizard and the agent are onboarding offers: once any plan/scenario is saved
+   (including «Только собрать публикации»), editing continues directly in the card. #}
+{% set needs_setup = not has_configured_plan %}
+{% set can_delegate_setup = editable and needs_setup and (dialog is not none or delegation is not none) %}
+{% set can_show_agent = (dialog is not none or delegation is not none) and (is_new_assist or can_delegate_setup) %}
 {% set values = form_values | default({}, true) %}
 {% set run_labels = {'pending':'В очереди', 'running':'Выполняется', 'done':'Выполнено', 'failed':'Ошибка', 'cancelled':'Отменено', 'unknown':'Результат требует проверки', 'skipped':'Пропущен'} %}
 {% set statuses = {'todo': 'Ожидает', 'in_progress': 'В работе'} %}
@@ -460,30 +466,63 @@
                     </label>
                 </div>
 
-                <!-- Scenario, Search Data & Reused Legacy Schedule Block -->
-                <div class="task-drawer-automation-box" id="task-editor-automation">
+                <!-- Scenario, Platforms, Sources, Period & Reused Legacy Schedule Block -->
+                <div class="task-drawer-automation-box" id="task-editor-automation" data-inline-plan-editor>
                     {% if plan_values %}
+                    {% set edit_platforms_raw = values.get('platforms') if values.get('platforms') else (plan_values.get('platforms') or ([plan_values.get('platform')] if plan_values.get('platform') else [])) %}
+                    {% if edit_platforms_raw is string %}{% set edit_platforms = [edit_platforms_raw] %}{% else %}{% set edit_platforms = edit_platforms_raw | list %}{% endif %}
+                    {% set edit_source_ids_raw = values.get('source_ids') if 'source_ids' in values else plan_values.get('source_ids', []) %}
+                    {% if edit_source_ids_raw is string %}{% set edit_source_ids = [edit_source_ids_raw] %}{% else %}{% set edit_source_ids = edit_source_ids_raw | map('string') | list %}{% endif %}
+                    {% set edit_source_types_raw = values.get('source_types') if 'source_types' in values else plan_values.get('source_types', []) %}
+                    {% if edit_source_types_raw is string %}{% set edit_source_types = [edit_source_types_raw] %}{% else %}{% set edit_source_types = edit_source_types_raw | map('string') | list %}{% endif %}
+                    {% set edit_window_raw = values.get('window_type', plan_values.get('window_type', '')) %}
+                    {% set edit_window_type = 'fixed' if edit_window_raw == 'fixed' else 'since' %}
+                    {% set edit_scenario_id = '' if values.get('scenario_id', plan_values.get('scenario_id', '')) is none else values.get('scenario_id', plan_values.get('scenario_id', ''))|string %}
+                    {% set edit_scenario_ns = namespace(options=[('', 'Только собрать публикации', 'Сбор публикаций без анализа агентом')]) %}
+                    {% for sid, sname in _automation.get('scenarios', []) %}
+                        {% set edit_scenario_ns.options = edit_scenario_ns.options + [(sid|string, sname, '')] %}
+                    {% endfor %}
+                    {% set edit_platforms_catalog = _automation.get('platforms') or {'vk': 'ВКонтакте', 'telegram': 'Telegram', 'max': 'MAX'} %}
+                    {% set edit_source_types_catalog = _automation.get('source_types') or {
+                        'vk': [
+                            {'value': 'user', 'label': 'Пользователь'},
+                            {'value': 'group', 'label': 'Группа'},
+                            {'value': 'public', 'label': 'Публичная страница'},
+                            {'value': 'page', 'label': 'Страница'},
+                            {'value': 'event', 'label': 'Мероприятие'},
+                            {'value': 'search', 'label': 'Поисковый запрос'}
+                        ],
+                        'telegram': [
+                            {'value': 'channel', 'label': 'Канал'},
+                            {'value': 'group', 'label': 'Группа'},
+                            {'value': 'supergroup', 'label': 'Супергруппа'},
+                            {'value': 'chat', 'label': 'Чат'},
+                            {'value': 'user', 'label': 'Пользователь'}
+                        ],
+                        'max': [
+                            {'value': 'channel', 'label': 'Канал'},
+                            {'value': 'group', 'label': 'Группа'},
+                            {'value': 'chat', 'label': 'Чат'},
+                            {'value': 'user', 'label': 'Пользователь'}
+                        ]
+                    } %}
+
                     <input type="hidden" name="has_inline_plan" value="{{ '0' if plan_values.get('plan_readonly') else '1' }}">
                     <input type="hidden" name="task_type" value="{{ plan_values.get('task_type', 'manual') }}">
-                    <input type="hidden" name="platform" value="{{ plan_values.get('platform', '') }}">
-                    <input type="hidden" name="scenario_id" value="{{ plan_values.get('scenario_id', '') }}">
-                    <input type="hidden" name="digest" value="{{ plan_values.get('digest', 'no') }}">
                     <input type="hidden" name="pay_with_own_account" value="{{ plan_values.get('pay_with_own_account', '') }}">
-                    <input type="hidden" name="city_id" value="{{ plan_values.get('city_id', '') }}">
-                    <input type="hidden" name="search_everywhere" value="{{ plan_values.get('search_everywhere', '') }}">
+                    <input type="hidden" name="city_id" value="{{ values.get('city_id', plan_values.get('city_id', '')) }}">
+                    <input type="hidden" name="search_everywhere" value="{{ values.get('search_everywhere', plan_values.get('search_everywhere', '')) }}">
 
                     <div class="task-drawer-automation-head">
                         <div class="task-drawer-automation-title">
                             {{ icon('sparkles') }}
                             <span>{{ task.get('scenario_name') or task.get('task_type_label') }}</span>
                         </div>
-                        {% if has_scenario %}
                         <span class="task-hub-pill task-hub-pill--scenario">
                             {% if task.trigger and task.trigger.enabled %}{{ task.trigger.get('schedule_label') or 'Расписание активно' }}
                             {% elif task.trigger %}{{ task.trigger.get('schedule_label') or 'Расписание' }} (пауза)
-                            {% else %}Сценарий подключён{% endif %}
+                            {% else %}Настроено{% endif %}
                         </span>
-                        {% endif %}
                     </div>
 
                     <dl class="task-editor-facts">
@@ -503,19 +542,71 @@
                             <dd>{{ task.get('source_names') | join(', ') }}</dd>
                         </div>
                         {% endif %}
-                        {% if task.get('scenario_name') %}
                         <div>
                             <dt>Сценарий</dt>
-                            <dd>{{ task.get('scenario_name') }}</dd>
+                            <dd>{{ task.get('scenario_name') or ('Только собрать публикации' if plan_values.get('task_type') == 'social' else 'Автоматизация') }}</dd>
                         </div>
-                        {% endif %}
                     </dl>
 
                     {% if not plan_values.get('plan_readonly') and plan_values.get('task_type') == 'social' %}
-                    <div class="task-inline-search-fields">
-                        {% for sid in plan_values.get('source_ids', []) %}
-                        <input type="hidden" name="source_ids" value="{{ sid }}">
-                        {% endfor %}
+                    <div class="task-inline-search-fields" data-inline-social-fields>
+                        <div class="task-editor-label">
+                            <span>Сценарий анализа</span>
+                            {{ popover_select('scenario_id', 'edit-task-scenario', edit_scenario_ns.options, edit_scenario_id, 'Только собрать публикации', allow_empty=false, label='Сценарий анализа') }}
+                        </div>
+
+                        <fieldset class="task-editor-block">
+                            <legend class="task-editor-legend">Платформы</legend>
+                            <div class="task-editor-type-chips" role="group" aria-label="Платформы">
+                                {% for provider, label in edit_platforms_catalog.items() %}
+                                <label class="task-editor-type-chip">
+                                    <input type="checkbox" name="platforms" value="{{ provider }}" {% if provider in edit_platforms %}checked{% endif %}>
+                                    <span>{{ label }}</span>
+                                </label>
+                                {% endfor %}
+                            </div>
+                        </fieldset>
+
+                        <fieldset class="task-editor-block">
+                            <legend class="task-editor-legend">Источники</legend>
+                            {% if _automation.get('sources') %}
+                            <div class="task-inline-source-list" data-inline-source-list>
+                                {% for src in _automation.get('sources', []) %}
+                                <label class="task-editor-choice task-editor-source-item" data-inline-source-platform="{{ src.platform }}" {% if edit_platforms and src.platform not in edit_platforms %}hidden{% endif %}>
+                                    <input type="checkbox" name="source_ids" value="{{ src.id }}" {% if src.id|string in edit_source_ids %}checked{% endif %} {% if edit_platforms and src.platform not in edit_platforms %}disabled{% endif %}>
+                                    <span class="task-editor-source-name">{{ src.name }}</span>
+                                    <span class="task-editor-source-badge">{{ edit_platforms_catalog.get(src.platform, src.platform) }}</span>
+                                    {% if src.get('source_type_label') %}
+                                    <span class="task-editor-source-badge">{{ src.source_type_label }}</span>
+                                    {% endif %}
+                                </label>
+                                {% endfor %}
+                            </div>
+                            {% else %}
+                            {% for sid in edit_source_ids %}
+                            <input type="hidden" name="source_ids" value="{{ sid }}">
+                            {% endfor %}
+                            {% endif %}
+                            <label class="task-editor-label">Добавить источники (username / ссылка)
+                                <textarea class="ui-control task-editor-input" name="usernames" rows="1" maxlength="2000"
+                                          placeholder="Например: durov, https://vk.com/club123 или @channel">{{ values.get('usernames', '') }}</textarea>
+                            </label>
+                        </fieldset>
+
+                        <fieldset class="task-editor-block" data-inline-source-types-box>
+                            <legend class="task-editor-legend">Типы источников</legend>
+                            <div class="task-editor-type-chips" role="group" aria-label="Типы источников">
+                                {% for provider, items in edit_source_types_catalog.items() %}
+                                    {% for st in items %}
+                                    <label class="task-editor-type-chip" data-inline-type-platform="{{ provider }}" data-inline-type-value="{{ st.value }}" {% if edit_platforms and provider not in edit_platforms %}hidden{% endif %}>
+                                        <input type="checkbox" name="source_types" value="{{ st.value }}" {% if st.value in edit_source_types %}checked{% endif %} {% if edit_platforms and provider not in edit_platforms %}disabled{% endif %}>
+                                        <span>{{ st.label }}</span>
+                                    </label>
+                                    {% endfor %}
+                                {% endfor %}
+                            </div>
+                        </fieldset>
+
                         <label class="task-editor-label">Поисковые фразы
                             <textarea class="ui-control task-editor-input" name="queries" rows="2" maxlength="10050"
                                       placeholder="Одна фраза на строку">{{ values.get('queries', plan_values.get('queries', '')) }}</textarea>
@@ -527,84 +618,89 @@
                                     <option value="all" {% if values.get('queries_match', plan_values.get('queries_match', 'any')) == 'all' %}selected{% endif %}>Все фразы</option>
                                 </select>
                             </label>
-                            {% if plan_values.get('platform') == 'vk' %}
-                            <label class="task-editor-label">Город поиска
+                            <label class="task-editor-label" data-inline-vk-city {% if 'vk' not in edit_platforms %}hidden{% endif %}>Город поиска (VK)
                                 <input class="ui-control task-editor-input" name="city" maxlength="120"
-                                       value="{{ values.get('city', plan_values.get('city', '')) }}" placeholder="Необязательно">
+                                       value="{{ values.get('city', plan_values.get('city', '')) }}" placeholder="Необязательно" {% if 'vk' not in edit_platforms %}disabled{% endif %}>
                             </label>
-                            {% endif %}
                         </div>
-                        <div class="task-editor-fields">
+
+                        <div class="task-editor-fields" data-inline-period-box>
                             <label class="task-editor-label">Период сбора
-                                <select class="ui-control task-editor-input" name="window_type">
-                                    <option value="" {% if not values.get('window_type', plan_values.get('window_type', '')) %}selected{% endif %}>По настройкам источников</option>
-                                    <option value="rolling" {% if values.get('window_type', plan_values.get('window_type', '')) == 'rolling' %}selected{% endif %}>За последние дни</option>
-                                    <option value="fixed" {% if values.get('window_type', plan_values.get('window_type', '')) == 'fixed' %}selected{% endif %}>Между датами</option>
+                                <select class="ui-control task-editor-input" name="window_type" data-inline-window-type>
+                                    <option value="since" {% if edit_window_type == 'since' %}selected{% endif %}>Начиная с</option>
+                                    <option value="fixed" {% if edit_window_type == 'fixed' %}selected{% endif %}>Между датами</option>
                                 </select>
                             </label>
-                            {% if values.get('window_type', plan_values.get('window_type', '')) == 'rolling' %}
-                            <label class="task-editor-label">Дней
-                                <input class="ui-control task-editor-input" type="number" min="1" max="365" name="rolling_days"
-                                       value="{{ values.get('rolling_days', plan_values.get('rolling_days', 7)) }}">
+                            <label class="task-editor-label" data-inline-window-start>Дата начала
+                                <input class="ui-control task-editor-input" type="date" name="start_date" value="{{ values.get('start_date', plan_values.get('start_date', '')) }}">
                             </label>
-                            {% elif values.get('window_type', plan_values.get('window_type', '')) == 'fixed' %}
-                            <div class="task-editor-fields">
-                                <label class="task-editor-label">Начало
-                                    <input class="ui-control task-editor-input" type="date" name="start_date" value="{{ values.get('start_date', plan_values.get('start_date', '')) }}">
-                                </label>
-                                <label class="task-editor-label">Конец
-                                    <input class="ui-control task-editor-input" type="date" name="end_date" value="{{ values.get('end_date', plan_values.get('end_date', '')) }}">
-                                </label>
-                            </div>
-                            {% else %}
-                            <input type="hidden" name="rolling_days" value="{{ plan_values.get('rolling_days', 7) }}">
-                            {% endif %}
+                            <label class="task-editor-label" data-inline-window-end {% if edit_window_type != 'fixed' %}hidden{% endif %}>Дата окончания
+                                <input class="ui-control task-editor-input" type="date" name="end_date" value="{{ values.get('end_date', plan_values.get('end_date', '')) }}" {% if edit_window_type != 'fixed' %}disabled{% endif %}>
+                            </label>
                         </div>
+
+                        <label class="task-editor-label" data-inline-digest-field {% if not edit_scenario_id %}hidden{% endif %}>Сводка (дайджест)
+                            <select class="ui-control task-editor-input" name="digest" {% if not edit_scenario_id %}disabled{% endif %}>
+                                <option value="no" {% if values.get('digest', plan_values.get('digest', 'no')) != 'yes' %}selected{% endif %}>Оставить результаты в задаче</option>
+                                {% if _automation.get('can_digest') %}
+                                <option value="yes" {% if values.get('digest', plan_values.get('digest', 'no')) == 'yes' %}selected{% endif %}>Добавлять сводку в раздел «Рассылки»</option>
+                                {% endif %}
+                            </select>
+                        </label>
                     </div>
+                    {% elif not plan_values.get('plan_readonly') %}
+                    <input type="hidden" name="platform" value="{{ plan_values.get('platform', '') }}">
+                    <input type="hidden" name="scenario_id" value="{{ plan_values.get('scenario_id', '') }}">
+                    <input type="hidden" name="digest" value="{{ plan_values.get('digest', 'no') }}">
                     {% endif %}
 
-                    {% if has_scenario and not plan_values.get('plan_readonly') %}
+                    {% if not plan_values.get('plan_readonly') %}
                     <div class="task-inline-schedule" data-inline-schedule>
                         <span class="task-editor-label">Расписание автозапуска</span>
                         {{ legacy_schedule_block(plan_values.get('cron_expr', '@once'), plan_values.get('schedule_timezone') or task.timezone) }}
-                    </div>
-                    {% endif %}
-
-                    {% if not plan_values.get('plan_readonly') and needs_setup %}
-                    <div class="task-drawer-automation-actions">
-                        <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step=type{% if embedded_editor %}&embedded=1{% endif %}">
-                            {{ icon('sliders') }}<span>Мастер настройки</span>
-                        </a>
-                        {% if can_delegate_run %}
-                        <button type="button" class="ui-control task-hub-delegate-btn" data-hub-tab-switch="agent">
-                            {{ icon('chat') }}<span>Поручить агенту</span>
-                        </button>
-                        {% endif %}
                     </div>
                     {% endif %}
                     {% else %}
                     <div class="task-drawer-automation-head">
                         <div class="task-drawer-automation-title">
                             {{ icon('sparkles') }}
-                            <span>Сценарий автоматизации, источники и расписание</span>
+                            <span>Настройка автоматизации задачи</span>
                         </div>
-                        <span class="task-hub-pill task-hub-pill--scenario">Вручную</span>
+                        <span class="task-hub-pill task-hub-pill--scenario">{{ 'Черновик' if has_draft else 'Не настроено' }}</span>
                     </div>
-                    <p class="task-editor-meta">
-                        Подключите источники данных и сценарий анализа через мастер настройки. Настройка расписания появится после подключения сценария.
-                    </p>
-                    {% if needs_setup %}
-                    <div class="task-drawer-automation-actions">
-                        <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step=type{% if embedded_editor %}&embedded=1{% endif %}">
-                            {{ icon('sliders') }}<span>Мастер настройки</span>
-                        </a>
-                        {% if can_delegate_run %}
-                        <button type="button" class="ui-control task-hub-delegate-btn" data-hub-tab-switch="agent">
-                            {{ icon('chat') }}<span>Поручить агенту</span>
-                        </button>
+                    {% if has_draft %}
+                    <div class="task-draft-notice" data-task-draft-notice>
+                        <p class="task-editor-meta"><strong>Сохранён незавершённый черновик настройки.</strong> Продолжите в мастере настройки или передайте черновик агенту — он подхватит указанные параметры.</p>
+                        {% if draft_error %}
+                        <p class="task-editor-error" role="alert" data-task-draft-error>Последняя ошибка сохранения: {{ draft_error }}</p>
                         {% endif %}
                     </div>
                     {% endif %}
+                    <div class="task-setup-choice-block" data-setup-choice-block>
+                        <p class="task-editor-meta">Выберите, как настроить задачу — пошагово вручную или вместе с агентом в чате:</p>
+                        <div class="task-setup-choice-grid">
+                            <div class="task-setup-choice-card">
+                                <div class="task-setup-choice-body">
+                                    <strong>Мастер настройки</strong>
+                                    <p class="task-editor-meta">Пошагово выберите платформы (VK, Telegram, MAX), источники, период сбора, сценарий анализа и расписание вручную.</p>
+                                </div>
+                                <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step=type{% if embedded_editor %}&embedded=1{% endif %}">
+                                    {{ icon('sliders') }}<span>Мастер настройки</span>
+                                </a>
+                            </div>
+                            {% if can_delegate_setup %}
+                            <div class="task-setup-choice-card">
+                                <div class="task-setup-choice-body">
+                                    <strong>Поручить агенту</strong>
+                                    <p class="task-editor-meta">Агент изучит название, описание, черновик и ошибки сохранения, объяснит причину и поможет собрать настройки в диалоге.</p>
+                                </div>
+                                <button type="button" class="ui-control task-hub-delegate-btn" data-hub-tab-switch="agent" data-delegate-assist="1">
+                                    {{ icon('chat') }}<span>Поручить агенту</span>
+                                </button>
+                            </div>
+                            {% endif %}
+                        </div>
+                    </div>
                     {% endif %}
                 </div>
 
@@ -643,21 +739,38 @@
         </div>
         {% endif %}
 
-        {% if is_new_assist and can_show_agent %}
-        <!-- NEW TASK AGENT TAB (Поручить агенту) -->
+        {% if can_show_agent %}
+        {% set _handoff_parts = [] %}
+        {% if task.title and task.title not in ('Новая задача — уточнить с агентом', 'Новая задача') %}
+            {% set _ = _handoff_parts.append('Помоги настроить задачу «' ~ task.title ~ '».') %}
+        {% else %}
+            {% set _ = _handoff_parts.append('Помоги сформировать и настроить эту задачу.') %}
+        {% endif %}
+        {% if task.description | default('') | trim %}
+            {% set _ = _handoff_parts.append('Описание: ' ~ (task.description | trim)[:300]) %}
+        {% endif %}
+        {% if draft_error %}
+            {% set _ = _handoff_parts.append('При сохранении настроек возникла ошибка: ' ~ draft_error ~ '. Объясни причину и помоги исправить настройки на основе черновика.') %}
+        {% elif has_draft %}
+            {% set _ = _handoff_parts.append('В черновике уже указаны частичные настройки — учти их и помоги завершить конфигурацию.') %}
+        {% endif %}
+        {% set assist_handoff_prompt = _handoff_parts | join(' ') %}
+        {% set agent_chat_href = ((dialog.href if dialog else '/web/chat?conversation=task:' ~ task.id) ~ '&embedded=1') %}
+        <!-- TASK AGENT TAB (Поручить агенту — сохраняет всю историю чата задачи) -->
         <div class="task-drawer-pane" data-hub-tab-pane="agent" {% if default_tab != 'agent' %}hidden{% endif %}>
             <div class="task-drawer-agent-box">
                 <div class="task-drawer-agent-banner">
                     {{ icon('sparkles') }}
                     <div>
                         <strong>Помощник по задаче</strong>
-                        <p>Сформулируйте поручение или уточнение своими словами — агент поможет дополнить описание, подобрать источники, сценарий или расписание.</p>
+                        <p>Агент видит название, описание, черновик настроек, ошибки сохранения и всю историю переписки по этой задаче.</p>
                     </div>
                 </div>
                 <iframe class="task-drawer-agent-frame"
                         title="Разговор по задаче {{ task.title }}"
                         data-hub-agent-frame
-                        {% if default_tab == 'agent' %}src="{{ (dialog.href or ('/web/chat?conversation=task:' ~ task.id)) ~ '&embedded=1' }}" {% endif %}data-src="{{ (dialog.href or ('/web/chat?conversation=task:' ~ task.id)) ~ '&embedded=1' }}"></iframe>
+                        data-assist-handoff-prompt="{{ assist_handoff_prompt | e }}"
+                        {% if default_tab == 'agent' %}src="{{ agent_chat_href }}" {% endif %}data-src="{{ agent_chat_href }}"></iframe>
             </div>
         </div>
         {% endif %}

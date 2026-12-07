@@ -127,7 +127,7 @@ def test_task_edit_header_tabs_dissolved_manage_single_setup_and_conditional_age
     shell_start = html_no_scenario.split('aria-label="Карточка задачи">', 1)[1].lstrip()
     assert shell_start.startswith('<div class="task-drawer-tabs"')
 
-    # Redundant legacy links removed; single "Мастер настройки" + "Чат с агентом" (no "Поручить агенту" on existing tasks)
+    # Redundant legacy links removed; unconfigured task shows setup choice block with Мастер настройки + Поручить агенту
     assert "Источники, сценарий и расписание" not in html_no_scenario
     assert "Мастер настройки с агентом" not in html_no_scenario
     assert "Обсудить с агентом" not in html_no_scenario
@@ -135,7 +135,8 @@ def test_task_edit_header_tabs_dissolved_manage_single_setup_and_conditional_age
     assert 'href="/web/tasks/9/automation?step=type"' in html_no_scenario
     assert "Мастер настройки" in html_no_scenario
     assert "Чат с агентом" in html_no_scenario
-    assert "Поручить агенту" not in html_no_scenario
+    assert "data-setup-choice-block" in html_no_scenario
+    assert "Поручить агенту" in html_no_scenario
 
     # Item 6: no ui-card on full-container task-editor--panel
     assert 'class="ui-card task-editor--panel task-drawer-shell"' not in html_no_scenario
@@ -161,13 +162,13 @@ def test_task_edit_header_tabs_dissolved_manage_single_setup_and_conditional_age
     assert 'action="/web/tasks/9/close/preview"' in html_with_scenario
     assert 'action="/web/tasks/9/delete/preview"' in html_with_scenario
 
-    # 2b. A new placeholder task has no scenario yet: it has the dialog, and no
-    # «Поручить агенту» — there is nothing to execute until a scenario is chosen.
+    # 2b. A new placeholder task has no configured plan yet: it shows the setup choice
+    # block («Мастер настройки» + «Поручить агенту») alongside «Чат с агентом».
     new_ctx = _detail_ctx(has_scenario=False)
     new_ctx["task"]["title"] = "Новая задача — уточнить с агентом"
     new_ctx["task"]["description"] = ""
     html_new_assist = env.get_template("web/task_hub_detail.html").render(**new_ctx)
-    assert "Поручить агенту" not in html_new_assist
+    assert "Поручить агенту" in html_new_assist
     assert "Чат с агентом" in html_new_assist
 
     # 2c. Non-editable viewer defaults to manage tab and hides edit summary pane
@@ -620,8 +621,7 @@ def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
 
         # A. Item 6: full container /web/tasks/9 removes card border/bg and expands panel to full parent width
         page.goto("http://test.local/web/tasks/9", wait_until="load")
-        metrics = page.evaluate(
-            """() => {
+        metrics = page.evaluate("""() => {
                 const sc = document.querySelector('.shell-content');
                 const scCs = getComputedStyle(sc);
                 const detail = document.querySelector('.task-editor--detail');
@@ -635,8 +635,7 @@ def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
                     bg: cs.backgroundColor,
                     paddingLeft: cs.paddingLeft
                 };
-            }"""
-        )
+            }""")
         assert abs(metrics["panelWidth"] - metrics["scContentWidth"]) <= 2
         assert abs(metrics["panelWidth"] - metrics["detailWidth"]) <= 2
         assert metrics["borderTop"] == "0px"

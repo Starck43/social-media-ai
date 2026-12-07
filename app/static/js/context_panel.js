@@ -98,6 +98,7 @@
         const typeInput = dock.querySelector('[data-dock-input-type]');
         const idInput = dock.querySelector('[data-dock-input-id]');
         const boundaryInput = dock.querySelector('[data-dock-input-boundary]');
+        const conversationInput = dock.querySelector('[data-dock-input-conversation]');
 
         function readSectionDefaults() {
             const script = dock.querySelector('[data-dock-section-defaults]');
@@ -114,6 +115,18 @@
             if (!script) return null;
             const parsed = safeJsonParse(script.textContent, null);
             return parsed && typeof parsed === 'object' ? parsed : null;
+        }
+
+        // A task page must not answer in the global conversation: the dock is
+        // opened from that task's card, so its turn belongs to that task's
+        // conversation. The server still authorizes the id; here it is a
+        // selector only.
+        function taskConversationValue(pageData) {
+            const fromPage = pageData && typeof pageData.conversation === 'string' ? pageData.conversation : '';
+            if (/^task:\d+$/.test(fromPage)) return fromPage;
+            const rawId = pageData && typeof pageData.context_id === 'string' ? pageData.context_id : '';
+            const match = /^task:(\d+)$/.exec(rawId);
+            return match ? 'task:' + match[1] : '';
         }
 
         function renderSuggestions(suggestions, blocked) {
@@ -186,6 +199,7 @@
             if (typeInput) typeInput.value = cType;
             if (idInput) idInput.value = cId;
             if (boundaryInput) boundaryInput.value = boundary;
+            if (conversationInput) conversationInput.value = taskConversationValue(readPageDockData());
 
             if (chipEl) {
                 chipEl.hidden = Boolean(ctx && ctx.cleared);
@@ -218,6 +232,8 @@
                     url.searchParams.set('context_id', cId);
                     url.searchParams.set('boundary', boundary);
                 }
+                const conversationValue = taskConversationValue(readPageDockData());
+                if (conversationValue) url.searchParams.set('conversation', conversationValue);
                 openFullLink.href = url.pathname + url.search;
             }
         }
@@ -278,6 +294,7 @@
                     body.delete('context_id');
                     body.set('boundary', 'cloud');
                 }
+                if (!conversationInput?.value) body.delete('conversation');
                 const response = await fetch(formEl.getAttribute('action') || '/web/chat', {
                     method: 'POST',
                     body: body,

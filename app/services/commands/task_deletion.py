@@ -186,6 +186,11 @@ class TaskDeletionService:
                 for row in rows:
                     row.deleted_at = now
                     row.version += 1
+                # A deleted task takes its dialog with it.
+                from app.services.task_chat import discard_task_conversations
+
+                for row in rows:
+                    await discard_task_conversations(session, row.id)
         except DBAPIError as exc:
             if getattr(exc.orig, "sqlstate", None) == "55P03":
                 raise PlannerConflict("task_delete_worker_busy") from None

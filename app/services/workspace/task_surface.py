@@ -618,17 +618,29 @@ async def canonical_task_actions(task_id, *, perms=None, boundary="cloud"):
             and task_service._can_share(task, identity)
         ):
             actions.append({"reference": "delete", "label": "Удалить", "confirmation_required": True})
-        # «Поручить агенту» is offered for an open task: the same rule the chat
-        # page and the send path run. A closed task keeps its history readable,
-        # not delegable; an attached scenario no longer ends setup chat.
+        # Two separate offers, and they must not be merged:
+        # - «Перейти в диалог» — any open task has a conversation.
+        # - «Поручить агенту» — handing over the execution needs a scenario to
+        #   execute; without one the button has no work behind it.
         chat = await task_chat_service.open_task_chat(task.id, session=session)
-        if chat.available and chat.delegation:
+        if chat.available:
             actions.append(
                 {
                     "reference": "open_task_chat",
+                    "label": "Перейти в диалог",
+                    "conversation": f"task:{task.id}",
+                    "href": f"/web/chat?conversation=task:{task.id}",
+                }
+            )
+        if chat.available and chat.delegation:
+            actions.append(
+                {
+                    "reference": "delegate_task",
                     "label": "Поручить агенту",
                     "conversation": f"task:{task.id}",
                     "href": f"/web/chat?conversation=task:{task.id}",
+                    "scenario": chat.scenario_name,
+                    "step": chat.step,
                 }
             )
         decisions = await task_decision_service.pending(task_id, perms=perms, boundary=boundary, session=session)

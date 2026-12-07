@@ -41,7 +41,9 @@ class WorkTaskPage(BusinessPage[WorkTaskListItem]):
 
 
 DecisionSource = Literal["local", "command", "document"]
-ActionReference = Literal["edit", "complete", "run", "delete", "close", "reopen", "schedule", "open_task_chat"]
+ActionReference = Literal[
+    "edit", "complete", "run", "delete", "close", "reopen", "schedule", "open_task_chat", "delegate_task"
+]
 ClosureOperation = Literal["close", "reopen"]
 
 

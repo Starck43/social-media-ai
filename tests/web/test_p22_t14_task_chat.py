@@ -98,16 +98,16 @@ def allow_dynamic_sources(monkeypatch):
     monkeypatch.setattr(task_execution_plans, "check_canonical_read_access", allow)
 
 
-async def test_an_open_task_without_scenario_can_be_delegated(task_world, monkeypatch):  # noqa: F811
-    """The current contract: delegation needs only an open task."""
+async def test_an_open_task_without_scenario_keeps_its_dialog_but_has_no_run(task_world, monkeypatch):  # noqa: F811
+    """The contract: any open task has a conversation; a run needs a scenario."""
     require_isolated_schema()
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     world = task_world
     with actor(world, 0):
         task = await task_service.create(CreateTask(title="No scenario yet"))
         action = await task_chat_service.open_task_chat(task.id)
-        assert action.available is True
-        assert action.delegation is True
+        assert action.available is True, "the dialog is always available on an open task"
+        assert action.delegation is False, "nothing to execute without a scenario"
         assert action.scenario_name == ""
         assert action.reason == ""
 
@@ -119,14 +119,15 @@ async def test_an_open_task_without_scenario_can_be_delegated(task_world, monkey
 
         # A catalog scenario that is not attached to this task changes nothing.
         await _scenario(world.tenants[0].id)
-        assert (await task_chat_service.open_task_chat(task.id)).delegation is True
+        assert (await task_chat_service.open_task_chat(task.id)).delegation is False
 
+        # The dialog itself is still allocated on the first send.
         first = await task_chat_service.ensure_task_conversation(task.id)
         assert first.session_id is not None
         assert await _rows(TaskChatBinding) == before_bindings + 1
 
 
-async def test_attached_scenario_keeps_history_readable_and_setup_chat(task_world, monkeypatch):  # noqa: F811
+async def test_attached_scenario_keeps_the_conversation_and_enables_delegation(task_world, monkeypatch):  # noqa: F811
     require_isolated_schema()
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     world = task_world
@@ -139,63 +140,62 @@ async def test_attached_scenario_keeps_history_readable_and_setup_chat(task_worl
         await task_execution_plans.execution_plan_service.publish(task.id, task.version, _social_plan(scenario.id))
 
         action = await task_chat_service.open_task_chat(task.id)
-        assert action.available is True, "authorized history stays readable"
-        assert action.delegation is False, "delegation requires no attached scenario"
-        assert action.reason == "scenario_attached"
+        assert action.available is True, "an open task always has its conversation"
+        assert action.delegation is True, "an attached scenario is exactly what may be executed"
+        assert action.reason == ""
         assert action.scenario_id == scenario.id
         assert action.scenario_name == scenario.name
 
-        # Existing history stays readable while new delegation stays blocked.
-        with pytest.raises(TaskChatDenied, match="scenario_attached"):
-            await task_chat_service.ensure_task_conversation(task.id)
+        # The conversation stays usable after the plan is published.
+        assert (await task_chat_service.ensure_task_conversation(task.id)).session_id == session.session_id
 
         read = await task_chat_service.conversation(task.id)
         assert read.session_id == session.session_id
         tabs = await task_chat_service.list_task_conversations()
-        assert [(item["task_id"], item["delegation"]) for item in tabs] == [(task.id, False)]
+        assert [(item["task_id"], item["delegation"]) for item in tabs] == [(task.id, True)]
 
-        # The same conversation survives a revision without an analysis step.
+        # A revision without an analysis step keeps the dialog and drops the run.
         await task_execution_plans.execution_plan_service.publish(task.id, task.version + 1, _collect_plan())
         restored = await task_chat_service.open_task_chat(task.id)
-        assert restored.delegation is True
+        assert restored.available is True
+        assert restored.delegation is False, "nothing to execute without a scenario"
         assert await _rows(TaskChatBinding) >= 1
         assert (await task_chat_service.ensure_task_conversation(task.id)).session_id == session.session_id
 
 
-async def test_closing_work_ends_delegation_and_keeps_the_same_private_history(task_world, monkeypatch):  # noqa: F811
+async def test_closing_work_removes_the_dialog_with_the_task(task_world, monkeypatch):  # noqa: F811
     require_isolated_schema()
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     world = task_world
     with actor(world, 0):
         task = await task_service.create(CreateTask(title="Delegated then closed"))
-        session = await task_chat_service.ensure_task_conversation(task.id)
+        await task_chat_service.ensure_task_conversation(task.id)
 
         from app.services.planner.contracts import TaskUpdate
 
         await task_service.complete(task.id, task.version)
 
         action = await task_chat_service.open_task_chat(task.id)
-        assert action.available is True
+        assert action.available is False, "a closed task has no conversation"
         assert action.delegation is False
         assert action.reason == "task_closed"
         assert action.work_status == "done"
         with pytest.raises(TaskChatDenied, match="task_closed"):
             await task_chat_service.ensure_task_conversation(task.id)
-        read = await task_chat_service.conversation(task.id)
-        assert read.session_id == session.session_id
-        assert read.delegation is False
-        assert read.reason == "task_closed"
+        with pytest.raises(TaskChatDenied, match="task_closed"):
+            await task_chat_service.conversation(task.id)
 
-        # Cancelling is closed work too: the same history, no new delegation.
-        # Reopening is P22-T17's contract; this module only reads the status.
+        # Cancelling is closed work too: the dialog goes with it.
         cancelled = await task_service.create(CreateTask(title="Delegated then cancelled"))
-        cancelled_session = await task_chat_service.ensure_task_conversation(cancelled.id)
+        await task_chat_service.ensure_task_conversation(cancelled.id)
         await task_service.update(
             cancelled.id, TaskUpdate(expected_version=cancelled.version, scope="occurrence", status="cancelled")
         )
         cancelled_action = await task_chat_service.open_task_chat(cancelled.id)
+        assert cancelled_action.available is False
         assert cancelled_action.reason == "task_closed"
-        assert (await task_chat_service.conversation(cancelled.id)).session_id == cancelled_session.session_id
+        with pytest.raises(TaskChatDenied, match="task_closed"):
+            await task_chat_service.conversation(cancelled.id)
 
 
 async def test_binding_is_allocated_once_on_first_send_and_read_creates_no_rows(task_world, monkeypatch):  # noqa: F811
@@ -209,7 +209,7 @@ async def test_binding_is_allocated_once_on_first_send_and_read_creates_no_rows(
 
         action = await task_chat_service.open_task_chat(task.id)
         assert action.available is True
-        assert action.delegation is True
+        assert action.delegation is False, "no scenario, no run to hand over"
 
         read = await task_chat_service.conversation(task.id)
         assert read.is_task is True
@@ -292,13 +292,13 @@ async def test_member_without_ai_chat_is_denied_even_with_task_access(task_world
         with pytest.raises(TaskChatDenied, match="ai_chat_denied"):
             await task_chat_service.ensure_task_conversation(task_id)
 
-    # With chat access the same workspace task becomes delegable, and the
-    # member's private transcript is their own.
+    # With chat access the same workspace task becomes readable, and the
+    # member's private transcript is their own. A run still needs a scenario.
     await _demote_to_member(tenant_id, world.users[1].id, ai_chat=True)
     with actor(world, 1):
         action = await task_chat_service.open_task_chat(task_id)
         assert action.available is True
-        assert action.delegation is True
+        assert action.delegation is False, "no scenario attached to this task"
         own = await task_chat_service.ensure_task_conversation(task_id)
         assert own.session_id is not None
 
@@ -357,23 +357,28 @@ async def test_scenario_labels_need_scenario_rights_but_history_does_not(task_wo
         assert action.step
 
 
-async def test_conversation_picker_prefers_existing_history_over_new_tasks(task_world, monkeypatch):  # noqa: F811
+async def test_conversation_picker_lists_open_tasks_and_drops_closed_ones(task_world, monkeypatch):  # noqa: F811
     require_isolated_schema()
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     world = task_world
     with actor(world, 0):
         old = await task_service.create(CreateTask(title="Existing history", visibility="workspace"))
         existing = await task_chat_service.ensure_task_conversation(old.id)
-        await task_service.complete(old.id, old.version)
         candidates = [
             await task_service.create(CreateTask(title=f"New task {index}", visibility="workspace"))
             for index in range(5)
         ]
 
+        # An open task keeps its dialog in the picker.
         tabs = await task_chat_service.list_task_conversations(limit=3)
         assert [item["task_id"] for item in tabs] == [old.id, candidates[-1].id, candidates[-2].id]
-        assert tabs[0]["delegation"] is False
+        assert tabs[0]["delegation"] is False, "no scenario, no run"
         assert (await task_chat_service.conversation(old.id)).session_id == existing.session_id
+
+        # Closing the task removes its dialog from the picker entirely.
+        await task_service.complete(old.id, old.version)
+        after = await task_chat_service.list_task_conversations(limit=3)
+        assert old.id not in [item["task_id"] for item in after]
 
 
 async def test_conversation_picker_caps_eligibility_checks_even_when_rows_are_skipped(
@@ -405,7 +410,7 @@ async def test_conversation_picker_caps_eligibility_checks_even_when_rows_are_sk
         assert checked == [task.id for task in reversed(bound)]
 
 
-async def test_task_surface_offers_delegation_for_an_open_task(task_world, monkeypatch):  # noqa: F811
+async def test_task_surface_separates_the_dialog_from_the_run(task_world, monkeypatch):  # noqa: F811
     require_isolated_schema()
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     from app.services.workspace.task_surface import canonical_task_actions
@@ -413,32 +418,39 @@ async def test_task_surface_offers_delegation_for_an_open_task(task_world, monke
     world = task_world
     tenant_id = world.tenants[0].id
 
+    def _refs(surface, reference):
+        return [a for a in surface["actions"] if a["reference"] == reference]
+
+    # Without a scenario the task has a dialog but nothing to hand over.
     with actor(world, 0):
         plain = await task_service.create(CreateTask(title="Задача без сценария", visibility="workspace"))
         plain_id = plain.id
         surface = await canonical_task_actions(plain_id)
-    chat_actions = [a for a in surface["actions"] if a["reference"] == "open_task_chat"]
-    assert len(chat_actions) == 1, "delegation does not require a scenario"
-    action = chat_actions[0]
-    assert action["label"] == "Поручить агенту"
-    assert action["conversation"] == f"task:{plain_id}"
-    assert action["href"] == f"/web/chat?conversation=task:{plain_id}"
-    assert not action.get("scenario") and not action.get("step")
+    dialogs = _refs(surface, "open_task_chat")
+    assert len(dialogs) == 1, "an open task always has its conversation"
+    assert dialogs[0]["label"] == "Перейти в диалог"
+    assert dialogs[0]["conversation"] == f"task:{plain_id}"
+    assert dialogs[0]["href"] == f"/web/chat?conversation=task:{plain_id}"
+    assert not _refs(surface, "delegate_task"), "nothing to execute without a scenario"
 
-    # Attaching a scenario hides the delegation link for the task.
+    # A scenario is what makes the run delegable; the dialog stays.
     with actor(world, 0):
         scenario = await _scenario(tenant_id)
         await task_execution_plans.execution_plan_service.publish(plain_id, plain.version, _social_plan(scenario.id))
         surface = await canonical_task_actions(plain_id)
-    attached = [a for a in surface["actions"] if a["reference"] == "open_task_chat"]
-    assert len(attached) == 0, "delegation is unavailable when a scenario is attached"
+    assert len(_refs(surface, "open_task_chat")) == 1
+    delegated = _refs(surface, "delegate_task")
+    assert len(delegated) == 1, "an attached scenario is what may be executed"
+    assert delegated[0]["label"] == "Поручить агенту"
+    assert delegated[0]["scenario"] == scenario.name
 
-    # Closed work has no delegation link.
+    # Closed work has neither: the dialog goes with the task.
     with actor(world, 0):
         done = await task_service.create(CreateTask(title="Закрытая задача", visibility="workspace"))
         await task_service.complete(done.id, done.version)
         surface = await canonical_task_actions(done.id)
-    assert not [a for a in surface["actions"] if a["reference"] == "open_task_chat"]
+    assert not _refs(surface, "open_task_chat")
+    assert not _refs(surface, "delegate_task")
 
 
 async def test_runtime_rules_keep_task_sessions_bound_to_their_actor():
@@ -507,7 +519,10 @@ def test_conversation_selector_and_in_place_switch_are_wired():
     page = Path("app/web/templates/web/chat.html").read_text()
     assert "data-chat-conversation-line" in page
     assert "conversationBlocked()" in page, "an unavailable conversation cannot send"
-    assert "data-chat-conversation-readonly" in page, "closed work keeps readable history"
+    assert "data-chat-conversation-unavailable" in page, "a closed task has no dialog"
+    # A task without a scenario is a normal conversation, not a read-only one:
+    # the old "scenario attached" banner must not come back.
+    assert "data-chat-conversation-readonly" not in page
     assert "__chatConversation" in page
 
     script = Path("app/static/js/chat.js").read_text()
@@ -517,7 +532,8 @@ def test_conversation_selector_and_in_place_switch_are_wired():
     assert "this.sendToken += 1" in script, "a switch detaches from a running turn"
     assert "Дождитесь ответа агента, чтобы сменить разговор" not in script, "a switch is never refused"
     assert "'conversation': this.conversationParam()" in script
-    assert "conversation?.delegation === false" in script, "delegation needs open work"
+    assert "this.conversation?.available === false" in script, "only an unavailable dialog blocks sending"
+    assert "conversation?.delegation === false" not in script, "a scenario-less task is still a conversation"
     assert "sessionStorage.setItem(this.draftKey()" in script, "drafts are per conversation"
     assert "this.messages = [];" in script, "the old transcript leaves the view while switching"
     assert "data-chat-conversation-loading" in page, "a switch has an explicit loading state"

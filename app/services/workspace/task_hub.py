@@ -106,7 +106,7 @@ async def _next_runs(session, task_ids) -> dict[int, object]:
 
 
 async def _delegable(session, task_ids) -> set[int]:
-    """Resolve T14 delegation for the cards on this page."""
+    """Tasks whose execution may be handed to the agent: open, with a scenario."""
     from app.services.task_chat import task_chat_service
 
     eligible = set()
@@ -625,6 +625,19 @@ async def pause_task(task_id: int, *, expected_version: int, comment: str, pause
     return await task_service.pause(task_id, expected_version, comment, pause_schedule=pause_schedule)
 
 
+async def _discard_dialog(task_id: int) -> None:
+    """Drop the task's conversations after work ended, in their own transaction.
+
+    Closing through a quick action bypasses the confirmed closure command, so
+    it has to remove the dialog itself; a closed task must not keep one.
+    """
+    from app.core.database import async_session_maker
+    from app.services.task_chat import discard_task_conversations
+
+    async with async_session_maker() as session, session.begin():
+        await discard_task_conversations(session, task_id)
+
+
 async def quick_action(task_id: int, *, operation: str, expected_version: int | None = None, now=None) -> str:
     """Execute a quick command from the task card listbox menu or management tab."""
     from app.services.planner.canonical_tasks import UpdateTask
@@ -635,6 +648,7 @@ async def quick_action(task_id: int, *, operation: str, expected_version: int | 
     if operation == "close":
         if task.status in OPEN_STATUSES:
             await task_service.complete(task_id, version)
+            await _discard_dialog(task_id)
         return "✓ Задача закрыта"
 
     if operation == "postpone":
@@ -666,6 +680,7 @@ async def quick_action(task_id: int, *, operation: str, expected_version: int | 
                 task_id,
                 UpdateTask(expected_version=version, scope="occurrence", status="cancelled"),
             )
+            await _discard_dialog(task_id)
         return "✓ Задача отменена"
 
     raise ValueError("invalid_quick_action")

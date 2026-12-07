@@ -143,28 +143,30 @@ async def test_hydrated_task_list_and_card_gate_delegate_by_scenario_only(
             by_id = {row["id"]: row for row in listed["items"]}
 
             assert by_id[plain_id]["has_scenario"] is False
-            assert by_id[plain_id]["delegable"] is True
+            assert by_id[plain_id]["delegable"] is False
 
-            # Scheduled collection without scenario MUST keep delegable=True
+            # Scheduled collection without scenario has a dialog but nothing to run
             assert by_id[sched_id]["has_scenario"] is False
-            assert by_id[sched_id]["delegable"] is True
+            assert by_id[sched_id]["delegable"] is False
             assert by_id[sched_id]["run_revision"] == 1
 
-            # Attached scenario MUST hide delegate while retaining scenario metadata
+            # An attached scenario is exactly what may be delegated
             assert by_id[sc_id]["has_scenario"] is True
-            assert by_id[sc_id]["delegable"] is False
+            assert by_id[sc_id]["delegable"] is True
             assert by_id[sc_id]["scenario_name"] == "Brand Pulse"
 
             sched_card = await task_hub.card(sched_id)
             assert sched_card["task"]["has_scenario"] is False
             assert sched_card["task"]["trigger"] is not None
             assert any(act["reference"] == "open_task_chat" for act in sched_card["actions"]["actions"])
+            assert not any(act["reference"] == "delegate_task" for act in sched_card["actions"]["actions"])
 
             sc_card = await task_hub.card(sc_id)
             assert sc_card["task"]["has_scenario"] is True
-            assert not any(act["reference"] == "open_task_chat" for act in sc_card["actions"]["actions"])
+            assert any(act["reference"] == "open_task_chat" for act in sc_card["actions"]["actions"])
+            assert any(act["reference"] == "delegate_task" for act in sc_card["actions"]["actions"])
 
-            # Rendered detail HTML shows "Перейти в диалог" for existing non-scenario tasks and hides "Поручить агенту"
+            # Every open task shows its dialog; only a scenario shows «Поручить агенту»
             sched_detail = await p22_t40_client.get(f"/web/tasks/{sched_id}")
             assert sched_detail.status_code == 200
             assert "Перейти в диалог" in sched_detail.text
@@ -174,7 +176,8 @@ async def test_hydrated_task_list_and_card_gate_delegate_by_scenario_only(
 
             sc_detail = await p22_t40_client.get(f"/web/tasks/{sc_id}")
             assert sc_detail.status_code == 200
-            assert "Поручить агенту" not in sc_detail.text
+            assert "Перейти в диалог" in sc_detail.text
+            assert "Поручить агенту" in sc_detail.text
             assert "Завершить задачу" in sc_detail.text
             assert "Удалить задачу" in sc_detail.text
     finally:

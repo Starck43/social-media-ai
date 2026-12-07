@@ -240,6 +240,11 @@ async def _close(session, identity, task, state, now):
     if state.trigger is not None:
         _hold(state.trigger)
     task.status, task.completed_at, task.version = "done", now, task.version + 1
+    # Closed work takes its dialog with it: no conversation outlives the task
+    # it belongs to, in the sidebar or in an open drawer.
+    from app.services.task_chat import discard_task_conversations
+
+    await discard_task_conversations(session, task.id)
     await session.flush()
 
 

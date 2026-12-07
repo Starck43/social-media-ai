@@ -61,18 +61,28 @@ def _detail_ctx(*, has_scenario: bool = False, closed: bool = False, embedded: b
     if not closed:
         actions.extend([{"reference": "edit", "label": "Редактировать"}, {"reference": "close", "label": "Закрыть"}])
     else:
-        actions.append({"reference": "reopen", "label": "Открыть заново"})
+        actions.append({"reference": "reopen", "label": "Вернуть в работу"})
     actions.append({"reference": "delete", "label": "Удалить"})
-    if not closed and not has_scenario:
+    if not closed:
         actions.append(
             {
                 "reference": "open_task_chat",
-                "label": "Поручить агенту",
+                "label": "Перейти в диалог",
                 "conversation": "task:9",
                 "href": "/web/chat?conversation=task:9",
             }
         )
     if has_scenario and not closed:
+        actions.append(
+            {
+                "reference": "delegate_task",
+                "label": "Поручить агенту",
+                "conversation": "task:9",
+                "href": "/web/chat?conversation=task:9",
+                "scenario": "Разбор комментариев",
+                "step": "analyze",
+            }
+        )
         actions.append({"reference": "run", "label": "Запустить", "revision": 2})
     return {
         **_common_ctx(),
@@ -139,19 +149,22 @@ def test_task_edit_header_tabs_dissolved_manage_single_setup_and_conditional_age
     assert "Удалить задачу" in html_no_scenario
     assert "data-drawer-close>Закрыть<" in html_no_scenario or ">Закрыть<" in html_no_scenario
 
-    # 2. Open task WITH scenario keeps close & delete and hides "Поручить агенту"
+    # 2. A task WITH scenario is exactly what may be delegated; the dialog stays.
     html_with_scenario = env.get_template("web/task_hub_detail.html").render(**_detail_ctx(has_scenario=True))
-    assert "Поручить агенту" not in html_with_scenario
+    assert "Поручить агенту" in html_with_scenario
+    assert "Перейти в диалог" in html_with_scenario
     assert 'data-hub-tab-btn="agent"' not in html_with_scenario
     assert 'action="/web/tasks/9/close/preview"' in html_with_scenario
     assert 'action="/web/tasks/9/delete/preview"' in html_with_scenario
 
-    # 2b. New assist placeholder task keeps "Поручить агенту"
+    # 2b. A new placeholder task has no scenario yet: it has the dialog, and no
+    # «Поручить агенту» — there is nothing to execute until a scenario is chosen.
     new_ctx = _detail_ctx(has_scenario=False)
     new_ctx["task"]["title"] = "Новая задача — уточнить с агентом"
     new_ctx["task"]["description"] = ""
     html_new_assist = env.get_template("web/task_hub_detail.html").render(**new_ctx)
-    assert "Поручить агенту" in html_new_assist
+    assert "Поручить агенту" not in html_new_assist
+    assert "Перейти в диалог" in html_new_assist
 
     # 2c. Non-editable viewer defaults to manage tab and hides edit summary pane
     ro_ctx = _detail_ctx(has_scenario=False)
@@ -165,7 +178,7 @@ def test_task_edit_header_tabs_dissolved_manage_single_setup_and_conditional_age
     html_closed = env.get_template("web/task_hub_detail.html").render(**_detail_ctx(closed=True))
     assert "Завершить задачу" not in html_closed
     assert "Поручить агенту" not in html_closed
-    assert "Открыть заново" in html_closed
+    assert "Вернуть в работу" in html_closed
     assert 'action="/web/tasks/9/delete/preview"' in html_closed
 
 
@@ -181,7 +194,7 @@ def test_task_list_title_opens_full_container_and_scenario_hides_list_delegate()
         "priority_label": "Обычный",
         "visibility_label": "Личная",
         "href": "/web/tasks/11",
-        "delegable": True,
+        "delegable": False,
         "has_scenario": False,
         "scenario_name": "",
         "due_at": None,
@@ -206,8 +219,9 @@ def test_task_list_title_opens_full_container_and_scenario_hides_list_delegate()
     # Item 9: task title opens full container directly (no data-unified-task-editor on title link)
     assert '<a class="task-hub-title" href="/web/tasks/11"' in html
     assert 'data-task-edit-href="/web/tasks/11?edit=1#task-editor-summary"' in html
-    # Only the task without scenario gets "Поручить агенту"
+    # Only the task WITH a scenario gets «Поручить агенту»; both have a dialog.
     assert html.count("Поручить агенту") == 1
+    assert html.count("Перейти в диалог") == 2
 
 
 @pytest.mark.asyncio

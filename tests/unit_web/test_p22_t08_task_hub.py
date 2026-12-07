@@ -666,7 +666,7 @@ def test_detail_template_hides_mutations_without_an_authorized_action():
 
     html = env.get_template("web/task_hub_detail.html").render(**context)
 
-    assert "Открыть заново" in html
+    assert "Вернуть в работу" in html
     assert "/tasks/1/delete/preview" not in html
     assert "/tasks/1/run" not in html
 

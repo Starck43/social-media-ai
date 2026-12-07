@@ -6,10 +6,13 @@
 {% set refs = actions.actions | map(attribute='reference') | list %}
 {% set editable = can_manage and 'edit' in refs %}
 {% set has_scenario = task.get('has_scenario') or (task.get('scenario_name') | default('') | trim != '') %}
-{% set delegation = actions.actions | selectattr('reference', 'equalto', 'open_task_chat') | first | default(none) %}
+{% set delegation = actions.actions | selectattr('reference', 'equalto', 'delegate_task') | first | default(none) %}
+{% set dialog = actions.actions | selectattr('reference', 'equalto', 'open_task_chat') | first | default(none) %}
 {% set plan_values = task.get('plan_values') or {} %}
 {% set is_new_assist = (task.title in ('Новая задача — уточнить с агентом', 'Новая задача')) and not (task.description | default('') | trim) and not has_scenario and not plan_values %}
 {% set can_show_agent = (delegation is not none) and is_new_assist %}
+{% set can_delegate_run = delegation is not none %}
+{% set can_open_dialog = dialog is not none %}
 {% set values = form_values | default({}, true) %}
 {% set run_labels = {'pending':'В очереди', 'running':'Выполняется', 'done':'Выполнено', 'failed':'Ошибка', 'cancelled':'Отменено', 'unknown':'Результат требует проверки', 'skipped':'Пропущен'} %}
 {% set statuses = {'todo': 'Ожидает', 'in_progress': 'В работе'} %}
@@ -136,9 +139,10 @@
                     aria-selected="{{ 'true' if default_tab == 'agent' else 'false' }}">
                 {{ icon('chat') }}<span>Поручить агенту</span>
             </button>
-            {% elif delegation is not none %}
+            {% endif %}
+            {% if can_open_dialog %}
             <a class="task-drawer-tab task-drawer-tab--link"
-               href="{{ delegation.href or ('/web/chat?conversation=task:' ~ task.id) }}"
+               href="{{ dialog.href or ('/web/chat?conversation=task:' ~ task.id) }}"
                target="_top"
                data-go-dialogue>
                 {{ icon('chat') }}<span>Перейти в диалог</span>
@@ -562,6 +566,11 @@
                         <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step=type{% if embedded_editor %}&embedded=1{% endif %}">
                             {{ icon('sliders') }}<span>Мастер настройки</span>
                         </a>
+                        {% if can_delegate_run %}
+                        <button type="button" class="ui-control task-hub-delegate-btn" data-hub-tab-switch="agent">
+                            {{ icon('chat') }}<span>Поручить агенту</span>
+                        </button>
+                        {% endif %}
                     </div>
                     {% endif %}
                     {% else %}
@@ -579,7 +588,7 @@
                         <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step=type{% if embedded_editor %}&embedded=1{% endif %}">
                             {{ icon('sliders') }}<span>Мастер настройки</span>
                         </a>
-                        {% if can_show_agent %}
+                        {% if can_delegate_run %}
                         <button type="button" class="ui-control task-hub-delegate-btn" data-hub-tab-switch="agent">
                             {{ icon('chat') }}<span>Поручить агенту</span>
                         </button>
@@ -637,15 +646,15 @@
                 <iframe class="task-drawer-agent-frame"
                         title="Разговор по задаче {{ task.title }}"
                         data-hub-agent-frame
-                        {% if default_tab == 'agent' %}src="{{ (delegation.href or ('/web/chat?conversation=task:' ~ task.id)) ~ '&embedded=1' }}" {% endif %}data-src="{{ (delegation.href or ('/web/chat?conversation=task:' ~ task.id)) ~ '&embedded=1' }}"></iframe>
+                        {% if default_tab == 'agent' %}src="{{ (dialog.href or ('/web/chat?conversation=task:' ~ task.id)) ~ '&embedded=1' }}" {% endif %}data-src="{{ (dialog.href or ('/web/chat?conversation=task:' ~ task.id)) ~ '&embedded=1' }}"></iframe>
             </div>
         </div>
         {% endif %}
     </section>
 </div>
 
-{% if delegation %}
-{% with chat_conversation={'value': delegation.conversation, 'task_id': task.id, 'href': delegation.href, 'title': task.title, 'available': true} %}
+{% if dialog %}
+{% with chat_conversation={'value': dialog.conversation, 'task_id': task.id, 'href': dialog.href, 'title': task.title, 'available': true} %}
     {% include "web/_task_chat.html" %}
 {% endwith %}
 {% endif %}

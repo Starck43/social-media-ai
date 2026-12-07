@@ -72,3 +72,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 49. [P22-T49 — Group dashboard runs, explain waiting and retry scenarios](../audit/p22/p22-t49.md). DONE 2026-12-06 at `ac04ec91` (source `28336c7a`, PR [#565](https://github.com/Starck43/social-media-ai/pull/565)). Grouping before limit, truthful waiting/retry UI and safe pending-run replacement.
 
 50. [P22-T50 — Finish the task dialog/run split and the admin console links](../audit/p22/p22-t50.md) — **DONE 2026-12-07** (`aefad9df`). The shell «Администрирование» link targets the mounted `/admin` console and has a rendered-template test; the delegation-split remainder landed concurrently as `0f0401ac`.
+51. [P22-T51 — Fix task setup wizard, full edit form, collection periods, multi-platform selection and agent draft handoff](../tasks/p22-t51.md) — active.

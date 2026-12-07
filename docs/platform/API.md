@@ -1949,7 +1949,5 @@ API v1/v2 task and source contracts are unchanged.
 Source settings remain on `/web/sources`, source detail and their dialog
 variants. The unused source analysis-progress fragment, standalone analyze
 and toggle actions are retired; edit source settings or run a linked task.
-The CSRF- and source-analyze-permission-protected `POST /web/sources/{id}/collect`
-compatibility action remains for direct single-source collection (covered by
-`tests/collection/test_web_source_detail.py`); it has no UI button. It does not
-replace canonical task execution or alter the source API.
+Single-source collect actions are also retired: collection runs only through a
+task with a connected scenario. There is no direct source launch endpoint.

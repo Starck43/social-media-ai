@@ -770,43 +770,6 @@ def _schedule_view(task, effective_active: bool | None = None) -> dict:
     }
 
 
-def _window_label(source) -> str:
-    """The collection window in one line; unbounded on either side reads «…»."""
-
-    def fmt(value) -> str:
-        # A window is a calendar range, so keep the plain date even when the
-        # shared filter would say «сегодня» — the bounds matter more than recency.
-        return value.strftime("%d.%m.%Y") if value else "…"
-
-    return f"с {fmt(source.date_from)} по {fmt(source.date_to)}"
-
-
-async def _resolve_source_window(source) -> dict:
-    """The content window (cli_dates) for a forced source-page run.
-
-    Forced runs («Собрать сейчас» / «Выполнить анализ») have no task context, so
-    the window is resolved from the source's linked task payload first, then the
-    source's own params — the same priority the handlers use. Returns a dict
-    suitable for merging into a job payload (`{"cli_dates": {...}}` or `{}`).
-    """
-    from app.models.managers.agent_task_manager import AgentTaskManager
-
-    linked = await AgentTaskManager().for_source(
-        source.id,
-        source.tenant_id,
-        source_is_active=source.is_active,
-        include_all_active=False,
-    )
-    selected = linked[0] if linked else None
-    cli_dates = (selected.payload or {}).get("cli_dates") if selected else None
-    scope_label = f"по задаче «{selected.name}»" if selected and cli_dates else "по настройкам источника"
-    if not cli_dates:
-        cli_dates = (source.params or {}).get("cli_dates")
-    if len(linked) > 1 and selected and cli_dates:
-        scope_label += " (использована наиболее новая из связанных задач)"
-    return {"cli_dates": cli_dates, "scope_label": scope_label} if cli_dates else {"scope_label": scope_label}
-
-
 def _last_checked_label(last_checked) -> str:
     return human_datetime(last_checked, empty="не проверялся")
 
@@ -1026,75 +989,6 @@ async def _readiness(source, schedules, effective_schedules=None) -> tuple[bool,
     if status is not None and status.needs_action:
         return False, f"{status.label}: {status.detail.lower()} — личный доступ нужен для сбора."
     return True, ""
-
-
-@router.post("/{source_id}/collect")
-async def source_collect_now(
-    request: Request,
-    source_id: int,
-    token: str = Form("", alias="_csrf"),
-    tenant_id: int | None = Form(default=None),
-):
-    """Collect this source right now — inline, not through the queue.
-
-    This used to `enqueue` and leave the job `pending`, so "Собрать сейчас" only
-    *requested* a collection: the page redirected with a `job_id` that nothing on
-    it could render (the run modal lives on the tasks page), and the work happened
-    whenever a worker happened to be free. The button now runs the job here, so
-    the outcome is known before the response is sent and can be reported plainly.
-
-    A single-source collect is quick enough for this: it is one source, not a
-    whole workspace's worth.
-    """
-    if not ensure_csrf(request, token):
-        add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse(f"/sources/{source_id}", status_code=302)
-
-    tenant_id = action_tenant_id(request, tenant_id)
-
-    # Collection costs LLM money and writes rows — the same right as running a
-    # task, not the weaker "can edit the source row".
-    denied = guard_web(request, "source", "analyze", back=f"/sources/{source_id}")
-    if denied is not None:
-        return denied
-
-    from app.core.tenant_context import tenant_scope
-    from app.jobs.dispatcher import run_job_inline
-
-    with tenant_scope(tenant_id):
-        source = await Source.objects.get(id=source_id, tenant_id=tenant_id)
-        if source is None:
-            add_flash(request, "error", "Источник не найден")
-            return RedirectResponse("/sources", status_code=302)
-
-        # Resolve the content window the same way the handlers do, so a forced
-        # collect from the source page honours the task's configured dates
-        # instead of draining the whole history. Priority: linked task payload
-        # cli_dates → source params cli_dates.
-        window = await _resolve_source_window(source)
-        from app.jobs.source_activity import SourceJobBusy
-
-        try:
-            outcome = await run_job_inline(
-                "collect",
-                {"source_ids": [source.id], **({"cli_dates": window["cli_dates"]} if window.get("cli_dates") else {})},
-            )
-        except SourceJobBusy:
-            add_flash(request, "info", "По источнику уже есть задача сбора или анализа в очереди либо в работе")
-            return RedirectResponse(f"/sources/{source_id}", status_code=302)
-
-    name = source.name
-    if not outcome:
-        add_flash(request, "error", f"Сбор по источнику «{name}» не удалось запустить")
-    elif outcome.get("status") == "failed":
-        add_flash(request, "error", f"Сбор по источнику «{name}» не удался: {outcome.get('error') or '?'}")
-    else:
-        items = (outcome.get("result") or {}).get("items", 0)
-        add_flash(request, "success", f"Сбор по источнику «{name}» завершён: записей — {items}")
-    # No `?job_id=` here: the run modal lives on the tasks page, so the parameter
-    # would only produce a URL that renders nothing. The flash carries the result
-    # and the «Что собрано» block on this very page now shows the run.
-    return RedirectResponse(f"/sources/{source_id}", status_code=302)
 
 
 @router.post("/{source_id}/delete-unprocessed")

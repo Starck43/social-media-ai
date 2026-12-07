@@ -224,49 +224,6 @@ async def test_detail_page_explains_how_the_source_collects() -> None:
             await _drop(user, tenant_id)
 
 
-async def test_collect_now_runs_inline_for_that_source_only() -> None:
-    """«Собрать сейчас» must finish before the response, not sit in the queue.
-
-    It used to `enqueue` and flash "поставлен в очередь", redirecting with a
-    `job_id` that this page cannot render (the run modal lives on the tasks
-    page) — so the button only *requested* a collection, and the work happened
-    whenever a worker was free.
-    """
-    external_id = secrets.token_hex(6)
-    source_id = None
-    async with await _client() as client:
-        user, tenant_id = await _register(client, "SrcCollect")
-        try:
-            source = await _make_source(tenant_id, "Collect me", external_id, {"mode": MODE_USER})
-            source_id = source.id
-
-            token = await _csrf(client, f"/sources/{source_id}")
-            resp = await client.post(
-                f"/sources/{source_id}/collect",
-                data={"_csrf": token},
-            )
-            assert resp.status_code == 200
-            assert str(resp.url).endswith(f"/sources/{source_id}")
-            assert "job_id=" not in str(resp.url), "no dead modal parameter"
-            assert "в очередь" not in resp.text
-            assert "завершён" in resp.text
-
-            from app.models import Job
-
-            with tenant_scope(bypass=True):
-                job = await Job.objects.filter(job_type="collect").order_by(Job.id.desc()).first()
-            assert job is not None
-            assert (job.payload or {}).get("source_ids") == [source_id]
-            # Executed, not queued: the worker never saw it as claimable work.
-            assert job.status in ("done", "failed")
-            assert job.result is not None or job.error is not None
-        finally:
-            if source_id is not None:
-                with tenant_scope(bypass=True):
-                    await Source.objects.delete(id=source_id)
-            await _drop(user, tenant_id)
-
-
 def test_collection_modes_are_labeled_for_the_operator() -> None:
     # `mode` is a contract with the collector, not a free-text field: the UI may
     # relabel it but must keep the three values the runtime understands.

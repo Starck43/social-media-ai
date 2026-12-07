@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from app.agent.identity import RuntimeIdentity, session_matches_conversation
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.models import AgentScenario, AgentSession, TaskChatBinding, TenantUser
+from app.models import AgentMessage, AgentScenario, AgentSession, TaskChatBinding, TenantUser
 from app.services import task_execution_plans
 from app.services.execution_plan_contracts import map_social_plan
 from app.services.planner.canonical_tasks import CreateTask, task_service
@@ -24,6 +24,7 @@ from app.services.task_chat import (
     task_chat_actor_id,
     task_chat_service,
 )
+from app.services.task_editor_drafts import MARKER, read_draft, save_draft
 from tests.planner.test_p22_t01_task_identity_db import actor, task_world  # noqa: F401
 from tests.support.schema_guard import require_isolated_schema
 
@@ -650,3 +651,28 @@ def test_task_topic_line_is_hidden_from_the_reader_but_not_lost():
     assert _strip_task_topic("Вопрос") == "Вопрос"
     assert _strip_task_topic(None) is None
     assert _strip_task_topic(prefix.rstrip("\n")) == prefix.rstrip("\n"), "a bare topic line stays"
+
+
+async def test_editor_autosave_keeps_one_draft_snapshot_in_the_dialog(task_world, monkeypatch):  # noqa: F811
+    """Autosave replaces its handoff instead of appending a copy per change."""
+    require_isolated_schema()
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
+    world = task_world
+    with actor(world, 0):
+        task = await task_service.create(CreateTask(title="Autosaved draft"))
+        await save_draft(task.id, task.version, {"queries": "first phrase"})
+        await save_draft(task.id, task.version, {"queries": "second phrase"})
+
+        scope = await task_chat_service.ensure_task_conversation(task.id)
+        async with async_session_maker() as session:
+            rows = list(
+                await session.scalars(
+                    select(AgentMessage).where(
+                        AgentMessage.session_id == scope.session_id,
+                        AgentMessage.role == "user",
+                        AgentMessage.content.startswith(MARKER),
+                    )
+                )
+            )
+        assert len(rows) == 1, "the latest draft is a snapshot, not an append-only log"
+        assert await read_draft(task.id) == {"queries": "second phrase"}

@@ -52,7 +52,7 @@
     {% if not is_embedded %}
     <template x-teleport="#page-actions">
         <div class="chat-header-actions" data-chat-header-actions>
-            {% if messages %}<button type="button" class="ui-button chat-header-button" x-on:click="requestConfirmation('clear')">Очистить историю</button>{% endif %}
+            <button type="button" class="ui-button chat-header-button" x-show="messages.length" x-cloak x-on:click="requestConfirmation('clear')">Очистить историю</button>
             <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-panel-tab" x-ref="panelToggle" @click="toggleWorkspacePanel()"
                     aria-controls="chat-workspace-panel" :aria-expanded="panelOpen"
                     :aria-label="panelOpen ? 'Свернуть рабочий контекст' : 'Развернуть рабочий контекст'"

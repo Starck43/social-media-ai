@@ -159,15 +159,38 @@ async def save_draft(task_id, expected_version, fields, *, fresh_assist: bool = 
         }
         if fresh_assist:
             body["fresh_assist"] = True
-        # Append through the ORM within the Task lock; no unversioned Task write.
-        session.add(
-            AgentMessage(
-                tenant_id=identity[0],
-                session_id=scope.session_id,
-                role="user",
-                content=MARKER + json.dumps(body, ensure_ascii=False),
-            )
+        # The draft is the latest snapshot, not a log: the editor autosaves on
+        # every change, so appending each copy would flood the conversation
+        # transcript and the model history. Replace the newest row in place and
+        # drop superseded copies from earlier autosaves.
+        content = MARKER + json.dumps(body, ensure_ascii=False)
+        drafts = list(
+            (
+                await session.scalars(
+                    select(AgentMessage)
+                    .where(
+                        AgentMessage.tenant_id == identity[0],
+                        AgentMessage.session_id == scope.session_id,
+                        AgentMessage.role == "user",
+                        AgentMessage.content.startswith(MARKER),
+                    )
+                    .order_by(AgentMessage.id.desc())
+                )
+            ).all()
         )
+        if drafts:
+            drafts[0].content = content
+            for stale in drafts[1:]:
+                await session.delete(stale)
+        else:
+            session.add(
+                AgentMessage(
+                    tenant_id=identity[0],
+                    session_id=scope.session_id,
+                    role="user",
+                    content=content,
+                )
+            )
     return {"task_id": task_id, "task_version": expected_version, "fields": fields}
 
 

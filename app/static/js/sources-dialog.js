@@ -53,4 +53,30 @@
             load(detailDialog, detailBody, detailTrigger.dataset.sourceDialogUrl, 'Источник');
         }
     });
+
+    // Deleting inside the wizard dialog refreshes only the dialog over HTMX.
+    // The wizard's own source checkboxes live on the page behind it, so the
+    // refreshed fragment names the removed row and we drop it here.
+    const dropWizardSource = sourceId => {
+        const form = document.querySelector('[data-task-editor]');
+        if (!form || !sourceId) return;
+        const input = form.querySelector(`[name="source_ids"][value="${CSS.escape(sourceId)}"]`);
+        const item = input?.closest('.task-editor-source-item');
+        if (!item) return;
+        item.remove();
+        const platform = form.elements.namedItem('platform')?.value || '';
+        const visible = Array.from(form.querySelectorAll('[data-source-platform]'))
+            .filter(element => element.dataset.sourcePlatform === platform && !element.hidden).length;
+        const empty = form.querySelector('[data-sources-empty]');
+        if (empty) empty.hidden = visible > 0 || !platform;
+    };
+
+    const syncAfterDialogDelete = () => {
+        const marker = document.querySelector('[data-sources-dialog-deleted]');
+        if (!marker) return;
+        const sourceId = marker.dataset.sourcesDialogDeleted;
+        marker.remove();
+        dropWizardSource(sourceId);
+    };
+    document.addEventListener('htmx:afterSettle', syncAfterDialogDelete);
 })();

@@ -260,7 +260,7 @@ async def settings_page(request: Request):
     elif tab == "sources":
         from .sources import _sources_overview
 
-        context.update(await _sources_overview(request))
+        context.update(await _sources_overview(request, group_by_platform=True))
     elif tab == "models":
         from .settings_llm import settings_llm_context
 

@@ -94,10 +94,17 @@
                                     </p>
                                 {% endif %}
                                 {% if owner_connection.platform == 'vk' and owner_connection.needs_action and owner_connection.can_connect %}
-                                <a class="ui-control sources-connect-vk mt-2 inline-flex"
-                                   href="/connections/vk/authorize">
-                                    {% if owner_connection.state == 'reauth' %}Войти в VK заново{% else %}Подключить VK{% endif %}
-                                </a>
+                                    {% set key_owner_id = source_owner_id | default(none) %}
+                                    {% if key_owner_id is not none and key_owner_id != (viewer_id | default(none)) %}
+                                    <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                                        Ключ принадлежит {{ source_owner.username if (source_owner | default(none)) else 'участнику #' ~ key_owner_id }} — попросите владельца войти в VK заново.
+                                    </p>
+                                    {% else %}
+                                    <a class="ui-control sources-connect-vk mt-2 inline-flex"
+                                       href="/connections/vk/authorize?next=/web/sources/{{ source.id }}">
+                                        {% if owner_connection.state == 'reauth' %}Войти в VK заново{% else %}Подключить VK{% endif %}
+                                    </a>
+                                    {% endif %}
                                 {% endif %}
                             {% endif %}
                         </div>

@@ -29,6 +29,7 @@ from sqlalchemy import func
 from app.models.collection.collected_item import CollectedItem
 from app.models.collection.source import Source
 from app.services.social.connections import source_connection_status, source_connection_statuses
+from app.services.social.owner import resolve_source_owner
 from app.types import SourceType
 
 from .deps import (
@@ -225,7 +226,22 @@ def _safe_source_return(raw: str | None, default: str) -> str:
     return default
 
 
-async def _sources_overview(request: Request, *, platform: str | None = None) -> dict[str, Any]:
+def _dialog_delete_target(url: str, source_id: int) -> str:
+    """Name the removed row in the refreshed dialog URL.
+
+    The wizard dialog refreshes itself over HTMX, so the page behind it has no
+    other signal that its source checkboxes are stale. The marker lets the
+    opener drop the row without a full reload.
+    """
+    if "/sources/dialog" not in url:
+        return url
+    separator = "&" if "?" in url else "?"
+    return f"{url}{separator}deleted={source_id}"
+
+
+async def _sources_overview(
+    request: Request, *, platform: str | None = None, group_by_platform: bool = False
+) -> dict[str, Any]:
     """Everything the sources list, settings tab and wizard dialog share."""
     is_superuser = False
     filter_tenant_id, tenants = await tenant_filter_context(request, is_superuser)
@@ -252,6 +268,10 @@ async def _sources_overview(request: Request, *, platform: str | None = None) ->
 
     if platform:
         sources = [source for source in sources if source.platform.platform_type.db_value == platform]
+    if group_by_platform:
+        # The settings tab reads as a platform directory: one block per platform,
+        # alphabetical inside it, instead of a mixed newest-first feed.
+        sources = sorted(sources, key=lambda source: ((source.platform.name or "").casefold(), source.name.casefold()))
 
     # The per-row badge and the banner are per-source (whose token is used), not
     # per-caller, so both are computed from the rows actually rendered above.
@@ -304,15 +324,16 @@ async def sources_list(request: Request):
 
 
 @router.get("/dialog")
-async def sources_dialog(request: Request, platform: str = ""):
+async def sources_dialog(request: Request, platform: str = "", deleted: str = ""):
     """Compact platform-filtered list for the task wizard's in-page modal."""
     platform = (platform or "").strip()
-    overview = await _sources_overview(request, platform=platform or None)
+    overview = await _sources_overview(request, platform=platform or None, group_by_platform=True)
     return render(
         request,
         "web/_sources_dialog_content.html",
         section="sources",
         platform=platform,
+        deleted_id=deleted.strip(),
         return_to=f"/web/sources/dialog?platform={platform}" if platform else "/web/sources/dialog",
         **overview,
     )
@@ -650,10 +671,16 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
     raw_owner_id = (source.params or {}).get("token_owner")
     owner_id = int(raw_owner_id) if str(raw_owner_id or "").isdigit() else None
     token_owner = member_map.get(owner_id)
-    if token_owner:
-        owner_label = f"{token_owner.username} (личный токен)"
-    elif owner_id is not None:
-        owner_label = f"Сохранённый участник #{owner_id}"
+    # The credential status below belongs to the owner `resolve_source_owner`
+    # picks, which may be the recorded creator rather than `token_owner`. The
+    # authorization button must only appear for that same person, otherwise it
+    # would authenticate the viewer and leave the shown status unchanged.
+    source_owner_id = await resolve_source_owner(source)
+    source_owner = member_map.get(source_owner_id) if source_owner_id is not None else None
+    if source_owner:
+        owner_label = f"{source_owner.username} (личный токен)"
+    elif source_owner_id is not None:
+        owner_label = f"Сохранённый участник #{source_owner_id}"
     else:
         owner_label = "Владелец workspace"
     owner_connection = await source_connection_status(source)
@@ -672,6 +699,8 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
         "mode_labels": _MODE_LABELS,
         "members": members,
         "token_owner": token_owner,
+        "source_owner_id": source_owner_id,
+        "source_owner": source_owner,
         "orphaned_owner_id": owner_id if owner_id is not None and token_owner is None else None,
         "owner_label": owner_label,
         "owner_connection": owner_connection,
@@ -693,6 +722,7 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
         "last_checked_label": _last_checked_label(source.last_checked),
         "platforms": await _platforms(),
         "source_types": list(SourceType),
+        "viewer_id": getattr(getattr(request.state, "web_user", None), "id", None),
     }
 
 
@@ -1420,4 +1450,4 @@ async def source_delete(
         return RedirectResponse(list_back, status_code=302)
 
     add_flash(request, "success", f"Источник '{removal.name}' удалён вместе с его аналитикой")
-    return RedirectResponse(list_back, status_code=302)
+    return RedirectResponse(_dialog_delete_target(list_back, source_id), status_code=302)

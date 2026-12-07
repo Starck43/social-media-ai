@@ -949,26 +949,27 @@ async def test_the_wizard_dialog_route_filters_by_the_requested_platform():
         await _drop(user, tenant_id)
 
 
-async def test_settings_sources_tab_lists_every_source_newest_first():
-    """Settings owns the full list: both platforms, newest row first."""
+async def test_settings_sources_tab_groups_every_source_by_platform():
+    """Settings owns the full list: one platform block, no creation date column."""
     client = await _client()
     user, tenant_id = await _register(client, "SrcSettings")
-    older = newer = None
+    vk = telegram = None
     try:
         await _login(client, user.username)
-        older = await _source_on_platform(tenant_id, _name("settings-vk"), "vk")
-        newer = await _source_on_platform(tenant_id, _name("settings-tg"), "telegram")
+        vk = await _source_on_platform(tenant_id, _name("settings-vk"), "vk")
+        telegram = await _source_on_platform(tenant_id, _name("settings-tg"), "telegram")
 
         page = await client.get("/web/settings?tab=sources")
 
         assert page.status_code == 200
-        assert older.name in page.text and newer.name in page.text
-        assert page.text.index(newer.name) < page.text.index(older.name)
-        assert f'data-source-dialog-url="/web/sources/{newer.id}/dialog"' in page.text
-        assert f'action="/web/sources/{newer.id}/delete"' in page.text
+        assert vk.name in page.text and telegram.name in page.text
+        assert page.text.index(vk.name) < page.text.index(telegram.name), "ВКонтакте sorts before Телеграм"
+        assert "Создан" not in page.text
+        assert f'data-source-dialog-url="/web/sources/{telegram.id}/dialog"' in page.text
+        assert f'action="/web/sources/{telegram.id}/delete"' in page.text
         assert 'name="return_to" value="/web/settings?tab=sources"' in page.text
     finally:
-        for source in (older, newer):
+        for source in (vk, telegram):
             if source is not None:
                 await _drop_source(source.id)
         await _drop(user, tenant_id)

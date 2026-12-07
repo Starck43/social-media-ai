@@ -122,6 +122,8 @@ def _detail_context(source: NS, **extra) -> dict:
         mode_labels={"pull": "Публичный сбор"},
         members=[],
         token_owner=None,
+        source_owner_id=None,
+        source_owner=None,
         orphaned_owner_id=None,
         owner_label="Владелец workspace",
         owner_connection=None,
@@ -144,6 +146,7 @@ def _detail_context(source: NS, **extra) -> dict:
         platforms=[NS(id=1, name="ВКонтакте", platform_type=NS(db_value="vk"))],
         source_types=[NS(db_value="user", display_name="Пользователь")],
         csrf="csrf-token",
+        viewer_id=1,
         flashes=[],
         dialog_view=True,
     )
@@ -255,7 +258,7 @@ def test_detail_offers_vk_authorization_when_the_key_needs_action(env: Environme
         **_detail_context(_source(5, "Стена"), owner_connection=_connection())
     )
     assert "Сбор и доступ" in page
-    assert 'href="/connections/vk/authorize"' in page
+    assert 'href="/connections/vk/authorize?next=/web/sources/5"' in page
     assert "Войти в VK заново" in page
 
 

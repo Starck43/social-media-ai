@@ -1,5 +1,8 @@
-/* Source list dialog and the compact settings table. */
-.sources-dialog {
+/* Source list dialog and the compact settings table.
+   `dialog.sources-dialog` matches the shared `dialog.shell-dialog` rule's
+   specificity, and the frame is a flex column so the body is the only
+   scroller: the dialog itself never grows a second scrollbar. */
+dialog.sources-dialog {
     box-sizing: border-box;
     width: min(100vw - 2rem, 90rem);
     max-width: none;
@@ -8,13 +11,22 @@
     overflow: hidden;
 }
 
+dialog[open].sources-dialog {
+    display: flex;
+    flex-direction: column;
+}
+
+.sources-dialog .shell-dialog-heading {
+    padding: 1rem 1.25rem .5rem;
+}
+
 .sources-dialog form {
     margin: 0;
 }
 
 .sources-dialog-body {
+    flex: 1 1 auto;
     min-height: 0;
-    max-height: calc(100dvh - 8rem);
     overflow: auto;
     padding: 0 1.25rem 1.25rem;
 }
@@ -194,7 +206,7 @@
 }
 
 @media (max-width: 640px) {
-    .sources-dialog {
+    dialog.sources-dialog {
         width: calc(100vw - 1rem);
         max-height: calc(100dvh - 1rem);
     }

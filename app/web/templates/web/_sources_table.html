@@ -4,6 +4,7 @@
    normal navigation. `table_id` stays unique when both live on a settings page. #}
 {% set table_id = table_id | default('sources-table-wrap') %}
 <div id="{{ table_id }}" class="sources-table-wrap">
+    {% if deleted_id | default('') %}<span data-sources-dialog-deleted="{{ deleted_id }}" hidden></span>{% endif %}
     {% if show_flashes | default(false) and flashes %}
     <div class="sources-dialog-flashes" role="status" aria-live="polite">
         {% for f in flashes %}

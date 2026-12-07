@@ -214,25 +214,6 @@ def test_full_and_compact_share_structure_without_any_source_list():
         assert "Результаты анализа: <b>2</b>" in html
 
 
-def test_root_fragment_contains_all_content_and_oob_is_explicit():
-    env = environment()
-    j = job()
-    html = env.get_template("web/task_run_progress.html").render(
-        task=task(),
-        job=j,
-        summary={"status": "done", "label": "Готово"},
-        run_progress=ui.project_run(j, task()),
-        can_retry_analysis=True,
-        running_job_id=None,
-        csrf="fake",
-        _tz="UTC",
-    )
-    assert html.count('id="task-run-progress"') == 1 and 'role="progressbar"' in html
-    assert "retry-analysis" in html and "hx-swap-oob" not in html
-    for removed in ["Сырые данные источников задачи", "Источники этого запуска", "Охват задачи", "/sources/"]:
-        assert removed not in html
-
-
 def test_cancelled_error_does_not_look_failed():
     assert ui.project_run(job(status="failed", error="Cancelled by operator"), task())["state"] == "cancelled"
 
@@ -287,26 +268,6 @@ def test_phase_handoff_includes_last_collection_row_and_cancellation_propagates(
     asyncio.run(run())
 
 
-def test_handlers_and_mutation_admission_remain_existing_contracts():
-    # Static guardrails, NOT endpoint/DB acceptance. No module import/startup.
-    source = (ROOT / "app/web/task_routes.py").read_text()
-    tree = ast.parse(source)
-    functions = {
-        node.name: ast.get_source_segment(source, node)
-        for node in tree.body
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-    }
-    latest = functions["task_latest_progress"]
-    assert '"agenttask", "view"' in latest and "tenant_id=tenant_id" in latest
-    assert 'status__in=["pending", "running"]' in latest and "sidebar_oob=True" in latest
-    assert "include_raw=" not in latest
-    assert "queue_task_now" in functions["task_run_now"] and "return_to_detail" in functions["task_run_now"]
-    edit = (ROOT / "app/web/templates/web/task_edit.html").read_text()
-    assert "return_to_detail" in edit and "_top" in edit
-    page = (ROOT / "app/web/templates/web/task_detail.html").read_text()
-    assert "Дизайн-прототип" not in page and "data-task-mutation" in page
-
-
 def isolated_functions(*names):
     class WithoutImports(ast.NodeTransformer):
         def visit_ImportFrom(self, node):
@@ -329,51 +290,6 @@ def isolated_functions(*names):
     scope = {}
     exec(compile(ast.fix_missing_locations(module), "isolated-tasks-functions", "exec"), scope)
     return scope
-
-
-@pytest.mark.parametrize("allowed,found", [(False, False), (True, False), (True, True)])
-def test_actual_latest_endpoint_scopes_mocked_orm_and_prefers_busy(allowed, found):
-    from unittest.mock import AsyncMock
-
-    calls = []
-    task_row = task()
-    task_row.tenant_id = 7
-
-    class Query:
-        def __init__(self, value):
-            self.value = value
-
-        def order_by(self, *_a):
-            return self
-
-        async def first(self):
-            return self.value
-
-    def job_filter(**kwargs):
-        calls.append(kwargs)
-        return Query(job(status="pending"))
-
-    scope = isolated_functions("task_latest_progress")
-    panel = {"job": None}
-    lane_evidence = AsyncMock()
-    scope.update(
-        perms_can=lambda *_a: allowed,
-        HTMLResponse=lambda text, status_code: NS(status_code=status_code),
-        AgentTask=NS(objects=NS(filter=lambda **kw: Query(task_row if found else None))),
-        Job=NS(objects=NS(filter=job_filter), created_at=NS(desc=lambda: None)),
-        _task_run_scope=AsyncMock(return_value=None),
-        _attach_task_llm_diagnostics=AsyncMock(),
-        _task_run_panel_data=lambda _r, _t, j, **_k: panel.update(job=j) or panel,
-        _attach_task_lane_evidence=lane_evidence,
-        render=lambda _r, name, **context: context,
-    )
-    response = asyncio.run(scope["task_latest_progress"](NS(state=NS(tenant_id=7)), 21))
-    if not allowed or not found:
-        assert calls == [] and response.status_code in {403, 404}
-    else:
-        assert calls == [{"agent_task_id": 21, "tenant_id": 7, "status__in": ["pending", "running"]}]
-        assert response["job"].status == "pending" and response["sidebar_oob"] is True
-        lane_evidence.assert_awaited_once_with(panel, response["job"])
 
 
 def test_actual_scope_inventory_uses_task_binding_without_querying_backlog():
@@ -406,34 +322,3 @@ def test_actual_scope_inventory_uses_task_binding_without_querying_backlog():
     assert asyncio.run(scope["_task_run_scope"](t, include_sources=True))["inventory"] == [
         {"source_id": 1, "name": "A"}
     ]
-
-
-def test_updated_existing_template_contracts_without_importing_web_app():
-    # Execute just three existing pure template tests; skip their module's ORM
-    # imports/other functions. This is not execution of its DB-coupled tests.
-    from datetime import datetime, timezone
-
-    tree = ast.parse((ROOT / "tests/unit_web/test_task_detail_progress.py").read_text())
-    names = {
-        "test_task_detail_template_renders_task_run_actions_and_progress_counters",
-        "test_task_run_partial_shows_pre_run_status_scope_and_retry_only_for_prior_run",
-        "test_task_run_partial_keeps_all_run_content_inside_htmx_root",
-    }
-    nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
-    scope = dict(
-        ROOT=ROOT,
-        Environment=Environment,
-        FileSystemLoader=FileSystemLoader,
-        select_autoescape=select_autoescape,
-        SimpleNamespace=NS,
-        datetime=datetime,
-        timezone=timezone,
-    )
-    exec(
-        compile(
-            ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), "existing-template-contracts", "exec"
-        ),
-        scope,
-    )
-    for name in names:
-        scope[name]()

@@ -4,7 +4,6 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from app.models import AgentScenario
-from app.web import task_routes as tasks_web
 from app.web.tasks import (
     _normalize_web_job_type,
     _payload_from_form,
@@ -56,38 +55,3 @@ async def test_unified_web_analysis_requires_a_scenario_or_active_default(monkey
 
     monkeypatch.setattr(manager, "get_default_scenario", active_default)
     assert await _unified_analysis_scenario_block(9, None) is None
-
-
-@pytest.mark.asyncio
-async def test_unified_task_can_be_paused_without_scenario_but_cannot_run_now(monkeypatch):
-    task = SimpleNamespace(
-        id=12,
-        name="Social",
-        is_active=True,
-        job_type="analyze",
-        payload={"collect_before_analyze": True},
-        agent_scenario_id=None,
-    )
-    request = SimpleNamespace(state=SimpleNamespace(web_user=SimpleNamespace(id=3)))
-    monkeypatch.setattr(tasks_web, "ensure_csrf", Mock(return_value=True))
-    monkeypatch.setattr(tasks_web, "action_tenant_id", Mock(return_value=9))
-    monkeypatch.setattr(tasks_web, "guard_web", Mock(return_value=None))
-    monkeypatch.setattr(tasks_web, "add_flash", Mock())
-    monkeypatch.setattr(tasks_web.AgentTask.objects, "get", AsyncMock(return_value=task))
-    update = AsyncMock()
-    monkeypatch.setattr(tasks_web.AgentTask.objects, "update_by_id", update)
-    monkeypatch.setattr(
-        tasks_web,
-        "_unified_analysis_scenario_block",
-        AsyncMock(return_value="создайте активный сценарий"),
-    )
-    queue = AsyncMock()
-    monkeypatch.setattr(tasks_web, "queue_task_now", queue)
-
-    paused = await tasks_web.task_toggle(request, 12, token="csrf", tenant_id=9)
-    assert paused.status_code == 302
-    update.assert_awaited_once_with(12, is_active=False)
-
-    run_now = await tasks_web.task_run_now(request, 12, token="csrf", tenant_id=9)
-    assert run_now.status_code == 302
-    queue.assert_not_awaited()

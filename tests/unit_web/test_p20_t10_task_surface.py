@@ -447,20 +447,6 @@ def test_quick_create_empty_context_has_accessible_csrf_form_and_no_nested_navig
     assert "своём разделе" not in html
 
 
-def test_result_confirmation_template_shows_task_version_and_explicit_consent():
-    env = _task_surface_templates()
-    context = _tab_context()
-    context.update(task=NS(title="Согласовать договор", version=7), agent_id=4, job_id=9)
-
-    html = env.get_template("web/task_result_confirm.html").render(**context)
-
-    assert 'name="expected_version" value="7"' in html
-    assert 'name="confirm" value="yes" required' in html
-    assert 'name="operation"' in html
-    assert "Подтвердить и применить" in html
-    assert html.count("<nav") == 1
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("user_row", "workspace_row", "member_row", "role", "grants"),
@@ -619,65 +605,6 @@ async def task_surface_client(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("csrf", "confirm", "duplicate", "expected_status"),
-    [("bad", "yes", False, 403), ("valid", "", False, 422), ("valid", "no", False, 422), ("valid", "yes", True, 403)],
-)
-async def test_result_post_rejects_csrf_missing_confirmation_and_duplicate_fields_without_mutation(
-    task_surface_client, monkeypatch, csrf, confirm, duplicate, expected_status
-):
-    client = task_surface_client.client
-    apply = AsyncMock()
-    monkeypatch.setattr(surface, "apply_result", apply)
-    fields = [
-        ("_csrf", csrf),
-        ("job_id", "9"),
-        ("expected_version", "3"),
-        ("operation", "complete"),
-        ("confirm", confirm),
-    ]
-    if duplicate:
-        fields.append(("confirm", "yes"))
-    response = await client.post(
-        "/tasks/assignments/90/result",
-        content=__import__("urllib.parse").parse.urlencode(fields),
-        headers={"content-type": "application/x-www-form-urlencoded"},
-    )
-    assert response.status_code == expected_status
-    apply.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_result_get_previews_without_mutation_and_confirmed_post_passes_exact_decision(
-    task_surface_client, monkeypatch
-):
-    client = task_surface_client.client
-    preview = AsyncMock(return_value={"task": NS(title="Task", version=3), "agent_id": 90, "job_id": 9})
-    apply = AsyncMock(return_value=NS(id=12))
-    monkeypatch.setattr(surface, "result_preview", preview)
-    monkeypatch.setattr(surface, "apply_result", apply)
-
-    response = await client.get("/tasks/assignments/90/result?job_id=9")
-
-    assert response.status_code == 200
-    preview.assert_awaited_once_with(90, 9)
-    apply.assert_not_awaited()
-    response = await client.post(
-        "/tasks/assignments/90/result",
-        data={
-            "_csrf": "valid",
-            "job_id": "9",
-            "expected_version": "3",
-            "operation": "annotate",
-            "annotation": "Done",
-            "confirm": "yes",
-        },
-    )
-    assert response.status_code == 303
-    apply.assert_awaited_once_with(90, 9, 3, operation="annotate", annotation="Done")
-
-
-@pytest.mark.asyncio
 async def test_quick_create_get_requires_create_permission_before_source_lookup(task_surface_client, monkeypatch):
     client = task_surface_client.client
     task_surface_client.grants.discard(("plannertask", surface.ActionType.CREATE))
@@ -733,14 +660,14 @@ async def test_task_hub_renders_the_unified_list_for_a_planner_only_actor(task_s
 
 
 @pytest.mark.asyncio
-async def test_task_hub_keeps_the_agent_only_compatibility_entry(task_surface_client):
+async def test_task_hub_agent_only_request_reaches_terminal_403(task_surface_client):
     client = task_surface_client.client
     task_surface_client.grants.discard(("plannertask", surface.ActionType.VIEW))
 
-    response = await client.get("/tasks", follow_redirects=False)
+    response = await client.get("/tasks", follow_redirects=True)
 
-    assert response.status_code == 303
-    assert response.headers["location"] == "/tasks"
+    assert response.status_code == 403
+    assert not response.history
 
 
 @pytest.mark.asyncio
@@ -897,7 +824,6 @@ async def test_calendar_route_takes_the_timezone_from_the_tenant(monkeypatch):
         return {"today": "2026-11-20", "year": 2026, "month": 11, "providers": []}
 
     monkeypatch.setattr("app.services.workspace.task_surface.calendar_view", fake_calendar_view)
-    monkeypatch.setattr(routes, "task_tabs", lambda _request: [])
     monkeypatch.setattr(routes, "render", lambda _request, _name, **context: context)
 
     defaults = dict(

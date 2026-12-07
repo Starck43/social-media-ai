@@ -15,14 +15,9 @@ from app.types import ActionType
 from app.web.deps import add_flash, ensure_csrf, render, request_timezone
 
 router = APIRouter()
+
+
 # Legacy planner/agent pages keep their own tab set; the hub owns the unified list.
-TABS = (
-    ("planner", "Мои дела", "/planner"),
-    ("tasks", "Поручения агенту", "/web/tasks"),
-    ("calendar", "Календарь", "/web/tasks/calendar"),
-)
-
-
 def _can(request: Request, resource: str) -> bool:
     return bool(has_permission(get_current_user(), resource, ActionType.VIEW))
 
@@ -171,17 +166,6 @@ def _deadline(due_date: str, due_time: str, timezone_name: str):
     return datetime.combine(parsed_date, parsed.time(), tzinfo=ZoneInfo(timezone_name)), None
 
 
-def task_tabs(request: Request):
-    """Tabs available to the current actor; used by existing task route pages too."""
-    return [
-        tab
-        for tab in TABS
-        if (tab[0] != "planner" or _can(request, "plannertask"))
-        and (tab[0] != "tasks" or _can(request, "agenttask"))
-        and (tab[0] != "calendar" or _can(request, "plannertask") or _can(request, "agenttask"))
-    ]
-
-
 @router.get("/tasks")
 async def task_hub(
     request: Request,
@@ -192,9 +176,6 @@ async def task_hub(
 ):
     """One list over the canonical task."""
     if not _can(request, "plannertask"):
-        # An agent-only viewer keeps the compatibility entry instead of a 403.
-        if _can(request, "agenttask"):
-            return RedirectResponse("/web/tasks", status_code=303)
         raise HTTPException(403, "Tasks unavailable")
     from app.services.workspace import task_hub as hub
 
@@ -218,7 +199,7 @@ async def task_hub(
 
 
 async def legacy_task_link(request, namespace, legacy_id, *, edit=False):
-    """Use the verified namespace mapping, keeping the legacy view as fallback."""
+    """Resolve a historical ID without confusing it with a canonical task ID."""
     from app.core.tenant_context import current_tenant_id
     from app.services.planner.legacy_migration import project_legacy_task
 
@@ -1163,7 +1144,6 @@ async def task_calendar(
         request,
         "web/task_calendar.html",
         section="tasks",
-        tabs=task_tabs(request),
         active_tab="calendar",
         task_cards=task_cards,
         **chrome,
@@ -1599,45 +1579,6 @@ async def _save_editor_scenario(
         step="scenario",
         notice="Сценарий создан и выбран для задачи.",
     )
-
-
-@router.get("/tasks/assignments/{agent_id}/result")
-async def assignment_result(request: Request, agent_id: int, job_id: int = Query(..., gt=0)):
-    from app.services.workspace.task_surface import result_preview
-
-    try:
-        result = await result_preview(agent_id, job_id)
-    except PermissionError:
-        raise HTTPException(403, "Result unavailable") from None
-    except (PlannerUnavailable, PlannerConflict, ValueError):
-        raise HTTPException(404, "Result unavailable") from None
-    return render(request, "web/task_result_confirm.html", section="tasks", tabs=task_tabs(request), **result)
-
-
-@router.post("/tasks/assignments/{agent_id}/result")
-async def assignment_result_apply(
-    request: Request,
-    agent_id: int,
-    job_id: int = Form(...),
-    expected_version: int = Form(...),
-    operation: str = Form(...),
-    annotation: str = Form(""),
-    confirm: str = Form(""),
-):
-    form = await request.form()
-    if not ensure_csrf(request, form.get("_csrf", "")) or len(list(form.keys())) != len(list(form.multi_items())):
-        raise HTTPException(403, "Invalid form")
-    if confirm != "yes" or operation not in {"annotate", "complete"}:
-        raise HTTPException(422, "Confirm the task update")
-    from app.services.workspace.task_surface import apply_result
-
-    try:
-        await apply_result(agent_id, job_id, expected_version, operation=operation, annotation=annotation)
-    except PermissionError:
-        raise HTTPException(403, "Result unavailable") from None
-    except (PlannerUnavailable, PlannerConflict, ValueError):
-        raise HTTPException(409, "Task changed or result unavailable") from None
-    return RedirectResponse("/planner", status_code=303)
 
 
 @router.get("/tasks/{task_id:int}")

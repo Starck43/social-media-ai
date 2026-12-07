@@ -1,0 +1,52 @@
+"""Retirement keeps canonical progress and ends legacy navigation safely."""
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi import FastAPI
+
+from app.web import task_routes, task_surface
+
+__source_only__ = True
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.asyncio
+async def test_agent_only_hub_reaches_terminal_forbidden(monkeypatch):
+    monkeypatch.setattr(task_surface, "_can", lambda _request, resource: resource == "agenttask")
+    app = FastAPI()
+    app.include_router(task_surface.router, prefix="/web")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/web/tasks", follow_redirects=True)
+    assert response.status_code == 403
+    assert not response.history
+
+
+@pytest.mark.asyncio
+async def test_old_editor_resolves_agent_namespace_not_canonical_id(monkeypatch):
+    from starlette.responses import RedirectResponse
+
+    from app.services.planner.legacy_migration import AGENT_NAMESPACE
+
+    seen = []
+
+    async def resolve(request, namespace, legacy_id, *, edit=False):
+        seen.append((namespace, legacy_id, edit))
+        return RedirectResponse("/web/tasks/901?edit=1#task-editor-summary", status_code=302)
+
+    monkeypatch.setattr(task_surface, "legacy_task_link", resolve)
+    request = SimpleNamespace(query_params={"task_id": "17"})
+    response = await task_routes.legacy_tasks_list(request)
+    assert seen == [(AGENT_NAMESPACE, 17, True)]
+    assert response.headers["location"] == "/web/tasks/901?edit=1#task-editor-summary"
+
+
+def test_retired_templates_are_absent_and_canonical_progress_survives():
+    retired = ("tasks", "task_detail", "task_edit", "task_run_progress", "source_analysis_progress")
+    for name in retired:
+        assert not (ROOT / f"app/web/templates/web/{name}.html").exists()
+    for name in ("_run_progress", "_task_run_live", "_task_run_history", "_task_run_modal"):
+        assert (ROOT / f"app/web/templates/web/{name}.html").is_file()
+    assert (ROOT / "app/static/js/task-run-modal.js").is_file()

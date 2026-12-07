@@ -148,12 +148,11 @@ def test_chat_and_notification_presentation_contracts():
     assert "requestConfirmation" in js and "confirm(" not in js and "alert(" not in js
     assert "(!rawText && !readyAtts.length) || this.pending" in js
     assert "safeMarkdown(html)" in js and "el.removeAttribute(attr.name)" in js
-    # The shell dialog lives in the notifications panel include; the task modal
-    # carries aria-modal, and shell.js locks the body scroll while it is open.
     notifications = Path("app/web/templates/web/_shell_notifications.html").read_text()
     assert '<template x-teleport="body">' in notifications and '@click.self="close()"' in notifications
     assert "trapFocus($event)" in notifications
-    assert 'aria-modal="true"' in Path("app/web/templates/web/tasks.html").read_text()
+    run_modal = Path("app/web/templates/web/_task_run_modal.html").read_text()
+    assert '<dialog class="task-run-modal" data-task-run-modal aria-labelledby="task-run-modal-title">' in run_modal
     assert "document.body.style.overflow = 'hidden'" in Path("app/static/js/shell.js").read_text()
     for path in Path("app/templates").rglob("*.html"):
         assert "alert(" not in path.read_text(), path

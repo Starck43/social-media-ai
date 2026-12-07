@@ -1,57 +1,9 @@
-"""Tests for the run-now notification: job result summary + status endpoint."""
+"""Tests for shared job result summaries and source links."""
 
-import re
-import secrets
 from datetime import datetime, timezone
 
-import pytest
-from httpx import ASGITransport, AsyncClient
-
-from app.core.tenant_context import tenant_scope
-from app.main import create_application
-from app.models import Job, User
-from app.models.managers.tenant_manager import TenantUserManager, tenants
+from app.models import Job
 from app.web.tasks import _job_summary, _source_links
-
-CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
-
-
-def _name(prefix: str) -> str:
-    return f"{prefix}{secrets.token_hex(4)}"
-
-
-async def _client() -> AsyncClient:
-    app = create_application()
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver", follow_redirects=True)
-
-
-async def _csrf(client: AsyncClient, path: str) -> str:
-    page = await client.get(path)
-    match = CSRF_RE.search(page.text)
-    assert match, f"no csrf input on {path}"
-    return match.group(1)
-
-
-async def _register(client: AsyncClient, workspace: str) -> tuple[User, int]:
-    username = _name("job")
-    token = await _csrf(client, "/register")
-    resp = await client.post(
-        "/register",
-        data={
-            "username": username,
-            "email": f"{username}@example.com",
-            "password": "secret-password-1",
-            "workspace": workspace,
-            "_csrf": token,
-        },
-    )
-    assert resp.status_code == 200
-    user = await User.objects.get(username=username)
-    memberships = await TenantUserManager().web_memberships(user.id)
-    return user, memberships[0].tenant_id
-
-
-# ── _job_summary (pure) ─────────────────────────────────────────────────────
 
 
 def test_job_summary_collect_done():
@@ -250,70 +202,3 @@ def test_source_links_are_empty_without_the_breakdown():
 
 
 # ── job status endpoint ─────────────────────────────────────────────────────
-
-
-async def test_job_status_endpoint_returns_summary():
-    async with await _client() as c:
-        user, tenant_id = await _register(c, "Job Status")
-        job_id = None
-        try:
-            with tenant_scope(bypass=True):
-                job = await Job.objects.create(
-                    job_type="collect",
-                    payload={},
-                    status="done",
-                    run_at=datetime.now(timezone.utc),
-                    result={"sources": 1, "collected": 1, "items": 5, "error": 0},
-                    tenant_id=tenant_id,
-                )
-                job_id = job.id
-
-            resp = await c.get(f"/tasks/job/{job_id}/status")
-            assert resp.status_code == 200
-            data = resp.json()
-            assert data["status"] == "done"
-            assert data["headline"]["value"] == 5
-            assert data["sources"] == []
-        finally:
-            if job_id is not None:
-                with tenant_scope(bypass=True):
-                    await Job.objects.delete_by_id(job_id)
-            if user is not None:
-                await User.objects.delete_user(user.id)
-            await tenants.delete_by_id(tenant_id)
-
-
-async def test_job_status_endpoint_tenant_scoped():
-    """A job of another tenant is not visible (returns not_found)."""
-    async with await _client() as c:
-        user, tenant_id = await _register(c, "Job Scoped A")
-        # Create a second, distinct tenant (not via the shared client session,
-        # which would switch the session's active workspace).
-        with tenant_scope(bypass=True):
-            other = await tenants.create(name=f"Job Scoped B {secrets.token_hex(4)}", slug=f"jb{secrets.token_hex(4)}")
-            owner_tenant_id = other.id
-        job_id = None
-        try:
-            with tenant_scope(bypass=True):
-                job = await Job.objects.create(
-                    job_type="collect",
-                    payload={},
-                    status="done",
-                    run_at=datetime.now(timezone.utc),
-                    result={"sources": 1, "items": 3},
-                    tenant_id=owner_tenant_id,
-                )
-                job_id = job.id
-
-            # logged-in user belongs to tenant A, job belongs to B → hidden
-            resp = await c.get(f"/tasks/job/{job_id}/status")
-            assert resp.status_code == 200
-            assert resp.json()["status"] == "not_found"
-        finally:
-            if job_id is not None:
-                with tenant_scope(bypass=True):
-                    await Job.objects.delete_by_id(job_id)
-            if user is not None:
-                await User.objects.delete_user(user.id)
-            await tenants.delete_by_id(tenant_id)
-            await tenants.delete_by_id(owner_tenant_id)

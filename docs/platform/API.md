@@ -1928,3 +1928,28 @@ Each module card must name focused contract tests, source coverage gate,
 upgrade → downgrade → re-upgrade on exclusive `test_schema` with full inventory
 comparison and verified synthetic-record cleanup. Remote DB-exempt checks are
 not substitutes for the local DB/integration gate.
+
+
+## Web task and source surfaces
+
+The canonical task UI is `/web/tasks`, `/web/tasks/{id}`, `/web/tasks/new`
+and `/web/tasks/calendar`. Run receipts use `/web/tasks/{id}/run-history`
+and `/web/tasks/{id}/runs/{run_id}/status`; the shared progress macro renders
+both the live modal and history. Viewing the task hub requires planner-task
+VIEW permission; an agent-only viewer receives a terminal 403.
+
+The trailing-slash task list redirects to the hub. Historical agent-task
+`/web/tasks/{id}/edit` and `/web/tasks/?task_id={id}` links resolve the legacy
+namespace mapping before redirecting to the canonical editor; an unavailable
+mapping redirects to the hub. Retired task progress, old job-modal JSON,
+assignment-result forms and legacy task mutation handlers are absent (404/405).
+The bare web aliases remain supported through the intentional dual mount.
+API v1/v2 task and source contracts are unchanged.
+
+Source settings remain on `/web/sources`, source detail and their dialog
+variants. The unused source analysis-progress fragment, standalone analyze
+and toggle actions are retired; edit source settings or run a linked task.
+The CSRF- and source-analyze-permission-protected `POST /web/sources/{id}/collect`
+compatibility action remains for direct single-source collection (covered by
+`tests/collection/test_web_source_detail.py`); it has no UI button. It does not
+replace canonical task execution or alter the source API.

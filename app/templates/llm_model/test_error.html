@@ -1,8 +1,0 @@
-{# Compatibility for callers rendering the legacy error template with partial context. #}
-{% extends "llm_model/test_results.html" %}
-{% set result = {'ok': false, 'tier': 'real', 'text': 'Ответ модели не подтверждён. Проверьте настройки и выполните новую проверку явно.'} %}
-{% set provider = provider if provider is defined else model.provider %}
-{% set status_checks = status_checks | default([]) %}
-{% set status_hint = status_hint | default('Проверьте ключ, активность модели и провайдера.') %}
-{% set probe_prompt = probe_prompt | default('Ответь одним словом: да') %}
-{% set prompt = prompt | default('') %}

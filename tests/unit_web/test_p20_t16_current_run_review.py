@@ -87,55 +87,8 @@ def test_current_attempt_reader_passes_job_attempt_and_rejects_stale_job(monkeyp
     assert captured["attempts"] == 17
 
 
-def test_detail_template_keeps_stale_warning_but_not_progressbar():
-    env = Environment(
-        loader=FileSystemLoader(ROOT / "app/web/templates"),
-        autoescape=select_autoescape(("html",)),
-    )
-    env.filters["human_dt"] = lambda value, **_kwargs: "сегодня"
-    template = env.get_template("web/task_run_progress.html")
-    output = template.render(
-        task=SimpleNamespace(id=21, job_type="analyze", last_run_at=None),
-        job=SimpleNamespace(id=31, status="running", created_at=datetime.now(timezone.utc)),
-        summary={
-            "status": "running",
-            "heartbeat_unconfirmed": True,
-            "label": "Выполнение задачи",
-            "headline": None,
-        },
-        run_progress={
-            "state": "running",
-            "phases": [{"label": "Анализ", "processed": 4, "total": 10, "percent": 40, "segments": []}],
-        },
-        sources=[],
-        can_view_sources=True,
-        running_job_id=31,
-        _tz="UTC",
-    )
-
-    assert "Нет свежего подтверждения" in output
-    assert 'role="progressbar"' not in output
-    assert "40%" not in output
-
-
-def test_task_routes_order_every_current_job_selection_deterministically():
-    source = (ROOT / "app/web/task_routes.py").read_text(encoding="utf-8")
-    assert source.count(".order_by(Job.created_at.desc(), Job.id.desc())") >= 4
-    assert ".order_by(Job.created_at.desc()).first()" not in source
-
-
 def test_presenter_uses_same_freshness_guard_for_live_snapshot(monkeypatch):
     job = _job(locked_at=datetime.now(timezone.utc) - timedelta(seconds=91))
     monkeypatch.setattr(task_progress, "read_snapshot", lambda *_args: (_ for _ in ()).throw(AssertionError()))
 
     assert task_presenters._progress_view(job) is None
-
-
-def test_detail_fallback_orders_active_jobs_outside_recent_window():
-    source = (ROOT / "app/web/task_routes.py").read_text(encoding="utf-8")
-    detail = source.split("async def task_detail(", 1)[1].split("async def task_latest_progress(", 1)[0]
-    fallback = detail.split("# The running job may be outside the recent-10 window.", 1)[1].split(
-        "if running_job is not None:", 1
-    )[0]
-    assert 'status__in=["pending", "running"]' in fallback
-    assert ".order_by(Job.created_at.desc(), Job.id.desc()).first()" in fallback

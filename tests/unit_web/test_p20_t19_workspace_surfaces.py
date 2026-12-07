@@ -107,7 +107,6 @@ def test_inbox_and_task_surfaces_replace_native_selects_and_keep_routes():
     categories = read("app/web/templates/web/_inbox_categories.html")
     task_hub = read("app/web/templates/web/task_hub.html")
     calendar = read("app/web/templates/web/task_calendar.html")
-    tasks = read("app/web/templates/web/tasks.html")
 
     assert 'class="ui-segment"' in categories
     assert "/web/communications?" in categories
@@ -125,8 +124,6 @@ def test_inbox_and_task_surfaces_replace_native_selects_and_keep_routes():
 
     assert "icon('arrow-left')" in calendar
     assert "icon('arrow')" in calendar
-    assert "workspace_picker('tasks-tenant-filter', tenants, filter_tenant_id)" in tasks
-    assert 'href="/web/tasks"' in tasks
 
 
 def test_workspace_surface_styles_preserve_contracts_and_theme_tokens():

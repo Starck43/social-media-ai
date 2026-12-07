@@ -89,6 +89,7 @@ async def _active_runs(session, task_ids) -> dict[int, dict]:
     rows = await session.scalars(
         select(TaskRun)
         .where(TaskRun.task_id.in_(tuple(task_ids)), TaskRun.status.in_(("pending", "running")))
+        .distinct(TaskRun.task_id)
         .order_by(TaskRun.task_id, TaskRun.id.desc())
     )
     active: dict[int, dict] = {}

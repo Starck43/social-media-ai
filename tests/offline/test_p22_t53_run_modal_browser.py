@@ -2,9 +2,10 @@
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
 
 sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 __source_only__ = True
@@ -14,7 +15,7 @@ ROOT = Path(os.environ.get("TASK_RUN_CANDIDATE_ROOT", Path(__file__).resolve().p
 @pytest.fixture(scope="module")
 def browser():
     with sync_playwright() as runtime:
-        instance = runtime.chromium.launch(headless=True)
+        instance = runtime.chromium.launch(channel="chromium", headless=True)
         yield instance
         instance.close()
 
@@ -26,16 +27,35 @@ def page(browser):
     cards = []
     for task_id in (1, 2):
         item = dict(
-            id=task_id, title=f"Task {task_id}", description="", status="todo", status_label="Ожидает",
-            priority="medium", priority_label="Обычный", visibility_label="Личная", href=f"/web/tasks/{task_id}",
-            delegable=False, has_scenario=True, run_revision=1, due_at=None, due_date=None, next_run_at=None,
-            latest_run=None, version=1,
+            id=task_id,
+            title=f"Task {task_id}",
+            description="",
+            status="todo",
+            status_label="Ожидает",
+            priority="medium",
+            priority_label="Обычный",
+            visibility_label="Личная",
+            href=f"/web/tasks/{task_id}",
+            delegable=False,
+            has_scenario=True,
+            run_revision=1,
+            due_at=None,
+            due_date=None,
+            next_run_at=None,
+            latest_run=None,
+            version=1,
         )
         cards.append(env.get_template("web/_task_item_card.html").render(item=item, csrf="test", run_key="original"))
     html = "<ul>" + "".join(cards) + "</ul>" + env.get_template("web/_task_run_modal.html").render()
     context = browser.new_context(reduced_motion="reduce")
-    context.route("**/*", lambda route: route.fulfill(content_type="text/html", body=html)
-                  if route.request.url == "http://task.test/" else route.abort())
+    context.route(
+        "**/*",
+        lambda route: (
+            route.fulfill(content_type="text/html", body=html)
+            if route.request.url == "http://task.test/"
+            else route.abort()
+        ),
+    )
     page = context.new_page()
     page.set_default_timeout(3000)
     errors = []
@@ -77,7 +97,9 @@ def page(browser):
 
 
 def submit(page, task_id):
-    page.evaluate("id => document.querySelector(`[data-task-row='${id}'] form[data-task-run-form]`).requestSubmit()", task_id)
+    page.evaluate(
+        "id => document.querySelector(`[data-task-row='${id}'] form[data-task-run-form]`).requestSubmit()", task_id
+    )
 
 
 def close(page):
@@ -86,7 +108,9 @@ def close(page):
 
 def test_live_control_opens_progress_and_terminal_launch_gets_a_new_key(page):
     submit(page, 1)
-    page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 running')")
+    page.wait_for_function(
+        "document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 running')"
+    )
     assert "Выполняется" in page.locator("[data-task-row='1'] .task-hub-row-actions").inner_text()
     close(page)
     submit(page, 1)
@@ -129,7 +153,9 @@ def test_late_admission_cannot_replace_the_selected_run(page):
 
 def test_failed_poll_preserves_the_last_confirmed_state_and_recovers(page):
     submit(page, 1)
-    page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 running')")
+    page.wait_for_function(
+        "document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 running')"
+    )
     page.evaluate("failPoll = true")
     page.clock.run_for(3100)
     assert "run 10 running" in page.locator("[data-task-run-modal-body]").inner_text()
@@ -139,3 +165,32 @@ def test_failed_poll_preserves_the_last_confirmed_state_and_recovers(page):
     page.clock.run_for(3100)
     assert "run 10 done" in page.locator("[data-task-run-modal-body]").inner_text()
     assert page.locator(".task-run-modal-network").count() == 0
+
+
+def test_calendar_renders_the_modal_and_its_assets():
+    env = Environment(
+        loader=ChoiceLoader(
+            [
+                DictLoader({"web/base.html": "{% block extra_head %}{% endblock %}{% block content %}{% endblock %}"}),
+                FileSystemLoader(ROOT / "app/web/templates"),
+            ]
+        ),
+        autoescape=True,
+    )
+    env.globals["static_v"] = lambda path: f"/static/{path}"
+    html = env.get_template("web/task_calendar.html").render(
+        page={},
+        task_cards={},
+        providers=[],
+        year=2026,
+        month=12,
+        today="2026-12-07",
+        decisions={"items": [], "total": 0},
+        can_create=False,
+        can_assist=False,
+        request=SimpleNamespace(query_params={}),
+    )
+    assert 'src="/static/js/task-run-modal.js"' in html
+    assert 'href="/static/css/task-run-modal.css"' in html
+    assert 'href="/static/css/task-run-progress.css"' in html
+    assert "data-task-run-modal" in html

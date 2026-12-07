@@ -9,8 +9,11 @@
     const toasts = document.querySelector("[data-task-run-toasts]");
     const POLL_OPEN = 3000;
     const POLL_BACKGROUND = 5000;
-    const inFlight = new WeakSet();
+    const admitting = new Set();
+    const watches = new Map();
+    const originalButtons = new WeakMap();
     let current = null;
+    let selection = 0;
 
     const text = (tag, value, className) => {
         const node = document.createElement(tag);
@@ -22,11 +25,6 @@
     function openModal(label) {
         title.textContent = label || "Задача";
         if (!modal.open) modal.showModal();
-    }
-
-    function resetWatch() {
-        if (current && current.timer) window.clearTimeout(current.timer);
-        current = null;
     }
 
     function closeModal() {
@@ -85,25 +83,72 @@
         body.append(box);
     }
 
-    function applyStatus(data) {
-        if (!current) return;
-        body.innerHTML = data.html || "";
-        title.textContent = data.title || title.textContent;
-        current.status = data.status;
-        current.terminal = Boolean(data.terminal);
-        if (data.task_url) taskLink.href = data.task_url;
-        if (current.terminal) {
-            if (current.timer) window.clearTimeout(current.timer);
-            current.timer = null;
-            toast(data.tone, data.outcome_title || data.status_label, data.outcome_message || "");
+    function formsFor(taskUrl) {
+        return Array.from(document.querySelectorAll("form[data-task-run-form]"))
+            .filter(form => form.dataset.taskRunTaskUrl === taskUrl);
+    }
+
+    function updateControls(watched, data) {
+        // Retain the admission key while the outcome is uncertain. Only a
+        // confirmed terminal receipt makes a later click a new request.
+        const nextKey = data.terminal
+            ? Array.from(window.crypto.getRandomValues(new Uint32Array(4)), value => value.toString(16)).join("-")
+            : null;
+        for (const form of formsFor(watched.taskUrl)) {
+            const button = form.querySelector("button[type='submit']");
+            if (button) {
+                if (!originalButtons.has(button)) originalButtons.set(button, button.innerHTML);
+                button.classList.toggle("task-hub-run-btn--active", !data.terminal);
+                if (data.terminal) button.innerHTML = originalButtons.get(button);
+                else button.textContent = data.status === "pending" ? "В очереди" : "Выполняется";
+            }
+            if (nextKey) {
+                form.elements.request_key.value = nextKey;
+                // A waiting-run replacement is a one-time intent. A subsequent
+                // manual run goes through ordinary admission again.
+                if (form.elements.replace_run_id) form.elements.replace_run_id.disabled = true;
+            }
+        }
+        for (const trigger of document.querySelectorAll("[data-task-run-open]")) {
+            if (trigger.dataset.taskRunStatusUrl !== watched.statusUrl) continue;
+            trigger.classList.toggle("task-hub-run-btn--active", !data.terminal);
+            trigger.textContent = data.status_label || data.status;
         }
     }
 
-    async function poll() {
-        if (!current || current.terminal) return;
-        const watched = current;
+    function renderStatus(watched) {
+        if (current !== watched || !watched.data) return;
+        body.innerHTML = watched.data.html || "";
+        title.textContent = watched.data.title || watched.taskTitle;
+        taskLink.href = watched.taskUrl;
+    }
+
+    function applyStatus(watched, data) {
+        watched.data = data;
+        watched.terminal = Boolean(data.terminal);
+        updateControls(watched, data);
+        renderStatus(watched);
+        if (watched.terminal && !watched.notified) {
+            watched.notified = true;
+            toast(data.tone, `${watched.taskTitle}: ${data.outcome_title || data.status_label}`,
+                data.outcome_message || "");
+        }
+    }
+
+    function schedule(watched) {
         if (watched.timer) window.clearTimeout(watched.timer);
         watched.timer = null;
+        if (!watched.terminal) {
+            const delay = modal.open && current === watched ? POLL_OPEN : POLL_BACKGROUND;
+            watched.timer = window.setTimeout(() => poll(watched), delay);
+        }
+    }
+
+    async function poll(watched) {
+        if (watched.terminal || watched.polling) return;
+        if (watched.timer) window.clearTimeout(watched.timer);
+        watched.timer = null;
+        watched.polling = true;
         try {
             const response = await fetch(watched.statusUrl, {
                 headers: { Accept: "application/json" },
@@ -112,29 +157,55 @@
             });
             if (!response.ok || response.redirected) throw new Error(`http_${response.status}`);
             const data = await response.json();
-            if (current !== watched) return;
             if (!data || data.ok !== true) throw new Error("shape");
-            applyStatus(data);
+            applyStatus(watched, data);
         } catch (_) {
-            if (current !== watched) return;
-            if (!body.querySelector(".task-run-modal-network")) {
+            if (current === watched && !body.querySelector(".task-run-modal-network")) {
                 body.append(text("p", "Нет связи с сервером. Пробуем снова…", "task-run-modal-network"));
             }
-        }
-        if (current === watched && !watched.terminal) {
-            watched.timer = window.setTimeout(poll, modal.open ? POLL_OPEN : POLL_BACKGROUND);
+        } finally {
+            watched.polling = false;
+            schedule(watched);
         }
     }
 
+    function watchRun(statusUrl, taskUrl, taskTitle) {
+        let watched = watches.get(statusUrl);
+        if (!watched) {
+            watched = { statusUrl, taskUrl, taskTitle, terminal: false, timer: null, polling: false, data: null };
+            watches.set(statusUrl, watched);
+        }
+        return watched;
+    }
+
+    function showWatch(watched) {
+        selection += 1;
+        current = watched;
+        openModal(watched.taskTitle);
+        taskLink.href = watched.taskUrl;
+        if (watched.data) renderStatus(watched);
+        else {
+            body.replaceChildren(text("p", "Загружаем ход выполнения…", "task-run-modal-loading"));
+        }
+        poll(watched);
+    }
+
     async function startRun(form) {
-        if (inFlight.has(form)) return;
-        inFlight.add(form);
-        const button = form.querySelector("button[type='submit']");
-        if (button) button.disabled = true;
-        resetWatch();
+        const taskUrl = form.dataset.taskRunTaskUrl;
+        const active = Array.from(watches.values()).find(watch => watch.taskUrl === taskUrl && !watch.terminal);
+        if (active) {
+            showWatch(active);
+            return;
+        }
+        if (admitting.has(taskUrl)) return;
+        admitting.add(taskUrl);
+        const buttons = formsFor(taskUrl).map(item => item.querySelector("button[type='submit']")).filter(Boolean);
+        buttons.forEach(button => { button.disabled = true; });
+        const selected = ++selection;
+        current = null;
         openModal(form.dataset.taskRunTitle || "Задача");
         showLoading();
-        taskLink.href = form.dataset.taskRunTaskUrl || form.action;
+        taskLink.href = taskUrl;
         try {
             const response = await fetch(form.action, {
                 method: "POST",
@@ -144,59 +215,36 @@
             });
             const data = await response.json().catch(() => null);
             if (!response.ok || !data || data.ok !== true) {
-                const payload = data || {
-                    ok: false,
+                if (selection === selected) showError(data || {
                     title: "Запуск не начат",
                     message: `Сервер ответил кодом ${response.status}.`,
                     hint: "Обновите страницу и попробуйте снова.",
-                };
-                if (payload.task_url) taskLink.href = payload.task_url;
-                showError(payload, () => startRun(form));
+                    task_url: taskUrl,
+                }, () => startRun(form));
                 return;
             }
-            current = {
-                runId: data.run_id,
-                statusUrl: data.status_url,
-                terminal: false,
-                status: data.status,
-                timer: null,
-            };
-            taskLink.href = data.task_url || taskLink.href;
-            await poll();
+            const watched = watchRun(data.status_url, data.task_url, form.dataset.taskRunTitle || "Задача");
+            if (selection === selected) current = watched;
+            // Reflect admission even if the first status poll is unavailable.
+            updateControls(watched, {status: data.status, terminal: false});
+            await poll(watched);
         } catch (_) {
-            showError(
-                {
-                    ok: false,
-                    title: "Нет связи с сервером",
-                    message: "Запуск мог не отправиться.",
-                    hint: "Проверьте соединение и повторите попытку.",
-                    task_url: form.dataset.taskRunTaskUrl || null,
-                },
-                () => startRun(form)
-            );
+            if (selection === selected) showError({
+                title: "Нет связи с сервером",
+                message: "Подтверждение запуска не получено.",
+                hint: "Повторная отправка проверит тот же запрос и не создаст дубликат.",
+                task_url: taskUrl,
+            }, () => startRun(form));
         } finally {
-            inFlight.delete(form);
-            if (button) button.disabled = false;
+            admitting.delete(taskUrl);
+            buttons.forEach(button => { button.disabled = false; });
         }
     }
 
     function startWatch(trigger) {
-        openModal(trigger.dataset.taskRunTitle || "Задача");
-        taskLink.href = trigger.dataset.taskRunTaskUrl || taskLink.href;
-        resetWatch();
-        current = {
-            runId: Number(trigger.dataset.runId || 0),
-            statusUrl: trigger.dataset.taskRunStatusUrl,
-            terminal: false,
-            status: "running",
-            timer: null,
-        };
-        body.replaceChildren();
-        const row = document.createElement("p");
-        row.className = "task-run-modal-loading";
-        row.append(text("span", "", "task-run-modal-spinner"), text("span", "Загружаем ход выполнения…"));
-        body.append(row);
-        poll();
+        const watched = watchRun(trigger.dataset.taskRunStatusUrl,
+            trigger.dataset.taskRunTaskUrl, trigger.dataset.taskRunTitle || "Задача");
+        showWatch(watched);
     }
 
     document.addEventListener("submit", (event) => {
@@ -224,11 +272,12 @@
     });
 
     modal.addEventListener("close", () => {
-        // The run keeps going on the server. A closed modal keeps a slower poll
-        // only long enough to toast the outcome; a terminal run needs nothing.
-        if (current && !current.terminal) {
-            if (current.timer) window.clearTimeout(current.timer);
-            current.timer = window.setTimeout(poll, POLL_BACKGROUND);
-        }
+        // Closing changes only the observation cadence, never the worker.
+        if (current && !current.terminal) schedule(current);
     });
+    window.addEventListener("pagehide", () => {
+        for (const watched of watches.values()) {
+            if (watched.timer) window.clearTimeout(watched.timer);
+        }
+    }, {once: true});
 })();

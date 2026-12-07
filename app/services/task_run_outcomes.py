@@ -62,6 +62,16 @@ CODE_MESSAGES: dict[str, tuple[str, str]] = {
     "read_only": ("Доступ только на чтение", ""),
     "select_resource": ("Не выбран источник или аккаунт", "Выберите источник в настройках задачи."),
     "installation_required": ("Требуется установка приложения", "Проверьте подключение платформы."),
+    "plan_revision_unavailable": ("Сценарий задачи изменился", "Обновите страницу и запустите снова."),
+    "plan_unavailable": ("Сценарий задачи недоступен", "Опубликуйте сценарий в карточке задачи."),
+    "task_closed": ("Задача закрыта", "Откройте задачу заново, если работа ещё нужна."),
+    "task_run_denied": ("Нет права на запуск", ""),
+    "task_view_denied": ("Нет доступа к задаче", ""),
+    "retry_unavailable": ("Повтор недоступен", "Обновите страницу и проверьте историю запусков."),
+    "retry_requires_review": ("Сначала проверьте предыдущий запуск", "Откройте историю запусков задачи."),
+    "request_key_conflict": ("Запуск уже был отправлен", "Обновите страницу перед новой попыткой."),
+    "unsupported_execution_parameters": ("Параметры шага не поддерживаются", ""),
+    "active_run": ("Предыдущий запуск ещё выполняется", "Дождитесь завершения или откройте историю запусков."),
 }
 
 _LIVE = {"pending", "running"}
@@ -155,5 +165,6 @@ def notification_summary(task_title: str, run: Any) -> tuple[str, str, str]:
     """(title, message, tone) for the workspace notification feed."""
     outcome = run_outcome(run)
     title = f"Задача «{task_title}»: {outcome['title']}"[:200]
-    message = " ".join(part for part in (outcome["message"], outcome["hint"]) if part)[:1000]
+    counters = "; ".join(f"{row['label']}: {row['value']}" for row in outcome["counts"])
+    message = " ".join(part for part in (outcome["message"], outcome["hint"], counters) if part)[:1000]
     return title, message or outcome["title"], outcome["tone"]

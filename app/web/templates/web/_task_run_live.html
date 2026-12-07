@@ -1,4 +1,4 @@
-{% from "web/_run_progress.html" import progress_bar %}
+{% from "web/_run_progress.html" import canonical_phases %}
 <article class="task-run-live" data-run-id="{{ receipt.run_id }}" data-run-state="{{ receipt.status }}">
     <div class="task-run-live-head">
         <span class="task-run-live-status task-run-live-status--{{ outcome.tone }}">{{ receipt.status_label }}</span>
@@ -7,12 +7,7 @@
     {% if receipt.waiting_reason %}<p class="task-run-live-waiting">{{ receipt.waiting_reason }}</p>{% endif %}
     {% if receipt.phases %}
     <div class="task-run-live-phases">
-        {% for phase in receipt.phases %}
-        <section class="task-run-live-phase" data-phase="{{ phase.key }}">
-            {{ progress_bar(phase.label, state=phase.state, percent=phase.percent, processed=phase.processed if phase.total is not none else none, total=phase.total, note=phase.note) }}
-            {% if phase.processed is not none and phase.total is none %}<p class="task-run-live-note">Обработано записей: {{ phase.processed }}</p>{% endif %}
-        </section>
-        {% endfor %}
+        {{ canonical_phases(receipt.phases) }}
     </div>
     {% endif %}
     {% if receipt.live %}

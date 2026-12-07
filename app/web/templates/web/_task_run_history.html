@@ -1,4 +1,4 @@
-{% from "web/_run_progress.html" import progress_bar %}
+{% from "web/_run_progress.html" import canonical_phases %}
 <h3 id="task-results-card" class="task-drawer-section-label">Результаты и история запусков</h3>
 {% if receipts %}
 <ul class="task-run-history" data-live="{{ 'true' if receipts|selectattr('live')|list else 'false' }}">
@@ -12,12 +12,7 @@
         {% if receipt.waiting_reason|default('') %}<p class="task-editor-meta">{{ receipt.waiting_reason }}</p>{% endif %}
         {% if receipt.status == 'pending' %}<a href="#task-actions-heading" class="ui-control">Перейти к действиям</a>{% endif %}
         <div class="task-run-phases">
-        {% for phase in receipt.phases %}
-            <section class="task-run-phase" data-phase="{{ phase.key }}">
-                {{ progress_bar(phase.label, state=phase.state, percent=phase.percent, processed=phase.processed if phase.total is not none else none, total=phase.total, note=phase.note) }}
-                {% if phase.processed is not none and phase.total is none %}<p class="task-editor-meta">Обработано записей: {{ phase.processed }}</p>{% endif %}
-            </section>
-        {% endfor %}
+        {{ canonical_phases(receipt.phases) }}
         </div>
     </li>
     {% endfor %}

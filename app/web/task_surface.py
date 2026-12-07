@@ -43,58 +43,20 @@ def _wants_json(request: Request) -> bool:
     )
 
 
-_RUN_ADMISSION_ERRORS: dict[str, tuple[str, str, str]] = {
-    "reauth_required": (
-        "Нужно заново подключить доступ к источнику",
-        "Сохранённая авторизация истекла, поэтому запуск не начат.",
-        "Откройте задачу и обновите подключение источника.",
-    ),
-    "payer_consent_required": (
-        "Нужно подтверждение оплаты",
-        "План задачи использует модель, а оплата не подтверждена.",
-        "Откройте задачу и подтвердите оплату запуска.",
-    ),
-    "resource_unavailable": (
-        "Источник или подключение недоступны",
-        "Привязанный к сценарию источник больше не разрешается.",
-        "Проверьте подключения в карточке задачи.",
-    ),
-    "plan_revision_unavailable": (
-        "Сценарий задачи изменился",
-        "Опубликованный план больше не совпадает с открытой страницей.",
-        "Обновите страницу и запустите снова.",
-    ),
-    "task_closed": (
-        "Задача закрыта",
-        "Закрытая задача не принимает новые запуски.",
-        "Откройте задачу заново, если работа ещё нужна.",
-    ),
-    "task_run_denied": ("Нет права на запуск", "Запуск требует права изменения задачи.", ""),
-    "task_view_denied": ("Нет доступа к задаче", "Задача недоступна этому пользователю.", ""),
-    "retry_unavailable": (
-        "Повтор недоступен",
-        "Предыдущий запуск уже начался или изменился.",
-        "Обновите страницу и проверьте историю запусков.",
-    ),
-    "retry_requires_review": (
-        "Сначала проверьте предыдущий запуск",
-        "У предыдущей попытки уже есть результат или контрольная точка.",
-        "Откройте историю запусков задачи.",
-    ),
-    "request_key_conflict": (
-        "Запуск уже был отправлен",
-        "Тот же запрос уже создан с другими параметрами.",
-        "Обновите страницу перед новой попыткой.",
-    ),
-    "invalid_execution_plan": ("Сценарий задачи некорректен", "", "Проверьте шаги сценария в редакторе."),
-    "unsupported_execution_operation": ("Шаг сценария не поддерживается", "", ""),
-    "unsupported_execution_effects": ("Эффекты сценария не поддерживаются", "", ""),
-    "unsupported_execution_parameters": ("Параметры шага не поддерживаются", "", ""),
-    "active_run": (
-        "Предыдущий запуск ещё выполняется",
-        "Новый запуск не создан, чтобы не мешать текущему.",
-        "Дождитесь завершения или откройте историю запусков.",
-    ),
+# Admission-only context. Titles and recovery instructions are shared with
+# terminal outcomes so a code has one meaning across the UI and notifications.
+_RUN_ADMISSION_MESSAGES = {
+    "reauth_required": "Сохранённая авторизация истекла, поэтому запуск не начат.",
+    "payer_consent_required": "План задачи использует модель, а оплата не подтверждена.",
+    "resource_unavailable": "Привязанный к сценарию источник больше не разрешается.",
+    "plan_revision_unavailable": "Опубликованный план больше не совпадает с открытой страницей.",
+    "task_closed": "Закрытая задача не принимает новые запуски.",
+    "task_run_denied": "Запуск требует права изменения задачи.",
+    "task_view_denied": "Задача недоступна этому пользователю.",
+    "retry_unavailable": "Предыдущий запуск уже начался или изменился.",
+    "retry_requires_review": "У предыдущей попытки уже есть результат или контрольная точка.",
+    "request_key_conflict": "Тот же запрос уже создан с другими параметрами.",
+    "active_run": "Новый запуск не создан, чтобы не мешать текущему.",
 }
 
 
@@ -105,14 +67,10 @@ def _error_code(error: Exception, fallback: str) -> str:
 
 
 def _run_error(code: str, task_id: int) -> dict:
-    title, message, hint = _RUN_ADMISSION_ERRORS.get(
-        code,
-        (
-            "Запуск не начат",
-            "Задача или её сценарий изменились.",
-            "Обновите страницу и проверьте историю запусков.",
-        ),
-    )
+    from app.services.task_run_outcomes import CODE_MESSAGES
+
+    title, hint = CODE_MESSAGES.get(code, ("Запуск не начат", "Обновите страницу и проверьте историю запусков."))
+    message = _RUN_ADMISSION_MESSAGES.get(code, "")
     return {
         "ok": False,
         "code": code,
@@ -578,7 +536,11 @@ async def task_hub_run(
         code = _error_code(error, "run_unavailable")
         if _wants_json(request):
             return JSONResponse(_run_error(code, task_id), status_code=409)
-        raise HTTPException(409, _run_error(code, task_id)["message"]) from None
+        failure = _run_error(code, task_id)
+        add_flash(
+            request, "error", " ".join(part for part in (failure["title"], failure["message"], failure["hint"]) if part)
+        )
+        return _task_redirect(task_id, embedded=_is_embedded(request, form))
     if _wants_json(request):
         return JSONResponse(
             {

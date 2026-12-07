@@ -45,7 +45,7 @@
         </div>
         <div class="task-hub-row-actions">
             {% if item.get('active_run') %}
-            <button type="button" class="ui-button task-hub-run-btn task-hub-run-btn--active"
+            <a href="{{ item.href }}#run-{{ item.active_run.id }}" class="ui-button task-hub-run-btn task-hub-run-btn--active"
                     data-task-run-open
                     data-task-run-status-url="/web/tasks/{{ item.id }}/runs/{{ item.active_run.id }}/status"
                     data-task-run-task-url="{{ item.href }}"
@@ -53,7 +53,7 @@
                     title="Запуск уже выполняется: откройте ход выполнения">
                 <span class="task-hub-run-spinner" aria-hidden="true"></span>
                 <span>{% if item.active_run.status == 'pending' %}В очереди{% else %}Выполняется{% endif %}</span>
-            </button>
+            </a>
             {% elif (item.get('run_revision') or item.get('has_scenario')) and item.status in ('todo', 'in_progress') %}
                 {% if item.get('run_revision') %}
                 <form method="post" action="/web/tasks/{{ item.id }}/run" class="task-hub-inline-form" data-task-run-form
@@ -96,8 +96,12 @@
                         {{ icon('clock') }}<span data-popover-option-label>Отложить на день</span>
                     </button>
                     {% if item.get('has_scenario') and item.status in ('todo', 'in_progress') %}
-                    <button type="button" role="option" data-popover-option="run" data-task-quick-cmd="run" aria-selected="false">
-                        {{ icon('play') }}<span data-popover-option-label>Выполнить сейчас</span>
+                    <button type="button" role="option" data-popover-option="run" aria-selected="false"
+                            {% if item.get('active_run') %}data-task-run-open
+                            data-task-run-status-url="/web/tasks/{{ item.id }}/runs/{{ item.active_run.id }}/status"
+                            data-task-run-task-url="{{ item.href }}" data-task-run-title="#{{ item.id }}: {{ item.title }}"
+                            {% else %}data-task-quick-cmd="run"{% endif %}>
+                        {{ icon('play') }}<span data-popover-option-label>{{ 'Ход выполнения' if item.get('active_run') else 'Выполнить сейчас' }}</span>
                     </button>
                     {% endif %}
                     {% if item.delegable %}

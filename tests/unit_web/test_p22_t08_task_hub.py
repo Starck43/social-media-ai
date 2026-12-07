@@ -494,7 +494,8 @@ async def test_run_route_refuses_a_task_without_a_published_plan(hub_client, mon
     response = await hub_client.client.post(
         "/tasks/7/run", data={"_csrf": "valid", "expected_revision": 1, "request_key": "one-click"}
     )
-    assert response.status_code == 409
+    assert response.status_code == 303
+    assert response.headers["location"] == "/web/tasks/7"
     admit.assert_awaited_once_with(7, expected_revision=1, request_key="one-click", replace_run_id=None)
 
 

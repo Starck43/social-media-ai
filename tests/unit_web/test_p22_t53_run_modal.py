@@ -66,6 +66,15 @@ def test_notification_summary_names_the_task_and_status():
     assert tone == "error"
 
 
+def test_notification_summary_includes_bounded_counters():
+    title, message, tone = notification_summary(
+        "Task", _run("done", {"steps": {"collect": {"status": "done", "count": 12}}})
+    )
+    assert "Шагов выполнено: 1" in message
+    assert "Обработано записей: 12" in message
+    assert tone == "ok"
+
+
 class _Session:
     def __init__(self, results):
         self.results = list(results)

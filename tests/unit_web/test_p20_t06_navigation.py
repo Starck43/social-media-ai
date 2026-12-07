@@ -92,6 +92,18 @@ def test_template_orders_accessible_groups_and_exposes_drawer_button():
     assert 'aria-controls="navigation-drawer"' in base
 
 
+def test_admin_console_link_targets_the_mounted_console():
+    env = Environment(loader=FileSystemLoader(ROOT / "app/web/templates"), autoescape=True)
+    env.filters["ui_label"] = str
+    template = env.get_template("web/_shell_nav.html")
+    user = SimpleNamespace(username="Test", role=None, has_admin_access=lambda: True)
+    html = template.render(menu_id="desktop", user=user, tenant=None, nav=nav.NAV_ITEMS, workspaces=[], perms=None)
+    # The console is mounted at /admin (app/admin/setup.py, base_url="/admin");
+    # /web/admin/ is served by no route.
+    assert 'href="/admin/"' in html
+    assert "/web/admin/" not in html
+
+
 def test_mobile_drawer_opener_skips_embedded():
     env = Environment(loader=FileSystemLoader(ROOT / "app/web/templates"), autoescape=True)
     env.filters["ui_label"] = str

@@ -61,18 +61,19 @@ def _error_code(error: Exception, fallback: str) -> str:
 
 
 def _run_error(code: str, task_id: int) -> dict:
-    from app.services.task_run_outcomes import CODE_MESSAGES
+    from app.services.task_run_outcomes import CODE_MESSAGES, auth_reconnect
 
     title, hint = CODE_MESSAGES.get(code, ("Запуск не начат", "Обновите страницу и проверьте историю запусков."))
-    message = _RUN_ADMISSION_MESSAGES.get(code, "")
-    return {
+    payload = {
         "ok": False,
         "code": code,
         "title": title,
-        "message": message,
+        "message": _RUN_ADMISSION_MESSAGES.get(code, ""),
         "hint": hint,
         "task_url": f"/web/tasks/{task_id}",
     }
+    payload.update(auth_reconnect(code) or {})
+    return payload
 
 
 def _is_embedded(request: Request, form=None) -> bool:

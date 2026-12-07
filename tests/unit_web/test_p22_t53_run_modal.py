@@ -48,6 +48,32 @@ def test_refusal_code_keeps_its_fixed_explanation():
     assert outcome["tone"] == "error"
     assert outcome["title"] == "Нужно заново подключить доступ к источнику"
     assert "авторизация истекла" in outcome["hint"].lower() or "авторизация истекла" in outcome["hint"]
+    assert outcome["auth_url"] == "/web/settings?tab=connections" and outcome["auth_label"]
+
+
+def test_live_outcome_renders_the_authorization_link():
+    from pathlib import Path
+
+    from jinja2 import Environment, FileSystemLoader
+
+    templates = Path(__file__).resolve().parents[2] / "app/web/templates"
+    env = Environment(loader=FileSystemLoader(templates), autoescape=True)
+    env.filters["human_dt"] = lambda value, tz=None: str(value)
+    html = env.get_template("web/_task_run_live.html").render(
+        receipt={
+            "run_id": 9,
+            "status": "failed",
+            "status_label": "Ошибка",
+            "effective_at": None,
+            "waiting_reason": "",
+            "phases": [],
+            "live": False,
+        },
+        outcome=run_outcome(_run("failed", {"code": "reauth_required"})),
+    )
+
+    assert 'href="/web/settings?tab=connections"' in html
+    assert "Обновить подключение" in html
 
 
 def test_skipped_and_superseded_runs_are_quiet_facts():

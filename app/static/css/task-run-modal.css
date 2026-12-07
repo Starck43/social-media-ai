@@ -82,7 +82,7 @@
 .task-run-modal-error-title { margin: 0 0 4px; font-weight: 650; }
 .task-run-modal-error-hint { margin: 4px 0 0; color: var(--color-text-secondary); }
 .task-run-modal-error-code { margin: 8px 0 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--color-text-secondary); }
-.task-run-modal-error-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.task-run-modal-auth { display: inline-flex; margin-top: 12px; }
 .task-run-modal-network { margin: 12px 0 0; font-size: 12px; color: var(--color-warning); }
 
 .task-run-live { display: grid; gap: 16px; }

@@ -72,10 +72,14 @@ def page(browser):
         window.deferTask = null;
         window.failPoll = false;
         window.admissionStatus = 'pending';
+        window.admissionError = null;
         window.fetch = async (url, options = {}) => {
             const post = options.method === 'POST';
             const id = Number(String(url).match(/tasks\/(\d+)/)[1]);
             window.calls.push({url: String(url), post, key: post ? options.body.get('request_key') : null});
+            if (post && window.admissionError) {
+                return new Response(JSON.stringify(window.admissionError), {status: 409});
+            }
             if (post) {
                 const count = window.calls.filter(c => c.post && c.url === String(url)).length;
                 const runId = id * 10 + count - 1;
@@ -124,6 +128,35 @@ def test_live_control_opens_progress_and_terminal_launch_gets_a_new_key(page):
     page.wait_for_function("calls.filter(c => c.post).length === 2")
     keys = page.evaluate("calls.filter(c => c.post).map(c => c.key)")
     assert keys[0] != keys[1]
+
+
+def test_error_actions_live_in_the_footer_and_authorization_is_linked_in_the_body(page):
+    page.evaluate("""() => {
+            admissionError = {
+                ok: false, code: 'reauth_required',
+                title: 'Нужно заново подключить доступ к источнику',
+                message: 'Сохранённая авторизация истекла, поэтому запуск не начат.',
+                hint: 'Сохранённая авторизация истекла. Откройте задачу и обновите подключение источника.',
+                auth_url: '/web/settings?tab=connections', auth_label: 'Обновить подключение',
+                task_url: '/web/tasks/1',
+            };
+        }""")
+    submit(page, 1)
+    page.wait_for_function("document.querySelector('.task-run-modal-error') !== null")
+    body = page.locator("[data-task-run-modal-body]")
+    footer = page.locator(".task-run-modal-foot")
+
+    assert body.get_by_role("link", name="Открыть задачу").count() == 0
+    assert body.get_by_role("button", name="Повторить").count() == 0
+    assert body.get_by_role("link", name="Обновить подключение").count() == 1
+    assert footer.get_by_role("link", name="Открыть задачу").count() == 1
+    assert footer.get_by_role("button", name="Повторить").count() == 1
+    assert footer.get_by_role("button", name="Свернуть").count() == 1
+
+    page.evaluate("admissionError = null")
+    footer.get_by_role("button", name="Повторить").click()
+    page.wait_for_function("calls.filter(c => c.post).length === 2")
+    page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 11')")
 
 
 def test_second_run_keeps_the_first_background_completion_toast(page):

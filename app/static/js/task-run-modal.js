@@ -6,6 +6,7 @@
     const body = modal.querySelector("[data-task-run-modal-body]");
     const title = modal.querySelector("[data-task-run-modal-title]");
     const taskLink = modal.querySelector("[data-task-run-task-link]");
+    const retryButton = modal.querySelector("[data-task-run-retry]");
     const toasts = document.querySelector("[data-task-run-toasts]");
     const POLL_OPEN = 3000;
     const POLL_BACKGROUND = 5000;
@@ -32,6 +33,11 @@
         if (modal.open) modal.close();
     }
 
+    function setRetry(callback) {
+        retryButton.hidden = typeof callback !== "function";
+        retryButton.onclick = typeof callback === "function" ? callback : null;
+    }
+
     function toast(tone, heading, message) {
         if (!toasts) return;
         const card = document.createElement("div");
@@ -51,6 +57,7 @@
     }
 
     function showLoading() {
+        setRetry(null);
         body.replaceChildren();
         const row = document.createElement("p");
         row.className = "task-run-modal-loading";
@@ -59,6 +66,7 @@
     }
 
     function showError(payload, retry) {
+        setRetry(retry);
         body.replaceChildren();
         const box = document.createElement("section");
         box.className = "task-run-modal-error";
@@ -67,20 +75,13 @@
         if (payload.message) box.append(text("p", payload.message));
         if (payload.hint) box.append(text("p", payload.hint, "task-run-modal-error-hint"));
         if (payload.code) box.append(text("p", `Код: ${payload.code}`, "task-run-modal-error-code"));
-        const actions = document.createElement("div");
-        actions.className = "task-run-modal-error-actions";
-        if (payload.task_url) {
-            const link = text("a", "Открыть задачу", "ui-control");
-            link.href = payload.task_url;
-            actions.append(link);
+        if (payload.auth_url) {
+            const link = text("a", payload.auth_label || "Перейти к подключениям", "ui-control task-run-modal-auth");
+            link.href = payload.auth_url;
+            link.target = "_blank";
+            link.rel = "noopener";
+            box.append(link);
         }
-        if (retry) {
-            const again = text("button", "Повторить", "ui-button");
-            again.type = "button";
-            again.addEventListener("click", retry);
-            actions.append(again);
-        }
-        box.append(actions);
         body.append(box);
     }
 
@@ -183,6 +184,7 @@
     function showWatch(watched) {
         selection += 1;
         current = watched;
+        setRetry(null);
         openModal(watched.taskTitle);
         taskLink.href = watched.taskUrl;
         if (watched.data) renderStatus(watched);

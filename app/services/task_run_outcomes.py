@@ -15,7 +15,7 @@ from typing import Any
 CODE_MESSAGES: dict[str, tuple[str, str]] = {
     "reauth_required": (
         "Нужно заново подключить доступ к источнику",
-        "Сохранённая авторизация истекла. Откройте задачу и обновите подключение источника.",
+        "Сохранённая авторизация истекла. Обновите подключение источника.",
     ),
     "task_authorization_lost": (
         "Потерян доступ к задаче или источнику",
@@ -75,6 +75,16 @@ CODE_MESSAGES: dict[str, tuple[str, str]] = {
 }
 
 _LIVE = {"pending", "running"}
+AUTH_RECONNECT_CODES = frozenset({"reauth_required", "task_authorization_lost"})
+AUTH_RECONNECT_URL = "/web/settings?tab=connections"
+AUTH_RECONNECT_LABEL = "Обновить подключение"
+
+
+def auth_reconnect(code: str | None) -> dict[str, str] | None:
+    """One safe link for codes that need a renewed source authorization."""
+    if code not in AUTH_RECONNECT_CODES:
+        return None
+    return {"auth_url": AUTH_RECONNECT_URL, "auth_label": AUTH_RECONNECT_LABEL}
 
 
 def _steps(result: dict[str, Any]) -> tuple[int, int, int]:
@@ -152,13 +162,15 @@ def run_outcome(run: Any) -> dict[str, Any]:
         counts.append({"label": "Шагов с ограничениями", "value": unavailable})
     if processed:
         counts.append({"label": "Обработано записей", "value": processed})
-    return {
+    outcome = {
         "tone": "error" if status == "failed" else "warning",
         "title": title,
         "message": "Запуск завершился без подтверждённого результата." if status != "failed" else "",
         "hint": hint,
         "counts": counts,
     }
+    outcome.update(auth_reconnect(code) or {})
+    return outcome
 
 
 def notification_summary(task_title: str, run: Any) -> tuple[str, str, str]:

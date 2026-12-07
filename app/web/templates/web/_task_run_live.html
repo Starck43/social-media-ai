@@ -17,6 +17,7 @@
         <p class="task-run-live-outcome-title">{{ outcome.title }}</p>
         {% if outcome.message %}<p>{{ outcome.message }}</p>{% endif %}
         {% if outcome.hint %}<p class="task-run-live-hint">{{ outcome.hint }}</p>{% endif %}
+        {% if outcome.auth_url %}<p><a class="ui-control" href="{{ outcome.auth_url }}" target="_blank" rel="noopener">{{ outcome.auth_label or 'Обновить подключение' }}</a></p>{% endif %}
         {% if outcome.counts %}
         <dl class="task-run-live-counts">
             {% for row in outcome.counts %}<div><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></div>{% endfor %}

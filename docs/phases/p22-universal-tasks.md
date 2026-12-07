@@ -70,3 +70,5 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 48. [P22-T48 — Source management from settings and the task wizard](../audit/p22/p22-t48.md). DONE 2026-12-07 at `89c318fd` (source `96aec2ec`). Wizard and settings source dialogs, explicit linked tasks, VK authorization.
 
 49. [P22-T49 — Group dashboard runs, explain waiting and retry scenarios](../audit/p22/p22-t49.md). DONE 2026-12-06 at `ac04ec91` (source `28336c7a`, PR [#565](https://github.com/Starck43/social-media-ai/pull/565)). Grouping before limit, truthful waiting/retry UI and safe pending-run replacement.
+
+50. [P22-T50 — Finish the task dialog/run split and the admin console links](../tasks/p22-t50.md) — active.

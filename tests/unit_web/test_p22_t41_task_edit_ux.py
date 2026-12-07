@@ -159,10 +159,10 @@ def test_p22_t41_pills_header_tabs_manage_content_and_scenario_display():
     assert 'data-pill-field="visibility"' in html and "task-hub-visibility" in html
     assert 'role="listbox"' in html
 
-    # Tabs: Управление, Редактировать, Перейти в диалог; no Поручить агенту on existing task
+    # Tabs: Управление, Редактировать, Чат с агентом; no Поручить агенту on existing task
     assert 'data-hub-tab-btn="manage"' in html
     assert 'data-hub-tab-btn="edit"' in html
-    assert "Перейти в диалог" in html
+    assert "Чат с агентом" in html
     assert 'href="/web/chat?conversation=task:9"' in html
     assert "Поручить агенту" not in html
 
@@ -209,7 +209,7 @@ def test_p22_t41_pills_header_tabs_manage_content_and_scenario_display():
     assert "task-schedule-builder" in edit_sc
     # Concise preset labels (changed 2026-12-06 with the shared schedule builder).
     assert "Ежедневно 09:00" in edit_sc and "Еженедельно (Пн)" in edit_sc and "Каждые 6 ч" in edit_sc
-    assert "Запустить сейчас" in html_sc
+    assert "Выполнить сейчас" in html_sc
 
     # 3. setup_saved=True offers 3 options: Return to editing, Close, Run
     ctx_saved = _detail_ctx(has_scenario=True)

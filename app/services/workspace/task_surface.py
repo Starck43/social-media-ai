@@ -619,7 +619,7 @@ async def canonical_task_actions(task_id, *, perms=None, boundary="cloud"):
         ):
             actions.append({"reference": "delete", "label": "Удалить", "confirmation_required": True})
         # Two separate offers, and they must not be merged:
-        # - «Перейти в диалог» — any open task has a conversation.
+        # - «Чат с агентом» — any open task has a conversation.
         # - «Поручить агенту» — handing over the execution needs a scenario to
         #   execute; without one the button has no work behind it.
         chat = await task_chat_service.open_task_chat(task.id, session=session)
@@ -627,7 +627,7 @@ async def canonical_task_actions(task_id, *, perms=None, boundary="cloud"):
             actions.append(
                 {
                     "reference": "open_task_chat",
-                    "label": "Перейти в диалог",
+                    "label": "Чат с агентом",
                     "conversation": f"task:{task.id}",
                     "href": f"/web/chat?conversation=task:{task.id}",
                 }

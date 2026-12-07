@@ -72,7 +72,7 @@ async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, 
             "/web/tasks/new", data={"_csrf": "test-form-token", "title": "Synthetic monitoring"}
         )
         assert created.status_code == 303
-        target = created.headers["location"]
+        target = created.headers["location"].split("?", 1)[0]
         task_id = int(target.rsplit("/", 1)[1])
         assert await _state(task_id) == (0, 0, None)
 
@@ -97,7 +97,7 @@ async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, 
         reopened = await editor_client.get(editor)
         assert reopened.status_code == 200 and "example\nsecond" in reopened.text
         detail = await editor_client.get(target)
-        assert detail.status_code == 200 and "Запустить сейчас" in detail.text
+        assert detail.status_code == 200 and "Выполнить сейчас" in detail.text
         run = await editor_client.post(
             f"{target}/run",
             data={"_csrf": "test-form-token", "expected_revision": "1", "request_key": "editor-manual"},
@@ -105,7 +105,7 @@ async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, 
         assert run.status_code == 303
         revisions, runs, after = await _state(task_id)
         assert (revisions, runs, after.next_due_at) == (1, 1, trigger.next_due_at)
-        assert (await task_service.get(task_id)).status == "todo"
+        assert (await task_service.get(task_id)).status == "in_progress"
 
 
 async def test_create_preview_rolls_back_invalid_task_and_keeps_draft(workspace, vk_sources, editor_client):
@@ -289,3 +289,54 @@ async def test_published_phrases_filter_existing_post_references(workspace, vk_s
     with workspace.scope():
         result = await api.run_results(receipt.run_id)
         assert result["items"] == [{"kind": "collected", "id": expected.id, "source_id": source_id}]
+
+
+def _browser_form(html: str) -> dict[str, list[str]]:
+    """Rebuild the submission a browser would send for the wizard form."""
+    from bs4 import BeautifulSoup
+
+    form = BeautifulSoup(html, "html.parser").select_one("form[data-task-editor]")
+    assert form is not None
+    data: dict[str, list[str]] = {}
+    for element in form.select("input[name], select[name], textarea[name]"):
+        name = element.get("name")
+        if not name or element.has_attr("disabled"):
+            continue
+        if element.name == "input":
+            kind = (element.get("type") or "text").lower()
+            if kind in {"checkbox", "radio"}:
+                if not element.has_attr("checked"):
+                    continue
+                value = element.get("value", "on")
+            elif kind in {"submit", "button", "file"}:
+                continue
+            else:
+                value = element.get("value", "")
+        elif element.name == "select":
+            option = element.select_one("option[selected]") or element.select_one("option")
+            value = option.get("value", "") if option else ""
+        else:
+            value = element.get_text()
+        data.setdefault(name, []).append(value)
+    return data
+
+
+async def test_review_step_republishes_the_previewed_plan(workspace, vk_sources, editor_client):
+    """The review form must round-trip every field: a lost source type invalidates the token."""
+    own, _ = vk_sources
+    with workspace.scope():
+        created = await editor_client.post("/web/tasks/new", data={"_csrf": "test-form-token", "title": "Synthetic"})
+        assert created.status_code == 303
+        target = created.headers["location"].split("?", 1)[0]
+        editor = f"{target}/automation"
+        preview_data = {name: [value] for name, value in _preview_form(own, expected_version="1").items()}
+        # The wizard submits the checked chips in DOM order; the last one is «Пользователь».
+        preview_data["source_types"] = ["group", "public", "page", "search", "user"]
+        preview_data["window_type"] = [""]
+        preview = await editor_client.post(editor, data=preview_data)
+        assert preview.status_code == 200 and 'data-task-step="review"' in preview.text
+        publish_data = _browser_form(preview.text)
+        publish_data["intent"] = "publish"
+        publish = await editor_client.post(editor, data=publish_data)
+        assert "Параметры изменились или подтверждение устарело" not in publish.text
+        assert publish.status_code == 303

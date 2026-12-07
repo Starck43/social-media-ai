@@ -41,6 +41,25 @@ def _is_embedded(request: Request, form=None) -> bool:
     return (getattr(request, "query_params", None) or {}).get("embedded") == "1"
 
 
+def _form_values(form) -> dict:
+    """Re-render submitted values without collapsing repeated fields.
+
+    The wizard submits several `source_types` (and can submit several
+    `source_ids`); `dict(form)` keeps only the last value, so a re-rendered step
+    would silently drop the rest. The plan built from that form differs from the
+    previewed one, and the confirmation token no longer matches.
+    """
+    if form is None:
+        return {}
+    if not hasattr(form, "getlist"):
+        return dict(form)
+    values: dict = {}
+    for key in form.keys():
+        items = form.getlist(key)
+        values[key] = items if len(items) > 1 else items[0]
+    return values
+
+
 def _task_redirect(
     task_id: int,
     *,
@@ -190,7 +209,7 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
         "web/task_hub_detail.html",
         section="tasks",
         status_code=status,
-        form_values=dict(form or {}),
+        form_values=_form_values(form),
         form_error=error,
         edit_step=step,
         embedded_editor=query_params.get("embedded") == "1",
@@ -1198,7 +1217,7 @@ async def _render_create(
         raise HTTPException(422, "Invalid task source") from None
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
     options = await editor_options()
-    values = dict(form or {})
+    values = _form_values(form)
     selected = list(form.getlist("source_ids") if hasattr(form, "getlist") else values.get("source_ids", []))
     source = next((source for source in options["sources"] if source["id"] == source_id), None)
     if source and not context:

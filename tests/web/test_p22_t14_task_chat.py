@@ -428,7 +428,7 @@ async def test_task_surface_separates_the_dialog_from_the_run(task_world, monkey
         surface = await canonical_task_actions(plain_id)
     dialogs = _refs(surface, "open_task_chat")
     assert len(dialogs) == 1, "an open task always has its conversation"
-    assert dialogs[0]["label"] == "Перейти в диалог"
+    assert dialogs[0]["label"] == "Чат с агентом"
     assert dialogs[0]["conversation"] == f"task:{plain_id}"
     assert dialogs[0]["href"] == f"/web/chat?conversation=task:{plain_id}"
     assert not _refs(surface, "delegate_task"), "nothing to execute without a scenario"

@@ -169,14 +169,14 @@ async def test_hydrated_task_list_and_card_gate_delegate_by_scenario_only(
             # Every open task shows its dialog; only a scenario shows «Поручить агенту»
             sched_detail = await p22_t40_client.get(f"/web/tasks/{sched_id}")
             assert sched_detail.status_code == 200
-            assert "Перейти в диалог" in sched_detail.text
+            assert "Чат с агентом" in sched_detail.text
             assert "Поручить агенту" not in sched_detail.text
             assert "Завершить задачу" in sched_detail.text
             assert "Удалить задачу" in sched_detail.text
 
             sc_detail = await p22_t40_client.get(f"/web/tasks/{sc_id}")
             assert sc_detail.status_code == 200
-            assert "Перейти в диалог" in sc_detail.text
+            assert "Чат с агентом" in sc_detail.text
             assert "Поручить агенту" in sc_detail.text
             assert "Завершить задачу" in sc_detail.text
             assert "Удалить задачу" in sc_detail.text

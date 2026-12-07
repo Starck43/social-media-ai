@@ -67,7 +67,7 @@ def _detail_ctx(*, has_scenario: bool = False, closed: bool = False, embedded: b
         actions.append(
             {
                 "reference": "open_task_chat",
-                "label": "Перейти в диалог",
+                "label": "Чат с агентом",
                 "conversation": "task:9",
                 "href": "/web/chat?conversation=task:9",
             }
@@ -119,7 +119,7 @@ def _detail_ctx(*, has_scenario: bool = False, closed: bool = False, embedded: b
 def test_task_edit_header_tabs_dissolved_manage_single_setup_and_conditional_agent():
     env = _templates()
 
-    # 1. Open existing task WITHOUT scenario -> #id in main heading, Управление + Редактировать + Перейти в диалог tabs
+    # 1. Open existing task WITHOUT scenario -> #id in main heading, Управление + Редактировать + Чат с агентом tabs
     html_no_scenario = env.get_template("web/task_hub_detail.html").render(**_detail_ctx(has_scenario=False))
     assert '<h1 id="page-heading">#9: Проверить отклики по рекламе</h1>' in html_no_scenario
     assert "task-drawer-heading" not in html_no_scenario
@@ -127,14 +127,14 @@ def test_task_edit_header_tabs_dissolved_manage_single_setup_and_conditional_age
     shell_start = html_no_scenario.split('aria-label="Карточка задачи">', 1)[1].lstrip()
     assert shell_start.startswith('<div class="task-drawer-tabs"')
 
-    # Redundant legacy links removed; single "Мастер настройки" + "Перейти в диалог" (no "Поручить агенту" on existing tasks)
+    # Redundant legacy links removed; single "Мастер настройки" + "Чат с агентом" (no "Поручить агенту" on existing tasks)
     assert "Источники, сценарий и расписание" not in html_no_scenario
     assert "Мастер настройки с агентом" not in html_no_scenario
     assert "Обсудить с агентом" not in html_no_scenario
     assert "Переключиться к агенту-помощнику" not in html_no_scenario
     assert 'href="/web/tasks/9/automation?step=type"' in html_no_scenario
     assert "Мастер настройки" in html_no_scenario
-    assert "Перейти в диалог" in html_no_scenario
+    assert "Чат с агентом" in html_no_scenario
     assert "Поручить агенту" not in html_no_scenario
 
     # Item 6: no ui-card on full-container task-editor--panel
@@ -152,7 +152,7 @@ def test_task_edit_header_tabs_dissolved_manage_single_setup_and_conditional_age
     # 2. A task WITH scenario is exactly what may be delegated; the dialog stays.
     html_with_scenario = env.get_template("web/task_hub_detail.html").render(**_detail_ctx(has_scenario=True))
     assert "Поручить агенту" in html_with_scenario
-    assert "Перейти в диалог" in html_with_scenario
+    assert "Чат с агентом" in html_with_scenario
     assert 'data-hub-tab-btn="agent"' not in html_with_scenario
     assert 'action="/web/tasks/9/close/preview"' in html_with_scenario
     assert 'action="/web/tasks/9/delete/preview"' in html_with_scenario
@@ -164,7 +164,7 @@ def test_task_edit_header_tabs_dissolved_manage_single_setup_and_conditional_age
     new_ctx["task"]["description"] = ""
     html_new_assist = env.get_template("web/task_hub_detail.html").render(**new_ctx)
     assert "Поручить агенту" not in html_new_assist
-    assert "Перейти в диалог" in html_new_assist
+    assert "Чат с агентом" in html_new_assist
 
     # 2c. Non-editable viewer defaults to manage tab and hides edit summary pane
     ro_ctx = _detail_ctx(has_scenario=False)
@@ -221,7 +221,7 @@ def test_task_list_title_opens_full_container_and_scenario_hides_list_delegate()
     assert 'data-task-edit-href="/web/tasks/11?edit=1#task-editor-summary"' in html
     # Only the task WITH a scenario gets «Поручить агенту»; both have a dialog.
     assert html.count("Поручить агенту") == 1
-    assert html.count("Перейти в диалог") == 2
+    assert html.count("Чат с агентом") == 2
 
 
 @pytest.mark.asyncio

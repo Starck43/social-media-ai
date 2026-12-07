@@ -13,6 +13,9 @@
 {% set can_show_agent = (delegation is not none) and is_new_assist %}
 {% set can_delegate_run = delegation is not none %}
 {% set can_open_dialog = dialog is not none %}
+{# The wizard and the agent are onboarding offers: once the task is configured and its
+   scenario is connected, editing continues in the card instead. #}
+{% set needs_setup = not (plan_values and has_scenario) %}
 {% set values = form_values | default({}, true) %}
 {% set run_labels = {'pending':'В очереди', 'running':'Выполняется', 'done':'Выполнено', 'failed':'Ошибка', 'cancelled':'Отменено', 'unknown':'Результат требует проверки', 'skipped':'Пропущен'} %}
 {% set statuses = {'todo': 'Ожидает', 'in_progress': 'В работе'} %}
@@ -145,7 +148,7 @@
                href="{{ dialog.href or ('/web/chat?conversation=task:' ~ task.id) }}"
                target="_top"
                data-go-dialogue>
-                {{ icon('chat') }}<span>Перейти в диалог</span>
+                {{ icon('chat') }}<span>Чат с агентом</span>
             </a>
             {% endif %}
         </div>
@@ -251,7 +254,7 @@
                             <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
                             <input type="hidden" name="request_key" value="{{ run_key | default('') }}">
                             <input type="hidden" name="expected_revision" value="{{ run_action.revision | default('') }}">
-                            <button class="ui-button ui-button-primary" type="submit">{{ icon('zap') }}<span>Запустить сейчас</span></button>
+                            <button class="ui-button ui-button-primary" type="submit">{{ icon('zap') }}<span>Выполнить сейчас</span></button>
                         </form>
                         {% endif %}
 
@@ -561,7 +564,7 @@
                     </div>
                     {% endif %}
 
-                    {% if not plan_values.get('plan_readonly') %}
+                    {% if not plan_values.get('plan_readonly') and needs_setup %}
                     <div class="task-drawer-automation-actions">
                         <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step=type{% if embedded_editor %}&embedded=1{% endif %}">
                             {{ icon('sliders') }}<span>Мастер настройки</span>
@@ -584,6 +587,7 @@
                     <p class="task-editor-meta">
                         Подключите источники данных и сценарий анализа через мастер настройки. Настройка расписания появится после подключения сценария.
                     </p>
+                    {% if needs_setup %}
                     <div class="task-drawer-automation-actions">
                         <a class="ui-control" href="/web/tasks/{{ task.id }}/automation?step=type{% if embedded_editor %}&embedded=1{% endif %}">
                             {{ icon('sliders') }}<span>Мастер настройки</span>
@@ -594,6 +598,7 @@
                         </button>
                         {% endif %}
                     </div>
+                    {% endif %}
                     {% endif %}
                 </div>
 

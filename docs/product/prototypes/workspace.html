@@ -178,7 +178,7 @@ function setClosed(t,closed){
 }
 function tasks(){
  const list=visibleTasks()
- return '<div class="sectionhead"><div class="bar">'+['Список','Календарь'].map((v,i)=>'<button class="'+(Boolean(i)===calendarView?'on':'')+'" data-cmd="view:'+i+'">'+v+'</button>').join('')+'</div><label class="inline">Показать <select id="scope">'+options(['Все','Мои','Команда'],scope)+'</select></label></div><div class="filters">'+filterNames.map(f=>'<button aria-pressed="'+(f==='Все'?activeFilters.size===0:activeFilters.has(f))+'" data-cmd="filter:'+f+'">'+f+'</button>').join('')+'</div>'+(calendarView?calendar(list):'<section class="panel"><div class="sectionhead"><h2>'+(activeFilters.size?Array.from(activeFilters).join(' · '):'Все задачи')+'</h2><small>'+list.length+'</small></div>'+list.map(t=>'<div class="row"><div class="grow"><button class="title" data-cmd="task:'+t.id+'">'+esc(t.title)+'</button><small class="meta">'+esc(t.owner)+' · '+esc(processing(t)||'Без автоматизации')+'</small><div class="tags">'+chips(t)+'</div></div>'+(!t.closed&&runnable(t)?btn('Запустить сейчас','run:'+t.id):'')+delegateButton(t)+closeButton(t)+'</div>').join('')+(list.length?'':'<p class="empty">Задач с такими условиями нет.</p>')+'</section>')
+ return '<div class="sectionhead"><div class="bar">'+['Список','Календарь'].map((v,i)=>'<button class="'+(Boolean(i)===calendarView?'on':'')+'" data-cmd="view:'+i+'">'+v+'</button>').join('')+'</div><label class="inline">Показать <select id="scope">'+options(['Все','Мои','Команда'],scope)+'</select></label></div><div class="filters">'+filterNames.map(f=>'<button aria-pressed="'+(f==='Все'?activeFilters.size===0:activeFilters.has(f))+'" data-cmd="filter:'+f+'">'+f+'</button>').join('')+'</div>'+(calendarView?calendar(list):'<section class="panel"><div class="sectionhead"><h2>'+(activeFilters.size?Array.from(activeFilters).join(' · '):'Все задачи')+'</h2><small>'+list.length+'</small></div>'+list.map(t=>'<div class="row"><div class="grow"><button class="title" data-cmd="task:'+t.id+'">'+esc(t.title)+'</button><small class="meta">'+esc(t.owner)+' · '+esc(processing(t)||'Без автоматизации')+'</small><div class="tags">'+chips(t)+'</div></div>'+(!t.closed&&runnable(t)?btn('Выполнить сейчас','run:'+t.id):'')+delegateButton(t)+closeButton(t)+'</div>').join('')+(list.length?'':'<p class="empty">Задач с такими условиями нет.</p>')+'</section>')
 }
 const threads = [
  {id:1,name:'Анна Миронова',org:'Линия',channel:'Почта',time:'09:05',subject:'Стоимость комплектации',text:'Доброе утро! Успеете прислать два варианта предложения до обеда?',history:'Направлю варианты после расчёта стоимости.'},
@@ -414,7 +414,7 @@ function detail(t){
  show('Карточка задачи','<div class="tags">'+chips(t)+'</div><label for="quick-title">Название</label><input id="quick-title" required maxlength="160" data-quick="title" data-id="'+t.id+'" value="'+esc(t.title)+'"><label for="quick-note">Описание</label><textarea id="quick-note" rows="4" data-quick="note" data-id="'+t.id+'">'+esc(t.note||'')+'</textarea><small class="meta">Название и описание сохраняются при выходе из поля.</small><p class="meta">Исполнитель · '+esc(t.owner)+'</p>'+
   (runnable(t)?'<div class="evidence"><b>Источники данных</b><p>'+esc(sourceSummary(t))+'</p><small>'+esc(t.scenario?'Сценарий · '+t.scenario:'Только сбор данных')+'</small>'+(withPlatform(t)?'<p class="meta">'+esc(platformSummary(t))+'</p>':'')+'</div>':'')+
   (source?'<div class="evidence"><b>'+(t.commitment?'Договорённость с клиентом':'Источник')+'</b><p>'+source.name+' · '+source.channel+'</p>'+btn('Открыть переписку','thread:'+source.id)+'</div>':'')+
-  '<div class="actions">'+btn('Изменить задачу','edit:'+t.id,true)+taskActions(t)+(!t.closed&&runnable(t)?btn('Запустить сейчас','run:'+t.id):'')+(t.id===3&&pending()?btn('Согласовать','review'):'')+closeButton(t)+'</div>',true)
+  '<div class="actions">'+btn('Изменить задачу','edit:'+t.id,true)+taskActions(t)+(!t.closed&&runnable(t)?btn('Выполнить сейчас','run:'+t.id):'')+(t.id===3&&pending()?btn('Согласовать','review'):'')+closeButton(t)+'</div>',true)
  currentPanel=()=>detail(t)
 }
 function act(cmd){
@@ -452,7 +452,7 @@ function act(cmd){
  case 'confirmClose': returnPath=[];setClosed(t,true);break
  case 'run':
   if(t.sources?.includes('tg')&&tgNeedsLogin){resumeAfterAuth=()=>detail(t);show('Требуется вход в Telegram','<p>Обновите подключение и повторите запуск.</p>'+btn('Войти повторно','auth'));break}
-  show('Запустить сейчас?', '<p>'+esc(t.title)+'</p><p>'+esc(processing(t))+(t.repeat?' · следующий запуск по расписанию сохранится.':'.')+'</p>'+btn('Запустить','confirmRun:'+id,true));break
+  show('Выполнить сейчас?', '<p>'+esc(t.title)+'</p><p>'+esc(processing(t))+(t.repeat?' · следующий запуск по расписанию сохранится.':'.')+'</p>'+btn('Запустить','confirmRun:'+id,true));break
  case 'confirmRun':
   runs.unshift({task:id,title:t.title,source:sourceSummary(t),scenario:t.scenario,status:'Выполнено',detail:'Ручной запуск · деморезультат',scheduled:false,stamp:new Date()})
   render();show('Выполнено','<p>'+esc(t.title)+' · деморезультат ручного запуска</p>'+btn('К задаче','task:'+id));break

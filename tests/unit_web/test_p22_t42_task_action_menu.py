@@ -45,7 +45,7 @@ def test_task_action_menu_uses_scenario_run_or_agent_delegation():
     manual_html = _render_task_card(_task(has_scenario=False))
 
     # No scenario: the dialog is offered, the run is not.
-    assert "Перейти в диалог" in manual_html
+    assert "Чат с агентом" in manual_html
     assert "Поручить агенту" not in manual_html
     assert 'href="/web/chat?conversation=task:41"' in manual_html
     assert "data-task-chat-open" in manual_html
@@ -60,7 +60,7 @@ def test_task_action_menu_uses_scenario_run_or_agent_delegation():
     # A scenario is exactly what may be executed and delegated.
     assert "Выполнить сейчас" in scenario_html
     assert "Поручить агенту" in scenario_html
-    assert "Перейти в диалог" in scenario_html
+    assert "Чат с агентом" in scenario_html
     assert 'action="/web/tasks/42/run"' in scenario_html
     assert 'class="task-hub-inline-form" data-task-run-form' in scenario_html
     assert 'name="expected_revision" value="7"' in scenario_html

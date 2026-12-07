@@ -88,6 +88,8 @@ def test_source_and_scenario_pages_point_to_their_next_setup_step():
     assert "{% if usage is not none or (canonical_create and not create and scenario_id) %}" in scenario
     assert "{% if canonical_create and draft.is_active %}" in scenario
     assert "/web/tasks/new?scenario_id=" in scenario
+    assert "{% elif canonical_create %}" in scenario
+    assert "can_create_tasks" not in scenario
     assert "Активируйте сценарий, чтобы создать задачу по нему." in scenario
 
 

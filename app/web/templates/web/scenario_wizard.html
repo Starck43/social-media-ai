@@ -44,7 +44,7 @@
             </div>
             {% if canonical_create and draft.is_active %}
             <a href="/web/tasks/new?scenario_id={{ scenario_id }}" class="rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-medium text-slate-950 hover:bg-cyan-400">Создать задачу с этим сценарием</a>
-            {% elif canonical_create or can_create_tasks %}
+            {% elif canonical_create %}
             <span class="text-xs text-amber-800 dark:text-amber-300">Активируйте сценарий, чтобы создать задачу по нему.</span>
             {% endif %}
         </div>

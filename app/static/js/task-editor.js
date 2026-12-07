@@ -226,6 +226,14 @@
 
         function updateChoices() {
             const platform = value("platform");
+            // The source dialog is filtered by the platform the operator just
+            // chose, not by the server-rendered default.
+            const sourcesDialog = form.querySelector("[data-sources-dialog-open]");
+            if (sourcesDialog && platform) {
+                const dialogUrl = new URL(sourcesDialog.dataset.sourcesDialogUrl, window.location.origin);
+                dialogUrl.searchParams.set("platform", platform);
+                sourcesDialog.dataset.sourcesDialogUrl = dialogUrl.pathname + dialogUrl.search;
+            }
             let visibleSources = 0;
             for (const choice of sourceChoices) {
                 const input = choice.querySelector("input");

@@ -284,3 +284,43 @@ def test_detail_backend_does_not_use_the_all_active_fallback() -> None:
     # The source-detail read path must be the one that opts out, not a copy.
     detail = sources.split("async def _source_detail_data", 1)[1].split("@router.get", 1)[0]
     assert "include_all_active=False" in detail
+
+
+def _automation_context(platform: str) -> dict:
+    return dict(
+        values={"platform": platform},
+        task_type="social",
+        editing_task=False,
+        compose_editor=False,
+        automation={
+            "platforms": {"vk": "VK", "telegram": "Telegram"},
+            "sources": [],
+            "scenarios": [],
+            "can_digest": True,
+            "can_create_scenario": False,
+            "connections": [],
+        },
+        selected_sources=[],
+        timezone_name="Europe/Moscow",
+        plan_preview=None,
+        return_href="/web/tasks/new",
+        embedded_editor=False,
+        human_fields=False,
+    )
+
+
+def test_wizard_dialog_url_carries_the_platform_that_opened_it(env: Environment) -> None:
+    """A Telegram wizard must not fall back to the first platform in the dict."""
+    telegram = env.get_template("web/_task_editor_automation.html").render(**_automation_context("telegram"))
+    trigger = telegram.split("data-sources-dialog-open", 1)[1].split("</button>", 1)[0]
+    assert "platform=telegram" in trigger
+    assert "platform=vk" not in trigger
+
+
+def test_wizard_script_retargets_the_source_dialog_on_platform_change() -> None:
+    """The radio is client state: the open handler needs the current platform."""
+    js = (ROOT / "app/static/js/task-editor.js").read_text()
+    assert "// The source dialog is filtered" in js.split("function updateChoices()", 1)[1]
+    block = js.split("// The source dialog is filtered", 1)[1].split("let visibleSources", 1)[0]
+    assert "data-sources-dialog-open" in block
+    assert 'searchParams.set("platform", platform)' in block

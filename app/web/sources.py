@@ -596,6 +596,7 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
     can_view_tasks = perms_can(request, "agenttask", "view")
     schedules = []
     task_models = []
+    readiness_tasks = []
     effective_schedules = {}
     if can_view_tasks:
         task_manager = AgentTaskManager()
@@ -608,8 +609,16 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
                 source_is_active=source.is_active,
                 include_all_active=False,
             )
+            # Readiness answers "will collection run?", so it must also see the
+            # tasks that collect every active source without an explicit link.
+            readiness_tasks = await task_manager.for_source(
+                source.id,
+                source.tenant_id,
+                source_is_active=source.is_active,
+                include_all_active=True,
+            )
             workspace_active_source_ids = await task_manager.get_workspace_active_source_ids()
-            effective_schedules = await task_manager.effective_active_map(task_models, workspace_active_source_ids)
+            effective_schedules = await task_manager.effective_active_map(readiness_tasks, workspace_active_source_ids)
         schedules = [_schedule_view(task, effective_schedules.get(task.id, False)) for task in task_models]
     # Keep detail and list deletion hints on the same batched dependency query.
     lane_tasks = {}
@@ -621,7 +630,7 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
     delete_blocker = (await _delete_blockers([source], lane_tasks)).get(source.id)
     is_ready, readiness_hint = await _readiness(
         source,
-        task_models if can_view_tasks else None,
+        readiness_tasks if can_view_tasks else None,
         effective_schedules if can_view_tasks else None,
     )
 

@@ -897,3 +897,78 @@ async def test_the_freshness_signal_is_hidden_without_source_view(monkeypatch):
         if source is not None:
             await _drop_source(source.id)
         await _drop(user, tenant_id)
+
+
+async def _platform_id(db_value: str) -> int:
+    for platform in await Platform.objects.filter(is_active=True):
+        if platform.platform_type.db_value == db_value:
+            return platform.id
+    raise AssertionError(f"the test database seeds the {db_value} platform")
+
+
+async def _source_on_platform(tenant_id: int, name: str, db_value: str) -> Source:
+    from app.core.permissions import service_permission_scope
+    from app.types import SourceType
+
+    platform_id = await _platform_id(db_value)
+    with tenant_scope(tenant_id), service_permission_scope("source", "create"):
+        return await Source.objects.create(
+            tenant_id=tenant_id,
+            platform_id=platform_id,
+            name=name,
+            external_id=_name("dialog-ext"),
+            source_type=SourceType.GROUP,
+            is_active=True,
+        )
+
+
+async def test_the_wizard_dialog_route_filters_by_the_requested_platform():
+    """The wizard URL is the filter: the fragment never lists another platform."""
+    client = await _client()
+    user, tenant_id = await _register(client, "SrcDialog")
+    vk = telegram = None
+    try:
+        await _login(client, user.username)
+        vk = await _source_on_platform(tenant_id, _name("dialog-vk"), "vk")
+        telegram = await _source_on_platform(tenant_id, _name("dialog-tg"), "telegram")
+
+        page = await client.get("/web/sources/dialog?platform=telegram")
+
+        assert page.status_code == 200
+        assert telegram.name in page.text
+        assert vk.name not in page.text
+        assert "Источники выбранной платформы (Telegram)" in page.text
+        assert 'name="return_to" value="/web/sources/dialog?platform=telegram"' in page.text
+        # The fragment is the compact modal body, not the standalone page.
+        assert 'id="sources-dialog-table"' in page.text
+        assert "Создан" not in page.text
+    finally:
+        for source in (vk, telegram):
+            if source is not None:
+                await _drop_source(source.id)
+        await _drop(user, tenant_id)
+
+
+async def test_settings_sources_tab_lists_every_source_newest_first():
+    """Settings owns the full list: both platforms, newest row first."""
+    client = await _client()
+    user, tenant_id = await _register(client, "SrcSettings")
+    older = newer = None
+    try:
+        await _login(client, user.username)
+        older = await _source_on_platform(tenant_id, _name("settings-vk"), "vk")
+        newer = await _source_on_platform(tenant_id, _name("settings-tg"), "telegram")
+
+        page = await client.get("/web/settings?tab=sources")
+
+        assert page.status_code == 200
+        assert older.name in page.text and newer.name in page.text
+        assert page.text.index(newer.name) < page.text.index(older.name)
+        assert f'data-source-dialog-url="/web/sources/{newer.id}/dialog"' in page.text
+        assert f'action="/web/sources/{newer.id}/delete"' in page.text
+        assert 'name="return_to" value="/web/settings?tab=sources"' in page.text
+    finally:
+        for source in (older, newer):
+            if source is not None:
+                await _drop_source(source.id)
+        await _drop(user, tenant_id)

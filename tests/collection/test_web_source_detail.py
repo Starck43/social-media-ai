@@ -456,3 +456,45 @@ async def test_source_name_is_text_in_list_detail_title_dialog_and_input(read_on
         if member is not None:
             await User.objects.delete_user(member.id)
         await _drop(owner, tenant_id)
+
+
+async def test_readiness_counts_a_task_that_collects_every_active_source() -> None:
+    """The diagnostic must not call a collected source orphaned.
+
+    «Связанные с источником задачи» stays explicit-only, but readiness answers
+    "will collection run?" — a source-based task with no explicit links collects
+    every active source, so it silently runs this one.
+    """
+    external_id = secrets.token_hex(6)
+    source_id = task_id = None
+    async with await _client() as client:
+        user, tenant_id = await _register(client, "SrcAllActive")
+        try:
+            from app.core.permissions import service_permission_scope
+
+            await _login(client, user.username)
+            source = await _make_source(tenant_id, _name("all-active-source"), external_id)
+            source_id = source.id
+            with tenant_scope(tenant_id), service_permission_scope("agenttask", "create"):
+                task = await AgentTask.objects.create(
+                    tenant_id=tenant_id,
+                    name=_name("all-active-task"),
+                    job_type="collect",
+                    cron_expr="0 9 * * *",
+                    payload={},
+                )
+            task_id = task.id
+
+            page = await client.get(f"/web/sources/{source_id}")
+
+            assert page.status_code == 200
+            assert "Ни одна задача не ссылается на этот источник" not in page.text
+            assert "Задач, в которых указан этот источник, пока нет." in page.text
+        finally:
+            if task_id is not None:
+                with tenant_scope(bypass=True):
+                    await AgentTask.objects.delete(id=task_id)
+            if source_id is not None:
+                with tenant_scope(bypass=True):
+                    await Source.objects.delete(id=source_id)
+            await _drop(user, tenant_id)

@@ -242,7 +242,7 @@
                             <span class="today-plan-time">{{ item.get('time_label') or '—' }}</span>
                             <div class="today-row-body">
                                 <div class="flex flex-wrap items-center gap-2">
-                                    <a href="{{ item.href }}" class="today-row-title{% if item.get('is_done') %} today-done-title{% endif %}" {% if item.kind == 'external_task' %}target="_blank" rel="noopener noreferrer"{% endif %}>{{ item.title }}</a>
+                                    <a href="{{ item.href }}" class="today-row-title{% if item.get('is_done') %} today-done-title{% endif %}">{{ item.title }}</a>
                                     {% if item.stale_or_unavailable and item.marker_label %}
                                     <span data-today-stale-marker class="today-inline-badge today-inline-badge-warn">{{ icon('alert', 'today-inline-badge-icon') }}<span>{{ item.marker_label }}</span></span>
                                     {% endif %}
@@ -253,7 +253,7 @@
                                 {% if item.summary %}<p class="today-row-meta">{{ item.summary }}</p>{% endif %}
                             </div>
                             <div class="today-row-actions">
-                                <a href="{{ item.href }}" class="ui-button ui-button-small ui-button-quiet" {% if item.kind == 'external_task' %}target="_blank" rel="noopener noreferrer"{% endif %}>Открыть →</a>
+                                <a href="{{ item.href }}" class="ui-button ui-button-small ui-button-quiet">Открыть →</a>
                                 {{ render_item_state_controls(item, today, csrf) }}
                             </div>
                         </li>

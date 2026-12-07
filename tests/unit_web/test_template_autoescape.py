@@ -294,22 +294,6 @@ def test_source_detail_raw_cleanup_form_requires_admin_context(page_env):
     )
 
 
-@pytest.mark.parametrize("payload", PAYLOADS)
-def test_task_detail_links_to_standalone_editor_and_keeps_names_inert(page_env, payload):
-    rendered = page_env.get_template("web/task_detail.html").render(**context(payload))
-    parsed = Document(rendered)
-    assert_inert(parsed)
-    assert payload in "".join(parsed.text)
-    assert any(attrs.get("href") == "/tasks/5/edit" for attrs in parsed.elements("a"))
-    assert not any(attrs.get("name") == "name" for attrs in parsed.elements("input"))
-    assert not any(attrs.get("action") == "/tasks/5/edit" for attrs in parsed.elements("form"))
-    messages = [attrs["data-confirm"] for _, attrs in parsed.tags if "data-confirm" in attrs]
-    assert messages and any(payload in message for message in messages)
-    assert any(
-        attrs.get("name") == "_csrf" and attrs.get("value") == "csrf-fixture" for attrs in parsed.elements("input")
-    )
-
-
 @pytest.mark.parametrize("template", ["analytics_chains.html", "analytics_chain_detail.html"])
 @pytest.mark.parametrize("payload", PAYLOADS)
 def test_chain_names_are_data_not_alpine_code(page_env, template, payload):
@@ -330,33 +314,6 @@ def test_chain_names_are_data_not_alpine_code(page_env, template, payload):
     assert any(
         attrs.get("name") == "_csrf" and attrs.get("value") == "csrf-fixture" for attrs in parsed.elements("input")
     )
-
-
-@pytest.mark.parametrize("payload", PAYLOADS)
-def test_task_editor_json_roundtrips_without_script_breakout(page_env, payload):
-    ctx = context(payload)
-    ctx.update(is_superuser=True, filter_tenant_id=9)
-    rendered = page_env.get_template("web/task_edit.html").render(**ctx)
-    parsed = Document(rendered)
-    assert_inert(parsed)
-    scripts = parsed.elements("script")
-    inline_scripts = [script for script in scripts if "src" not in script]
-    external_scripts = [script.get("src") for script in scripts if "src" in script]
-    assert len(inline_scripts) == 1
-    assert external_scripts == ["/static/js/task-schedule.js"]
-    data = re.search(r"const TASK_EDIT = (.*);", rendered).group(1)
-    assert json.loads(data) == ctx["edit"]
-    inputs = parsed.elements("input")
-    assert any(attrs.get("x-model") == "editing.is_active" for attrs in inputs)
-    assert not any(attrs.get("x-model") in {"editing.force_refresh", "editing.force_reanalyze"} for attrs in inputs)
-    # Alpine renders one hidden `source_ids` input per selected id at runtime
-    # (x-for over `editing.source_ids`); statically the template carries the
-    # loop template plus the no-JS checkbox fallback with the same values.
-    assert 'name="source_ids" :value="sid"' in rendered
-    assert any(attrs.get("name") == "source_ids" and attrs.get("value") == "7" for attrs in inputs)
-    assert "const SOURCES = " in rendered
-    assert 'x-text="src.name"' in rendered
-    assert any(attrs.get("name") == "tenant_id" and attrs.get("value") == "9" for attrs in inputs)
 
 
 @pytest.mark.parametrize("payload", PAYLOADS)

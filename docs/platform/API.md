@@ -1928,3 +1928,30 @@ Each module card must name focused contract tests, source coverage gate,
 upgrade → downgrade → re-upgrade on exclusive `test_schema` with full inventory
 comparison and verified synthetic-record cleanup. Remote DB-exempt checks are
 not substitutes for the local DB/integration gate.
+
+
+## Web task and source surfaces
+
+The canonical task UI is `/web/tasks`, `/web/tasks/{id}`, `/web/tasks/new`
+and `/web/tasks/calendar`. Run receipts use `/web/tasks/{id}/run-history`
+and `/web/tasks/{id}/runs/{run_id}/status`; the shared progress macro renders
+both the live modal and history. Viewing the task hub requires planner-task
+VIEW permission; an agent-only viewer receives a terminal 403.
+
+The trailing-slash task list redirects to the hub. Historical agent-task
+`/web/tasks/{id}/edit` and `/web/tasks/?task_id={id}` links resolve the legacy
+namespace mapping before redirecting to the canonical editor; an unavailable
+mapping redirects to the hub. Retired task progress, old job-modal JSON,
+assignment-result forms are absent (404/405). Legacy mutation handlers are
+removed; unsupported operations remain subject to normal authorization and
+request validation.
+The bare web aliases remain supported through the intentional dual mount.
+API v1/v2 task and source contracts are unchanged.
+
+Source settings remain on `/web/sources`, source detail and their dialog
+variants. The unused source analysis-progress fragment, standalone analyze
+and toggle actions are retired; edit source settings or run a linked task.
+Single-source collect actions are also retired: collection runs through a task,
+not the source edit form. A collection-only task collects publications from its
+selected sources without an analysis scenario. Adding an analysis scenario
+requests the separate analysis stage. There is no direct source launch endpoint.

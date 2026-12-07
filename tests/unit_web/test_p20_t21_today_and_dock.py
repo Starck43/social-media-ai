@@ -318,7 +318,6 @@ def test_dock_and_page_templates_expose_context_and_suggestions():
         "app/web/templates/web/task_hub_detail.html",
         "app/web/templates/web/communications.html",
         "app/web/templates/web/analytics_detail.html",
-        "app/web/templates/web/contact_detail.html",
     ):
         src = (ROOT / tpl).read_text(encoding="utf-8")
         assert "data-object-context" in src, tpl

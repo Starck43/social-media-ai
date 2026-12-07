@@ -567,7 +567,6 @@ async def _wizard_page(request: Request, *, draft, create: bool, scenario_id: in
         create=create,
         scenario_id=scenario_id,
         usage=usage,
-        can_create_tasks=perms is not None and perms.can("agenttask", "create"),
         draft=draft,
         content_types=list(MediaType),
         analysis_types=list(AnalysisType),

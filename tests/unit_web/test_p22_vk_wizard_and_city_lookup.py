@@ -265,9 +265,6 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("/connections/vk/authorize", auto_tpl)
         self.assertIn('data.code === "population_auth_required"', js)
         self.assertIn('connect.href = "/connections/vk/authorize"', js)
-        progress_tpl = (ROOT / "app/web/templates/web/task_run_progress.html").read_text(encoding="utf-8")
-        self.assertIn('"/connections/vk/authorize"', progress_tpl)
-        self.assertIn('"population_auth_required"', progress_tpl)
 
     def test_no_raw_cron_or_search_everywhere_and_concise_task_schedules(self):
         auto_tpl = (ROOT / "app/web/templates/web/_task_editor_automation.html").read_text(encoding="utf-8")

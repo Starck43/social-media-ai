@@ -94,7 +94,6 @@ class SurfaceSeamTests(unittest.TestCase):
             ("app/api/v1/endpoints/tasks.py", "get_task_result", "task_result"),
             ("app/agent/toolset/tasks.py", "task_result", "read_result"),
             ("cli/commands/tasks.py", "task_result_cmd", "task_result"),
-            ("app/web/task_routes.py", "task_detail", "task_configuration"),
         ):
             with self.subTest(path=path):
                 self.assertIn(expected, calls(function(path, name)))
@@ -111,11 +110,8 @@ class SurfaceSeamTests(unittest.TestCase):
         self.assertEqual(keywords["required_permission"], "notifications.digest_run.create")
         self.assertEqual(keywords["parameters"]["required"], ["task_id", "job_id"])
 
-    def test_web_and_api_send_guards_precede_delivery_call(self):
-        for path, name, op, value in (
-            ("app/api/v1/endpoints/tasks.py", "send_composed_task_digest", ast.IsNot, True),
-            ("app/web/task_routes.py", "task_send_generated_digest", ast.NotEq, "true"),
-        ):
+    def test_api_send_guards_precede_delivery_call(self):
+        for path, name, op, value in (("app/api/v1/endpoints/tasks.py", "send_composed_task_digest", ast.IsNot, True),):
             with self.subTest(path=path):
                 node = function(path, name)
                 gate = next(n for n in node.body if isinstance(n, ast.If) and is_confirmation_gate(n.test, op, value))

@@ -1,6 +1,6 @@
 """Sources CRUD for `/sources` (docs/platform/API.md).
 
-List + add + edit + toggle + delete + a per-source detail page. Sources are
+List + add + edit + delete + a per-source detail page. Sources are
 scoped to the current workspace.
 
 Two `Source.params` keys are part of *collecting*, not cosmetics, so they get
@@ -18,7 +18,6 @@ first-class form fields instead of being invisible defaults:
 
 from __future__ import annotations
 
-import logging
 from contextlib import nullcontext
 from typing import Any
 
@@ -46,7 +45,6 @@ from .deps import (
 )
 
 router = APIRouter(prefix="/sources")
-logger = logging.getLogger(__name__)
 
 
 # Collection modes a source can run in. `user` is not a layer of its own — it is
@@ -554,37 +552,6 @@ async def source_edit(
     return RedirectResponse(back, status_code=302)
 
 
-@router.post("/{source_id}/toggle")
-async def source_toggle(
-    request: Request,
-    source_id: int,
-    token: str = Form("", alias="_csrf"),
-    tenant_id: int | None = Form(default=None),
-):
-    if not ensure_csrf(request, token):
-        add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse(f"/sources/{source_id}", status_code=302)
-
-    tenant_id = action_tenant_id(request, tenant_id)
-
-    denied = guard_web(request, "source", "update", back=f"/sources/{source_id}")
-    if denied is not None:
-        return denied
-
-    from app.core.tenant_context import tenant_scope
-
-    with tenant_scope(tenant_id):
-        source = await Source.objects.get(id=source_id, tenant_id=tenant_id)
-        if source is None:
-            add_flash(request, "error", "Источник не найден")
-            return RedirectResponse(f"/sources/{source_id}", status_code=302)
-
-        await Source.objects.update_by_id(source.id, is_active=not source.is_active)
-    action = "активирован" if not source.is_active else "деактивирован"
-    add_flash(request, "success", f"Источник '{source.name}' {action}")
-    return RedirectResponse(f"/sources/{source_id}", status_code=302)
-
-
 async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any]:
     """The detail page and its dialog share one tenant-safe read path."""
     from app.core.tenant_context import tenant_scope
@@ -747,42 +714,6 @@ async def source_detail_dialog(request: Request, source_id: int):
     )
 
 
-@router.get("/{source_id}/analysis-progress")
-async def source_analysis_progress(request: Request, source_id: int):
-    """Small polling fragment for the existing recent-analyses table."""
-    from fastapi.responses import HTMLResponse
-
-    from app.core.tenant_context import tenant_scope
-    from app.models.managers.job_manager import JobManager
-
-    if not perms_can(request, "source", "view"):
-        return HTMLResponse("", status_code=403)
-    tenant_id = getattr(request.state, "tenant_id", None)
-    source = await Source.objects.filter(id=source_id, tenant_id=tenant_id).first()
-    if source is None:
-        return HTMLResponse("", status_code=404)
-    with tenant_scope(tenant_id):
-        jobs = await JobManager().source_progress_jobs(source_id, limit=1)
-    from .analysis_progress import project_job
-    from .deps import templates
-
-    latest_progress = project_job(jobs[0], source_id) if jobs else None
-    # Admin-only allowlisted diagnostics are rendered only for a valid workspace
-    # admin membership or a platform admin; normal fragments carry nothing.
-    diagnostics = None
-    if latest_progress is not None:
-        from .tasks import _diagnostics_admin, _diagnostics_view
-
-        if _diagnostics_admin(request):
-            view = _diagnostics_view(jobs[0], source_id=source_id)
-            diagnostics = _source_run_diagnostics(view, await _run_llm_summary(source_id, jobs[0]))
-    return HTMLResponse(
-        templates.env.get_template("web/source_analysis_progress.html").render(
-            latest_progress=latest_progress, diagnostics=diagnostics
-        )
-    )
-
-
 async def _source_has_running_job(source_id: int) -> dict:
     """Whether a collect or analyze job is queued or running for this source.
 
@@ -792,60 +723,6 @@ async def _source_has_running_job(source_id: int) -> dict:
     from app.models.managers.job_manager import JobManager
 
     return await JobManager().source_activity(source_id)
-
-
-def _source_run_diagnostics(view: dict[str, Any], run: dict[str, Any] | None) -> dict[str, Any]:
-    """The source panel's diagnostics dict, shaped for display.
-
-    The shared job-modal diagnostics keep launch bookkeeping (job id, attempt,
-    heartbeat, progress timestamps); the panel repeats none of it. An operator
-    asked about the screenshot case wants the model that served the run and
-    the survived/failed call counts — all journal-derived, allowlisted and
-    bounded, with unknowns preserved as ``None``. The error code prefers the
-    journal outcome and falls back to the run's own per-source code: a run
-    whose dispatch died before any journal row (transport refusal) must still
-    show why.
-    """
-    summary = run if isinstance(run, dict) else {}
-    view_code = view.get("error_code")
-    code = summary.get("error_code") or (view_code if isinstance(view_code, str) and view_code.isidentifier() else None)
-    return {
-        "selected": view.get("selected"),
-        "remaining": view.get("remaining"),
-        "model": summary.get("model"),
-        "provider": summary.get("provider"),
-        "succeeded": summary.get("succeeded"),
-        "failed": summary.get("failed"),
-        "error_code": code,
-    }
-
-
-async def _run_llm_summary(source_id: int, job: Any) -> dict[str, Any] | None:
-    """Model/use counters behind one run, from the immutable attempt journal.
-
-    The window is the run itself: ``started_at`` (fallback ``created_at`` for
-    a job nobody claimed yet) through ``finished_at``, leaving an open end for
-    running jobs so counters grow live between polls. Read-only and bounded;
-    any failure stays ``None`` — diagnostics must never fail the page.
-    """
-    from datetime import datetime, timezone
-
-    started = getattr(job, "started_at", None) or getattr(job, "created_at", None)
-    if not isinstance(started, datetime):
-        return None
-    started = started if started.tzinfo else started.replace(tzinfo=timezone.utc)
-    finished = getattr(job, "finished_at", None)
-    until = finished if isinstance(finished, datetime) else None
-    from app.models.managers.llm_attempt_manager import LLMAttemptManager
-
-    try:
-        return await LLMAttemptManager().run_summary(source_id, since=started, until=until)
-    except Exception as error:  # noqa: BLE001 — diagnostics must never fail the page
-        # Bounded kind only: exception text stays out of logs and responses.
-        from app.jobs.handlers import _error_kind
-
-        logger.warning("source_run_summary_failed source_id=%s error_kind=%s", source_id, _error_kind(error))
-        return None
 
 
 def _mode_view(mode_key: str) -> dict:
@@ -889,43 +766,6 @@ def _schedule_view(task, effective_active: bool | None = None) -> dict:
         "cron_label": cron_to_human(task.cron_expr),
         "next_run_label": human_datetime(task.next_run_at) if effective else "не запланирован",
     }
-
-
-def _window_label(source) -> str:
-    """The collection window in one line; unbounded on either side reads «…»."""
-
-    def fmt(value) -> str:
-        # A window is a calendar range, so keep the plain date even when the
-        # shared filter would say «сегодня» — the bounds matter more than recency.
-        return value.strftime("%d.%m.%Y") if value else "…"
-
-    return f"с {fmt(source.date_from)} по {fmt(source.date_to)}"
-
-
-async def _resolve_source_window(source) -> dict:
-    """The content window (cli_dates) for a forced source-page run.
-
-    Forced runs («Собрать сейчас» / «Выполнить анализ») have no task context, so
-    the window is resolved from the source's linked task payload first, then the
-    source's own params — the same priority the handlers use. Returns a dict
-    suitable for merging into a job payload (`{"cli_dates": {...}}` or `{}`).
-    """
-    from app.models.managers.agent_task_manager import AgentTaskManager
-
-    linked = await AgentTaskManager().for_source(
-        source.id,
-        source.tenant_id,
-        source_is_active=source.is_active,
-        include_all_active=False,
-    )
-    selected = linked[0] if linked else None
-    cli_dates = (selected.payload or {}).get("cli_dates") if selected else None
-    scope_label = f"по задаче «{selected.name}»" if selected and cli_dates else "по настройкам источника"
-    if not cli_dates:
-        cli_dates = (source.params or {}).get("cli_dates")
-    if len(linked) > 1 and selected and cli_dates:
-        scope_label += " (использована наиболее новая из связанных задач)"
-    return {"cli_dates": cli_dates, "scope_label": scope_label} if cli_dates else {"scope_label": scope_label}
 
 
 def _last_checked_label(last_checked) -> str:
@@ -978,135 +818,12 @@ async def _stale_sources_summary(request: Request, sources: list) -> dict | None
     }
 
 
-def _window_kwargs(bounds: tuple) -> dict:
-    """Content-window kwargs for manager queries; Nones stay out (no bound)."""
-    return {key: value for key, value in zip(("start_date", "end_date"), bounds) if value is not None}
-
-
-def _window_human_label(bounds: tuple) -> str:
-    """«с 01.09.2026» / «с 01.09.2026 по 17.10.2026» for the window mention."""
-    start, end = bounds
-    if start is None and end is None:
-        return ""
-    if start and end:
-        return f"с {start:%d.%m.%Y} по {end:%d.%m.%Y}"
-    if start:
-        return f"с {start:%d.%m.%Y}"
-    return f"до {end:%d.%m.%Y}"
-
-
 # How many collect runs to scan for a source's history. Deep enough to show a
 # weekly rhythm; the queue page (`/jobs`) is the place to debug the schedule
 # itself, so this is a history strip, not a log viewer.
-COLLECTION_HISTORY_LIMIT = 8
 # Raw items shown per unanalysed run in «Что собрано». Enough to recognise what
 # came back without turning the history table into a wall of text; the permalink
 # next to each line is the way to read the rest.
-RAW_PREVIEW_LIMIT = 5
-RAW_PREVIEW_CHARS = 160
-
-
-async def _recent_collections(source_id: int) -> list[dict]:
-    """Recent collection stages for one source, newest first, with what each yielded.
-
-    The collect handler records a per-source breakdown in `jobs.result`
-    (`per_source`), keyed by source id — that is the only place the number of
-    items a *specific* source produced survives, because `result["items"]` is a
-    single total for the whole run. Unified analyze jobs carry a nested
-    `collection` entry; standalone analysis jobs are ignored. Jobs written
-    before the breakdown existed are skipped rather than shown as zero.
-    """
-    from app.models.scheduling.job import Job
-
-    rows = (
-        await Job.objects.filter(job_type__in=("collect", "analyze"))
-        .order_by(Job.created_at.desc())
-        .limit(COLLECTION_HISTORY_LIMIT * 10)
-    )
-
-    out: list[dict] = []
-    for job in rows:
-        result = job.result if isinstance(job.result, dict) else {}
-        for entry in result.get("per_source") or []:
-            if entry.get("source_id") != source_id:
-                continue
-            collection = entry.get("collection") if isinstance(entry.get("collection"), dict) else None
-            if job.job_type == "analyze" and collection is None:
-                continue
-            collection = collection or entry
-            out.append(
-                {
-                    "job_id": job.id,
-                    "when": human_datetime(job.created_at),
-                    # `items` is what the platform returned, `new_items` what of it
-                    # was unseen. Absent on jobs written before the counter existed
-                    # — None renders as "—" rather than a fabricated zero.
-                    "items": int(collection.get("items") or 0),
-                    "new_items": None if collection.get("new_items") is None else int(collection["new_items"]),
-                    "analyzed": int(entry.get("analyzed") or collection.get("analyzed") or 0),
-                    "outcome": collection.get("outcome") or entry.get("outcome") or "empty",
-                    "failed": job.status == "failed",
-                    # Filled in below, once every run id is known. Both are
-                    # seeded so the template never compares an undefined value.
-                    "preview": [],
-                    "staged_total": 0,
-                }
-            )
-            break
-        if len(out) >= COLLECTION_HISTORY_LIMIT:
-            break
-
-    await _attach_raw_previews(out)
-    return out
-
-
-async def _attach_raw_previews(collections: list[dict]) -> None:
-    """Give each still-unanalysed run its raw items, ready to show.
-
-    Only rows still in `collected_items` are visible here — they are the runs
-    whose content nobody has analysed yet. Once an analysis stores the matching
-    items those rows are retired, and the run falls back to counters alone,
-    which is the intended behaviour: what was collected stays on record as
-    numbers, the text is only kept while something might still need it.
-    """
-    if not collections:
-        return
-    from app.models import CollectedItem
-
-    run_ids = [c["job_id"] for c in collections]
-    try:
-        rows = await CollectedItem.objects.filter(run_id__in=run_ids).order_by(CollectedItem.published_at.asc())
-    except Exception:
-        return
-
-    grouped: dict[int, list] = {}
-    for row in rows:
-        grouped.setdefault(row.run_id, []).append(row)
-
-    for entry in collections:
-        staged = grouped.get(entry["job_id"], [])
-        entry["preview"] = [
-            {
-                "when": human_datetime(row.published_at) if row.published_at else None,
-                "text": _preview(row.text),
-                "link": row.permalink,
-            }
-            for row in staged[:RAW_PREVIEW_LIMIT]
-        ]
-        entry["staged_total"] = len(staged)
-
-
-def _preview(text: str | None, limit: int = RAW_PREVIEW_CHARS) -> str:
-    """A readable one-line excerpt, with long posts cut at a word boundary."""
-    body = " ".join((text or "").split())
-    if not body:
-        return "(без текста)"
-    if len(body) <= limit:
-        return body
-    cut = body[:limit]
-    if " " in cut:
-        cut = cut[: cut.rfind(" ")]
-    return cut.rstrip(" .,;:!?—-") + " …"
 
 
 async def _readiness(source, schedules, effective_schedules=None) -> tuple[bool, str]:
@@ -1147,168 +864,6 @@ async def _readiness(source, schedules, effective_schedules=None) -> tuple[bool,
     if status is not None and status.needs_action:
         return False, f"{status.label}: {status.detail.lower()} — личный доступ нужен для сбора."
     return True, ""
-
-
-@router.post("/{source_id}/collect")
-async def source_collect_now(
-    request: Request,
-    source_id: int,
-    token: str = Form("", alias="_csrf"),
-    tenant_id: int | None = Form(default=None),
-):
-    """Collect this source right now — inline, not through the queue.
-
-    This used to `enqueue` and leave the job `pending`, so "Собрать сейчас" only
-    *requested* a collection: the page redirected with a `job_id` that nothing on
-    it could render (the run modal lives on the tasks page), and the work happened
-    whenever a worker happened to be free. The button now runs the job here, so
-    the outcome is known before the response is sent and can be reported plainly.
-
-    A single-source collect is quick enough for this: it is one source, not a
-    whole workspace's worth.
-    """
-    if not ensure_csrf(request, token):
-        add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse(f"/sources/{source_id}", status_code=302)
-
-    tenant_id = action_tenant_id(request, tenant_id)
-
-    # Collection costs LLM money and writes rows — the same right as running a
-    # task, not the weaker "can edit the source row".
-    denied = guard_web(request, "source", "analyze", back=f"/sources/{source_id}")
-    if denied is not None:
-        return denied
-
-    from app.core.tenant_context import tenant_scope
-    from app.jobs.dispatcher import run_job_inline
-
-    with tenant_scope(tenant_id):
-        source = await Source.objects.get(id=source_id, tenant_id=tenant_id)
-        if source is None:
-            add_flash(request, "error", "Источник не найден")
-            return RedirectResponse("/sources", status_code=302)
-
-        # Resolve the content window the same way the handlers do, so a forced
-        # collect from the source page honours the task's configured dates
-        # instead of draining the whole history. Priority: linked task payload
-        # cli_dates → source params cli_dates.
-        window = await _resolve_source_window(source)
-        from app.jobs.source_activity import SourceJobBusy
-
-        try:
-            outcome = await run_job_inline(
-                "collect",
-                {"source_ids": [source.id], **({"cli_dates": window["cli_dates"]} if window.get("cli_dates") else {})},
-            )
-        except SourceJobBusy:
-            add_flash(request, "info", "По источнику уже есть задача сбора или анализа в очереди либо в работе")
-            return RedirectResponse(f"/sources/{source_id}", status_code=302)
-
-    name = source.name
-    if not outcome:
-        add_flash(request, "error", f"Сбор по источнику «{name}» не удалось запустить")
-    elif outcome.get("status") == "failed":
-        add_flash(request, "error", f"Сбор по источнику «{name}» не удался: {outcome.get('error') or '?'}")
-    else:
-        items = (outcome.get("result") or {}).get("items", 0)
-        add_flash(request, "success", f"Сбор по источнику «{name}» завершён: записей — {items}")
-    # No `?job_id=` here: the run modal lives on the tasks page, so the parameter
-    # would only produce a URL that renders nothing. The flash carries the result
-    # and the «Что собрано» block on this very page now shows the run.
-    return RedirectResponse(f"/sources/{source_id}", status_code=302)
-
-
-@router.post("/{source_id}/analyze")
-async def source_analyze_now(
-    request: Request,
-    source_id: int,
-    token: str = Form("", alias="_csrf"),
-    tenant_id: int | None = Form(default=None),
-):
-    """Analyze staged collected items for this source right now.
-
-    Enqueues an `analyze` job so the background worker drains the
-    `collected_items` queue through the same `handle_analyze` path.
-    Exhausted rows (burned `give_up_after_attempts`) are reset so the
-    operator can retry after fixing the model or raising the ceiling.
-    """
-    if not ensure_csrf(request, token):
-        add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse(f"/sources/{source_id}", status_code=302)
-
-    tenant_id = action_tenant_id(request, tenant_id)
-
-    denied = guard_web(request, "source", "analyze", back=f"/sources/{source_id}")
-    if denied is not None:
-        return denied
-
-    from app.core.database import new_session
-    from app.core.tenant_context import tenant_scope
-    from app.jobs.source_activity import SourceJobBusy
-    from app.models.managers.job_manager import JobManager
-
-    with tenant_scope(tenant_id):
-        source = await Source.objects.get(id=source_id, tenant_id=tenant_id)
-        if source is None:
-            add_flash(request, "error", "Источник не найден")
-            return RedirectResponse("/sources", status_code=302)
-
-        running = await _source_has_running_job(source_id)
-        if running["collect"] or running["analyze"]:
-            add_flash(request, "info", "По источнику уже есть задача сбора или анализа в очереди либо в работе")
-            return RedirectResponse(f"/sources/{source_id}", status_code=302)
-
-        # Preview, reset and worker execution must use the same configured
-        # window. Do not reset unrelated historical rows or report an empty
-        # queue as a successfully requested analysis.
-        from app.models.managers.agent_task_manager import AgentTaskManager
-
-        window = await _resolve_source_window(source)
-        cli_dates = window.get("cli_dates") or {}
-        bounds = {key: AgentTaskManager.parse_date(cli_dates.get(key)) for key in ("start_date", "end_date")}
-        staged = await CollectedItem.objects.for_source(source_id, limit=1, include_exhausted=True, **bounds)
-        if not staged:
-            add_flash(
-                request, "info", "В настроенном периоде нет сырых материалов для анализа. Проверьте период и сбор."
-            )
-            return RedirectResponse(f"/sources/{source_id}", status_code=302)
-
-        session = new_session()
-        job = None
-        try:
-            async with session.begin():
-                await JobManager.lock_source_admission(session, tenant_id)
-                reset_count = await CollectedItem.objects.reset_attempts(session, source_id, **bounds)
-                job = await JobManager().admit_source_job(
-                    job_type="analyze",
-                    payload={
-                        "source_ids": [source.id],
-                        **({"cli_dates": window["cli_dates"]} if window.get("cli_dates") else {}),
-                    },
-                    tenant_id=tenant_id,
-                    session=session,
-                )
-        except SourceJobBusy:
-            add_flash(request, "info", "По источнику уже есть задача сбора или анализа в очереди либо в работе")
-            return RedirectResponse(f"/sources/{source_id}", status_code=302)
-        finally:
-            await session.close()
-
-    # Execute in this process's event loop so the job runs without app.runtime worker.
-    if job:
-        from app.jobs.dispatcher import launch_job_background
-
-        launch_job_background(job.id, allow_retry=False)
-
-    name = source.name
-    if reset_count:
-        add_flash(
-            request,
-            "info",
-            f"Сброшено {reset_count} записей(ей) из «досрочного выхода» — будут проанализированы заново",
-        )
-    add_flash(request, "success", f"Анализ по источнику «{name}» запущен")
-    return RedirectResponse(f"/sources/{source_id}", status_code=302)
 
 
 @router.post("/{source_id}/delete-unprocessed")

@@ -412,45 +412,6 @@ async def test_reset_attempts_keeps_tenant_source_and_optional_timestamp_scope(b
     assert ("published_at <= :end_date" in sql) == bounded
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("state", ["enqueue", "empty", "busy", "failure"])
-async def test_source_retry_reuses_configured_period_and_atomic_queue(state):
-    original, _, _, collected, jobs, session, tx = route_scope()
-    scope = functions("app/web/sources.py", "source_analyze_now")
-    scope.update(original)
-    source = NS(id=2939, tenant_id=7, name="Fixture")
-    scope.update(
-        Source=NS(objects=NS(get=AsyncMock(return_value=source))),
-        AgentTaskManager=NS(parse_date=lambda raw: datetime.fromisoformat(raw).date() if raw else None),
-        _resolve_source_window=AsyncMock(
-            return_value={"cli_dates": {"start_date": "2026-09-10", "end_date": "2026-10-10"}}
-        ),
-    )
-    if state == "empty":
-        collected.for_source.return_value = []
-    elif state == "busy":
-        scope["_source_has_running_job"].return_value = {"collect": False, "analyze": True}
-    elif state == "failure":
-        jobs.enqueue.side_effect = RuntimeError("synthetic queue failure")
-    if state == "failure":
-        with pytest.raises(RuntimeError):
-            await scope["source_analyze_now"](NS(), 2939, token="fake", tenant_id=7)
-        assert tx.outcome == "rollback"
-        assert not scope["add_flash"].called
-    else:
-        response = await scope["source_analyze_now"](NS(), 2939, token="fake", tenant_id=7)
-        assert response.url == "/sources/2939"
-    if state in ("empty", "busy"):
-        jobs.enqueue.assert_not_awaited()
-        collected.reset_attempts.assert_not_awaited()
-    if state == "enqueue":
-        assert tx.outcome == "commit"
-        bounds = {"start_date": date(2026, 9, 10), "end_date": date(2026, 10, 10)}
-        collected.for_source.assert_awaited_once_with(2939, limit=1, include_exhausted=True, **bounds)
-        collected.reset_attempts.assert_awaited_once_with(session, 2939, **bounds)
-        assert jobs.enqueue.await_args.kwargs["session"] is session
-
-
 def source_html(rights=True, can_view_tasks=None, can_create_tasks=None, **overrides):
     env = Environment(
         loader=ChoiceLoader(
@@ -684,24 +645,10 @@ def test_source_hides_retry_during_collection_or_queued_analysis():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "function,path", [("analytics_retry", "app/web/analytics.py"), ("source_analyze_now", "app/web/sources.py")]
-)
-async def test_atomic_busy_conflict_rolls_back_attempt_reset_and_reports_info(function, path):
-    original, _, _, collected, jobs, session, tx = route_scope()
+async def test_atomic_busy_conflict_rolls_back_attempt_reset_and_reports_info():
+    scope, _, _, collected, jobs, session, tx = route_scope()
     jobs.enqueue.side_effect = activity.SourceJobBusy(NS(id=99, status="pending"))
-    if function == "analytics_retry":
-        scope = original
-        await scope[function](NS(state=NS(web_user=NS(id=81))), 1127, token="fake", tenant_id=7)
-    else:
-        scope = functions(path, function)
-        scope.update(original)
-        scope.update(
-            Source=NS(objects=NS(get=AsyncMock(return_value=NS(id=2939, tenant_id=7, name="Fixture")))),
-            AgentTaskManager=NS(parse_date=lambda value: None),
-            _resolve_source_window=AsyncMock(return_value={}),
-        )
-        await scope[function](NS(), 2939, token="fake", tenant_id=7)
+    await scope["analytics_retry"](NS(state=NS(web_user=NS(id=81))), 1127, token="fake", tenant_id=7)
     scope["JobManager"].lock_source_admission.assert_awaited_once_with(session, 7)
     collected.reset_attempts.assert_awaited_once()
     assert tx.outcome == "rollback"

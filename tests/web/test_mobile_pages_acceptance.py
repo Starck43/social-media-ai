@@ -17,7 +17,7 @@ from tests.web.test_web_settings import _client, _csrf, _login
 
 from app.core.permissions import operator_permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, Source
+from app.models import Source
 
 # isort: on
 
@@ -54,31 +54,17 @@ async def test_authenticated_mobile_list_pages_render_and_can_be_captured(home, 
     users, tenant_ids, sources = home
     owner, tenant_id = users[0], tenant_ids[0]
     source = next(row for row in sources if row.tenant_id == tenant_id)
-    with tenant_scope(tenant_id):
-        task = await AgentTask.objects.filter(tenant_id=tenant_id).first()
-    assert task is not None
-
-    task_label = "MobileTaskRow" + "T" * 70
     source_label = "MobileSourceRow" + "S" * 150
     with tenant_scope(bypass=True), operator_permission_scope():
-        await AgentTask.objects.update_by_id(task.id, name=task_label)
         await Source.objects.update_by_id(source.id, name=source_label)
 
     async with await _client() as client:
         await _login(client, owner.username)
-        paths = {
-            "tasks.html": "/tasks",
-            "task-edit.html": f"/tasks/{task.id}/edit",
-            "sources.html": "/sources",
-        }
-        pages = {filename: await client.get(path) for filename, path in paths.items()}
+        path = "/web/sources"
+        response = await client.get(path)
 
-        for filename, response in pages.items():
-            assert response.status_code == 200, f"{paths[filename]} -> {response.status_code}"
-            assert CSRF_INPUT.search(response.text), f"{paths[filename]} must render a real CSRF field"
-            assert await _csrf(client, paths[filename]), f"{paths[filename]} must support the CSRF helper path"
-
-        assert task_label in pages["tasks.html"].text
-        assert task_label in pages["task-edit.html"].text
-        assert source_label in pages["sources.html"].text
-        _write_mobile_fixtures({name: response.text for name, response in pages.items()})
+        assert response.status_code == 200
+        assert CSRF_INPUT.search(response.text)
+        assert await _csrf(client, path)
+        assert source_label in response.text
+        _write_mobile_fixtures({"sources.html": response.text})

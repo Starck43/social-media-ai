@@ -214,13 +214,3 @@ class ConnectionCatalogRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caught.exception.status_code, 403)
         self.assertEqual(caught.exception.detail, "workspace_selection_mismatch")
         read.assert_not_awaited()
-
-    async def test_catalog_metadata_in_both_editors_stays_safe_and_explicit(self):
-        for filename in ("tasks.html", "task_edit.html"):
-            source = (ROOT / "app/web/templates/web" / filename).read_text()
-            self.assertIn("selectedVkConnection()", source)
-            self.assertIn("method_scopes", source)
-            self.assertIn("account_id", source)
-            self.assertIn("expires_at", source)
-            self.assertIn("Q-5", source)
-            self.assertIn("доступность методов", source)

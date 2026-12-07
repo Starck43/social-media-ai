@@ -9,6 +9,7 @@
     const toasts = document.querySelector("[data-task-run-toasts]");
     const POLL_OPEN = 3000;
     const POLL_BACKGROUND = 5000;
+    const LIVE = new Set(["pending", "running"]);
     const admitting = new Set();
     const watches = new Map();
     const originalButtons = new WeakMap();
@@ -125,6 +126,7 @@
 
     function applyStatus(watched, data) {
         watched.data = data;
+        watched.status = data.status;
         watched.terminal = Boolean(data.terminal);
         updateControls(watched, data);
         renderStatus(watched);
@@ -172,7 +174,7 @@
     function watchRun(statusUrl, taskUrl, taskTitle) {
         let watched = watches.get(statusUrl);
         if (!watched) {
-            watched = { statusUrl, taskUrl, taskTitle, terminal: false, timer: null, polling: false, data: null };
+            watched = { statusUrl, taskUrl, taskTitle, status: "pending", terminal: false, timer: null, polling: false, data: null };
             watches.set(statusUrl, watched);
         }
         return watched;
@@ -192,7 +194,7 @@
 
     async function startRun(form) {
         const taskUrl = form.dataset.taskRunTaskUrl;
-        const active = Array.from(watches.values()).find(watch => watch.taskUrl === taskUrl && !watch.terminal);
+        const active = Array.from(watches.values()).find(watch => watch.taskUrl === taskUrl && LIVE.has(watch.status));
         if (active) {
             showWatch(active);
             return;
@@ -224,9 +226,10 @@
                 return;
             }
             const watched = watchRun(data.status_url, data.task_url, form.dataset.taskRunTitle || "Задача");
+            watched.status = data.status;
             if (selection === selected) current = watched;
             // Reflect admission even if the first status poll is unavailable.
-            updateControls(watched, {status: data.status, terminal: false});
+            updateControls(watched, {status: data.status, terminal: !LIVE.has(data.status)});
             await poll(watched);
         } catch (_) {
             if (selection === selected) showError({

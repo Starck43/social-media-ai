@@ -46,7 +46,9 @@ def page(browser):
             version=1,
         )
         cards.append(env.get_template("web/_task_item_card.html").render(item=item, csrf="test", run_key="original"))
-    html = "<ul>" + "".join(cards) + "</ul>" + env.get_template("web/_task_run_modal.html").render()
+    html = (
+        '<meta charset="utf-8"><ul>' + "".join(cards) + "</ul>" + env.get_template("web/_task_run_modal.html").render()
+    )
     context = browser.new_context(reduced_motion="reduce")
     context.route(
         "**/*",
@@ -69,6 +71,7 @@ def page(browser):
         window.pendingPosts = {};
         window.deferTask = null;
         window.failPoll = false;
+        window.admissionStatus = 'pending';
         window.fetch = async (url, options = {}) => {
             const post = options.method === 'POST';
             const id = Number(String(url).match(/tasks\/(\d+)/)[1]);
@@ -76,7 +79,7 @@ def page(browser):
             if (post) {
                 const count = window.calls.filter(c => c.post && c.url === String(url)).length;
                 const runId = id * 10 + count - 1;
-                const data = {ok: true, run_id: runId, status: 'pending', task_url: `/web/tasks/${id}`,
+                const data = {ok: true, run_id: runId, status: window.admissionStatus, task_url: `/web/tasks/${id}`,
                     status_url: `/web/tasks/${id}/runs/${runId}/status`};
                 if (window.deferTask === id) await new Promise(resolve => { window.pendingPosts[id] = resolve; });
                 return new Response(JSON.stringify(data));
@@ -194,3 +197,11 @@ def test_calendar_renders_the_modal_and_its_assets():
     assert 'href="/static/css/task-run-modal.css"' in html
     assert 'href="/static/css/task-run-progress.css"' in html
     assert "data-task-run-modal" in html
+
+
+def test_terminal_admission_is_not_presented_as_running_when_the_status_poll_fails(page):
+    page.evaluate("admissionStatus = 'skipped'; failPoll = true")
+    submit(page, 1)
+    page.wait_for_function("document.querySelector('.task-run-modal-network') !== null")
+    assert "Выполняется" not in page.locator("[data-task-row='1'] .task-hub-row-actions").inner_text()
+    assert "Запустить" in page.locator("[data-task-row='1'] .task-hub-row-actions").inner_text()

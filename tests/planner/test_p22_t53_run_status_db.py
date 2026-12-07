@@ -12,6 +12,7 @@ from app.core.tenant_context import tenant_scope
 from app.jobs.dispatcher import _notify_canonical_run
 from app.models import Job, Notification, NotificationReceipt
 from app.models.planner import TaskRun
+from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_run_admission import task_run_service
 from app.services.task_run_worker import project_job_status
@@ -44,13 +45,11 @@ async def test_status_uses_the_authorized_admitted_run_and_excludes_source_conte
 
 async def test_status_rejects_a_run_from_another_task(workspace):
     task, revision, _ = await _publish(workspace)
-    other, other_revision, _ = await _publish(workspace)
     with workspace.scope():
-        run = await task_run_service.admit_manual(
-            other.id, expected_revision=other_revision.revision, request_key="other"
-        )
+        run = await task_run_service.admit_manual(task.id, expected_revision=revision.revision, request_key="other")
+        other = await task_service.create(CreateTask(title="Another private task"))
         with pytest.raises(ValueError, match="run_unavailable"):
-            await run_status(task.id, run.run_id)
+            await run_status(other.id, run.run_id)
 
 
 async def test_active_annotation_ignores_newer_overlap_skips(workspace):

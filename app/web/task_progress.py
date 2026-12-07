@@ -7,8 +7,6 @@ from datetime import datetime, timedelta, timezone
 from app.jobs.progress import read_snapshot
 from app.jobs.progress_metrics import count
 
-# Colors identify sources, never success/failure. Outcome also has explicit text.
-COLORS = ("#087f98", "#3579a2", "#6964a5", "#526c42", "#91604c", "#886080")
 PROGRESS_HEARTBEAT_MAX_AGE = timedelta(seconds=90)
 
 
@@ -38,77 +36,6 @@ def current_attempt_snapshot(job):
     result = getattr(job, "result", None)
     result = result if isinstance(result, dict) else {}
     return read_snapshot(result, getattr(job, "attempts", None))
-
-
-def _rows(value):
-    if not isinstance(value, list):
-        return []
-    result = {}
-    for row in value:
-        if isinstance(row, dict) and type(row.get("source_id")) is int and 0 < row["source_id"] <= 10**9:
-            result[row["source_id"]] = row
-    return list(result.values())
-
-
-def _phase(key, metrics, state, *, dry_run=False, disabled=False):
-    metrics = metrics or {}
-    done, total = metrics.get("processed"), metrics.get("total")
-    if disabled:
-        done, total = None, None
-    segments = []
-    raw_segments = metrics.get("segments", [])
-    # Unknown totals use source slots, never a fabricated record percentage.
-    sizes = [r.get("total") for r in raw_segments]
-    weighted = bool(total) and all(size is not None for size in sizes) and sum(sizes) == total
-    for row in raw_segments:
-        size, value = row.get("total"), row.get("processed")
-        fraction = min(100, int(value * 100 / size)) if value is not None and size else 0
-        segments.append(
-            {
-                "source_id": row["source_id"],
-                "shade": row["source_id"] % len(COLORS),
-                "color": COLORS[row["source_id"] % len(COLORS)],
-                "weight": size if weighted else 1,
-                "fill": fraction,
-                "failed": row.get("failed") is True,
-                "failed_width": max(2, 100 - fraction),
-            }
-        )
-    percent = int(done * 100 / total) if total and done is not None else None
-    label = "Сбор данных" if key == "collection" else "Анализ данных"
-    if disabled:
-        note = "Сбор новых данных в этом запуске не включён."
-    elif dry_run:
-        note = (
-            "Получено для проверки. Данные не сохраняются."
-            if key == "collection"
-            else "Модель не вызывается. Успешный анализ не засчитывается."
-        )
-        if key == "analysis":
-            done, total, percent, segments = None, None, None, []
-    elif state == "pending":
-        note = "Ожидает получения задания."
-    elif done is None:
-        note = "Счётчики этого этапа пока недоступны."
-    elif total is None:
-        note = "Общий объём уточняется; сегменты обозначают источники, а не доли записей."
-    elif total == 0:
-        note = "Нет записей для обработки."
-    elif key == "collection":
-        note = "Успешно получено из источников для этого запуска."
-    else:
-        note = f"Успешно обработано · из выборки этого запуска: осталось {max(0, total - done)}."
-    return {
-        "key": key,
-        "label": label,
-        "processed": done,
-        "total": total,
-        "percent": percent,
-        "segments": segments,
-        "note": note,
-        "state": state,
-        "disabled": disabled,
-    }
 
 
 CANONICAL_STATUS_LABELS = {
@@ -221,8 +148,12 @@ def canonical_run_progress(run, job=None):
             first_unfinished = False
         metrics = ((current_attempt_snapshot(job) or {}).get("records") or {}).get(key) if job is not None else None
         if metrics and phase["state"] == "running" and not done:
-            observed = _phase(key, metrics, "running")
-            phase.update(percent=observed["percent"], processed=observed["processed"], total=observed["total"])
+            processed, total = metrics.get("processed"), metrics.get("total")
+            phase.update(
+                percent=int(processed * 100 / total) if total and processed is not None else None,
+                processed=processed,
+                total=total,
+            )
         if plan.get("dry_run"):
             phase.update(note="Проверочный запуск: модель не вызывается", percent=None)
         view["phases"].append(phase)

@@ -49,7 +49,6 @@ router = APIRouter(prefix="/jobs")
 # a log viewer; the queue is a status screen, and `/tasks` is the place to
 # manage the recurring work itself.
 HISTORY_LIMIT = 50
-RETRYABLE = frozenset({"failed"})  # compatibility for callers; replay uses can_replay() per row.
 
 from app.jobs.replay_policy import can_replay, replay_block_reason
 

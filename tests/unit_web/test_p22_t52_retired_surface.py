@@ -64,3 +64,40 @@ async def test_source_has_no_direct_execution_routes(action, method):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         response = await client.request(method, f"/web/sources/17/{action}")
     assert response.status_code in {404, 405}
+
+
+@pytest.mark.parametrize("processed,total,expected", [(5, 10, 50), (0, 0, None), (5, None, None), (None, 10, None)])
+def test_canonical_live_counts_keep_unknown_denominators(processed, total, expected):
+    import json
+    from datetime import datetime, timezone
+
+    from app.core.pii import encrypt_pii
+    from app.web.task_progress import canonical_run_progress
+
+    now = datetime.now(timezone.utc)
+    run = SimpleNamespace(
+        id=1,
+        status="running",
+        effective_at=now,
+        trigger_id=None,
+        result={},
+        admitted_inputs_encrypted=encrypt_pii(
+            json.dumps({"plan": {"steps": [{"name": "collect", "operation": "social.collect"}]}})
+        ),
+    )
+    job = SimpleNamespace(
+        status="running",
+        locked_at=now,
+        attempts=1,
+        result={
+            "progress": {
+                "attempt": 1,
+                "total": 1,
+                "completed": 0,
+                "items": [],
+                "records": {"collection": {"processed": processed, "total": total, "source_total": 1, "segments": []}},
+            }
+        },
+    )
+    phase = canonical_run_progress(run, job)["phases"][0]
+    assert (phase["processed"], phase["total"], phase["percent"]) == (processed, total, expected)

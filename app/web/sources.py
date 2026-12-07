@@ -1,6 +1,6 @@
 """Sources CRUD for `/sources` (docs/platform/API.md).
 
-List + add + edit + toggle + delete + a per-source detail page. Sources are
+List + add + edit + delete + a per-source detail page. Sources are
 scoped to the current workspace.
 
 Two `Source.params` keys are part of *collecting*, not cosmetics, so they get

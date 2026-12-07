@@ -6,8 +6,6 @@ import ast
 import unittest
 from pathlib import Path
 
-from jinja2 import Environment
-
 from app.core.presentation import MessageId, PresentationMessage, plural_category, render_message
 
 __source_only__ = True
@@ -30,19 +28,6 @@ def _load_function(path: Path, name: str, namespace: dict[str, object]):
     return namespace[name]
 
 
-def _source_note():
-    return _load_function(
-        ROOT / "app/web/task_presenters.py",
-        "_source_note",
-        {
-            "Any": object,
-            "MessageId": MessageId,
-            "PresentationMessage": PresentationMessage,
-            "render_message": render_message,
-        },
-    )
-
-
 def _llm_error_reply():
     return _load_function(
         ROOT / "app/agent/runtime.py",
@@ -57,33 +42,11 @@ def _llm_error_reply():
 
 
 class PresentationBoundaryTests(unittest.TestCase):
-    def setUp(self):
-        self.source_note = _source_note()
-
-    def test_russian_plural_interpolation_preserves_presenter_copy(self):
+    def test_russian_plural_categories(self):
         self.assertEqual(
             [plural_category(count) for count in (1, 2, 5, 11, 21, 22)],
             ["one", "few", "many", "many", "one", "few"],
         )
-        self.assertEqual(
-            [self.source_note({"outcome": "collected", "items": count, "new_items": count}) for count in (1, 2, 5)],
-            ["1 новая", "2 новых", "5 новых"],
-        )
-        self.assertEqual(
-            [self.source_note({"outcome": "collected", "items": count}) for count in (1, 2, 5)],
-            ["1 запись", "2 записи", "5 записей"],
-        )
-        self.assertEqual(
-            [self.source_note({"outcome": "collected", "analyzed": count}) for count in (1, 2, 5)],
-            ["1 результат анализа", "2 результата анализа", "5 результатов анализа"],
-        )
-
-    def test_error_hint_stays_plain_text_for_template_autoescaping(self):
-        hint = "<script>alert(1)</script>"
-        note = self.source_note({"outcome": "error", "error_hint": hint})
-        html = Environment(autoescape=True).from_string("{{ note }}").render(note=note)
-        self.assertIn("&lt;script&gt;", html)
-        self.assertNotIn("<script>", html)
 
     def test_unknown_locale_falls_back_to_russian_copy(self):
         message = PresentationMessage(

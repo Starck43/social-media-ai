@@ -3,16 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from types import SimpleNamespace
-
-from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from app.web import task_presenters, task_progress
 
 __source_only__ = True
-
-ROOT = Path(__file__).resolve().parents[2]
 
 
 def _job(*, status="running", locked_at=None, attempts=4, result=None):
@@ -38,7 +33,7 @@ def test_running_progress_requires_aware_heartbeat_within_90_seconds():
     assert not task_progress.progress_heartbeat_fresh(_job(locked_at=datetime(2026, 11, 20, 11, 59, 30)), now=now)
 
 
-def test_terminal_error_keeps_attempt_snapshot_available():
+def test_terminal_error_keeps_attempt_snapshot_available(monkeypatch):
     job = _job(status="failed", locked_at=None, result={"attempts": {}})
     snapshot = {
         "phase": "analysis",
@@ -49,16 +44,9 @@ def test_terminal_error_keeps_attempt_snapshot_available():
         "items": [{"source_id": 8, "name": "Source", "state": "done", "error": True}],
     }
 
-    original = task_progress.read_snapshot
-    task_progress.read_snapshot = lambda result, attempts: snapshot
-    try:
-        projected = task_progress.project_run(job, SimpleNamespace(job_type="analyze"))
-    finally:
-        task_progress.read_snapshot = original
+    monkeypatch.setattr(task_progress, "read_snapshot", lambda result, attempts: snapshot)
 
-    assert projected is not None
-    assert projected["state"] == "failed"
-    assert projected["error"] is True
+    assert task_progress.current_attempt_snapshot(job) == snapshot
 
 
 def test_stale_running_snapshot_is_not_projected_as_current(monkeypatch):
@@ -69,7 +57,7 @@ def test_stale_running_snapshot_is_not_projected_as_current(monkeypatch):
         lambda *_args: (_ for _ in ()).throw(AssertionError("stale snapshot was read")),
     )
 
-    assert task_progress.project_run(job, SimpleNamespace(job_type="analyze")) is None
+    assert task_progress.current_attempt_snapshot(job) is None
 
 
 def test_current_attempt_reader_passes_job_attempt_and_rejects_stale_job(monkeypatch):

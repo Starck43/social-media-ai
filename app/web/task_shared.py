@@ -28,7 +28,6 @@ from app.services.collection.intent import (
 from app.services.monitoring.selection import SelectionError
 from app.tasks.cron import cron_to_human
 from app.types import AgentActionType, BotTriggerType, JobType
-from app.web.task_progress import project_run, sidebar_sources
 
 from .deps import (
     action_tenant_id,

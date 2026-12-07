@@ -2,267 +2,18 @@
 
 from __future__ import annotations
 
-from app.core.presentation import MessageId, PresentationMessage, render_message
-
 from .task_shared import (
     CANCELLED_BEFORE_START_ERROR,
     OPERATOR_CANCELLED_ERROR,
-    AgentTaskManager,
     Any,
     Job,
     Request,
-    Source,
     datetime,
-    logger,
-    perms_can,
     plural,
-    project_run,
     read_snapshot,
-    sidebar_sources,
     timedelta,
     timezone,
 )
-from .task_source_coverage import source_coverage
-
-
-async def _task_run_scope(
-    task: Any, *, include_raw: bool = False, include_sources: bool = False
-) -> dict[str, Any] | None:
-    """Return task source scope and, when authorized, its current raw backlog."""
-    if task.job_type not in ("collect", "analyze"):
-        return None
-    from app.core.tenant_context import tenant_scope
-    from app.models.collection.source import Source
-
-    with tenant_scope(task.tenant_id):
-        all_sources = await Source.objects.filter(tenant_id=task.tenant_id)
-        linked_ids = set(await _task_source_ids(task.id))
-    if linked_ids:
-        scoped = [item for item in all_sources if item.id in linked_ids]
-    else:
-        # A task-scoped query lane is a flag on one task, not part of the
-        # workspace's "all active sources" set.
-        scoped = [item for item in all_sources if item.is_active and item.owner_task_id is None]
-    scope: dict[str, Any] = {
-        "total": len(scoped),
-        "active": sum(1 for item in scoped if item.is_active),
-        "platforms": len({item.platform_id for item in scoped}),
-    }
-    if include_sources:
-        scope["inventory"] = [
-            {"source_id": item.id, "name": item.name[:160]}
-            for item in sorted(scoped, key=lambda item: (item.name, item.id))
-        ]
-    if include_raw and task.job_type == "analyze":
-        from app.models.collection.collected_item import CollectedItem
-        from app.models.managers.agent_task_manager import AgentTaskManager
-
-        task_payload = task.payload if isinstance(task.payload, dict) else {}
-        task_dates = task_payload.get("cli_dates")
-        windows = []
-        unknown_sources = 0
-        for source in scoped:
-            source_params = source.params if isinstance(source.params, dict) else {}
-            try:
-                start_date, end_date = AgentTaskManager.resolve_cli_date_window(
-                    task_dates, source_params.get("cli_dates")
-                )
-            except ValueError:
-                unknown_sources += 1
-                continue
-            windows.append({"source_id": source.id, "start_date": start_date, "end_date": end_date})
-        with tenant_scope(task.tenant_id):
-            backlog = await CollectedItem.objects.backlog_counts_for_sources(windows)
-        backlog["unknown_sources"] = unknown_sources
-        scope["raw_backlog"] = backlog
-    return scope
-
-
-def _population_view(job: Any) -> dict[str, Any] | None:
-    """The population step of the run: what it found, or why it could not search."""
-    result = job.result if isinstance(job.result, dict) else {}
-    collection = result.get("collection") if isinstance(result, dict) else None
-    population = collection.get("population") if isinstance(collection, dict) else None
-    if not isinstance(population, dict):
-        return None
-    return {
-        "note": population.get("note"),
-        "queries": [str(value) for value in (population.get("queries") or []) if value],
-        "found": population.get("found"),
-        "created": population.get("created"),
-        "reused": population.get("reused"),
-        "city": population.get("city"),
-        "error_code": population.get("error_code"),
-        "error_hint": population.get("error_hint"),
-        "unsupported_reason": population.get("unsupported_reason"),
-    }
-
-
-async def _lane_run_rows(job: Any) -> list[dict[str, Any]]:
-    """Per-lane evidence of the run: counts and bounds, never the rejected text."""
-    from app.models import CollectionLaneRun
-
-    rows = await CollectionLaneRun.objects.filter(job_id=job.id).order_by(CollectionLaneRun.id)
-    evidence: list[dict[str, Any]] = []
-    for row in rows:
-        evidence.append(
-            {
-                "lane_id": row.lane_id,
-                "lane_type": row.lane_type,
-                "query": row.query,
-                "fetched": row.fetched,
-                "limit_count": getattr(row, "limit_count", None),
-                "selected": row.selected,
-                "needs_review": row.needs_review,
-                "rejected": row.rejected,
-                "limit_reached": row.limit_reached,
-                "error_code": row.error_code,
-                "unsupported_reason": row.unsupported_reason,
-            }
-        )
-    return evidence
-
-
-def _legacy_task_status_label(task: Any) -> str:
-    """Translate the task's historical schedule receipt without implying a live Job."""
-    return {
-        "queued": "последний запуск ожидал очереди",
-        "ok": "завершилась успешно",
-        "failed": "завершилась с ошибкой",
-        "skipped": "пропущена",
-    }.get(getattr(task, "last_status", None), "результат не подтверждён")
-
-
-async def _attach_task_lane_evidence(panel: dict[str, Any], job: Any | None) -> None:
-    """Add the per-lane evidence of the run to the panel summary.
-
-    The panel builder is synchronous, so the lane rows (an async read) are
-    attached here by the async callers.
-    """
-    if job is None:
-        return
-    summary = panel.get("summary")
-    if not isinstance(summary, dict):
-        return
-    lane_runs = await _lane_run_rows(job)
-    if lane_runs:
-        summary["lane_runs"] = lane_runs
-
-
-async def _attach_task_llm_diagnostics(request: Request, task: Any, job: Any | None, panel: dict[str, Any]) -> None:
-    """Attach only allowlisted LLM usage aggregates for this task's latest job."""
-    if job is None or not _diagnostics_admin(request):
-        return
-    summary = panel.get("summary")
-    diagnostics = summary.get("diagnostics") if isinstance(summary, dict) else None
-    if not isinstance(diagnostics, dict):
-        return
-    try:
-        from app.models.managers.llm_attempt_manager import LLMAttemptManager
-
-        usage = await LLMAttemptManager().task_run_summary(task.id, job.id)
-    except Exception as exc:
-        logger.warning("task_llm_diagnostics_unavailable kind=%s", type(exc).__name__)
-        return
-    if not isinstance(usage, dict):
-        return
-    for key in ("model", "provider", "succeeded", "failed", "error_code"):
-        if key in usage:
-            if key == "error_code" and not usage[key]:
-                continue
-            diagnostics[key] = usage[key]
-
-
-def _task_run_panel_data(
-    request: Request, task: Any, job: Any | None, *, run_scope: dict[str, Any] | None = None
-) -> dict[str, Any]:
-    """Build a task-scoped latest-run projection, with diagnostics for admins only."""
-    can_view_sources = perms_can(request, "source", "view")
-    run_progress = project_run(job, task, authorized=can_view_sources)
-    inventory = (run_scope or {}).get("inventory", []) if can_view_sources else []
-    source_inventory = sidebar_sources(inventory, job, admin=_diagnostics_admin(request))
-    if job is None:
-        return {
-            "run_progress": run_progress,
-            "source_inventory": source_inventory,
-            "job": None,
-            "summary": None,
-            "sources": [],
-            "can_view_sources": perms_can(request, "source", "view"),
-            "run_scope": run_scope,
-            "legacy_status_label": _legacy_task_status_label(task),
-            "can_retry_analysis": perms_can(request, "agenttask", "update"),
-            "running_job_id": None,
-        }
-
-    summary = _job_summary(job, task.name)
-    # The task page reports the lifecycle and counters, while raw exception text
-    # stays out of the operator UI. Diagnostics retain only their existing allowlist.
-    if summary.get("status") == "failed":
-        summary["error"] = "Задача завершилась с ошибкой. Повторите запуск позже."
-    can_view_sources = perms_can(request, "source", "view")
-    sources = _source_links(job) if can_view_sources else []
-    if summary.get("status") == "done" and job.job_type in ("collect", "analyze"):
-        result = job.result if isinstance(job.result, dict) else {}
-        rows = result.get("per_source")
-        if isinstance(rows, list) and rows:
-            valid_rows = [row for row in rows if isinstance(row, dict) and type(row.get("source_id")) is int]
-            steps = []
-            for row in valid_rows[:50]:
-                failed = row.get("error") is True or row.get("outcome") == "error"
-                steps.append(
-                    {
-                        "source_id": row["source_id"],
-                        "name": row.get("name")[:80] if isinstance(row.get("name"), str) else "Источник",
-                        "state": "done",
-                        "note": _source_note(row),
-                        "error": failed,
-                    }
-                )
-            if steps:
-                summary["progress"] = {
-                    "phase": "Обработка источников",
-                    "total": len(valid_rows),
-                    "completed": len(valid_rows),
-                    "percent": 100,
-                    "current": None,
-                    "steps": steps,
-                    "hidden_after": max(0, len(valid_rows) - len(steps)),
-                }
-    if can_view_sources:
-        if perms_can(request, "agenttask", "view"):
-            summary["source_coverage"] = source_coverage(job)
-        if job.job_type == "analyze":
-            summary["raw_coverage"] = _raw_coverage(job)
-    else:
-        summary.pop("raw_coverage", None)
-        summary.pop("progress", None)
-    if job.job_type in ("collect", "analyze"):
-        # What the population step did: how many entities it found, or the
-        # named reason it could not search. The owner must see it on the task
-        # page — "nothing found" and "the platform refused the search" are
-        # different facts.
-        population = _population_view(job)
-        if population:
-            summary["population"] = population
-    if _diagnostics_admin(request):
-        summary["diagnostics"] = _diagnostics_view(job)
-        if not can_view_sources:
-            summary["diagnostics"].pop("selected", None)
-            summary["diagnostics"].pop("remaining", None)
-    return {
-        "run_progress": run_progress,
-        "source_inventory": source_inventory,
-        "job": job,
-        "summary": summary,
-        "sources": sources,
-        "can_view_sources": can_view_sources,
-        "run_scope": run_scope,
-        "legacy_status_label": _legacy_task_status_label(task),
-        "can_retry_analysis": perms_can(request, "agenttask", "update"),
-        "running_job_id": job.id if getattr(job, "status", None) in ("pending", "running") else None,
-    }
-
 
 JOB_TYPE_TITLES = {
     "collect": "Сбор данных",
@@ -457,87 +208,6 @@ def _cancel_info(job: "Job") -> dict[str, Any]:
     return info
 
 
-def _source_note(entry: dict[str, Any], *, locale: str | None = None) -> str:
-    """One source's line in the modal: what this run got from it.
-
-    `collect` rows carry the visit's outcome at the top level. `analyze` rows
-    have no such field: the analysis verdict lives on the row (`analyzed`,
-    `error`), the collect stage's own row is stashed under `collection`.
-    Falling straight through to «без новых данных» read an analysis failure as
-    "nothing was gathered" — the one thing the run did do was gather.
-    """
-    outcome = entry.get("outcome")
-    stage = entry
-    if not isinstance(outcome, str):
-        collection = entry.get("collection")
-        if isinstance(collection, dict) and isinstance(collection.get("outcome"), str) and collection["outcome"]:
-            outcome = collection["outcome"]
-            stage = collection
-        else:
-            outcome = "empty"
-        # The analysis verdict outranks its collect stage: a row that failed
-        # the analysis must not present the gathered items as the run's gain.
-        if entry.get("error") is True:
-            outcome = "error"
-    if outcome == "error":
-        code = entry.get("error_code") or stage.get("error_code")
-        hint = entry.get("error_hint") or stage.get("error_hint")
-        details = " · ".join(str(value) for value in (code, hint) if value)
-        suffix = f" · {details}" if details else ""
-        note = render_message(
-            PresentationMessage(MessageId.TASK_SOURCE_ERROR, {"details": suffix}),
-            locale=locale,
-        )
-    elif outcome == "auth_required":
-        note = "нужна авторизация"
-    elif outcome == "rate_limited":
-        note = "отложено: лимит запросов"
-    elif outcome == "collected":
-        items = int(stage.get("items") or 0)
-        # Prefer the new count: "32 records" for a source that re-serves the
-        # same 32 every hour reads as 32 new records, which is not what
-        # happened. Older jobs have no counter — fall back to the total.
-        if stage.get("new_items") is not None:
-            new_items = int(stage["new_items"])
-            if new_items:
-                note = render_message(
-                    PresentationMessage(
-                        MessageId.TASK_SOURCE_NEW_ITEMS,
-                        {"count": new_items},
-                        plural_count=new_items,
-                    ),
-                    locale=locale,
-                )
-            else:
-                note = "новых нет"
-        else:
-            note = render_message(
-                PresentationMessage(
-                    MessageId.TASK_SOURCE_ITEMS,
-                    {"count": items},
-                    plural_count=items,
-                ),
-                locale=locale,
-            )
-    else:
-        note = "без новых данных"
-    # `analyzed` counts task-filtered analysis results, not all persisted rows or raw source records.
-    analyzed = entry.get("analyzed")
-    if outcome != "error" and analyzed:
-        count = int(analyzed)
-        note = render_message(
-            PresentationMessage(
-                MessageId.TASK_SOURCE_ANALYSIS_RESULTS,
-                {"count": count},
-                plural_count=count,
-            ),
-            locale=locale,
-        )
-    if stage.get("dry_run") is True or entry.get("dry_run") is True:
-        note = f"тест · {note}"
-    return note
-
-
 _STEP_NOTES = {"running": "выполняется…", "waiting": "", "skipped": "пропущен", "stopped": "остановлено"}
 
 
@@ -634,13 +304,7 @@ def _cancelled_summary(job: "Job", title: str, task_name: str | None) -> dict[st
 
 
 def _job_summary(job: "Job", task_name: str | None = None) -> dict[str, Any]:
-    """Structured result summary for a finished job (run-now modal).
-
-    Three parts the modal renders: what ran (`title`), the headline number
-    (`headline`) and the supporting stats (`stats`) — task type and outcome only,
-    no per-item detail. Source links are added separately by `job_status`, which
-    has to resolve them from the database.
-    """
+    """Task type, outcome and bounded counters for the operator job queue."""
     status = job.status
     job_type = job.job_type
 
@@ -847,47 +511,6 @@ def _raw_coverage(job: "Job") -> list[dict[str, Any]]:
             }
         )
     return coverage
-
-
-def _source_links(
-    job: "Job",
-    task_name: str | None = None,
-    *,
-    locale: str | None = None,
-) -> list[dict[str, Any]]:
-    """Sources to jump to from the run-now modal, with what this run got from each.
-
-    The modal is a summary; it is not where you read the data. Each entry is a
-    mini-link to the source page, which shows the collected rows and — for an
-    `analyze` run — the agent's per-item analysis.
-
-    Prefer the run's own `per_source` breakdown (it is what actually ran, with
-    per-source counts). Jobs written before that breakdown existed have none, so
-    fall back to the task's sources with no counts: a link is still useful, a
-    fabricated zero is not.
-    """
-    result = job.result if isinstance(job.result, dict) else {}
-    rows = result.get("per_source") or []
-
-    if not rows:
-        return []
-
-    links = []
-    for entry in rows:
-        source_id = entry.get("source_id")
-        if not source_id:
-            continue
-        link = {
-            "source_id": source_id,
-            "name": entry.get("name") or f"Источник {source_id}",
-            "note": _source_note(entry, locale=locale),
-            # Failures surface red on the chip: collect rows mark them in the
-            # outcome, analyze rows via the row-level error flag (analysis or
-            # its inline collect stage).
-            "error": (entry.get("outcome") or "empty") == "error" or entry.get("error") is True,
-        }
-        links.append(link)
-    return links
 
 
 def _diagnostics_view(job: "Job", source_id: int | None = None) -> dict[str, Any]:
@@ -1130,33 +753,6 @@ def _diagnostics_admin(request: Request) -> bool:
             workspace_admin = str(getattr(membership.role, "codename", "")) == "admin"
             break
     return valid_membership and (workspace_admin or bool(getattr(user, "is_platform_admin", False)))
-
-
-async def _task_source_ids(task_id: int) -> list[int]:
-    """Return the source ids linked to a task via the m2m table.
-
-    Two mistakes lived here, and both were fatal to *every* task page —
-    `/tasks/{id}` raised 500 for any task at all, so the queue's link to a
-    task had nothing to land on:
-
-    * the join column is `agent_task_id` (see `agent_task_sources`), not
-      `task_id` — the rest of the codebase spells it the same way as here
-      (`AgentTaskManager`), this was the lone outlier;
-    * `agent_task_sources` is a declarative `Table`, so `.select()` produces a
-      core `Select` — there is no `.fetchall()` on it.
-
-    Rather than reach for the table again, read the relationship the model
-    already declares (`AgentTask.sources`, `secondary=agent_task_sources`): the
-    secondary table stays an implementation detail of the mapping, and the
-    tenant guard of `AgentTask.objects` still applies to the task we load.
-    `prefetch_related` is not optional here — `sources` is a lazy m2m, and the
-    row comes back detached, so touching it without a prefetch raises
-    `DetachedInstanceError` rather than issuing a query.
-    """
-    from app.models.scheduling.agent_task import AgentTask
-
-    task = await AgentTask.objects.filter(id=task_id).prefetch_related("sources").first()
-    return [source.id for source in task.sources] if task else []
 
 
 __all__ = [name for name in globals() if not name.startswith("__")]

@@ -1,9 +1,9 @@
-"""Tests for shared job result summaries and source links."""
+"""Tests for shared job result summaries."""
 
 from datetime import datetime, timezone
 
 from app.models import Job
-from app.web.tasks import _job_summary, _source_links
+from app.web.tasks import _job_summary
 
 
 def test_job_summary_collect_done():
@@ -164,41 +164,3 @@ def test_clean_run_keeps_the_success_outcome():
     assert s["outcome"] == "ok"
     assert s["outcome_label"] == "Готово"
     assert "outcome_note" not in s
-
-
-# ── _source_links (run-now modal → source page) ─────────────────────────────
-
-
-def test_source_links_point_at_each_source_of_the_run():
-    """The modal is a summary, not the data — each source must be one click away."""
-    job = type("J", (), {"job_type": "collect", "status": "done", "error": None})()
-    job.result = {
-        "per_source": [
-            {"source_id": 7, "name": "Кигель", "items": 32, "outcome": "collected"},
-            {"source_id": 9, "name": "Наталья Русских", "items": 0, "outcome": "empty"},
-            {"source_id": 10, "name": "Сломанный", "items": 0, "outcome": "error"},
-        ]
-    }
-    links = _source_links(job)
-    assert [link["source_id"] for link in links] == [7, 9, 10]
-    assert links[0]["note"] == "32 записи"
-    assert links[1]["note"] == "без новых данных"
-    assert links[2]["note"] == "ошибка"
-    assert links[2]["error"] is True
-
-
-def test_source_links_report_analysis_counts_for_an_analyze_run():
-    job = type("J", (), {"job_type": "analyze", "status": "done", "error": None})()
-    job.result = {"per_source": [{"source_id": 4, "name": "Канал", "analyzed": 3, "actions": 1}]}
-    links = _source_links(job)
-    assert links[0]["note"] == "3 анализа"
-
-
-def test_source_links_are_empty_without_the_breakdown():
-    """Jobs written before `per_source` existed get no links, not invented ones."""
-    job = type("J", (), {"job_type": "collect", "status": "done", "error": None})()
-    job.result = {"sources": 1, "collected": 1, "items": 53, "collected_sources": ["Кигель"]}
-    assert _source_links(job) == []
-
-
-# ── job status endpoint ─────────────────────────────────────────────────────

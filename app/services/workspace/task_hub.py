@@ -231,7 +231,7 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
         [
             item.id
             for item in items
-            if item.status in OPEN_STATUSES and not scenarios.get(item.id, {}).get("has_scenario", False)
+            if item.status in OPEN_STATUSES and scenarios.get(item.id, {}).get("has_scenario", False)
         ],
     )
     editable = {row.id for row in rows if await task_service._can_edit(session, row, identity)}

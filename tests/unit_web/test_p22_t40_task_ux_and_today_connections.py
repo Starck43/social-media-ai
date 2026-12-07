@@ -149,9 +149,13 @@ def test_task_edit_header_tabs_dissolved_manage_single_setup_and_conditional_age
     assert "Удалить задачу" in html_no_scenario
     assert "data-drawer-close>Закрыть<" in html_no_scenario or ">Закрыть<" in html_no_scenario
 
-    # 2. A task WITH scenario is exactly what may be delegated; the dialog stays.
-    html_with_scenario = env.get_template("web/task_hub_detail.html").render(**_detail_ctx(has_scenario=True))
-    assert "Поручить агенту" in html_with_scenario
+    # 2. A configured task with its scenario connected keeps only the dialog:
+    # the wizard and delegation are onboarding offers and are not shown again.
+    configured = _detail_ctx(has_scenario=True)
+    configured["task"]["plan_values"] = {"task_type": "social", "source_ids": []}
+    html_with_scenario = env.get_template("web/task_hub_detail.html").render(**configured)
+    assert "Поручить агенту" not in html_with_scenario
+    assert "Мастер настройки" not in html_with_scenario
     assert "Чат с агентом" in html_with_scenario
     assert 'data-hub-tab-btn="agent"' not in html_with_scenario
     assert 'action="/web/tasks/9/close/preview"' in html_with_scenario

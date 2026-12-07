@@ -330,7 +330,7 @@
     <p class="task-editor-meta">{{ 'Автоматические запуски начнутся по расписанию.' if plan_preview.scheduled else 'Первый запуск можно сделать из карточки задачи.' }}</p>
     <footer class="task-editor-footer task-editor-footer--split">
         {{ back_step("mail" if task_type == "mail" else "schedule") }}
-        <button class="ui-button ui-button-primary" type="submit" name="intent" value="publish">{{ 'Включить расписание' if plan_preview.scheduled else 'Сохранить выполнение' }}</button>
+        <button class="ui-button ui-button-primary" type="submit" name="intent" value="publish">Сохранить</button>
     </footer>
 </section>
 {% endif %}

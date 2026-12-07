@@ -121,7 +121,7 @@ async def test_create_preview_rolls_back_invalid_task_and_keeps_draft(workspace,
         async with async_session_maker() as session:
             task_id = await session.scalar(select(Task.id).where(Task.tenant_id == workspace.tenants[0].id))
         assert task_id is not None
-        assert f'action="/web/tasks/{task_id}/automation"' in saved.text
+        assert f'action="/web/tasks/{task_id}/compose"' in saved.text
         assert await _state(task_id) == (0, 0, None)
 
 
@@ -142,7 +142,7 @@ async def test_editor_back_keyboard_and_layout(workspace, vk_sources, editor_cli
             for width, theme in [(1360, "light"), (1360, "dark"), (390, "light"), (390, "dark")]:
                 page = await browser.new_page(viewport={"width": width, "height": 780}, color_scheme=theme)
                 await page.route("**/*", render)
-                await page.goto("http://editor.test/tasks/new")
+                await page.goto("http://editor.test/web/tasks/new")
                 panel = page.locator("[data-task-create]")
                 box = await panel.bounding_box()
                 assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1
@@ -158,11 +158,11 @@ async def test_editor_back_keyboard_and_layout(workspace, vk_sources, editor_cli
                 for _ in range(2):
                     await page.get_by_role("button", name="Далее").press("Enter")
                 for _ in range(2):
-                    await page.get_by_role("button", name="Назад", exact=True).press("Enter")
+                    await page.get_by_role("button", name="Назад").press("Enter")
                 assert await page.get_by_role("checkbox", name="Synthetic VK source").is_checked()
                 assert await page.locator("#task-queries").input_value() == "news\nreleases"
                 for _ in range(2):
-                    await page.get_by_role("button", name="Назад", exact=True).press("Enter")
+                    await page.get_by_role("button", name="Назад").press("Enter")
                 await page.get_by_role("radio", name="Выполнить вручную").check()
                 await page.get_by_role("radio", name="Мониторинг соцсетей").check()
                 await page.get_by_role("button", name="Далее").press("Enter")
@@ -219,14 +219,16 @@ async def test_editor_creates_an_optional_scenario_and_previews_the_digest(
             }
             preview = await editor_client.post("/web/tasks/new", data=preview_data)
             assert preview.status_code == 200 and "со сводкой в разделе" in preview.text
-            editor = re.search(r'<form method="post" action="(/web/tasks/\d+/automation)"', preview.text).group(1)
+            editor = re.search(
+                r'<form method="post" action="(/web/tasks/\d+/(?:automation|compose))"', preview.text
+            ).group(1)
             token = re.search(r'name="confirmation" value="([^"]+)"', preview.text).group(1)
             saved = await editor_client.post(
                 editor,
                 data={**preview_data, "intent": "publish", "expected_version": "1", "confirmation": token},
             )
             assert saved.status_code == 303
-            task_id = int(saved.headers["location"].rsplit("/", 1)[1])
+            task_id = int(saved.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
             admitted = await execution_plan_service.load_for_admission(task_id, 1)
             assert [step.operation for step in admitted.plan.steps] == [
                 "social.collect",

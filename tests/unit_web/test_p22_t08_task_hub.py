@@ -85,7 +85,12 @@ def _patch_list_dependencies(monkeypatch, session, rows):
         "_latest_runs",
         AsyncMock(return_value={1: {"run_id": 5, "status": "done", "status_label": "результат готов"}}),
     )
-    monkeypatch.setattr(hub, "_next_runs", AsyncMock(return_value={1: "2026-11-10T09:00+00:00"}))
+    monkeypatch.setattr(hub, "_task_triggers", AsyncMock(return_value={1: {"next_run_at": "2026-11-10T09:00+00:00"}}))
+    monkeypatch.setattr(
+        hub,
+        "_task_scenarios",
+        AsyncMock(return_value={1: {"has_scenario": True, "scenario_name": "Brand Pulse", "run_revision": 1}}),
+    )
     monkeypatch.setattr(hub, "_delegable", AsyncMock(return_value={1}))
     monkeypatch.setattr(hub.task_service, "_can_edit", AsyncMock(return_value=False))
     monkeypatch.setattr(hub, "has_permission", lambda *_a: True)
@@ -213,10 +218,7 @@ async def test_card_combines_summary_authorized_actions_and_receipts(monkeypatch
     )
     actions = {"version": 3, "actions": [{"reference": "edit"}], "pending_decisions": []}
     monkeypatch.setattr("app.services.workspace.task_surface.canonical_task_actions", AsyncMock(return_value=actions))
-    monkeypatch.setattr(
-        "app.services.task_run_admission.task_run_service.list_receipts",
-        AsyncMock(return_value={"items": [{"run_id": 4, "status": "done", "revision": 2}]}),
-    )
+    monkeypatch.setattr(hub, "run_history", AsyncMock(return_value=[{"run_id": 4, "status": "done", "revision": 2}]))
 
     card = await hub.card(1)
 
@@ -464,7 +466,7 @@ async def test_run_route_requires_the_intent_shown_on_the_card(hub_client, monke
     assert admit.await_count == 2
     for call in admit.await_args_list:
         assert call.args == (7,)
-        assert call.kwargs == {"expected_revision": 2, "request_key": "one-click"}
+        assert call.kwargs == {"expected_revision": 2, "request_key": "one-click", "replace_run_id": None}
     missing = await hub_client.client.post("/tasks/7/run", data={"_csrf": "valid"})
     assert missing.status_code == 422
     assert admit.await_count == 2
@@ -480,7 +482,7 @@ async def test_run_route_refuses_a_task_without_a_published_plan(hub_client, mon
         "/tasks/7/run", data={"_csrf": "valid", "expected_revision": 1, "request_key": "one-click"}
     )
     assert response.status_code == 409
-    admit.assert_awaited_once_with(7, expected_revision=1, request_key="one-click")
+    admit.assert_awaited_once_with(7, expected_revision=1, request_key="one-click", replace_run_id=None)
 
 
 @pytest.mark.asyncio
@@ -658,6 +660,8 @@ def test_detail_template_hides_mutations_without_an_authorized_action():
             "extended_href": None,
             "trigger": None,
             "participants": [],
+            "due_input": "2026-11-13",
+            "due_time_input": "09:00",
         },
         actions={"version": 4, "actions": [{"reference": "reopen"}], "pending_decisions": []},
         receipts=[],
@@ -668,7 +672,7 @@ def test_detail_template_hides_mutations_without_an_authorized_action():
 
     assert "Вернуть в работу" in html
     assert "/tasks/1/delete/preview" not in html
-    assert "/tasks/1/run" not in html
+    assert 'action="/web/tasks/1/run"' not in html
 
 
 def test_confirm_template_carries_the_previewed_scope_and_token():

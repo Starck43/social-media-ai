@@ -166,7 +166,9 @@ async def test_hydrated_task_list_and_card_gate_delegate_by_scenario_only(
             assert any(act["reference"] == "open_task_chat" for act in sc_card["actions"]["actions"])
             assert any(act["reference"] == "delegate_task" for act in sc_card["actions"]["actions"])
 
-            # Every open task shows its dialog; only a scenario shows «Поручить агенту»
+            # Every open task shows its dialog. The detail card hides the onboarding
+            # CTAs once the task is configured, so «Поручить агенту» lives in the
+            # action menu (sc_card above), not in the detail body.
             sched_detail = await p22_t40_client.get(f"/web/tasks/{sched_id}")
             assert sched_detail.status_code == 200
             assert "Чат с агентом" in sched_detail.text
@@ -177,7 +179,7 @@ async def test_hydrated_task_list_and_card_gate_delegate_by_scenario_only(
             sc_detail = await p22_t40_client.get(f"/web/tasks/{sc_id}")
             assert sc_detail.status_code == 200
             assert "Чат с агентом" in sc_detail.text
-            assert "Поручить агенту" in sc_detail.text
+            assert "Поручить агенту" not in sc_detail.text
             assert "Завершить задачу" in sc_detail.text
             assert "Удалить задачу" in sc_detail.text
     finally:

@@ -1949,5 +1949,7 @@ API v1/v2 task and source contracts are unchanged.
 Source settings remain on `/web/sources`, source detail and their dialog
 variants. The unused source analysis-progress fragment, standalone analyze
 and toggle actions are retired; edit source settings or run a linked task.
-Single-source collect actions are also retired: collection runs only through a
-task with a connected scenario. There is no direct source launch endpoint.
+Single-source collect actions are also retired: collection runs through a task,
+not the source edit form. A collection-only task collects publications from its
+selected sources without an analysis scenario. Adding an analysis scenario
+requests the separate analysis stage. There is no direct source launch endpoint.

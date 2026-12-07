@@ -437,8 +437,8 @@ def test_quick_create_empty_context_has_accessible_csrf_form_and_no_nested_navig
         **_tab_context(), context=None, origin=None, origin_id=None, boundary="cloud", thread_id=None
     )
 
-    assert html.count("<nav") == 1
-    assert 'aria-label="Разделы задач"' in html
+    assert "<nav" not in html
+    assert 'aria-label="Новая задача"' in html
     assert 'action="/web/tasks/new"' in html
     assert 'name="_csrf" value="token"' in html
     assert 'name="title"' in html and "required" in html

@@ -1,5 +1,7 @@
 """Task editor catalogs and redirects for retired agent-task pages."""
 
+from fastapi import Path
+
 from .task_shared import RedirectResponse, Request, Response, action_tenant_id, guard_web, router
 
 
@@ -41,13 +43,13 @@ async def web_vk_search_categories(request: Request):
 @router.get("/")
 async def legacy_tasks_list(request: Request):
     raw_id = request.query_params.get("task_id", "")
-    if raw_id.isascii() and raw_id.isdecimal() and int(raw_id) > 0:
+    if len(raw_id) <= 10 and raw_id.isascii() and raw_id.isdecimal() and 0 < int(raw_id) <= 2_147_483_647:
         return await legacy_task_edit(request, int(raw_id))
     return RedirectResponse("/web/tasks", status_code=303)
 
 
 @router.get("/{task_id}/edit")
-async def legacy_task_edit(request: Request, task_id: int):
+async def legacy_task_edit(request: Request, task_id: int = Path(gt=0, le=2_147_483_647)):
     from app.services.planner.legacy_migration import AGENT_NAMESPACE
 
     from .task_surface import legacy_task_link

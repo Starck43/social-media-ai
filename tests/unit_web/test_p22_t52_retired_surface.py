@@ -101,3 +101,11 @@ def test_canonical_live_counts_keep_unknown_denominators(processed, total, expec
     )
     phase = canonical_run_progress(run, job)["phases"][0]
     assert (phase["processed"], phase["total"], phase["percent"]) == (processed, total, expected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raw_id", ["0", "-1", "bad", "2147483648", "9" * 5000])
+async def test_invalid_legacy_query_is_a_safe_hub_redirect(raw_id):
+    response = await task_routes.legacy_tasks_list(SimpleNamespace(query_params={"task_id": raw_id}))
+    assert response.status_code == 303
+    assert response.headers["location"] == "/web/tasks"

@@ -50,3 +50,17 @@ def test_retired_templates_are_absent_and_canonical_progress_survives():
     for name in ("_run_progress", "_task_run_live", "_task_run_history", "_task_run_modal"):
         assert (ROOT / f"app/web/templates/web/{name}.html").is_file()
     assert (ROOT / "app/static/js/task-run-modal.js").is_file()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "action,method", [("collect", "POST"), ("analyze", "POST"), ("toggle", "POST"), ("analysis-progress", "GET")]
+)
+async def test_source_has_no_direct_execution_routes(action, method):
+    from app.web.sources import router
+
+    app = FastAPI()
+    app.include_router(router, prefix="/web")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.request(method, f"/web/sources/17/{action}")
+    assert response.status_code in {404, 405}

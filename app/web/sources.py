@@ -18,7 +18,6 @@ first-class form fields instead of being invisible defaults:
 
 from __future__ import annotations
 
-import logging
 from contextlib import nullcontext
 from typing import Any
 
@@ -46,7 +45,6 @@ from .deps import (
 )
 
 router = APIRouter(prefix="/sources")
-logger = logging.getLogger(__name__)
 
 
 # Collection modes a source can run in. `user` is not a layer of its own — it is
@@ -820,135 +818,12 @@ async def _stale_sources_summary(request: Request, sources: list) -> dict | None
     }
 
 
-def _window_kwargs(bounds: tuple) -> dict:
-    """Content-window kwargs for manager queries; Nones stay out (no bound)."""
-    return {key: value for key, value in zip(("start_date", "end_date"), bounds) if value is not None}
-
-
-def _window_human_label(bounds: tuple) -> str:
-    """«с 01.09.2026» / «с 01.09.2026 по 17.10.2026» for the window mention."""
-    start, end = bounds
-    if start is None and end is None:
-        return ""
-    if start and end:
-        return f"с {start:%d.%m.%Y} по {end:%d.%m.%Y}"
-    if start:
-        return f"с {start:%d.%m.%Y}"
-    return f"до {end:%d.%m.%Y}"
-
-
 # How many collect runs to scan for a source's history. Deep enough to show a
 # weekly rhythm; the queue page (`/jobs`) is the place to debug the schedule
 # itself, so this is a history strip, not a log viewer.
-COLLECTION_HISTORY_LIMIT = 8
 # Raw items shown per unanalysed run in «Что собрано». Enough to recognise what
 # came back without turning the history table into a wall of text; the permalink
 # next to each line is the way to read the rest.
-RAW_PREVIEW_LIMIT = 5
-RAW_PREVIEW_CHARS = 160
-
-
-async def _recent_collections(source_id: int) -> list[dict]:
-    """Recent collection stages for one source, newest first, with what each yielded.
-
-    The collect handler records a per-source breakdown in `jobs.result`
-    (`per_source`), keyed by source id — that is the only place the number of
-    items a *specific* source produced survives, because `result["items"]` is a
-    single total for the whole run. Unified analyze jobs carry a nested
-    `collection` entry; standalone analysis jobs are ignored. Jobs written
-    before the breakdown existed are skipped rather than shown as zero.
-    """
-    from app.models.scheduling.job import Job
-
-    rows = (
-        await Job.objects.filter(job_type__in=("collect", "analyze"))
-        .order_by(Job.created_at.desc())
-        .limit(COLLECTION_HISTORY_LIMIT * 10)
-    )
-
-    out: list[dict] = []
-    for job in rows:
-        result = job.result if isinstance(job.result, dict) else {}
-        for entry in result.get("per_source") or []:
-            if entry.get("source_id") != source_id:
-                continue
-            collection = entry.get("collection") if isinstance(entry.get("collection"), dict) else None
-            if job.job_type == "analyze" and collection is None:
-                continue
-            collection = collection or entry
-            out.append(
-                {
-                    "job_id": job.id,
-                    "when": human_datetime(job.created_at),
-                    # `items` is what the platform returned, `new_items` what of it
-                    # was unseen. Absent on jobs written before the counter existed
-                    # — None renders as "—" rather than a fabricated zero.
-                    "items": int(collection.get("items") or 0),
-                    "new_items": None if collection.get("new_items") is None else int(collection["new_items"]),
-                    "analyzed": int(entry.get("analyzed") or collection.get("analyzed") or 0),
-                    "outcome": collection.get("outcome") or entry.get("outcome") or "empty",
-                    "failed": job.status == "failed",
-                    # Filled in below, once every run id is known. Both are
-                    # seeded so the template never compares an undefined value.
-                    "preview": [],
-                    "staged_total": 0,
-                }
-            )
-            break
-        if len(out) >= COLLECTION_HISTORY_LIMIT:
-            break
-
-    await _attach_raw_previews(out)
-    return out
-
-
-async def _attach_raw_previews(collections: list[dict]) -> None:
-    """Give each still-unanalysed run its raw items, ready to show.
-
-    Only rows still in `collected_items` are visible here — they are the runs
-    whose content nobody has analysed yet. Once an analysis stores the matching
-    items those rows are retired, and the run falls back to counters alone,
-    which is the intended behaviour: what was collected stays on record as
-    numbers, the text is only kept while something might still need it.
-    """
-    if not collections:
-        return
-    from app.models import CollectedItem
-
-    run_ids = [c["job_id"] for c in collections]
-    try:
-        rows = await CollectedItem.objects.filter(run_id__in=run_ids).order_by(CollectedItem.published_at.asc())
-    except Exception:
-        return
-
-    grouped: dict[int, list] = {}
-    for row in rows:
-        grouped.setdefault(row.run_id, []).append(row)
-
-    for entry in collections:
-        staged = grouped.get(entry["job_id"], [])
-        entry["preview"] = [
-            {
-                "when": human_datetime(row.published_at) if row.published_at else None,
-                "text": _preview(row.text),
-                "link": row.permalink,
-            }
-            for row in staged[:RAW_PREVIEW_LIMIT]
-        ]
-        entry["staged_total"] = len(staged)
-
-
-def _preview(text: str | None, limit: int = RAW_PREVIEW_CHARS) -> str:
-    """A readable one-line excerpt, with long posts cut at a word boundary."""
-    body = " ".join((text or "").split())
-    if not body:
-        return "(без текста)"
-    if len(body) <= limit:
-        return body
-    cut = body[:limit]
-    if " " in cut:
-        cut = cut[: cut.rfind(" ")]
-    return cut.rstrip(" .,;:!?—-") + " …"
 
 
 async def _readiness(source, schedules, effective_schedules=None) -> tuple[bool, str]:

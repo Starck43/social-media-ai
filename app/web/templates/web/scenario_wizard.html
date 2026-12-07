@@ -42,8 +42,8 @@
                 <h2 id="scenario-usage-title" class="text-sm font-medium text-slate-800 dark:text-slate-200">Использование сценария</h2>
                 {% if usage is not none %}<p class="mt-1 text-xs text-slate-600 dark:text-slate-400">Связанных задач: {{ usage.total }}</p>{% endif %}
             </div>
-            {% if (canonical_create or can_create_tasks) and draft.is_active %}
-            <a href="{{ '/web/tasks/new?scenario_id=' if canonical_create else '/web/tasks?create=1&scenario_id=' }}{{ scenario_id }}" class="rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-medium text-slate-950 hover:bg-cyan-400">Создать задачу с этим сценарием</a>
+            {% if canonical_create and draft.is_active %}
+            <a href="/web/tasks/new?scenario_id={{ scenario_id }}" class="rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-medium text-slate-950 hover:bg-cyan-400">Создать задачу с этим сценарием</a>
             {% elif canonical_create or can_create_tasks %}
             <span class="text-xs text-amber-800 dark:text-amber-300">Активируйте сценарий, чтобы создать задачу по нему.</span>
             {% endif %}

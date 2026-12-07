@@ -184,26 +184,6 @@ def test_unauthorized_projection_has_no_record_counts_or_result_counts():
     assert view["results"] is None
 
 
-def test_sidebar_is_only_authorized_inventory_with_safe_labels_and_codes():
-    j = job()
-    j.result["per_source"][1]["collection"].update(outcome="error", error_code="api_1051", error_hint="SECRET_SENTINEL")
-    j.result["per_source"][2]["collection"].update(outcome="empty", error_code="SECRET_SENTINEL")
-    inventory = [{"source_id": 2, "name": "<script>alert(1)</script>"}, {"source_id": 3, "name": "A"}]
-    rows = ui.sidebar_sources(inventory, j, admin=True)
-    html = environment().get_template("web/_task_run_sources.html").render(can_view_sources=True, source_inventory=rows)
-    assert "/sources/2" in html and "api_1051" in html and "SECRET_SENTINEL" not in html
-    assert "<script>" not in html and "&lt;script&gt;" in html
-    assert "Ошибка сбора" in html and "нет данных" in html
-    assert ui.sidebar_sources(inventory, j)[0]["code"] is None
-    assert (
-        environment()
-        .get_template("web/_task_run_sources.html")
-        .render(can_view_sources=False, source_inventory=rows)
-        .strip()
-        == ""
-    )
-
-
 def test_full_and_compact_share_structure_without_any_source_list():
     env = environment()
     view = ui.project_run(job(), task())

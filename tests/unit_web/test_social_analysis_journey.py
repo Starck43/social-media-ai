@@ -78,69 +78,6 @@ async def test_inactive_source_does_not_match_wildcard_tasks():
     assert "NOT (EXISTS" not in sql
 
 
-def _load_recent_collections():
-    tree = ast.parse((ROOT / "app/web/sources.py").read_text())
-    function = next(
-        node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "_recent_collections"
-    )
-    function.body = [
-        node
-        for node in function.body
-        if not (isinstance(node, ast.ImportFrom) and node.module == "app.models.scheduling.job")
-    ]
-    module = ast.Module(body=[function], type_ignores=[])
-    scope = {
-        "COLLECTION_HISTORY_LIMIT": 10,
-        "human_datetime": lambda value: value,
-        "_attach_raw_previews": _empty_attach,
-    }
-    exec(compile(ast.fix_missing_locations(module), "isolated recent collections", "exec"), scope)
-    return scope["_recent_collections"]
-
-
-async def _empty_attach(_rows):
-    return None
-
-
-@pytest.mark.asyncio
-async def test_collection_history_ignores_standalone_analyze_jobs():
-    rows = [
-        SimpleNamespace(
-            id=1,
-            job_type="analyze",
-            created_at="now",
-            status="done",
-            result={"per_source": [{"source_id": 17, "analyzed": 2}]},
-        ),
-        SimpleNamespace(
-            id=2,
-            job_type="analyze",
-            created_at="earlier",
-            status="done",
-            result={
-                "per_source": [
-                    {
-                        "source_id": 17,
-                        "analyzed": 3,
-                        "collection": {"items": 4, "new_items": 3, "outcome": "collected"},
-                    }
-                ]
-            },
-        ),
-    ]
-    query = _AwaitableQuery(rows)
-    field = SimpleNamespace(desc=lambda: "created_at DESC")
-    job_model = SimpleNamespace(id=1, created_at=field, objects=SimpleNamespace(filter=lambda **_kwargs: query))
-    recent = _load_recent_collections()
-    recent.__globals__["Job"] = job_model
-
-    result = await recent(17)
-
-    assert [entry["job_id"] for entry in result] == [2]
-    assert result[0]["items"] == 4
-    assert result[0]["new_items"] == 3
-
-
 def test_source_and_scenario_pages_point_to_their_next_setup_step():
     source = (ROOT / "app/web/templates/web/source_detail.html").read_text()
     scenario = (ROOT / "app/web/templates/web/scenario_wizard.html").read_text()
@@ -148,15 +85,15 @@ def test_source_and_scenario_pages_point_to_their_next_setup_step():
     assert "/tasks?create=1&amp;source_id={{ source.id }}" not in source
     assert "Создать задачу для источника" not in source
     assert "Добавить задачу" not in source  # no duplicate collect/analyze buttons
-    assert "{% if usage is not none %}" in scenario
-    assert "{% if (canonical_create or can_create_tasks) and draft.is_active %}" in scenario
-    assert "/web/tasks?create=1&scenario_id=" in scenario
+    assert "{% if usage is not none or (canonical_create and not create and scenario_id) %}" in scenario
+    assert "{% if canonical_create and draft.is_active %}" in scenario
+    assert "/web/tasks/new?scenario_id=" in scenario
     assert "Активируйте сценарий, чтобы создать задачу по нему." in scenario
 
 
 def test_inactive_scenario_does_not_offer_prefill_that_the_task_form_would_drop():
     source = (ROOT / "app/web/templates/web/scenario_wizard.html").read_text()
-    start = source.index("    {% if usage is not none %}")
+    start = source.index("    {% if usage is not none or (canonical_create and not create and scenario_id) %}")
     end = source.index("    {% set ro =", start)
     usage_block = Environment().from_string(source[start:end])
     context = {
@@ -169,7 +106,7 @@ def test_inactive_scenario_does_not_offer_prefill_that_the_task_form_would_drop(
             "tasks": [],
         },
         "scenario_id": 5,
-        "can_create_tasks": True,
+        "canonical_create": True,
         "draft": SimpleNamespace(is_active=True),
     }
 
@@ -177,6 +114,6 @@ def test_inactive_scenario_does_not_offer_prefill_that_the_task_form_would_drop(
     context["draft"] = SimpleNamespace(is_active=False)
     inactive = usage_block.render(**context)
 
-    assert "/tasks?create=1&amp;scenario_id=5" in active
-    assert "/tasks?create=1" not in inactive
+    assert "/web/tasks/new?scenario_id=5" in active
+    assert "/web/tasks/new?scenario_id=" not in inactive
     assert "Активируйте сценарий, чтобы создать задачу по нему." in inactive

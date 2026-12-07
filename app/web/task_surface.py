@@ -17,7 +17,6 @@ from app.web.deps import add_flash, ensure_csrf, render, request_timezone
 router = APIRouter()
 
 
-# Legacy planner/agent pages keep their own tab set; the hub owns the unified list.
 def _can(request: Request, resource: str) -> bool:
     return bool(has_permission(get_current_user(), resource, ActionType.VIEW))
 

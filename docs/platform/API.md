@@ -1942,7 +1942,9 @@ The trailing-slash task list redirects to the hub. Historical agent-task
 `/web/tasks/{id}/edit` and `/web/tasks/?task_id={id}` links resolve the legacy
 namespace mapping before redirecting to the canonical editor; an unavailable
 mapping redirects to the hub. Retired task progress, old job-modal JSON,
-assignment-result forms and legacy task mutation handlers are absent (404/405).
+assignment-result forms are absent (404/405). Legacy mutation handlers are
+removed; unsupported operations remain subject to normal authorization and
+request validation.
 The bare web aliases remain supported through the intentional dual mount.
 API v1/v2 task and source contracts are unchanged.
 

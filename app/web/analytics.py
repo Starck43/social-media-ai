@@ -1522,6 +1522,17 @@ async def _backfill_post_evidence_from_collected(display: dict, tenant_id: int |
                 first_line = next((line.strip() for line in raw_text.splitlines() if line.strip()), "")
                 if first_line:
                     ev["title"] = first_line[:160] + ("…" if len(first_line) > 160 else "")
+        if not ev.get("text"):
+            # Same rule as the title: render-time only, never written back. The
+            # first line already shows as the title, so the body starts after it.
+            raw_text = item.text if isinstance(item.text, str) else None
+            if raw_text and raw_text.strip():
+                body = raw_text.strip()
+                title = ev.get("title")
+                if title and body.startswith(title.rstrip("…")):
+                    body = body[len(title.rstrip("…")):].lstrip(" \n\t")
+                if body:
+                    ev["text"] = body
 
 
 @router.get("/{analysis_id}")

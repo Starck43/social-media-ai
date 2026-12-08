@@ -104,12 +104,15 @@ def test_safe_media_url_and_post_evidence_preserve_vk_cdn_queries_and_metadata()
     rendered = unescape(html)
     assert f'src="{VK_SIGNED_PHOTO}"' in rendered
     assert f'src="{VKUSER_PHOTO}"' in rendered
-    assert "Открыть изображение ↗" in html
+    # Photos open in the in-page lightbox instead of a per-thumbnail link.
+    assert f'data-lightbox-src="{VK_SIGNED_PHOTO}"' in rendered
+    assert "data-lightbox-group" in html
     assert "Студия Интерьера" in html
     assert "реакц.: 14" in html
     assert "Видео без прямой ссылки" in html
-    # Multiple original_links collapse neatly behind details when post_evidence is present
-    assert "Ссылки на материалы (2)" in html
+    # The redundant "Ссылки на материалы" list was removed: the post cards below
+    # already list every material, so the page must not repeat them.
+    assert "Ссылки на материалы" not in html
 
 
 async def test_task_result_forwards_vk_cdn_media_and_post_metadata(monkeypatch):

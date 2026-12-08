@@ -588,7 +588,8 @@ def test_web_analytics_detail_renders_clickable_permalinks_media_previews_and_sa
     assert 'href="https://vk.com/wall-77_115?reply=901"' in html
     assert "Исходный пост ↗" in html
     assert f'<img src="{SAFE_IMAGE_URL}"' in html
-    assert "Открыть изображение ↗" in html
+    # The thumbnail is a lightbox trigger now; the raw URL still reaches the page.
+    assert f'data-lightbox-src="{SAFE_IMAGE_URL}"' in html
     assert f'href="{SAFE_VIDEO_URL}"' in html
     assert "Открыть видео ↗" in html
     assert "Видео без прямой ссылки" in html

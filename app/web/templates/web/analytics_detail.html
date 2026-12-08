@@ -45,14 +45,7 @@
             <a href="{{ display.original_links[0] }}" target="_blank" rel="noopener noreferrer" class="text-cyan-700 hover:underline dark:text-cyan-400">Исходный материал ↗</a>
         </div>
         {% elif display.post_evidence %}
-        {% set ev_by_url = {} %}
-        {% for item in display.post_evidence %}{% if item.permalink %}{% set _ = ev_by_url.update({item.permalink: item}) %}{% endif %}{% endfor %}
-        <details class="mt-3">
-            <summary class="cursor-pointer text-xs text-cyan-700 hover:underline dark:text-cyan-400">Ссылки на материалы ({{ display.original_links|length }})</summary>
-            <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1.5 text-xs">
-                {% for url in display.original_links %}{% set ev = ev_by_url.get(url) %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer" class="text-cyan-700 hover:underline dark:text-cyan-400">{% if ev and ev.author_name %}{{ ev.author_name }}{% if ev.published_dt or ev.published_at %} · {{ (ev.published_dt or ev.published_at)|human_dt(tz=_tz) }}{% endif %}{% elif ev and (ev.published_dt or ev.published_at) %}{{ (ev.published_dt or ev.published_at)|human_dt(tz=_tz) }}{% else %}Материал {{ loop.index }}{% endif %} ↗</a>{% endfor %}
-            </div>
-        </details>
+        {# The post cards below already list every material, so a second link list is noise. #}
         {% else %}
         <div class="mt-3 flex flex-wrap gap-3">
             {% for url in display.original_links %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer" class="text-cyan-700 hover:underline dark:text-cyan-400">Материал {{ loop.index }} ↗</a>{% endfor %}
@@ -103,11 +96,13 @@
         <li class="rounded-xl border border-slate-200 bg-slate-50/40 p-3.5 dark:border-slate-800 dark:bg-slate-900/30" data-evidence-item="{{ item.external_id or loop.index }}">
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    {% if item.permalink %}<a href="{{ item.permalink }}" target="_blank" rel="noopener noreferrer" class="font-medium text-cyan-700 hover:underline dark:text-cyan-400">{% if item.author_name %}{{ item.author_name }}{% elif item.content_type == 'comment' %}Комментарий{% else %}Публикация{% endif %}{% if not item.author_name and display.post_evidence|length > 1 %} {{ loop.index }}{% endif %} ↗</a>
-                    {% else %}<span class="font-medium text-slate-600 dark:text-slate-400">{% if item.author_name %}{{ item.author_name }}{% elif item.content_type == 'comment' %}Комментарий{% else %}Публикация{% endif %}{% if not item.author_name and display.post_evidence|length > 1 %} {{ loop.index }}{% endif %} (прямая ссылка недоступна)</span>{% endif %}
+                    <span class="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-slate-200 px-1.5 text-[11px] font-medium text-slate-600 dark:bg-slate-700 dark:text-slate-300">{{ loop.index }}</span>
+                    {% if item.permalink %}<a href="{{ item.permalink }}" target="_blank" rel="noopener noreferrer" class="font-medium text-cyan-700 hover:underline dark:text-cyan-400">{% if item.author_name %}{{ item.author_name }}{% elif item.content_type == 'comment' %}Комментарий{% else %}Публикация{% endif %} ↗</a>
+                    {% else %}<span class="font-medium text-slate-600 dark:text-slate-400">{% if item.author_name %}{{ item.author_name }}{% elif item.content_type == 'comment' %}Комментарий{% else %}Публикация{% endif %} (прямая ссылка недоступна)</span>{% endif %}
                     {% if item.parent_permalink %}<a href="{{ item.parent_permalink }}" target="_blank" rel="noopener noreferrer" class="text-xs text-slate-500 hover:underline dark:text-slate-400">Исходный пост ↗</a>{% endif %}
                     {% if item.published_dt or item.published_at %}<span class="text-xs text-slate-500 dark:text-slate-400">{{ (item.published_dt or item.published_at)|human_dt(tz=_tz) }}</span>{% endif %}
-                </div>                {% if item.metrics %}
+                </div>
+                {% if item.metrics %}
                 <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                     {% if item.metrics.reactions is defined %}<span>реакц.: {{ item.metrics.reactions }}</span>{% endif %}
                     {% if item.metrics.comments is defined %}<span>коммент.: {{ item.metrics.comments }}</span>{% endif %}
@@ -117,6 +112,13 @@
             </div>
             {% if item.title %}
             <a href="{{ item.permalink or '#' }}"{% if item.permalink %} target="_blank" rel="noopener noreferrer"{% endif %} class="mt-2 block text-sm font-medium leading-snug text-slate-800 hover:text-cyan-700 hover:underline dark:text-slate-200 dark:hover:text-cyan-400">{{ item.title }}</a>
+            {% endif %}
+            {% if item.text and item.text|length > (item.title|length if item.title else 0) + 40 %}
+            <div class="mt-1.5">
+                <p class="text-xs leading-relaxed text-slate-600 dark:text-slate-400 line-clamp-2" data-post-excerpt>{{ item.text }}</p>
+                <p class="hidden text-xs leading-relaxed text-slate-600 dark:text-slate-400" data-post-full>{{ item.text }}</p>
+                <button type="button" class="mt-1 text-xs font-medium text-cyan-700 hover:underline dark:text-cyan-400" data-post-toggle aria-expanded="false">Показать все</button>
+            </div>
             {% endif %}
             {% if item.attachments %}
                 {% set available_images = [] %}
@@ -129,14 +131,11 @@
                     {% endif %}
                 {% endfor %}
                 {% if available_images %}
-                <div class="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                <div class="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6" data-media-gallery>
                     {% for media in available_images %}
-                    <div class="flex flex-col gap-1" data-media-type="image" data-media-state="available">
-                        <a href="{{ media.url }}" target="_blank" rel="noopener noreferrer" class="group block overflow-hidden rounded-lg border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
-                            <img src="{{ media.url }}" alt="{{ media.label }} {{ loop.index }}" loading="lazy" referrerpolicy="no-referrer" class="h-28 w-full object-cover transition-transform duration-150 group-hover:scale-105" />
-                        </a>
-                        <a href="{{ media.url }}" target="_blank" rel="noopener noreferrer" class="text-[11px] text-cyan-700 hover:underline dark:text-cyan-400">Открыть изображение ↗</a>
-                    </div>
+                    <button type="button" class="group block overflow-hidden rounded-lg border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800" data-media-type="image" data-media-state="available" data-lightbox-src="{{ media.url }}" data-lightbox-group="{{ item.external_id or loop.index }}" aria-label="Открыть {{ media.label|lower }} {{ loop.index }} крупнее">
+                        <img src="{{ media.url }}" alt="{{ media.label }} {{ loop.index }}" loading="lazy" referrerpolicy="no-referrer" class="h-24 w-full object-cover transition-transform duration-150 group-hover:scale-105" />
+                    </button>
                     {% endfor %}
                 </div>
                 {% endif %}
@@ -187,4 +186,79 @@
     <summary class="cursor-pointer text-sm font-medium text-slate-700 dark:text-slate-300">Хронология цепочки ({{ chain|length }})</summary>
     <ol class="mt-3 space-y-2">{% for entry in chain %}<li>{% if entry.id == analysis.id %}<span class="text-sm text-cyan-700 dark:text-cyan-400">{{ entry.analysis_date|human_dt(tz=_tz) }} — текущий анализ</span>{% else %}<a href="{{ entry.url }}" class="text-sm text-slate-600 hover:underline dark:text-slate-400">{{ entry.analysis_date|human_dt(tz=_tz) }} — {{ entry.title }}</a>{% endif %}</li>{% endfor %}</ol>
 </details>{% endif %}
+<div id="media-lightbox" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/90 p-4" role="dialog" aria-modal="true" aria-label="Просмотр изображения">
+    <button type="button" class="absolute right-4 top-4 rounded-lg bg-white/10 px-3 py-1.5 text-sm text-white hover:bg-white/20" data-lightbox-close aria-label="Закрыть">Закрыть ✕</button>
+    <button type="button" class="absolute left-2 top-1/2 -translate-y-1/2 rounded-lg bg-white/10 px-3 py-2 text-lg text-white hover:bg-white/20" data-lightbox-prev aria-label="Предыдущее изображение">‹</button>
+    <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg bg-white/10 px-3 py-2 text-lg text-white hover:bg-white/20" data-lightbox-next aria-label="Следующее изображение">›</button>
+    <figure class="flex max-h-full max-w-full flex-col items-center gap-2">
+        <img data-lightbox-img src="" alt="" class="max-h-[85vh] max-w-full rounded-lg object-contain" referrerpolicy="no-referrer" />
+        <figcaption class="text-xs text-slate-300" data-lightbox-counter></figcaption>
+    </figure>
+</div>
+<script>
+(function () {
+    document.querySelectorAll('[data-post-toggle]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            var wrap = button.parentElement;
+            var excerpt = wrap.querySelector('[data-post-excerpt]');
+            var full = wrap.querySelector('[data-post-full]');
+            var expanded = button.getAttribute('aria-expanded') === 'true';
+            excerpt.classList.toggle('hidden', !expanded);
+            full.classList.toggle('hidden', expanded);
+            button.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+            button.textContent = expanded ? 'Показать все' : 'Свернуть';
+        });
+    });
+
+    var box = document.getElementById('media-lightbox');
+    if (!box) { return; }
+    var img = box.querySelector('[data-lightbox-img]');
+    var counter = box.querySelector('[data-lightbox-counter]');
+    var items = [];
+    var index = 0;
+
+    function show(at) {
+        if (!items.length) { return; }
+        index = (at + items.length) % items.length;
+        img.src = items[index];
+        counter.textContent = (index + 1) + ' из ' + items.length;
+    }
+
+    function open(src, group) {
+        var nodes = group
+            ? Array.prototype.slice.call(document.querySelectorAll('[data-lightbox-group="' + group + '"]'))
+            : [];
+        items = nodes.map(function (node) { return node.getAttribute('data-lightbox-src'); });
+        if (!items.length) { items = [src]; }
+        show(Math.max(0, items.indexOf(src)));
+        box.classList.remove('hidden');
+        box.classList.add('flex');
+        document.body.style.overflow = 'hidden';
+        box.querySelector('[data-lightbox-close]').focus();
+    }
+
+    function close() {
+        box.classList.add('hidden');
+        box.classList.remove('flex');
+        document.body.style.overflow = '';
+        img.src = '';
+    }
+
+    document.querySelectorAll('[data-lightbox-src]').forEach(function (node) {
+        node.addEventListener('click', function () {
+            open(node.getAttribute('data-lightbox-src'), node.getAttribute('data-lightbox-group'));
+        });
+    });
+    box.querySelector('[data-lightbox-close]').addEventListener('click', close);
+    box.querySelector('[data-lightbox-prev]').addEventListener('click', function () { show(index - 1); });
+    box.querySelector('[data-lightbox-next]').addEventListener('click', function () { show(index + 1); });
+    box.addEventListener('click', function (event) { if (event.target === box) { close(); } });
+    document.addEventListener('keydown', function (event) {
+        if (box.classList.contains('hidden')) { return; }
+        if (event.key === 'Escape') { close(); }
+        if (event.key === 'ArrowLeft') { show(index - 1); }
+        if (event.key === 'ArrowRight') { show(index + 1); }
+    });
+})();
+</script>
 {% endblock %}

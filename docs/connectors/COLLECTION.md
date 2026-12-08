@@ -226,20 +226,25 @@ full contract is in [collection plan](../audit/history/collection-plan-history.m
 `_normalize_direct_attachments` (`app/services/social/vk_client.py`) is the only
 place a VK wall row's attachments become a staged snapshot, and
 `normalize_attachments` (`app/utils/content_attachments.py`) is the only writer
-of that shape. A snapshot is `{"type", "url"}` plus an optional `poster` for
-video; nothing is downloaded and no provider body or credential is stored.
+of that shape. A snapshot is `{"type", "url"}` plus an optional `page` for video
+and audio and an optional `poster` for video; nothing is downloaded and no
+provider body or credential is stored.
 
-| VK attachment | staged type | `url` |
-| --- | --- | --- |
-| `photo` | `image` | the largest `photo.sizes[]` entry by pixel area |
-| `video` | `video` | `https://vk.com/video{owner}_{id}` (the player page) |
-| `audio`, `audio_message` | `audio` | the direct `url` when VK returns one, else `https://vk.com/audio{owner}_{id}` |
-| anything else | `unknown` | `null` |
+`url` is a **direct media file** and the only reference a media stage may
+fetch. `page` is the provider's web page and `poster` is a still frame: both are
+display-only and are never written into `url`.
+
+| VK attachment | staged type | `url` | `page` |
+| --- | --- | --- | --- |
+| `photo` | `image` | the largest `photo.sizes[]` entry by pixel area | — |
+| `video` | `video` | `null` (VK serves no file for a wall video) | `https://vk.com/video{owner}_{id}` |
+| `audio`, `audio_message` | `audio` | the direct `url` when VK returns one | `https://vk.com/audio{owner}_{id}` |
+| anything else | `unknown` | `null` | — |
 
 A video also keeps its still frame under `poster`, chosen the same way as a
-photo. The poster is **never** written into `url`: that field is the playable
-reference, and a still image is not the video. A video whose `owner_id`/`id`
-are not integers stays a placeholder (`url: null`) rather than inventing a link.
+photo. A page whose `owner_id`/`id` are not integers is omitted rather than
+invented. Because a page is not a media body, a video or audio reference is
+never sent to a media stage and never creates a media coverage gap.
 
 Audio is displayed but never analysed: no modality reads an audio body. A post
 carrying audio is therefore not certified as fully covered (see

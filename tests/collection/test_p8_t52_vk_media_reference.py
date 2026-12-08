@@ -76,8 +76,8 @@ class VKMediaReferenceTests(unittest.TestCase):
         self.assertEqual(
             item["attachments"],
             [
-                {"type": "video", "url": "https://vk.com/video-5_7", "poster": MODERN},
-                {"type": "audio", "url": "https://vk.com/audio-5_8"},
+                {"type": "video", "url": None, "poster": MODERN, "page": "https://vk.com/video-5_7"},
+                {"type": "audio", "url": None, "page": "https://vk.com/audio-5_8"},
             ],
         )
 

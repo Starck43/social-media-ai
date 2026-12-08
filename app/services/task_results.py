@@ -317,7 +317,13 @@ async def task_result(task_id: int, *, job_id: int | None = None, limit: int = 5
                     "permalink": item.get("permalink"),
                     "media_urls": item.get("media_urls", []),
                     "attachments": [
-                        {"type": att.get("type"), "url": att.get("url"), "status": att.get("status")}
+                        {
+                            "type": att.get("type"),
+                            "url": att.get("url"),
+                            "status": att.get("status"),
+                            **({"poster": att["poster"]} if att.get("poster") else {}),
+                            **({"page": att["page"]} if att.get("page") else {}),
+                        }
                         for att in item.get("attachments", [])
                     ],
                     **({"parent_permalink": item["parent_permalink"]} if item.get("parent_permalink") else {}),

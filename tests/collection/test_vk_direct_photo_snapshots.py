@@ -133,9 +133,12 @@ class VKDirectPhotoSnapshotTests(unittest.IsolatedAsyncioTestCase):
         item = self.normalize([{'type':'video','video':{
             'owner_id':-5, 'id':7, 'image':[{'url':SAFE,'width':10,'height':10},
             {'url':OTHER,'width':640,'height':360}]}}])
-        self.assertEqual(item['attachments'], [{'type':'video','url':'https://vk.com/video-5_7','poster':OTHER}])
+        self.assertEqual(item['attachments'], [{'type':'video','url':None,'poster':OTHER,
+            'page':'https://vk.com/video-5_7'}])
+        # A page is not a media file: it must never reach the video media stage.
         classified = self.classifier.classify_content([item])
-        self.assertEqual(self.classifier.get_media_urls(classified['video']), ['https://vk.com/video-5_7'])
+        self.assertEqual(classified['video'], [])
+        self.assertEqual(self.classifier.get_media_urls(classified['video']), [])
 
     def test_video_without_integer_ids_stays_honest_placeholder(self):
         for video in [{'owner_id':'-5','id':7}, {'owner_id':-5,'id':'7'}, {'owner_id':-5}, {}]:
@@ -153,8 +156,8 @@ class VKDirectPhotoSnapshotTests(unittest.IsolatedAsyncioTestCase):
             {'type':'audio','audio':{'owner_id':'-5','id':9}},
         ])
         self.assertEqual(item['attachments'], [
-            {'type':'audio','url':direct},
-            {'type':'audio','url':'https://vk.com/audio-5_8'},
+            {'type':'audio','url':direct,'page':'https://vk.com/audio-5_7'},
+            {'type':'audio','url':None,'page':'https://vk.com/audio-5_8'},
             {'type':'audio','url':None},
         ])
 

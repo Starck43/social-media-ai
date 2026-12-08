@@ -622,6 +622,7 @@ class AIAnalyzer(AnalysisStatsMixin):
                 coverage_limited=coverage_limited,
                 text_coverage_limited=text_coverage_limited,
                 media_coverage_limited=bool(media_coverage_gaps),
+                audio_coverage_limited=bool(audio_gaps),
                 reported_partial=self.reported_errors > errors_before,
                 task_payload=task_payload,
                 trigger_config=trigger_config,
@@ -1725,6 +1726,7 @@ class AIAnalyzer(AnalysisStatsMixin):
         reported_partial: bool = False,
         coverage_limited: bool = False,
         media_coverage_limited: bool = False,
+        audio_coverage_limited: bool = False,
         output_contract: ScenarioOutputContract | None = None,
         text_coverage_limited: bool = False,
         analysis_fingerprint: str = "legacy",
@@ -1784,7 +1786,7 @@ class AIAnalyzer(AnalysisStatsMixin):
                 return None
 
         existing_analysis = None
-        if reported_partial is True or media_coverage_limited is True:
+        if reported_partial is True or media_coverage_limited is True or audio_coverage_limited is True:
             existing_analysis = await AIAnalytics.objects.filter(
                 source_id=source.id,
                 analysis_date=analysis_date,
@@ -1987,6 +1989,7 @@ class AIAnalyzer(AnalysisStatsMixin):
                 for code, flag in (
                     ("text_sampled", text_coverage_limited),
                     ("media_uncovered", media_coverage_limited),
+                    ("audio_unanalysed", audio_coverage_limited),
                     ("stage_failed", reported_partial),
                 )
                 if flag is True

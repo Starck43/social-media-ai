@@ -128,23 +128,25 @@ def test_video_poster_and_audio_render_in_evidence_cards():
                     "content_type": "post",
                     "permalink": "https://vk.com/wall-5_7",
                     "attachments": [
-                        {"type": "video", "url": video_url, "poster": VK_SIGNED_PHOTO},
-                        {"type": "audio", "url": audio_url},
-                        {"type": "audio", "url": None},
+                        {"type": "video", "url": None, "poster": VK_SIGNED_PHOTO, "page": video_url},
+                        {"type": "audio", "url": audio_url, "page": "https://vk.com/audio-5_8"},
+                        {"type": "audio", "url": None, "page": "https://vk.com/audio-5_9"},
                     ],
                 }
             ]
         },
     }
     evidence = render_analysis(summary)["post_evidence"]
-    assert evidence[0]["media_urls"] == [video_url, audio_url]
+    # A video page and an audio file are evidence, not analyzable media URLs.
+    assert evidence[0]["media_urls"] == []
     assert evidence[0]["attachments"][0] == {
         "type": "video",
-        "url": video_url,
-        "status": "available",
+        "url": None,
+        "status": "page_reference",
         "label": "Видео",
         "fallback_label": None,
         "poster": VK_SIGNED_PHOTO,
+        "page": video_url,
     }
 
     rendered = unescape(_render_detail(summary))
@@ -152,7 +154,8 @@ def test_video_poster_and_audio_render_in_evidence_cards():
     assert f'href="{video_url}"' in rendered
     assert "Смотреть видео" in rendered
     assert f'<audio controls preload="none" src="{audio_url}"' in rendered
-    assert "Аудио без прямой ссылки" in rendered
+    assert 'href="https://vk.com/audio-5_9"' in rendered
+    assert "Открыть аудио" in rendered
 
 
 def test_audio_gap_hashes_keep_audio_posts_out_of_coverage():
@@ -171,6 +174,74 @@ def test_audio_gap_hashes_keep_audio_posts_out_of_coverage():
         item_hash(audio_message),
         item_hash(direct_audio),
     }
+
+
+async def test_backfill_matches_source_and_keeps_attachment_kinds(monkeypatch):
+    import app.models
+    from app.web.analytics import _backfill_post_evidence_from_collected
+
+    class _Query:
+        def __init__(self):
+            self.filters = {}
+            self.rows = []
+
+        def filter(self, **kwargs):
+            self.filters.update(kwargs)
+            return self
+
+        async def all(self):
+            return self.rows
+
+    query = _Query()
+    monkeypatch.setattr(
+        app.models,
+        "CollectedItem",
+        SimpleNamespace(objects=SimpleNamespace(filter=lambda **kwargs: query.filter(**kwargs))),
+    )
+
+    def row(source_id, author, attachments):
+        return SimpleNamespace(
+            content_hash="h1",
+            source_id=source_id,
+            author={"name": author},
+            published_at=None,
+            metrics={},
+            text="",
+            attachments=attachments,
+        )
+
+    query.rows = [
+        row(
+            2,
+            "Чужой источник",
+            [{"type": "photo", "url": "https://cdn.example.org/other.jpg"}],
+        ),
+        row(
+            1,
+            "Студия Интерьера",
+            [
+                {"type": "photo", "url": VK_SIGNED_PHOTO},
+                {
+                    "type": "video",
+                    "url": None,
+                    "poster": VK_SIGNED_PHOTO,
+                    "page": "https://vk.com/video-5_7",
+                },
+                {"type": "audio", "url": None, "page": "https://vk.com/audio-5_8"},
+            ],
+        ),
+    ]
+    display = {"post_evidence": [{"content_hash": "h1", "source_id": 1, "media_urls": []}]}
+
+    await _backfill_post_evidence_from_collected(display, 1)
+
+    ev = display["post_evidence"][0]
+    assert query.filters == {"content_hash__in": ["h1"], "source_id__in": [1]}
+    assert ev["author_name"] == "Студия Интерьера"
+    assert ev["media_urls"] == [VK_SIGNED_PHOTO]
+    assert [att["type"] for att in ev["attachments"]] == ["image", "video", "audio"]
+    assert ev["attachments"][1]["page"] == "https://vk.com/video-5_7"
+    assert ev["attachments"][2]["page"] == "https://vk.com/audio-5_8"
 
 
 async def test_task_result_forwards_vk_cdn_media_and_post_metadata(monkeypatch):
@@ -195,7 +266,15 @@ async def test_task_result_forwards_vk_cdn_media_and_post_metadata(monkeypatch):
                         "metrics": {"reactions": 14, "comments": 2, "views": 410},
                         "source_id": 3190,
                         "tenant_id": 1,
-                        "attachments": [{"type": "image", "url": VK_SIGNED_PHOTO}],
+                        "attachments": [
+                            {"type": "image", "url": VK_SIGNED_PHOTO},
+                            {
+                                "type": "video",
+                                "url": None,
+                                "poster": VK_SIGNED_PHOTO,
+                                "page": "https://vk.com/video-5_7",
+                            },
+                        ],
                     }
                 ],
             },
@@ -281,6 +360,13 @@ async def test_task_result_forwards_vk_cdn_media_and_post_metadata(monkeypatch):
 
     ev = res["analyses"][0]["post_evidence"][0]
     assert ev["media_urls"] == [VK_SIGNED_PHOTO]
+    assert ev["attachments"][1] == {
+        "type": "video",
+        "url": None,
+        "status": "page_reference",
+        "poster": VK_SIGNED_PHOTO,
+        "page": "https://vk.com/video-5_7",
+    }
     assert ev["author_name"] == "Студия Интерьера"
     assert ev["published_at"] == "2026-12-06T15:36:00+00:00"
     assert ev["metrics"] == {"reactions": 14, "comments": 2, "views": 410}

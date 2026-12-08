@@ -1454,7 +1454,7 @@ async def _backfill_post_evidence_from_collected(display: dict, tenant_id: int |
     """
     from app.core.tenant_context import tenant_scope
     from app.models import CollectedItem
-    from app.services.ai.analysis_render import safe_media_url
+    from app.services.ai.analysis_render import attachment_evidence
 
     evidence = display.get("post_evidence") or []
     needs = [
@@ -1468,36 +1468,42 @@ async def _backfill_post_evidence_from_collected(display: dict, tenant_id: int |
     if not needs:
         return
     hashes = list({ev["content_hash"] for ev in needs})
+    sources = [value for value in {ev.get("source_id") for ev in needs} if type(value) is int]
     with tenant_scope(tenant_id):
-        rows = list(await CollectedItem.objects.filter(content_hash__in=hashes).all())
+        query = CollectedItem.objects.filter(content_hash__in=hashes)
+        if sources:
+            query = query.filter(source_id__in=sources)
+        rows = list(await query.all())
+    by_key: dict[tuple[int | None, str], object] = {}
     by_hash: dict[str, object] = {}
     for item in rows:
+        by_key.setdefault((getattr(item, "source_id", None), item.content_hash), item)
         by_hash.setdefault(item.content_hash, item)
 
     for ev in needs:
-        item = by_hash.get(ev["content_hash"])
+        source_id = ev.get("source_id")
+        # A hash is not unique across sources: prefer the exact (source, hash)
+        # row and only fall back to hash-only evidence that carries no source.
+        item = by_key.get((source_id, ev["content_hash"])) if type(source_id) is int else None
+        if item is None and type(source_id) is not int:
+            item = by_hash.get(ev["content_hash"])
         if item is None:
             continue
         if not ev.get("media_urls"):
+            entries = []
             urls: list[str] = []
             for att in item.attachments or []:
-                if not isinstance(att, dict):
-                    continue
-                url = safe_media_url(att.get("url"))
-                if url and url not in urls:
-                    urls.append(url)
-            if urls:
+                entry = attachment_evidence(att)
+                url = entry.get("url")
+                if url:
+                    if url in urls:
+                        continue
+                    if entry["type"] in ("image", "video"):
+                        urls.append(url)
+                entries.append(entry)
+            if entries:
                 ev["media_urls"] = urls
-                ev["attachments"] = [
-                    {
-                        "type": "image",
-                        "url": url,
-                        "status": "available",
-                        "label": "Изображение",
-                        "fallback_label": None,
-                    }
-                    for url in urls
-                ]
+                ev["attachments"] = entries
         if not ev.get("author_name"):
             author = item.author if isinstance(item.author, dict) else {}
             name = author.get("name")

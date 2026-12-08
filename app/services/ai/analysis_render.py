@@ -118,6 +118,68 @@ def safe_media_url(value: Any) -> str | None:
     return value
 
 
+def attachment_evidence(att: Any) -> dict[str, Any]:
+    """Project one staged attachment to display evidence.
+
+    `url` is a direct media file; `poster`/`page` are display-only references.
+    A page never becomes `url`, so it can never be requested as media.
+    """
+    if not isinstance(att, dict):
+        return {
+            "type": "unknown",
+            "url": None,
+            "status": "unsupported_attachment",
+            "label": _MEDIA_LABELS["unknown"],
+            "fallback_label": "Неподдерживаемое вложение",
+        }
+    raw_type = att.get("type")
+    media_type = _MEDIA_TYPES.get(raw_type.lower(), "unknown") if isinstance(raw_type, str) else "unknown"
+    url = safe_media_url(att.get("url")) if media_type != "unknown" else None
+    poster = safe_media_url(att.get("poster")) if media_type == "video" else None
+    page = safe_media_url(att.get("page")) if media_type in ("video", "audio") else None
+    if url:
+        entry: dict[str, Any] = {
+            "type": media_type,
+            "url": url,
+            "status": "available",
+            "label": _MEDIA_LABELS[media_type],
+            "fallback_label": None,
+        }
+    elif page:
+        # The page is a usable link but not a media body, so it is neither
+        # "available" media nor a missing reference.
+        entry = {
+            "type": media_type,
+            "url": None,
+            "status": "page_reference",
+            "label": _MEDIA_LABELS[media_type],
+            "fallback_label": None,
+        }
+    else:
+        status = "unsupported_attachment" if media_type == "unknown" else "missing_media_url"
+        fallback = (
+            "Неподдерживаемое вложение"
+            if status == "unsupported_attachment"
+            else {
+                "image": "Изображение без прямой ссылки",
+                "video": "Видео без прямой ссылки",
+                "audio": "Аудио без прямой ссылки",
+            }.get(media_type, "Медиа без прямой ссылки")
+        )
+        entry = {
+            "type": media_type,
+            "url": None,
+            "status": status,
+            "label": _MEDIA_LABELS[media_type],
+            "fallback_label": fallback,
+        }
+    if poster:
+        entry["poster"] = poster
+    if page:
+        entry["page"] = page
+    return entry
+
+
 def extract_post_evidence(summary_data: dict[str, Any]) -> list[dict[str, Any]]:
     """Project per-post permalink and media URL references with explicit fallback states."""
     data = _as_dict(summary_data)

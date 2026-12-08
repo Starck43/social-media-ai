@@ -142,23 +142,27 @@
                 {% if other_media %}
                 <div class="mt-2.5 flex flex-wrap gap-2">
                     {% for media in other_media %}
-                        {% if media.type == 'video' and media.url %}
+                        {% if media.type == 'video' and (media.url or media.page) %}
                         <div class="w-full max-w-md" data-media-type="video" data-media-state="available">
                             {% if media.poster %}
-                            <a href="{{ media.url }}" target="_blank" rel="noopener noreferrer" class="group relative block overflow-hidden rounded-lg border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
+                            <a href="{{ media.url or media.page }}" target="_blank" rel="noopener noreferrer" class="group relative block overflow-hidden rounded-lg border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
                                 <img src="{{ media.poster }}" alt="Кадр видео {{ loop.index }}" loading="lazy" referrerpolicy="no-referrer" class="h-40 w-full object-contain" />
                                 <span class="absolute inset-0 flex items-center justify-center">
                                     <span class="flex h-11 w-11 items-center justify-center rounded-full bg-slate-900/70 text-white transition group-hover:bg-slate-900/90" aria-hidden="true">▶</span>
                                 </span>
                             </a>
                             {% endif %}
-                            <a href="{{ media.url }}" target="_blank" rel="noopener noreferrer" class="mt-1 inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-cyan-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-400 dark:hover:bg-slate-800">Смотреть видео ↗</a>
+                            <a href="{{ media.url or media.page }}" target="_blank" rel="noopener noreferrer" class="mt-1 inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-cyan-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-400 dark:hover:bg-slate-800">Смотреть видео ↗</a>
                         </div>
                         {% elif media.type == 'audio' and media.url %}
                         <div class="w-full max-w-md" data-media-type="audio" data-media-state="available">
                             <audio controls preload="none" src="{{ media.url }}" class="w-full">
                                 <a href="{{ media.url }}" target="_blank" rel="noopener noreferrer">Аудио ↗</a>
                             </audio>
+                        </div>
+                        {% elif media.type == 'audio' and media.page %}
+                        <div class="inline-flex items-center" data-media-type="audio" data-media-state="available">
+                            <a href="{{ media.page }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-cyan-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-400 dark:hover:bg-slate-800">Открыть аудио ↗</a>
                         </div>
                         {% else %}
                         <div class="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-400" data-media-type="{{ media.type }}" data-media-state="{{ media.status }}">
@@ -239,8 +243,12 @@
     }
 
     function open(src, group) {
+        // Compare the attribute value instead of interpolating it into a CSS
+        // selector: an external id may contain quotes or brackets.
         var nodes = group
-            ? Array.prototype.slice.call(document.querySelectorAll('[data-lightbox-group="' + group + '"]'))
+            ? Array.prototype.slice.call(document.querySelectorAll('[data-lightbox-group]')).filter(function (node) {
+                return node.getAttribute('data-lightbox-group') === group;
+            })
             : [];
         items = nodes.map(function (node) { return node.getAttribute('data-lightbox-src'); });
         if (!items.length) { items = [src]; }

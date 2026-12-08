@@ -112,9 +112,9 @@ async def filter_analyzed(
 
 
 async def filter_by_context_receipts(
-    content: list[dict], source_id: int, tenant_id: int, analysis_fingerprint: str
+    content: list[dict], source_id: int, tenant_id: int, analysis_fingerprint: str, scenario_id: int | None = None
 ) -> tuple[list[dict], set[str]]:
-    """Filter only exact-context durable successes; storage errors fail closed."""
+    """Filter exact-context and, when requested, same-scenario durable successes."""
     if not content:
         return [], set()
     hashes = {item_hash(item) for item in content}
@@ -123,6 +123,14 @@ async def filter_by_context_receipts(
     covered = await AnalyzedContentReceipt.objects.covered_hashes(
         source_id, analysis_fingerprint, list(hashes), tenant_id=tenant_id
     )
+    if scenario_id is not None and hashes - covered:
+        rows = await AnalyzedContentReceipt.objects.filter(
+            AnalyzedContentReceipt.content_hash.in_(hashes - covered),
+            tenant_id=tenant_id,
+            source_id=source_id,
+            scenario_id=scenario_id,
+        ).values(AnalyzedContentReceipt.content_hash).rows()
+        covered.update(row[0] for row in rows)
     return [item for item in content if item_hash(item) not in covered], covered
 
 

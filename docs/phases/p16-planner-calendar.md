@@ -43,6 +43,7 @@ TZ criteria: tasks with deadlines/priorities (T01); reminders 1 day/week ahead (
 3. P16-T03 — Calendar connections and Google Calendar two-way sync · `P3` · `C5` · [accepted 2026-11-09](../audit/p16/p16-t03.md), source `dd7571ebf940c6e2eecb2e3903373ec13858dcee`
 4. P16-T04 — Yandex Calendar two-way sync over CalDAV · `P3` · `C4` · [accepted 2026-11-09](../audit/p16/p16-t04.md), source `dd7571ebf940c6e2eecb2e3903373ec13858dcee`
 5. P16-T05 — Event planning: birthday tasks and templates · `P3` · `C3` · depends: P16-T01 accepted, [P14-T04 accepted](../audit/p13/p13-t04-p14-t04-business-crm.md)
+6. [P16-T06](../tasks/p16-t06.md) — Repair scheduled agent job failures, analytics task links, and inventory public test residue · `P0` · `C4`
 
 ## Dependencies and gates
 

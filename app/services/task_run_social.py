@@ -99,8 +99,10 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                         report_empty=True,
                         **({"derived_feed": True} if derived is not None else {}),
                     )
-            except (VKConnectionDenied, VKSelectedRequestError, PlatformConfigurationError):
-                raise TaskStepUnavailable("social_collection_unavailable") from None
+            except (VKConnectionDenied, VKSelectedRequestError, PlatformConfigurationError) as error:
+                from app.services.task_run_worker import _bounded_step_error
+
+                raise TaskStepUnavailable(f"social_collection_unavailable:{_bounded_step_error(error)}") from None
             finally:
                 collector_source.params = original_params
             if result is None or result.get("error"):

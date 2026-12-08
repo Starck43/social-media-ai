@@ -69,6 +69,28 @@ def run_waiting_reason(run, job=None, *, now=None):
     return "Запуск в очереди: обработчик ещё не принял его. При длительном ожидании проверьте работу обработчика; можно повторить запуск вручную."
 
 
+def _step_error_note(detail: str) -> str:
+    """Brief, truthful one-line cause for a failed phase (bounded codes only)."""
+    text = detail.lower()
+    if "authorization" in text:
+        return "Ошибка: VK отклонил личный токен"
+    if "connection_expired" in text or "token_expired" in text:
+        return "Ошибка: VK-токен истёк, нужно переподключить"
+    if "revoked" in text:
+        return "Ошибка: VK-подключение отозвано"
+    if "credential_unavailable" in text:
+        return "Ошибка: VK-токен недоступен"
+    if "vk_access" in text or "vk_selected" in text:
+        return "Ошибка: нет доступа к VK"
+    if "upstream_unavailable" in text:
+        return "Ошибка: нет данных предыдущего этапа"
+    if "social_collection_unavailable" in text:
+        return "Ошибка: сбор данных недоступен"
+    if "permission" in text:
+        return "Ошибка: нет прав на выполнение этапа"
+    return f"Ошибка: {detail[:80]}"
+
+
 def canonical_run_progress(run, job=None):
     """Use the run's pinned steps, never the task's subsequently edited plan."""
     import json
@@ -146,6 +168,17 @@ def canonical_run_progress(run, job=None):
             elif not first_unfinished:
                 phase.update(note="Начнётся после предыдущего этапа")
             first_unfinished = False
+            error_detail = next(
+                (
+                    item["error"]
+                    for item in completed
+                    if isinstance(item.get("error"), str) and item["error"]
+                ),
+                None,
+            )
+            if error_detail:
+                phase["error"] = error_detail
+                phase["note"] = _step_error_note(error_detail)
         metrics = ((current_attempt_snapshot(job) or {}).get("records") or {}).get(key) if job is not None else None
         if metrics and phase["state"] == "running" and not done:
             processed, total = metrics.get("processed"), metrics.get("total")

@@ -147,57 +147,17 @@ def extract_post_evidence(summary_data: dict[str, Any]) -> list[dict[str, Any]]:
             raw_attachments = [{"type": "image", "url": u} for u in _as_list(raw.get("media_urls"))]
 
         for att in raw_attachments:
-            if not isinstance(att, dict):
-                attachments.append(
-                    {
-                        "type": "unknown",
-                        "url": None,
-                        "status": "unsupported_attachment",
-                        "label": _MEDIA_LABELS["unknown"],
-                        "fallback_label": "Неподдерживаемое вложение",
-                    }
-                )
-                continue
-            raw_type = att.get("type")
-            media_type = _MEDIA_TYPES.get(raw_type.lower(), "unknown") if isinstance(raw_type, str) else "unknown"
-            url = safe_media_url(att.get("url")) if media_type != "unknown" else None
-            poster = safe_media_url(att.get("poster")) if media_type == "video" else None
+            entry = attachment_evidence(att)
+            url = entry.get("url")
             if url:
                 if url in seen_media_urls:
                     continue
                 seen_media_urls.add(url)
-                media_urls.append(url)
-                entry = {
-                    "type": media_type,
-                    "url": url,
-                    "status": "available",
-                    "label": _MEDIA_LABELS[media_type],
-                    "fallback_label": None,
-                }
-                if poster:
-                    entry["poster"] = poster
-                attachments.append(entry)
-            else:
-                status = "unsupported_attachment" if media_type == "unknown" else "missing_media_url"
-                fallback = (
-                    "Неподдерживаемое вложение"
-                    if status == "unsupported_attachment"
-                    else {
-                        "image": "Изображение без прямой ссылки",
-                        "video": "Видео без прямой ссылки",
-                        "audio": "Аудио без прямой ссылки",
-                    }.get(media_type, "Медиа без прямой ссылки")
-                )
-                entry = {
-                    "type": media_type,
-                    "url": None,
-                    "status": status,
-                    "label": _MEDIA_LABELS[media_type],
-                    "fallback_label": fallback,
-                }
-                if poster:
-                    entry["poster"] = poster
-                attachments.append(entry)
+                # Only a direct image/video file is analyzable media. Audio is
+                # evidence and displayed, but never sent to a media stage.
+                if entry["type"] in ("image", "video"):
+                    media_urls.append(url)
+            attachments.append(entry)
 
         if not permalink and not parent_permalink and not attachments and not ext_id:
             continue

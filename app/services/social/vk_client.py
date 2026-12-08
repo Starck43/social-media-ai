@@ -787,14 +787,13 @@ class VKClient(BaseClient):
         ties). Missing dimensions rank below positive integer dimensions.
 
         Video: VK does not serve a media file for a wall video, so the snapshot
-        keeps the player URL (`https://vk.com/video{owner}_{id}`) and the poster
-        frame separately. The poster is never promoted to the media URL: it is a
-        still image, not the video. A video without a resolvable id stays a
-        placeholder.
+        keeps the player page under `page` and the poster frame under `poster`;
+        `url` stays `None` because a page and a still image are not media files.
+        A video without a resolvable id keeps neither page nor poster.
 
         Audio: `audio` and `audio_message` keep their direct `url` when VK
-        returns one and a `https://vk.com/audio{owner}_{id}` page reference
-        otherwise.
+        returns one, and their page under `page` when the ids resolve. Audio is
+        displayed but never sent to a media stage.
 
         Rejected or unavailable media remains a placeholder under the shared
         staging policy. No downloads, repost traversal, token lookup or provider
@@ -812,6 +811,7 @@ class VKClient(BaseClient):
             media_type = attachment.get("type")
             url = None
             poster = None
+            page = None
             if media_type == "photo":
                 photo = attachment.get("photo")
                 sizes = photo.get("sizes") if type(photo) is dict else None
@@ -834,20 +834,21 @@ class VKClient(BaseClient):
                     owner_id = video.get("owner_id")
                     video_id = video.get("id")
                     if type(owner_id) is int and type(video_id) is int:
-                        url = f"https://vk.com/video{owner_id}_{video_id}"
+                        page = f"https://vk.com/video{owner_id}_{video_id}"
                     poster = VKClient._video_poster(video)
             elif media_type in ("audio", "audio_message"):
                 audio = attachment.get(media_type)
                 if type(audio) is dict:
                     url = normalize_attachments([{"type": "audio", "url": audio.get("url")}])[0]["url"]
-                    if url is None:
-                        owner_id = audio.get("owner_id")
-                        audio_id = audio.get("id")
-                        if type(owner_id) is int and type(audio_id) is int:
-                            url = f"https://vk.com/audio{owner_id}_{audio_id}"
+                    owner_id = audio.get("owner_id")
+                    audio_id = audio.get("id")
+                    if type(owner_id) is int and type(audio_id) is int:
+                        page = f"https://vk.com/audio{owner_id}_{audio_id}"
             snapshot = {"type": media_type, "url": url}
             if poster:
                 snapshot["poster"] = poster
+            if page:
+                snapshot["page"] = page
             snapshots.append(snapshot)
         return normalize_attachments(snapshots)
 

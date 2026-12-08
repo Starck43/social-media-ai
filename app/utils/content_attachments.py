@@ -125,9 +125,10 @@ def _staged_media_url(value: Any) -> str | None:
 def normalize_attachments(value: Any) -> list[dict[str, str | None]] | None:
     """Copy an allowlisted snapshot without conflating unknown with no media.
 
-    A video keeps its still frame under `poster`, validated by the same rule as
-    any other media reference. The poster is never written into `url`: that
-    field is the playable reference, and a still image is not the video.
+    `url` is a direct media file only: it is what a media stage may fetch. A
+    video keeps its still frame under `poster` and its provider page under
+    `page`; an audio reference keeps its page there too. A page is a link for
+    the card, never a media body, so it is never written into `url`.
     """
     if type(value) is not list:
         return None
@@ -137,10 +138,15 @@ def normalize_attachments(value: Any) -> list[dict[str, str | None]] | None:
         media_type = canonical_attachment_type(media_type)
         url = _staged_media_url(entry.get("url")) if type(entry) is dict and media_type != "unknown" else None
         snapshot: dict[str, str | None] = {"type": media_type, "url": url}
-        if type(entry) is dict and media_type == "video":
-            poster = _staged_media_url(entry.get("poster"))
-            if poster:
-                snapshot["poster"] = poster
+        if type(entry) is dict:
+            if media_type == "video":
+                poster = _staged_media_url(entry.get("poster"))
+                if poster:
+                    snapshot["poster"] = poster
+            if media_type in ("video", "audio"):
+                page = _staged_media_url(entry.get("page"))
+                if page:
+                    snapshot["page"] = page
         result.append(snapshot)
     return result
 

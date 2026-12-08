@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import re
 from datetime import UTC, date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Optional
@@ -27,6 +28,7 @@ from app.utils.enum_helpers import get_enum_value
 from app.utils.translit import translit_slug
 
 logger = logging.getLogger(__name__)
+_RECEIPT_FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 
 # Bounded failover for the text stage: the scenario's model first, then at
 # most this many other active capable models (owner decision 2026-10-19).
@@ -271,6 +273,7 @@ class AIAnalyzer(AnalysisStatsMixin):
         trigger_config=None,
         task_payload: Optional[dict[str, Any]] = None,
         billing_execution: Optional[dict[str, Any]] = None,
+        retry_of: Optional[AIAnalytics] = None,
     ) -> list[AIAnalytics]:
         """
         Analyze content as theme clusters; report grouping is a read-path concern.
@@ -283,6 +286,9 @@ class AIAnalyzer(AnalysisStatsMixin):
                         the tenant-default lookup is skipped, so a task's scenario
                         actually shapes the analysis instead of being silently ignored.
                 task_payload: Task-specific parameters (brands, competitors, etc.)
+                retry_of: The record an explicit detail-page retry re-runs. The run
+                        adopts that record's date, fingerprint and chain, so it
+                        updates the record instead of adding a sibling to the chain.
 
         Returns:
                 List of AIAnalytics records (one per theme cluster per source per run)
@@ -297,6 +303,7 @@ class AIAnalyzer(AnalysisStatsMixin):
             trigger_config=trigger_config,
             task_payload=task_payload,
             billing_execution=billing_execution,
+            **({"retry_of": retry_of} if retry_of is not None else {}),
         )
 
     async def base_analyze_content(
@@ -312,6 +319,7 @@ class AIAnalyzer(AnalysisStatsMixin):
         trigger_config: Optional[dict[str, Any]] = None,
         task_payload: Optional[dict[str, Any]] = None,
         billing_execution: Optional[dict[str, Any]] = None,
+        retry_of: Optional[AIAnalytics] = None,
     ) -> Optional[AIAnalytics]:
         """
         Comprehensive analysis of collected content using multiple LLM providers.
@@ -333,6 +341,8 @@ class AIAnalyzer(AnalysisStatsMixin):
                 task_payload: Task-specific TARGET parameters (brands,
                         competitors, hashtags); injected into the prompt
                         instruction, never into the response schema.
+                retry_of: The record this run re-runs: its date and fingerprint
+                        become this run's identity.
 
         Returns:
                 AIAnalytics object with complete analysis results or None if failed
@@ -389,11 +399,21 @@ class AIAnalyzer(AnalysisStatsMixin):
             # defaults are the effective schema, not an attribute of `None`.
             output_schema=output_contract.schema if output_contract is not None else None,
         )
+        if retry_of is not None and getattr(retry_of, "analysis_date", None) is not None:
+            # A retry is the same analysis context as the record it re-runs: the
+            # original's date and fingerprint make the save land on that record
+            # and let its receipts count for the owning task's next run. A record
+            # without a context fingerprint (pre-receipt rows) keeps the computed
+            # one: receipts reject any other shape.
+            analysis_date = retry_of.analysis_date
+            if _RECEIPT_FINGERPRINT.fullmatch(str(retry_of.analysis_fingerprint or "")):
+                context_fingerprint = retry_of.analysis_fingerprint
         self.current_fingerprint = context_fingerprint
         # Resolve the exact-context receipt before any provider call. A legacy
         # force flag cannot bypass durable protection.
         fresh_content, previously_covered = await filter_by_context_receipts(
-            content, source.id, source.tenant_id, context_fingerprint
+            content, source.id, source.tenant_id, context_fingerprint,
+            agent_scenario.id if agent_scenario is not None and not force_reanalyze else None,
         )
         self.completed_hashes = set(previously_covered)
         if not fresh_content:
@@ -554,7 +574,12 @@ class AIAnalyzer(AnalysisStatsMixin):
             if unified_summary:
                 topic_hint = unified_summary.get("topic_hint") or topic_hint
 
-            if not topic_chain_id:
+            if retry_of is not None and getattr(retry_of, "topic_chain_id", None):
+                # The retried record keeps its chain: a retry is not a new step.
+                topic_chain_id = retry_of.topic_chain_id
+                chain_label = getattr(retry_of, "chain_label", None) or topic_chain_id
+                normalized_label = getattr(retry_of, "normalized_label", None) or _normalize(topic_chain_id)
+            elif not topic_chain_id:
                 if topic_hint:
                     # resolve_chain does normalization + lookup in ai_analytics by topic_hint
                     topic_chain_id, chain_label = await resolve_chain_async(source.tenant_id, source.id, topic_hint)
@@ -628,6 +653,7 @@ class AIAnalyzer(AnalysisStatsMixin):
                 trigger_config=trigger_config,
                 output_contract=output_contract,
                 analysis_fingerprint=context_fingerprint,
+                replace_body_of=getattr(retry_of, "id", None),
             )
             if analysis is not None:
                 persisted_hashes = (getattr(analysis, "summary_data", None) or {}).get("content_hashes") or []
@@ -656,6 +682,7 @@ class AIAnalyzer(AnalysisStatsMixin):
         trigger_config: "dict | None" = None,
         task_payload: "dict | None" = None,
         billing_execution: Optional[dict[str, Any]] = None,
+        retry_of: Optional[AIAnalytics] = None,
     ) -> list[AIAnalytics]:
         """
         Analyze content with automatic theme detection and linking.
@@ -681,12 +708,14 @@ class AIAnalyzer(AnalysisStatsMixin):
             trigger_config=trigger_config,
             task_payload=task_payload,
             billing_execution=billing_execution,
+            **({"retry_of": retry_of} if retry_of is not None else {}),
         )
         if not analysis:
             return []
 
-        # Apply theme linking
-        await self._auto_link_to_existing_theme(analysis, source)
+        if retry_of is None:
+            # Apply theme linking; a retried record keeps its own chain.
+            await self._auto_link_to_existing_theme(analysis, source)
 
         return [analysis]
 
@@ -1730,6 +1759,7 @@ class AIAnalyzer(AnalysisStatsMixin):
         output_contract: ScenarioOutputContract | None = None,
         text_coverage_limited: bool = False,
         analysis_fingerprint: str = "legacy",
+        replace_body_of: Optional[int] = None,
     ) -> Any | None:
         """Save useful results without claiming new coverage after reported failures."""
         from datetime import date as date_class
@@ -1786,7 +1816,9 @@ class AIAnalyzer(AnalysisStatsMixin):
                 return None
 
         existing_analysis = None
-        if reported_partial is True or media_coverage_limited is True or audio_coverage_limited is True:
+        if replace_body_of is None and (
+            reported_partial is True or media_coverage_limited is True or audio_coverage_limited is True
+        ):
             existing_analysis = await AIAnalytics.objects.filter(
                 source_id=source.id,
                 analysis_date=analysis_date,
@@ -2042,13 +2074,20 @@ class AIAnalyzer(AnalysisStatsMixin):
         session = new_session()
         try:
             async with session.begin():
+                identity = (
+                    {"id": replace_body_of}
+                    if replace_body_of is not None
+                    else {"period_type": PeriodType.DAY, "analysis_fingerprint": analysis_fingerprint}
+                )
                 existing_analysis = await AIAnalytics.objects.filter(
                     source_id=source.id,
+                    tenant_id=source.tenant_id,
                     analysis_date=analysis_date,
-                    period_type=PeriodType.DAY,
-                    analysis_fingerprint=analysis_fingerprint,
                     session=session,
+                    **identity,
                 ).first()
+                if replace_body_of is not None and existing_analysis is None:
+                    return None
 
                 if existing_analysis:
                     existing_hashes = (existing_analysis.summary_data or {}).get("content_hashes") or []
@@ -2092,7 +2131,9 @@ class AIAnalyzer(AnalysisStatsMixin):
                         topic_chain_id=topic_chain_id or existing_analysis.topic_chain_id,
                         chain_label=chain_label or existing_analysis.chain_label,
                         normalized_label=normalized_label or existing_analysis.normalized_label,
-                        parent_analysis_id=parent_analysis_id,
+                        parent_analysis_id=(
+                            existing_analysis.parent_analysis_id if replace_body_of is not None else parent_analysis_id
+                        ),
                         request_tokens=total_request_tokens if total_request_tokens > 0 else None,
                         response_tokens=total_response_tokens if total_response_tokens > 0 else None,
                         estimated_cost=(

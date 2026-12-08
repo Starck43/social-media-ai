@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from html import unescape
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -99,8 +100,10 @@ def test_safe_media_url_and_post_evidence_preserve_vk_cdn_queries_and_metadata()
     assert "Проект гостиной" not in repr(evidence)
 
     html = _render_detail({"analysis_title": "Тест", "analysis_summary": "Сводка", "content_statistics": stats})
-    assert f'src="{VK_SIGNED_PHOTO}"' in html
-    assert f'src="{VKUSER_PHOTO}"' in html
+    # Jinja escapes '&' as '&amp;' inside attributes; unescape to assert the URL a browser resolves.
+    rendered = unescape(html)
+    assert f'src="{VK_SIGNED_PHOTO}"' in rendered
+    assert f'src="{VKUSER_PHOTO}"' in rendered
     assert "Открыть изображение ↗" in html
     assert "Студия Интерьера" in html
     assert "реакц.: 14" in html

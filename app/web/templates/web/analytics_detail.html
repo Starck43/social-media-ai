@@ -45,10 +45,12 @@
             <a href="{{ display.original_links[0] }}" target="_blank" rel="noopener noreferrer" class="text-cyan-700 hover:underline dark:text-cyan-400">Исходный материал ↗</a>
         </div>
         {% elif display.post_evidence %}
+        {% set ev_by_url = {} %}
+        {% for item in display.post_evidence %}{% if item.permalink %}{% set _ = ev_by_url.update({item.permalink: item}) %}{% endif %}{% endfor %}
         <details class="mt-3">
             <summary class="cursor-pointer text-xs text-cyan-700 hover:underline dark:text-cyan-400">Ссылки на материалы ({{ display.original_links|length }})</summary>
             <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1.5 text-xs">
-                {% for url in display.original_links %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer" class="text-cyan-700 hover:underline dark:text-cyan-400">Материал {{ loop.index }} ↗</a>{% endfor %}
+                {% for url in display.original_links %}{% set ev = ev_by_url.get(url) %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer" class="text-cyan-700 hover:underline dark:text-cyan-400">{% if ev and ev.author_name %}{{ ev.author_name }}{% if ev.published_dt or ev.published_at %} · {{ (ev.published_dt or ev.published_at)|human_dt(tz=_tz) }}{% endif %}{% elif ev and (ev.published_dt or ev.published_at) %}{{ (ev.published_dt or ev.published_at)|human_dt(tz=_tz) }}{% else %}Материал {{ loop.index }}{% endif %} ↗</a>{% endfor %}
             </div>
         </details>
         {% else %}
@@ -101,10 +103,9 @@
         <li class="rounded-xl border border-slate-200 bg-slate-50/40 p-3.5 dark:border-slate-800 dark:bg-slate-900/30" data-evidence-item="{{ item.external_id or loop.index }}">
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    {% if item.permalink %}<a href="{{ item.permalink }}" target="_blank" rel="noopener noreferrer" class="font-medium text-cyan-700 hover:underline dark:text-cyan-400">{% if item.content_type == 'comment' %}Комментарий{% else %}Публикация{% endif %}{% if display.post_evidence|length > 1 %} {{ loop.index }}{% endif %} ↗</a>
-                    {% else %}<span class="font-medium text-slate-600 dark:text-slate-400">{% if item.content_type == 'comment' %}Комментарий{% else %}Публикация{% endif %}{% if display.post_evidence|length > 1 %} {{ loop.index }}{% endif %} (прямая ссылка недоступна)</span>{% endif %}
+                    {% if item.permalink %}<a href="{{ item.permalink }}" target="_blank" rel="noopener noreferrer" class="font-medium text-cyan-700 hover:underline dark:text-cyan-400">{% if item.author_name %}{{ item.author_name }}{% elif item.content_type == 'comment' %}Комментарий{% else %}Публикация{% endif %}{% if not item.author_name and display.post_evidence|length > 1 %} {{ loop.index }}{% endif %} ↗</a>
+                    {% else %}<span class="font-medium text-slate-600 dark:text-slate-400">{% if item.author_name %}{{ item.author_name }}{% elif item.content_type == 'comment' %}Комментарий{% else %}Публикация{% endif %}{% if not item.author_name and display.post_evidence|length > 1 %} {{ loop.index }}{% endif %} (прямая ссылка недоступна)</span>{% endif %}
                     {% if item.parent_permalink %}<a href="{{ item.parent_permalink }}" target="_blank" rel="noopener noreferrer" class="text-xs text-slate-500 hover:underline dark:text-slate-400">Исходный пост ↗</a>{% endif %}
-                    {% if item.author_name %}<span class="text-xs text-slate-600 dark:text-slate-300">{{ item.author_name }}</span>{% endif %}
                     {% if item.published_dt or item.published_at %}<span class="text-xs text-slate-500 dark:text-slate-400">{{ (item.published_dt or item.published_at)|human_dt(tz=_tz) }}</span>{% endif %}
                 </div>
                 {% if item.metrics %}

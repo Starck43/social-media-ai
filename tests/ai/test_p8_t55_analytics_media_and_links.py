@@ -14,7 +14,12 @@ from starlette.requests import Request
 
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
-from app.services.ai.analysis_render import extract_post_evidence, render_analysis, safe_media_url
+from app.services.ai.analysis_render import (
+    analysis_coverage,
+    extract_post_evidence,
+    render_analysis,
+    safe_media_url,
+)
 from app.services.ai.analysis_stats import AnalysisStatsMixin
 from app.services.task_results import task_result
 from app.types import ActionType
@@ -158,6 +163,14 @@ def test_video_poster_and_audio_render_in_evidence_cards():
     assert "Открыть аудио" in rendered
 
 
+def test_audio_coverage_reason_is_visible():
+    coverage = analysis_coverage(
+        {"analysis_metadata": {"analysis_complete": False, "coverage_limits": ["audio_unanalysed"]}}
+    )
+    assert coverage["incomplete"] is True
+    assert coverage["reasons"] == ["аудио во вложениях показано, но не проанализировано"]
+
+
 def test_audio_gap_hashes_keep_audio_posts_out_of_coverage():
     from app.services.ai.analyzer import _audio_gap_hashes
     from app.services.ai.dedup import item_hash
@@ -174,6 +187,38 @@ def test_audio_gap_hashes_keep_audio_posts_out_of_coverage():
         item_hash(audio_message),
         item_hash(direct_audio),
     }
+
+
+def test_page_only_video_dispatches_no_media_and_leaves_no_gap():
+    """A page/poster is not analyzable media on the whole analyzer path.
+
+    `classify_content` drives every media stage in `AIAnalyzer`, so an empty
+    image/video bucket means no provider media call is made for this post.
+    `uncovered_attachment_items` and `_audio_gap_hashes` decide whether the
+    post is withheld from coverage: neither may claim it.
+    """
+    from app.services.ai.analyzer import _audio_gap_hashes
+    from app.services.ai.content_classifier import ContentClassifier
+
+    item = {
+        "external_id": "v",
+        "platform": "vk",
+        "text": "Пост о видео",
+        "attachments": [
+            {
+                "type": "video",
+                "url": None,
+                "poster": VK_SIGNED_PHOTO,
+                "page": "https://vk.com/video-5_7",
+            }
+        ],
+    }
+    classified = ContentClassifier.classify_content([item])
+    assert classified["image"] == []
+    assert classified["video"] == []
+    assert classified["text"] == [item]
+    assert ContentClassifier.uncovered_attachment_items([item]) == []
+    assert _audio_gap_hashes([item]) == set()
 
 
 async def test_backfill_matches_source_and_keeps_attachment_kinds(monkeypatch):

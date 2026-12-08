@@ -423,6 +423,7 @@ def summary_display_heading(summary: Any, limit: int = 120) -> str | None:
 COVERAGE_LIMIT_LABELS = {
     "text_sampled": "часть текстов не вошла в выборку для анализа",
     "media_uncovered": "часть вложений (изображения, видео, файлы) не проанализирована",
+    "audio_unanalysed": "аудио во вложениях показано, но не проанализировано",
     "stage_failed": "один из этапов анализа завершился ошибкой",
 }
 

@@ -35,7 +35,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 ### Priority P0
 
-- [P16-T06](docs/tasks/p16-t06.md) Repair scheduled agent job failures, analytics task links, and inventory public test residue — **TODO** · unassigned · `OpenCode session 2026-12-09` · `P0` · `C4`
+- [P16-T06](docs/tasks/p16-t06.md) Repair scheduled agent job failures, analytics task links, and inventory public test residue — **IN_PROGRESS** · OpenCode · `opencode resume ses_da83861eeffetKudplE7FNzHWs` · `P0` · `C4`
 
 ### Priority P1
 

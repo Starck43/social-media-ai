@@ -1170,7 +1170,7 @@ async def test_titles_are_identical_in_group_chronology_detail_chain_and_dashboa
 
     group = await client.get("/analytics/group", params={"axis": "sources", "value": data["sources"][0], "days": "all"})
     chronology = await client.get("/analytics", params={"group_by": "days", "days": "all"})
-    dashboard = await client.get("/app")
+    dashboard = await client.get("/web/")
     chain = await client.get("/analytics/chains/drill-celebration", params={"days": "all"})
     for page in (group, chronology, dashboard, chain):
         assert page.status_code == 200
@@ -1244,7 +1244,7 @@ async def test_summary_derived_title_is_shared_without_reanalysis_warning(client
         "/analytics?group_by=days&days=all",
         f'/analytics/{data["ids"][0]}?days=all',
         "/analytics/chains/drill-celebration?days=all",
-        "/app",
+        "/web/",
     ]:
         response = await client.get(path)
         assert response.status_code == 200

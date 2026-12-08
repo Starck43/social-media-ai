@@ -118,6 +118,7 @@ Yandex Disk read-only pilot. It is not a P8 social release gate.
 - [P8-T53](../audit/p8/p8-t53.md) — reviewed rotation-head layout for the widened `job_type` head; offline lane green · 2026-11-18 · `40dd11b3` (PR #510, merge `49859ca8`)
 - [P8-T54](../audit/p8/p8-t54.md) — contract-test refresh supporting the P8-T41 acceptance gate · 2026-11-18 · `eb591b0d` (direct merge `8267b8e3`)
 - [P8-T55](../tasks/p8-t55.md) — Preserve provider photo URLs in analytics evidence, tidy post/media cards, fix analytics links, and stabilize scenario image analysis (active)
+- [P8-T56](../tasks/p8-t56.md) — retried analysis replaces its own record; receipts stop repeat paid analysis across contexts (registered)
 
 **Phase status:** Active phase; close only after active plan items are accepted.
 P8-T34 was transferred to P12 by owner selection; existing diagnostic/support

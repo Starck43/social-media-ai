@@ -1157,6 +1157,7 @@ async def _analysis_retry_context(
         "poll_url": None,
         "blocking": [],
         "task_links": [],
+        "task_labels": [],
         "saved_analyses": [],
         "window": None,
         "scenario_pinned": False,
@@ -1259,14 +1260,33 @@ async def _analysis_retry_context(
                 source_is_active=bool(getattr(row.source, "is_active", True)),
             )
             origin = _safe_analytics_return(origin_url) or f"/analytics/{row.id}"
-            context["task_links"] = [
-                {
-                    "id": task.id,
-                    "name": task.name,
-                    "url": _analytics_url(request, f"/tasks/{task.id}", return_to=origin),
-                }
-                for task in tasks
-            ]
+            # `/tasks/{id}` is the canonical planner-task surface, not the
+            # legacy AgentTask record: an AgentTask id is a valid link only
+            # when its `agent` legacy mapping resolves to a canonical task
+            # the viewer may open. Unlinked all-active schedules (the
+            # generated defaults), unmapped tasks and tasks the viewer
+            # cannot open stay non-clickable labels, never dead links.
+            can_open_tasks = perms_can(request, "plannertask", "view")
+            for task in tasks:
+                linked = any(
+                    getattr(source, "id", None) == row.source_id for source in (getattr(task, "sources", None) or [])
+                )
+                url = None
+                if linked and can_open_tasks and type(getattr(task, "id", None)) is int and task.id > 0:
+                    try:
+                        from app.services.planner.legacy_migration import project_legacy_task
+
+                        canonical = await project_legacy_task(tenant_id, "agent", task.id)
+                        canonical_id = getattr(canonical, "id", None)
+                        if type(canonical_id) is int and canonical_id > 0:
+                            url = _analytics_url(request, f"/tasks/{canonical_id}", return_to=origin)
+                    except Exception:  # noqa: BLE001 — unmapped/invisible tasks remain plain labels
+                        url = None
+                entry = {"id": task.id, "name": task.name, "linked": linked}
+                if url is not None:
+                    context["task_links"].append({**entry, "url": url})
+                else:
+                    context["task_labels"].append(entry)
 
     if selected_job is not None:
         raw_result = selected_job.result if isinstance(selected_job.result, dict) else {}

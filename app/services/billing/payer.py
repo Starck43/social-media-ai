@@ -17,6 +17,8 @@ class OwnerModePayer:
     A single-owner deployment has no personal account or payer consent. The
     catalog owner is the authenticated actor at launch and the job's stored
     initiator at execution; both boundaries recheck active workspace rights.
+    Default scheduled jobs without an initiator fall back to the workspace's
+    primary active owner (see `_owner_mode_task_initiator`).
     """
 
     user_id: int
@@ -47,8 +49,34 @@ async def _active_actor_in_tenant(user_id: int, tenant_id: int) -> int:
     return user_id
 
 
+async def _owner_mode_workspace_owner(tenant_id: int) -> int | None:
+    """Primary active workspace owner: earliest active web membership whose
+    role is the workspace owner (the `task_hub.workspace_owner_id`
+    definition). The caller revalidates the user as an active actor."""
+    from app.models.managers.tenant_manager import tenant_users
+
+    memberships = await tenant_users.web_memberships_for_tenant(tenant_id)
+    owners = [
+        membership
+        for membership in memberships
+        if getattr(membership, "is_owner", False)
+        and type(getattr(membership, "user_id", None)) is int
+        and membership.user_id > 0
+    ]
+    if not owners:
+        return None
+    return min(owners, key=lambda membership: membership.id).user_id
+
+
 async def _owner_mode_task_initiator(task_id: int, tenant_id: int) -> int:
-    """Take the catalog owner from the admitted job's stored initiator."""
+    """Take the catalog owner from the admitted job's stored initiator.
+
+    Default scheduled jobs (bootstrap tasks) have no initiator. In owner mode
+    only — never under personal billing, where stored consent is required —
+    the workspace's primary active owner is the durable tenant-authorized
+    fallback. An explicitly stored but inactive/non-member initiator still
+    fails closed; the fallback never overrides it.
+    """
     from sqlalchemy import select
 
     from app.core.database import async_session_maker
@@ -63,6 +91,8 @@ async def _owner_mode_task_initiator(task_id: int, tenant_id: int) -> int:
                 .limit(1)
             )
         ).scalar_one_or_none()
+    if value is None:
+        value = await _owner_mode_workspace_owner(tenant_id)
     return await _active_actor_in_tenant(value, tenant_id)
 
 

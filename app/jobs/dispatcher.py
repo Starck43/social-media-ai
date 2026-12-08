@@ -31,6 +31,13 @@ jobs = JobManager()
 
 
 _FAILURE_MESSAGE = "Не удалось завершить обработку. Подробности сохранены в задаче."
+# Keys `execute_job` injects into every handler payload from the claimed Job
+# row. They are dispatcher-trusted metadata, never caller-supplied arguments:
+# handlers with an empty-input contract must strip exactly this set before
+# rejecting any remaining payload keys.
+DISPATCHER_PAYLOAD_KEYS = frozenset(
+    {"agent_task_id", "job_id", "attempts", "_prior_result", "_trusted_initiated_by_user_id"}
+)
 _LOG_JOB_TYPES = frozenset(
     {
         "collect",
@@ -40,6 +47,7 @@ _LOG_JOB_TYPES = frozenset(
         "learn",
         "reflect",
         "comms.email.sync",
+        "calendar.sync",
         "file_workspace.action",
         "task.execute",
     }
@@ -118,6 +126,7 @@ def _job_label(job_type: str) -> str:
         "learn": "Обучение",
         "reflect": "Рефлексия",
         "comms.email.sync": "Синхронизация почты",
+        "calendar.sync": "Синхронизация календаря",
         "file_workspace.action": "Операция с файлами",
         "task.execute": "Запуск задачи",
     }
@@ -566,6 +575,8 @@ async def execute_job(job: Any, handler: Callable, *, allow_retry: bool = True) 
     stays distinct from handler failure. Checkpoint digest retains its protocol.
     """
     payload = dict(job.payload or {})
+    # Trusted dispatcher metadata overwrites any caller-supplied values under
+    # the same keys; see DISPATCHER_PAYLOAD_KEYS.
     payload["agent_task_id"] = job.agent_task_id
     payload["job_id"] = job.id
     payload["attempts"] = job.attempts

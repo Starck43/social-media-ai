@@ -2101,6 +2101,7 @@ async def handle_learn(payload: dict[str, Any]) -> dict[str, Any]:
     """
     from app.agent.identity import memory_actor_scope
     from app.agent.learning import run_learn
+    from app.core.tenant_context import current_tenant_id
     from app.models import User
     from app.models.managers.tenant_manager import tenant_users
 
@@ -2134,6 +2135,7 @@ async def handle_reflect(payload: dict[str, Any]) -> dict[str, Any]:
     """
     from app.agent.identity import memory_actor_scope
     from app.agent.learning import run_reflect
+    from app.core.tenant_context import current_tenant_id
     from app.models import User
     from app.models.managers.tenant_manager import tenant_users
 

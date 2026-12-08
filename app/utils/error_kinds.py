@@ -9,6 +9,10 @@ def classify_error(error: BaseException) -> str:
         return "timeout"
     if isinstance(error, ConnectionError):
         return "connection_error"
+    # PermissionError is an OSError subclass; authorization/configuration
+    # refusals must not masquerade as generic I/O failures.
+    if isinstance(error, PermissionError):
+        return "permission_error"
     if isinstance(error, OSError):
         return "io_error"
     if isinstance(error, ValueError):

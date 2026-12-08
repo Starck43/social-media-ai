@@ -221,6 +221,37 @@ CLI, API and chat. The runtime resolves each source through the parsed task
 intent. The source-level primitives below still apply inside that context. The
 full contract is in [collection plan](../audit/history/collection-plan-history.md).
 
+### Attachments: what is staged and what is not
+
+`_normalize_direct_attachments` (`app/services/social/vk_client.py`) is the only
+place a VK wall row's attachments become a staged snapshot, and
+`normalize_attachments` (`app/utils/content_attachments.py`) is the only writer
+of that shape. A snapshot is `{"type", "url"}` plus an optional `poster` for
+video; nothing is downloaded and no provider body or credential is stored.
+
+| VK attachment | staged type | `url` |
+| --- | --- | --- |
+| `photo` | `image` | the largest `photo.sizes[]` entry by pixel area |
+| `video` | `video` | `https://vk.com/video{owner}_{id}` (the player page) |
+| `audio`, `audio_message` | `audio` | the direct `url` when VK returns one, else `https://vk.com/audio{owner}_{id}` |
+| anything else | `unknown` | `null` |
+
+A video also keeps its still frame under `poster`, chosen the same way as a
+photo. The poster is **never** written into `url`: that field is the playable
+reference, and a still image is not the video. A video whose `owner_id`/`id`
+are not integers stays a placeholder (`url: null`) rather than inventing a link.
+
+Audio is displayed but never analysed: no modality reads an audio body. A post
+carrying audio is therefore not certified as fully covered (see
+`AIAnalyzer` audio gaps), so it stays in the queue instead of retiring with its
+audio unread. `ContentClassifier` deliberately does not bucket `audio` as media
+for the same reason.
+
+Rejected references keep a classified placeholder with `url: null` rather than
+being dropped, so missing media is never reported as no media. Provider CDN
+query strings survive only on `userapi.com` / `vkuser.net` (P8-T52 owner choice
+B); every other host must be a bare HTTPS URL.
+
 ### Walls and dates
 
 `wall.get` does **not** honour `start_time`/`end_time` — VK answers with the

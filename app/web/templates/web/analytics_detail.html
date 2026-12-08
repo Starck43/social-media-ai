@@ -134,7 +134,7 @@
                 <div class="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6" data-media-gallery>
                     {% for media in available_images %}
                     <button type="button" class="group block overflow-hidden rounded-lg border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800" data-media-type="image" data-media-state="available" data-lightbox-src="{{ media.url }}" data-lightbox-group="{{ item.external_id or loop.index }}" aria-label="Открыть {{ media.label|lower }} {{ loop.index }} крупнее">
-                        <img src="{{ media.url }}" alt="{{ media.label }} {{ loop.index }}" loading="lazy" referrerpolicy="no-referrer" class="h-24 w-full object-cover transition-transform duration-150 group-hover:scale-105" />
+                        <img src="{{ media.url }}" alt="{{ media.label }} {{ loop.index }}" loading="lazy" referrerpolicy="no-referrer" class="h-24 w-full object-contain transition-transform duration-150 group-hover:scale-105" />
                     </button>
                     {% endfor %}
                 </div>
@@ -143,8 +143,22 @@
                 <div class="mt-2.5 flex flex-wrap gap-2">
                     {% for media in other_media %}
                         {% if media.type == 'video' and media.url %}
-                        <div class="flex items-center" data-media-type="video" data-media-state="available">
-                            <a href="{{ media.url }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-cyan-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-400 dark:hover:bg-slate-800">Открыть видео ↗</a>
+                        <div class="w-full max-w-md" data-media-type="video" data-media-state="available">
+                            {% if media.poster %}
+                            <a href="{{ media.url }}" target="_blank" rel="noopener noreferrer" class="group relative block overflow-hidden rounded-lg border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
+                                <img src="{{ media.poster }}" alt="Кадр видео {{ loop.index }}" loading="lazy" referrerpolicy="no-referrer" class="h-40 w-full object-contain" />
+                                <span class="absolute inset-0 flex items-center justify-center">
+                                    <span class="flex h-11 w-11 items-center justify-center rounded-full bg-slate-900/70 text-white transition group-hover:bg-slate-900/90" aria-hidden="true">▶</span>
+                                </span>
+                            </a>
+                            {% endif %}
+                            <a href="{{ media.url }}" target="_blank" rel="noopener noreferrer" class="mt-1 inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-cyan-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-400 dark:hover:bg-slate-800">Смотреть видео ↗</a>
+                        </div>
+                        {% elif media.type == 'audio' and media.url %}
+                        <div class="w-full max-w-md" data-media-type="audio" data-media-state="available">
+                            <audio controls preload="none" src="{{ media.url }}" class="w-full">
+                                <a href="{{ media.url }}" target="_blank" rel="noopener noreferrer">Аудио ↗</a>
+                            </audio>
                         </div>
                         {% else %}
                         <div class="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-400" data-media-type="{{ media.type }}" data-media-state="{{ media.status }}">

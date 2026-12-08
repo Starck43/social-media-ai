@@ -8,8 +8,16 @@ import re
 from typing import Any, Iterable
 from urllib.parse import urlsplit
 
-_MEDIA_TYPES = {"photo": "image", "image": "image", "video": "video", "video_file": "video"}
-_MEDIA_LABELS = {"image": "Изображение", "video": "Видео", "unknown": "Вложение"}
+_MEDIA_TYPES = {
+    "photo": "image",
+    "image": "image",
+    "video": "video",
+    "video_file": "video",
+    "audio": "audio",
+    "audio_message": "audio",
+    "voice": "audio",
+}
+_MEDIA_LABELS = {"image": "Изображение", "video": "Видео", "audio": "Аудио", "unknown": "Вложение"}
 
 
 def _as_list(value: Any) -> list:
@@ -153,36 +161,43 @@ def extract_post_evidence(summary_data: dict[str, Any]) -> list[dict[str, Any]]:
             raw_type = att.get("type")
             media_type = _MEDIA_TYPES.get(raw_type.lower(), "unknown") if isinstance(raw_type, str) else "unknown"
             url = safe_media_url(att.get("url")) if media_type != "unknown" else None
+            poster = safe_media_url(att.get("poster")) if media_type == "video" else None
             if url:
                 if url in seen_media_urls:
                     continue
                 seen_media_urls.add(url)
                 media_urls.append(url)
-                attachments.append(
-                    {
-                        "type": media_type,
-                        "url": url,
-                        "status": "available",
-                        "label": _MEDIA_LABELS[media_type],
-                        "fallback_label": None,
-                    }
-                )
+                entry = {
+                    "type": media_type,
+                    "url": url,
+                    "status": "available",
+                    "label": _MEDIA_LABELS[media_type],
+                    "fallback_label": None,
+                }
+                if poster:
+                    entry["poster"] = poster
+                attachments.append(entry)
             else:
                 status = "unsupported_attachment" if media_type == "unknown" else "missing_media_url"
                 fallback = (
                     "Неподдерживаемое вложение"
                     if status == "unsupported_attachment"
-                    else ("Изображение без прямой ссылки" if media_type == "image" else "Видео без прямой ссылки")
+                    else {
+                        "image": "Изображение без прямой ссылки",
+                        "video": "Видео без прямой ссылки",
+                        "audio": "Аудио без прямой ссылки",
+                    }.get(media_type, "Медиа без прямой ссылки")
                 )
-                attachments.append(
-                    {
-                        "type": media_type,
-                        "url": None,
-                        "status": status,
-                        "label": _MEDIA_LABELS[media_type],
-                        "fallback_label": fallback,
-                    }
-                )
+                entry = {
+                    "type": media_type,
+                    "url": None,
+                    "status": status,
+                    "label": _MEDIA_LABELS[media_type],
+                    "fallback_label": fallback,
+                }
+                if poster:
+                    entry["poster"] = poster
+                attachments.append(entry)
 
         if not permalink and not parent_permalink and not attachments and not ext_id:
             continue

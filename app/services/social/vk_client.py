@@ -781,12 +781,24 @@ class VKClient(BaseClient):
 
     @staticmethod
     def _normalize_direct_attachments(attachments: Any) -> list[dict] | None:
-        """Snapshot direct photos only; never use video previews as media URLs.
+        """Snapshot direct photo, video and audio attachments with a playable URL.
 
-        Choose the largest valid size by pixel area (first input wins ties).
-        Missing dimensions rank below positive integer dimensions. Rejected or
-        unavailable media remains a placeholder under the shared staging policy.
-        No downloads, repost traversal, token lookup or provider calls occur here.
+        Photos: choose the largest valid size by pixel area (first input wins
+        ties). Missing dimensions rank below positive integer dimensions.
+
+        Video: VK does not serve a media file for a wall video, so the snapshot
+        keeps the player URL (`https://vk.com/video{owner}_{id}`) and the poster
+        frame separately. The poster is never promoted to the media URL: it is a
+        still image, not the video. A video without a resolvable id stays a
+        placeholder.
+
+        Audio: `audio` and `audio_message` keep their direct `url` when VK
+        returns one and a `https://vk.com/audio{owner}_{id}` page reference
+        otherwise.
+
+        Rejected or unavailable media remains a placeholder under the shared
+        staging policy. No downloads, repost traversal, token lookup or provider
+        calls occur here.
         """
         from app.utils.content_attachments import normalize_attachments
 
@@ -799,6 +811,7 @@ class VKClient(BaseClient):
                 continue
             media_type = attachment.get("type")
             url = None
+            poster = None
             if media_type == "photo":
                 photo = attachment.get("photo")
                 sizes = photo.get("sizes") if type(photo) is dict else None
@@ -815,8 +828,49 @@ class VKClient(BaseClient):
                     )
                     if area > best_area:
                         url, best_area = ref, area
-            snapshots.append({"type": media_type, "url": url})
+            elif media_type == "video":
+                video = attachment.get("video")
+                if type(video) is dict:
+                    owner_id = video.get("owner_id")
+                    video_id = video.get("id")
+                    if type(owner_id) is int and type(video_id) is int:
+                        url = f"https://vk.com/video{owner_id}_{video_id}"
+                    poster = VKClient._video_poster(video)
+            elif media_type in ("audio", "audio_message"):
+                audio = attachment.get(media_type)
+                if type(audio) is dict:
+                    url = normalize_attachments([{"type": "audio", "url": audio.get("url")}])[0]["url"]
+                    if url is None:
+                        owner_id = audio.get("owner_id")
+                        audio_id = audio.get("id")
+                        if type(owner_id) is int and type(audio_id) is int:
+                            url = f"https://vk.com/audio{owner_id}_{audio_id}"
+            snapshot = {"type": media_type, "url": url}
+            if poster:
+                snapshot["poster"] = poster
+            snapshots.append(snapshot)
         return normalize_attachments(snapshots)
+
+    @staticmethod
+    def _video_poster(video: dict) -> str | None:
+        """The video's still frame, kept apart from the playable URL."""
+        from app.utils.content_attachments import normalize_attachments
+
+        images = video.get("image")
+        if type(images) is not list:
+            return None
+        best_url, best_area = None, -1
+        for image in images:
+            if type(image) is not dict:
+                continue
+            ref = normalize_attachments([{"type": "photo", "url": image.get("url")}])[0]["url"]
+            if ref is None:
+                continue
+            width, height = image.get("width"), image.get("height")
+            area = width * height if type(width) is int and type(height) is int and width > 0 and height > 0 else 0
+            if area > best_area:
+                best_url, best_area = ref, area
+        return best_url
 
     def _normalize_response(self, raw_data: dict, source_type: SourceType) -> list[dict[str, Any]]:
         """

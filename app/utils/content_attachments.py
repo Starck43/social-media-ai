@@ -17,7 +17,15 @@ import ipaddress
 from typing import Any
 from urllib.parse import urlsplit
 
-_MEDIA_TYPES = {"photo": "image", "image": "image", "video": "video", "video_file": "video"}
+_MEDIA_TYPES = {
+    "photo": "image",
+    "image": "image",
+    "video": "video",
+    "video_file": "video",
+    "audio": "audio",
+    "audio_message": "audio",
+    "voice": "audio",
+}
 _UNSUPPORTED_ATTACHMENT = "unsupported_attachment"
 _MISSING_MEDIA_URL = "missing_media_url"
 
@@ -115,7 +123,12 @@ def _staged_media_url(value: Any) -> str | None:
 
 
 def normalize_attachments(value: Any) -> list[dict[str, str | None]] | None:
-    """Copy an allowlisted snapshot without conflating unknown with no media."""
+    """Copy an allowlisted snapshot without conflating unknown with no media.
+
+    A video keeps its still frame under `poster`, validated by the same rule as
+    any other media reference. The poster is never written into `url`: that
+    field is the playable reference, and a still image is not the video.
+    """
     if type(value) is not list:
         return None
     result = []
@@ -123,7 +136,12 @@ def normalize_attachments(value: Any) -> list[dict[str, str | None]] | None:
         media_type = entry.get("type") if type(entry) is dict else None
         media_type = canonical_attachment_type(media_type)
         url = _staged_media_url(entry.get("url")) if type(entry) is dict and media_type != "unknown" else None
-        result.append({"type": media_type, "url": url})
+        snapshot: dict[str, str | None] = {"type": media_type, "url": url}
+        if type(entry) is dict and media_type == "video":
+            poster = _staged_media_url(entry.get("poster"))
+            if poster:
+                snapshot["poster"] = poster
+        result.append(snapshot)
     return result
 
 

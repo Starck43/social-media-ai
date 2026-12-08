@@ -115,6 +115,64 @@ def test_safe_media_url_and_post_evidence_preserve_vk_cdn_queries_and_metadata()
     assert "Ссылки на материалы" not in html
 
 
+def test_video_poster_and_audio_render_in_evidence_cards():
+    video_url = "https://vk.com/video-5_7"
+    audio_url = "https://psv4.userapi.com/s/v1/audio/a.mp3?extra=opaque"
+    summary = {
+        "analysis_title": "Тест",
+        "analysis_summary": "Сводка",
+        "content_statistics": {
+            "post_evidence": [
+                {
+                    "external_id": "-5_7",
+                    "content_type": "post",
+                    "permalink": "https://vk.com/wall-5_7",
+                    "attachments": [
+                        {"type": "video", "url": video_url, "poster": VK_SIGNED_PHOTO},
+                        {"type": "audio", "url": audio_url},
+                        {"type": "audio", "url": None},
+                    ],
+                }
+            ]
+        },
+    }
+    evidence = render_analysis(summary)["post_evidence"]
+    assert evidence[0]["media_urls"] == [video_url, audio_url]
+    assert evidence[0]["attachments"][0] == {
+        "type": "video",
+        "url": video_url,
+        "status": "available",
+        "label": "Видео",
+        "fallback_label": None,
+        "poster": VK_SIGNED_PHOTO,
+    }
+
+    rendered = unescape(_render_detail(summary))
+    assert f'src="{VK_SIGNED_PHOTO}"' in rendered
+    assert f'href="{video_url}"' in rendered
+    assert "Смотреть видео" in rendered
+    assert f'<audio controls preload="none" src="{audio_url}"' in rendered
+    assert "Аудио без прямой ссылки" in rendered
+
+
+def test_audio_gap_hashes_keep_audio_posts_out_of_coverage():
+    from app.services.ai.analyzer import _audio_gap_hashes
+    from app.services.ai.dedup import item_hash
+
+    audio_message = {"external_id": "a", "text": "post", "attachments": [{"type": "audio_message", "url": None}]}
+    direct_audio = {
+        "external_id": "b",
+        "text": "post",
+        "attachments": [{"type": "audio", "url": "https://vk.com/audio-1_2"}],
+    }
+    plain = {"external_id": "c", "text": "post"}
+    malformed = {"external_id": "d", "text": "post", "attachments": "not-a-list"}
+    assert _audio_gap_hashes([audio_message, direct_audio, plain, malformed]) == {
+        item_hash(audio_message),
+        item_hash(direct_audio),
+    }
+
+
 async def test_task_result_forwards_vk_cdn_media_and_post_metadata(monkeypatch):
     import app.models
 

@@ -21,6 +21,7 @@ from app.services.ai.scenario_schema import ScenarioOutputContract, ScenarioSche
 from app.services.ai.theme_matcher import ThemeMatcher
 from app.types import PeriodType
 from app.types.enums.llm_types import MediaType
+from app.utils.content_attachments import canonical_attachment_type
 from app.utils.date_parsing import universal_date_parser
 from app.utils.enum_helpers import get_enum_value
 from app.utils.translit import translit_slug
@@ -32,6 +33,26 @@ logger = logging.getLogger(__name__)
 TEXT_MODEL_FALLBACK_LIMIT = 2
 MEDIA_BATCH_SIZE = 3
 MAX_MEDIA_SAMPLE_URLS = 6
+
+
+def _audio_gap_hashes(content: list[dict[str, Any]]) -> set[str]:
+    """Posts carrying audio, which no analyzer modality reads.
+
+    Audio stays in the evidence so the card can play it, but certifying such a
+    post as fully covered would retire it from the staged queue with its audio
+    unread. Its hash therefore stays out of the coverage list.
+    """
+    gaps: set[str] = set()
+    for item in content:
+        attachments = item.get("attachments")
+        if not isinstance(attachments, list):
+            continue
+        if any(
+            isinstance(attachment, dict) and canonical_attachment_type(attachment.get("type")) == "audio"
+            for attachment in attachments
+        ):
+            gaps.add(item_hash(item))
+    return gaps
 
 
 def _provider_cost_for_usage_entry(entry: dict[str, Any]) -> tuple[bool, Decimal | None]:
@@ -570,6 +591,13 @@ class AIAnalyzer(AnalysisStatsMixin):
                 # One missing attachment keeps its parent post unretired, even
                 # when another modality produced useful output for that post.
                 content_hashes = [value for value in content_hashes if value not in media_coverage_gaps]
+                coverage_limited = True
+
+            # Audio is displayed but never analysed: no modality reads an audio
+            # body, so its parent post must not be certified as fully covered.
+            audio_gaps = _audio_gap_hashes(content)
+            if audio_gaps:
+                content_hashes = [value for value in content_hashes if value not in audio_gaps]
                 coverage_limited = True
 
             # Save comprehensive analysis

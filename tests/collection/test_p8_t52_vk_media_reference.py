@@ -64,7 +64,22 @@ class VKMediaReferenceTests(unittest.TestCase):
 
     def test_video_preview_is_still_not_promoted_to_media(self):
         item = self.normalize([{"type": "video", "video": {"image": [{"url": MODERN}], "player": MODERN}}])
-        self.assertEqual(item["attachments"], [{"type": "video", "url": None}])
+        self.assertEqual(item["attachments"], [{"type": "video", "url": None, "poster": MODERN}])
+
+    def test_video_player_page_and_audio_are_snapshot_references(self):
+        item = self.normalize(
+            [
+                {"type": "video", "video": {"owner_id": -5, "id": 7, "image": [{"url": MODERN}]}},
+                {"type": "audio", "audio": {"owner_id": -5, "id": 8}},
+            ]
+        )
+        self.assertEqual(
+            item["attachments"],
+            [
+                {"type": "video", "url": "https://vk.com/video-5_7", "poster": MODERN},
+                {"type": "audio", "url": "https://vk.com/audio-5_8"},
+            ],
+        )
 
     def test_post_permalink_is_built_from_owner_and_post_id(self):
         self.assertEqual(self.normalize([self.photo(MODERN)])["permalink"], "https://vk.com/wall-5_7")

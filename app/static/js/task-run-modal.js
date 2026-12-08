@@ -229,6 +229,9 @@
             }
             const watched = watchRun(data.status_url, data.task_url, form.dataset.taskRunTitle || "Задача");
             watched.status = data.status;
+            // Arm the history block on this page: it only polls while a live
+            // run is in its DOM, which a modal launch does not add by itself.
+            window.dispatchEvent(new CustomEvent("task-run-admitted", {detail: {taskUrl: data.task_url}}));
             if (selection === selected) current = watched;
             // Reflect admission even if the first status poll is unavailable.
             updateControls(watched, {status: data.status, terminal: !LIVE.has(data.status)});

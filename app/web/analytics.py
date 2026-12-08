@@ -1442,6 +1442,88 @@ async def analytics_resume_pending_retry(
     return RedirectResponse(f"{back}?retry_job_id={retry_job_id}", status_code=302)
 
 
+async def _backfill_post_evidence_from_collected(display: dict, tenant_id: int | None = None) -> None:
+    """Fill media URLs, author and metrics from the staged raw item when the stored
+    analysis lost them.
+
+    Analyses produced before P8-T55 stored `post_evidence` with `url: null` and no
+    post metadata, because `safe_media_url` rejected every provider CDN query
+    string. The raw `collected_items` row still holds the fetchable attachment
+    URLs and the post metadata, so the detail page reads them at render time
+    instead of requiring a re-analysis. Read-only: nothing is written back.
+    """
+    from app.core.tenant_context import tenant_scope
+    from app.models import CollectedItem
+    from app.services.ai.analysis_render import safe_media_url
+
+    evidence = display.get("post_evidence") or []
+    needs = [
+        ev
+        for ev in evidence
+        if isinstance(ev, dict)
+        and isinstance(ev.get("content_hash"), str)
+        and ev["content_hash"]
+        and (not ev.get("media_urls") or not ev.get("author_name") or not ev.get("published_at"))
+    ]
+    if not needs:
+        return
+    hashes = list({ev["content_hash"] for ev in needs})
+    with tenant_scope(tenant_id):
+        rows = list(await CollectedItem.objects.filter(content_hash__in=hashes).all())
+    by_hash: dict[str, object] = {}
+    for item in rows:
+        by_hash.setdefault(item.content_hash, item)
+
+    for ev in needs:
+        item = by_hash.get(ev["content_hash"])
+        if item is None:
+            continue
+        if not ev.get("media_urls"):
+            urls: list[str] = []
+            for att in item.attachments or []:
+                if not isinstance(att, dict):
+                    continue
+                url = safe_media_url(att.get("url"))
+                if url and url not in urls:
+                    urls.append(url)
+            if urls:
+                ev["media_urls"] = urls
+                ev["attachments"] = [
+                    {
+                        "type": "image",
+                        "url": url,
+                        "status": "available",
+                        "label": "Изображение",
+                        "fallback_label": None,
+                    }
+                    for url in urls
+                ]
+        if not ev.get("author_name"):
+            author = item.author if isinstance(item.author, dict) else {}
+            name = author.get("name")
+            if isinstance(name, str) and name.strip():
+                ev["author_name"] = " ".join(name.split())[:120]
+        if not ev.get("published_at") and item.published_at is not None:
+            ev["published_at"] = item.published_at.isoformat()
+        if not ev.get("metrics") and isinstance(item.metrics, dict):
+            metrics: dict[str, int] = {}
+            for field in ("reactions", "comments", "views"):
+                value = item.metrics.get(field)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    metrics[field] = int(value)
+            if metrics:
+                ev["metrics"] = metrics
+        if not ev.get("title"):
+            # Display-only: the first line of the post is read here at render time
+            # and never persisted into the analysis payload, which stays
+            # reference-only per the AI pipeline contract.
+            raw_text = item.text if isinstance(item.text, str) else None
+            if raw_text:
+                first_line = next((line.strip() for line in raw_text.splitlines() if line.strip()), "")
+                if first_line:
+                    ev["title"] = first_line[:160] + ("…" if len(first_line) > 160 else "")
+
+
 @router.get("/{analysis_id}")
 async def analytics_detail(request: Request, analysis_id: int):
     """One stored analysis with honest metric states and origin-aware navigation."""
@@ -1464,6 +1546,7 @@ async def analytics_detail(request: Request, analysis_id: int):
     if row is None:
         return render(request, "web/not_found.html", status_code=404)
     display = render_analysis(row.summary_data, source_name=row.source.name if row.source else None)
+    await _backfill_post_evidence_from_collected(display, row.tenant_id)
     for ev in display.get("post_evidence") or []:
         if ev.get("published_at"):
             ev["published_dt"] = universal_date_parser(ev["published_at"])

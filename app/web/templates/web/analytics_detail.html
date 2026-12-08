@@ -107,8 +107,7 @@
                     {% else %}<span class="font-medium text-slate-600 dark:text-slate-400">{% if item.author_name %}{{ item.author_name }}{% elif item.content_type == 'comment' %}Комментарий{% else %}Публикация{% endif %}{% if not item.author_name and display.post_evidence|length > 1 %} {{ loop.index }}{% endif %} (прямая ссылка недоступна)</span>{% endif %}
                     {% if item.parent_permalink %}<a href="{{ item.parent_permalink }}" target="_blank" rel="noopener noreferrer" class="text-xs text-slate-500 hover:underline dark:text-slate-400">Исходный пост ↗</a>{% endif %}
                     {% if item.published_dt or item.published_at %}<span class="text-xs text-slate-500 dark:text-slate-400">{{ (item.published_dt or item.published_at)|human_dt(tz=_tz) }}</span>{% endif %}
-                </div>
-                {% if item.metrics %}
+                </div>                {% if item.metrics %}
                 <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                     {% if item.metrics.reactions is defined %}<span>реакц.: {{ item.metrics.reactions }}</span>{% endif %}
                     {% if item.metrics.comments is defined %}<span>коммент.: {{ item.metrics.comments }}</span>{% endif %}
@@ -116,6 +115,9 @@
                 </div>
                 {% endif %}
             </div>
+            {% if item.title %}
+            <a href="{{ item.permalink or '#' }}"{% if item.permalink %} target="_blank" rel="noopener noreferrer"{% endif %} class="mt-2 block text-sm font-medium leading-snug text-slate-800 hover:text-cyan-700 hover:underline dark:text-slate-200 dark:hover:text-cyan-400">{{ item.title }}</a>
+            {% endif %}
             {% if item.attachments %}
                 {% set available_images = [] %}
                 {% set other_media = [] %}

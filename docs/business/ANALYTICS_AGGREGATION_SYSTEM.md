@@ -168,7 +168,8 @@ shared extraction/grouping semantics. A presentation change must preserve:
 
 The analyzer writes `analysis_metadata.analysis_complete = false` when text was
 sampled, an attachment was not analyzed or a stage failed, plus display-only
-`coverage_limits` codes (`text_sampled`, `media_uncovered`, `stage_failed`).
+`coverage_limits` codes (`text_sampled`, `media_uncovered`, `audio_unanalysed`,
+`stage_failed`).
 `render_analysis()["coverage"]` turns only an explicit boolean `false` into an
 incomplete state. The detail page shows a notice with the recorded reasons (or a
 generic one for older rows without codes); the dashboard, day feed and group lists

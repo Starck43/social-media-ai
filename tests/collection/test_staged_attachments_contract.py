@@ -211,7 +211,30 @@ class StagedAttachmentsContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(NORMALIZE([]), [])
         self.assertEqual(
             NORMALIZE([None, {"type": "audio", "url": SAFE_URL}]),
-            [{"type": "unknown", "url": None}, {"type": "unknown", "url": None}],
+            [{"type": "unknown", "url": None}, {"type": "audio", "url": SAFE_URL}],
+        )
+
+    def test_video_poster_is_validated_and_kept_apart_from_url(self):
+        self.assertEqual(
+            NORMALIZE([{"type": "video", "url": None, "poster": SAFE_URL}]),
+            [{"type": "video", "url": None, "poster": SAFE_URL}],
+        )
+        self.assertEqual(
+            NORMALIZE([{"type": "video", "url": None, "poster": SAFE_URL + "?token=redacted"}]),
+            [{"type": "video", "url": None}],
+        )
+        self.assertEqual(NORMALIZE([{"type": "image", "poster": SAFE_URL}]), [{"type": "image", "url": None}])
+        self.assertEqual(
+            NORMALIZE([{"type": "video", "url": None, "page": "https://vk.com/video-5_7"}]),
+            [{"type": "video", "url": None, "page": "https://vk.com/video-5_7"}],
+        )
+        self.assertEqual(
+            NORMALIZE([{"type": "audio", "url": None, "page": "https://vk.com/audio-5_8"}]),
+            [{"type": "audio", "url": None, "page": "https://vk.com/audio-5_8"}],
+        )
+        self.assertEqual(
+            NORMALIZE([{"type": "audio", "url": None, "page": SAFE_URL + "?token=redacted"}]),
+            [{"type": "audio", "url": None}],
         )
 
     def test_rejected_reference_keeps_classified_missing_media(self):

@@ -85,9 +85,19 @@ def _safe_analytics_return(value: str | None) -> str | None:
     path = unquote(parsed.path)
     if "\\" in path or any(ord(char) < 32 for char in path):
         return None
-    static = {"/app", "/analytics", "/analytics/", "/analytics/group", "/analytics/chains"}
+    static = {
+        "/app",
+        "/analytics",
+        "/analytics/",
+        "/analytics/group",
+        "/analytics/chains",
+        "/web/analytics",
+        "/web/analytics/",
+        "/web/analytics/group",
+        "/web/analytics/chains",
+    }
     if path not in static and not re.fullmatch(
-        r"/(?:analytics/[0-9]+|sources/[0-9]+|tasks/[0-9]+|analytics/chains/[\w-]+)", path
+        r"/(?:web/)?(?:analytics/[0-9]+|sources/[0-9]+|tasks/[0-9]+|analytics/chains/[\w-]+)", path
     ):
         return None
     return value
@@ -95,6 +105,8 @@ def _safe_analytics_return(value: str | None) -> str | None:
 
 def _analysis_back_label(url: str, fallback: str = "К списку анализов") -> str:
     path = urlsplit(url).path
+    if path.startswith("/web/"):
+        path = path[4:]
     if re.fullmatch(r"/analytics/[0-9]+", path):
         return "К анализу"
     if path.startswith("/analytics/chains/"):
@@ -103,7 +115,7 @@ def _analysis_back_label(url: str, fallback: str = "К списку анализ
         return "К источнику"
     if re.fullmatch(r"/tasks/[0-9]+", path):
         return "К задаче"
-    if path == "/app":
+    if path in ("/app", "/"):
         return "На главную"
     return fallback
 
@@ -378,6 +390,7 @@ async def analytics_group(request: Request, axis: str, value: str, entity_type: 
     denied = guard_web(request, "aianalytics", "view", back="/app")
     if denied is not None:
         return denied
+    entity_type = entity_type or None
     if axis not in DRILL_LABELS:
         raise HTTPException(status_code=400, detail=f"Use axis: {', '.join(DRILL_LABELS)}")
     if entity_type is not None and entity_type not in ("person", "brand", "org"):
@@ -596,6 +609,14 @@ async def _fetch_grouped(
                     return_to=_analytics_origin(request, days_key),
                 )
 
+    def _axis_url(axis_value: str) -> str:
+        url = request.url.include_query_params(group_by=axis_value)
+        if axis_value != "entities":
+            url = url.remove_query_params("entity_type")
+        if axis_value != "days":
+            url = url.remove_query_params("group_by_period")
+        return url.path + (f"?{url.query}" if url.query else "")
+
     return {
         "groups": result.get("groups", []),
         "axis": result.get("axis", "themes"),
@@ -605,7 +626,7 @@ async def _fetch_grouped(
         "sentiment": sentiment,
         "filter_return_to": _safe_analytics_return(request.query_params.get("return_to")),
         "media": media,
-        "axis_urls": {value: str(request.url.include_query_params(group_by=value)) for value, _ in axes_for_counts},
+        "axis_urls": {value: _axis_url(value) for value, _ in axes_for_counts},
         "entity_urls": {
             value: str(request.url.include_query_params(group_by="entities", entity_type=value))
             for value in ("brand", "person", "org")
@@ -1421,6 +1442,105 @@ async def analytics_resume_pending_retry(
     return RedirectResponse(f"{back}?retry_job_id={retry_job_id}", status_code=302)
 
 
+async def _backfill_post_evidence_from_collected(display: dict, tenant_id: int | None = None) -> None:
+    """Fill media URLs, author and metrics from the staged raw item when the stored
+    analysis lost them.
+
+    Analyses produced before P8-T55 stored `post_evidence` with `url: null` and no
+    post metadata, because `safe_media_url` rejected every provider CDN query
+    string. The raw `collected_items` row still holds the fetchable attachment
+    URLs and the post metadata, so the detail page reads them at render time
+    instead of requiring a re-analysis. Read-only: nothing is written back.
+    """
+    from app.core.tenant_context import tenant_scope
+    from app.models import CollectedItem
+    from app.services.ai.analysis_render import attachment_evidence
+
+    evidence = display.get("post_evidence") or []
+    needs = [
+        ev
+        for ev in evidence
+        if isinstance(ev, dict)
+        and isinstance(ev.get("content_hash"), str)
+        and ev["content_hash"]
+        and (not ev.get("media_urls") or not ev.get("author_name") or not ev.get("published_at"))
+    ]
+    if not needs:
+        return
+    hashes = list({ev["content_hash"] for ev in needs})
+    sources = [value for value in {ev.get("source_id") for ev in needs} if type(value) is int]
+    with tenant_scope(tenant_id):
+        query = CollectedItem.objects.filter(content_hash__in=hashes)
+        if sources:
+            query = query.filter(source_id__in=sources)
+        rows = list(await query.all())
+    by_key: dict[tuple[int | None, str], object] = {}
+    by_hash: dict[str, object] = {}
+    for item in rows:
+        by_key.setdefault((getattr(item, "source_id", None), item.content_hash), item)
+        by_hash.setdefault(item.content_hash, item)
+
+    for ev in needs:
+        source_id = ev.get("source_id")
+        # A hash is not unique across sources: prefer the exact (source, hash)
+        # row and only fall back to hash-only evidence that carries no source.
+        item = by_key.get((source_id, ev["content_hash"])) if type(source_id) is int else None
+        if item is None and type(source_id) is not int:
+            item = by_hash.get(ev["content_hash"])
+        if item is None:
+            continue
+        if not ev.get("media_urls"):
+            entries = []
+            urls: list[str] = []
+            for att in item.attachments or []:
+                entry = attachment_evidence(att)
+                url = entry.get("url")
+                if url:
+                    if url in urls:
+                        continue
+                    if entry["type"] in ("image", "video"):
+                        urls.append(url)
+                entries.append(entry)
+            if entries:
+                ev["media_urls"] = urls
+                ev["attachments"] = entries
+        if not ev.get("author_name"):
+            author = item.author if isinstance(item.author, dict) else {}
+            name = author.get("name")
+            if isinstance(name, str) and name.strip():
+                ev["author_name"] = " ".join(name.split())[:120]
+        if not ev.get("published_at") and item.published_at is not None:
+            ev["published_at"] = item.published_at.isoformat()
+        if not ev.get("metrics") and isinstance(item.metrics, dict):
+            metrics: dict[str, int] = {}
+            for field in ("reactions", "comments", "views"):
+                value = item.metrics.get(field)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    metrics[field] = int(value)
+            if metrics:
+                ev["metrics"] = metrics
+        if not ev.get("title"):
+            # Display-only: the first line of the post is read here at render time
+            # and never persisted into the analysis payload, which stays
+            # reference-only per the AI pipeline contract.
+            raw_text = item.text if isinstance(item.text, str) else None
+            if raw_text:
+                first_line = next((line.strip() for line in raw_text.splitlines() if line.strip()), "")
+                if first_line:
+                    ev["title"] = first_line[:160] + ("…" if len(first_line) > 160 else "")
+        if not ev.get("text"):
+            # Same rule as the title: render-time only, never written back. The
+            # first line already shows as the title, so the body starts after it.
+            raw_text = item.text if isinstance(item.text, str) else None
+            if raw_text and raw_text.strip():
+                body = raw_text.strip()
+                title = ev.get("title")
+                if title and body.startswith(title.rstrip("…")):
+                    body = body[len(title.rstrip("…")):].lstrip(" \n\t")
+                if body:
+                    ev["text"] = body
+
+
 @router.get("/{analysis_id}")
 async def analytics_detail(request: Request, analysis_id: int):
     """One stored analysis with honest metric states and origin-aware navigation."""
@@ -1443,6 +1563,10 @@ async def analytics_detail(request: Request, analysis_id: int):
     if row is None:
         return render(request, "web/not_found.html", status_code=404)
     display = render_analysis(row.summary_data, source_name=row.source.name if row.source else None)
+    await _backfill_post_evidence_from_collected(display, row.tenant_id)
+    for ev in display.get("post_evidence") or []:
+        if ev.get("published_at"):
+            ev["published_dt"] = universal_date_parser(ev["published_at"])
     # A direct historic permalink should not lose its own chain to the default
     # current-month session window. Navigation links carry an explicit period.
     days, days_key = _resolve_days(request) if request.query_params.get("days") is not None else (None, "all")

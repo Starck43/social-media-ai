@@ -90,6 +90,25 @@ class AnalysisStatsMixin:
                 }
                 if parent_url:
                     entry["parent_permalink"] = parent_url
+                raw_pub = item.get("published_at") or item.get("date") or item.get("created_at")
+                if parsed_pub := universal_date_parser(raw_pub):
+                    if isinstance(parsed_pub, (datetime, date)):
+                        entry["published_at"] = parsed_pub.isoformat()
+                elif isinstance(raw_pub, str) and raw_pub.strip():
+                    entry["published_at"] = raw_pub.strip()
+                author = item.get("author") if isinstance(item.get("author"), dict) else {}
+                author_name = item.get("author_name") or author.get("name")
+                if isinstance(author_name, str) and author_name.strip():
+                    entry["author_name"] = " ".join(author_name.split())[:120]
+                item_metrics = item.get("metrics") if isinstance(item.get("metrics"), dict) else {}
+                flags = item.get("metric_availability", item_metrics.get("metric_availability"))
+                post_metrics: dict[str, int] = {}
+                for field in ("reactions", "comments", "views"):
+                    val = metric_number(item.get(field, item_metrics.get(field)))
+                    if val is not None and (not isinstance(flags, dict) or flags.get(field) is True):
+                        post_metrics[field] = int(val)
+                if post_metrics:
+                    entry["metrics"] = post_metrics
                 if isinstance(item.get("content_hash"), str) and item["content_hash"]:
                     entry["content_hash"] = item["content_hash"]
                 if type(item.get("source_id")) is int:

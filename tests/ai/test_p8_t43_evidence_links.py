@@ -106,7 +106,9 @@ def test_vk_client_and_collection_adapter_preserve_post_and_comment_media_links(
     assert adapter_item["permalink"] == "https://vk.com/wall-77_115"
     assert adapter_item["attachments"] == [
         {"type": "image", "url": SAFE_IMAGE_URL},
-        {"type": "video", "url": None},
+        # The still frame is kept apart from the playable URL: this video has no
+        # integer owner/id, so no player page is invented.
+        {"type": "video", "url": None, "poster": SAFE_IMAGE_URL_2},
         {"type": "unknown", "url": None},
     ]
     assert adapter_item["has_attachments"] is True
@@ -298,7 +300,10 @@ def test_missing_malformed_duplicate_expired_and_unsafe_urls_do_not_fabricate_or
             "attachments": [
                 {"type": "image", "url": SAFE_IMAGE_URL},
                 {"type": "photo", "url": SAFE_IMAGE_URL},  # duplicate URL on same post
-                {"type": "image", "url": f"{SAFE_IMAGE_URL}?sig=expired_token"},  # signed/query URL rejected
+                {
+                    "type": "image",
+                    "url": "https://cdn.example.org/impg/photo_1080.jpg?sig=expired_token",
+                },  # non-provider query URL rejected
                 {"type": "video", "url": None},  # missing video URL
                 {"type": "doc", "url": "https://vk.com/doc1"},  # unsupported attachment type
             ],
@@ -585,9 +590,10 @@ def test_web_analytics_detail_renders_clickable_permalinks_media_previews_and_sa
     assert 'href="https://vk.com/wall-77_115?reply=901"' in html
     assert "Исходный пост ↗" in html
     assert f'<img src="{SAFE_IMAGE_URL}"' in html
-    assert "Открыть изображение ↗" in html
+    # The thumbnail is a lightbox trigger now; the raw URL still reaches the page.
+    assert f'data-lightbox-src="{SAFE_IMAGE_URL}"' in html
     assert f'href="{SAFE_VIDEO_URL}"' in html
-    assert "Открыть видео ↗" in html
+    assert "Смотреть видео ↗" in html
     assert "Видео без прямой ссылки" in html
     assert "Изображение без прямой ссылки" in html
     assert "Неподдерживаемое вложение" in html

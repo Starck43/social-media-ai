@@ -29,7 +29,9 @@ class VKDirectPhotoSnapshotTests(unittest.IsolatedAsyncioTestCase):
         imports = {
             'app.core.config': NS(settings=NS()), 'app.models': NS(Source=object),
             'app.services.social.base': NS(BaseClient=object),
-            'app.services.social.credentials': NS(AuthorizationRequired=RuntimeError, resolve_token=forbidden),
+            'app.services.social.credentials': NS(
+                AuthorizationRequired=RuntimeError, NarrowedAccess=RuntimeError, resolve_token=forbidden
+            ),
             'app.services.social.owner': NS(resolve_source_owner=forbidden),
             'app.types': NS(SourceType=object),
             'app.utils.date_parsing': NS(to_unix_timestamp=forbidden, universal_date_parser=forbidden),
@@ -122,9 +124,49 @@ class VKDirectPhotoSnapshotTests(unittest.IsolatedAsyncioTestCase):
         raw = [self.photo(), {'type':'video','video':{'image':[{'url':OTHER}], 'player':OTHER}},
             {'type':'doc','doc':{'url':OTHER}}, None]
         item = self.normalize(raw)
-        self.assertEqual(item['attachments'], [{'type':'image','url':SAFE},{'type':'video','url':None},
+        self.assertEqual(item['attachments'], [{'type':'image','url':SAFE},
+            {'type':'video','url':None,'poster':OTHER},
             {'type':'unknown','url':None},{'type':'unknown','url':None}])
         self.assertEqual(item['attachment_types'], ['photo','video','doc',None])
+
+    def test_video_keeps_player_page_link_and_poster_separately(self):
+        item = self.normalize([{'type':'video','video':{
+            'owner_id':-5, 'id':7, 'image':[{'url':SAFE,'width':10,'height':10},
+            {'url':OTHER,'width':640,'height':360}]}}])
+        self.assertEqual(item['attachments'], [{'type':'video','url':None,'poster':OTHER,
+            'page':'https://vk.com/video-5_7'}])
+        # A page is not a media file: it must never reach the video media stage.
+        classified = self.classifier.classify_content([item])
+        self.assertEqual(classified['video'], [])
+        self.assertEqual(self.classifier.get_media_urls(classified['video']), [])
+
+    def test_video_without_integer_ids_stays_honest_placeholder(self):
+        for video in [{'owner_id':'-5','id':7}, {'owner_id':-5,'id':'7'}, {'owner_id':-5}, {}]:
+            with self.subTest(video=video):
+                self.assertEqual(self.normalize([{'type':'video','video':video}])['attachments'],
+                    [{'type':'video','url':None}])
+        self.assertEqual(self.normalize([{'type':'video','video':None}])['attachments'],
+            [{'type':'video','url':None}])
+
+    def test_audio_keeps_direct_url_else_page_reference(self):
+        direct = 'https://psv4.userapi.com/s/v1/audio/abc.mp3?extra=OPAQUE'
+        item = self.normalize([
+            {'type':'audio','audio':{'url':direct,'owner_id':-5,'id':7}},
+            {'type':'audio_message','audio_message':{'owner_id':-5,'id':8}},
+            {'type':'audio','audio':{'owner_id':'-5','id':9}},
+        ])
+        self.assertEqual(item['attachments'], [
+            {'type':'audio','url':direct,'page':'https://vk.com/audio-5_7'},
+            {'type':'audio','url':None,'page':'https://vk.com/audio-5_8'},
+            {'type':'audio','url':None},
+        ])
+
+    def test_audio_is_evidence_not_an_analyzed_modality(self):
+        item = self.normalize([{'type':'audio','audio':{'owner_id':-5,'id':8}}])
+        classified = self.classifier.classify_content([item])
+        self.assertEqual(classified['image'], [])
+        self.assertEqual(classified['video'], [])
+        self.assertEqual(classified['text'], [item], 'the post stays analyzable as text')
 
     def test_raw_payload_not_mutated_and_private_fields_not_copied(self):
         raw = [self.photo()]; original = copy.deepcopy(raw)
@@ -167,6 +209,15 @@ class VKDirectPhotoSnapshotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.dedup.item_hash(item), self.dedup.item_hash(restored))
         self.assertEqual(self.classifier.get_media_urls(self.classifier.classify_content([restored])['image']), [SAFE])
         self.assertEqual(row['source_id'], 17)
+
+    async def test_video_and_audio_snapshot_roundtrip_through_staging(self):
+        item = self.normalize([
+            {'type':'video','video':{'owner_id':-5,'id':7,'image':[{'url':SAFE,'width':100,'height':100}]}},
+            {'type':'audio','audio':{'owner_id':-5,'id':8}},
+        ])
+        row, restored = await self.stage_replay(item)
+        self.assertEqual(row['attachments'], item['attachments'])
+        self.assertEqual(restored['attachments'], item['attachments'])
 
     async def test_rejected_vk_photo_remains_incomplete_after_stage_replay(self):
         """A rejected photo stays an incomplete image after the stage replay.

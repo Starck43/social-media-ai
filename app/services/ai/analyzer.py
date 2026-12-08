@@ -21,6 +21,7 @@ from app.services.ai.scenario_schema import ScenarioOutputContract, ScenarioSche
 from app.services.ai.theme_matcher import ThemeMatcher
 from app.types import PeriodType
 from app.types.enums.llm_types import MediaType
+from app.utils.content_attachments import canonical_attachment_type
 from app.utils.date_parsing import universal_date_parser
 from app.utils.enum_helpers import get_enum_value
 from app.utils.translit import translit_slug
@@ -30,6 +31,28 @@ logger = logging.getLogger(__name__)
 # Bounded failover for the text stage: the scenario's model first, then at
 # most this many other active capable models (owner decision 2026-10-19).
 TEXT_MODEL_FALLBACK_LIMIT = 2
+MEDIA_BATCH_SIZE = 3
+MAX_MEDIA_SAMPLE_URLS = 6
+
+
+def _audio_gap_hashes(content: list[dict[str, Any]]) -> set[str]:
+    """Posts carrying audio, which no analyzer modality reads.
+
+    Audio stays in the evidence so the card can play it, but certifying such a
+    post as fully covered would retire it from the staged queue with its audio
+    unread. Its hash therefore stays out of the coverage list.
+    """
+    gaps: set[str] = set()
+    for item in content:
+        attachments = item.get("attachments")
+        if not isinstance(attachments, list):
+            continue
+        if any(
+            isinstance(attachment, dict) and canonical_attachment_type(attachment.get("type")) == "audio"
+            for attachment in attachments
+        ):
+            gaps.add(item_hash(item))
+    return gaps
 
 
 def _provider_cost_for_usage_entry(entry: dict[str, Any]) -> tuple[bool, Decimal | None]:
@@ -570,6 +593,13 @@ class AIAnalyzer(AnalysisStatsMixin):
                 content_hashes = [value for value in content_hashes if value not in media_coverage_gaps]
                 coverage_limited = True
 
+            # Audio is displayed but never analysed: no modality reads an audio
+            # body, so its parent post must not be certified as fully covered.
+            audio_gaps = _audio_gap_hashes(content)
+            if audio_gaps:
+                content_hashes = [value for value in content_hashes if value not in audio_gaps]
+                coverage_limited = True
+
             # Save comprehensive analysis
             analysis = await self._save_analysis(
                 analysis_results,
@@ -592,6 +622,7 @@ class AIAnalyzer(AnalysisStatsMixin):
                 coverage_limited=coverage_limited,
                 text_coverage_limited=text_coverage_limited,
                 media_coverage_limited=bool(media_coverage_gaps),
+                audio_coverage_limited=bool(audio_gaps),
                 reported_partial=self.reported_errors > errors_before,
                 task_payload=task_payload,
                 trigger_config=trigger_config,
@@ -878,6 +909,231 @@ class AIAnalyzer(AnalysisStatsMixin):
             return expected
         return set(omitted)
 
+    @staticmethod
+    def _select_media_sample_urls(
+        media_items: list[dict], media_urls: list[str], limit: int = MAX_MEDIA_SAMPLE_URLS
+    ) -> list[str]:
+        """Deduplicate media URLs and spread a bounded sample across distinct posts."""
+        unique_urls = list(dict.fromkeys(url for url in media_urls if isinstance(url, str) and url))
+        if len(unique_urls) <= limit:
+            return unique_urls
+        selected: list[str] = []
+        seen_urls: set[str] = set()
+        seen_posts: set[str] = set()
+        for item in media_items:
+            url = item.get("media_url")
+            if not isinstance(url, str) or not url or url in seen_urls or url not in unique_urls:
+                continue
+            post_key = item_hash(item)
+            if post_key in seen_posts:
+                continue
+            seen_posts.add(post_key)
+            seen_urls.add(url)
+            selected.append(url)
+            if len(selected) >= limit:
+                return selected
+        for url in unique_urls:
+            if url not in seen_urls:
+                seen_urls.add(url)
+                selected.append(url)
+                if len(selected) >= limit:
+                    break
+        return selected
+
+    @staticmethod
+    def _merge_media_batch_results(results: list[dict[str, Any]]) -> dict[str, Any]:
+        """Combine bounded media batch responses without discarding usage or parsed fields."""
+        if len(results) == 1:
+            return results[0]
+        merged_parsed: dict[str, Any] = {}
+        summaries: list[str] = []
+        total_prompt = 0
+        total_completion = 0
+        for res in results:
+            parsed = res.get("parsed") if isinstance(res.get("parsed"), dict) else {}
+            for key, value in parsed.items():
+                if key in ("summary", "analysis_summary") and isinstance(value, str) and value.strip():
+                    if value.strip() not in summaries:
+                        summaries.append(value.strip())
+                elif isinstance(value, list):
+                    existing = merged_parsed.setdefault(key, [])
+                    for entry in value:
+                        if entry not in existing:
+                            existing.append(entry)
+                elif key not in merged_parsed and value not in (None, "", []):
+                    merged_parsed[key] = value
+            usage = (res.get("response") or {}).get("usage") if isinstance(res.get("response"), dict) else None
+            if isinstance(usage, dict):
+                if type(usage.get("prompt_tokens")) is int:
+                    total_prompt += usage["prompt_tokens"]
+                if type(usage.get("completion_tokens")) is int:
+                    total_completion += usage["completion_tokens"]
+        if summaries:
+            merged_parsed["summary"] = " ".join(summaries)
+        last = dict(results[-1])
+        last["parsed"] = merged_parsed
+        if total_prompt or total_completion:
+            resp = dict(last.get("response") or {})
+            resp["usage"] = {"prompt_tokens": total_prompt, "completion_tokens": total_completion}
+            last["response"] = resp
+        return last
+
+    async def _analyze_media_modality(
+        self,
+        media_items: list[dict],
+        media_type: MediaType,
+        agent_scenario: Optional[AgentScenario],
+        platform_name: str,
+        trigger_config: Optional[dict[str, Any]] = None,
+        task_payload: Optional[dict[str, Any]] = None,
+        *,
+        output_contract: ScenarioOutputContract | None = None,
+        billing_execution: Optional[dict[str, Any]] = None,
+    ) -> Optional[dict[str, Any]]:
+        """Analyze image or video attachments with bounded batching and model fallback."""
+        stage = get_enum_value(media_type)
+        billing_stage = f"{stage}_analysis"
+        try:
+            if output_contract is None:
+                output_contract = compile_scenario_output(agent_scenario)
+            provider = await self._get_llm_model(agent_scenario, media_type)
+            if not provider:
+                logger.warning("No %s LLM provider configured, skipping %s analysis", stage, stage)
+                return None
+
+            media_urls = ContentClassifier.get_media_urls(media_items)
+            if not media_urls:
+                return None
+
+            sampled_urls = self._select_media_sample_urls(media_items, media_urls)
+            url_batches = [
+                sampled_urls[i : i + MEDIA_BATCH_SIZE] for i in range(0, len(sampled_urls), MEDIA_BATCH_SIZE)
+            ]
+
+            candidates = [provider]
+            try:
+                from app.models.managers.llm_model_manager import LLMModelManager
+
+                for extra in await LLMModelManager().capability_candidates(
+                    stage, exclude_id=getattr(provider, "id", None), limit=TEXT_MODEL_FALLBACK_LIMIT
+                ):
+                    if all(getattr(extra, "id", None) != getattr(kept, "id", None) for kept in candidates):
+                        candidates.append(extra)
+            except Exception as fallback_error:  # noqa: BLE001 — failover is best-effort
+                logger.warning(
+                    "%s_fallback_candidates_failed error_kind=%s", stage, _analysis_error_kind(fallback_error)
+                )
+
+            pydantic_model = output_contract.model if output_contract is not None else None
+            schema_suffix = (
+                "\n\nОтвет должен соответствовать JSON Schema:\n"
+                + json.dumps(output_contract.schema, ensure_ascii=False)
+                if output_contract is not None
+                else ""
+            )
+
+            batch_results: list[dict[str, Any]] = []
+            succeeded_urls: set[str] = set()
+            had_error = False
+            last_failure_envelope: dict[str, Any] | None = None
+
+            for batch_urls in url_batches:
+                prompt = (
+                    PromptBuilder.get_prompt(
+                        media_type,
+                        scenario=agent_scenario,
+                        task_payload=task_payload,
+                        count=len(batch_urls),
+                        platform_name=platform_name,
+                        trigger_config=trigger_config,
+                    )
+                    + schema_suffix
+                )
+                kwargs: dict[str, Any] = {"media_urls": batch_urls}
+                if agent_scenario and agent_scenario.max_tokens:
+                    kwargs["max_tokens"] = agent_scenario.max_tokens
+                if billing_execution is not None:
+                    kwargs["personal_billing_execution"] = billing_execution
+                    kwargs["personal_billing_stage"] = billing_stage
+
+                batch_result = None
+                previous_candidate = None
+                for candidate in candidates:
+                    if previous_candidate is not None:
+                        _require_fallback_compatibility(previous_candidate, candidate)
+                    previous_candidate = candidate
+                    try:
+                        client = LLMClientFactory.create(candidate)
+                        res = await client.analyze(prompt, pydantic_model=pydantic_model, **dict(kwargs))
+                        res = self._validate_stage_result(res, output_contract)
+                    except Exception as e:
+                        from app.services.billing.errors import raise_personal_billing_block
+
+                        denial_type = _dispatch_denial_type()
+                        if denial_type is not None and isinstance(e, denial_type):
+                            raise
+                        raise_personal_billing_block(e)
+                        had_error = True
+                        logger.warning(
+                            "%s_attempt_failed model_id=%s error_kind=%s",
+                            billing_stage,
+                            getattr(candidate, "id", None),
+                            _analysis_error_kind(e),
+                        )
+                        continue
+                    response = res.get("response") if isinstance(res, dict) else None
+                    if (
+                        isinstance(res, dict)
+                        and isinstance(res.get("parsed"), dict)
+                        and res.get("parsed")
+                        and not (isinstance(response, dict) and response.get("error"))
+                    ):
+                        batch_result = res
+                        break
+                    had_error = True
+                    if isinstance(res, dict):
+                        last_failure_envelope = res
+                if batch_result is not None and isinstance(batch_result.get("parsed"), dict) and batch_result["parsed"]:
+                    batch_results.append(batch_result)
+                    succeeded_urls.update(batch_urls)
+
+            if not batch_results:
+                if last_failure_envelope is not None:
+                    return {
+                        **last_failure_envelope,
+                        "_unsubmitted_media_hashes": [item_hash(item) for item in media_items],
+                    }
+                if had_error:
+                    self.reported_errors += 1
+                logger.error("analysis_failed stage=%s error_kind=no_usable_media_output", stage)
+                return None
+
+            merged = self._merge_media_batch_results(batch_results)
+            logger.info(
+                "%s analysis completed, analyzed %s/%s %ss",
+                stage.capitalize(),
+                len(succeeded_urls),
+                len(media_urls),
+                stage,
+            )
+            unsubmitted = [
+                item_hash(item)
+                for item in media_items
+                if not item.get("media_url") or item.get("media_url") not in succeeded_urls
+            ]
+            return {**merged, "_unsubmitted_media_hashes": unsubmitted}
+
+        except Exception as e:
+            from app.services.billing.errors import raise_personal_billing_block
+
+            denial_type = _dispatch_denial_type()
+            if denial_type is not None and isinstance(e, denial_type):
+                raise
+            raise_personal_billing_block(e)
+            self.reported_errors += 1
+            logger.error("analysis_failed stage=%s error_kind=%s", stage, _analysis_error_kind(e))
+            return None
+
     async def _analyze_images(
         self,
         image_items: list[dict],
@@ -890,63 +1146,16 @@ class AIAnalyzer(AnalysisStatsMixin):
         billing_execution: Optional[dict[str, Any]] = None,
     ) -> Optional[dict[str, Any]]:
         """Analyze images using image LLM provider."""
-        try:
-            if output_contract is None:
-                output_contract = compile_scenario_output(agent_scenario)
-            # Get LLM provider for images
-            provider = await self._get_llm_model(agent_scenario, MediaType.IMAGE)
-            if not provider:
-                logger.warning("No image LLM provider configured, skipping image analysis")
-                return None
-
-            # Extract image URLs
-            media_urls = ContentClassifier.get_media_urls(image_items)
-            if not media_urls:
-                return None
-
-            # Build prompt using new unified system
-            prompt = PromptBuilder.get_prompt(
-                MediaType.IMAGE,
-                scenario=agent_scenario,
-                task_payload=task_payload,
-                count=len(media_urls),
-                platform_name=platform_name,
-                trigger_config=trigger_config,
-            )
-
-            # Create LLM client and analyze
-            client = LLMClientFactory.create(provider)
-            kwargs: dict[str, Any] = {"media_urls": media_urls}
-            if agent_scenario and agent_scenario.max_tokens:
-                kwargs["max_tokens"] = agent_scenario.max_tokens
-            if billing_execution is not None:
-                kwargs["personal_billing_execution"] = billing_execution
-                kwargs["personal_billing_stage"] = "image_analysis"
-            pydantic_model = output_contract.model if output_contract is not None else None
-            result = await client.analyze(prompt, pydantic_model=pydantic_model, **kwargs)
-            result = self._validate_stage_result(result, output_contract)
-
-            logger.info(f"Image analysis completed using {provider.name}, analyzed {len(media_urls)} images")
-            if isinstance(result, dict):
-                # Only the local URL selection, never a provider-supplied field,
-                # can certify which attachments reached this media request.
-                return {
-                    **result,
-                    "_unsubmitted_media_hashes": [item_hash(item) for item in image_items if not item.get("media_url")],
-                }
-            return result
-
-        except Exception as e:
-            from app.services.billing.errors import raise_personal_billing_block
-
-            # A dispatch denial is not a failed analysis: it ends the stage as a denial.
-            denial_type = _dispatch_denial_type()
-            if denial_type is not None and isinstance(e, denial_type):
-                raise
-            raise_personal_billing_block(e)
-            self.reported_errors += 1
-            logger.error("analysis_failed stage=image error_kind=%s", _analysis_error_kind(e))
-            return None
+        return await self._analyze_media_modality(
+            image_items,
+            MediaType.IMAGE,
+            agent_scenario,
+            platform_name,
+            trigger_config,
+            task_payload,
+            output_contract=output_contract,
+            billing_execution=billing_execution,
+        )
 
     async def _analyze_videos(
         self,
@@ -960,63 +1169,16 @@ class AIAnalyzer(AnalysisStatsMixin):
         billing_execution: Optional[dict[str, Any]] = None,
     ) -> Optional[dict[str, Any]]:
         """Analyze videos using video LLM provider."""
-        try:
-            if output_contract is None:
-                output_contract = compile_scenario_output(agent_scenario)
-            # Get LLM provider for videos
-            provider = await self._get_llm_model(agent_scenario, MediaType.VIDEO)
-            if not provider:
-                logger.warning("No video LLM provider configured, skipping video analysis")
-                return None
-
-            # Extract video URLs
-            media_urls = ContentClassifier.get_media_urls(video_items)
-            if not media_urls:
-                return None
-
-            # Build prompt using new unified system
-            prompt = PromptBuilder.get_prompt(
-                MediaType.VIDEO,
-                scenario=agent_scenario,
-                task_payload=task_payload,
-                count=len(media_urls),
-                platform_name=platform_name,
-                trigger_config=trigger_config,
-            )
-
-            # Create LLM client and analyze
-            client = LLMClientFactory.create(provider)
-            kwargs: dict[str, Any] = {"media_urls": media_urls}
-            if agent_scenario and agent_scenario.max_tokens:
-                kwargs["max_tokens"] = agent_scenario.max_tokens
-            if billing_execution is not None:
-                kwargs["personal_billing_execution"] = billing_execution
-                kwargs["personal_billing_stage"] = "video_analysis"
-            pydantic_model = output_contract.model if output_contract is not None else None
-            result = await client.analyze(prompt, pydantic_model=pydantic_model, **kwargs)
-            result = self._validate_stage_result(result, output_contract)
-
-            logger.info(f"Video analysis completed using {provider.name}, analyzed {len(media_urls)} videos")
-            if isinstance(result, dict):
-                # Only the local URL selection, never a provider-supplied field,
-                # can certify which attachments reached this media request.
-                return {
-                    **result,
-                    "_unsubmitted_media_hashes": [item_hash(item) for item in video_items if not item.get("media_url")],
-                }
-            return result
-
-        except Exception as e:
-            from app.services.billing.errors import raise_personal_billing_block
-
-            # A dispatch denial is not a failed analysis: it ends the stage as a denial.
-            denial_type = _dispatch_denial_type()
-            if denial_type is not None and isinstance(e, denial_type):
-                raise
-            raise_personal_billing_block(e)
-            self.reported_errors += 1
-            logger.error("analysis_failed stage=video error_kind=%s", _analysis_error_kind(e))
-            return None
+        return await self._analyze_media_modality(
+            video_items,
+            MediaType.VIDEO,
+            agent_scenario,
+            platform_name,
+            trigger_config,
+            task_payload,
+            output_contract=output_contract,
+            billing_execution=billing_execution,
+        )
 
     async def _create_unified_summary(
         self,
@@ -1564,6 +1726,7 @@ class AIAnalyzer(AnalysisStatsMixin):
         reported_partial: bool = False,
         coverage_limited: bool = False,
         media_coverage_limited: bool = False,
+        audio_coverage_limited: bool = False,
         output_contract: ScenarioOutputContract | None = None,
         text_coverage_limited: bool = False,
         analysis_fingerprint: str = "legacy",
@@ -1623,7 +1786,7 @@ class AIAnalyzer(AnalysisStatsMixin):
                 return None
 
         existing_analysis = None
-        if reported_partial is True or media_coverage_limited is True:
+        if reported_partial is True or media_coverage_limited is True or audio_coverage_limited is True:
             existing_analysis = await AIAnalytics.objects.filter(
                 source_id=source.id,
                 analysis_date=analysis_date,
@@ -1826,6 +1989,7 @@ class AIAnalyzer(AnalysisStatsMixin):
                 for code, flag in (
                     ("text_sampled", text_coverage_limited),
                     ("media_uncovered", media_coverage_limited),
+                    ("audio_unanalysed", audio_coverage_limited),
                     ("stage_failed", reported_partial),
                 )
                 if flag is True

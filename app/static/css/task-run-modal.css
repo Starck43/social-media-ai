@@ -113,7 +113,13 @@
 .task-run-live-counts dt { font-size: 12px; color: var(--color-text-secondary); }
 .task-run-live-counts dd { margin: 0; font-weight: 650; }
 
-.task-hub-run-btn--active { border-color: var(--color-warning); color: var(--color-warning); }
+.ui-button.task-hub-run-btn--active {
+    border-color: var(--color-border);
+    background: var(--color-surface-secondary);
+    color: var(--color-text-secondary);
+    cursor: wait;
+}
+.ui-button.task-hub-run-btn--active:disabled { opacity: .75; cursor: wait; }
 .task-hub-run-spinner {
     width: 14px;
     height: 14px;

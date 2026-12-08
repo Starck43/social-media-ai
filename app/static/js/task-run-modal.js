@@ -101,8 +101,15 @@
             if (button) {
                 if (!originalButtons.has(button)) originalButtons.set(button, button.innerHTML);
                 button.classList.toggle("task-hub-run-btn--active", !data.terminal);
+                button.disabled = !data.terminal;
                 if (data.terminal) button.innerHTML = originalButtons.get(button);
-                else button.textContent = data.status === "pending" ? "В очереди" : "Выполняется";
+                else {
+                    const label = document.createTextNode(data.status === "pending" ? "В очереди" : "Выполняется");
+                    const spinner = document.createElement("span");
+                    spinner.className = "task-hub-run-spinner";
+                    spinner.setAttribute("aria-hidden", "true");
+                    button.replaceChildren(spinner, label);
+                }
             }
             if (nextKey) {
                 form.elements.request_key.value = nextKey;
@@ -114,7 +121,15 @@
         for (const trigger of document.querySelectorAll("[data-task-run-open]")) {
             if (trigger.dataset.taskRunStatusUrl !== watched.statusUrl) continue;
             trigger.classList.toggle("task-hub-run-btn--active", !data.terminal);
-            trigger.textContent = data.status_label || data.status;
+            if (data.terminal) {
+                trigger.textContent = data.status_label || data.status;
+            } else {
+                const label = document.createTextNode(data.status_label || data.status || "");
+                const spinner = document.createElement("span");
+                spinner.className = "task-hub-run-spinner";
+                spinner.setAttribute("aria-hidden", "true");
+                trigger.replaceChildren(spinner, label);
+            }
         }
     }
 

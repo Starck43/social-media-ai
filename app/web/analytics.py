@@ -1483,7 +1483,13 @@ async def _backfill_post_evidence_from_collected(display: dict, tenant_id: int |
         if isinstance(ev, dict)
         and isinstance(ev.get("content_hash"), str)
         and ev["content_hash"]
-        and (not ev.get("media_urls") or not ev.get("author_name") or not ev.get("published_at"))
+        and (
+            not ev.get("media_urls")
+            or not ev.get("author_name")
+            or not ev.get("published_at")
+            or not ev.get("title")
+            or not ev.get("text")
+        )
     ]
     if not needs:
         return

@@ -162,6 +162,53 @@ async def test_without_agenttask_view_no_task_entries_at_all():
     manager.for_source.assert_not_awaited()
 
 
+def test_backfill_fills_title_and_text_even_when_media_metadata_present():
+    from datetime import datetime, timezone
+
+    from app.services.ai.analysis_render import attachment_evidence
+
+    scope = _functions("_backfill_post_evidence_from_collected")
+    item = NS(
+        source_id=2939,
+        content_hash="h1",
+        author={"name": "Анна Стрижова"},
+        attachments=[],
+        published_at=datetime(2026, 11, 26, 14, 26, tzinfo=timezone.utc),
+        metrics={},
+        text="Заголовок поста\nТело поста с деталями",
+    )
+
+    class _Query:
+        def filter(self, **_kwargs):
+            return self
+
+        async def all(self):
+            return [item]
+
+    collected_filter = Mock(return_value=_Query())
+    scope.update(
+        CollectedItem=NS(objects=NS(filter=collected_filter)),
+        attachment_evidence=attachment_evidence,
+        tenant_scope=lambda _tenant_id: nullcontext(),
+    )
+    ev = {
+        "content_hash": "h1",
+        "source_id": 2939,
+        "media_urls": ["https://example.test/photo.jpg"],
+        "author_name": "Анна Стрижова",
+        "published_at": "2026-11-26T14:26:58+00:00",
+    }
+    display = {"post_evidence": [ev]}
+
+    import asyncio as _asyncio
+
+    _asyncio.run(scope["_backfill_post_evidence_from_collected"](display, 1))
+
+    collected_filter.assert_called_once()
+    assert ev["title"] == "Заголовок поста"
+    assert ev["text"] == "Тело поста с деталями"
+
+
 def _detail_env():
     spec = importlib.util.spec_from_file_location(
         "p16_t06_render", ROOT / "app/services/ai/analysis_render.py"

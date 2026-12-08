@@ -108,6 +108,59 @@ def test_phase_macro_renders_the_error_text():
     assert "Сбор данных" in html
 
 
+def test_analysis_phase_reports_covered_of_received_with_reason():
+    from app.web.task_progress import canonical_run_progress
+
+    view = canonical_run_progress(
+        _run(
+            status="done",
+            steps={
+                "collect": {"status": "done", "count": 5},
+                "analyze": {
+                    "status": "done",
+                    "count": 1,
+                    "sources": [{"source_id": 2939, "received": 5, "covered": 4, "reason": "media_uncovered"}],
+                },
+            },
+        )
+    )
+    collect, analyze = view["phases"]
+    assert "received" not in collect and "covered" not in collect
+    assert analyze["received"] == 5
+    assert analyze["covered"] == 4
+    assert analyze["reason_text"] == "не все вложения проанализированы"
+
+
+def test_phase_macro_uses_honest_received_and_covered_labels():
+    from app.web.task_progress import canonical_run_progress
+
+    view = canonical_run_progress(
+        _run(
+            status="done",
+            steps={
+                "collect": {"status": "done", "count": 5},
+                "analyze": {
+                    "status": "done",
+                    "count": 1,
+                    "sources": [{"source_id": 2939, "received": 5, "covered": 4, "reason": "media_uncovered"}],
+                },
+            },
+        )
+    )
+    env = Environment(
+        loader=ChoiceLoader(
+            [DictLoader({"base.html": "{% block content %}{% endblock %}"}), FileSystemLoader(ROOT / "app/web/templates")],
+        ),
+        autoescape=select_autoescape(("html",)),
+    )
+    html = env.from_string(
+        '{% from "web/_run_progress.html" import canonical_phases %}{{ canonical_phases(phases) }}'
+    ).render(phases=view["phases"])
+    assert "Получено записей: 5" in html
+    assert "Обработано записей: 4 из 5" in html
+    assert "не все вложения проанализированы" in html
+
+
 def test_browser_history_refreshes_after_modal_admission_event():
     """A run launched from the modal re-arms history polling via the event."""
     from playwright.sync_api import sync_playwright

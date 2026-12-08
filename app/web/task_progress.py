@@ -91,6 +91,13 @@ def _step_error_note(detail: str) -> str:
     return f"Ошибка: {detail[:80]}"
 
 
+_COVERAGE_REASON_TEXT = {
+    "media_uncovered": "не все вложения проанализированы",
+    "text_sampled": "текст проанализирован по выборке",
+    "audio_unanalysed": "аудио не анализируется",
+}
+
+
 def canonical_run_progress(run, job=None):
     """Use the run's pinned steps, never the task's subsequently edited plan."""
     import json
@@ -149,6 +156,29 @@ def canonical_run_progress(run, job=None):
             "state": "done" if done else "pending",
             "note": "Этап завершён" if done else "Ожидает",
         }
+        coverage_entries = [
+            entry
+            for item in completed
+            if isinstance(item.get("sources"), list)
+            for entry in item["sources"]
+            if isinstance(entry, dict)
+        ]
+        received_values = [entry["received"] for entry in coverage_entries if type(entry.get("received")) is int]
+        covered_values = [entry["covered"] for entry in coverage_entries if type(entry.get("covered")) is int]
+        if received_values and covered_values:
+            phase["received"] = sum(received_values)
+            phase["covered"] = sum(covered_values)
+        limit_codes = {
+            code
+            for entry in coverage_entries
+            if isinstance(entry.get("reason"), str)
+            for code in entry["reason"].split(";")
+            if code
+        }
+        if limit_codes:
+            phase["reason_text"] = "; ".join(
+                _COVERAGE_REASON_TEXT.get(code, code) for code in sorted(limit_codes)
+            )
         if not group:
             phase.update(note="Сбор новых данных не включён", state="skipped")
         elif not done:

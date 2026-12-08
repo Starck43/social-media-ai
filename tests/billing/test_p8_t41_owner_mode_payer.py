@@ -123,20 +123,33 @@ class OwnerModePayerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(PermissionError):
             await self.payer.resolve_scheduled_task_payer(task_id=42, tenant_id=3)
 
-    async def test_worker_falls_back_to_primary_workspace_owner(self):
-        self.state["job_initiator"] = None
+    async def test_workspace_owner_resolver_returns_primary_owner(self):
         self.state["owner_memberships"] = [
             SimpleNamespace(id=12, user_id=9, is_owner=True),
             SimpleNamespace(id=11, user_id=7, is_owner=True),
         ]
-        result = await self.payer.resolve_scheduled_task_payer(task_id=42, tenant_id=3)
+        result = await self.payer.resolve_scheduled_workspace_owner(tenant_id=3)
         # Earliest owner membership wins; user 7 is the active actor double.
         self.assertEqual(result.user_id, 7)
+        self.assertEqual(result.payer_user_id, 7)
 
-    async def test_worker_fallback_refuses_inactive_workspace_owner(self):
-        self.state["job_initiator"] = None
+    async def test_workspace_owner_resolver_refuses_inactive_owner(self):
         self.state["owner_active"] = False
         self.state["owner_memberships"] = [SimpleNamespace(id=12, user_id=9, is_owner=True)]
+        with self.assertRaises(PermissionError):
+            await self.payer.resolve_scheduled_workspace_owner(tenant_id=3)
+
+    async def test_workspace_owner_resolver_never_falls_back_in_personal_mode(self):
+        self._set_enabled(True)
+        self.state["owner_memberships"] = [SimpleNamespace(id=11, user_id=7, is_owner=True)]
+        self.assertIsNone(await self.payer.resolve_scheduled_workspace_owner(tenant_id=3))
+
+    async def test_stored_inactive_initiator_is_not_overridden_by_owner(self):
+        # The shared scheduled-payer path keeps its fail-closed semantics:
+        # an inactive stored initiator raises even when an owner exists.
+        self.state["job_initiator"] = 9
+        self.state["owner_active"] = False
+        self.state["owner_memberships"] = [SimpleNamespace(id=11, user_id=7, is_owner=True)]
         with self.assertRaises(PermissionError):
             await self.payer.resolve_scheduled_task_payer(task_id=42, tenant_id=3)
 

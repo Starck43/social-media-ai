@@ -34,9 +34,23 @@ async def run_with_job_catalog(job, handler, payload):
             if user is None or not any(m.tenant_id == job.tenant_id for m in members):
                 raise PermissionError("Job has no active personal catalog owner")
     except PermissionError:
-        if job.job_type in _SKIPPABLE_JOB_TYPES:
+        if job.job_type not in _SKIPPABLE_JOB_TYPES:
+            raise
+        # Initiator-less scheduled memory/analysis jobs may fall back to the
+        # workspace's primary active owner (owner mode only; the resolver
+        # returns None under personal billing). An explicitly stored
+        # initiator is never overridden, and digest is never rescued here.
+        owner_id = None
+        if job.agent_task_id is not None and job.initiated_by_user_id is None:
+            try:
+                from app.services.billing.payer import resolve_scheduled_workspace_owner
+
+                fallback = await resolve_scheduled_workspace_owner(tenant_id=job.tenant_id)
+                owner_id = fallback.user_id if fallback is not None else None
+            except PermissionError:
+                owner_id = None
+        if owner_id is None:
             return {"status": "skipped", "reason": "task_payer_unavailable"}
-        raise
     except Exception as error:
         # Personal-billing consent absence is PersonalBillingUnavailable (a
         # RuntimeError, not a PermissionError); other resolution errors are

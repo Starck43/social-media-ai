@@ -172,21 +172,26 @@ class _PersonalBillingUnavailable(RuntimeError):
     pass
 
 
-def _catalog_execution(resolve_side_effect=None, resolve_return=None):
+def _catalog_execution(resolve_side_effect=None, resolve_return=None, workspace_owner_return=None):
     context = load_isolated_source(
         "_p16_t06_catalog_context",
         ROOT / "app/core/personal_catalog_context.py",
         {"app.core.permissions": _module("permissions", get_current_user=lambda: None)},
     )
     payer = NS(
-        resolve_scheduled_task_payer=AsyncMock(side_effect=resolve_side_effect, return_value=resolve_return)
+        resolve_scheduled_task_payer=AsyncMock(side_effect=resolve_side_effect, return_value=resolve_return),
+        resolve_scheduled_workspace_owner=AsyncMock(return_value=workspace_owner_return),
     )
     execution = load_isolated_source(
         "_p16_t06_catalog_execution",
         ROOT / "app/services/ai/catalog_execution.py",
         {
             "app.core.personal_catalog_context": context,
-            "app.services.billing.payer": _module("payer", resolve_scheduled_task_payer=payer.resolve_scheduled_task_payer),
+            "app.services.billing.payer": _module(
+                "payer",
+                resolve_scheduled_task_payer=payer.resolve_scheduled_task_payer,
+                resolve_scheduled_workspace_owner=payer.resolve_scheduled_workspace_owner,
+            ),
             "app.models.managers.personal_billing_manager": _module(
                 "personal_billing_manager", PersonalBillingUnavailable=_PersonalBillingUnavailable
             ),
@@ -241,8 +246,9 @@ async def test_scheduled_job_without_payer_is_intentional_skip(job_type):
 
 @pytest.mark.asyncio
 async def test_personal_billing_unavailable_is_also_intentional_skip():
-    execution, _context, _payer = _catalog_execution(
-        resolve_side_effect=_PersonalBillingUnavailable("Task payer consent is unavailable")
+    execution, _context, payer = _catalog_execution(
+        resolve_side_effect=_PersonalBillingUnavailable("Task payer consent is unavailable"),
+        workspace_owner_return=NS(user_id=9),
     )
 
     async def handler(payload):
@@ -250,17 +256,52 @@ async def test_personal_billing_unavailable_is_also_intentional_skip():
 
     result = await execution.run_with_job_catalog(_job("analyze"), handler, {})
     assert result == {"status": "skipped", "reason": "task_payer_unavailable"}
+    payer.resolve_scheduled_workspace_owner.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_scheduled_learn_falls_back_to_workspace_owner():
+    execution, context, payer = _catalog_execution(
+        resolve_side_effect=PermissionError("An active workspace actor is required"),
+        workspace_owner_return=NS(user_id=9),
+    )
+
+    async def handler(payload):
+        assert context.current_catalog_owner_id() == 9
+        return {"status": "ok"}
+
+    assert await execution.run_with_job_catalog(_job("learn"), handler, {}) == {"status": "ok"}
+    payer.resolve_scheduled_workspace_owner.assert_awaited_once_with(tenant_id=5)
+
+
+@pytest.mark.asyncio
+async def test_stored_initiator_is_never_overridden_by_workspace_owner():
+    execution, _context, payer = _catalog_execution(
+        resolve_side_effect=PermissionError("An active workspace actor is required"),
+        workspace_owner_return=NS(user_id=9),
+    )
+
+    async def handler(payload):
+        raise AssertionError("handler must not run when the stored initiator failed validation")
+
+    result = await execution.run_with_job_catalog(_job("learn", initiated_by_user_id=8), handler, {})
+    assert result == {"status": "skipped", "reason": "task_payer_unavailable"}
+    payer.resolve_scheduled_workspace_owner.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_digest_payer_failure_stays_visible():
-    execution, _context, _payer = _catalog_execution(resolve_side_effect=PermissionError("denied"))
+    execution, _context, payer = _catalog_execution(
+        resolve_side_effect=PermissionError("denied"),
+        workspace_owner_return=NS(user_id=9),
+    )
 
     async def handler(payload):
         return {"status": "ok"}
 
     with pytest.raises(PermissionError):
         await execution.run_with_job_catalog(_job("digest"), handler, {})
+    payer.resolve_scheduled_workspace_owner.assert_not_awaited()
 
 
 @pytest.mark.asyncio

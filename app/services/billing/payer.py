@@ -17,8 +17,9 @@ class OwnerModePayer:
     A single-owner deployment has no personal account or payer consent. The
     catalog owner is the authenticated actor at launch and the job's stored
     initiator at execution; both boundaries recheck active workspace rights.
-    Default scheduled jobs without an initiator fall back to the workspace's
-    primary active owner (see `_owner_mode_task_initiator`).
+    Initiator-less scheduled memory/analysis jobs may fall back to the
+    workspace's primary active owner via `resolve_scheduled_workspace_owner`,
+    applied only by the catalog boundary for those job types.
     """
 
     user_id: int
@@ -68,15 +69,24 @@ async def _owner_mode_workspace_owner(tenant_id: int) -> int | None:
     return min(owners, key=lambda membership: membership.id).user_id
 
 
-async def _owner_mode_task_initiator(task_id: int, tenant_id: int) -> int:
-    """Take the catalog owner from the admitted job's stored initiator.
-
-    Default scheduled jobs (bootstrap tasks) have no initiator. In owner mode
-    only — never under personal billing, where stored consent is required —
-    the workspace's primary active owner is the durable tenant-authorized
-    fallback. An explicitly stored but inactive/non-member initiator still
-    fails closed; the fallback never overrides it.
+async def resolve_scheduled_workspace_owner(*, tenant_id: int) -> OwnerModePayer | None:
+    """Owner-mode fallback payer for initiator-less scheduled memory/analysis
+    jobs, resolved by the catalog boundary only (never by the shared task
+    payer path, so digest/collect semantics are unchanged). Returns None
+    outside owner mode — personal billing always requires stored consent —
+    and raises PermissionError when the owner's actor validation fails.
     """
+    if not _owner_mode_enabled():
+        return None
+    user_id = await _owner_mode_workspace_owner(tenant_id)
+    if user_id is None:
+        return None
+    validated = await _active_actor_in_tenant(user_id, tenant_id)
+    return OwnerModePayer(user_id=validated, payer_user_id=validated)
+
+
+async def _owner_mode_task_initiator(task_id: int, tenant_id: int) -> int:
+    """Take the catalog owner from the admitted job's stored initiator."""
     from sqlalchemy import select
 
     from app.core.database import async_session_maker
@@ -91,8 +101,6 @@ async def _owner_mode_task_initiator(task_id: int, tenant_id: int) -> int:
                 .limit(1)
             )
         ).scalar_one_or_none()
-    if value is None:
-        value = await _owner_mode_workspace_owner(tenant_id)
     return await _active_actor_in_tenant(value, tenant_id)
 
 

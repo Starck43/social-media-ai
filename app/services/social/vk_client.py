@@ -789,7 +789,8 @@ class VKClient(BaseClient):
         Video: VK does not serve a media file for a wall video, so the snapshot
         keeps the player page under `page` and the poster frame under `poster`;
         `url` stays `None` because a page and a still image are not media files.
-        A video without a resolvable id keeps neither page nor poster.
+        A video without integer ids keeps no page; its poster is still taken
+        from the image list when it has a usable size.
 
         Audio: `audio` and `audio_message` keep their direct `url` when VK
         returns one, and their page under `page` when the ids resolve. Audio is

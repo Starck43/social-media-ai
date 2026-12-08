@@ -108,6 +108,57 @@ def test_phase_macro_renders_the_error_text():
     assert "Сбор данных" in html
 
 
+def test_browser_history_refreshes_after_modal_admission_event():
+    """A run launched from the modal re-arms history polling via the event."""
+    from playwright.sync_api import sync_playwright
+
+    from app.web.task_progress import canonical_run_progress
+    from tests.unit_web.test_p22_t40_task_ux_and_today_connections import _templates
+    from tests.unit_web.test_p22_t41_task_edit_ux import _detail_ctx
+
+    ctx = _detail_ctx()
+    ctx["receipts"] = [canonical_run_progress(_run(status="cancelled"))]
+    template = _templates()
+    html = template.get_template("web/task_hub_detail.html").render(**ctx)
+    done = canonical_run_progress(
+        _run("done", {"collect": {"status": "done", "count": 1}, "analyze": {"status": "done", "count": 0}})
+    )
+    final_html = template.get_template("web/_task_run_history.html").render(receipts=[done])
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chromium")
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+
+        def route(request):
+            path = request.request.url.split("http://task.test", 1)[-1].split("?", 1)[0]
+            if path.endswith("/run-history"):
+                request.fulfill(status=200, content_type="text/html", body=final_html)
+            elif path.startswith("/static/"):
+                from pathlib import Path as _Path
+
+                static = _Path(__file__).resolve().parents[2] / "app" / "static"
+                asset = static / path[len("/static/") :]
+                request.fulfill(status=200, path=str(asset)) if asset.is_file() else request.fulfill(status=404)
+            elif path.startswith("/web/tasks/"):
+                request.fulfill(status=200, content_type="text/html", body=html)
+            else:
+                request.fulfill(status=200, body="")
+
+        page.route("http://task.test/**", route)
+        page.goto("http://task.test/web/tasks/9")
+        history = page.locator("[data-task-run-history]")
+        assert "Отменён" in history.inner_text()
+        page.evaluate(
+            "() => window.dispatchEvent(new CustomEvent('task-run-admitted', {detail: {taskUrl: '/web/tasks/9'}}))"
+        )
+        page.wait_for_function(
+            "document.querySelector('[data-task-run-history] [data-run-state=\"done\"]') !== null",
+            timeout=15000,
+        )
+        assert "Выполнено" in history.inner_text()
+        page.close()
+        browser.close()
+
+
 def test_bounded_step_error_never_persists_free_text():
     from app.services.social.vk_connections import VKConnectionDenied
     from app.services.task_run_worker import _bounded_step_error

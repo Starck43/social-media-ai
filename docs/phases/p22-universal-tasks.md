@@ -76,3 +76,5 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 52. [P22-T52 — Retire dead templates and the legacy task web surface](../audit/p22/p22-t52.md) — **DONE 2026-12-07** (`d8a8a7fa`, merge `05cacd73`, [PR #567](https://github.com/Starck43/social-media-ai/pull/567)). Eight dead templates, legacy task pages/handlers, job-modal endpoints and no-caller source endpoints removed; agent-only hub ends at 403; 273 scoped checks passed.
 
 53. [P22-T53 — Task launch modal with live phases and outcome notification](../audit/p22/p22-t53.md) — **DONE 2026-12-07** (`5b34ace6`, merge `9dbc6c3d`, [PR #566](https://github.com/Starck43/social-media-ai/pull/566)). Shared pinned phases, per-run background observation, bounded notifications and progressive form fallback; 101 focused checks passed.
+
+54. [P22-T55 — Make the task digest choice honest](../tasks/p22-t55.md) — active.

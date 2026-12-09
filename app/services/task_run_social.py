@@ -107,6 +107,13 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 collector_source.params = original_params
             if result is None or result.get("error"):
                 raise TaskStepUnavailable("social_collection_unavailable")
+            new_items = result.get("new_items")
+            coverage.append(
+                {
+                    "source_id": source.id,
+                    "new_items": new_items if type(new_items) is int and new_items >= 0 else None,
+                }
+            )
             if result.get("public_coverage_limited"):
                 coverage.append({"source_id": source.id, "lane": "vk_public_content", "status": "unavailable"})
             comments = result.get("comments")

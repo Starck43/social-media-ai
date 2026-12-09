@@ -82,6 +82,8 @@ def _step_error_note(detail: str) -> str:
         return "Ошибка: VK-токен недоступен"
     if "vk_access" in text or "vk_selected" in text:
         return "Ошибка: нет доступа к VK"
+    if "analysis_unavailable" in text:
+        return "Ошибка: анализ не выполнен"
     if "upstream_unavailable" in text:
         return "Ошибка: нет данных предыдущего этапа"
     if "social_collection_unavailable" in text:
@@ -168,6 +170,9 @@ def canonical_run_progress(run, job=None):
         if received_values and covered_values:
             phase["received"] = sum(received_values)
             phase["covered"] = sum(covered_values)
+        new_values = [entry["new_items"] for entry in coverage_entries if type(entry.get("new_items")) is int]
+        if new_values:
+            phase["new_received"] = sum(new_values)
         limit_codes = {
             code
             for entry in coverage_entries

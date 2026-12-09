@@ -309,11 +309,62 @@ again. The read-only `report_period` tool retains `digestrun.view`. This does
 not change scheduled/operator sends, channel scope, delivery safeguards or
 external-write activation policy.
 
+## Task digest subscriptions (target: P22-T55 / P22-T56)
+
+**Do not build on the run-step digest.** The editor option «Сводка (дайджест)»
+(`app/web/task_editor.py:678-690`) adds a `social.digest` step that writes
+`DigestRun(channel="web", status="built", agent_task_id=None)` and sends nothing;
+its label promises delivery, and its failure stops the whole run
+(`execution_plan_contracts.py:106`, `task_run_worker.py:315-325`). New work goes
+into the subscription model below.
+
+**Target model**
+
+- **Task results stay per run.** A task collects and optionally analyses; the
+  fullscreen results modal shows its runs in chronological order. A task does
+  not deliver anything by itself.
+- **One optional subscription per task.** The user marks a task «Рассылка» and
+  picks a period (`day`/`week`/`month`). The subscription has its own schedule
+  and is enabled/disabled without touching the task's collection schedule or
+  deleting history.
+- **Own background schedule.** A supervisor tick (the same mechanism as
+  scheduled jobs, `app/tasks/runner.py` and `agent_tasks.next_run_at`) enqueues
+  the digest job; delivery does not depend on the web process being up.
+- **Scope is the task's accumulated analyses.** Each send includes every
+  analysis result of that task the caller can see that has not been delivered
+  yet. A watermark (last sent time plus the last delivered analysis identity)
+  prevents duplicates across retries and overlapping periods. No workspace-wide
+  aggregation.
+- **Future task types use the same contract.** Any task type that records agent
+  analyses feeds the same subscription and watermark; do not add a second store.
+- **`/digests` is the control center.** It lists all subscriptions with their
+  task, period, schedule, next/last send, targets and status; a subscription can
+  be paused, resumed or created for a task that has none.
+- **Settings → «Каналы» is transport only.** Connect the channel, set the chat
+  and the digest target flag; period and scope live in `/digests`.
+- **Legacy.** New plans never get `social.digest`; existing plans keep running
+  it, the step is `partial` so it cannot fail a run, and `built`/`web` rows are
+  labelled «сводка задачи» or excluded from delivery history.
+
+**Invariants**: tenant scoping on every read/write; `digestrun.create` to enable,
+`digestrun.view` to list; delivery deduplicated by analysis identity; an LLM
+failure omits the narrative but still delivers the rendered brief; the daily cost
+cap applies.
+
+P8-T40's run-step digest generation is superseded by this model: keep it working
+for existing plans, do not extend it, and remove it once legacy plans and rows
+are gone.
+
 ## Shared social task contract (P8-T29)
 
 Keep the standalone digest page, preview, manual send and scheduled tasks under the [universal task contract](../agent/AGENT_TASKS_PLAN.md#explicit-task-plans). Report generation and external delivery remain separate actions; automatic research does not authorize a send. Digests consume stored analytics unless preceding collection/analysis is explicit. P10-T07 owns consistent source/scenario/window/row scope across report sections; P3-T01 retains its permission acceptance owner.
 
 ### Composed research runs (P8-T40)
+
+**Superseded for new work:** the run-step `social.digest` generator is replaced
+by [task digest subscriptions](#task-digest-subscriptions-target-p22-t55--p22-t56).
+Existing version-2 plans keep executing; do not add new behavior to the run-step
+path.
 
 A version-2 task plan may run collection, analysis, and digest generation in
 order. Its digest reporting window is separate from the collection date window

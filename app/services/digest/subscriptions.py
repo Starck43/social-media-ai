@@ -208,6 +208,8 @@ async def handle_subscription(_payload):
     from app.services.digest.snapshot_factory import create_snapshot_in_session
 
     subscription_id = None
+    run_id = batch_id = None
+    build_content = build_cost = build_window = None
     try:
         async with async_session_maker() as session, session.begin():
             job = await _claim(session)
@@ -286,9 +288,12 @@ async def handle_subscription(_payload):
                             summary, info = await _summarize(data)
                     except Exception:
                         summary, info = None, {}
+                    build_content = render_digest(data, summary)
+                    build_cost = info.get("cost")
+                    build_window = (start, end)
                     snapshot = await create_snapshot_in_session(
                         session,
-                        content=render_digest(data, summary),
+                        content=build_content,
                         period=subscription.period,
                         period_start=start,
                         period_end=end,
@@ -348,7 +353,15 @@ async def handle_subscription(_payload):
                 subscription.last_sent_at = datetime.now(timezone.utc)
                 subscription.last_analysis_id = max(batch.analysis_ids)
         return {**result, "batch_id": batch_id}
-    except Exception:
+    except Exception as error:
+        known_errors = {
+            "subscription_analysis_access_changed",
+            "subscription_principal_unavailable",
+            "digest_create_denied",
+            "subscription_unavailable",
+            "subscription_claim_lost",
+        }
+        reason = str(error) if str(error) in known_errors else "subscription_delivery_unavailable"
         if subscription_id is not None:
             async with async_session_maker() as session, session.begin():
                 subscription = await session.scalar(
@@ -358,5 +371,38 @@ async def handle_subscription(_payload):
                     )
                 )
                 if subscription is not None:
-                    subscription.last_error = "subscription_delivery_unavailable"
+                    subscription.last_error = reason
+                    if run_id is not None:
+                        failed_run = await session.scalar(
+                            select(DigestRun).where(
+                                DigestRun.tenant_id == _tenant(),
+                                DigestRun.id == run_id,
+                            )
+                        )
+                        failed_batch = await session.scalar(
+                            select(DigestSubscriptionBatch).where(
+                                DigestSubscriptionBatch.tenant_id == _tenant(),
+                                DigestSubscriptionBatch.id == batch_id,
+                            )
+                        )
+                        if failed_batch is not None and failed_batch.status != "sent":
+                            failed_batch.status, failed_batch.error = "failed", reason
+                            failed_run.status, failed_run.error = "failed", reason
+                    elif build_window is not None:
+                        # Snapshot validation can fail before any transport (for
+                        # example no active targets). Retain failure/cost evidence
+                        # even though its build transaction rolled back.
+                        session.add(
+                            DigestRun(
+                                tenant_id=_tenant(),
+                                period=subscription.period,
+                                period_start=build_window[0],
+                                period_end=build_window[1],
+                                channel="auto",
+                                status="failed",
+                                content=build_content,
+                                llm_cost=build_cost,
+                                error=reason,
+                            )
+                        )
         raise

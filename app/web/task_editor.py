@@ -895,10 +895,6 @@ async def read_editor_plan(session, task, *, identity=None, detail=False) -> tup
         )
         if derived_types:
             values = {**values, "source_types": derived_types}
-    from app.services.digest.subscriptions import for_task
-
-    subscription = await for_task(session, task.id)
-    values["digest_period"] = subscription.period if subscription and subscription.is_active else "no"
     return values, [source["name"] for source in sources]
 
 

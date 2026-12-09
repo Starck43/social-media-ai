@@ -29,6 +29,20 @@ pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
+@pytest.fixture(autouse=True)
+async def expire_owned_admission_audit(workspace):
+    # The real scheduler writes immutable admission evidence. Expire only this
+    # fixture's workspaces through the existing retention lane before the parent
+    # workspace fixture deletes them.
+    yield
+    from app.models.managers.action_audit_event_manager import ActionAuditEventManager
+
+    for tenant in workspace.tenants:
+        with tenant_scope(tenant.id):
+            while await ActionAuditEventManager().delete_expired(now=datetime.now(timezone.utc) + timedelta(days=3660)):
+                pass
+
+
 async def prepare(workspace, vk_sources, *, analyses=True):
     with workspace.scope():
         task = await task_service.create(CreateTask(title="Subscription task"))
@@ -294,7 +308,12 @@ async def test_legacy_digest_failure_preserves_earlier_database_artifacts(worksp
         )
         run.status = "pending"
         job = Job(
-            tenant_id=workspace.tenants[0].id, task_run_id=run.id, job_type="task.execute", status="pending", payload={}
+            tenant_id=workspace.tenants[0].id,
+            task_run_id=run.id,
+            job_type="task.execute",
+            status="pending",
+            payload={},
+            run_at=datetime.now(timezone.utc),
         )
         session.add(job)
         await session.flush()
@@ -408,3 +427,26 @@ async def test_source_revocation_after_partial_send_blocks_remaining_parts(works
     async with async_session_maker() as session:
         sub = await session.get(DigestSubscription, prepared.sid)
         assert sub.last_sent_at is None and sub.last_error
+
+
+async def test_llm_failure_still_sends_saved_analysis_brief(workspace, vk_sources, delivery):
+    prepared = await prepare(workspace, vk_sources)
+    delivery.summary.side_effect = RuntimeError("synthetic model outage")
+    assert (await execute(workspace, prepared))["status"] == "sent"
+    delivery.send.assert_awaited_once()
+    delivery.summary.assert_awaited_once()
+    assert "Saved upstream analysis" in delivery.send.await_args.args[1]
+
+
+async def test_missing_targets_records_failure_without_advancing_watermark(workspace, vk_sources, monkeypatch):
+    from app.services.digest import builder
+
+    summarize = AsyncMock(return_value=(None, {"cost": None}))
+    monkeypatch.setattr(builder, "_summarize", summarize)
+    prepared = await prepare(workspace, vk_sources)
+    await execute(workspace, prepared)
+    async with async_session_maker() as session:
+        sub = await session.get(DigestSubscription, prepared.sid)
+        assert sub.last_sent_at is None and sub.last_error == "subscription_delivery_unavailable"
+        run = await session.scalar(select(DigestRun).where(DigestRun.tenant_id == sub.tenant_id))
+        assert run.status == "failed" and run.error == sub.last_error

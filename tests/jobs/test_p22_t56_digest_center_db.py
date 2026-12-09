@@ -346,3 +346,29 @@ async def test_failed_history_is_task_scoped_and_hides_revoked_evidence(workspac
         source.is_active = False
     page = await client.get("/web/digests")
     assert page.status_code == 200 and "synthetic-delivery-failure" not in page.text
+
+
+async def test_same_workspace_private_task_is_hidden_from_another_member(workspace, vk_sources, client):
+    prepared = await prepare(workspace, vk_sources)
+    async with async_session_maker() as session, session.begin():
+        other = await session.get(User, workspace.other_user.id)
+        other.hashed_password = get_password_hash("synthetic-other-password")
+    response = await client.post(
+        "/web/login",
+        data={
+            "username": workspace.other_user.username,
+            "password": "synthetic-other-password",
+            "_csrf": await token(client),
+        },
+    )
+    assert response.status_code == 200
+    page = await client.get("/web/digests")
+    assert page.status_code == 200 and prepared.task.title not in page.text
+    response = await client.get(f"/web/digests/preview?subscription_id={prepared.sid}")
+    assert response.status_code == 404
+    response = await client.post(
+        f"/web/digests/subscriptions/{prepared.sid}/toggle", data={"enabled": "0", "_csrf": await token(client)}
+    )
+    assert response.status_code == 403
+    async with async_session_maker() as session:
+        assert (await session.get(DigestSubscription, prepared.sid)).is_active

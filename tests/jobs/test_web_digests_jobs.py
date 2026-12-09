@@ -215,6 +215,7 @@ async def test_digest_history_keeps_unlinked_transport_runs() -> None:
             owner, tenant_id = await _register(client, "DigOwner")
             await _seed_digest_run(tenant_id, "sent")
             await _seed_digest_run(tenant_id, "failed")
+            await _seed_digest_run(tenant_id, "built", channel="web")
 
             page = await client.get("/digests")
             assert page.status_code == 200
@@ -223,6 +224,7 @@ async def test_digest_history_keeps_unlinked_transport_runs() -> None:
             assert "0.02" in page.text and "telegram" in page.text
             assert "Отправок ещё не было" not in page.text
             assert "содержимое дайджеста" not in page.text
+            assert "ожидает доставки" not in page.text
     finally:
         await _cleanup(owner)
 

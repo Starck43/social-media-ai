@@ -1618,7 +1618,7 @@ async def task_hub_results(
     request: Request,
     task_id: int = Path(gt=0),
     partial: int = Query(0),
-    sort: Literal["asc", "desc"] = Query("asc"),
+    sort: Literal["asc", "desc"] = Query("desc"),
 ):
     from app.services.workspace.task_results_view import task_results_payload
 

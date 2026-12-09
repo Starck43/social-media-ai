@@ -77,6 +77,6 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 
 53. [P22-T53 — Task launch modal with live phases and outcome notification](../audit/p22/p22-t53.md) — **DONE 2026-12-07** (`5b34ace6`, merge `9dbc6c3d`, [PR #566](https://github.com/Starck43/social-media-ai/pull/566)). Shared pinned phases, per-run background observation, bounded notifications and progressive form fallback; 101 focused checks passed.
 
-54. [P22-T55 — Per-task digest subscription with background delivery](../tasks/p22-t55.md) — active.
+54. [P22-T55 — Per-task digest subscription with background delivery](../audit/p22/p22-t55.md) — **DONE 2026-12-10** (`3f7e01bb`, merge `1ba51e6d`, [PR #571](https://github.com/Starck43/social-media-ai/pull/571)). One workspace subscription per task with its own AgentTask schedule, identity-receipt watermark delivery over the existing checkpoint transport, and the legacy `social.digest` step degraded to partial; migration `0167`; 55 focused checks passed on PostgreSQL.
 
 55. [P22-T56 — Digest control center on `/digests` and task linkage](../tasks/p22-t56.md) — active.

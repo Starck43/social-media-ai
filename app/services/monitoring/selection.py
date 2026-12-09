@@ -425,12 +425,15 @@ class CityScope:
 
     name: str
     mode: str = CITY_PREFER
+    city_id: int | None = None
 
     def __post_init__(self) -> None:
         if not normalise_city(self.name):
             raise SelectionError("city_name_invalid")
         if self.mode not in CITY_MODES:
             raise SelectionError("city_mode_invalid")
+        if self.city_id is not None and (type(self.city_id) is not int or self.city_id <= 0):
+            raise SelectionError("city_id_invalid")
 
     @property
     def key(self) -> str:
@@ -450,11 +453,16 @@ def city_decision(item: Any, city: CityScope) -> tuple[str, str]:
     and `require` send the unknown city to an operator instead.
     """
     value = _author_city(item)
-    if value is None:
+    author_city_id = _author_city_id(item)
+    if value is None and author_city_id is None:
         if city.mode in (CITY_REQUIRE, CITY_REVIEW):
             return STATUS_NEEDS_REVIEW, CITY_UNKNOWN
         return STATUS_SELECTED, CITY_UNKNOWN
-    if city.matches(value):
+    if city.city_id is not None and author_city_id is not None:
+        matched = author_city_id == city.city_id
+    else:
+        matched = value is not None and city.matches(value)
+    if matched:
         return STATUS_SELECTED, CITY_MATCHED
     if city.mode == CITY_REQUIRE:
         return STATUS_REJECTED, CITY_MISMATCH
@@ -473,6 +481,21 @@ def _author_city(item: Any) -> str | None:
                 return value
     value = item.get("city")
     return value if isinstance(value, str) and value.strip() else None
+
+
+def _author_city_id(item: Any) -> int | None:
+    """The positive platform city id an item or its author declares, if any."""
+    if not isinstance(item, Mapping):
+        return None
+    author = item.get("author")
+    candidates = [author.get("city_id")] if isinstance(author, Mapping) else []
+    candidates.append(item.get("city_id"))
+    for raw in candidates:
+        if type(raw) is int and raw > 0:
+            return raw
+        if isinstance(raw, str) and raw.strip().isdigit() and int(raw.strip()) > 0:
+            return int(raw.strip())
+    return None
 
 
 @dataclass(frozen=True)

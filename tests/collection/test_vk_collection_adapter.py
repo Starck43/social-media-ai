@@ -222,3 +222,24 @@ async def test_fetch_profiles_splits_users_and_groups():
     assert profiles[1]["kind"] == "community"
     assert profiles[1]["external_id"] == "-7"
     assert client._fetch_page.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_fetch_profiles_parses_v5199_groups_wrapper_with_city_and_city_id():
+    client = _client()
+    client._fetch_page = AsyncMock(
+        side_effect=[
+            {"response": [{"id": 5, "first_name": "Анна", "city": {"id": 66, "title": "Киров"}}]},
+            {"response": {"groups": [{"id": 7, "name": "Клуб", "city": {"id": 66, "title": "Киров"}}]}},
+        ]
+    )
+    profiles = await VKCollectionAdapter(client).fetch_profiles(["5", "-7"])
+
+    assert profiles[0]["city"] == "Киров"
+    assert profiles[0]["city_id"] == 66
+    assert profiles[1]["external_id"] == "-7"
+    assert profiles[1]["city"] == "Киров"
+    assert profiles[1]["city_id"] == 66
+    group_call = client._fetch_page.await_args_list[1]
+    assert group_call.args[0] == "groups.getById"
+    assert "city" in group_call.args[1]["fields"].split(",")

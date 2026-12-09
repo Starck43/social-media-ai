@@ -235,3 +235,50 @@ def test_city_matching_is_case_and_spacing_insensitive():
 
     assert result.selected == [post]
     assert result.city_matched == 1
+
+
+def test_city_id_matches_across_languages_and_rejects_mismatch():
+    from app.services.monitoring.selection import CITY_MATCHED, CITY_MISMATCH, CITY_REQUIRE, CITY_UNKNOWN
+
+    kirov_ru = {
+        "external_id": "-1_1",
+        "text": "дизайн",
+        "author": {"external_id": "-1", "city": "Киров", "city_id": 66},
+    }
+    murmansk = {
+        "external_id": "-2_1",
+        "text": "дизайн",
+        "author": {"external_id": "-2", "city": "Мурманск", "city_id": 87},
+    }
+    unknown = {"external_id": "-3_1", "text": "дизайн", "author": {"external_id": "-3"}}
+
+    result = select_for_collection(
+        [kirov_ru, murmansk, unknown],
+        SelectionScope(),
+        city=CityScope(name="Kirov", mode=CITY_REQUIRE, city_id=66),
+    )
+
+    assert result.selected == [kirov_ru]
+    assert result.rejected == [murmansk]
+    assert result.needs_review == [unknown]
+    assert result.city_matched == 1
+    assert result.count(CITY_MATCHED) == 0  # city_matched is counted apart from pass reasons
+    assert result.count(CITY_MISMATCH) == 1
+    assert result.count(CITY_UNKNOWN) == 1
+
+
+def test_collector_city_scope_derives_require_from_discovery_city():
+    from types import SimpleNamespace
+
+    from app.services.monitoring.collector import _city_scope
+    from app.services.monitoring.selection import CITY_REQUIRE
+
+    context = SimpleNamespace(
+        intent=SimpleNamespace(
+            city=None,
+            discovery=SimpleNamespace(city=SimpleNamespace(name="Kirov", id=66)),
+        )
+    )
+    scope = _city_scope(context)
+
+    assert scope == CityScope(name="Kirov", mode=CITY_REQUIRE, city_id=66)

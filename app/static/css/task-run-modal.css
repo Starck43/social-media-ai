@@ -47,6 +47,19 @@
     cursor: pointer;
 }
 .task-run-modal-close:hover { background: var(--color-surface-secondary); color: var(--color-text); }
+.task-run-modal-back {
+    order: -1;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+}
+.task-run-modal-back[hidden] { display: none; }
+body[data-embedded="1"] .task-run-modal-head { justify-content: flex-start; align-items: center; }
+body[data-embedded="1"] .task-run-modal-close,
+body[data-embedded="1"] [data-task-run-task-link] { display: none; }
+body[data-embedded="1"] .task-run-modal-back { display: inline-flex; }
 
 .task-run-modal-body { flex: 1; min-height: 120px; padding: 18px 22px; overflow-y: auto; }
 .task-run-modal-foot {

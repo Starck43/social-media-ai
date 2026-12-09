@@ -5,8 +5,11 @@
                 <p class="task-run-modal-kicker">Выполнение задачи</p>
                 <h2 id="task-run-modal-title" data-task-run-modal-title>Запуск…</h2>
             </div>
-            <button type="button" class="task-run-modal-close" data-task-run-close aria-label="Свернуть окно запуска" title="Свернуть">
+            <button type="button" class="task-run-modal-close" data-task-run-close aria-label="Свернуть окно запуска" title="Свернуть"{% if embedded_editor | default(false) %} hidden{% endif %}>
                 <span aria-hidden="true">×</span>
+            </button>
+            <button type="button" class="ui-control task-run-modal-back" data-task-run-close aria-label="Вернуться к задаче" title="Вернуться к задаче"{% if not (embedded_editor | default(false)) %} hidden{% endif %}>
+                ← К задаче
             </button>
         </header>
         <div class="task-run-modal-body" data-task-run-modal-body>
@@ -15,7 +18,7 @@
         <footer class="task-run-modal-foot">
             <p class="task-run-modal-note">Окно можно закрыть: задача продолжит выполняться на сервере, а итог придёт уведомлением.</p>
             <div class="task-run-modal-actions">
-                <a class="ui-control" data-task-run-task-link href="#">Открыть задачу</a>
+                <a class="ui-control" data-task-run-task-link href="#"{% if embedded_editor | default(false) %} hidden{% endif %}>Открыть задачу</a>
                 <button type="button" class="ui-button ui-button-primary" data-task-run-retry hidden>Повторить</button>
                 <button type="button" class="ui-button" data-task-run-close>Свернуть</button>
             </div>

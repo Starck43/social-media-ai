@@ -813,3 +813,21 @@ def test_confirm_template_carries_the_previewed_scope_and_token():
     assert 'name="scope" value="occurrence"' in html
     assert 'name="confirmation" value="token"' in html
     assert "Подтверждение действует ограниченное время" in html
+
+
+def test_run_modal_hides_duplicate_close_and_open_link_when_embedded():
+    from bs4 import BeautifulSoup
+
+    env = _templates()
+    standalone = BeautifulSoup(
+        env.get_template("web/_task_run_modal.html").render(embedded_editor=False), "html.parser"
+    )
+    assert standalone.select_one(".task-run-modal-back").has_attr("hidden")
+    assert not standalone.select_one(".task-run-modal-close").has_attr("hidden")
+    assert not standalone.select_one("[data-task-run-task-link]").has_attr("hidden")
+
+    embedded = BeautifulSoup(env.get_template("web/_task_run_modal.html").render(embedded_editor=True), "html.parser")
+    assert not embedded.select_one(".task-run-modal-back").has_attr("hidden")
+    assert "← К задаче" in embedded.select_one(".task-run-modal-back").get_text()
+    assert embedded.select_one(".task-run-modal-close").has_attr("hidden")
+    assert embedded.select_one("[data-task-run-task-link]").has_attr("hidden")

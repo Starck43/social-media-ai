@@ -21,7 +21,7 @@
 {% for phase in phases %}
 <section class="task-run-phase" data-phase="{{ phase.key }}">
     {{ progress_bar(phase.label, state=phase.state, percent=phase.percent, processed=phase.processed if phase.total is not none else none, total=phase.total, note=phase.note) }}
-    {% if phase.covered is defined and phase.covered is not none and phase.received is defined and phase.received is not none %}<p class="task-editor-meta">Обработано записей: {{ phase.covered }} из {{ phase.received }}</p>{% elif phase.key == 'collection' and phase.processed is not none %}<p class="task-editor-meta">Получено записей: {{ phase.processed }}</p>{% elif phase.processed is not none and phase.total is none %}<p class="task-editor-meta">Обработано записей: {{ phase.processed }}</p>{% endif %}
+    {% if phase.covered is defined and phase.covered is not none and phase.received is defined and phase.received is not none %}<p class="task-editor-meta">Обработано записей: {{ phase.covered }} из {{ phase.received }}</p>{% elif phase.key == 'collection' and phase.processed is not none %}<p class="task-editor-meta">Получено записей: {{ phase.processed }}{% if phase.new_received is defined and phase.new_received is not none %} (новых: {{ phase.new_received }}){% endif %}</p>{% elif phase.processed is not none and phase.total is none %}<p class="task-editor-meta">Обработано записей: {{ phase.processed }}</p>{% endif %}
     {% if phase.reason_text %}<p class="task-editor-meta">{{ phase.reason_text }}</p>{% endif %}
 </section>
 {% endfor %}

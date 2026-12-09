@@ -511,6 +511,7 @@ class ContentCollector:
                         "content_count": 0,
                         "parent_count": parent_count,
                         "new_items": 0,
+                        "staged": 0,
                         "limit_count": effective_limit,
                         "limit_reached": parent_limit_reached,
                         "empty": True,

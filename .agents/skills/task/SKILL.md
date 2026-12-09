@@ -75,7 +75,9 @@ transcript. If you cannot check its result in one read, the task was too broad.
 
 1. Claim, then implement on the task branch.
 2. Run the card's required checks through the test route. Record exact commands,
-   tested SHA, counts, unrun checks and DB cleanup.
+   tested SHA, counts, unrun checks and DB cleanup. Make the last code edit
+   **before** this run: any edit after it invalidates the evidence and needs a
+   fresh run of the affected checks on the new SHA.
 3. Report READY only when every required check passed and the Evidence record is
    in the card/PR. The record maps each acceptance criterion to its code path,
    the test that exercises it and the observed result; mocked evidence is

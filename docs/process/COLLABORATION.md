@@ -123,6 +123,15 @@ cannot replace a failing or unrun DB scenario. A remote handoff stays IN_PROGRES
 until the local runner's evidence is linked and all required checks pass (or the
 owner waives a named check).
 
+Checks are frozen with the SHA: run the required set once on the final revision,
+after the last code edit, and delegate one exact command rather than one per
+stage. A post-check edit invalidates the evidence and needs a fresh run of the
+affected checks. A review does not repeat a recorded run whose command, tested
+SHA and exit/counts match the frozen candidate, and reruns at most one focused
+command to settle a specific doubt; full suites stay owner-requested. Two runs of
+the same check (implementer plus reviewer, or two child runners) are duplicate
+spend, not extra certainty.
+
 ## Acceptance
 
 The auditor resolves a READY row → card → PR diff and recorded checks. Acceptance

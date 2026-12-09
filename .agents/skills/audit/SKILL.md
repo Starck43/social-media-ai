@@ -42,6 +42,11 @@ missing work, not a branch you built yourself.
 - DB evidence comes from the exact commands in the card on an isolated schema,
   not from exploring `setup_test_db.py`/`initdb`. Missing recipe is a
   `CHANGES_REQUIRED` finding, not an invitation to research.
+- Do not repeat a recorded run whose command, tested SHA and counts match the
+  frozen candidate; that is duplicate spend, not extra certainty. Rerun at most
+  one focused command when a specific claim is unproven (SHA moved, criterion not
+  exercised, red-green missing, recorded counts inconsistent), and never a full
+  suite without an owner request.
 - Keep high reasoning for the final verdict on the small diff; exploration,
   log parsing and inventories go to a cheap child.
 

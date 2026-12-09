@@ -21,6 +21,10 @@ or add tests. Test authoring requires explicit assignment.
   `setup_test_db.py`, `conftest` or schema inventory on your own. The P22-T08
   verification child spent 3.85M input tokens exploring setup and was killed by
   the limit without evidence.
+- Run each assigned command once and report it once: exact command, tested SHA,
+  exit code, passed/failed/skipped counts, failing node ids, the first error
+  line, and unrun checks with the reason. Do not repeat a run the caller can
+  already see, and do not run a broader suite than assigned.
 - Stop at ~1M input tokens or ~20 turns and report the exact blocker instead of
   continuing to explore.
 - Use an isolated schema, serialize shared test-schema use, and remove synthetic

@@ -99,8 +99,10 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                         report_empty=True,
                         **({"derived_feed": True} if derived is not None else {}),
                     )
-            except (VKConnectionDenied, VKSelectedRequestError, PlatformConfigurationError):
-                raise TaskStepUnavailable("social_collection_unavailable") from None
+            except (VKConnectionDenied, VKSelectedRequestError, PlatformConfigurationError) as error:
+                from app.services.task_run_worker import _bounded_step_error
+
+                raise TaskStepUnavailable(f"social_collection_unavailable:{_bounded_step_error(error)}") from None
             finally:
                 collector_source.params = original_params
             if result is None or result.get("error"):
@@ -185,6 +187,7 @@ async def analyze_posts(session, context, step, inputs, resources):
             grouped.setdefault(source_id, set()).add(item_id)
     permitted = {resource.selection.resource_id for resource in resources}
     output = []
+    coverage = []
     for source_id, item_ids in grouped.items():
         if source_id not in permitted:
             raise PermissionError("resource_unavailable")
@@ -214,6 +217,34 @@ async def analyze_posts(session, context, step, inputs, resources):
         )
         if analyzer.reported_errors:
             raise TaskStepUnavailable("analysis_unavailable")
+        # Honest per-source coverage for the run card: how many input items
+        # were received vs actually covered by a saved analysis, and the
+        # bounded coverage-limit codes when the record is incomplete.
+        covered_hashes: set[str] = set()
+        limit_codes: set[str] = set()
+        for record in analytics:
+            summary = getattr(record, "summary_data", None)
+            if not isinstance(summary, dict):
+                continue
+            covered_hashes.update(
+                value for value in (summary.get("content_hashes") or []) if isinstance(value, str) and value
+            )
+            metadata = summary.get("analysis_metadata")
+            if isinstance(metadata, dict):
+                limit_codes.update(
+                    value
+                    for value in (metadata.get("coverage_limits") or [])
+                    if isinstance(value, str) and value
+                )
+        input_hashes = {row.content_hash for row in rows if isinstance(row.content_hash, str) and row.content_hash}
+        coverage.append(
+            {
+                "source_id": source_id,
+                "received": len(rows),
+                "covered": len(covered_hashes & input_hashes) if input_hashes else len(covered_hashes),
+                "reason": ";".join(sorted(limit_codes)) or None,
+            }
+        )
         output.extend([[source_id, row.id] for row in analytics])
     return StepOutput(
         output,
@@ -221,6 +252,7 @@ async def analyze_posts(session, context, step, inputs, resources):
         references=tuple(
             {"kind": "analysis", "id": item_id, "source_ids": [source_id]} for source_id, item_id in output
         ),
+        coverage=tuple(coverage),
     )
 
 

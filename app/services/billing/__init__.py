@@ -8,6 +8,7 @@ from .payer import (
     current_personal_account,
     current_personal_spend_summary,
     resolve_scheduled_task_payer,
+    resolve_scheduled_workspace_owner,
     review_legacy_identity_consent,
     unassigned_legacy_inventory,
 )
@@ -22,6 +23,7 @@ __all__ = [
     "current_personal_account",
     "current_personal_spend_summary",
     "resolve_scheduled_task_payer",
+    "resolve_scheduled_workspace_owner",
     "consent_legacy_identity",
     "review_legacy_identity_consent",
     "unassigned_legacy_inventory",

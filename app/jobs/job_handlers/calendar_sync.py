@@ -10,13 +10,24 @@ from app.services.calendar.service import PROVIDERS, calendar_service
 from app.services.planner.tasks import planner_service
 from app.types import ActionType
 
+# Dispatcher-trusted metadata injected by `dispatcher.execute_job` from the
+# claimed Job row (kept equal to `dispatcher.DISPATCHER_PAYLOAD_KEYS` by test).
+DISPATCHER_PAYLOAD_KEYS = frozenset(
+    {"agent_task_id", "job_id", "attempts", "_prior_result", "_trusted_initiated_by_user_id"}
+)
+
 
 async def handle_calendar_sync(payload):
     tenant = current_tenant_id()
     if is_bypass() or type(tenant) is not int or tenant <= 0:
         raise PermissionError("calendar_denied")
-    # Payload cannot select a different tenant, actor or connection.
-    if payload:
+    # Payload cannot select a different tenant, actor or connection. Only the
+    # dispatcher's own metadata keys are stripped; any remaining caller key
+    # (including a forged metadata key under a different name) is rejected.
+    if payload and not isinstance(payload, dict):
+        raise ValueError("calendar_sync_payload_forbidden")
+    user_payload = {key: value for key, value in dict(payload or {}).items() if key not in DISPATCHER_PAYLOAD_KEYS}
+    if user_payload:
         raise ValueError("calendar_sync_payload_forbidden")
     async with async_session_maker() as session:
         ids = list(

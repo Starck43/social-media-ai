@@ -128,6 +128,10 @@ async def _cleanup(*users: User | None) -> None:
     hang off the tenant, so leaving it behind would leak these fixtures into
     the next test's page.
     """
+    from sqlalchemy import delete
+
+    from app.core.database import async_session_maker
+    from app.models import UserServicePlan
     from app.models.managers.tenant_manager import tenants
 
     for user in users:
@@ -135,9 +139,13 @@ async def _cleanup(*users: User | None) -> None:
             continue
         memberships = await TenantUserManager().web_memberships(user.id)
         tenant_ids = [m.tenant_id for m in memberships]
-        await User.objects.delete_user(user.id)
         for tenant_id in tenant_ids:
             await tenants.delete_by_id(tenant_id)
+        # Synthetic registration owns a service-plan row. Remove its fixture
+        # before exercising the guarded account deletion lane.
+        async with async_session_maker() as session, session.begin():
+            await session.execute(delete(UserServicePlan).where(UserServicePlan.user_id == user.id))
+        await User.objects.delete_user(user.id)
 
 
 async def _seed_job(

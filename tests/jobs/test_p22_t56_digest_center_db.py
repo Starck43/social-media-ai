@@ -49,7 +49,12 @@ async def prepare(workspace, sources, *, subscribe=True, title="Digest center ta
             sub = await subscriptions.configure(session, task.id, "day", timezone_name="UTC") if subscribe else None
             sid = sub.id if sub else None
     async with async_session_maker() as session, session.begin():
-        row = AIAnalytics(tenant_id=workspace.tenants[0].id, source_id=sources[0], summary_data={"summary": title})
+        row = AIAnalytics(
+            tenant_id=workspace.tenants[0].id,
+            source_id=sources[0],
+            summary_data={"summary": title},
+            analysis_fingerprint=f"task:{task.id}",
+        )
         session.add(row)
         await session.flush()
         run = await session.get(TaskRun, receipt.run_id)
@@ -147,7 +152,7 @@ async def test_list_add_toggle_and_period_preserve_receipts(workspace, vk_source
     assert "Нет новых доступных анализов" in preview.text
 
 
-async def test_preview_and_send_are_task_scoped_and_queue_is_coalesced(workspace, vk_sources, client):
+async def test_preview_and_send_are_task_scoped_and_queue_is_coalesced(workspace, vk_sources, client, monkeypatch):
     own = await prepare(workspace, vk_sources, title="Included analysis")
     other = await prepare(workspace, vk_sources, title="Excluded analysis")
     response = await client.get(f"/web/digests/preview?subscription_id={own.sid}")
@@ -170,6 +175,44 @@ async def test_preview_and_send_are_task_scoped_and_queue_is_coalesced(workspace
         assert jobs[0].job_type == subscriptions.JOB_TYPE and jobs[0].initiated_by_user_id == workspace.user.id
         assert own_sub.last_sent_at is None
         assert not list(await session.scalars(select(DigestSubscriptionBatch)))
+    # Exercise the actual queued subscription worker; only paid/transport boundaries are doubled.
+    from unittest.mock import AsyncMock
+
+    from app.channels import registry
+    from app.jobs.dispatcher import _execute_claimed
+    from app.models import TenantChannel
+    from app.models.managers.job_manager import JobManager
+    from app.services.digest import builder
+
+    async with async_session_maker() as session, session.begin():
+        session.add(
+            TenantChannel(
+                tenant_id=workspace.tenants[0].id,
+                channel="telegram",
+                chat_id="p22-t56-synthetic",
+                is_active=True,
+                is_digest_target=True,
+            )
+        )
+    send = AsyncMock(return_value={"outcome": "sent", "message_id": "p22-t56-synthetic-message"})
+    channel = SimpleNamespace(send_part=send)
+    monkeypatch.setattr(registry, "get_channel", lambda name: channel if name == "telegram" else None)
+    summarize = AsyncMock(return_value=(None, {"cost": None}))
+    monkeypatch.setattr(builder, "_summarize", summarize)
+    claimed = await JobManager.claim_job(jobs[0].id)
+    assert claimed is not None
+    await _execute_claimed(claimed)
+    send.assert_awaited_once()
+    summarize.assert_awaited_once()
+    assert send.await_args.args[0] == "p22-t56-synthetic"
+    assert "Included analysis" in send.await_args.args[1] and "Excluded analysis" not in send.await_args.args[1]
+    async with async_session_maker() as session:
+        own_sub = await session.get(DigestSubscription, own.sid)
+        other_sub = await session.get(DigestSubscription, other.sid)
+        assert own_sub.last_sent_at is not None and own_sub.last_analysis_id == own.analysis_id
+        assert other_sub.last_sent_at is None
+        batches = list(await session.scalars(select(DigestSubscriptionBatch)))
+        assert len(batches) == 1 and batches[0].analysis_ids == [own.analysis_id] and batches[0].status == "sent"
 
 
 async def test_foreign_workspace_subscription_is_hidden_and_refused(workspace, vk_sources, client):

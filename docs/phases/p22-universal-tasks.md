@@ -82,3 +82,5 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 55. [P22-T55 — Per-task digest subscription with background delivery](../audit/p22/p22-t55.md) — **DONE 2026-12-10** (`3f7e01bb`, merge `1ba51e6d`, [PR #571](https://github.com/Starck43/social-media-ai/pull/571)). One workspace subscription per task with its own AgentTask schedule, identity-receipt watermark delivery over the existing checkpoint transport, and the legacy `social.digest` step degraded to partial; migration `0167`; 55 focused checks passed on PostgreSQL.
 
 56. [P22-T56 — Digest control center on `/digests` and task linkage](../tasks/p22-t56.md) — active.
+
+57. [P22-T57 — Results side drawer and engagement details](../tasks/p22-t57.md) — active.

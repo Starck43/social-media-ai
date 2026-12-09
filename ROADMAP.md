@@ -65,6 +65,8 @@ Registered tooling follow-ups (not phase work; repo-level hygiene):
 
 Business modules P13–P19 ([adapted TZ and review](docs/product/BUSINESS_MODULES.md)); bands set by owner decision D1 ([Q-18](docs/audit/q/q-18-owner-decisions.md)). Their open rows take the band their own marker names; the deferred on-premise form is parked below.
 
+- [P22-T57](docs/tasks/p22-t57.md) Results side drawer, newest-first order and reaction/comment details — **IN_PROGRESS** · Codex · `codex resume 01a25ce8-4b9f-71a3-96e3-2877d9bd7e9f` · `P2` · `C2`
+
 ### Priority P3
 
 - [P22-T13](docs/tasks/p22-t13.md) Jira issue adapter and Slack task context — **TODO** · unassigned · `codex resume 01a1fb41-51c9-76a1-8771-93536f57a54b` · `P3` · `C4`

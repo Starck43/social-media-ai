@@ -551,7 +551,7 @@ class VKCollectionAdapter(CollectionProvider):
                     "access_token": token,
                     "v": _api_version(self.client),
                     "group_ids": ",".join(groups),
-                    "fields": "description,members_count,activity,verified",
+                    "fields": "city,description,members_count,activity,verified",
                 },
             )
             profiles.extend(self._community(row) for row in _response_items(response))
@@ -805,13 +805,17 @@ class VKCollectionAdapter(CollectionProvider):
         # the negative form; `groups.getById` returns a positive id.
         if external_id is not None and str(external_id).lstrip("-").isdigit() and int(external_id) > 0:
             external_id = f"-{external_id}"
+        city_raw = row.get("city")
+        city_name = city_raw.get("title") if isinstance(city_raw, Mapping) else city_raw
+        city_id = _as_int(city_raw.get("id")) if isinstance(city_raw, Mapping) else _as_int(row.get("city_id"))
         return {
             "platform": "vk",
             "kind": "community",
             "external_id": str(external_id) if external_id is not None else None,
             "name": row.get("name"),
             "url": f"https://vk.com/{row.get('screen_name')}" if row.get("screen_name") else None,
-            "city": row.get("city"),
+            "city": city_name,
+            "city_id": city_id,
             "metrics": {
                 "members_count": row.get("members_count"),
                 "is_closed": row.get("is_closed"),
@@ -821,13 +825,17 @@ class VKCollectionAdapter(CollectionProvider):
 
     @staticmethod
     def _profile(row: Mapping[str, Any]) -> Profile:
+        city_raw = row.get("city")
+        city_name = city_raw.get("title") if isinstance(city_raw, Mapping) else city_raw
+        city_id = _as_int(city_raw.get("id")) if isinstance(city_raw, Mapping) else _as_int(row.get("city_id"))
         return {
             "platform": "vk",
             "kind": "person",
             "external_id": str(row.get("id")) if row.get("id") is not None else None,
             "name": _profile_name(row),
             "screen_name": row.get("screen_name"),
-            "city": (row.get("city") or {}).get("title") if isinstance(row.get("city"), dict) else row.get("city"),
+            "city": city_name,
+            "city_id": city_id,
             "followers_count": row.get("followers_count"),
             "verified": row.get("verified"),
         }
@@ -965,7 +973,7 @@ def _profile_name(row: Mapping[str, Any] | None) -> str | None:
 def _response_items(response: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     data = response.get("response") if isinstance(response, Mapping) else None
     if isinstance(data, Mapping):
-        items = data.get("items")
+        items = data.get("items") if isinstance(data.get("items"), list) else data.get("groups")
     else:
         items = data
     if isinstance(items, list):

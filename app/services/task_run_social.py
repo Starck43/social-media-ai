@@ -134,7 +134,9 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
             or_(CollectedItem.selection_status.is_(None), CollectedItem.selection_status == "selected"),
         )
         if step.operation == "social.collect":
-            query = query.where(CollectedItem.content_hash.in_(result.get("content_hashes", [])))
+            query = query.where(
+                CollectedItem.content_hash.in_(result.get("selected_hashes", result.get("content_hashes", [])))
+            )
         if window is not None:
             from datetime import datetime, time, timedelta, timezone
 
@@ -243,9 +245,7 @@ async def analyze_posts(session, context, step, inputs, resources):
             metadata = summary.get("analysis_metadata")
             if isinstance(metadata, dict):
                 limit_codes.update(
-                    value
-                    for value in (metadata.get("coverage_limits") or [])
-                    if isinstance(value, str) and value
+                    value for value in (metadata.get("coverage_limits") or []) if isinstance(value, str) and value
                 )
         input_hashes = {row.content_hash for row in rows if isinstance(row.content_hash, str) and row.content_hash}
         coverage.append(

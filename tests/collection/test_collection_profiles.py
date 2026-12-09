@@ -147,3 +147,35 @@ async def test_candidates_keep_their_city_and_source():
     assert candidates[0]["city_source"] == CITY_SOURCE_PROFILE
     assert candidates[0]["city_confidence"] == PROFILE_CITY_CONFIDENCE
     assert candidates[1]["city"] is None
+
+
+@pytest.mark.asyncio
+async def test_enrich_posts_propagates_city_id():
+    posts = [{"platform": "vk", "external_id": "-7_1", "author": {"platform": "vk", "external_id": "-7"}}]
+
+    async def fetch(ids):
+        assert ids == ["-7"]
+        return [{"platform": "vk", "external_id": "-7", "city": "Киров", "city_id": 66}]
+
+    enrichment = await enrich_posts(posts, fetch)
+
+    assert enrichment.resolved == 1
+    assert posts[0]["author"]["city"] == "Киров"
+    assert posts[0]["author"]["city_id"] == 66
+    assert posts[0]["author"]["city_source"] == CITY_SOURCE_PROFILE
+
+
+@pytest.mark.asyncio
+async def test_enrich_candidates_propagates_city_id():
+    candidates = [{"platform": "vk", "external_id": "-7", "kind": "community"}]
+
+    async def fetch(ids):
+        assert ids == ["-7"]
+        return [{"platform": "vk", "external_id": "-7", "city": "Киров", "city_id": 66}]
+
+    enrichment = await enrich_candidates(candidates, fetch)
+
+    assert enrichment.resolved == 1
+    assert candidates[0]["city"] == "Киров"
+    assert candidates[0]["city_id"] == 66
+    assert candidates[0]["city_source"] == CITY_SOURCE_PROFILE

@@ -83,4 +83,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 
 56. [P22-T56 — Digest control center on `/digests` and task linkage](../tasks/p22-t56.md) — active.
 
-57. [P22-T57 — Results side drawer and engagement details](../tasks/p22-t57.md) — active.
+57. [P22-T57 — Results side drawer and engagement details](../audit/p22/p22-t57.md) — **DONE 2026-12-10** (`e7e508dd`, merge `91ce6f22`, [PR #573](https://github.com/Starck43/social-media-ai/pull/573)). Results open in a right-side (phone fullscreen) drawer; every result list is newest-first with sort controls removed; saved reaction people and same-run saved comments expand in native disclosures; `source:view` and per-run source checks fail closed without leaking engagement.

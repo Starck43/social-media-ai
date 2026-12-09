@@ -3,7 +3,7 @@
 {% if receipts %}
 <ul class="task-run-history" data-live="{{ 'true' if receipts|selectattr('live')|list else 'false' }}">
     {% for receipt in receipts %}
-    <li id="run-{{ receipt.run_id }}" class="task-run-card" data-run-state="{{ receipt.status }}">
+    <li id="run-{{ receipt.run_id }}" class="task-run-card" data-run-state="{{ receipt.status }}"{% if loop.index > 3 %} data-run-history-extra hidden{% endif %}>
         <div class="task-run-card-heading">
             <strong>{{ receipt.status_label }}</strong>
             <time>{{ receipt.effective_at|human_dt(tz=_tz|default('UTC')) }}</time>
@@ -17,4 +17,11 @@
     </li>
     {% endfor %}
 </ul>
+{% set hidden_count = (receipts|length) - 3 %}
+{% if hidden_count > 0 %}
+<button type="button" class="ui-control task-run-history-toggle"
+        data-run-history-toggle data-hidden-count="{{ hidden_count }}" aria-expanded="false">
+    Показать остальные запуски ({{ hidden_count }})
+</button>
+{% endif %}
 {% else %}<p class="task-editor-meta">Запусков ещё не было.</p>{% endif %}

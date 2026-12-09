@@ -540,6 +540,28 @@ async def test_run_route_explains_a_refused_admission_for_json(hub_client, monke
 
 
 @pytest.mark.asyncio
+async def test_run_route_returns_structured_invalid_form_error_for_json(hub_client, monkeypatch):
+    admit = AsyncMock()
+    monkeypatch.setattr("app.services.task_run_admission.task_run_service.admit_manual", admit)
+
+    response = await hub_client.client.post(
+        "/tasks/7/run",
+        data={"_csrf": "expired", "expected_revision": 2, "request_key": "one-click"},
+        headers={"Accept": "application/json"},
+    )
+
+    assert response.status_code == 403
+    data = response.json()
+    assert data["ok"] is False
+    assert data["code"] == "invalid_form"
+    assert data["title"] == "Сессия формы устарела"
+    assert data["message"] == "Не удалось подтвердить форму запуска."
+    assert data["hint"] == "Обновите страницу и повторите запуск."
+    assert data["task_url"] == "/web/tasks/7"
+    admit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_run_status_route_returns_the_live_fragment(hub_client, monkeypatch):
     view = {
         "task_id": 7,

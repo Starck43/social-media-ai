@@ -14,11 +14,11 @@ from tests.unit_web.test_p22_t41_task_edit_ux import _detail_ctx
 __source_only__ = True
 
 
-def _run(status="running", steps=None):
+def _run(status="running", steps=None, *, run_id=1):
     from app.core.pii import encrypt_pii
 
     return SimpleNamespace(
-        id=1,
+        id=run_id,
         status=status,
         effective_at=datetime(2026, 12, 6, 9, tzinfo=timezone.utc),
         trigger_id=4,
@@ -166,3 +166,85 @@ def test_latest_run_summary_and_dock_context_use_russian_status():
     context = json.loads(soup.select_one("[data-dock-context-data]").string)
     assert context["summary"].endswith("последний запуск: В очереди")
     assert "pending" not in soup.get_text()
+
+
+def test_run_history_shows_latest_three_and_toggles_remaining():
+    from app.web.task_progress import canonical_run_progress
+
+    tpl = _templates().get_template("web/_task_run_history.html")
+    three = [canonical_run_progress(_run("done", run_id=idx)) for idx in range(3, 0, -1)]
+    soup_three = BeautifulSoup(tpl.render(receipts=three), "html.parser")
+    assert len(soup_three.select(".task-run-card")) == 3
+    assert soup_three.select_one("[data-run-history-toggle]") is None
+    assert soup_three.select("[data-run-history-extra]") == []
+
+    five = [canonical_run_progress(_run("done", run_id=idx)) for idx in range(5, 0, -1)]
+    soup_five = BeautifulSoup(tpl.render(receipts=five), "html.parser")
+    cards = soup_five.select(".task-run-card")
+    assert len(cards) == 5
+    assert [c.has_attr("hidden") for c in cards] == [False, False, False, True, True]
+    assert len(soup_five.select("[data-run-history-extra]")) == 2
+    toggle = soup_five.select_one("[data-run-history-toggle]")
+    assert toggle is not None
+    assert toggle["aria-expanded"] == "false"
+    assert "Показать остальные запуски (2)" in toggle.get_text()
+
+
+def test_browser_run_history_toggle_preserves_state_across_live_poll():
+    from pathlib import Path
+
+    from playwright.sync_api import sync_playwright
+
+    from app.web.task_progress import canonical_run_progress
+
+    ctx = _detail_ctx()
+    ctx["receipts"] = [canonical_run_progress(_run("pending", run_id=5))] + [
+        canonical_run_progress(_run("done", run_id=idx)) for idx in range(4, 0, -1)
+    ]
+    template = _templates()
+    html = template.get_template("web/task_hub_detail.html").render(**ctx)
+    done_receipts = [canonical_run_progress(_run("done", run_id=idx)) for idx in range(5, 0, -1)]
+    final_html = template.get_template("web/_task_run_history.html").render(receipts=done_receipts)
+    static = Path(__file__).resolve().parents[2] / "app" / "static"
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chromium")
+        page = browser.new_page(viewport={"width": 1280, "height": 1000})
+
+        def route(request):
+            path = request.request.url.split("http://task.test", 1)[-1].split("?", 1)[0]
+            if path.endswith("/run-history"):
+                request.fulfill(status=200, content_type="text/html", body=final_html)
+            elif path.startswith("/static/"):
+                asset = static / path[len("/static/") :]
+                request.fulfill(status=200, path=str(asset)) if asset.is_file() else request.fulfill(status=404)
+            elif path == "/web/tasks/9":
+                request.fulfill(status=200, content_type="text/html", body=html)
+            else:
+                request.fulfill(status=200, body="")
+
+        page.route("http://task.test/**", route)
+        page.goto("http://task.test/web/tasks/9")
+
+        history = page.locator("[data-task-run-history]")
+        toggle = history.locator("[data-run-history-toggle]")
+        assert history.locator(".task-run-card:visible").count() == 3
+        assert toggle.get_attribute("aria-expanded") == "false"
+        assert "Показать остальные запуски (2)" in toggle.inner_text()
+
+        toggle.click()
+        assert history.locator(".task-run-card:visible").count() == 5
+        assert toggle.get_attribute("aria-expanded") == "true"
+        assert "Скрыть остальные запуски" in toggle.inner_text()
+
+        page.wait_for_function("document.querySelector('[data-task-run-history] [data-live=\"false\"]')", timeout=12000)
+        assert history.locator(".task-run-card:visible").count() == 5
+        assert toggle.get_attribute("aria-expanded") == "true"
+        assert "Скрыть остальные запуски" in toggle.inner_text()
+
+        toggle.click()
+        assert history.locator(".task-run-card:visible").count() == 3
+        assert toggle.get_attribute("aria-expanded") == "false"
+        assert "Показать остальные запуски (2)" in toggle.inner_text()
+        page.close()
+        browser.close()

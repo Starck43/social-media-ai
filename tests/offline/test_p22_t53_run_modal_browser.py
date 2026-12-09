@@ -238,3 +238,13 @@ def test_terminal_admission_is_not_presented_as_running_when_the_status_poll_fai
     page.wait_for_function("document.querySelector('.task-run-modal-network') !== null")
     assert "Выполняется" not in page.locator("[data-task-row='1'] .task-hub-row-actions").inner_text()
     assert "Запустить" in page.locator("[data-task-row='1'] .task-hub-row-actions").inner_text()
+
+
+def test_non_structured_server_error_shows_http_code_and_recovery_hint(page):
+    page.evaluate("admissionError = {detail: [{msg: 'Field required'}]}")
+    submit(page, 1)
+    page.wait_for_function("document.querySelector('.task-run-modal-error') !== null")
+    error_text = page.locator("[data-task-run-modal-body] .task-run-modal-error").inner_text()
+    assert "Запуск не начат" in error_text
+    assert "Сервер ответил кодом 409." in error_text
+    assert "Обновите страницу и попробуйте снова." in error_text

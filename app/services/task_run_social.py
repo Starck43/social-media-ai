@@ -107,11 +107,15 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
                 collector_source.params = original_params
             if result is None or result.get("error"):
                 raise TaskStepUnavailable("social_collection_unavailable")
-            new_items = result.get("new_items")
+            # Honest "new" measure for the run card: rows actually staged by
+            # this run (eligible + deduped), not new_items — the latter
+            # counts fetched identities before the eligibility filter and
+            # can exceed the returned/processed count on a narrowed batch.
+            staged_items = result.get("staged")
             coverage.append(
                 {
                     "source_id": source.id,
-                    "new_items": new_items if type(new_items) is int and new_items >= 0 else None,
+                    "staged_items": staged_items if type(staged_items) is int and staged_items >= 0 else None,
                 }
             )
             if result.get("public_coverage_limited"):

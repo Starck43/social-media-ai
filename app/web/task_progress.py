@@ -170,9 +170,17 @@ def canonical_run_progress(run, job=None):
         if received_values and covered_values:
             phase["received"] = sum(received_values)
             phase["covered"] = sum(covered_values)
-        new_values = [entry["new_items"] for entry in coverage_entries if type(entry.get("new_items")) is int]
-        if new_values:
-            phase["new_received"] = sum(new_values)
+        done_entries = [entry for entry in coverage_entries if entry.get("status") == "done"]
+        staged_entries = [entry for entry in coverage_entries if "staged_items" in entry]
+        if (
+            done_entries
+            and len(staged_entries) == len(done_entries)
+            and all(
+                type(entry["staged_items"]) is int and 0 <= entry["staged_items"] <= 10**9
+                for entry in staged_entries
+            )
+        ):
+            phase["new_received"] = sum(entry["staged_items"] for entry in staged_entries)
         limit_codes = {
             code
             for entry in coverage_entries

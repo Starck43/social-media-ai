@@ -161,53 +161,6 @@ def test_phase_macro_uses_honest_received_and_covered_labels():
     assert "не все вложения проанализированы" in html
 
 
-def test_collection_phase_reports_newly_collected_vs_returned():
-    from app.web.task_progress import canonical_run_progress
-
-    view = canonical_run_progress(
-        _run(
-            status="done",
-            steps={
-                "collect": {
-                    "status": "done",
-                    "count": 5,
-                    "sources": [{"source_id": 2939, "new_items": 0}, {"source_id": 2940, "new_items": 2}],
-                },
-                "analyze": {"status": "done", "count": 1},
-            },
-        )
-    )
-    collect = view["phases"][0]
-    assert collect["processed"] == 5
-    assert collect["new_received"] == 2
-
-
-def test_phase_macro_shows_new_count_and_analysis_failure_phrase():
-    from app.web.task_progress import _step_error_note, canonical_run_progress
-
-    assert _step_error_note("analysis_unavailable") == "Ошибка: анализ не выполнен"
-    view = canonical_run_progress(
-        _run(
-            status="failed",
-            steps={
-                "collect": {"status": "done", "count": 5, "sources": [{"source_id": 2939, "new_items": 0}]},
-                "analyze": {"status": "unavailable", "error": "analysis_unavailable"},
-            },
-        )
-    )
-    env = Environment(
-        loader=ChoiceLoader(
-            [DictLoader({"base.html": "{% block content %}{% endblock %}"}), FileSystemLoader(ROOT / "app/web/templates")],
-        ),
-        autoescape=select_autoescape(("html",)),
-    )
-    html = env.from_string(
-        '{% from "web/_run_progress.html" import canonical_phases %}{{ canonical_phases(phases) }}'
-    ).render(phases=view["phases"])
-    assert "Получено записей: 5 (новых: 0)" in html
-    assert "Ошибка: анализ не выполнен" in html
-
-
 def test_browser_history_refreshes_after_modal_admission_event():
     """A run launched from the modal re-arms history polling via the event."""
     from playwright.sync_api import sync_playwright

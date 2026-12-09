@@ -1,0 +1,225 @@
+"""Digest control center against real PostgreSQL and HTTP/template routes."""
+
+import re
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+
+from app.core.access_catalog import workspace_grants
+from app.core.database import async_session_maker
+from app.core.hashing import get_password_hash
+from app.core.tenant_context import tenant_scope
+from app.main import create_application
+from app.models import AgentTask, AIAnalytics, DigestSubscription, DigestSubscriptionBatch, Job, TenantUser, User
+from app.models.planner import TaskRun
+from app.services.digest import subscriptions
+from app.services.planner.canonical_tasks import CreateTask, task_service
+from app.services.task_execution_plans import execution_plan_service
+from app.services.task_run_admission import task_run_service
+from app.types import ActionType
+from tests.jobs.test_p22_t03_execution_plan_db import _vk_collect
+
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+CSRF = re.compile(r'name="_csrf" value="([^"]+)"')
+
+
+@pytest.fixture(autouse=True)
+async def expire_audit(workspace):
+    yield
+    from app.models.managers.action_audit_event_manager import ActionAuditEventManager
+
+    for tenant in workspace.tenants:
+        with tenant_scope(tenant.id):
+            while await ActionAuditEventManager().delete_expired(now=datetime.now(timezone.utc) + timedelta(days=3660)):
+                pass
+
+
+async def prepare(workspace, sources, *, subscribe=True, title="Digest center task"):
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title=title))
+        revision = await execution_plan_service.publish(task.id, task.version, _vk_collect(sources[0]))
+        receipt = await task_run_service.admit_manual(
+            task.id, expected_revision=revision.revision, request_key="initial"
+        )
+        async with async_session_maker() as session, session.begin():
+            sub = await subscriptions.configure(session, task.id, "day", timezone_name="UTC") if subscribe else None
+            sid = sub.id if sub else None
+    async with async_session_maker() as session, session.begin():
+        row = AIAnalytics(tenant_id=workspace.tenants[0].id, source_id=sources[0], summary_data={"summary": title})
+        session.add(row)
+        await session.flush()
+        run = await session.get(TaskRun, receipt.run_id)
+        run.status = "done"
+        run.result = {"artifacts": {"analysis": [{"kind": "analysis", "id": row.id, "source_ids": [sources[0]]}]}}
+        await session.delete(await session.get(Job, receipt.job_id))
+    return SimpleNamespace(task=task, sid=sid, analysis_id=row.id)
+
+
+@pytest.fixture
+async def client(workspace):
+    async with async_session_maker() as session, session.begin():
+        stored = await session.get(User, workspace.user.id)
+        stored.hashed_password = get_password_hash("synthetic-password")
+    async with AsyncClient(
+        transport=ASGITransport(app=create_application()), base_url="http://testserver", follow_redirects=True
+    ) as client:
+        page = await client.get("/web/login")
+        response = await client.post(
+            "/web/login",
+            data={
+                "username": workspace.user.username,
+                "password": "synthetic-password",
+                "_csrf": CSRF.search(page.text)[1],
+            },
+        )
+        assert response.status_code == 200
+        page = await client.get("/web/digests")
+        token = CSRF.search(page.text)[1]
+        response = await client.post(
+            "/web/workspaces/select", data={"tenant_id": workspace.tenants[0].id, "_csrf": token}
+        )
+        assert response.status_code == 200
+        yield client
+
+
+async def token(client):
+    response = await client.get("/web/digests")
+    assert response.status_code == 200
+    return CSRF.search(response.text)[1]
+
+
+async def test_list_add_toggle_and_period_preserve_receipts(workspace, vk_sources, client):
+    prepared = await prepare(workspace, vk_sources, subscribe=False)
+    empty = await client.get("/web/digests")
+    assert "Рассылок пока нет" in empty.text and prepared.task.title in empty.text
+    response = await client.post(
+        "/web/digests/subscriptions", data={"task_id": prepared.task.id, "period": "week", "_csrf": await token(client)}
+    )
+    assert response.status_code == 200 and "по понедельникам в 09:00" in response.text
+    async with async_session_maker() as session, session.begin():
+        sub = await session.scalar(select(DigestSubscription).where(DigestSubscription.task_id == prepared.task.id))
+        sid, schedule_id = sub.id, sub.schedule_id
+        sub.last_analysis_id = prepared.analysis_id
+        sub.last_sent_at = datetime.now(timezone.utc)
+        session.add(
+            DigestSubscriptionBatch(
+                tenant_id=workspace.tenants[0].id,
+                subscription_id=sid,
+                period_start=datetime.now().date(),
+                period_end=datetime.now().date(),
+                analysis_ids=[prepared.analysis_id],
+                status="sent",
+            )
+        )
+    response = await client.post(
+        f"/web/digests/subscriptions/{sid}/toggle", data={"enabled": "0", "_csrf": await token(client)}
+    )
+    assert response.status_code == 200 and "Выключена" in response.text
+    response = await client.post(
+        f"/web/digests/subscriptions/{sid}/edit", data={"period": "month", "_csrf": await token(client)}
+    )
+    assert response.status_code == 200 and "1-го числа в 09:00" in response.text
+    async with async_session_maker() as session:
+        sub = await session.get(DigestSubscription, sid)
+        schedule = await session.get(AgentTask, schedule_id)
+        assert sub.period == "month" and not sub.is_active
+        assert sub.last_analysis_id == prepared.analysis_id and sub.last_sent_at
+        assert schedule.cron_expr == subscriptions.PRESETS["month"] and schedule.next_run_at is None
+        assert (
+            len(
+                list(
+                    await session.scalars(
+                        select(DigestSubscriptionBatch).where(DigestSubscriptionBatch.subscription_id == sid)
+                    )
+                )
+            )
+            == 1
+        )
+    response = await client.post(
+        f"/web/digests/subscriptions/{sid}/toggle", data={"enabled": "1", "_csrf": await token(client)}
+    )
+    assert response.status_code == 200 and "Активна" in response.text
+    preview = await client.get(f"/web/digests/preview?subscription_id={sid}")
+    assert "Нет новых доступных анализов" in preview.text
+
+
+async def test_preview_and_send_are_task_scoped_and_queue_is_coalesced(workspace, vk_sources, client):
+    own = await prepare(workspace, vk_sources, title="Included analysis")
+    other = await prepare(workspace, vk_sources, title="Excluded analysis")
+    response = await client.get(f"/web/digests/preview?subscription_id={own.sid}")
+    assert response.status_code == 200
+    from bs4 import BeautifulSoup
+
+    preview = (
+        BeautifulSoup(response.text, "html.parser").find("section", attrs={"aria-label": "Предпросмотр"}).get_text()
+    )
+    assert "Included analysis" in preview and "Excluded analysis" not in preview
+    for _ in range(2):
+        response = await client.post(
+            "/web/digests/send-now", data={"subscription_id": own.sid, "_csrf": await token(client)}
+        )
+        assert response.status_code == 200
+    async with async_session_maker() as session:
+        own_sub = await session.get(DigestSubscription, own.sid)
+        jobs = list(await session.scalars(select(Job).where(Job.tenant_id == workspace.tenants[0].id)))
+        assert len(jobs) == 1 and jobs[0].agent_task_id == own_sub.schedule_id
+        assert jobs[0].job_type == subscriptions.JOB_TYPE and jobs[0].initiated_by_user_id == workspace.user.id
+        assert own_sub.last_sent_at is None
+        assert not list(await session.scalars(select(DigestSubscriptionBatch)))
+
+
+async def test_foreign_workspace_subscription_is_hidden_and_refused(workspace, vk_sources, client):
+    prepared = await prepare(workspace, vk_sources)
+    csrf = await token(client)
+    response = await client.post("/web/workspaces/select", data={"tenant_id": workspace.tenants[1].id, "_csrf": csrf})
+    assert response.status_code == 200
+    page = await client.get("/web/digests")
+    assert prepared.task.title not in page.text
+    for method, path, data in [
+        ("GET", f"/web/digests/preview?subscription_id={prepared.sid}", None),
+        ("POST", f"/web/digests/subscriptions/{prepared.sid}/toggle", {"enabled": "0"}),
+        ("POST", f"/web/digests/subscriptions/{prepared.sid}/edit", {"period": "month"}),
+        ("POST", "/web/digests/send-now", {"subscription_id": prepared.sid}),
+        ("POST", "/web/digests/subscriptions", {"task_id": prepared.task.id, "period": "week"}),
+    ]:
+        response = await client.request(method, path, data={**data, "_csrf": await token(client)} if data else None)
+        assert response.status_code == 404
+
+
+async def test_create_permission_revoked_but_view_remains(workspace, vk_sources):
+    prepared = await prepare(workspace, vk_sources)
+    from fastapi import HTTPException
+
+    from app.web.digests import _identity
+
+    with workspace.scope(grants=workspace_grants("owner") - {("digestrun", ActionType.VIEW)}):
+        async with async_session_maker() as session:
+            with pytest.raises(HTTPException) as error:
+                await _identity(session)
+            assert error.value.status_code == 403
+    with workspace.scope(grants=workspace_grants("owner") - {("digestrun", ActionType.CREATE)}):
+        async with async_session_maker() as session, session.begin():
+            with pytest.raises(PermissionError):
+                await subscriptions.configure(session, prepared.task.id, "month", timezone_name="UTC")
+
+
+async def test_no_result_task_and_duplicate_subscription_are_refused(workspace, vk_sources, client):
+    with workspace.scope():
+        empty = await task_service.create(CreateTask(title="No results task"))
+    response = await client.post(
+        "/web/digests/subscriptions", data={"task_id": empty.id, "period": "day", "_csrf": await token(client)}
+    )
+    assert response.status_code == 422
+    prepared = await prepare(workspace, vk_sources)
+    response = await client.post(
+        "/web/digests/subscriptions", data={"task_id": prepared.task.id, "period": "day", "_csrf": await token(client)}
+    )
+    assert response.status_code == 409
+    response = await client.post(
+        f"/web/digests/subscriptions/{prepared.sid}/toggle", data={"enabled": "0", "_csrf": "bad-token"}
+    )
+    assert response.status_code == 403

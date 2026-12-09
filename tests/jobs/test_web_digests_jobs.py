@@ -200,7 +200,7 @@ async def _as_admin_plus(user: User) -> User:
 # ── /digests ───────────────────────────────────────────────────────────
 
 
-async def test_digest_history_shows_runs_and_cost_for_the_workspace() -> None:
+async def test_digest_center_hides_unlinked_workspace_runs() -> None:
     owner: User | None = None
     try:
         async with await _client() as client:
@@ -211,9 +211,9 @@ async def test_digest_history_shows_runs_and_cost_for_the_workspace() -> None:
             page = await client.get("/digests")
             assert page.status_code == 200
             assert "Рассылки" in page.text
-            # The run's LLM cost is summed for the header — the page reports spend.
-            assert "0.02" in page.text
-            assert "Дайджестов ещё не было" not in page.text
+            # Unlinked legacy runs cannot be attributed to an authorized task.
+            assert "0.02" not in page.text
+            assert "Отправок ещё не было" in page.text
     finally:
         await _cleanup(owner)
 
@@ -231,22 +231,19 @@ async def test_digest_history_does_not_leak_another_workspace() -> None:
             page = await mine.get("/digests")
             assert page.status_code == 200
             # The other workspace has a real `sent` run; it must not appear here.
-            assert "Дайджестов ещё не было" in page.text
+            assert "Отправок ещё не было" in page.text
     finally:
         await _cleanup(other, owner)
 
 
-async def test_preview_renders_without_publishing_or_summarising() -> None:
+async def test_preview_without_subscription_is_rejected_without_writes() -> None:
     owner: User | None = None
     try:
         async with await _client() as client:
             owner, tenant_id = await _register(client, "DigPrev")
 
             page = await client.get("/digests/preview?period=week")
-            assert page.status_code == 200
-            assert "Предпросмотр" in page.text
-            # The label that keeps a preview from being mistaken for delivery.
-            assert "без AI-сводки" in page.text
+            assert page.status_code == 422
 
             with tenant_scope(bypass=True):
                 runs = list(await DigestRun.objects.filter(tenant_id=tenant_id))
@@ -255,13 +252,13 @@ async def test_preview_renders_without_publishing_or_summarising() -> None:
         await _cleanup(owner)
 
 
-async def test_unknown_preview_period_degrades_to_day() -> None:
+async def test_workspace_preview_cannot_bypass_subscription_selection() -> None:
     owner: User | None = None
     try:
         async with await _client() as client:
             owner, _ = await _register(client, "DigPeriod")
             resp = await client.get("/digests/preview?period=../../etc")
-            assert resp.status_code == 200
+            assert resp.status_code == 422
     finally:
         await _cleanup(owner)
 
@@ -285,8 +282,7 @@ async def test_read_only_member_cannot_send_a_digest() -> None:
             # The button is not the check: a crafted POST is refused and publishes nothing.
             token = CSRF_RE.search(page.text).group(1)
             resp = await client.post("/digests/send-now", data={"period": "day", "_csrf": token})
-            assert resp.status_code == 200
-            assert DENIED in resp.text
+            assert resp.status_code == 403
             with tenant_scope(bypass=True):
                 assert list(await DigestRun.objects.filter(tenant_id=tenant_id)) == []
     finally:

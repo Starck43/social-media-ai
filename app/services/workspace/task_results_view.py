@@ -1,0 +1,695 @@
+"""Permission-scoped results view for tasks: conclusions, raw collected posts, and extensible sections."""
+
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, time, timezone
+from typing import Any
+from urllib.parse import quote
+
+from sqlalchemy import select
+
+from app.core.database import async_session_maker
+from app.core.permissions import get_current_user, has_permission
+from app.core.pii import PIIError, decrypt_pii
+from app.integrations.catalog.task_capabilities import ResourceKind
+from app.integrations.task_resources import ResolutionIssue
+from app.models import AgentScenario, AIAnalytics, CollectedItem, DigestRun, Platform, Source, TaskRun
+from app.models.planner.execution_plan import TaskPlanRevision
+from app.services.ai.analysis_render import (
+    backfill_evidence_from_collected,
+    collected_item_to_evidence,
+    render_analysis,
+)
+from app.services.execution_plan_contracts import ExecutionPlanError, parse_execution_plan
+from app.services.planner.canonical_tasks import task_service
+from app.services.task_chat import _latest_definition, _may_view_scenario
+from app.services.task_execution_plans import _permits, _resolve, admitted_selection
+from app.services.workspace.task_hub import _labels, may_edit_plan
+from app.types import ActionType
+from app.utils.date_parsing import universal_date_parser
+from app.utils.enum_helpers import get_enum_value
+
+_PLATFORM_LABELS = {
+    "vk": "VK",
+    "vkontakte": "VK",
+    "telegram": "Telegram",
+    "max": "MAX",
+}
+
+_MODE_LABELS = {
+    "analysis": "Анализ по сценарию",
+    "collection": "Только сбор публикаций",
+    "correspondence": "Переписка",
+    "empty": "Результаты задачи",
+}
+
+
+def _platform_label(raw_value: Any) -> str | None:
+    if not raw_value:
+        return None
+    val = get_enum_value(raw_value)
+    text = str(val).strip()
+    if not text:
+        return None
+    return _PLATFORM_LABELS.get(text.casefold(), text)
+
+
+def _utc_sort_dt(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    if isinstance(value, date):
+        return datetime.combine(value, time.min, tzinfo=timezone.utc)
+    if isinstance(value, str) and value.strip():
+        parsed = universal_date_parser(value.strip())
+        if parsed is not None:
+            return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+    return datetime.min.replace(tzinfo=timezone.utc)
+
+
+def _evidence_dedup_keys(ev: dict[str, Any]) -> list[tuple[Any, ...]]:
+    sid = ev.get("source_id")
+    keys: list[tuple[Any, ...]] = []
+    chash = ev.get("content_hash")
+    if isinstance(chash, str) and chash:
+        keys.append((sid, "hash", chash))
+    ext = ev.get("external_id")
+    if isinstance(ext, str) and ext:
+        keys.append((sid, "ext", ext))
+    url = ev.get("permalink")
+    if isinstance(url, str) and url:
+        keys.append((sid, "url", url))
+    return keys
+
+
+def _enrich_post_evidence_entry(
+    ev: dict[str, Any],
+    *,
+    source_name: str | None = None,
+    platform_label: str | None = None,
+) -> dict[str, Any]:
+    if ev.get("published_at") and not ev.get("published_dt"):
+        parsed = universal_date_parser(ev["published_at"])
+        if parsed is not None:
+            ev["published_dt"] = parsed
+    if source_name and not ev.get("source_name"):
+        ev["source_name"] = source_name
+    if platform_label and not ev.get("platform"):
+        ev["platform"] = platform_label
+    return ev
+
+
+async def _run_allowed_sources(
+    session,
+    run: TaskRun,
+    identity: tuple,
+    cache: dict[tuple[str, str, int], bool],
+) -> set[int]:
+    if not _permits(identity, "source", ActionType.VIEW):
+        return set()
+    try:
+        snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
+        plan = parse_execution_plan(json.dumps(snapshot["plan"], ensure_ascii=False, separators=(",", ":")))
+    except (PIIError, ExecutionPlanError, ValueError, KeyError, TypeError):
+        return set()
+
+    allowed: set[int] = set()
+
+    async def check(capability_id: str, selection) -> bool:
+        key = (str(capability_id), str(selection.kind.value), int(selection.resource_id))
+        if key not in cache:
+            resolved = await _resolve(session, identity, capability_id, selection)
+            cache[key] = not isinstance(resolved, ResolutionIssue)
+        return cache[key]
+
+    for binding in plan.bindings:
+        selection = binding.selection()
+        if selection.kind != ResourceKind.SOCIAL_SOURCE:
+            continue
+        if await check(binding.capability, selection):
+            allowed.add(binding.resource_id)
+
+    for item in snapshot.get("resources", []):
+        selection = admitted_selection(item["selection"])
+        if selection.kind != ResourceKind.SOCIAL_SOURCE:
+            continue
+        if await check(item["capability_id"], selection):
+            allowed.add(selection.resource_id)
+
+    return allowed
+
+
+async def _task_plan_summary(session, identity: tuple, row) -> dict[str, Any]:
+    stored = await session.scalar(
+        select(TaskPlanRevision)
+        .where(TaskPlanRevision.tenant_id == row.tenant_id, TaskPlanRevision.task_id == row.id)
+        .order_by(TaskPlanRevision.revision.desc())
+        .limit(1)
+    )
+    if stored is None:
+        return {
+            "has_scenario": False,
+            "is_collect_only": False,
+            "is_correspondence": False,
+            "scenario_name": "",
+            "run_revision": None,
+        }
+
+    may_view_scenario = _may_view_scenario(identity[2]) and has_permission(
+        get_current_user(), "agentscenario", ActionType.VIEW
+    )
+    try:
+        plan, methodology = _latest_definition(stored)
+        scenario_steps = [step for step in plan.steps if step.scenario_id is not None]
+    except (ExecutionPlanError, PIIError, ValueError, KeyError, TypeError):
+        return {
+            "has_scenario": True,
+            "is_collect_only": False,
+            "is_correspondence": False,
+            "scenario_name": "",
+            "run_revision": None,
+        }
+
+    has_scenario = bool(scenario_steps)
+    is_collect_only = bool(
+        plan.steps and not scenario_steps and any(step.operation == "social.collect" for step in plan.steps)
+    )
+    is_correspondence = bool(
+        plan.steps and any(step.operation.startswith(("mail.", "messages.")) for step in plan.steps)
+    )
+    run_revision = int(stored.revision) if getattr(stored, "revision", None) and plan.steps else None
+    scenario_name = "Только собрать публикации" if is_collect_only else ""
+
+    if scenario_steps and may_view_scenario:
+        last_step = scenario_steps[-1]
+        ref_id = int(last_step.scenario_id)
+        snapshot = (methodology.get("scenarios") or {}).get(str(ref_id)) or {}
+        fallback = str(snapshot.get("name") or last_step.name or "")
+        sc_name = await session.scalar(
+            select(AgentScenario.name).where(
+                AgentScenario.tenant_id == identity[0],
+                AgentScenario.id == ref_id,
+            )
+        )
+        scenario_name = str(sc_name or fallback)
+
+    return {
+        "has_scenario": has_scenario,
+        "is_collect_only": is_collect_only,
+        "is_correspondence": is_correspondence,
+        "scenario_name": scenario_name,
+        "run_revision": run_revision,
+    }
+
+
+async def build_task_results_payload(
+    session,
+    identity: tuple,
+    row,
+    *,
+    sort: str = "asc",
+    can_edit: bool | None = None,
+) -> dict[str, Any]:
+    """Build the permission-checked task results projection using an active DB session."""
+    (item,) = await task_service.project_for_actor([row], session, identity, authoritative=True)
+    sort_mode = "desc" if sort == "desc" else "asc"
+    reverse_order = sort_mode == "desc"
+
+    plan_info = await _task_plan_summary(session, identity, row)
+    if can_edit is None:
+        can_edit = await may_edit_plan(session, row, identity)
+
+    runs = list(
+        await session.scalars(
+            select(TaskRun)
+            .where(
+                TaskRun.tenant_id == row.tenant_id,
+                TaskRun.task_id == row.id,
+                TaskRun.admitted_inputs_encrypted != "",
+            )
+            .order_by(TaskRun.effective_at.asc(), TaskRun.id.asc())
+        )
+    )
+
+    can_view_source = _permits(identity, "source", ActionType.VIEW)
+    can_view_analytics = _permits(identity, "aianalytics", ActionType.VIEW)
+    can_view_digest = _permits(identity, "digestrun", ActionType.VIEW)
+
+    resolution_cache: dict[tuple[str, str, int], bool] = {}
+    has_denied_artifacts = False
+    allowed_all_sources: set[int] = set()
+
+    analysis_refs: list[tuple[TaskRun, int, set[int]]] = []
+    digest_refs: list[tuple[TaskRun, int, set[int]]] = []
+    collected_refs: list[tuple[TaskRun, int, set[int]]] = []
+    correspondence_refs: list[dict[str, Any]] = []
+
+    for run in runs:
+        allowed_run_sources = await _run_allowed_sources(session, run, identity, resolution_cache)
+        allowed_all_sources.update(allowed_run_sources)
+        artifacts = (run.result or {}).get("artifacts") or {}
+        if not isinstance(artifacts, dict):
+            continue
+        for references in artifacts.values():
+            if not isinstance(references, list):
+                continue
+            for ref in references:
+                if not isinstance(ref, dict):
+                    continue
+                kind = ref.get("kind")
+                if kind == "message_group":
+                    msg_ids = ref.get("message_ids") if isinstance(ref.get("message_ids"), list) else []
+                    correspondence_refs.append(
+                        {
+                            "run_id": run.id,
+                            "run_effective_at": run.effective_at,
+                            "message_count": len(msg_ids),
+                        }
+                    )
+                    continue
+                raw_source_ids = ref.get("source_ids")
+                source_ids = (
+                    {sid for sid in raw_source_ids if type(sid) is int} if isinstance(raw_source_ids, list) else set()
+                )
+                ref_id = ref.get("id")
+                if type(ref_id) is not int or not source_ids or not source_ids.issubset(allowed_run_sources):
+                    has_denied_artifacts = True
+                    continue
+                if kind == "analysis":
+                    if not can_view_analytics:
+                        has_denied_artifacts = True
+                        continue
+                    analysis_refs.append((run, ref_id, source_ids))
+                elif kind == "digest":
+                    if not can_view_digest:
+                        has_denied_artifacts = True
+                        continue
+                    digest_refs.append((run, ref_id, source_ids))
+                elif kind == "collected":
+                    if not can_view_source:
+                        has_denied_artifacts = True
+                        continue
+                    collected_refs.append((run, ref_id, source_ids))
+
+    analytics_rows_by_id: dict[int, AIAnalytics] = {}
+    if analysis_refs and allowed_all_sources:
+        a_ids = tuple({ref_id for _, ref_id, _ in analysis_refs})
+        rows_iter = await session.scalars(
+            select(AIAnalytics).where(
+                AIAnalytics.tenant_id == identity[0],
+                AIAnalytics.id.in_(a_ids),
+                AIAnalytics.source_id.in_(tuple(allowed_all_sources)),
+            )
+        )
+        for a_row in rows_iter:
+            analytics_rows_by_id[a_row.id] = a_row
+
+    digest_rows_by_id: dict[int, DigestRun] = {}
+    if digest_refs:
+        d_ids = tuple({ref_id for _, ref_id, _ in digest_refs})
+        rows_iter = await session.scalars(
+            select(DigestRun).where(
+                DigestRun.tenant_id == identity[0],
+                DigestRun.id.in_(d_ids),
+            )
+        )
+        for d_row in rows_iter:
+            digest_rows_by_id[d_row.id] = d_row
+
+    collected_rows_by_id: dict[int, CollectedItem] = {}
+    if collected_refs and allowed_all_sources:
+        c_ids = tuple({ref_id for _, ref_id, _ in collected_refs})
+        rows_iter = await session.scalars(
+            select(CollectedItem).where(
+                CollectedItem.tenant_id == identity[0],
+                CollectedItem.id.in_(c_ids),
+                CollectedItem.source_id.in_(tuple(allowed_all_sources)),
+            )
+        )
+        for c_row in rows_iter:
+            collected_rows_by_id[c_row.id] = c_row
+
+    # Also resolve any missing evidence items by content_hash for stored analyses
+    missing_hashes: set[str] = set()
+    missing_sources: set[int] = set()
+    known_hash_keys = {
+        (c_row.source_id, c_row.content_hash) for c_row in collected_rows_by_id.values() if c_row.content_hash
+    }
+    pre_rendered: dict[int, dict[str, Any]] = {}
+    for a_id, a_row in analytics_rows_by_id.items():
+        display = render_analysis(a_row.summary_data)
+        pre_rendered[a_id] = display
+        for ev in display.get("post_evidence") or []:
+            chash = ev.get("content_hash") if isinstance(ev, dict) else None
+            sid = ev.get("source_id") if isinstance(ev, dict) and type(ev.get("source_id")) is int else a_row.source_id
+            if isinstance(chash, str) and chash and (sid, chash) not in known_hash_keys and sid in allowed_all_sources:
+                missing_hashes.add(chash)
+                missing_sources.add(sid)
+
+    extra_collected_by_key: dict[tuple[int, str], CollectedItem] = {}
+    if missing_hashes and missing_sources:
+        extra_rows = await session.scalars(
+            select(CollectedItem).where(
+                CollectedItem.tenant_id == identity[0],
+                CollectedItem.source_id.in_(tuple(missing_sources)),
+                CollectedItem.content_hash.in_(tuple(missing_hashes)),
+            )
+        )
+        for c_row in extra_rows:
+            if c_row.content_hash:
+                extra_collected_by_key.setdefault((c_row.source_id, c_row.content_hash), c_row)
+
+    # Load source + platform display info for all referenced sources
+    needed_source_ids = set(allowed_all_sources)
+    needed_source_ids.update(a_row.source_id for a_row in analytics_rows_by_id.values())
+    needed_source_ids.update(c_row.source_id for c_row in collected_rows_by_id.values())
+    source_meta: dict[int, dict[str, Any]] = {}
+    if needed_source_ids:
+        src_rows = list(
+            await session.scalars(
+                select(Source).where(
+                    Source.tenant_id == identity[0],
+                    Source.id.in_(tuple(needed_source_ids)),
+                )
+            )
+        )
+        platform_ids = {s.platform_id for s in src_rows if getattr(s, "platform_id", None) is not None}
+        platforms_by_id: dict[int, Platform] = {}
+        if platform_ids:
+            for plat in await session.scalars(select(Platform).where(Platform.id.in_(tuple(platform_ids)))):
+                platforms_by_id[plat.id] = plat
+        for src in src_rows:
+            plat = platforms_by_id.get(src.platform_id)
+            plat_type = str(get_enum_value(plat.platform_type)).casefold() if plat is not None else ""
+            source_meta[src.id] = {
+                "name": src.name,
+                "platform_label": _platform_label(plat.platform_type if plat is not None else None)
+                or (plat.name if plat is not None else None),
+                "vk_reactions": plat_type in ("vk", "vkontakte"),
+            }
+
+    run_collected: dict[int, list[CollectedItem]] = {}
+    collected_item_run_meta: dict[int, tuple[int, datetime | None]] = {}
+    for run, ref_id, source_ids in collected_refs:
+        c_row = collected_rows_by_id.get(ref_id)
+        if c_row is None or c_row.source_id not in source_ids:
+            continue
+        run_collected.setdefault(run.id, []).append(c_row)
+        collected_item_run_meta[c_row.id] = (run.id, run.effective_at)
+
+    used_collected_ids: set[int] = set()
+    conclusions: list[dict[str, Any]] = []
+    seen_analysis_ids: set[int] = set()
+
+    for run, ref_id, source_ids in analysis_refs:
+        if ref_id in seen_analysis_ids:
+            continue
+        a_row = analytics_rows_by_id.get(ref_id)
+        if a_row is None or a_row.source_id not in source_ids:
+            continue
+        seen_analysis_ids.add(ref_id)
+
+        s_info = source_meta.get(a_row.source_id, {})
+        source_name = s_info.get("name")
+        display = render_analysis(a_row.summary_data, source_name=source_name)
+        evidence_list = list(display.get("post_evidence") or [])
+
+        run_items_for_source = [c_row for c_row in run_collected.get(run.id, []) if c_row.source_id == a_row.source_id]
+        candidate_items = list(run_items_for_source)
+        seen_candidate_ids = {c_row.id for c_row in candidate_items}
+        for ev in evidence_list:
+            chash = ev.get("content_hash") if isinstance(ev, dict) else None
+            if isinstance(chash, str) and chash:
+                extra = extra_collected_by_key.get((a_row.source_id, chash))
+                if extra is not None and extra.id not in seen_candidate_ids:
+                    candidate_items.append(extra)
+                    seen_candidate_ids.add(extra.id)
+
+        backfill_evidence_from_collected(evidence_list, candidate_items)
+
+        raw_posts: list[dict[str, Any]] = []
+        seen_post_keys: set[tuple[Any, ...]] = set()
+        platform_lbl = s_info.get("platform_label") or _platform_label(display["source_metadata"].get("platform"))
+
+        for ev in evidence_list:
+            if not isinstance(ev, dict):
+                continue
+            item_copy = dict(ev)
+            _enrich_post_evidence_entry(item_copy, source_name=source_name, platform_label=platform_lbl)
+            raw_posts.append(item_copy)
+            seen_post_keys.update(_evidence_dedup_keys(item_copy))
+
+        candidate_by_hash = {c.content_hash: c.id for c in candidate_items if getattr(c, "content_hash", None)}
+        candidate_by_ext = {
+            str(c.external_id): c.id for c in candidate_items if getattr(c, "external_id", None) is not None
+        }
+        for ev in raw_posts:
+            if ev.get("content_hash") in candidate_by_hash:
+                used_collected_ids.add(candidate_by_hash[ev["content_hash"]])
+            elif ev.get("external_id") in candidate_by_ext:
+                used_collected_ids.add(candidate_by_ext[ev["external_id"]])
+
+        for c_row in run_items_for_source:
+            used_collected_ids.add(c_row.id)
+            projected = collected_item_to_evidence(
+                c_row,
+                source_name=source_name,
+                platform=platform_lbl,
+            )
+            keys = _evidence_dedup_keys(projected)
+            if keys and any(k in seen_post_keys for k in keys):
+                continue
+            raw_posts.append(projected)
+            seen_post_keys.update(keys)
+
+        raw_posts.sort(
+            key=lambda p: (
+                _utc_sort_dt(p.get("published_dt") or p.get("published_at") or run.effective_at),
+                str(p.get("external_id") or p.get("id") or ""),
+            ),
+            reverse=reverse_order,
+        )
+
+        analyzed_at = (
+            universal_date_parser(display["analysis_metadata"].get("analysis_timestamp"))
+            or getattr(a_row, "created_at", None)
+            or run.effective_at
+        )
+        return_target = f"/web/tasks/{row.id}/results"
+        analytics_url = f"/web/analytics/{a_row.id}?return_to={quote(return_target, safe='')}"
+        sort_dt = _utc_sort_dt(analyzed_at or run.effective_at or a_row.analysis_date)
+
+        conclusions.append(
+            {
+                "kind": "analysis",
+                "id": a_row.id,
+                "run_id": run.id,
+                "run_effective_at": run.effective_at,
+                "analysis_date": a_row.analysis_date,
+                "analyzed_at": analyzed_at,
+                "window_start": universal_date_parser(display["content_window_start"]),
+                "window_end": universal_date_parser(display["content_window_end"]),
+                "source_id": a_row.source_id,
+                "source_name": source_name
+                or display["source_metadata"].get("source_name")
+                or f"Источник #{a_row.source_id}",
+                "platform_label": platform_lbl or "Не сохранена",
+                "vk_reactions": bool(s_info.get("vk_reactions")),
+                "display": display,
+                "display_title": display["display_title"],
+                "analysis_summary": display["analysis_summary"],
+                "sentiment": display["sentiment"],
+                "overall_mood": display["overall_mood"],
+                "main_topics": display["main_topics"],
+                "highlights": display["highlights"],
+                "coverage": display["coverage"],
+                "content_statistics": display["content_statistics"],
+                "metrics_legacy": display["metrics_legacy"],
+                "analytics_url": analytics_url,
+                "raw_posts": raw_posts,
+                "raw_posts_count": len(raw_posts),
+                "_sort_dt": sort_dt,
+            }
+        )
+
+    conclusions.sort(key=lambda c: (c["_sort_dt"], c["id"]), reverse=reverse_order)
+
+    digests: list[dict[str, Any]] = []
+    seen_digest_ids: set[int] = set()
+    for run, ref_id, source_ids in digest_refs:
+        if ref_id in seen_digest_ids:
+            continue
+        d_row = digest_rows_by_id.get(ref_id)
+        if d_row is None:
+            continue
+        seen_digest_ids.add(ref_id)
+        digest_items = [c_row for c_row in run_collected.get(run.id, []) if c_row.source_id in source_ids]
+        raw_digest_posts = []
+        for c_row in digest_items:
+            used_collected_ids.add(c_row.id)
+            s_info = source_meta.get(c_row.source_id, {})
+            raw_digest_posts.append(
+                collected_item_to_evidence(
+                    c_row,
+                    source_name=s_info.get("name"),
+                    platform=s_info.get("platform_label"),
+                )
+            )
+        raw_digest_posts.sort(
+            key=lambda p: (_utc_sort_dt(p.get("published_dt") or p.get("published_at")), str(p.get("id") or "")),
+            reverse=reverse_order,
+        )
+        sort_dt = _utc_sort_dt(run.effective_at or getattr(d_row, "created_at", None) or d_row.period_end)
+        digests.append(
+            {
+                "kind": "digest",
+                "id": d_row.id,
+                "run_id": run.id,
+                "run_effective_at": run.effective_at,
+                "period": d_row.period,
+                "period_start": d_row.period_start,
+                "period_end": d_row.period_end,
+                "channel": d_row.channel,
+                "status": d_row.status,
+                "content": d_row.content or "",
+                "raw_posts": raw_digest_posts,
+                "raw_posts_count": len(raw_digest_posts),
+                "_sort_dt": sort_dt,
+            }
+        )
+    digests.sort(key=lambda d: (d["_sort_dt"], d["id"]), reverse=reverse_order)
+
+    collected_items: list[dict[str, Any]] = []
+    for c_row in collected_rows_by_id.values():
+        s_info = source_meta.get(c_row.source_id, {})
+        run_id_val, run_eff_at = collected_item_run_meta.get(c_row.id, (getattr(c_row, "run_id", None), None))
+        projected = collected_item_to_evidence(
+            c_row,
+            source_name=s_info.get("name"),
+            platform=s_info.get("platform_label"),
+        )
+        projected["run_id"] = run_id_val
+        projected["run_effective_at"] = run_eff_at
+        projected["_sort_dt"] = _utc_sort_dt(
+            projected.get("published_dt")
+            or projected.get("published_at")
+            or getattr(c_row, "created_at", None)
+            or run_eff_at
+        )
+        collected_items.append(projected)
+
+    collected_items.sort(key=lambda p: (p["_sort_dt"], int(p.get("id") or 0)), reverse=reverse_order)
+    unanalyzed_items = [ev for ev in collected_items if ev.get("id") not in used_collected_ids]
+
+    if plan_info["has_scenario"]:
+        mode = "analysis"
+    elif plan_info["is_collect_only"]:
+        mode = "collection"
+    elif conclusions or digests:
+        mode = "analysis"
+    elif collected_items:
+        mode = "collection"
+    elif plan_info["is_correspondence"] or correspondence_refs:
+        mode = "correspondence"
+    else:
+        mode = "empty"
+
+    sections: list[dict[str, Any]] = []
+    if mode == "analysis":
+        if conclusions:
+            sections.append(
+                {
+                    "kind": "social_conclusions",
+                    "title": "Выводы агента",
+                    "items": conclusions,
+                }
+            )
+        if digests:
+            sections.append(
+                {
+                    "kind": "social_digests",
+                    "title": "Сводные дайджесты",
+                    "items": digests,
+                }
+            )
+        if unanalyzed_items:
+            sections.append(
+                {
+                    "kind": "social_unanalyzed",
+                    "title": "Собранные публикации без анализа",
+                    "items": unanalyzed_items,
+                }
+            )
+    elif mode == "collection":
+        if collected_items:
+            sections.append(
+                {
+                    "kind": "social_collection",
+                    "title": "Собранные публикации",
+                    "items": collected_items,
+                }
+            )
+        if conclusions:
+            sections.append(
+                {
+                    "kind": "social_conclusions",
+                    "title": "Сохранённые выводы",
+                    "items": conclusions,
+                }
+            )
+    elif mode == "correspondence":
+        sections.append(
+            {
+                "kind": "correspondence",
+                "title": "Переписка",
+                "items": correspondence_refs,
+            }
+        )
+
+    platform_labels: list[str] = []
+    source_names: list[str] = []
+    for meta in source_meta.values():
+        p_lbl = meta.get("platform_label")
+        s_name = meta.get("name")
+        if p_lbl and p_lbl not in platform_labels:
+            platform_labels.append(p_lbl)
+        if s_name and s_name not in source_names:
+            source_names.append(s_name)
+
+    last_run_at = runs[-1].effective_at if runs else None
+
+    return {
+        "task": {
+            **item.model_dump(),
+            **_labels(item),
+            "href": f"/web/tasks/{item.id}",
+            "edit_href": f"/web/tasks/{item.id}?edit=1#task-editor-summary",
+            "has_scenario": plan_info["has_scenario"],
+            "is_collect_only": plan_info["is_collect_only"],
+            "scenario_name": plan_info["scenario_name"],
+            "run_revision": plan_info["run_revision"],
+            "platform_label": ", ".join(platform_labels),
+            "source_names": source_names,
+            "can_edit": bool(can_edit),
+        },
+        "mode": mode,
+        "mode_label": _MODE_LABELS.get(mode, _MODE_LABELS["empty"]),
+        "sort": sort_mode,
+        "run_count": len(runs),
+        "last_run_at": last_run_at,
+        "has_denied_artifacts": has_denied_artifacts,
+        "conclusions": conclusions,
+        "digests": digests,
+        "collected_items": collected_items,
+        "unanalyzed_items": unanalyzed_items,
+        "correspondence_groups": correspondence_refs,
+        "sections": sections,
+    }
+
+
+async def task_results_payload(task_id: int, *, sort: str = "asc") -> dict[str, Any]:
+    """Load task and return its authorized results view."""
+    async with async_session_maker() as session, session.begin():
+        identity = await task_service.action_actor(session, ActionType.VIEW)
+        row = await task_service._task(session, task_id, identity)
+        return await build_task_results_payload(session, identity, row, sort=sort)

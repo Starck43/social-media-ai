@@ -1613,6 +1613,32 @@ async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
     return await _render_card(request, task_id, step="summary" if request.query_params.get("edit") == "1" else None)
 
 
+@router.get("/tasks/{task_id:int}/results", response_class=HTMLResponse)
+async def task_hub_results(
+    request: Request,
+    task_id: int = Path(gt=0),
+    partial: int = Query(0),
+    sort: Literal["asc", "desc"] = Query("asc"),
+):
+    from app.services.workspace.task_results_view import task_results_payload
+
+    try:
+        payload = await task_results_payload(task_id, sort=sort)
+    except PermissionError:
+        raise HTTPException(403, "Task results unavailable") from None
+    except (PlannerUnavailable, ValueError):
+        raise HTTPException(404, "Task unavailable") from None
+
+    template_name = "web/_task_results_content.html" if partial == 1 else "web/task_results_page.html"
+    return render(
+        request,
+        template_name,
+        section="tasks",
+        is_partial=(partial == 1),
+        **payload,
+    )
+
+
 async def _can_assist():
     from app.services.task_chat import task_chat_service
 

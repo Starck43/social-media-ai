@@ -148,6 +148,10 @@ async def test_task_results_db_scenario_projection_chronological_and_permissions
 
     plan = {
         "version": 1,
+        # This test inserts completed artifacts directly to exercise read
+        # projection. Keep admission dry-run so it tests neither included-tariff
+        # entitlement nor personal-model payer authorization.
+        "dry_run": True,
         "bindings": [
             {"name": "vk", "capability": "vk.posts.read", "resource_id": own_source, "vk_access": {"mode": "api"}}
         ],

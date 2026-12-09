@@ -31,9 +31,9 @@ missing work, not a branch you built yourself.
   multi-day fork: it inherits a huge context and an inflated token counter.
 - Read `git diff --stat` first, then only the changed hunks and their direct
   call sites. Never `cat` a whole subsystem or a whole template directory.
-- Preflight the reviewer route once before spawning: `perch status`, `free-pi`
-  availability/model ID, and the native `auditor` ID. A route that costs a child
-  a turn to discover it is unavailable is a wasted child.
+- Preflight the reviewer route once before spawning: `free-pi`
+  availability/model ID, `perch status`, and the native `auditor` ID. A route
+  that costs a child a turn to discover it is unavailable is a wasted child.
 - Use at most one reviewer child per candidate. Send one blocking call with a
   timeout; no input-polling loops. Stop every child as soon as the verdict no
   longer depends on it.
@@ -48,9 +48,9 @@ missing work, not a branch you built yourself.
 ## Independent reviewer contract
 
 The audit must be performed by a model different from the task executor. Use the
-strict route **Perch → free-pi → `auditor`**: Perch via
-[perch-task](../perch-task/SKILL.md), then `free-pi/deepseek-v4.1-flash#medium`,
-then the configured native auditor
+strict route **free-pi → Perch → `auditor`**:
+`free-pi/deepseek-v4.1-flash#medium` first, then Perch via
+[perch-task](../perch-task/SKILL.md), then the configured native auditor
 `tokenrouter/deepseek/deepseek-v4.1-flash-1017-free`. Read the current auditor
 model from the CLI's agent configuration instead of assuming it; a model that
 the provider rejects shows up as a configuration failure, not a review.

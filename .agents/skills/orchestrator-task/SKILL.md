@@ -19,7 +19,7 @@ Run the phases in order and never mix their outputs:
 2. **HANDOFF** — write the `audit` handoff from the card: acceptance criteria,
    traceability, changed paths, exact checks, links. This is the only context the
    reviewer gets.
-3. **REVIEW** — dispatch the independent route (`perch` → `free-pi` → `auditor`)
+3. **REVIEW** — dispatch the independent route (`free-pi` → `perch` → `auditor`)
    with the handoff. You may pre-flight the diff and rerun one exact command, but
    you may not issue the verdict. Start the reviewer from the frozen SHA, not
    from your session history.
@@ -37,7 +37,7 @@ Run the phases in order and never mix their outputs:
 - Do not carry the reviewer's reasoning back into implementation; carry only the
   verdict, corrections and next action.
 - Budget the whole session: no more than 1–2 children, each with a compact
-  handoff and a ~1M input / ~20 turn cap. Preflight `perch`/`free-pi` once before
+  handoff and a ~1M input / ~20 turn cap. Preflight `free-pi`/`perch` once before
   REVIEW. If EXECUTE already consumed the budget, stop and hand the frozen SHA
   to a fresh session instead of auditing in an exhausted context.
 

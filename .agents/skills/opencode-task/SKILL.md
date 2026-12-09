@@ -13,7 +13,8 @@ Apply only the deltas below on top of it.
   `subagent`, never V1 `task`, and never start the configured tester as the parent
   agent. Test and audit routes are defined in `task` and `test-runner`.
 - Tests: load `test-runner`. The configured `build` parent owns preflight and
-  cleanup, then invokes `tester` in subagent mode. Tester runs only the supplied
-  command and reports output; it does not edit source or add tests.
+  cleanup, then dispatches the route's run-only child (`free-pi` → `perch` →
+  `tester`/`hy4`). The runner executes only the supplied command and reports
+  output; it does not edit source or add tests.
 - Preserve evidence, then stop/delete owned child sessions after the dialogue.
   Cleanup failure is housekeeping, not a task blocker.

@@ -590,6 +590,10 @@ async def build_task_results_payload(
 
     collected_items.sort(key=lambda p: (p["_sort_dt"], int(p.get("id") or 0)), reverse=reverse_order)
     unanalyzed_items = [ev for ev in collected_items if ev.get("id") not in used_collected_ids]
+    correspondence_refs.sort(
+        key=lambda group: (_utc_sort_dt(group["run_effective_at"]), group["run_id"]),
+        reverse=True,
+    )
 
     if plan_info["has_scenario"]:
         mode = "analysis"

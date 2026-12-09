@@ -37,9 +37,13 @@
                 </span>
                 {% endif %}
             </div>
-            <a class="task-hub-title" href="{{ item.href }}"
+            <a class="task-hub-title" href="{{ item.href }}/results"
+               data-task-results-open="{{ item.href }}/results"
+               data-task-results-title="#{{ item.id }}: {{ item.title }}"
+               data-task-results-card-href="{{ item.href }}"
+               data-task-edit-href="{{ item.href }}?edit=1#task-editor-summary"
                {% if _modal %}target="_top"{% endif %}
-               title="Открыть карточку задачи">
+               title="Открыть результаты и собранные публикации">
                 <span>{{ item.title }}</span>
             </a>
         </div>
@@ -143,7 +147,7 @@
         {% if item.get('description') %}
         <p class="task-hub-detail-description">{{ item.get('description') }}</p>
         {% else %}
-        <p class="task-hub-detail-description task-hub-detail-description--empty">Описание пока не заполнено. Нажмите на заголовок задачи, чтобы добавить подробности.</p>
+        <p class="task-hub-detail-description task-hub-detail-description--empty">Описание пока не заполнено. Нажмите «Изменить задачу» в меню действий, чтобы добавить подробности.</p>
         {% endif %}
         <div class="task-hub-detail-grid">
             <div class="task-hub-detail-item">

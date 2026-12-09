@@ -1,0 +1,276 @@
+{% from "web/_macros.html" import card, sentiment_badge, incomplete_analysis_badge, metric %}
+{% from "web/_icons.html" import icon %}
+<div class="task-results-view"
+     data-task-results-view
+     data-results-mode="{{ mode }}"
+     data-results-task-id="{{ task.id }}"
+     data-results-task-title="#{{ task.id }}: {{ task.title }}"
+     data-results-card-href="{{ task.href }}"
+     {% if task.can_edit %}data-results-edit-href="{{ task.edit_href }}"{% endif %}>
+    <section class="ui-card task-results-summary" aria-label="Сводка по задаче">
+        <div class="task-results-summary-main">
+            <div class="task-results-badges">
+                <span class="task-hub-pill task-hub-status task-hub-status--{{ task.status }}">{{ task.status_label }}</span>
+                <span class="task-hub-pill task-hub-pill--scenario">{{ icon('sparkles') }}<span>{{ mode_label }}</span></span>
+                {% if task.scenario_name and task.scenario_name != mode_label %}
+                <span class="task-hub-pill">{{ task.scenario_name }}</span>
+                {% endif %}
+                {% if task.platform_label %}
+                <span class="task-hub-pill">{{ task.platform_label }}</span>
+                {% endif %}
+            </div>
+            <div class="task-results-meta">
+                {% if task.source_names %}
+                <span>Источники: {{ task.source_names|join(', ') }}</span>
+                {% endif %}
+                <span>Запусков: {{ run_count }}</span>
+                {% if last_run_at %}
+                <span>Последний запуск: {{ last_run_at|human_dt(tz=_tz|default('Europe/Moscow')) }}</span>
+                {% endif %}
+            </div>
+        </div>
+        <div class="task-results-controls" aria-label="Порядок отображения">
+            <nav class="ui-segments" aria-label="Сортировка по времени">
+                <a href="/web/tasks/{{ task.id }}/results?sort=asc"
+                   class="ui-segment"
+                   data-results-sort="asc"
+                   data-results-sort-url="/web/tasks/{{ task.id }}/results?partial=1&sort=asc"
+                   {% if sort == 'asc' %}aria-current="true"{% endif %}>
+                    <span>Хронологически</span>
+                </a>
+                <a href="/web/tasks/{{ task.id }}/results?sort=desc"
+                   class="ui-segment"
+                   data-results-sort="desc"
+                   data-results-sort-url="/web/tasks/{{ task.id }}/results?partial=1&sort=desc"
+                   {% if sort == 'desc' %}aria-current="true"{% endif %}>
+                    <span>Сначала новые</span>
+                </a>
+            </nav>
+        </div>
+    </section>
+
+    {% if has_denied_artifacts %}
+    <div class="task-results-notice" role="status">
+        Часть материалов скрыта, так как у вашей роли нет доступа к отдельным источникам или разделам аналитики.
+    </div>
+    {% endif %}
+
+    {% if mode == 'analysis' %}
+        {% if conclusions %}
+        <section class="task-results-section" aria-label="Выводы агента">
+            <div class="task-results-section-head">
+                <h2>{{ icon('sparkles') }}<span>Выводы агента</span><span class="ui-count">{{ conclusions|length }}</span></h2>
+                <p class="task-results-hint">Нажмите на любой вывод, чтобы раскрыть сырые публикации для ручного анализа.</p>
+            </div>
+            <div class="task-results-conclusions">
+                {% for c in conclusions %}
+                {% set stats = c.content_statistics %}
+                <article class="ui-card task-result-conclusion" data-result-conclusion="{{ c.id }}">
+                    <header class="task-result-conclusion-head">
+                        <div class="task-result-conclusion-meta">
+                            <span class="task-result-index">#{{ loop.index }}</span>
+                            <span>{{ (c.analyzed_at or c.run_effective_at or c.analysis_date)|human_dt(tz=_tz|default('Europe/Moscow')) }}</span>
+                            <span>{{ c.platform_label }}</span>
+                            <span>{{ c.source_name }}</span>
+                            {% if c.window_start %}
+                            <span>Публикации: {{ c.window_start|human_dt(tz=_tz|default('Europe/Moscow')) }}{% if c.window_end and c.window_end != c.window_start %} — {{ c.window_end|human_dt(tz=_tz|default('Europe/Moscow')) }}{% endif %}</span>
+                            {% endif %}
+                            {% if c.sentiment.score is not none %}{{ sentiment_badge(c.sentiment.score) }}{% endif %}
+                            {{ incomplete_analysis_badge(c.coverage.incomplete) }}
+                        </div>
+                        <a href="{{ c.analytics_url }}" class="ui-control task-result-analytics-link">Открыть в аналитике ↗</a>
+                    </header>
+
+                    <h3 class="task-result-conclusion-title">{{ c.display_title }}</h3>
+
+                    {% if c.coverage.incomplete %}
+                    <div data-coverage="incomplete" role="note" class="task-result-coverage-warn">
+                        <strong>Неполный анализ:</strong>
+                        {% if c.coverage.reasons %}{{ c.coverage.reasons|join('; ') }}{% else %}обработана часть материалов.{% endif %}
+                    </div>
+                    {% endif %}
+
+                    {% if c.analysis_summary %}
+                    <p class="task-result-conclusion-summary whitespace-pre-line">{{ c.analysis_summary }}</p>
+                    {% else %}
+                    <p class="task-result-conclusion-empty">Текстовая сводка не сохранена.</p>
+                    {% endif %}
+
+                    {% if c.overall_mood %}
+                    <p class="task-result-conclusion-mood"><strong>Тональность / настроение:</strong> {{ c.overall_mood }}</p>
+                    {% endif %}
+
+                    {% if c.main_topics %}
+                    <div class="task-result-topics" aria-label="Темы">
+                        {% for topic in c.main_topics %}
+                        <span class="task-result-topic-chip">{{ topic }}</span>
+                        {% endfor %}
+                    </div>
+                    {% endif %}
+
+                    {% if c.highlights %}
+                    <div class="task-result-highlights">
+                        <p class="task-result-subhead">Выделяющиеся моменты</p>
+                        <ul>
+                            {% for highlight in c.highlights %}
+                            <li>{{ highlight }}</li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+                    {% endif %}
+
+                    {% set metric_items = [] %}
+                    {% for key, label in [('total_posts','Материалов'),('total_reactions','Реакций'),('total_comments','Комментариев'),('active_users','Авторов')] %}
+                        {% if stats[key] is not none %}{% set _ = metric_items.append((key, label, stats[key])) %}{% endif %}
+                    {% endfor %}
+                    {% if metric_items %}
+                    <dl class="task-result-metrics">
+                        {% for key, label, val in metric_items %}
+                        <div data-metric="{{ key }}"><dt>{{ label }}</dt><dd>{{ metric(val) }}</dd></div>
+                        {% endfor %}
+                    </dl>
+                    {% endif %}
+
+                    <details class="task-result-raw-drawer" data-raw-posts-drawer>
+                        <summary class="task-result-raw-summary">
+                            <span>Сырые публикации для ручного анализа</span>
+                            <span class="ui-count">{{ c.raw_posts_count }}</span>
+                        </summary>
+                        <div class="task-result-raw-body">
+                            {% if c.raw_posts %}
+                                {% set posts = c.raw_posts %}
+                                {% set evidence_group_prefix = 'conclusion-' ~ c.id ~ '-' %}
+                                {% set show_source_badge = false %}
+                                {% include "web/_post_evidence_list.html" %}
+                            {% else %}
+                                <p class="task-results-hint">Сырые публикации для этого вывода не сохранены.</p>
+                            {% endif %}
+                        </div>
+                    </details>
+                </article>
+                {% endfor %}
+            </div>
+        </section>
+        {% endif %}
+
+        {% if digests %}
+        <section class="task-results-section" aria-label="Сводные дайджесты">
+            <div class="task-results-section-head">
+                <h2>{{ icon('file-text') }}<span>Сводные дайджесты</span><span class="ui-count">{{ digests|length }}</span></h2>
+            </div>
+            <div class="task-results-conclusions">
+                {% for d in digests %}
+                <article class="ui-card task-result-conclusion" data-result-digest="{{ d.id }}">
+                    <header class="task-result-conclusion-head">
+                        <div class="task-result-conclusion-meta">
+                            <span class="task-result-index">#{{ loop.index }}</span>
+                            <span>{{ d.period_start|human_dt(tz=_tz|default('Europe/Moscow')) }} — {{ d.period_end|human_dt(tz=_tz|default('Europe/Moscow')) }}</span>
+                            <span>Канал: {{ d.channel }}</span>
+                        </div>
+                    </header>
+                    {% if d.content %}
+                    <p class="task-result-conclusion-summary whitespace-pre-line">{{ d.content }}</p>
+                    {% endif %}
+                    {% if d.raw_posts %}
+                    <details class="task-result-raw-drawer" data-raw-posts-drawer>
+                        <summary class="task-result-raw-summary">
+                            <span>Сырые публикации за период</span>
+                            <span class="ui-count">{{ d.raw_posts_count }}</span>
+                        </summary>
+                        <div class="task-result-raw-body">
+                            {% set posts = d.raw_posts %}
+                            {% set evidence_group_prefix = 'digest-' ~ d.id ~ '-' %}
+                            {% set show_source_badge = true %}
+                            {% include "web/_post_evidence_list.html" %}
+                        </div>
+                    </details>
+                    {% endif %}
+                </article>
+                {% endfor %}
+            </div>
+        </section>
+        {% endif %}
+
+        {% if unanalyzed_items %}
+        <section class="task-results-section" aria-label="Собранные публикации без анализа">
+            <details class="ui-card task-result-raw-drawer" {% if not conclusions and not digests %}open{% endif %} data-unanalyzed-drawer>
+                <summary class="task-result-raw-summary">
+                    <span>Собранные публикации без вывода агента</span>
+                    <span class="ui-count">{{ unanalyzed_items|length }}</span>
+                </summary>
+                <div class="task-result-raw-body">
+                    {% set posts = unanalyzed_items %}
+                    {% set evidence_group_prefix = 'unanalyzed-' %}
+                    {% set show_source_badge = true %}
+                    {% include "web/_post_evidence_list.html" %}
+                </div>
+            </details>
+        </section>
+        {% endif %}
+
+    {% elif mode == 'collection' %}
+        {% if collected_items %}
+        <section class="task-results-section" aria-label="Собранные публикации">
+            <div class="task-results-section-head">
+                <h2>{{ icon('list') }}<span>Собранные публикации</span><span class="ui-count">{{ collected_items|length }}</span></h2>
+                <p class="task-results-hint">Собранные посты источников в хронологическом порядке (без AI-анализа).</p>
+            </div>
+            {% set posts = collected_items %}
+            {% set evidence_group_prefix = 'collected-' %}
+            {% set show_source_badge = true %}
+            {% include "web/_post_evidence_list.html" %}
+        </section>
+        {% endif %}
+
+        {% if conclusions %}
+        <section class="task-results-section" aria-label="Предыдущие выводы">
+            <details class="ui-card task-result-raw-drawer">
+                <summary class="task-result-raw-summary">
+                    <span>Сохранённые выводы предыдущих запусков</span>
+                    <span class="ui-count">{{ conclusions|length }}</span>
+                </summary>
+                <div class="task-result-raw-body">
+                    <div class="task-results-conclusions">
+                        {% for c in conclusions %}
+                        <article class="ui-card task-result-conclusion" data-result-conclusion="{{ c.id }}">
+                            <header class="task-result-conclusion-head">
+                                <div class="task-result-conclusion-meta">
+                                    <span>{{ (c.analyzed_at or c.run_effective_at or c.analysis_date)|human_dt(tz=_tz|default('Europe/Moscow')) }}</span>
+                                    <span>{{ c.source_name }}</span>
+                                </div>
+                                <a href="{{ c.analytics_url }}" class="ui-control task-result-analytics-link">Открыть в аналитике ↗</a>
+                            </header>
+                            <h3 class="task-result-conclusion-title">{{ c.display_title }}</h3>
+                            {% if c.analysis_summary %}<p class="task-result-conclusion-summary whitespace-pre-line">{{ c.analysis_summary }}</p>{% endif %}
+                        </article>
+                        {% endfor %}
+                    </div>
+                </div>
+            </details>
+        </section>
+        {% endif %}
+
+    {% elif mode == 'correspondence' %}
+        <section class="ui-card task-results-empty" aria-label="Переписка">
+            <h2>{{ icon('chat') }}<span>Результаты переписки</span></h2>
+            {% if correspondence_groups %}
+            <p class="task-results-hint">Зафиксировано запусков обработки переписки: {{ correspondence_groups|length }}.</p>
+            {% else %}
+            <p class="task-results-hint">Собранные диалоги и ответы появятся здесь после выполнения запусков.</p>
+            {% endif %}
+        </section>
+    {% endif %}
+
+    {% if not conclusions and not digests and not collected_items and mode != 'correspondence' %}
+    <section class="ui-card task-results-empty" role="status">
+        <h2>Пока нет сохранённых результатов</h2>
+        <p class="task-results-hint">
+            {% if run_count == 0 %}
+                Задача ещё не запускалась. Запустите её из списка или откройте карточку задачи для настройки.
+            {% else %}
+                Запуски выполнены ({{ run_count }}), но в них пока нет публикаций или выводов, доступных для просмотра.
+            {% endif %}
+        </p>
+    </section>
+    {% endif %}
+</div>

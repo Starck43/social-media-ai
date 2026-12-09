@@ -14,7 +14,9 @@
 <link rel="stylesheet" href="{{ static_v('css/task-run-progress.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/task-run-modal.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/task-results.css') }}">
 <script defer src="{{ static_v('js/task-run-modal.js') }}"></script>
+<script defer src="{{ static_v('js/task-results-modal.js') }}"></script>
 {% endblock %}
 
 {% block content %}
@@ -48,7 +50,7 @@
 
     <section class="ui-card task-hub-panel" aria-labelledby="task-list-title">
         <h2 id="task-list-title">{{ icon('tasks') }}<span>{% if _scope == 'team' %}Задачи команды{% else %}Мои задачи{% endif %}</span><span class="ui-count">{{ page['items']|length }}</span></h2>
-        <p class="task-hub-note">Нажмите на заголовок задачи для быстрого редактирования или на карточку задачи, чтобы развернуть подробности.</p>
+        <p class="task-hub-note">Нажмите на заголовок задачи, чтобы открыть выводы и собранные публикации, или на карточку задачи для подробностей.</p>
         {% if page['items'] %}
         <ul class="task-hub-rows" aria-labelledby="task-list-title">
             {% set card_return_to = list_url %}
@@ -72,4 +74,5 @@
 {% include "web/_task_editor_dialog.html" %}
 {% endif %}
 {% include "web/_task_run_modal.html" %}
+{% include "web/_task_results_modal.html" %}
 {% endblock %}

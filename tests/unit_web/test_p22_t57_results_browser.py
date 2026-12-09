@@ -46,7 +46,7 @@ def _fixture_page(dark):
     js = (ROOT / "app/static/js/task-results-modal.js").read_text()
     # Real pages load Tailwind from CDN (web/base.html); mirror the one utility the
     # results template relies on so summary line breaks render as in production.
-    html = f"""<!doctype html><html class="{'dark' if dark else ''}"><head><style>{css}.whitespace-pre-line{{white-space:pre-line}}</style></head>
+    html = f"""<!doctype html><html class="{'dark' if dark else ''}"><head><meta charset="utf-8"><style>{css}.whitespace-pre-line{{white-space:pre-line}}</style></head>
     <body class="ui-shell"><a href="/web/tasks/2/results" data-task-results-open="/web/tasks/2/results" id="opener">Результаты</a>
     {modal}<script>{js}</script></body></html>"""
     return html, content

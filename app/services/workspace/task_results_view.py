@@ -676,36 +676,42 @@ async def build_task_results_payload(
     people_by_post: dict[tuple, list[dict]] = {}
     if can_view_source and post_keys:
         people = await session.scalars(
-            select(CollectionCandidate).where(
+            select(CollectionCandidate)
+            .where(
                 CollectionCandidate.tenant_id == identity[0],
                 CollectionCandidate.source_id.in_(tuple({key[0] for key in post_keys})),
                 CollectionCandidate.kind == "person",
                 CollectionCandidate.discovered_by == "collection",
                 CollectionCandidate.evidence["post_external_id"].as_string().in_(tuple({key[1] for key in post_keys})),
-            ).order_by(CollectionCandidate.id.desc())
+            )
+            .order_by(CollectionCandidate.id.desc())
         )
         for person in people:
             evidence = person.evidence or {}
             key = (person.source_id, str(evidence.get("post_external_id") or ""))
             if key not in post_keys or evidence.get("lane") not in {"likes", "reposts"}:
                 continue
-            people_by_post.setdefault(key, []).append({
-                "name": person.name or person.external_id,
-                "url": safe_original_url(person.url),
-                "label": "Репост" if evidence["lane"] == "reposts" else "Нравится",
-            })
+            people_by_post.setdefault(key, []).append(
+                {
+                    "name": person.name or person.external_id,
+                    "url": safe_original_url(person.url),
+                    "label": "Репост" if evidence["lane"] == "reposts" else "Нравится",
+                }
+            )
     for run_id, post in surfaces:
         key = (post.get("source_id"), str(post.get("external_id") or ""))
         post["reaction_people"] = people_by_post.get(key, []) if can_view_source else []
         comments = [
             collected_item_to_evidence(comment)
             for comment in run_collected.get(run_id, [])
-            if comment.source_id == key[0]
+            if key[1]
+            and comment.source_id == key[0]
             and getattr(comment, "content_type", None) == "comment"
             and str(getattr(comment, "parent_external_id", None) or "") == key[1]
         ]
         post["saved_comments"] = sorted(
-            comments, key=lambda comment: (_utc_sort_dt(comment.get("published_at")), str(comment.get("id") or "")),
+            comments,
+            key=lambda comment: (_utc_sort_dt(comment.get("published_at")), str(comment.get("id") or "")),
             reverse=True,
         )
 

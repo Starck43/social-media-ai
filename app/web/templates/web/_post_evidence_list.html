@@ -34,9 +34,10 @@
                 <span class="text-xs text-slate-500 dark:text-slate-400">{{ (item.published_dt or item.published_at)|human_dt(tz=_tz|default('Europe/Moscow')) }}</span>
                 {% endif %}
             </div>
+            {% set post_metrics = item.metrics|default({}, true) %}
             <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                 <details class="task-result-engagement">
-                    <summary>Реакции: {% if item.metrics.reactions is defined %}{{ item.metrics.reactions }}{% elif item.metrics.likes is defined %}{{ item.metrics.likes }}{% else %}—{% endif %}</summary>
+                    <summary>Реакции: {% if post_metrics.reactions is defined %}{{ post_metrics.reactions }}{% elif post_metrics.likes is defined %}{{ post_metrics.likes }}{% else %}—{% endif %}</summary>
                     <div class="task-result-engagement-body">
                         {% if item.reaction_people %}
                         <ul>{% for person in item.reaction_people %}
@@ -47,7 +48,7 @@
                     </div>
                 </details>
                 <details class="task-result-engagement">
-                    <summary>Комментарии: {{ item.metrics.comments if item.metrics.comments is defined else '—' }}</summary>
+                    <summary>Комментарии: {{ post_metrics.comments if post_metrics.comments is defined else '—' }}</summary>
                     <div class="task-result-engagement-body">
                         {% if item.saved_comments %}
                         <ul>{% for comment in item.saved_comments %}
@@ -62,8 +63,8 @@
                         {% else %}<p>Тексты комментариев не сохранены или недоступны.</p>{% endif %}
                     </div>
                 </details>
-                {% if item.metrics.shares is defined %}<span>репост.: {{ item.metrics.shares }}</span>{% endif %}
-                {% if item.metrics.views is defined %}<span>просм.: {{ item.metrics.views }}</span>{% endif %}
+                {% if post_metrics.shares is defined %}<span>репост.: {{ post_metrics.shares }}</span>{% endif %}
+                {% if post_metrics.views is defined %}<span>просм.: {{ post_metrics.views }}</span>{% endif %}
             </div>
         </div>
 

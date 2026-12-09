@@ -560,6 +560,13 @@
         }
     });
 
+    document.addEventListener("task-editor:open", (event) => {
+        const detail = event?.detail || {};
+        if (detail.href) {
+            openEditorUrl(detail.href, detail.title || "Управление задачей", detail.trigger || null);
+        }
+    });
+
     if (dialog && frame) {
         if (dialogCloseBtn) {
             dialogCloseBtn.addEventListener("click", (event) => {

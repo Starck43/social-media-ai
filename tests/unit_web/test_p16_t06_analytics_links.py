@@ -165,7 +165,7 @@ async def test_without_agenttask_view_no_task_entries_at_all():
 def test_backfill_fills_title_and_text_even_when_media_metadata_present():
     from datetime import datetime, timezone
 
-    from app.services.ai.analysis_render import attachment_evidence
+    from app.services.ai.analysis_render import attachment_evidence, backfill_evidence_from_collected
 
     scope = _functions("_backfill_post_evidence_from_collected")
     item = NS(
@@ -189,6 +189,7 @@ def test_backfill_fills_title_and_text_even_when_media_metadata_present():
     scope.update(
         CollectedItem=NS(objects=NS(filter=collected_filter)),
         attachment_evidence=attachment_evidence,
+        backfill_evidence_from_collected=backfill_evidence_from_collected,
         tenant_scope=lambda _tenant_id: nullcontext(),
     )
     ev = {
@@ -210,9 +211,7 @@ def test_backfill_fills_title_and_text_even_when_media_metadata_present():
 
 
 def _detail_env():
-    spec = importlib.util.spec_from_file_location(
-        "p16_t06_render", ROOT / "app/services/ai/analysis_render.py"
-    )
+    spec = importlib.util.spec_from_file_location("p16_t06_render", ROOT / "app/services/ai/analysis_render.py")
     projection = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(projection)
     env = Environment(

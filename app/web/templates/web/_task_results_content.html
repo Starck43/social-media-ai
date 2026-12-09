@@ -20,6 +20,7 @@
                 <span class="task-hub-pill">{{ task.platform_label }}</span>
                 {% endif %}
             </div>
+            {% include "web/_task_digest_link.html" %}
             <div class="task-results-meta">
                 {% if task.source_names %}
                 <span>Источники: {{ task.source_names|join(', ') }}</span>

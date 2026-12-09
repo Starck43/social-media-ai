@@ -5,7 +5,7 @@
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 {% set periods = periods|default([('day', 'День'), ('week', 'Неделя'), ('month', 'Месяц')]) %}
 {% set may_view = can_view|default(true) %}
-<p class="mb-4 text-sm ui-muted">Рассылки отправляют новые результаты выбранной задачи. <a class="underline" href="/web/settings?section=channels">Каналы доставки</a></p>
+<p class="mb-4 text-sm ui-muted">Рассылки отправляют новые результаты выбранной задачи. <a class="underline" href="/web/settings?tab=channels">Каналы доставки</a></p>
 {% if not may_view %}
 <p class="ui-card" role="status">Недостаточно прав: требуется digestrun.view. Обратитесь к владельцу пространства.</p>
 {% else %}

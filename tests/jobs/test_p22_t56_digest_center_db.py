@@ -43,7 +43,7 @@ async def prepare(workspace, sources, *, subscribe=True, title="Digest center ta
         task = await task_service.create(CreateTask(title=title))
         revision = await execution_plan_service.publish(task.id, task.version, _vk_collect(sources[0]))
         receipt = await task_run_service.admit_manual(
-            task.id, expected_revision=revision.revision, request_key="initial"
+            task.id, expected_revision=revision.revision, request_key=f"initial:{task.id}"
         )
         async with async_session_maker() as session, session.begin():
             sub = await subscriptions.configure(session, task.id, "day", timezone_name="UTC") if subscribe else None
@@ -223,3 +223,83 @@ async def test_no_result_task_and_duplicate_subscription_are_refused(workspace, 
         f"/web/digests/subscriptions/{prepared.sid}/toggle", data={"enabled": "0", "_csrf": "bad-token"}
     )
     assert response.status_code == 403
+
+
+async def test_view_without_create_can_pause_but_cannot_resume_edit_add_or_send(workspace, vk_sources, client):
+    prepared = await prepare(workspace, vk_sources)
+    from app.models import WorkspaceRole
+
+    async with async_session_maker() as session, session.begin():
+        manager = await session.scalar(select(WorkspaceRole.id).where(WorkspaceRole.codename == "manager"))
+        member = await session.scalar(
+            select(TenantUser).where(
+                TenantUser.tenant_id == workspace.tenants[0].id, TenantUser.user_id == workspace.user.id
+            )
+        )
+        member.role_id = manager
+    page = await client.get("/web/digests")
+    assert page.status_code == 200 and prepared.task.title in page.text and "digestrun.create" in page.text
+    for path, data in [
+        (f"/web/digests/subscriptions/{prepared.sid}/edit", {"period": "month"}),
+        ("/web/digests/send-now", {"subscription_id": prepared.sid}),
+    ]:
+        response = await client.post(path, data={**data, "_csrf": await token(client)})
+        assert response.status_code == 403
+    response = await client.post(
+        f"/web/digests/subscriptions/{prepared.sid}/toggle", data={"enabled": "0", "_csrf": await token(client)}
+    )
+    assert response.status_code == 200 and "Выключена" in response.text
+    response = await client.post(
+        f"/web/digests/subscriptions/{prepared.sid}/toggle", data={"enabled": "1", "_csrf": await token(client)}
+    )
+    assert response.status_code == 403
+    async with async_session_maker() as session:
+        stored = await session.get(DigestSubscription, prepared.sid)
+        assert not stored.is_active and stored.period == "day"
+        assert list(await session.scalars(select(Job))) == []
+
+
+async def test_card_and_results_linkage_including_task_without_subscription(workspace, vk_sources, client):
+    from bs4 import BeautifulSoup
+
+    prepared = await prepare(workspace, vk_sources, subscribe=False)
+    page = await client.get(f"/web/tasks/{prepared.task.id}")
+    assert page.status_code == 200
+    line = BeautifulSoup(page.text, "html.parser").select_one("[data-task-digest-link]")
+    assert line is not None and "выключена" in line.get_text()
+    assert line.find("a")["href"] == "/web/digests"
+    with workspace.scope():
+        async with async_session_maker() as session, session.begin():
+            subscription = await subscriptions.configure(session, prepared.task.id, "day", timezone_name="UTC")
+            subscription.last_sent_at = datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
+    for path in [f"/web/tasks/{prepared.task.id}", f"/web/tasks/{prepared.task.id}/results?partial=1"]:
+        page = await client.get(path)
+        assert page.status_code == 200
+        line = BeautifulSoup(page.text, "html.parser").select_one("[data-task-digest-link]")
+        assert line is not None and "ежедневно" in line.get_text() and "Последняя доставка" in line.get_text()
+        assert not line.find("form")
+
+
+async def test_failed_history_is_task_scoped_and_hides_revoked_evidence(workspace, vk_sources, client):
+    prepared = await prepare(workspace, vk_sources)
+    from app.models import Source
+
+    async with async_session_maker() as session, session.begin():
+        session.add(
+            DigestSubscriptionBatch(
+                tenant_id=workspace.tenants[0].id,
+                subscription_id=prepared.sid,
+                period_start=datetime.now().date(),
+                period_end=datetime.now().date(),
+                analysis_ids=[prepared.analysis_id],
+                status="failed",
+                error="synthetic-delivery-failure",
+            )
+        )
+    page = await client.get("/web/digests")
+    assert "synthetic-delivery-failure" in page.text
+    async with async_session_maker() as session, session.begin():
+        source = await session.get(Source, vk_sources[0])
+        source.is_active = False
+    page = await client.get("/web/digests")
+    assert page.status_code == 200 and "synthetic-delivery-failure" not in page.text

@@ -17,7 +17,6 @@ from app.models import AgentTask, DigestSubscription, DigestSubscriptionBatch, J
 from app.models.notifications.digest_run import DigestRun
 from app.models.planner import Task, TaskRun
 from app.services.digest import subscriptions
-from app.services.digest.render import render_digest
 from app.services.planner.canonical_tasks import task_service
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_execution_plans import _permits
@@ -343,7 +342,7 @@ async def _center_data(session, identity):
     for task in tasks:
         visible[task.id] = await _visible_analysis_ids(session, task.id, identity)
         if task.id not in subscribed and visible[task.id] and await task_service._can_edit(session, task, identity):
-            available.append({"id": task.id, "title": task.title})
+            available.append({"id": task.id, "title": task_service.project(task).title})
     for row in subscriptions_rows:
         task = by_task[row.task_id]
         schedule = schedules.get(row.schedule_id)
@@ -351,7 +350,7 @@ async def _center_data(session, identity):
             {
                 "id": row.id,
                 "task_id": row.task_id,
-                "title": task.title,
+                "title": task_service.project(task).title,
                 "period": row.period,
                 "active": row.is_active,
                 "status": "paused" if not row.is_active else "error" if row.last_error else "active",
@@ -380,7 +379,7 @@ async def _center_data(session, identity):
             continue
         history.append(
             {
-                "task_title": by_task[row.task_id].title,
+                "task_title": task_service.project(by_task[row.task_id]).title,
                 "task_id": row.task_id,
                 "period": f"{batch.period_start} — {batch.period_end}",
                 "status": batch.status,
@@ -524,7 +523,7 @@ async def digest_send_now(request: Request):
             .where(
                 Job.tenant_id == identity[0],
                 Job.agent_task_id == row.schedule_id,
-                Job.status.in_(("pending", "running", "retry")),
+                Job.status.in_(("pending", "running")),
             )
             .limit(1)
         )
@@ -540,3 +539,22 @@ async def digest_send_now(request: Request):
         request, "success", "Рассылка поставлена в очередь. Уже отправленные результаты повторно не отправляются."
     )
     return RedirectResponse("/digests", status_code=303)
+
+
+async def task_digest_link(task_id):
+    """Read-only linkage for the task card and fullscreen results body."""
+    async with async_session_maker() as session:
+        try:
+            identity = await _identity(session)
+        except HTTPException as error:
+            if error.status_code == 403:
+                return None
+            raise
+        await task_service._task(session, task_id, identity)
+        row = await subscriptions.for_task(session, task_id)
+        return {
+            "label": PERIOD_LABELS[row.period] if row is not None and row.is_active else "выключена",
+            "active": bool(row is not None and row.is_active),
+            "last_sent": row.last_sent_at if row is not None else None,
+            "href": f"/web/digests#subscription-{row.id}" if row is not None else "/web/digests",
+        }

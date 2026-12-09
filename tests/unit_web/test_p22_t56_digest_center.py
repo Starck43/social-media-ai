@@ -180,3 +180,17 @@ def test_delivery_failure_history_displays_task_period_and_error(render):
     assert "Failed supplier digest" in text
     assert "Provider rejected target" in text
     assert "ошибка" in text.lower()
+
+
+def test_linkage_is_read_only_and_no_subscription_uses_off_label():
+    env = Environment(loader=FileSystemLoader(str(TEMPLATES)), autoescape=select_autoescape())
+    env.filters["human_dt"] = lambda value, **kwargs: str(value)
+    template = env.get_template("web/_task_digest_link.html")
+    assert not template.render(digest_link=None).strip()
+    page = BeautifulSoup(
+        template.render(digest_link={"href": "/web/digests", "label": "выключена", "active": False, "last_sent": None}),
+        "html.parser",
+    )
+    assert "Рассылка:" in page.get_text() and "выключена" in page.get_text()
+    assert page.find("a")["href"] == "/web/digests"
+    assert not page.find("form")

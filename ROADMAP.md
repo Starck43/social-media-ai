@@ -43,7 +43,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 - [P22-T25](docs/tasks/p22-t25.md) Make triage a plan step, and let a thread become a task — **TODO** · unassigned · — · `P1` · `C4`
 - [P22-T28](docs/tasks/p22-t28.md) Make a disk folder a task source, not a settings-only listing — **TODO** · unassigned · — · `P1` · `C4`
-- [P22-T59](docs/tasks/p22-t59.md) Enforce VK city_id filtering across discovery posts and hide duplicate close icon in embedded run modal — **IN_PROGRESS** · Antigravity · [conversation](conversation://eab1f2c0-3ce0-4580-a50f-96749a8e3592) · `P1` · `C2`
 
 ### Priority P2
 

@@ -15,6 +15,7 @@ from app.core.tenant_context import tenant_scope
 from app.jobs.dispatcher import _execute_claimed
 from app.models import AgentTask, AIAnalytics, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job, TaskRun
 from app.models.managers.job_manager import JobManager
+from app.models.planner import TaskRun
 from app.services.digest import subscriptions as module
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.tasks import PlannerUnavailable
@@ -336,3 +337,74 @@ async def test_migration_refuses_downgrade_with_subscription_history(workspace, 
     async with async_session_maker() as session, session.begin():
         connection = await session.connection()
         await connection.run_sync(refused)
+
+
+async def test_late_older_identity_is_delivered_but_unrelated_and_foreign_analyses_are_not(
+    workspace, vk_sources, delivery
+):
+    async with async_session_maker() as session, session.begin():
+        older = AIAnalytics(
+            tenant_id=workspace.tenants[0].id,
+            source_id=vk_sources[0],
+            analysis_fingerprint="late-old",
+            summary_data={"summary": "Late linked analysis"},
+        )
+        unrelated = AIAnalytics(
+            tenant_id=workspace.tenants[0].id,
+            source_id=vk_sources[0],
+            analysis_fingerprint="unrelated",
+            summary_data={"summary": "Unrelated task secret"},
+        )
+        foreign = AIAnalytics(
+            tenant_id=workspace.tenants[1].id,
+            source_id=vk_sources[1],
+            summary_data={"summary": "Foreign tenant secret"},
+        )
+        session.add_all([older, unrelated, foreign])
+    prepared = await prepare(workspace, vk_sources)
+    assert older.id < prepared.analysis_id
+    assert (await execute(workspace, prepared))["status"] == "sent"
+    async with async_session_maker() as session, session.begin():
+        run = await session.get(TaskRun, prepared.run_id)
+        references = run.result["artifacts"]["analyze"]
+        run.result = {
+            "artifacts": {
+                "analyze": [
+                    *references,
+                    *references,
+                    {"kind": "analysis", "id": older.id, "source_ids": [vk_sources[0]]},
+                    {"kind": "analysis", "id": foreign.id, "source_ids": [vk_sources[1]]},
+                ]
+            }
+        }
+    assert (await execute(workspace, prepared, tomorrow=True))["status"] == "sent"
+    assert delivery.send.await_count == 2
+    second_content = delivery.send.await_args.args[1]
+    assert "Late linked analysis" in second_content and "Saved upstream analysis" not in second_content
+    assert "Unrelated task secret" not in second_content and "Foreign tenant secret" not in second_content
+
+
+async def test_source_revocation_after_partial_send_blocks_remaining_parts(workspace, vk_sources, delivery):
+    from app.models import Source, TenantChannel
+
+    prepared = await prepare(workspace, vk_sources)
+    async with async_session_maker() as session, session.begin():
+        session.add(
+            TenantChannel(
+                tenant_id=workspace.tenants[0].id,
+                channel="telegram",
+                chat_id="remaining-synthetic",
+                is_active=True,
+                is_digest_target=True,
+            )
+        )
+    delivery.send.side_effect = [{"outcome": "sent", "message_id": "first"}, {"outcome": "rejected"}]
+    await execute(workspace, prepared)
+    async with async_session_maker() as session, session.begin():
+        source = await session.get(Source, vk_sources[0])
+        source.is_active = False
+    await execute(workspace, prepared, tomorrow=True)
+    assert delivery.send.await_count == 2
+    async with async_session_maker() as session:
+        sub = await session.get(DigestSubscription, prepared.sid)
+        assert sub.last_sent_at is None and sub.last_error

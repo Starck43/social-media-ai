@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
-from app.core.permissions import get_current_user, permission_scope
+from app.core.permissions import permission_scope
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.jobs.progress import current_claim
 from app.models import (
@@ -22,9 +22,9 @@ from app.models import (
     DigestSubscription,
     DigestSubscriptionBatch,
     Job,
-    TaskRun,
     User,
 )
+from app.models.planner import TaskRun
 from app.services.planner.canonical_tasks import task_service
 from app.services.task_execution_plans import _permits
 from app.services.task_run_results import visible_artifacts

@@ -7,7 +7,7 @@ from datetime import date, datetime, time, timezone
 from typing import Any
 from urllib.parse import quote
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
@@ -395,6 +395,7 @@ async def build_task_results_payload(
                 "platform_label": _platform_label(plat.platform_type if plat is not None else None)
                 or (plat.name if plat is not None else None),
                 "vk_reactions": plat_type in ("vk", "vkontakte"),
+                "platform_key": "vk" if plat_type == "vkontakte" else plat_type,
             }
 
     run_collected: dict[int, list[CollectedItem]] = {}
@@ -679,17 +680,26 @@ async def build_task_results_payload(
             select(CollectionCandidate)
             .where(
                 CollectionCandidate.tenant_id == identity[0],
-                CollectionCandidate.source_id.in_(tuple({key[0] for key in post_keys})),
+                tuple_(
+                    CollectionCandidate.source_id,
+                    CollectionCandidate.evidence["post_external_id"].as_string(),
+                ).in_(tuple(post_keys)),
                 CollectionCandidate.kind == "person",
                 CollectionCandidate.discovered_by == "collection",
-                CollectionCandidate.evidence["post_external_id"].as_string().in_(tuple({key[1] for key in post_keys})),
+                CollectionCandidate.evidence["lane"].as_string().in_(("likes", "reposts")),
             )
             .order_by(CollectionCandidate.id.desc())
         )
         for person in people:
             evidence = person.evidence or {}
             key = (person.source_id, str(evidence.get("post_external_id") or ""))
-            if key not in post_keys or evidence.get("lane") not in {"likes", "reposts"}:
+            platform_key = source_meta.get(person.source_id, {}).get("platform_key")
+            if (
+                key not in post_keys
+                or not platform_key
+                or person.platform != platform_key
+                or evidence.get("lane") not in {"likes", "reposts"}
+            ):
                 continue
             people_by_post.setdefault(key, []).append(
                 {
@@ -698,22 +708,28 @@ async def build_task_results_payload(
                     "label": "Репост" if evidence["lane"] == "reposts" else "Нравится",
                 }
             )
+    comments_by_post: dict[tuple, list[dict]] = {}
+    if can_view_source:
+        for run_id, comments in run_collected.items():
+            for comment in comments:
+                parent_id = str(getattr(comment, "parent_external_id", None) or "")
+                if (
+                    getattr(comment, "content_type", None) == "comment"
+                    and parent_id
+                    and (comment.source_id, parent_id) in post_keys
+                ):
+                    comments_by_post.setdefault((run_id, comment.source_id, parent_id), []).append(
+                        collected_item_to_evidence(comment)
+                    )
+        for comments in comments_by_post.values():
+            comments.sort(
+                key=lambda comment: (_utc_sort_dt(comment.get("published_at")), str(comment.get("id") or "")),
+                reverse=True,
+            )
     for run_id, post in surfaces:
         key = (post.get("source_id"), str(post.get("external_id") or ""))
         post["reaction_people"] = people_by_post.get(key, []) if can_view_source else []
-        comments = [
-            collected_item_to_evidence(comment)
-            for comment in run_collected.get(run_id, [])
-            if key[1]
-            and comment.source_id == key[0]
-            and getattr(comment, "content_type", None) == "comment"
-            and str(getattr(comment, "parent_external_id", None) or "") == key[1]
-        ]
-        post["saved_comments"] = sorted(
-            comments,
-            key=lambda comment: (_utc_sort_dt(comment.get("published_at")), str(comment.get("id") or "")),
-            reverse=True,
-        )
+        post["saved_comments"] = comments_by_post.get((run_id, *key), [])
 
     last_run_at = runs[-1].effective_at if runs else None
 

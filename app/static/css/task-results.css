@@ -529,6 +529,7 @@ dialog.results-media-lightbox::backdrop {
     }
 }
 
+.task-result-engagement { min-width: 0; max-width: 100%; }
 .task-result-engagement summary {
     cursor: pointer;
     color: var(--color-text-secondary);
@@ -542,5 +543,5 @@ dialog.results-media-lightbox::backdrop {
     overflow-wrap: anywhere;
 }
 .task-result-engagement-body ul { display: grid; gap: 12px; }
-.task-result-engagement-body a { color: var(--color-primary); }
+.task-result-engagement-body a { color: var(--ui-accent); }
 .task-result-engagement-body p { margin: 4px 0; }

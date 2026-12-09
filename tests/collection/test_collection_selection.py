@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from app.services.ai.dedup import item_hash
 from app.services.monitoring.selection import (
     CITY_MISMATCH,
@@ -282,3 +284,169 @@ def test_collector_city_scope_derives_require_from_discovery_city():
     scope = _city_scope(context)
 
     assert scope == CityScope(name="Kirov", mode=CITY_REQUIRE, city_id=66)
+
+
+def test_collector_city_scope_normalizes_non_positive_discovery_city_id():
+    from types import SimpleNamespace
+
+    from app.services.monitoring.collector import _city_scope
+    from app.services.monitoring.selection import CITY_REQUIRE
+
+    context = SimpleNamespace(
+        intent=SimpleNamespace(
+            city=None,
+            discovery=SimpleNamespace(city=SimpleNamespace(name="Kirov", id=0)),
+        )
+    )
+    assert _city_scope(context) == CityScope(name="Kirov", mode=CITY_REQUIRE, city_id=None)
+
+
+@pytest.mark.asyncio
+async def test_collect_from_source_selected_hashes_excludes_rejected_and_needs_review(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.services.ai.dedup import item_hash
+    from app.services.monitoring.collector import ContentCollector
+    from app.services.monitoring.selection import CITY_REQUIRE
+    from app.types import PlatformType, SourceType
+
+    kirov_post = {
+        "external_id": "-1_1",
+        "text": "дизайнер интерьера",
+        "date": datetime(2026, 12, 9, tzinfo=timezone.utc),
+        "platform": "vk",
+        "author": {"platform": "vk", "external_id": "-1", "name": "Киров"},
+    }
+    murmansk_post = {
+        "external_id": "-2_1",
+        "text": "дизайнер интерьера",
+        "date": datetime(2026, 12, 9, tzinfo=timezone.utc),
+        "platform": "vk",
+        "author": {"platform": "vk", "external_id": "-2", "name": "Мурманск"},
+    }
+    unknown_post = {
+        "external_id": "-3_1",
+        "text": "дизайнер интерьера",
+        "date": datetime(2026, 12, 9, tzinfo=timezone.utc),
+        "platform": "vk",
+        "author": {"platform": "vk", "external_id": "-3", "name": "Без города"},
+    }
+
+    async def fake_collect_data(source, content_type="posts"):
+        return [kirov_post, murmansk_post, unknown_post]
+
+    async def fake_fetch_profiles(ids):
+        return [
+            {"platform": "vk", "external_id": "-1", "city": "Киров", "city_id": 66},
+            {"platform": "vk", "external_id": "-2", "city": "Мурманск", "city_id": 87},
+        ]
+
+    monkeypatch.setattr(
+        "app.services.monitoring.collector.get_social_client",
+        lambda _platform: SimpleNamespace(collect_data=fake_collect_data),
+    )
+    monkeypatch.setattr(ContentCollector, "_profile_fetch", lambda self, _ctx, _client: fake_fetch_profiles)
+    monkeypatch.setattr(ContentCollector, "_count_new_items", AsyncMock(return_value=3))
+    monkeypatch.setattr(ContentCollector, "_stage_items", AsyncMock(return_value=2))
+    monkeypatch.setattr("app.services.monitoring.selection_store.record_collection_selection", AsyncMock())
+    monkeypatch.setattr("app.models.Source.objects.update_last_checked", AsyncMock())
+
+    source = SimpleNamespace(
+        id=3190,
+        name="VK Search",
+        tenant_id=1,
+        platform_id=1,
+        source_type=SourceType.SEARCH,
+        external_id="search:1:abc",
+        params={},
+        last_checked=None,
+        platform=SimpleNamespace(platform_type=PlatformType.VK, params={}),
+    )
+    context = SimpleNamespace(
+        intent=SimpleNamespace(
+            limit=100,
+            engagement_types=(),
+            city=None,
+            discovery=SimpleNamespace(city=SimpleNamespace(name="Kirov", id=66)),
+        ),
+        summary=lambda: {},
+    )
+
+    result = await ContentCollector().collect_from_source(source, analyze=False, run_id=16, collection_context=context)
+
+    assert result["selection"]["city"] == {
+        "name": "Kirov",
+        "mode": CITY_REQUIRE,
+        "matched": 1,
+        "unknown": 1,
+        "mismatch": 1,
+    }
+    assert result["selected_hashes"] == [item_hash(kirov_post)]
+    assert result["content_hashes"] == [item_hash(kirov_post), item_hash(murmansk_post), item_hash(unknown_post)]
+
+
+@pytest.mark.asyncio
+async def test_read_sources_filters_by_selected_hashes(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.services.task_run_social import _read_sources
+    from app.types import SourceType
+
+    source = SimpleNamespace(
+        id=3190,
+        name="VK Search",
+        tenant_id=1,
+        platform_id=1,
+        source_type=SourceType.SEARCH,
+        external_id="search:1:abc",
+        params={},
+        last_checked=None,
+        platform=SimpleNamespace(name="vk", platform_type="vk", params={}),
+    )
+    captured_queries = []
+
+    class FakeSession:
+        async def scalar(self, _query):
+            return source
+
+        async def scalars(self, query):
+            captured_queries.append(query)
+            return [SimpleNamespace(id=101, content_hash="h_kirov")]
+
+    monkeypatch.setattr(
+        "app.services.monitoring.collector.ContentCollector.collect_from_source",
+        AsyncMock(
+            return_value={
+                "staged": 1,
+                "content_hashes": ["h_kirov", "h_murmansk", "h_unknown"],
+                "selected_hashes": ["h_kirov"],
+            }
+        ),
+    )
+
+    context = SimpleNamespace(
+        tenant_id=1,
+        principal_id=2,
+        job_id=99,
+        effective_at=datetime(2026, 12, 9, 19, tzinfo=timezone.utc),
+        plan=SimpleNamespace(social_plan=None),
+    )
+    step = SimpleNamespace(
+        operation="social.collect",
+        parameters=None,
+        window=None,
+        max_items=100,
+    )
+    resource = SimpleNamespace(selection=SimpleNamespace(resource_id=3190, vk_access=None))
+
+    output = await _read_sources(FakeSession(), context, step, {}, (resource,))
+
+    assert output.output == [[3190, 101]]
+    compiled_params = list(captured_queries[0].compile().params.values())
+    assert ["h_kirov"] in compiled_params
+    assert "h_murmansk" not in str(compiled_params)
+    assert "h_unknown" not in str(compiled_params)

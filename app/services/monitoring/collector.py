@@ -107,14 +107,12 @@ def _city_scope(context: Any) -> Any:
         return None
     from app.services.monitoring.selection import CITY_REQUIRE, CityScope
 
+    raw_city_id = getattr(discovery_city, "id", None) if discovery_city is not None else None
+    city_id = raw_city_id if type(raw_city_id) is int and raw_city_id > 0 else None
     try:
         if city is not None:
-            return CityScope(
-                name=city.name,
-                mode=city.mode,
-                city_id=discovery_city.id if discovery_city is not None else None,
-            )
-        return CityScope(name=discovery_city.name, mode=CITY_REQUIRE, city_id=discovery_city.id)
+            return CityScope(name=city.name, mode=city.mode, city_id=city_id)
+        return CityScope(name=discovery_city.name, mode=CITY_REQUIRE, city_id=city_id)
     except Exception:  # noqa: BLE001 - a malformed city must not fail a collection
         logger.warning("collection_city_invalid error_code=city_invalid")
         return None

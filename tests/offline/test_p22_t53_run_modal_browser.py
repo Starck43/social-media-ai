@@ -248,3 +248,25 @@ def test_non_structured_server_error_shows_http_code_and_recovery_hint(page):
     assert "Запуск не начат" in error_text
     assert "Сервер ответил кодом 409." in error_text
     assert "Обновите страницу и попробуйте снова." in error_text
+
+
+def test_embedded_modal_hides_close_x_and_open_link_in_browser(browser):
+    env = Environment(loader=FileSystemLoader(ROOT / "app/web/templates"), autoescape=True)
+    html = '<meta charset="utf-8">' + env.get_template("web/_task_run_modal.html").render(embedded_editor=True)
+    context = browser.new_context(reduced_motion="reduce")
+    context.route(
+        "**/*",
+        lambda route: (
+            route.fulfill(content_type="text/html", body=html)
+            if route.request.url == "http://task.test/"
+            else route.abort()
+        ),
+    )
+    embedded_page = context.new_page()
+    embedded_page.goto("http://task.test/")
+    embedded_page.add_style_tag(path=str(ROOT / "app/static/css/task-run-modal.css"))
+    embedded_page.evaluate("document.querySelector('[data-task-run-modal]').showModal()")
+    assert embedded_page.locator(".task-run-modal-back").is_visible()
+    assert not embedded_page.locator(".task-run-modal-close").is_visible()
+    assert not embedded_page.locator("[data-task-run-task-link]").is_visible()
+    context.close()

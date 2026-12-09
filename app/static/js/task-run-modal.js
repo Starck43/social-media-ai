@@ -234,7 +234,9 @@
             });
             const data = await response.json().catch(() => null);
             if (!response.ok || !data || data.ok !== true) {
-                if (selection === selected) showError(data || {
+                const structured =
+                    data && typeof data === "object" && (data.title || data.message || data.hint || data.code);
+                if (selection === selected) showError(structured ? data : {
                     title: "Запуск не начат",
                     message: `Сервер ответил кодом ${response.status}.`,
                     hint: "Обновите страницу и попробуйте снова.",

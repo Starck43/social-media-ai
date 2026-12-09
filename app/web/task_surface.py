@@ -51,6 +51,7 @@ _RUN_ADMISSION_MESSAGES = {
     "retry_requires_review": "У предыдущей попытки уже есть результат или контрольная точка.",
     "request_key_conflict": "Тот же запрос уже создан с другими параметрами.",
     "active_run": "Новый запуск не создан, чтобы не мешать текущему.",
+    "invalid_form": "Не удалось подтвердить форму запуска.",
 }
 
 
@@ -497,7 +498,12 @@ async def task_hub_run(
     replace_run_id: int | None = Form(None, gt=0),
 ):
     form = await request.form()
-    _form_checked(request, form)
+    try:
+        _form_checked(request, form)
+    except HTTPException:
+        if _wants_json(request):
+            return JSONResponse(_run_error("invalid_form", task_id), status_code=403)
+        raise
     from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 
     try:

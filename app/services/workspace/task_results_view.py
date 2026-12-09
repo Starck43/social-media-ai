@@ -14,8 +14,8 @@ from app.core.permissions import get_current_user, has_permission
 from app.core.pii import PIIError, decrypt_pii
 from app.integrations.catalog.task_capabilities import ResourceKind
 from app.integrations.task_resources import ResolutionIssue
-from app.models import AgentScenario, AIAnalytics, CollectedItem, DigestRun, Platform, Source, TaskRun
-from app.models.planner.execution_plan import TaskPlanRevision
+from app.models import AgentScenario, AIAnalytics, CollectedItem, DigestRun, Platform, Source
+from app.models.planner import TaskPlanRevision, TaskRun
 from app.services.ai.analysis_render import (
     backfill_evidence_from_collected,
     collected_item_to_evidence,

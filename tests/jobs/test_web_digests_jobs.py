@@ -208,7 +208,7 @@ async def _as_admin_plus(user: User) -> User:
 # ── /digests ───────────────────────────────────────────────────────────
 
 
-async def test_digest_center_hides_unlinked_workspace_runs() -> None:
+async def test_digest_history_keeps_unlinked_transport_runs() -> None:
     owner: User | None = None
     try:
         async with await _client() as client:
@@ -219,9 +219,10 @@ async def test_digest_center_hides_unlinked_workspace_runs() -> None:
             page = await client.get("/digests")
             assert page.status_code == 200
             assert "Рассылки" in page.text
-            # Unlinked legacy runs cannot be attributed to an authorized task.
-            assert "0.02" not in page.text
-            assert "Отправок ещё не было" in page.text
+            assert "Доставка без привязки к задаче" in page.text
+            assert "0.02" in page.text and "telegram" in page.text
+            assert "Отправок ещё не было" not in page.text
+            assert "содержимое дайджеста" not in page.text
     finally:
         await _cleanup(owner)
 

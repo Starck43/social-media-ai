@@ -387,6 +387,36 @@ async def _center_data(session, identity):
                 "created_at": batch.created_at,
             }
         )
+    # Preserve transport history that predates task subscriptions, without
+    # inventing task provenance or exposing saved task-summary content.
+    linked_runs = select(DigestSubscriptionBatch.run_id).where(
+        DigestSubscriptionBatch.tenant_id == identity[0], DigestSubscriptionBatch.run_id.is_not(None)
+    )
+    legacy_runs = await session.scalars(
+        select(DigestRun)
+        .where(
+            DigestRun.tenant_id == identity[0],
+            DigestRun.id.not_in(linked_runs),
+            ~((DigestRun.status == "built") & (DigestRun.channel == "web") & DigestRun.agent_task_id.is_(None)),
+        )
+        .order_by(DigestRun.created_at.desc())
+        .limit(HISTORY_LIMIT)
+    )
+    for run in legacy_runs:
+        history.append(
+            {
+                "task_title": "Доставка без привязки к задаче",
+                "task_id": None,
+                "period": f"{run.period} · {run.period_start} — {run.period_end}",
+                "status": run.status,
+                "error": run.error,
+                "created_at": run.created_at,
+                "channel": run.channel,
+                "cost": run.llm_cost,
+            }
+        )
+    history.sort(key=lambda item: item["created_at"], reverse=True)
+    history = history[:HISTORY_LIMIT]
     return {
         "subscriptions": result,
         "available_tasks": available,

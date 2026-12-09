@@ -190,6 +190,8 @@
                                 <span class="rounded-full bg-emerald-50 dark:bg-emerald-950 px-2 py-0.5 text-xs text-emerald-700 dark:text-emerald-400">отправлен</span>
                             {% elif run.status == 'failed' %}
                                 <span class="rounded-full bg-rose-50 dark:bg-rose-950 px-2 py-0.5 text-xs text-rose-700 dark:text-rose-400">ошибка</span>
+                            {% elif run.status == 'built' and run.channel == 'web' and not run.agent_task_id %}
+                                <span>Сводка задачи · без отправки</span>
                             {% elif run.status == 'skipped' %}
                                 <span class="rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs text-slate-600 dark:text-slate-400">пропущен</span>
                             {% else %}

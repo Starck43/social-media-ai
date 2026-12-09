@@ -103,7 +103,7 @@ OPERATIONS = MappingProxyType(
         "social.collect": Operation("posts", resource_kind=ResourceKind.SOCIAL_SOURCE, partial=True),
         "social.cached": Operation("posts", resource_kind=ResourceKind.SOCIAL_SOURCE, partial=True),
         "social.analyze": Operation("analysis", "posts", llm=True),
-        "social.digest": Operation(None, "analysis", llm=True),
+        "social.digest": Operation(None, "analysis", llm=True, partial=True),
         "mail.read_headers": Operation("mail", resource_kind=ResourceKind.MAIL_FOLDER, partial=True),
         "mail.group_by_sender": Operation("groups", "mail", partial=True),
         "messages.store_groups": Operation(None, "groups"),

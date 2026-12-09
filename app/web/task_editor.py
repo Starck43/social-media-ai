@@ -675,18 +675,6 @@ async def social_plan(session, identity, form, *, global_search=False):
                 "scenario_id": int(scenario_id),
             }
         )
-    digest = form.get("digest", "no")
-    if digest == "yes" and scenario_id:
-        steps.append(
-            {
-                "name": "digest",
-                "operation": "social.digest",
-                "inputs": {"analysis": ["analyze"]},
-                "scenario_id": int(scenario_id),
-            }
-        )
-    elif digest != "no":
-        raise ValueError("invalid_digest")
     trigger = editor_trigger(form)
     return {
         "bindings": bindings,
@@ -710,7 +698,7 @@ async def prepare_plan(session, task, form, *, confirmation=None, direct_publish
         mail_plan(session, identity, form) if form.get("task_type") == "mail" else social_plan(session, identity, form)
     )
     raw = json.dumps(plan, sort_keys=True)
-    claims = _claims(identity, task, raw)
+    claims = [*_claims(identity, task, raw), form.get("digest_period", "no")]
     if direct_publish or confirmation is not None:
         if direct_publish:
             preview = await execution_plan_service.preview(task.id, raw, session=session)
@@ -733,6 +721,7 @@ async def prepare_plan(session, task, form, *, confirmation=None, direct_publish
             enabled=plan["trigger"]["type"] == "schedule",
             session=session,
         )
+        await save_subscription(session, task.id, form)
         return None
     preview = await execution_plan_service.preview(task.id, raw, session=session)
     if not preview["runnable"]:
@@ -761,7 +750,7 @@ async def prepare_plan(session, task, form, *, confirmation=None, direct_publish
         ),
         "timezone": trigger.get("timezone"),
         "analyze": any(step["operation"] == "social.analyze" for step in plan["steps"]),
-        "digest": any(step["operation"] == "social.digest" for step in plan["steps"]),
+        "digest": form.get("digest_period", "no") != "no",
     }
 
 
@@ -859,7 +848,7 @@ def _decode_editor_plan(stored) -> dict:
         "start_date": window.get("start", ""),
         "end_date": window.get("end", ""),
         "scenario_id": steps[1].scenario_id if len(steps) > 1 else "",
-        "digest": "yes" if len(steps) > 2 else "no",
+        "digest_period": "no",
         "pay_with_own_account": "yes" if plan.pay_with_own_account else "",
         **schedule_values,
     }
@@ -906,6 +895,10 @@ async def read_editor_plan(session, task, *, identity=None, detail=False) -> tup
         )
         if derived_types:
             values = {**values, "source_types": derived_types}
+    from app.services.digest.subscriptions import for_task
+
+    subscription = await for_task(session, task.id)
+    values["digest_period"] = subscription.period if subscription and subscription.is_active else "no"
     return values, [source["name"] for source in sources]
 
 
@@ -936,6 +929,10 @@ async def load_editor_task(task_id, *, session=None):
             )
             if derived_types:
                 values = {**values, "source_types": derived_types}
+    from app.services.digest.subscriptions import for_task
+
+    subscription = await for_task(session, task.id)
+    values["digest_period"] = subscription.period if subscription and subscription.is_active else "no"
     return item, values
 
 
@@ -971,6 +968,7 @@ async def save_inline_plan_if_changed(session, task_id: int, form) -> bool:
     stored = await execution_plan_service._revision(session, task)
     if stored is None:
         return False
+    await save_subscription(session, task.id, form)
     current_raw = json.dumps(json.loads(decrypt_pii(stored.definition_encrypted))["plan"], sort_keys=True)
     plan, _ = await (
         mail_plan(session, identity, form) if form.get("task_type") == "mail" else social_plan(session, identity, form)
@@ -1067,3 +1065,18 @@ async def discovery_plan(session, identity, form):
     items = [(key, value) for key, value in form.multi_items() if key != "source_ids"]
     items.append(("source_ids", str(source.id)))
     return await social_plan(session, identity, FormData(items), global_search=True)
+
+
+async def save_subscription(session, task_id, form):
+    # Missing setting on older/inline forms preserves the subscription. The
+    # P22-T54-owned inline template is intentionally untouched by this task.
+    if "digest_period" not in form:
+        return
+    from app.services.digest.subscriptions import configure
+
+    await configure(
+        session,
+        task_id,
+        form.get("digest_period"),
+        timezone_name=form.get("schedule_timezone") or settings.SCHEDULER_TIMEZONE,
+    )

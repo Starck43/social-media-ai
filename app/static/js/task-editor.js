@@ -22,7 +22,7 @@
             "queries", "queries_match", "city", "city_id",
             "window_type", "start_date", "end_date",
             "scenario_id", "schedule_type", "schedule_time", "schedule_cron",
-            "cron_expr", "schedule_timezone", "digest",
+            "cron_expr", "schedule_timezone", "digest_period",
         ];
 
         function selectedPlatforms() {
@@ -325,12 +325,7 @@
             if (payer) payer.hidden = !scenario;
             const payerInput = field("pay_with_own_account");
             if (payerInput) payerInput.disabled = !scenario;
-            const digest = field("digest");
-            if (!scenario) digest.value = "no";
-            digest.querySelector('option[value="yes"]')?.toggleAttribute("disabled", !scenario);
-            const digestField = form.querySelector("[data-digest-field]");
-            if (digestField) digestField.hidden = !scenario;
-            form.querySelector("[data-digest-note]").hidden = scenario;
+
         }
 
         function showStep(step, focus = true) {

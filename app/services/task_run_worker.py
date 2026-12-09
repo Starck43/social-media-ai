@@ -291,8 +291,12 @@ async def _execute_step(claim, plan, methodology, step):
         run = await _locked_run(session, claim)
         state = (run.result or {}).get("steps", {}).get(step.name)
         if state is not None:
-            if state.get("status") == "started":
+            if state.get("status") == "started" and step.operation != "social.digest":
                 raise TaskRunStopped("task_step_outcome_requires_review")
+            if state.get("status") == "started":
+                steps = dict((run.result or {}).get("steps", {}))
+                steps[step.name] = {"status": "unavailable", "error": "legacy_digest_outcome_requires_review"}
+                run.result = {**(run.result or {}), "steps": steps}
             return
         if OPERATIONS[step.operation].llm and not plan.dry_run:
             steps = dict((run.result or {}).get("steps", {}))
@@ -310,9 +314,12 @@ async def _execute_step(claim, plan, methodology, step):
                     encoded = json.dumps(outputs, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
                     if len(encoded.encode()) > MAX_CHECKPOINT_BYTES:
                         raise TaskRunStopped("task_checkpoint_limit")
-        except TaskStepUnavailable as error:
+        except Exception as error:
+            legacy_digest = step.operation == "social.digest"
+            if not legacy_digest and not isinstance(error, TaskStepUnavailable):
+                raise
             detail = _bounded_step_error(error)
-            if step.on_failure != "continue_partial":
+            if step.on_failure != "continue_partial" and not legacy_digest:
                 # Persist the bounded cause before stopping, in its own
                 # transaction: the run UI shows this text instead of a bare
                 # "Ошибка", and a persistence failure must never mask the stop.

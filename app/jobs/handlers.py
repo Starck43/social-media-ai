@@ -1816,9 +1816,7 @@ async def handle_analyze(
                             or retry_of.source_id != source.id
                             or retry_of.tenant_id != source.tenant_id
                         ):
-                            logger.warning(
-                                "analyze_retry_target_unavailable source_id=%s", _log_id(source.id)
-                            )
+                            logger.warning("analyze_retry_target_unavailable source_id=%s", _log_id(source.id))
                             record_error(per, staged=True)
                             per["error_code"] = "retry_target_unavailable"
                             continue
@@ -2195,7 +2193,14 @@ async def handle_social_brief(payload: dict[str, Any]) -> dict[str, Any]:
     return await execute(payload, load_task=_load_task)
 
 
+async def handle_digest_subscription(payload):
+    from app.services.digest.subscriptions import handle_subscription
+
+    return await handle_subscription(payload)
+
+
 HANDLERS = {
+    "digest.subscription": handle_digest_subscription,
     "collect": handle_collect,
     "digest": handle_digest,
     "prune": handle_prune,

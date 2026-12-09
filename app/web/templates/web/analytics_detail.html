@@ -7,7 +7,7 @@
 {% block page_heading %}{{ display.display_title }}{% endblock %}
 {% block page_context %}{{ analysis.source.name if analysis.source else ('Источник #' ~ analysis.source_id) }}{% endblock %}
 {% block page_actions %}
-{% if retry is defined and retry.task_links|length == 1 %}<a href="{{ retry.task_links[0].url }}" class="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">Задача · {{ retry.task_links[0].name }}</a>{% endif %}
+{% if retry is defined and retry.task_links|length == 1 and retry.task_links[0].url %}<a href="{{ retry.task_links[0].url }}" class="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">Задача · {{ retry.task_links[0].name }}</a>{% endif %}
 {% endblock %}
 {% block content %}
 {% set stats = display.content_statistics %}
@@ -39,12 +39,24 @@
         <span>Публикации: {% if window_start %}{{ window_start|human_dt(tz=_tz) }}{% if window_end and window_end != window_start %} — {{ window_end|human_dt(tz=_tz) }}{% endif %}{% else %}период не сохранён{% endif %}</span>
         {% if analyzed_at %}<span>Анализ: {{ analyzed_at|human_dt(tz=_tz) }}</span>{% endif %}
     </div>
-    {% if display.original_links %}<div class="mt-3 flex flex-wrap gap-3">
-        {% for url in display.original_links %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer" class="text-cyan-700 hover:underline dark:text-cyan-400">{% if display.original_links|length == 1 %}Исходный материал ↗{% else %}Материал {{ loop.index }} ↗{% endif %}</a>{% endfor %}
-    </div>{% endif %}
-    {% if retry is defined and retry.task_links|length > 1 %}<div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span>{{ 'Задача:' if retry.task_links|length == 1 else 'Связанные задачи:' }}</span>
-        {% for task in retry.task_links %}<a href="{{ task.url }}" class="text-cyan-700 hover:underline dark:text-cyan-400">{{ task.name }}</a>{% endfor %}
+    {% if display.original_links %}
+        {% if display.original_links|length == 1 %}
+        <div class="mt-3 flex flex-wrap gap-3">
+            <a href="{{ display.original_links[0] }}" target="_blank" rel="noopener noreferrer" class="text-cyan-700 hover:underline dark:text-cyan-400">Исходный материал ↗</a>
+        </div>
+        {% elif display.post_evidence %}
+        {# The post cards below already list every material, so a second link list is noise. #}
+        {% else %}
+        <div class="mt-3 flex flex-wrap gap-3">
+            {% for url in display.original_links %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer" class="text-cyan-700 hover:underline dark:text-cyan-400">Материал {{ loop.index }} ↗</a>{% endfor %}
+        </div>
+        {% endif %}
+    {% endif %}
+    {% if retry is defined and (retry.task_links|length > 1 or retry.task_labels) %}<div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+        {% if retry.task_links %}<span>{{ 'Задача:' if retry.task_links|length == 1 else 'Связанные задачи:' }}</span>
+        {% for task in retry.task_links %}<a href="{{ task.url }}" class="text-cyan-700 hover:underline dark:text-cyan-400">{{ task.name }}</a>{% endfor %}{% endif %}
+        {% if retry.task_labels %}<span>Расписание:</span>
+        {% for label in retry.task_labels %}<span class="text-slate-600 dark:text-slate-300">{{ label.name }}</span>{% endfor %}{% endif %}
     </div>{% endif %}
 </section>
 {% if display.coverage.incomplete %}
@@ -76,37 +88,93 @@
     <ul class="mt-3 list-inside list-disc space-y-2 text-sm leading-relaxed text-slate-700 dark:text-slate-300">{% for highlight in display.highlights %}<li>{{ highlight }}</li>{% endfor %}</ul>
 {% endcall %}{% endif %}
 {% if display.post_evidence %}{% call card(extra='mt-4') %}
-    <h2 class="text-sm font-medium text-slate-700 dark:text-slate-300">Проанализированные материалы и медиа</h2>
+    <div id="analyzed-materials" class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-medium text-slate-700 dark:text-slate-300">Проанализированные материалы и медиа</h2>
+        {% set ev_count = display.post_evidence|length %}
+        <span class="text-xs text-slate-500 dark:text-slate-400">{{ ev_count }} {% if ev_count % 10 == 1 and ev_count % 100 != 11 %}материал{% elif ev_count % 10 in (2, 3, 4) and ev_count % 100 not in (12, 13, 14) %}материала{% else %}материалов{% endif %}</span>
+    </div>
     <ul class="mt-3 space-y-3 text-sm" data-evidence="posts">
     {% for item in display.post_evidence %}
-        <li class="rounded-lg border border-slate-200 p-3 dark:border-slate-800" data-evidence-item="{{ item.external_id or loop.index }}">
-            <div class="flex flex-wrap items-center gap-3">
-                {% if item.permalink %}<a href="{{ item.permalink }}" target="_blank" rel="noopener noreferrer" class="font-medium text-cyan-700 hover:underline dark:text-cyan-400">{% if item.content_type == 'comment' %}Комментарий{% else %}Публикация{% endif %}{% if display.post_evidence|length > 1 %} {{ loop.index }}{% endif %} ↗</a>
-                {% else %}<span class="font-medium text-slate-600 dark:text-slate-400">{% if item.content_type == 'comment' %}Комментарий{% else %}Публикация{% endif %}{% if display.post_evidence|length > 1 %} {{ loop.index }}{% endif %} (прямая ссылка недоступна)</span>{% endif %}
-                {% if item.parent_permalink %}<a href="{{ item.parent_permalink }}" target="_blank" rel="noopener noreferrer" class="text-xs text-slate-500 hover:underline dark:text-slate-400">Исходный пост ↗</a>{% endif %}
+        <li class="rounded-xl border border-slate-200 bg-slate-50/40 p-3.5 dark:border-slate-800 dark:bg-slate-900/30" data-evidence-item="{{ item.external_id or loop.index }}">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span class="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-slate-200 px-1.5 text-[11px] font-medium text-slate-600 dark:bg-slate-700 dark:text-slate-300">{{ loop.index }}</span>
+                    {% if item.permalink %}<a href="{{ item.permalink }}" target="_blank" rel="noopener noreferrer" class="font-medium text-cyan-700 hover:underline dark:text-cyan-400">{% if item.author_name %}{{ item.author_name }}{% elif item.content_type == 'comment' %}Комментарий{% else %}Публикация{% endif %} ↗</a>
+                    {% else %}<span class="font-medium text-slate-600 dark:text-slate-400">{% if item.author_name %}{{ item.author_name }}{% elif item.content_type == 'comment' %}Комментарий{% else %}Публикация{% endif %} (прямая ссылка недоступна)</span>{% endif %}
+                    {% if item.parent_permalink %}<a href="{{ item.parent_permalink }}" target="_blank" rel="noopener noreferrer" class="text-xs text-slate-500 hover:underline dark:text-slate-400">Исходный пост ↗</a>{% endif %}
+                    {% if item.published_dt or item.published_at %}<span class="text-xs text-slate-500 dark:text-slate-400">{{ (item.published_dt or item.published_at)|human_dt(tz=_tz) }}</span>{% endif %}
+                </div>
+                {% if item.metrics %}
+                <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    {% if item.metrics.reactions is defined %}<span>реакц.: {{ item.metrics.reactions }}</span>{% endif %}
+                    {% if item.metrics.comments is defined %}<span>коммент.: {{ item.metrics.comments }}</span>{% endif %}
+                    {% if item.metrics.views is defined %}<span>просм.: {{ item.metrics.views }}</span>{% endif %}
+                </div>
+                {% endif %}
             </div>
+            {% if item.title %}
+            <a href="{{ item.permalink or '#' }}"{% if item.permalink %} target="_blank" rel="noopener noreferrer"{% endif %} class="mt-2 block text-sm font-medium leading-snug text-slate-800 hover:text-cyan-700 hover:underline dark:text-slate-200 dark:hover:text-cyan-400">{{ item.title }}</a>
+            {% endif %}
+            {% if item.text and item.text|length > (item.title|length if item.title else 0) + 40 %}
+            <div class="mt-1.5">
+                <p class="text-xs leading-relaxed text-slate-600 dark:text-slate-400 line-clamp-2" data-post-excerpt>{{ item.text }}</p>
+                <p class="hidden text-xs leading-relaxed text-slate-600 dark:text-slate-400" data-post-full>{{ item.text }}</p>
+                <button type="button" class="mt-1 text-xs font-medium text-cyan-700 hover:underline dark:text-cyan-400" data-post-toggle aria-expanded="false">Показать все</button>
+            </div>
+            {% endif %}
             {% if item.attachments %}
-            <div class="mt-2 flex flex-wrap gap-3">
+                {% set available_images = [] %}
+                {% set other_media = [] %}
                 {% for media in item.attachments %}
                     {% if media.type == 'image' and media.url %}
-                    <div class="flex flex-col gap-1" data-media-type="image" data-media-state="available">
-                        <a href="{{ media.url }}" target="_blank" rel="noopener noreferrer" class="inline-block overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700">
-                            <img src="{{ media.url }}" alt="{{ media.label }} {{ loop.index }}" loading="lazy" referrerpolicy="no-referrer" class="max-h-36 w-auto object-cover" />
-                        </a>
-                        <a href="{{ media.url }}" target="_blank" rel="noopener noreferrer" class="text-xs text-cyan-700 hover:underline dark:text-cyan-400">Открыть изображение ↗</a>
-                    </div>
-                    {% elif media.type == 'video' and media.url %}
-                    <div class="flex items-center" data-media-type="video" data-media-state="available">
-                        <a href="{{ media.url }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs text-cyan-700 hover:bg-slate-50 dark:border-slate-700 dark:text-cyan-400 dark:hover:bg-slate-800">Открыть видео ↗</a>
-                    </div>
+                        {% set _ = available_images.append(media) %}
                     {% else %}
-                    <div class="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400" data-media-type="{{ media.type }}" data-media-state="{{ media.status }}">
-                        <span>{{ media.fallback_label or 'Медиа без прямой ссылки' }}</span>
-                        {% if item.permalink %}<span>·</span><a href="{{ item.permalink }}" target="_blank" rel="noopener noreferrer" class="text-cyan-700 hover:underline dark:text-cyan-400">открыть в источнике ↗</a>{% endif %}
-                    </div>
+                        {% set _ = other_media.append(media) %}
                     {% endif %}
                 {% endfor %}
-            </div>
+                {% if available_images %}
+                <div class="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6" data-media-gallery>
+                    {% for media in available_images %}
+                    <button type="button" class="group block overflow-hidden rounded-lg border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800" data-media-type="image" data-media-state="available" data-lightbox-src="{{ media.url }}" data-lightbox-group="{{ item.external_id or loop.index }}" aria-label="Открыть {{ media.label|lower }} {{ loop.index }} крупнее">
+                        <img src="{{ media.url }}" alt="{{ media.label }} {{ loop.index }}" loading="lazy" referrerpolicy="no-referrer" class="h-24 w-full object-contain transition-transform duration-150 group-hover:scale-105" />
+                    </button>
+                    {% endfor %}
+                </div>
+                {% endif %}
+                {% if other_media %}
+                <div class="mt-2.5 flex flex-wrap gap-2">
+                    {% for media in other_media %}
+                        {% if media.type == 'video' and (media.url or media.page) %}
+                        <div class="w-full max-w-md" data-media-type="video" data-media-state="available">
+                            {% if media.poster %}
+                            <a href="{{ media.url or media.page }}" target="_blank" rel="noopener noreferrer" class="group relative block overflow-hidden rounded-lg border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
+                                <img src="{{ media.poster }}" alt="Кадр видео {{ loop.index }}" loading="lazy" referrerpolicy="no-referrer" class="h-40 w-full object-contain" />
+                                <span class="absolute inset-0 flex items-center justify-center">
+                                    <span class="flex h-11 w-11 items-center justify-center rounded-full bg-slate-900/70 text-white transition group-hover:bg-slate-900/90" aria-hidden="true">▶</span>
+                                </span>
+                            </a>
+                            {% endif %}
+                            <a href="{{ media.url or media.page }}" target="_blank" rel="noopener noreferrer" class="mt-1 inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-cyan-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-400 dark:hover:bg-slate-800">Смотреть видео ↗</a>
+                        </div>
+                        {% elif media.type == 'audio' and media.url %}
+                        <div class="w-full max-w-md" data-media-type="audio" data-media-state="available">
+                            <audio controls preload="none" src="{{ media.url }}" class="w-full">
+                                <a href="{{ media.url }}" target="_blank" rel="noopener noreferrer">Аудио ↗</a>
+                            </audio>
+                        </div>
+                        {% elif media.type == 'audio' and media.page %}
+                        <div class="inline-flex items-center" data-media-type="audio" data-media-state="available">
+                            <a href="{{ media.page }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-cyan-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-400 dark:hover:bg-slate-800">Открыть аудио ↗</a>
+                        </div>
+                        {% else %}
+                        <div class="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-400" data-media-type="{{ media.type }}" data-media-state="{{ media.status }}">
+                            <span>{{ media.fallback_label or 'Медиа без прямой ссылки' }}</span>
+                            {% if item.permalink %}<span aria-hidden="true">·</span><a href="{{ item.permalink }}" target="_blank" rel="noopener noreferrer" class="text-cyan-700 hover:underline dark:text-cyan-400">открыть в источнике ↗</a>{% endif %}
+                        </div>
+                        {% endif %}
+                    {% endfor %}
+                </div>
+                {% endif %}
             {% endif %}
         </li>
     {% endfor %}
@@ -138,4 +206,83 @@
     <summary class="cursor-pointer text-sm font-medium text-slate-700 dark:text-slate-300">Хронология цепочки ({{ chain|length }})</summary>
     <ol class="mt-3 space-y-2">{% for entry in chain %}<li>{% if entry.id == analysis.id %}<span class="text-sm text-cyan-700 dark:text-cyan-400">{{ entry.analysis_date|human_dt(tz=_tz) }} — текущий анализ</span>{% else %}<a href="{{ entry.url }}" class="text-sm text-slate-600 hover:underline dark:text-slate-400">{{ entry.analysis_date|human_dt(tz=_tz) }} — {{ entry.title }}</a>{% endif %}</li>{% endfor %}</ol>
 </details>{% endif %}
+<div id="media-lightbox" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/90 p-4" role="dialog" aria-modal="true" aria-label="Просмотр изображения">
+    <button type="button" class="absolute right-4 top-4 rounded-lg bg-white/10 px-3 py-1.5 text-sm text-white hover:bg-white/20" data-lightbox-close aria-label="Закрыть">Закрыть ✕</button>
+    <button type="button" class="absolute left-2 top-1/2 -translate-y-1/2 rounded-lg bg-white/10 px-3 py-2 text-lg text-white hover:bg-white/20" data-lightbox-prev aria-label="Предыдущее изображение">‹</button>
+    <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg bg-white/10 px-3 py-2 text-lg text-white hover:bg-white/20" data-lightbox-next aria-label="Следующее изображение">›</button>
+    <figure class="flex max-h-full max-w-full flex-col items-center gap-2">
+        <img data-lightbox-img src="" alt="" class="max-h-[85vh] max-w-full rounded-lg object-contain" referrerpolicy="no-referrer" />
+        <figcaption class="text-xs text-slate-300" data-lightbox-counter></figcaption>
+    </figure>
+</div>
+<script>
+(function () {
+    document.querySelectorAll('[data-post-toggle]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            var wrap = button.parentElement;
+            var excerpt = wrap.querySelector('[data-post-excerpt]');
+            var full = wrap.querySelector('[data-post-full]');
+            var expanded = button.getAttribute('aria-expanded') === 'true';
+            excerpt.classList.toggle('hidden', !expanded);
+            full.classList.toggle('hidden', expanded);
+            button.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+            button.textContent = expanded ? 'Показать все' : 'Свернуть';
+        });
+    });
+
+    var box = document.getElementById('media-lightbox');
+    if (!box) { return; }
+    var img = box.querySelector('[data-lightbox-img]');
+    var counter = box.querySelector('[data-lightbox-counter]');
+    var items = [];
+    var index = 0;
+
+    function show(at) {
+        if (!items.length) { return; }
+        index = (at + items.length) % items.length;
+        img.src = items[index];
+        counter.textContent = (index + 1) + ' из ' + items.length;
+    }
+
+    function open(src, group) {
+        // Compare the attribute value instead of interpolating it into a CSS
+        // selector: an external id may contain quotes or brackets.
+        var nodes = group
+            ? Array.prototype.slice.call(document.querySelectorAll('[data-lightbox-group]')).filter(function (node) {
+                return node.getAttribute('data-lightbox-group') === group;
+            })
+            : [];
+        items = nodes.map(function (node) { return node.getAttribute('data-lightbox-src'); });
+        if (!items.length) { items = [src]; }
+        show(Math.max(0, items.indexOf(src)));
+        box.classList.remove('hidden');
+        box.classList.add('flex');
+        document.body.style.overflow = 'hidden';
+        box.querySelector('[data-lightbox-close]').focus();
+    }
+
+    function close() {
+        box.classList.add('hidden');
+        box.classList.remove('flex');
+        document.body.style.overflow = '';
+        img.src = '';
+    }
+
+    document.querySelectorAll('[data-lightbox-src]').forEach(function (node) {
+        node.addEventListener('click', function () {
+            open(node.getAttribute('data-lightbox-src'), node.getAttribute('data-lightbox-group'));
+        });
+    });
+    box.querySelector('[data-lightbox-close]').addEventListener('click', close);
+    box.querySelector('[data-lightbox-prev]').addEventListener('click', function () { show(index - 1); });
+    box.querySelector('[data-lightbox-next]').addEventListener('click', function () { show(index + 1); });
+    box.addEventListener('click', function (event) { if (event.target === box) { close(); } });
+    document.addEventListener('keydown', function (event) {
+        if (box.classList.contains('hidden')) { return; }
+        if (event.key === 'Escape') { close(); }
+        if (event.key === 'ArrowLeft') { show(index - 1); }
+        if (event.key === 'ArrowRight') { show(index + 1); }
+    });
+})();
+</script>
 {% endblock %}

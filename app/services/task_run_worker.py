@@ -42,6 +42,21 @@ class TaskRunStopped(RuntimeError):
     """An authorization or validation check stopped execution."""
 
 
+def _bounded_step_error(error: BaseException) -> str:
+    """Short persisted cause for a failed step: static codes only.
+
+    Provider/permission denials in this codebase carry fixed lowercase codes
+    as their message; anything else (free text could leak provider or
+    customer data) collapses to the shared bounded error category.
+    """
+    raw = str(error).strip().lower()
+    if raw and len(raw) <= 120 and all(char.islower() or char.isdigit() or char in "_:.-" for char in raw):
+        return raw
+    from app.utils.error_kinds import classify_error
+
+    return classify_error(error)
+
+
 @dataclass(frozen=True)
 class StepContext:
     run_id: int
@@ -91,6 +106,9 @@ async def project_job_status(session, tenant_id, run_id, job_id, status, *, code
         run.result = {**(run.result or {}), "code": code}
     if status in {"done", "failed", "cancelled", "unknown"}:
         run.checkpoint_encrypted = None
+        from app.services.task_run_history import compact_history
+
+        await compact_history(session, tenant_id, run.task_id)
 
 
 async def _locked_run(session, claim):
@@ -273,8 +291,12 @@ async def _execute_step(claim, plan, methodology, step):
         run = await _locked_run(session, claim)
         state = (run.result or {}).get("steps", {}).get(step.name)
         if state is not None:
-            if state.get("status") == "started":
+            if state.get("status") == "started" and step.operation != "social.digest":
                 raise TaskRunStopped("task_step_outcome_requires_review")
+            if state.get("status") == "started":
+                steps = dict((run.result or {}).get("steps", {}))
+                steps[step.name] = {"status": "unavailable", "error": "legacy_digest_outcome_requires_review"}
+                run.result = {**(run.result or {}), "steps": steps}
             return
         if OPERATIONS[step.operation].llm and not plan.dry_run:
             steps = dict((run.result or {}).get("steps", {}))
@@ -292,10 +314,25 @@ async def _execute_step(claim, plan, methodology, step):
                     encoded = json.dumps(outputs, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
                     if len(encoded.encode()) > MAX_CHECKPOINT_BYTES:
                         raise TaskRunStopped("task_checkpoint_limit")
-        except TaskStepUnavailable:
-            if step.on_failure != "continue_partial":
+        except Exception as error:
+            legacy_digest = step.operation == "social.digest"
+            if not legacy_digest and not isinstance(error, TaskStepUnavailable):
+                raise
+            detail = _bounded_step_error(error)
+            if step.on_failure != "continue_partial" and not legacy_digest:
+                # Persist the bounded cause before stopping, in its own
+                # transaction: the run UI shows this text instead of a bare
+                # "Ошибка", and a persistence failure must never mask the stop.
+                try:
+                    async with async_session_maker() as persist, persist.begin():
+                        current = await _locked_run(persist, claim)
+                        steps = dict((current.result or {}).get("steps", {}))
+                        steps[step.name] = {"status": "unavailable", "error": detail}
+                        current.result = {**(current.result or {}), "steps": steps}
+                except Exception:  # noqa: BLE001 — the stop below is the outcome
+                    pass
                 raise TaskRunStopped("task_step_unavailable") from None
-            outcome = {"status": "unavailable"}
+            outcome = {"status": "unavailable", "error": detail}
         else:
             outcome = {"status": "previewed"} if output is None else {"status": "done", "count": output.count}
         # Fence the checkpoint and local writes with the same acquired generation.

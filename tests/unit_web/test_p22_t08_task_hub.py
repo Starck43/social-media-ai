@@ -85,7 +85,12 @@ def _patch_list_dependencies(monkeypatch, session, rows):
         "_latest_runs",
         AsyncMock(return_value={1: {"run_id": 5, "status": "done", "status_label": "результат готов"}}),
     )
-    monkeypatch.setattr(hub, "_next_runs", AsyncMock(return_value={1: "2026-11-10T09:00+00:00"}))
+    monkeypatch.setattr(hub, "_task_triggers", AsyncMock(return_value={1: {"next_run_at": "2026-11-10T09:00+00:00"}}))
+    monkeypatch.setattr(
+        hub,
+        "_task_scenarios",
+        AsyncMock(return_value={1: {"has_scenario": True, "scenario_name": "Brand Pulse", "run_revision": 1}}),
+    )
     monkeypatch.setattr(hub, "_delegable", AsyncMock(return_value={1}))
     monkeypatch.setattr(hub.task_service, "_can_edit", AsyncMock(return_value=False))
     monkeypatch.setattr(hub, "has_permission", lambda *_a: True)
@@ -120,6 +125,19 @@ async def test_task_list_projects_labels_links_and_annotations(monkeypatch):
     assert first["next_run_at"] == "2026-11-10T09:00+00:00"
     assert first["delegable"] is True
     assert page["scope"] == "mine" and page["can_manage"] is True
+
+
+@pytest.mark.asyncio
+async def test_task_list_marks_the_active_run_for_its_row(monkeypatch):
+    session = FakeSession()
+    _patch_list_dependencies(monkeypatch, session, [NS(id=1)])
+    monkeypatch.setattr(
+        hub, "_active_runs", AsyncMock(return_value={1: {"id": 9, "status": "running", "status_label": "выполняется"}})
+    )
+
+    page = await hub.task_list()
+
+    assert page["items"][0]["active_run"]["id"] == 9
 
 
 @pytest.mark.asyncio
@@ -213,10 +231,7 @@ async def test_card_combines_summary_authorized_actions_and_receipts(monkeypatch
     )
     actions = {"version": 3, "actions": [{"reference": "edit"}], "pending_decisions": []}
     monkeypatch.setattr("app.services.workspace.task_surface.canonical_task_actions", AsyncMock(return_value=actions))
-    monkeypatch.setattr(
-        "app.services.task_run_admission.task_run_service.list_receipts",
-        AsyncMock(return_value={"items": [{"run_id": 4, "status": "done", "revision": 2}]}),
-    )
+    monkeypatch.setattr(hub, "run_history", AsyncMock(return_value=[{"run_id": 4, "status": "done", "revision": 2}]))
 
     card = await hub.card(1)
 
@@ -464,7 +479,7 @@ async def test_run_route_requires_the_intent_shown_on_the_card(hub_client, monke
     assert admit.await_count == 2
     for call in admit.await_args_list:
         assert call.args == (7,)
-        assert call.kwargs == {"expected_revision": 2, "request_key": "one-click"}
+        assert call.kwargs == {"expected_revision": 2, "request_key": "one-click", "replace_run_id": None}
     missing = await hub_client.client.post("/tasks/7/run", data={"_csrf": "valid"})
     assert missing.status_code == 422
     assert admit.await_count == 2
@@ -479,8 +494,90 @@ async def test_run_route_refuses_a_task_without_a_published_plan(hub_client, mon
     response = await hub_client.client.post(
         "/tasks/7/run", data={"_csrf": "valid", "expected_revision": 1, "request_key": "one-click"}
     )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/web/tasks/7"
+    admit.assert_awaited_once_with(7, expected_revision=1, request_key="one-click", replace_run_id=None)
+
+
+@pytest.mark.asyncio
+async def test_run_route_returns_a_modal_receipt_for_json(hub_client, monkeypatch):
+    admit = AsyncMock(return_value=NS(run_id=17, job_id=3, status="pending", replayed=False))
+    monkeypatch.setattr("app.services.task_run_admission.task_run_service.admit_manual", admit)
+
+    response = await hub_client.client.post(
+        "/tasks/7/run",
+        data={"_csrf": "valid", "expected_revision": 2, "request_key": "one-click"},
+        headers={"Accept": "application/json"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["ok"] is True
+    assert data["run_id"] == 17 and data["job_id"] == 3
+    assert data["status_url"] == "/web/tasks/7/runs/17/status"
+    assert data["task_url"] == "/web/tasks/7"
+
+
+@pytest.mark.asyncio
+async def test_run_route_explains_a_refused_admission_for_json(hub_client, monkeypatch):
+    from app.services.execution_plan_contracts import ExecutionPlanError
+
+    admit = AsyncMock(side_effect=ExecutionPlanError("reauth_required"))
+    monkeypatch.setattr("app.services.task_run_admission.task_run_service.admit_manual", admit)
+
+    response = await hub_client.client.post(
+        "/tasks/7/run",
+        data={"_csrf": "valid", "expected_revision": 2, "request_key": "one-click"},
+        headers={"Accept": "application/json"},
+    )
+
     assert response.status_code == 409
-    admit.assert_awaited_once_with(7, expected_revision=1, request_key="one-click")
+    data = response.json()
+    assert data["ok"] is False and data["code"] == "reauth_required"
+    assert "подключить доступ" in data["title"]
+    assert data["task_url"] == "/web/tasks/7"
+    assert data["auth_url"] == "/web/settings?tab=connections"
+
+
+@pytest.mark.asyncio
+async def test_run_status_route_returns_the_live_fragment(hub_client, monkeypatch):
+    view = {
+        "task_id": 7,
+        "task_title": "Собрать сводку",
+        "task_url": "/web/tasks/7",
+        "run_id": 5,
+        "status": "running",
+        "terminal": False,
+        "receipt": {
+            "run_id": 5,
+            "status": "running",
+            "status_label": "Выполняется",
+            "effective_at": None,
+            "scheduled": False,
+            "waiting_reason": "",
+            "phases": [
+                {
+                    "key": "collection",
+                    "label": "Сбор данных",
+                    "percent": 40,
+                    "processed": 4,
+                    "total": 10,
+                    "state": "running",
+                    "note": "Выполняется",
+                }
+            ],
+            "live": True,
+        },
+        "outcome": {"tone": "live", "title": "Выполняется", "message": "", "hint": "", "counts": []},
+    }
+    monkeypatch.setattr("app.services.workspace.task_hub.run_status", AsyncMock(return_value=view))
+
+    response = await hub_client.client.get("/tasks/7/runs/5/status")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["ok"] is True and data["terminal"] is False
+    assert "Сбор данных" in data["html"] and "40%" in data["html"]
 
 
 @pytest.mark.asyncio
@@ -613,6 +710,7 @@ def test_hub_template_exposes_scope_views_labels_and_decisions():
     assert "scope=team" in html and "Календарь" in html
     assert "Из сервисов" not in html and "Подключения" not in html
     assert "/tasks/new" in html
+    assert "data-task-run-modal" in html and "data-task-run-toasts" in html
 
 
 def test_detail_template_shows_steps_labels_and_confirmed_actions():
@@ -658,6 +756,8 @@ def test_detail_template_hides_mutations_without_an_authorized_action():
             "extended_href": None,
             "trigger": None,
             "participants": [],
+            "due_input": "2026-11-13",
+            "due_time_input": "09:00",
         },
         actions={"version": 4, "actions": [{"reference": "reopen"}], "pending_decisions": []},
         receipts=[],
@@ -666,9 +766,9 @@ def test_detail_template_hides_mutations_without_an_authorized_action():
 
     html = env.get_template("web/task_hub_detail.html").render(**context)
 
-    assert "Открыть заново" in html
+    assert "Вернуть в работу" in html
     assert "/tasks/1/delete/preview" not in html
-    assert "/tasks/1/run" not in html
+    assert 'action="/web/tasks/1/run"' not in html
 
 
 def test_confirm_template_carries_the_previewed_scope_and_token():

@@ -104,10 +104,12 @@ async def _make_source(tenant_id: int, name: str, external_id: str, params: dict
 
 
 async def _drop(user: User | None, tenant_id: int | None) -> None:
-    if user is not None:
-        await User.objects.delete_user(user.id)
+    # The registering user owns the workspace, so the workspace goes first:
+    # deleting the account while it still holds a tenant is refused (409).
     if tenant_id is not None:
         await tenants.delete_by_id(tenant_id)
+    if user is not None:
+        await User.objects.delete_user(user.id)
 
 
 # ── token_owner validation (unit) ─────────────────────────────────────────
@@ -210,53 +212,11 @@ async def test_detail_page_explains_how_the_source_collects() -> None:
             assert "Статистика источника" in page.text
             assert "Настройки источника" in page.text
             assert "Связанные с источником задачи" in page.text
-            assert f"/tasks?create=1&amp;source_id={source_id}" in page.text
+            assert "Создать задачу для источника" not in page.text
+            assert f"source_id={source_id}" not in page.text
             assert 'id="source-analysis-progress"' not in page.text
             assert "Последние анализы" not in page.text
             assert dict(COLLECTION_MODES)[MODE_USER] in page.text
-        finally:
-            if source_id is not None:
-                with tenant_scope(bypass=True):
-                    await Source.objects.delete(id=source_id)
-            await _drop(user, tenant_id)
-
-
-async def test_collect_now_runs_inline_for_that_source_only() -> None:
-    """«Собрать сейчас» must finish before the response, not sit in the queue.
-
-    It used to `enqueue` and flash "поставлен в очередь", redirecting with a
-    `job_id` that this page cannot render (the run modal lives on the tasks
-    page) — so the button only *requested* a collection, and the work happened
-    whenever a worker was free.
-    """
-    external_id = secrets.token_hex(6)
-    source_id = None
-    async with await _client() as client:
-        user, tenant_id = await _register(client, "SrcCollect")
-        try:
-            source = await _make_source(tenant_id, "Collect me", external_id, {"mode": MODE_USER})
-            source_id = source.id
-
-            token = await _csrf(client, f"/sources/{source_id}")
-            resp = await client.post(
-                f"/sources/{source_id}/collect",
-                data={"_csrf": token},
-            )
-            assert resp.status_code == 200
-            assert str(resp.url).endswith(f"/sources/{source_id}")
-            assert "job_id=" not in str(resp.url), "no dead modal parameter"
-            assert "в очередь" not in resp.text
-            assert "завершён" in resp.text
-
-            from app.models import Job
-
-            with tenant_scope(bypass=True):
-                job = await Job.objects.filter(job_type="collect").order_by(Job.id.desc()).first()
-            assert job is not None
-            assert (job.payload or {}).get("source_ids") == [source_id]
-            # Executed, not queued: the worker never saw it as claimable work.
-            assert job.status in ("done", "failed")
-            assert job.result is not None or job.error is not None
         finally:
             if source_id is not None:
                 with tenant_scope(bypass=True):
@@ -357,8 +317,8 @@ async def test_source_name_is_text_in_list_detail_title_dialog_and_input(read_on
     class SourceNameParser(HTMLParser):
         def __init__(self, source_id):
             super().__init__()
-            self.source_href = f"/sources/{source_id}"
-            self.delete_action = f"/sources/{source_id}/delete"
+            self.source_href = f"/web/sources/{source_id}"
+            self.delete_action = f"/web/sources/{source_id}/delete"
             self.active = {}
             self.texts = {"title": [], "h1": [], "source-link": []}
             self.values = []
@@ -438,12 +398,12 @@ async def test_source_name_is_text_in_list_detail_title_dialog_and_input(read_on
         assert stored_name not in listing.text and stored_name not in detail.text
         if read_only:
             # A read-only viewer gets no delete action and no confirmation.
-            assert f'action="/sources/{source.id}/delete"' not in detail.text
+            assert f'action="/web/sources/{source.id}/delete"' not in detail.text
             assert not detail_parser.confirms
         else:
             # The delete action lives on the source page (owner decision): it
             # shows for a user with the delete right, with its confirmation.
-            assert f'action="/sources/{source.id}/delete"' in detail.text
+            assert f'action="/web/sources/{source.id}/delete"' in detail.text
             assert detail_parser.confirms
         with tenant_scope(tenant_id):
             unchanged = await Source.objects.get(id=source.id)
@@ -453,3 +413,45 @@ async def test_source_name_is_text_in_list_detail_title_dialog_and_input(read_on
         if member is not None:
             await User.objects.delete_user(member.id)
         await _drop(owner, tenant_id)
+
+
+async def test_readiness_counts_a_task_that_collects_every_active_source() -> None:
+    """The diagnostic must not call a collected source orphaned.
+
+    «Связанные с источником задачи» stays explicit-only, but readiness answers
+    "will collection run?" — a source-based task with no explicit links collects
+    every active source, so it silently runs this one.
+    """
+    external_id = secrets.token_hex(6)
+    source_id = task_id = None
+    async with await _client() as client:
+        user, tenant_id = await _register(client, "SrcAllActive")
+        try:
+            from app.core.permissions import service_permission_scope
+
+            await _login(client, user.username)
+            source = await _make_source(tenant_id, _name("all-active-source"), external_id)
+            source_id = source.id
+            with tenant_scope(tenant_id), service_permission_scope("agenttask", "create"):
+                task = await AgentTask.objects.create(
+                    tenant_id=tenant_id,
+                    name=_name("all-active-task"),
+                    job_type="collect",
+                    cron_expr="0 9 * * *",
+                    payload={},
+                )
+            task_id = task.id
+
+            page = await client.get(f"/web/sources/{source_id}")
+
+            assert page.status_code == 200
+            assert "Ни одна задача не ссылается на этот источник" not in page.text
+            assert "Задач, в которых указан этот источник, пока нет." in page.text
+        finally:
+            if task_id is not None:
+                with tenant_scope(bypass=True):
+                    await AgentTask.objects.delete(id=task_id)
+            if source_id is not None:
+                with tenant_scope(bypass=True):
+                    await Source.objects.delete(id=source_id)
+            await _drop(user, tenant_id)

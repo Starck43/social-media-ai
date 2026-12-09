@@ -13,7 +13,7 @@ from app.models import TenantUser, User
 from app.models.planner import Task, TaskParticipant
 from app.schemas.business import BusinessSchema
 from app.services.planner.contracts import TaskCreate, TaskOut, TaskUpdate
-from app.services.planner.tasks import MANAGERS, PlannerService, PlannerUnavailable
+from app.services.planner.tasks import MANAGERS, PlannerConflict, PlannerService, PlannerUnavailable
 from app.types import ActionType
 
 Visibility = Literal["private", "shared", "workspace"]
@@ -187,7 +187,7 @@ class CanonicalTaskService(PlannerService):
 
     @with_db_session
     async def pause(self, task_id: int, expected_version: int, comment: str, *, pause_schedule: bool = True, session):
-        """Pause an open task with a required actor-attributed comment and optional schedule hold."""
+        """Pause an open task and all future schedule admissions, with actor attribution."""
         from app.models.planner.task_run import TaskTrigger
 
         clean_comment = (comment or "").strip()
@@ -201,16 +201,63 @@ class CanonicalTaskService(PlannerService):
         row.pause_comment_encrypted = clean_comment
         if row.status == "in_progress":
             row.status = "todo"
-        if pause_schedule:
-            trigger = await session.scalar(
-                select(TaskTrigger)
-                .where(TaskTrigger.tenant_id == row.tenant_id, TaskTrigger.task_id == row.id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-            if trigger is not None and trigger.enabled:
-                trigger.enabled = False
-                trigger.next_due_at = None
+        trigger = await session.scalar(
+            select(TaskTrigger)
+            .where(TaskTrigger.tenant_id == row.tenant_id, TaskTrigger.task_id == row.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if trigger is not None and trigger.enabled:
+            trigger.enabled = False
+            trigger.next_due_at = None
+        row.version += 1
+        await session.flush()
+        (result,) = await self.project_for_actor([row], session, identity)
+        return result
+
+    @with_db_session
+    async def resume(self, task_id: int, expected_version: int, session):
+        from app.services.task_execution_plans import execution_plan_service
+        from app.services.task_run_triggers import task_trigger_service
+
+        identity = await self._actor(session, ActionType.UPDATE, member_channel="web")
+        row = await self._task(session, task_id, identity, lock=True)
+        self._editable(row, expected_version)
+        row.status = "in_progress"
+        row.paused_at = row.paused_by_user_id = row.pause_comment_encrypted = None
+        row.version += 1
+        stored = await execution_plan_service._revision(session, row)
+        if stored is not None:
+            from app.services.task_chat import _latest_definition
+
+            plan, _ = _latest_definition(stored)
+            if plan.trigger.type == "schedule":
+                await task_trigger_service.configure(
+                    row.id,
+                    revision=stored.revision,
+                    expected_version=row.version,
+                    enabled=True,
+                    session=session,
+                )
+        await session.flush()
+        (result,) = await self.project_for_actor([row], session, identity)
+        return result
+
+    @with_db_session
+    async def reschedule(self, task_id, request, session):
+        identity = await self._actor(session, ActionType.UPDATE)
+        row = await self._task(session, task_id, identity, lock=True)
+        if row.recurrence_source != "planner":
+            raise PlannerConflict("planner_source_unavailable")
+        if row.status != "done":
+            return await self._change(session, task_id, request, reschedule=True)
+        # Completed work permits only a new deadline. Reopening remains an explicit command.
+        if row.version != request.expected_version or request.scope != "occurrence":
+            raise PlannerConflict("planner_not_editable")
+        values = self.project(row).model_dump(include=set(self.create_schema.model_fields))
+        values.update(due_at=request.due_at, due_date=request.due_date, timezone=request.timezone)
+        updated = self.create_schema.model_validate(values)
+        row.due_at, row.due_date, row.timezone = updated.due_at, updated.due_date, updated.timezone
         row.version += 1
         await session.flush()
         (result,) = await self.project_for_actor([row], session, identity)

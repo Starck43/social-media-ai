@@ -346,6 +346,8 @@ class Settings(BaseSettings):
     AGENT_SYSTEM_PROMPT: str | None = None  # system prompt for agent chat; falls back to built-in default
 
     # --- Background jobs ---
+    TASK_RUN_HISTORY_LIMIT: int = Field(default=10, ge=1, le=100)
+
     JOB_MAX_ATTEMPTS: int = 3
     JOB_RETRY_BACKOFF_SECONDS: int = 300
 

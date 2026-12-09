@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import secrets
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -1164,13 +1164,16 @@ async def test_titles_are_identical_in_group_chronology_detail_chain_and_dashboa
         {},
     ]
     expected = ["дизайн интерьера", "Сохранённый заголовок", "Материалы источника «Same source name»"]
+    # The dashboard renders the three latest results. Make these same rows
+    # visible there without changing their dates or chain membership.
+    dashboard_created_at = datetime.now(UTC)
     with tenant_scope(data["tenant_id"]):
         for row_id, payload in zip(data["ids"][:3], specs):
-            await AIAnalytics.objects.filter(id=row_id).update(summary_data=payload)
+            await AIAnalytics.objects.filter(id=row_id).update(summary_data=payload, created_at=dashboard_created_at)
 
     group = await client.get("/analytics/group", params={"axis": "sources", "value": data["sources"][0], "days": "all"})
     chronology = await client.get("/analytics", params={"group_by": "days", "days": "all"})
-    dashboard = await client.get("/app")
+    dashboard = await client.get("/web/")
     chain = await client.get("/analytics/chains/drill-celebration", params={"days": "all"})
     for page in (group, chronology, dashboard, chain):
         assert page.status_code == 200
@@ -1185,12 +1188,8 @@ async def test_titles_are_identical_in_group_chronology_detail_chain_and_dashboa
         detail = await client.get(f"/analytics/{row_id}", params={"days": "all"})
         assert detail.status_code == 200
         assert text(unescape(detail.text), "h1") == title
-        # The home feed shows the latest five rows (merged-home contract); the
-        # fixture's six rows leave the oldest one legitimately off it.
-        if row_id != data["ids"][0]:
-            assert title in unescape(dashboard.text)
-        else:
-            assert f"Анализ #{row_id}" not in unescape(dashboard.text), "no fallback title is fabricated"
+        assert title in unescape(dashboard.text)
+        assert f"Анализ #{row_id}" not in unescape(dashboard.text), "no fallback title is fabricated"
     assert expected[1] in chain.text and expected[2] in chain.text
     assert "Сводка для этой записи не сохранена." in _visible_text(group.text)
     assert "Сводка для этой записи не сохранена." in _visible_text(chronology.text)
@@ -1224,9 +1223,11 @@ async def test_summary_derived_title_is_shared_without_reanalysis_warning(client
     summary = "Обновлённый интерьер включает " + "современные материалы и удобную мебель " * 8 + ". Далее детали."
     heading = summary_display_heading(summary)
     assert len(heading) <= 120 and heading.endswith("…")
+    dashboard_created_at = datetime.now(UTC)
     with tenant_scope(data["tenant_id"]):
         for row_id in data["ids"][:3]:
             await AIAnalytics.objects.filter(id=row_id).update(
+                created_at=dashboard_created_at,
                 summary_data={
                     "multi_llm_analysis": {
                         "text_analysis": {
@@ -1244,7 +1245,7 @@ async def test_summary_derived_title_is_shared_without_reanalysis_warning(client
         "/analytics?group_by=days&days=all",
         f'/analytics/{data["ids"][0]}?days=all',
         "/analytics/chains/drill-celebration?days=all",
-        "/app",
+        "/web/",
     ]:
         response = await client.get(path)
         assert response.status_code == 200

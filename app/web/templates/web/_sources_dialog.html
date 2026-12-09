@@ -1,0 +1,20 @@
+{# Source dialogs: a compact platform-filtered list and the edit view it opens. #}
+<dialog id="sources-dialog" class="shell-dialog sources-dialog" aria-labelledby="sources-dialog-title">
+    <div class="shell-dialog-heading">
+        <h2 id="sources-dialog-title">Источники</h2>
+        <button type="button" class="shell-icon-button" data-dialog-close aria-label="Закрыть источники">&times;</button>
+    </div>
+    <div class="sources-dialog-body" data-sources-dialog-content>
+        <p class="sources-dialog-loading">Загрузка источников…</p>
+    </div>
+</dialog>
+
+<dialog id="source-detail-dialog" class="shell-dialog sources-dialog sources-dialog--detail" aria-labelledby="source-detail-dialog-title">
+    <div class="shell-dialog-heading">
+        <h2 id="source-detail-dialog-title">Источник</h2>
+        <button type="button" class="shell-icon-button" data-dialog-close aria-label="Закрыть источник">&times;</button>
+    </div>
+    <div class="sources-dialog-body" data-source-detail-content>
+        <p class="sources-dialog-loading">Загрузка источника…</p>
+    </div>
+</dialog>

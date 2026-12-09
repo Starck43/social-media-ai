@@ -10,7 +10,7 @@ import pytest
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from app.services import task_results
-from app.web import task_routes as tasks
+from app.web import task_forms as tasks
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATES = ROOT / "app/web/templates"
@@ -123,43 +123,6 @@ def test_composed_editor_rejects_out_of_bounds_rolling_report_window():
         _form_plan(digest_window={"type": "rolling", "days": 0})
 
 
-def test_plan_summary_names_the_separate_report_window_and_never_promises_delivery():
-    environment = Environment(
-        loader=FileSystemLoader(TEMPLATES),
-        autoescape=select_autoescape(("html", "htm", "xml")),
-    )
-    html = environment.get_template("web/_task_plan_summary.html").render(
-        task=SimpleNamespace(name="Research", job_type="analyze", cron_expr="0 9 * * *"),
-        task_definition={
-            "plan_status": "available",
-            "plan": {
-                "goal": "Research",
-                "platforms": ["vk"],
-                "source_scope": "all",
-                "source_ids": [],
-                "collection": {"queries": ["repair"], "limit": 20},
-                "window": {"type": "rolling", "days": 3},
-                "trigger": {"type": "schedule", "timezone": "Europe/Kirov"},
-                "pipeline": {"stages": ["collect", "analyze", "digest"]},
-                "digest": {
-                    "window": {"type": "fixed", "start": "2026-01-03", "end": "2026-01-08"},
-                    "group_by": "topic_chains",
-                    "time_breakdown": True,
-                },
-            },
-        },
-        sources=[],
-        scenario=SimpleNamespace(name="Research scenario"),
-        collection={},
-        cron_to_human=lambda _cron: "каждый день в 9:00",
-    )
-    assert "Последние 3 дн." in html
-    assert "Окно дайджеста" in html
-    assert "2026-01-03 — 2026-01-08" in html
-    assert "collect → analyze → digest" in html
-    assert "формируется без отправки" in html
-
-
 def test_pipeline_result_projection_preserves_partial_counts_and_redacts_raw_errors():
     raw = {
         "pipeline": {
@@ -236,48 +199,3 @@ async def test_pipeline_reader_resolves_only_scoped_delivery_ledger_for_preview_
         "total_parts": 2,
     }
     assert "target" not in repr(visible)
-
-
-async def test_web_digest_send_requires_explicit_confirmation_and_create_permission(monkeypatch):
-    calls = []
-    module = ModuleType("app.services.task_digest_delivery")
-
-    async def send_task_digest(*, task_id, job_id):
-        calls.append((task_id, job_id))
-        return {"status": "sent"}
-
-    module.send_task_digest = send_task_digest
-    monkeypatch.setitem(sys.modules, "app.services.task_digest_delivery", module)
-    monkeypatch.setattr(tasks, "ensure_csrf", lambda *_args: True)
-    monkeypatch.setattr(tasks, "add_flash", lambda *_args: None)
-    permission_checks = []
-
-    def allow(request, model, action, *, back, **_kwargs):
-        permission_checks.append((model, action, back))
-        return None
-
-    monkeypatch.setattr(tasks, "guard_web", allow)
-    request = SimpleNamespace(state=SimpleNamespace(tenant_id=77))
-
-    refused = await tasks.task_send_generated_digest(request, task_id=31, job_id=42, confirmed="", token="csrf")
-    assert refused.status_code == 302
-    assert calls == []
-
-    response = await tasks.task_send_generated_digest(request, task_id=31, job_id=42, confirmed="true", token="csrf")
-    assert response.status_code == 302
-    assert calls == [(31, 42)]
-    assert permission_checks == [
-        ("digestrun", "create", "/tasks/31"),
-        ("digestrun", "create", "/tasks/31"),
-    ]
-
-    from fastapi.responses import RedirectResponse
-
-    monkeypatch.setattr(
-        tasks,
-        "guard_web",
-        lambda *_args, **_kwargs: RedirectResponse("/tasks/31", status_code=302),
-    )
-    denied = await tasks.task_send_generated_digest(request, task_id=31, job_id=43, confirmed="true", token="csrf")
-    assert denied.status_code == 302
-    assert calls == [(31, 42)]

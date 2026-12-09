@@ -149,6 +149,7 @@ async def run_window(*, hours=24, limit=50, before_at=None, before_id=None, now=
             .join(Task, and_(Task.tenant_id == TaskRun.tenant_id, Task.id == TaskRun.task_id))
             .where(
                 TaskRun.tenant_id == identity[0],
+                TaskRun.admitted_inputs_encrypted != "",
                 task_service.visibility(identity[1], identity[2]),
                 TaskRun.effective_at >= start,
                 TaskRun.effective_at <= end,
@@ -209,3 +210,78 @@ async def run_window(*, hours=24, limit=50, before_at=None, before_id=None, now=
 
 
 __all__ = ["run_window"]
+
+
+async def grouped_run_window(*, hours=24, limit=6, now=None):
+    """One visible task per card; SQL grouping precedes the dashboard limit."""
+    from sqlalchemy import case, func
+
+    from app.models import Job
+    from app.web.task_progress import run_waiting_reason
+
+    _validate(hours, limit, None, None)
+    end = now or datetime.now(timezone.utc)
+    start = end - timedelta(hours=hours)
+    async with async_session_maker() as session, session.begin():
+        identity = await task_service.action_actor(session, ActionType.VIEW)
+        priority = case(
+            (TaskRun.admitted_inputs_encrypted == "", 9),
+            (TaskRun.status.in_(("pending", "running")), 0),
+            (TaskRun.status == "unknown", 1),
+            (TaskRun.status == "skipped", 3),
+            else_=2,
+        )
+        ranked = (
+            select(
+                TaskRun.id.label("id"),
+                func.row_number()
+                .over(partition_by=TaskRun.task_id, order_by=(priority, TaskRun.effective_at.desc(), TaskRun.id.desc()))
+                .label("position"),
+                func.count().over(partition_by=TaskRun.task_id).label("attempts"),
+                func.max(TaskRun.effective_at).over(partition_by=TaskRun.task_id).label("latest_at"),
+            )
+            .where(TaskRun.tenant_id == identity[0], TaskRun.effective_at >= start, TaskRun.effective_at <= end)
+            .subquery()
+        )
+        rows = (
+            await session.execute(
+                select(TaskRun, Task, Job, ranked.c.attempts, ranked.c.latest_at)
+                .join(ranked, ranked.c.id == TaskRun.id)
+                .join(Task, and_(Task.id == TaskRun.task_id, Task.tenant_id == TaskRun.tenant_id))
+                .outerjoin(
+                    Job,
+                    and_(Job.id == TaskRun.job_id, Job.tenant_id == TaskRun.tenant_id, Job.task_run_id == TaskRun.id),
+                )
+                .where(
+                    ranked.c.position == 1,
+                    Task.tenant_id == identity[0],
+                    task_service.visibility(identity[1], identity[2]),
+                )
+                .order_by(ranked.c.latest_at.desc(), Task.id.desc())
+                .limit(limit)
+            )
+        ).all()
+        scenarios = await _scenarios_for(session, identity[0], {(task.id, run.revision) for run, task, *_ in rows})
+        items = []
+        for run, task, job, attempts, latest_at in rows:
+            result = _permitted_result(run.result)
+            outcome = _outcome(run.status, (result or {}).get("coverage"))
+            observed, _ = _observed(result)
+            items.append(
+                {
+                    "task_id": task.id,
+                    "run_id": run.id,
+                    "title": task_service.project(task).title,
+                    "at": run.effective_at,
+                    "latest_at": latest_at,
+                    "attempts": attempts,
+                    "source_label": "Задача",
+                    "origin_label": "По расписанию" if run.trigger_id else "Ручной запуск",
+                    "scenario": _bound_scenario(scenarios.get((task.id, run.revision), [])),
+                    "outcome": outcome,
+                    "outcome_label": STATUS_LABELS.get(outcome, "Статус уточняется"),
+                    "observed": observed,
+                    "waiting_reason": run_waiting_reason(run, job, now=end),
+                }
+            )
+        return {"items": items}

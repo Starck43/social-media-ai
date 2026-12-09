@@ -463,6 +463,23 @@ GOOGLE_CALENDAR = Provider(
     ),
 )
 
+MAX = Provider(
+    id="max",
+    platform="max",
+    label="MAX",
+    methods=(Method("bot_token", "Токен бота MAX", (Field("bot_token", "Токен бота MAX", kind="secret"),)),),
+    description="Мессенджер MAX (уведомления и источники при подключении коллектора).",
+    category="Мессенджер",
+    category_key="social",
+    availability="unavailable",
+    capabilities=(),
+    setup_hint="Сбор публикаций из каналов и чатов MAX подключается отдельным коллектором.",
+    auth_protocol="Bot API",
+    auth_type="bot",
+    api_base_url="https://platform-api2.max.ru",
+    data_boundary="cloud",
+)
+
 PROVIDERS: Mapping[str, Provider] = MappingProxyType(
     {
         p.id: p
@@ -483,11 +500,12 @@ PROVIDERS: Mapping[str, Provider] = MappingProxyType(
     }
 )
 
-# Canonical platform-level catalog lookup for the 8 PlatformType values.
+# Canonical platform-level catalog lookup for the PlatformType values.
 PLATFORM_PROVIDERS: Mapping[str, Provider] = MappingProxyType(
     {
         "vk": VK,
         "telegram": TELEGRAM,
+        "max": MAX,
         "email": YANDEX_MAIL,
         "bitrix24": BITRIX24,
         "onec": ONEC,

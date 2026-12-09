@@ -48,8 +48,8 @@ or fails, and record the route and model that actually ran.
 | Work | Route |
 | --- | --- |
 | Bounded research, call-site inventory | `explore` or `general` |
-| One exact test command | `tester` → `hy4` → `perch` |
-| Independent verdict | `perch` → `free-pi` → `auditor` |
+| One exact test command (large suites) | `free-pi` → `perch` → `tester`/`hy4` (tokenrouter) |
+| Independent verdict | `free-pi` → `perch` → `auditor` |
 | DB/integration scenario on real PostgreSQL | local DB lane; `remote-agent-helper` when the task is remote |
 | Acceptance, merge, registry closeout | auditor only, never the implementer |
 
@@ -75,7 +75,9 @@ transcript. If you cannot check its result in one read, the task was too broad.
 
 1. Claim, then implement on the task branch.
 2. Run the card's required checks through the test route. Record exact commands,
-   tested SHA, counts, unrun checks and DB cleanup.
+   tested SHA, counts, unrun checks and DB cleanup. Make the last code edit
+   **before** this run: any edit after it invalidates the evidence and needs a
+   fresh run of the affected checks on the new SHA.
 3. Report READY only when every required check passed and the Evidence record is
    in the card/PR. The record maps each acceptance criterion to its code path,
    the test that exercises it and the observed result; mocked evidence is

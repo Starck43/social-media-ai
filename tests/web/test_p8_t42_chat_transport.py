@@ -34,7 +34,7 @@ def _load_chat(monkeypatch, *, permitted=True, confirmation_pending=False):
     seen = []
     turns = []
 
-    async def handle_web_message(text, *, tenant_id, user_id, role_id=None, role_codename=None):
+    async def handle_web_message(text, *, tenant_id, user_id, role_id=None, role_codename=None, **kwargs):
         turns.append((text, tenant_id, user_id, role_id, role_codename))
         return "ok"
 
@@ -72,10 +72,15 @@ def _load_chat(monkeypatch, *, permitted=True, confirmation_pending=False):
         selected_task=selected_task,
         workspace_denied=workspace_denied,
     )
+
+    async def web_session_id(_user_id):
+        return None
+
     runtime = _module(
         "app.agent.runtime",
         LIMIT_REACHED_PREFIX="LIMIT:",
         handle_web_message=handle_web_message,
+        web_session_id=web_session_id,
     )
     module = load_isolated_source(
         "app.web._p8_t42_chat_under_test",
@@ -131,3 +136,51 @@ async def test_confirmation_can_finish_after_selected_task_access_is_revoked(mon
     assert response.status_code == 200
     assert checks == []
     assert turns == [("да", 12, 7, None, None)]
+
+
+def _task_scope():
+    return SimpleNamespace(
+        kind="task",
+        is_task=True,
+        task_id=9,
+        title="Задача",
+        scenario_name="",
+        step="",
+        session_id=None,
+        delegation=True,
+        reason="",
+    )
+
+
+async def _bind_task_scope(module):
+    async def scope_for(_value, *, allocate):
+        assert allocate is True
+        return _task_scope()
+
+    async def tabs(_user_id):
+        return []
+
+    module._scope_for = scope_for
+    module._conversation_tabs = tabs
+
+
+async def test_clear_command_reaches_the_runtime_unwrapped_in_a_task_conversation(monkeypatch):
+    """The clear button posts `/stop`; the task topic must not turn it into a prompt."""
+    module, _, turns = _load_chat(monkeypatch)
+    await _bind_task_scope(module)
+
+    response = await module.chat_send(_request(), text="/stop", token="csrf", conversation="task:9")
+
+    assert response.status_code == 200
+    assert turns == [("/stop", 12, 7, None, None)]
+
+
+async def test_task_question_keeps_its_server_resolved_topic(monkeypatch):
+    module, _, turns = _load_chat(monkeypatch)
+    await _bind_task_scope(module)
+
+    response = await module.chat_send(_request(), text="Покажи результат", token="csrf", conversation="task:9")
+
+    assert response.status_code == 200
+    assert turns[0][0].startswith("[Разговор по задаче: #9 Задача")
+    assert turns[0][0].endswith("\nПокажи результат")

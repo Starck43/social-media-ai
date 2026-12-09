@@ -434,6 +434,32 @@ def _expires_iso(value: datetime | None) -> str | None:
     return moment.astimezone(timezone.utc).isoformat()
 
 
+def _expiry_fields(value: datetime | None) -> dict[str, Any]:
+    """Expiry in UTC plus the workspace-local reading and a plain verdict.
+
+    A bare UTC timestamp is routinely misread as local time, which turns a live
+    credential into an "expired" one. The verdict is computed here so no caller
+    has to subtract hours from an ISO string.
+    """
+    if value is None:
+        return {"expires_at": None, "expires_at_local": None, "expires_in_seconds": None, "expired": False}
+    # Imported here so the mocked adapter tests can load this module without the
+    # application package; the settings read is the only reason for the import.
+    from zoneinfo import ZoneInfo
+
+    from app.core.config import settings
+
+    moment = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    local_zone = ZoneInfo(settings.SCHEDULER_TIMEZONE)
+    remaining = int((moment - datetime.now(timezone.utc)).total_seconds())
+    return {
+        "expires_at": moment.astimezone(timezone.utc).isoformat(),
+        "expires_at_local": moment.astimezone(local_zone).strftime("%Y-%m-%d %H:%M %Z"),
+        "expires_in_seconds": remaining,
+        "expired": remaining <= 0,
+    }
+
+
 def _catalog_methods(raw: object) -> list[str] | None:
     methods = _method_grants(raw)
     return sorted(methods) if methods is not None else None
@@ -523,7 +549,7 @@ async def connection_catalog(*, tenant_id: int, actor_id: int, canonical_read: b
                 "scopes": sorted(_safe_scopes(meta.get("scope"))),
                 "allowed_methods": _catalog_methods(meta.get("vk_method_grants")),
                 "method_scopes": _catalog_method_scopes(meta.get("vk_method_scopes")),
-                "expires_at": _expires_iso(row.expires_at),
+                **_expiry_fields(row.expires_at),
                 "account_id": account_id,
                 "reauthorization_required": reauth,
             }
@@ -544,6 +570,9 @@ async def connection_catalog(*, tenant_id: int, actor_id: int, canonical_read: b
                 "allowed_methods": sorted(methods) if methods is not None else None,
                 "method_scopes": _catalog_method_scopes(settings.VK_SERVICE_METHOD_SCOPES),
                 "expires_at": None,
+                "expires_at_local": None,
+                "expires_in_seconds": None,
+                "expired": False,
                 "account_id": None,
                 "reauthorization_required": False,
             },

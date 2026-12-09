@@ -29,7 +29,7 @@ def _task(*, has_scenario: bool) -> dict:
         "priority_label": "Обычный",
         "visibility_label": "Личная",
         "href": f"/web/tasks/{42 if has_scenario else 41}",
-        "delegable": True,
+        "delegable": has_scenario,
         "has_scenario": has_scenario,
         "scenario_name": "Сводка VK" if has_scenario else "",
         "run_revision": 7 if has_scenario else None,
@@ -44,7 +44,9 @@ def _task(*, has_scenario: bool) -> dict:
 def test_task_action_menu_uses_scenario_run_or_agent_delegation():
     manual_html = _render_task_card(_task(has_scenario=False))
 
-    assert "Поручить агенту" in manual_html
+    # No scenario: the dialog is offered, the run is not.
+    assert "Чат с агентом" in manual_html
+    assert "Поручить агенту" not in manual_html
     assert 'href="/web/chat?conversation=task:41"' in manual_html
     assert "data-task-chat-open" in manual_html
     assert "Выполнить сейчас" not in manual_html
@@ -55,11 +57,27 @@ def test_task_action_menu_uses_scenario_run_or_agent_delegation():
 
     scenario_html = _render_task_card(_task(has_scenario=True))
 
+    # A scenario is exactly what may be executed and delegated.
     assert "Выполнить сейчас" in scenario_html
-    assert "Поручить агенту" not in scenario_html
+    assert "Поручить агенту" in scenario_html
+    assert "Чат с агентом" in scenario_html
     assert 'action="/web/tasks/42/run"' in scenario_html
     assert 'class="task-hub-inline-form" data-task-run-form' in scenario_html
     assert 'name="expected_revision" value="7"' in scenario_html
     assert 'name="request_key" value="test-run-42"' in scenario_html
     assert 'data-task-quick-cmd="run"' in scenario_html
     assert 'data-task-quick-cmd="start"' not in scenario_html
+
+
+def test_an_active_run_replaces_the_second_launch_control():
+    item = {
+        **_task(has_scenario=True),
+        "active_run": {"id": 9, "status": "running", "status_label": "выполняется"},
+    }
+
+    html = _render_task_card(item)
+
+    assert "data-task-run-open" in html
+    assert 'data-task-run-status-url="/web/tasks/42/runs/9/status"' in html
+    assert "data-task-run-form" not in html
+    assert "Выполняется" in html

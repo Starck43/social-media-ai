@@ -312,6 +312,11 @@ def _valid_chat_actor(request: Request) -> tuple[Any, int] | None:
 TASK_TOPIC_PREFIX = "[Разговор по задаче: "
 
 
+def _is_slash_command(text: str | None) -> bool:
+    """Control commands are consumed by the runtime before the model sees them."""
+    return bool(text) and text.split()[0].split("@")[0].startswith("/")
+
+
 def _strip_task_topic(content: str | None) -> str | None:
     """Hide the server-resolved topic line; it informs the model, not the reader."""
     if not content or not content.startswith(TASK_TOPIC_PREFIX):
@@ -336,6 +341,8 @@ def _editor_draft_display(content):
         "visibility": "Видимость",
         "task_type": "Тип",
         "platform": "Платформа",
+        "platforms": "Платформы",
+        "source_types": "Типы источников",
         "source_ids": "Источники",
         "queries": "Фразы",
         "queries_match": "Совпадение",
@@ -352,6 +359,7 @@ def _editor_draft_display(content):
         "schedule_timezone": "Часовой пояс",
         "digest": "Сводка",
         "usernames": "Пользователи",
+        "last_error": "Ошибка сохранения",
     }
     terms = {
         "manual": "Вручную",
@@ -367,8 +375,12 @@ def _editor_draft_display(content):
         "once": "По кнопке",
         "daily": "Ежедневно",
         "weekdays": "По будням",
+        "since": "Начиная с",
         "rolling": "Последние дни",
         "fixed": "Между датами",
+        "vk": "ВКонтакте",
+        "telegram": "Telegram",
+        "max": "MAX",
         "any": "Любая фраза",
         "all": "Все фразы",
         "no": "Нет",
@@ -385,7 +397,7 @@ def _editor_draft_display(content):
         for key, value in fields.items():
             if key not in labels or value in (None, "", []):
                 continue
-            rendered = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+            rendered = ", ".join(terms.get(str(v), str(v)) for v in value) if isinstance(value, list) else str(value)
             lines.append(f"{labels[key]}: {terms.get(rendered, rendered)}")
         return "\n".join(lines)
     except (ValueError, KeyError, TypeError):
@@ -796,22 +808,30 @@ async def chat_send(
     # task id cannot establish or replace it.
     if scope.is_task:
         resolved_task_id = None
-        if not await _confirmation_pending(scope.session_id):
+        # A slash command (/stop clears the dialog, /help, ...) is handled by the
+        # runtime by its first token; wrapping it in the task topic would turn
+        # it into an ordinary model prompt.
+        if not _is_slash_command(text) and not await _confirmation_pending(scope.session_id):
             text = (
                 f"[Разговор по задаче: #{scope.task_id} {scope.title}"
                 + (f" | сценарий: {scope.scenario_name}" if scope.scenario_name else "")
                 + (f" | шаг: {scope.step}" if scope.step else "")
-                + " | Сначала прочитай work_task_get (включая editor_draft) и scenario_list. "
-                + "Сразу предложи конкретный подходящий сценарий (название и ID) и черновик настроек перед показом длинного списка вопросов; "
-                + "задавай не больше одного короткого уточняющего вопроса только по действительно недостающему параметру. "
-                + "Когда пользователь описал цель или выбрал сценарий, не ограничивайся обещанием вроде «зафиксирую/уточню»: "
-                + "если название задачи ещё шаблонное («Новая задача…») или описание пустое, сразу вызови work_task_edit "
-                + "(scope='occurrence', expected_version из work_task_get), чтобы задать понятные title и description, "
-                + "и сохрани параметры через work_task_editor_draft. "
-                + "После work_task_edit / work_task_editor_draft / work_task_publish прямо сообщи, что именно сохранено в задаче. "
-                + "Не показывай в ответе служебные имена инструментов и коды статусов "
+                + " | Сначала прочитай work_task_get (включая editor_draft, title, description и last_error) "
+                + "и scenario_list. Если в editor_draft есть last_error, сначала понятно объясни пользователю "
+                + "причину ошибки сохранения и предложи, как её исправить. "
+                + "Используй данные из черновика, заголовка и описания задачи, не переспрашивая уже заполненное; "
+                + "сразу предложи подходящий сценарий (название и ID) или «Только собрать публикации» "
+                + "и черновик настроек перед показом длинного списка вопросов; задавай не больше одного короткого "
+                + "уточняющего вопроса только по действительно недостающему параметру. "
+                + "Когда пользователь описал цель или выбрал сценарий, не ограничивайся обещанием: "
+                + "если название задачи ещё шаблонное («Новая задача…») или описание пустое, сразу вызови "
+                + "work_task_edit (scope='occurrence', expected_version из work_task_get), чтобы задать "
+                + "понятные title и description, и сохрани параметры через work_task_editor_draft. "
+                + "После work_task_edit / work_task_editor_draft / work_task_publish прямо сообщи, что именно "
+                + "сохранено в задаче. Не показывай служебные имена инструментов и коды статусов "
                 + "(todo, in_progress): говори по-русски о результате. "
-                + "Не создавай дубликат через work_task_create; подключения, оплата и запуск требуют отдельных разрешений.]\n"
+                + "Не создавай дубликат через work_task_create; подключения, оплата и запуск требуют "
+                + "отдельных разрешений.]\n"
                 + text
             )
     # An explicit selection is context, never authority. Validate it again at
@@ -868,7 +888,7 @@ async def chat_send(
             f"{selected_context['excerpt']}\n\n{text}"
         )
 
-    from app.agent.runtime import LIMIT_REACHED_PREFIX, handle_web_message
+    from app.agent.runtime import LIMIT_REACHED_PREFIX, handle_web_message, web_session_id
 
     # A receipt left by an interrupted response must not reappear later. The
     # runtime writes a fresh one during this turn when a task write commits.
@@ -911,7 +931,12 @@ async def chat_send(
                 return JSONResponse({"error": "Агент не ответил — попробуйте ещё раз"}, status_code=500)
             add_flash(request, "error", "Агент не ответил — попробуйте ещё раз")
 
-        raw_messages = await _transcript(scope.session_id)
+        # The first turn in the main chat creates its session inside the
+        # runtime; the scope resolved before the turn has no id yet.
+        transcript_session_id = scope.session_id
+        if transcript_session_id is None:
+            transcript_session_id = await web_session_id(user.id)
+        raw_messages = await _transcript(transcript_session_id)
         enriched = _display_transcript(raw_messages)
 
         if limit_reached:

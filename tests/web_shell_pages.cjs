@@ -191,7 +191,7 @@ const report = { cases: [], interactions: [], failures: [] };
               "lazy invites; no unexpected endpoint calls",
             );
             if (
-              ["chat", "source_detail", "task_edit", "onboarding"].includes(
+              ["chat", "source_detail", "task_hub_detail", "onboarding"].includes(
                 name,
               ) &&
               width === 390 &&
@@ -468,43 +468,6 @@ const report = { cases: [], interactions: [], failures: [] };
         await p.context.close();
       }
     }
-    for (const [name, flag] of [
-      ["sources", "openAdd"],
-      ["tasks", "openAdd"],
-      ["source_detail", "openEdit"],
-      ["task_detail", "openEdit"],
-    ]) {
-      const f = await setup(name, 1440);
-      try {
-        await f.page
-          .locator("#page-actions button")
-          .filter({
-            hasText:
-              name === "tasks"
-                ? "Создать задачу"
-                : flag === "openAdd"
-                  ? "Добавить"
-                  : "Редактировать",
-          })
-          .first()
-          .click();
-        await f.page
-          .locator(`[x-show="${flag}"]`)
-          .waitFor({ state: "visible" });
-        await f.page.keyboard.press("Escape");
-        await f.page.locator(`[x-show="${flag}"]`).waitFor({ state: "hidden" });
-        assert.deepEqual(f.errors, []);
-        report.interactions.push({ name: "teleported-action-" + name });
-      } catch (e) {
-        report.failures.push({
-          name: "actions-" + name,
-          error: e.message,
-          errors: f.errors,
-        });
-      } finally {
-        await f.context.close();
-      }
-    }
     const rail = await setup("dashboard", 1440);
     try {
       await rail.page.locator("[data-sidebar-collapse]").click();
@@ -567,7 +530,7 @@ const report = { cases: [], interactions: [], failures: [] };
     } finally {
       await rail.context.close();
     }
-    for (const name of ["scenario_detail", "scenario_wizard"]) {
+    for (const name of ["scenario_wizard"]) {
       const f = await setup(name, 390);
       try {
         const form = await f.page
@@ -589,24 +552,6 @@ const report = { cases: [], interactions: [], failures: [] };
       } finally {
         await f.context.close();
       }
-    }
-    const edit = await setup("task_edit", 390);
-    try {
-      await edit.page.locator('input[name="name"]').fill("Новое имя задачи");
-      assert.equal(
-        await edit.page.locator("h1").innerText(),
-        "Новое имя задачи",
-      );
-      assert.deepEqual(edit.errors, []);
-      report.interactions.push({ name: "task-heading-live-update" });
-    } catch (e) {
-      report.failures.push({
-        name: "task-heading",
-        error: e.message,
-        errors: edit.errors,
-      });
-    } finally {
-      await edit.context.close();
     }
   } finally {
     await browser.close();

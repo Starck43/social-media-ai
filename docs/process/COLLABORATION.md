@@ -123,6 +123,15 @@ cannot replace a failing or unrun DB scenario. A remote handoff stays IN_PROGRES
 until the local runner's evidence is linked and all required checks pass (or the
 owner waives a named check).
 
+Checks are frozen with the SHA: run the required set once on the final revision,
+after the last code edit, and delegate one exact command rather than one per
+stage. A post-check edit invalidates the evidence and needs a fresh run of the
+affected checks. A review does not repeat a recorded run whose command, tested
+SHA and exit/counts match the frozen candidate, and reruns at most one focused
+command to settle a specific doubt; full suites stay owner-requested. Two runs of
+the same check (implementer plus reviewer, or two child runners) are duplicate
+spend, not extra certainty.
+
 ## Acceptance
 
 The auditor resolves a READY row → card → PR diff and recorded checks. Acceptance
@@ -276,7 +285,7 @@ with file refs and counts.
 | Delegate to a cheap child | Keep with the executor/auditor |
 | --- | --- |
 | Repo/call-site exploration; one subsystem question | Acceptance judgment and the verdict |
-| Running one exact test command (`tester`) | DB migration/cycle decisions and schema ownership |
+| Running one exact test command (`free-pi` → `perch` → `tester`) | DB migration/cycle decisions and schema ownership |
 | Parsing a long log, traceback or test report | Merge, force-push, deployment, destructive cleanup |
 | Link, registry, branch/worktree, schema inventories (scripts) | Owner questions and irreversible choices |
 | Drafting a doc/PR section from a fixed outline | Security review and final handoff wording |
@@ -326,12 +335,15 @@ Record the resolved SHA as evidence.
 
 Read [test-runner](../../.agents/skills/test-runner/SKILL.md) and
 [tests/AGENTS](../../tests/AGENTS.md) for test work. Route runs in delegation
-order: the `tester` child (`tokenrouter/deepseek/deepseek-v4.1-flash-1017-free`,
-run-only), then the `hy4` child (`cent.ai/hy4-flash:free`), then the `perch`
-external executor; fall to the next route only when the previous is unavailable
-or fails, and report which route ran — permission/HEAD/ownership failures are not
-bypass permissions. A Perch test run only executes the supplied command in a
-scratch directory and reports its JSON; it never edits the project.
+order: the `free-pi` child (`free-pi/deepseek-v4.1-flash#medium`, run-only), then
+the `perch` external executor, then the native `tester`/`hy4` children (both
+`tokenrouter/deepseek/deepseek-v4.1-flash-1017-free`); fall to the next route only
+when the previous is unavailable or fails, and report which route ran —
+permission/HEAD/ownership failures are not bypass permissions. Hand a large suite
+as one command, `scripts/ci/focused_tests.sh <paths> [pytest args]`, which loads
+`.env`, uses the repo `.venv` and returns only failing node ids plus a short tail.
+A Perch test run only executes the supplied command in a scratch directory and
+reports its JSON; it never edits the project.
 Collect affected paths after enum/import/layout changes. DB scopes use root
 conftest; disable it only for proven no-DB isolation. No broad suite without
 explicit owner request; auditor retests follow Acceptance above.

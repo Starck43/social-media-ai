@@ -307,7 +307,7 @@ for module in (application, web, admin):
     assert Path(module.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()), module.__name__
 package = Path(application.__file__).resolve().parent
 resources = (
-    (application.templates.env, "sqladmin/monitoring_dashboard.html", package / "templates"),
+    (application.templates.env, "llm_model/test_results.html", package / "templates"),
     (web.templates.env, "web/base.html", package / "web" / "templates"),
     (application.app.state.admin.templates.env, "sqladmin/login.html", package / "templates"),
 )

@@ -12,15 +12,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from app.core.permissions import get_current_user, has_permission
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.types import ActionType
-from app.web.deps import add_flash, ensure_csrf, render
+from app.web.deps import add_flash, ensure_csrf, render, request_timezone
 
 router = APIRouter()
-# Legacy planner/agent pages keep their own tab set; the hub owns the unified list.
-TABS = (
-    ("planner", "Мои дела", "/planner"),
-    ("tasks", "Поручения агенту", "/web/tasks"),
-    ("calendar", "Календарь", "/web/tasks/calendar"),
-)
 
 
 def _can(request: Request, resource: str) -> bool:
@@ -35,10 +29,77 @@ def _form_checked(request: Request, form, *, repeated=()) -> None:
         raise HTTPException(403, "Invalid form")
 
 
+def _wants_json(request: Request) -> bool:
+    """The run modal asks for a receipt; a plain form keeps its redirect."""
+    return (
+        "application/json" in (request.headers.get("accept") or "")
+        or (request.headers.get("x-requested-with") or "").lower() == "xmlhttprequest"
+    )
+
+
+# Admission-only context. Titles and recovery instructions are shared with
+# terminal outcomes so a code has one meaning across the UI and notifications.
+_RUN_ADMISSION_MESSAGES = {
+    "reauth_required": "Сохранённая авторизация истекла, поэтому запуск не начат.",
+    "payer_consent_required": "План задачи использует модель, а оплата не подтверждена.",
+    "resource_unavailable": "Привязанный к сценарию источник больше не разрешается.",
+    "plan_revision_unavailable": "Опубликованный план больше не совпадает с открытой страницей.",
+    "task_closed": "Закрытая задача не принимает новые запуски.",
+    "task_run_denied": "Запуск требует права изменения задачи.",
+    "task_view_denied": "Задача недоступна этому пользователю.",
+    "retry_unavailable": "Предыдущий запуск уже начался или изменился.",
+    "retry_requires_review": "У предыдущей попытки уже есть результат или контрольная точка.",
+    "request_key_conflict": "Тот же запрос уже создан с другими параметрами.",
+    "active_run": "Новый запуск не создан, чтобы не мешать текущему.",
+}
+
+
+def _error_code(error: Exception, fallback: str) -> str:
+    """Only a short machine code leaves the server; free text stays internal."""
+    raw = getattr(error, "code", None) or str(error)
+    return raw if isinstance(raw, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", raw) else fallback
+
+
+def _run_error(code: str, task_id: int) -> dict:
+    from app.services.task_run_outcomes import CODE_MESSAGES, auth_reconnect
+
+    title, hint = CODE_MESSAGES.get(code, ("Запуск не начат", "Обновите страницу и проверьте историю запусков."))
+    payload = {
+        "ok": False,
+        "code": code,
+        "title": title,
+        "message": _RUN_ADMISSION_MESSAGES.get(code, ""),
+        "hint": hint,
+        "task_url": f"/web/tasks/{task_id}",
+    }
+    payload.update(auth_reconnect(code) or {})
+    return payload
+
+
 def _is_embedded(request: Request, form=None) -> bool:
     if form is not None and form.get("embedded") == "1":
         return True
     return (getattr(request, "query_params", None) or {}).get("embedded") == "1"
+
+
+def _form_values(form) -> dict:
+    """Re-render submitted values without collapsing repeated fields.
+
+    The wizard submits several `source_types` (and can submit several
+    `source_ids`); `dict(form)` keeps only the last value, so a re-rendered step
+    would silently drop the rest. The plan built from that form differs from the
+    previewed one, and the confirmation token no longer matches.
+    """
+    if form is None:
+        return {}
+    if not hasattr(form, "getlist"):
+        return dict(form)
+    repeated_keys = {"source_ids", "source_types", "platforms", "collaborator_ids"}
+    values: dict = {}
+    for key in form.keys():
+        items = form.getlist(key)
+        values[key] = items if (key in repeated_keys or len(items) > 1) else items[0]
+    return values
 
 
 def _task_redirect(
@@ -106,17 +167,6 @@ def _deadline(due_date: str, due_time: str, timezone_name: str):
     return datetime.combine(parsed_date, parsed.time(), tzinfo=ZoneInfo(timezone_name)), None
 
 
-def task_tabs(request: Request):
-    """Tabs available to the current actor; used by existing task route pages too."""
-    return [
-        tab
-        for tab in TABS
-        if (tab[0] != "planner" or _can(request, "plannertask"))
-        and (tab[0] != "tasks" or _can(request, "agenttask"))
-        and (tab[0] != "calendar" or _can(request, "plannertask") or _can(request, "agenttask"))
-    ]
-
-
 @router.get("/tasks")
 async def task_hub(
     request: Request,
@@ -127,9 +177,6 @@ async def task_hub(
 ):
     """One list over the canonical task."""
     if not _can(request, "plannertask"):
-        # An agent-only viewer keeps the compatibility entry instead of a 403.
-        if _can(request, "agenttask"):
-            return RedirectResponse("/web/tasks", status_code=303)
         raise HTTPException(403, "Tasks unavailable")
     from app.services.workspace import task_hub as hub
 
@@ -153,7 +200,7 @@ async def task_hub(
 
 
 async def legacy_task_link(request, namespace, legacy_id, *, edit=False):
-    """Use the verified namespace mapping, keeping the legacy view as fallback."""
+    """Resolve a historical ID without confusing it with a canonical task ID."""
     from app.core.tenant_context import current_tenant_id
     from app.services.planner.legacy_migration import project_legacy_task
 
@@ -181,16 +228,14 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
     query_params = getattr(request, "query_params", {}) or {}
     is_editable = any(action["reference"] == "edit" for action in data["actions"]["actions"])
     automation = (
-        await editor_options()
-        if is_editable and (data["task"].get("plan_values") or data["task"].get("has_scenario"))
-        else {"platforms": {}, "sources": [], "scenarios": []}
+        await editor_options() if is_editable else {"platforms": {}, "source_types": {}, "sources": [], "scenarios": []}
     )
     return render(
         request,
         "web/task_hub_detail.html",
         section="tasks",
         status_code=status,
-        form_values=dict(form or {}),
+        form_values=_form_values(form),
         form_error=error,
         edit_step=step,
         embedded_editor=query_params.get("embedded") == "1",
@@ -220,7 +265,7 @@ async def task_hub_edit(
     return_to: str = Form(""),
 ):
     form = await request.form()
-    _form_checked(request, form, repeated=("collaborator_ids", "source_ids", "source_types"))
+    _form_checked(request, form, repeated=("collaborator_ids", "source_ids", "source_types", "platforms"))
     from app.core.database import async_session_maker
     from app.services.execution_plan_contracts import ExecutionPlanError
     from app.services.planner.canonical_tasks import UpdateTask
@@ -234,8 +279,6 @@ async def task_hub_edit(
             sharing["visibility"] = visibility
         if "assignee_id" in form:
             sharing["assignee_id"] = int(assignee_id) if assignee_id.strip() else None
-        if status in {"todo", "in_progress"}:
-            sharing["status"] = status
         collaborator_ids = _parse_collaborator_ids(form)
         if collaborator_ids and sharing.get("visibility") == "private":
             raise ValueError("collaborators_require_shared_visibility")
@@ -324,7 +367,7 @@ async def task_hub_quick_field(
         "priority": PRIORITY_LABELS,
         "visibility": VISIBILITY_LABELS,
     }
-    if field == "status" and value not in {"todo", "in_progress"}:
+    if field == "status":
         return JSONResponse({"error": "Недопустимый статус для быстрого переключения."}, status_code=422)
     if value not in allowed[field]:
         return JSONResponse({"error": "Недопустимое значение."}, status_code=422)
@@ -451,17 +494,46 @@ async def task_hub_run(
     task_id: int = Path(gt=0),
     expected_revision: int = Form(..., gt=0),
     request_key: str = Form(..., min_length=1, max_length=128),
+    replace_run_id: int | None = Form(None, gt=0),
 ):
     form = await request.form()
     _form_checked(request, form)
     from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 
     try:
-        run = await task_run_service.admit_manual(task_id, expected_revision=expected_revision, request_key=request_key)
-    except PermissionError:
+        run = await task_run_service.admit_manual(
+            task_id, expected_revision=expected_revision, request_key=request_key, replace_run_id=replace_run_id
+        )
+    except PermissionError as error:
+        if _wants_json(request):
+            return JSONResponse(_run_error(_error_code(error, "task_run_denied"), task_id), status_code=403)
         raise HTTPException(403, "Run denied") from None
-    except (PlannerUnavailable, PlannerConflict, TaskRunAdmissionError, ValueError):
-        raise HTTPException(409, "Запуск недоступен; обновите страницу") from None
+    except PlannerUnavailable:
+        if _wants_json(request):
+            return JSONResponse(_run_error("task_unavailable", task_id), status_code=404)
+        raise HTTPException(404, "Task unavailable") from None
+    except (PlannerConflict, TaskRunAdmissionError, ValueError) as error:
+        code = _error_code(error, "run_unavailable")
+        if _wants_json(request):
+            return JSONResponse(_run_error(code, task_id), status_code=409)
+        failure = _run_error(code, task_id)
+        add_flash(
+            request, "error", " ".join(part for part in (failure["title"], failure["message"], failure["hint"]) if part)
+        )
+        return _task_redirect(task_id, embedded=_is_embedded(request, form))
+    if _wants_json(request):
+        return JSONResponse(
+            {
+                "ok": True,
+                "run_id": run.run_id,
+                "job_id": run.job_id,
+                "status": run.status,
+                "replayed": run.replayed,
+                "title": f"Запуск №{run.run_id}",
+                "status_url": f"/web/tasks/{task_id}/runs/{run.run_id}/status",
+                "task_url": f"/web/tasks/{task_id}",
+            }
+        )
     add_flash(request, "success", f"Запуск №{getattr(run, 'run_id', '')} принят")
     return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
 
@@ -736,12 +808,12 @@ async def task_automation_draft(request: Request, task_id: int = Path(gt=0)):
     from app.web.task_editor import load_editor_task
 
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids", "source_types"))
+    _form_checked(request, form, repeated=("source_ids", "source_types", "platforms"))
     task, _ = await _editor_target(load_editor_task(task_id))
     try:
         raw_version = (form.get("expected_version") or "").strip()
         expected_version = int(raw_version) if raw_version.isdigit() else task.version
-        await save_draft(task.id, expected_version, form)
+        await save_draft(task.id, expected_version, form, last_error="")
     except (PermissionError, PlannerConflict, ValueError):
         return JSONResponse({"ok": False}, status_code=409, headers={"Cache-Control": "no-store"})
     return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
@@ -765,7 +837,7 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
     from app.web.task_editor import load_editor_task, prepare_plan
 
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids", "source_types"))
+    _form_checked(request, form, repeated=("source_ids", "source_types", "platforms"))
     task, _ = await _editor_target(load_editor_task(task_id))
     intent = form.get("intent")
     if intent == "scenario":
@@ -775,18 +847,28 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
     try:
         if form.get("expected_version") != str(task.version):
             raise PlannerConflict("stale_task")
+        confirmation_token = (form.get("confirmation") or "").strip()
         async with async_session_maker() as session, session.begin():
             preview = await prepare_plan(
-                session, task, form, confirmation=form.get("confirmation", "") if intent == "publish" else None
+                session,
+                task,
+                form,
+                confirmation=confirmation_token if (intent == "publish" and confirmation_token) else None,
+                direct_publish=(intent == "publish" and not confirmation_token),
             )
     except PermissionError:
         raise HTTPException(403, "Task update denied") from None
     except PlannerUnavailable:
         raise HTTPException(404, "Task unavailable") from None
     except (PlannerConflict, ValueError) as error:
+        error_text = (
+            "Задача изменилась. Сверьте настройки и повторите сохранение."
+            if isinstance(error, PlannerConflict)
+            else _editor_error(error)
+        )
         if not isinstance(error, PlannerConflict):
             try:
-                await save_draft(task.id, task.version, form)
+                await save_draft(task.id, task.version, form, last_error=error_text)
             except Exception:
                 pass
         return await _render_create(
@@ -798,24 +880,19 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
             form=form,
             task=task,
             step="main" if isinstance(error, PlannerConflict) else _editor_error_step(error, form),
-            error=(
-                "Задача изменилась. Сверьте настройки и повторите проверку."
-                if isinstance(error, PlannerConflict)
-                else _editor_error(error)
-            ),
+            error=error_text,
             status=409 if isinstance(error, PlannerConflict) else 422,
         )
     if preview is not None:
         try:
-            await save_draft(task.id, task.version, form)
+            await save_draft(task.id, task.version, form, last_error="")
         except Exception:
             pass
         return await _render_create(
             request, None, None, "cloud", None, form=form, task=task, preview=preview, step="review"
         )
     add_flash(request, "success", "Настройки выполнения сохранены.")
-    has_scenario = bool((form.get("scenario_id") or "").strip())
-    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True, setup_saved=has_scenario)
+    return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True, setup_saved=True)
 
 
 @router.get("/tasks/vk-cities")
@@ -1071,7 +1148,6 @@ async def task_calendar(
         request,
         "web/task_calendar.html",
         section="tasks",
-        tabs=task_tabs(request),
         active_tab="calendar",
         task_cards=task_cards,
         **chrome,
@@ -1195,11 +1271,17 @@ async def _render_create(
         raise HTTPException(422, "Invalid task source") from None
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
     options = await editor_options()
-    values = dict(form or {})
+    values = _form_values(form)
     selected = list(form.getlist("source_ids") if hasattr(form, "getlist") else values.get("source_ids", []))
     source = next((source for source in options["sources"] if source["id"] == source_id), None)
     if source and not context:
-        values.update(platform=source["platform"], task_type="social")
+        values.update(
+            platform=source["platform"],
+            platforms=[source["platform"]],
+            task_type="social",
+        )
+        if source.get("source_type") and not values.get("source_types"):
+            values["source_types"] = [source["source_type"]]
         if source_id not in selected:
             selected = [*selected, source_id]
     if not context and scenario_id and any(key == scenario_id for key, _ in options["scenarios"]):
@@ -1283,7 +1365,7 @@ async def task_quick_create_post(
     cancel: str = Form(""),
 ):
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids", "source_types", "collaborator_ids"))
+    _form_checked(request, form, repeated=("source_ids", "source_types", "platforms", "collaborator_ids"))
     from app.core.database import async_session_maker
     from app.services.workspace import task_hub as hub
     from app.services.workspace.task_surface import quick_origin
@@ -1345,7 +1427,7 @@ async def task_quick_create_post(
             boundary=boundary,
             thread_id=thread_id,
         )
-        if intent == "preview" and form.get("task_type") in {"social", "mail"}:
+        if intent in {"preview", "publish"} and form.get("task_type") in {"social", "mail"}:
             async with async_session_maker() as session, session.begin():
                 task = await hub.create_task(**creation, session=session)
                 if collaborator_ids:
@@ -1353,7 +1435,16 @@ async def task_quick_create_post(
                         task.id, collaborator_ids, expected_version=task.version, session=session
                     )
                     task = task.model_copy(update={"version": version})
-                preview = await prepare_plan(session, task, form)
+                preview = await prepare_plan(session, task, form, direct_publish=(intent == "publish"))
+            if intent == "publish":
+                add_flash(request, "success", "Задача и настройки выполнения сохранены.")
+                return _task_redirect(
+                    task.id,
+                    embedded=_is_embedded(request, form),
+                    saved=True,
+                    close=form.get("close_after_save") == "1",
+                    setup_saved=True,
+                )
             return await _render_create(
                 request, None, None, boundary, None, form=form, task=task, preview=preview, step="review", compose=True
             )
@@ -1374,8 +1465,8 @@ async def task_quick_create_post(
         raise HTTPException(404, "Task source unavailable") from None
     except (PlannerConflict, ValueError) as error:
         error_step = "main"
-        if intent == "preview":
-            error_step = "mail" if form.get("task_type") == "mail" else "sources"
+        if intent in {"preview", "publish"}:
+            error_step = _editor_error_step(error, form)
         return await _render_create(
             request,
             origin,
@@ -1412,6 +1503,8 @@ def _editor_error_step(error, form) -> str:
     if code in {
         "select_resource",
         "resource_unavailable",
+        "max_sources_unavailable",
+        "task_plan_platform_unsupported",
         "username_source_missing",
         "discovery_needs_phrases",
         "invalid_queries",
@@ -1441,6 +1534,12 @@ def _editor_error(error, *, fallback="Проверьте заполненные 
         "username_source_missing": "Добавьте указанный username в источники или поручите подключение агенту.",
         "invalid_editor_draft": "Слишком много данных для передачи агенту. Сократите запрос.",
         "select_resource": "Выберите хотя бы один источник.",
+        "max_sources_unavailable": (
+            "Для платформы MAX пока нет подключённых источников сбора — "
+            "выберите источники VK/Telegram или поручите настройку агенту."
+        ),
+        "task_plan_platform_unsupported": "Выбранная платформа пока не поддерживается для сбора.",
+        "invalid_read_window": "Укажите корректную дату начала (и дату окончания для диапазона).",
         "resource_unavailable": "Выбранный источник недоступен. Проверьте подключение и выберите источник снова.",
         "discovery_needs_phrases": "Укажите хотя бы одну поисковую фразу (для поиска без выбранных источников или по городу).",
         "population_city_ambiguous": "Найдено несколько городов с таким названием. Выберите нужный город из списка.",
@@ -1509,48 +1608,35 @@ async def _save_editor_scenario(
     )
 
 
-@router.get("/tasks/assignments/{agent_id}/result")
-async def assignment_result(request: Request, agent_id: int, job_id: int = Query(..., gt=0)):
-    from app.services.workspace.task_surface import result_preview
-
-    try:
-        result = await result_preview(agent_id, job_id)
-    except PermissionError:
-        raise HTTPException(403, "Result unavailable") from None
-    except (PlannerUnavailable, PlannerConflict, ValueError):
-        raise HTTPException(404, "Result unavailable") from None
-    return render(request, "web/task_result_confirm.html", section="tasks", tabs=task_tabs(request), **result)
-
-
-@router.post("/tasks/assignments/{agent_id}/result")
-async def assignment_result_apply(
-    request: Request,
-    agent_id: int,
-    job_id: int = Form(...),
-    expected_version: int = Form(...),
-    operation: str = Form(...),
-    annotation: str = Form(""),
-    confirm: str = Form(""),
-):
-    form = await request.form()
-    if not ensure_csrf(request, form.get("_csrf", "")) or len(list(form.keys())) != len(list(form.multi_items())):
-        raise HTTPException(403, "Invalid form")
-    if confirm != "yes" or operation not in {"annotate", "complete"}:
-        raise HTTPException(422, "Confirm the task update")
-    from app.services.workspace.task_surface import apply_result
-
-    try:
-        await apply_result(agent_id, job_id, expected_version, operation=operation, annotation=annotation)
-    except PermissionError:
-        raise HTTPException(403, "Result unavailable") from None
-    except (PlannerUnavailable, PlannerConflict, ValueError):
-        raise HTTPException(409, "Task changed or result unavailable") from None
-    return RedirectResponse("/planner", status_code=303)
-
-
 @router.get("/tasks/{task_id:int}")
 async def task_hub_detail(request: Request, task_id: int = Path(gt=0)):
     return await _render_card(request, task_id, step="summary" if request.query_params.get("edit") == "1" else None)
+
+
+@router.get("/tasks/{task_id:int}/results", response_class=HTMLResponse)
+async def task_hub_results(
+    request: Request,
+    task_id: int = Path(gt=0),
+    partial: int = Query(0),
+    sort: Literal["asc", "desc"] = Query("asc"),
+):
+    from app.services.workspace.task_results_view import task_results_payload
+
+    try:
+        payload = await task_results_payload(task_id, sort=sort)
+    except PermissionError:
+        raise HTTPException(403, "Task results unavailable") from None
+    except (PlannerUnavailable, ValueError):
+        raise HTTPException(404, "Task unavailable") from None
+
+    template_name = "web/_task_results_content.html" if partial == 1 else "web/task_results_page.html"
+    return render(
+        request,
+        template_name,
+        section="tasks",
+        is_partial=(partial == 1),
+        **payload,
+    )
 
 
 async def _can_assist():
@@ -1584,11 +1670,27 @@ async def task_compose_post(request: Request, task_id: int = Path(gt=0)):
     except (PlannerConflict, ValueError) as error:
         form = await request.form()
         from app.services.planner.canonical_tasks import task_service
+        from app.services.task_editor_drafts import save_draft
 
         try:
             task = await task_service.get(task_id)
         except LookupError:
             raise HTTPException(404, "Task unavailable") from None
+        error_text = (
+            "Задача изменилась. Сверьте данные с карточкой перед сохранением."
+            if isinstance(error, PlannerConflict)
+            else _editor_error(error)
+        )
+        if not isinstance(error, PlannerConflict):
+            try:
+                await save_draft(task.id, task.version, form, last_error=error_text)
+            except Exception:
+                pass
+        step = (
+            "main"
+            if isinstance(error, PlannerConflict) or form.get("intent") not in {"preview", "publish"}
+            else _editor_error_step(error, form)
+        )
         return await _render_create(
             request,
             None,
@@ -1598,11 +1700,8 @@ async def task_compose_post(request: Request, task_id: int = Path(gt=0)):
             task=task,
             form=form,
             compose=True,
-            error=(
-                "Задача изменилась. Сверьте данные с карточкой перед сохранением."
-                if isinstance(error, PlannerConflict)
-                else _editor_error(error)
-            ),
+            step=step,
+            error=error_text,
             status=409 if isinstance(error, PlannerConflict) else 422,
         )
 
@@ -1611,7 +1710,7 @@ async def task_compose_post(request: Request, task_id: int = Path(gt=0)):
 async def task_hub_quick_action(
     request: Request,
     task_id: int = Path(gt=0),
-    operation: Literal["close", "postpone", "start", "todo", "cancel"] = Form(...),
+    operation: Literal["close", "postpone", "start", "resume", "todo", "cancel"] = Form(...),
     expected_version: int = Form(0),
     return_to: str = Form("/web/tasks"),
 ):
@@ -1715,3 +1814,52 @@ async def task_hub_closure_confirm(
         raise HTTPException(409, "Подтверждение устарело; повторите действие") from None
     add_flash(request, "success", "✓ Задача закрыта" if operation == "close" else "✓ Задача открыта заново")
     return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
+
+
+@router.get("/tasks/{task_id}/run-history", response_class=HTMLResponse)
+async def task_run_history(request: Request, task_id: int = Path(gt=0)):
+    from app.services.workspace.task_hub import run_history
+
+    try:
+        receipts = await run_history(task_id)
+    except PermissionError:
+        raise HTTPException(403, "Task unavailable") from None
+    except (PlannerUnavailable, ValueError):
+        raise HTTPException(404, "Task unavailable") from None
+    return render(request, "web/_task_run_history.html", receipts=receipts)
+
+
+@router.get("/tasks/{task_id}/runs/{run_id}/status")
+async def task_run_status(request: Request, task_id: int = Path(gt=0), run_id: int = Path(gt=0)):
+    """Poll one run for the launch modal; the same visibility gate as its card."""
+    from app.services.workspace.task_hub import run_status
+    from app.web.deps import templates
+
+    try:
+        view = await run_status(task_id, run_id)
+    except PermissionError:
+        raise HTTPException(403, "Task unavailable") from None
+    except (PlannerUnavailable, ValueError):
+        raise HTTPException(404, "Run unavailable") from None
+    html = templates.get_template("web/_task_run_live.html").render(
+        receipt=view["receipt"],
+        outcome=view["outcome"],
+        task_title=view["task_title"],
+        _tz=request_timezone(request),
+    )
+    outcome = view["outcome"]
+    return JSONResponse(
+        {
+            "ok": True,
+            "run_id": view["run_id"],
+            "title": f"Запуск №{view['run_id']}",
+            "status": view["status"],
+            "status_label": view["receipt"]["status_label"],
+            "terminal": view["terminal"],
+            "tone": outcome["tone"],
+            "outcome_title": outcome["title"],
+            "outcome_message": " ".join(part for part in (outcome["message"], outcome["hint"]) if part),
+            "task_url": view["task_url"],
+            "html": html,
+        }
+    )

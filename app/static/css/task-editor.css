@@ -1000,6 +1000,33 @@ dialog.task-editor-dialog::backdrop {
     white-space: nowrap;
 }
 
+/* Edit opens the source dialog; it must never re-toggle the row's checkbox. */
+.task-editor-source-edit {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border: 1px solid var(--color-border);
+    border-radius: .4rem;
+    background: transparent;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+}
+
+.task-editor-source-edit:hover,
+.task-editor-source-edit:focus-visible {
+    border-color: var(--color-cyan-600, #0891b2);
+    color: var(--color-cyan-600, #0891b2);
+}
+
+.task-editor-source-edit svg {
+    width: 1rem;
+    height: 1rem;
+}
+
 .task-editor-usernames-box {
     padding-top: .7rem;
     border-top: 1px solid var(--color-border);
@@ -1337,4 +1364,57 @@ dialog.task-editor-dialog::backdrop {
     .task-editor-footer--split {
         flex-direction: row;
     }
+}
+
+/* Bounded run history shares progress bars across both application themes. */
+.task-run-history { display:grid; gap:1rem; margin:0; padding:0; list-style:none; }
+.task-run-card { padding:1rem; border:1px solid var(--border-color, #64748b40); border-radius:var(--app-radius, .75rem); }
+.task-run-card-heading { display:flex; flex-wrap:wrap; justify-content:space-between; gap:.5rem; font-size:.875rem; }
+.task-run-card-heading time { opacity:.7; font-size:.75rem; }
+.task-run-phases { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:1.25rem; margin-top:.75rem; }
+
+.shell-page-heading .task-drawer-top-bar { margin:.5rem 0 0; }
+.task-hub-pills.task-editor-tags > .task-hub-pill,
+.task-hub-pills.task-editor-tags .task-hub-pill--interactive {
+    min-height: 2rem; height: 2rem; box-sizing: border-box; display:inline-flex; align-items:center;
+}
+
+/* P22-T51: Unfinished setup choice block & inline editable automation fields */
+.task-draft-notice {
+    display: grid;
+    gap: .4rem;
+    padding: .75rem .9rem;
+    border-radius: .65rem;
+    border: 1px solid var(--border-color, #64748b40);
+    background: var(--surface-subtle, rgba(148, 163, 184, .08));
+}
+.task-setup-choice-block {
+    display: grid;
+    gap: .75rem;
+}
+.task-setup-choice-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: .75rem;
+}
+.task-setup-choice-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: .75rem;
+    padding: .9rem;
+    border: 1px solid var(--border-color, #64748b40);
+    border-radius: .75rem;
+    background: var(--surface-card, transparent);
+}
+.task-setup-choice-body {
+    display: grid;
+    gap: .35rem;
+}
+.task-inline-source-list {
+    display: grid;
+    gap: .4rem;
+    max-height: 14rem;
+    overflow-y: auto;
+    padding-right: .25rem;
 }

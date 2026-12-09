@@ -553,7 +553,7 @@ async def canonical_task_actions(task_id, *, perms=None, boundary="cloud"):
                 # its accepted one-click completion with the usual successor.
                 actions.append({"reference": "complete", "label": "Завершить"})
             actions.append({"reference": "close", "label": "Закрыть", "confirmation_required": True})
-            if active_run is None:
+            if active_run is None or latest is not None:
                 try:
                     await authorize_task_run(session, task.id)
                     reference = await execution_plan_service.get_reference(task.id, session=session)
@@ -562,7 +562,43 @@ async def canonical_task_actions(task_id, *, perms=None, boundary="cloud"):
                             task.id, reference.revision, session=session
                         )
                         validate_admissible_plan(admitted.plan)
-                        actions.append({"reference": "run", "label": "Запустить", "revision": reference.revision})
+                        if active_run is None:
+                            actions.append({"reference": "run", "label": "Запустить", "revision": reference.revision})
+                        else:
+                            from app.models import Job
+
+                            waiting = await session.scalar(
+                                select(TaskRun).where(
+                                    TaskRun.id == active_run,
+                                    TaskRun.tenant_id == task.tenant_id,
+                                )
+                            )
+                            job = await session.scalar(
+                                select(Job).where(
+                                    Job.id == waiting.job_id,
+                                    Job.tenant_id == task.tenant_id,
+                                    Job.task_run_id == waiting.id,
+                                )
+                            )
+                            if (
+                                waiting.status == "pending"
+                                and not waiting.result
+                                and not waiting.checkpoint_encrypted
+                                and job is not None
+                                and job.status == "pending"
+                                and job.attempts == 0
+                                and job.started_at is None
+                                and job.locked_at is None
+                                and job.finished_at is None
+                            ):
+                                actions.append(
+                                    {
+                                        "reference": "retry_run",
+                                        "label": "Повторить запуск сценария",
+                                        "revision": reference.revision,
+                                        "replace_run_id": waiting.id,
+                                    }
+                                )
                 except (ExecutionPlanError, TaskRunAdmissionError, PermissionError):
                     pass
             if trigger is not None and (trigger.principal_id == identity[1] or not trigger.enabled):
@@ -582,17 +618,29 @@ async def canonical_task_actions(task_id, *, perms=None, boundary="cloud"):
             and task_service._can_share(task, identity)
         ):
             actions.append({"reference": "delete", "label": "Удалить", "confirmation_required": True})
-        # «Поручить агенту» is offered for an open task: the same rule the chat
-        # page and the send path run. A closed task keeps its history readable,
-        # not delegable; an attached scenario no longer ends setup chat.
+        # Two separate offers, and they must not be merged:
+        # - «Чат с агентом» — any open task has a conversation.
+        # - «Поручить агенту» — handing over the execution needs a scenario to
+        #   execute; without one the button has no work behind it.
         chat = await task_chat_service.open_task_chat(task.id, session=session)
-        if chat.available and chat.delegation:
+        if chat.available:
             actions.append(
                 {
                     "reference": "open_task_chat",
+                    "label": "Чат с агентом",
+                    "conversation": f"task:{task.id}",
+                    "href": f"/web/chat?conversation=task:{task.id}",
+                }
+            )
+        if chat.available and chat.delegation:
+            actions.append(
+                {
+                    "reference": "delegate_task",
                     "label": "Поручить агенту",
                     "conversation": f"task:{task.id}",
                     "href": f"/web/chat?conversation=task:{task.id}",
+                    "scenario": chat.scenario_name,
+                    "step": chat.step,
                 }
             )
         decisions = await task_decision_service.pending(task_id, perms=perms, boundary=boundary, session=session)

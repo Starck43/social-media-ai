@@ -116,17 +116,24 @@ test('template consumers reuse one shell and no native confirms', () => {
     const base = fs.readFileSync(path.join(root, 'base.html'), 'utf8');
     assert.equal(base.split('{% include "web/_confirm.html" %}').length, 2);
     assert.match(base, /defer[^\n]+ui-confirm\.js/);
-    for (const name of ['jobs', 'task_detail', 'task_edit', 'source_detail', 'analytics_chains', 'analytics_chain_detail']) {
+    for (const name of ['jobs', 'analytics_chains', 'analytics_chain_detail']) {
         const text = fs.readFileSync(path.join(root, `${name}.html`), 'utf8');
         assert.doesNotMatch(text, /\bconfirm\s*\(/);
         assert.match(text, /data-confirm/); assert.match(text, /name="_csrf"/);
     }
-    const source = fs.readFileSync(path.join(root, 'source_detail.html'), 'utf8');
+    // The source detail body moved to its own partial so the same markup can
+    // render inside the settings/wizard dialog.
+    const sourcePage = fs.readFileSync(path.join(root, 'source_detail.html'), 'utf8');
+    assert.doesNotMatch(sourcePage, /\bconfirm\s*\(/);
+    assert.match(sourcePage, /include "web\/_source_detail_body.html"/);
+    const source = fs.readFileSync(path.join(root, '_source_detail_body.html'), 'utf8');
+    assert.doesNotMatch(source, /\bconfirm\s*\(/);
+    assert.match(source, /data-confirm/); assert.match(source, /name="_csrf"/);
     assert.match(source, /analytics_count/);
     // Current deletion readiness is computed upstream, not by a raw usage count.
-    assert.match(source, /if can_delete and delete_blocker/);
+    assert.match(source, /if can_delete and not dialog_view/);
     assert.match(source, /disabled title="\{\{ delete_blocker \}\}"/);
-    assert.match(source, /elif can_delete/);
+    assert.match(source, /if delete_blocker/);
     assert.match(source, /if is_superuser[^\n]+name="tenant_id"/);
     assert.match(source, /будет удалён безвозвратно вместе с его аналитикой/);
 });

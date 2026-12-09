@@ -58,6 +58,9 @@ class ContentClassifier:
                     classified[MediaType.VIDEO.db_value].append(
                         {**item, "media_url": attachment.get("url"), "media_type": MediaType.VIDEO.db_value}
                     )
+                # `audio` is deliberately not bucketed: no analyzer modality reads
+                # an audio body, so treating it as media would withhold the parent
+                # post from text coverage without analysing anything.
 
         logger.info(
             f"Classified content: {len(classified[MediaType.TEXT.db_value])} text items, "

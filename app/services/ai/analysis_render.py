@@ -8,8 +8,16 @@ import re
 from typing import Any, Iterable
 from urllib.parse import urlsplit
 
-_MEDIA_TYPES = {"photo": "image", "image": "image", "video": "video", "video_file": "video"}
-_MEDIA_LABELS = {"image": "Изображение", "video": "Видео", "unknown": "Вложение"}
+_MEDIA_TYPES = {
+    "photo": "image",
+    "image": "image",
+    "video": "video",
+    "video_file": "video",
+    "audio": "audio",
+    "audio_message": "audio",
+    "voice": "audio",
+}
+_MEDIA_LABELS = {"image": "Изображение", "video": "Видео", "audio": "Аудио", "unknown": "Вложение"}
 
 
 def _as_list(value: Any) -> list:
@@ -68,6 +76,18 @@ def safe_original_url(value: Any) -> str | None:
     return value
 
 
+# Provider media CDNs whose links require their query string to remain fetchable
+# (mirrors `app.utils.content_attachments._PROVIDER_MEDIA_HOSTS`, P8-T52 owner choice B).
+_PROVIDER_MEDIA_HOSTS = ("userapi.com", "vkuser.net")
+
+
+def _is_provider_media_host(host: str | None) -> bool:
+    if not host:
+        return False
+    cleaned = host.rstrip(".").lower()
+    return any(cleaned == suffix or cleaned.endswith("." + suffix) for suffix in _PROVIDER_MEDIA_HOSTS)
+
+
 def safe_media_url(value: Any) -> str | None:
     """Conservative HTTPS media URL validation without downloading or DNS resolution."""
     if (
@@ -86,7 +106,7 @@ def safe_media_url(value: Any) -> str | None:
             or not host
             or parsed.username is not None
             or parsed.password is not None
-            or parsed.query
+            or (parsed.query and not _is_provider_media_host(host))
             or parsed.fragment
             or parsed.port not in (None, 443)
         ):
@@ -96,6 +116,68 @@ def safe_media_url(value: Any) -> str | None:
     except ValueError:
         return None
     return value
+
+
+def attachment_evidence(att: Any) -> dict[str, Any]:
+    """Project one staged attachment to display evidence.
+
+    `url` is a direct media file; `poster`/`page` are display-only references.
+    A page never becomes `url`, so it can never be requested as media.
+    """
+    if not isinstance(att, dict):
+        return {
+            "type": "unknown",
+            "url": None,
+            "status": "unsupported_attachment",
+            "label": _MEDIA_LABELS["unknown"],
+            "fallback_label": "Неподдерживаемое вложение",
+        }
+    raw_type = att.get("type")
+    media_type = _MEDIA_TYPES.get(raw_type.lower(), "unknown") if isinstance(raw_type, str) else "unknown"
+    url = safe_media_url(att.get("url")) if media_type != "unknown" else None
+    poster = safe_media_url(att.get("poster")) if media_type == "video" else None
+    page = safe_media_url(att.get("page")) if media_type in ("video", "audio") else None
+    if url:
+        entry: dict[str, Any] = {
+            "type": media_type,
+            "url": url,
+            "status": "available",
+            "label": _MEDIA_LABELS[media_type],
+            "fallback_label": None,
+        }
+    elif page:
+        # The page is a usable link but not a media body, so it is neither
+        # "available" media nor a missing reference.
+        entry = {
+            "type": media_type,
+            "url": None,
+            "status": "page_reference",
+            "label": _MEDIA_LABELS[media_type],
+            "fallback_label": None,
+        }
+    else:
+        status = "unsupported_attachment" if media_type == "unknown" else "missing_media_url"
+        fallback = (
+            "Неподдерживаемое вложение"
+            if status == "unsupported_attachment"
+            else {
+                "image": "Изображение без прямой ссылки",
+                "video": "Видео без прямой ссылки",
+                "audio": "Аудио без прямой ссылки",
+            }.get(media_type, "Медиа без прямой ссылки")
+        )
+        entry = {
+            "type": media_type,
+            "url": None,
+            "status": status,
+            "label": _MEDIA_LABELS[media_type],
+            "fallback_label": fallback,
+        }
+    if poster:
+        entry["poster"] = poster
+    if page:
+        entry["page"] = page
+    return entry
 
 
 def extract_post_evidence(summary_data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -127,50 +209,17 @@ def extract_post_evidence(summary_data: dict[str, Any]) -> list[dict[str, Any]]:
             raw_attachments = [{"type": "image", "url": u} for u in _as_list(raw.get("media_urls"))]
 
         for att in raw_attachments:
-            if not isinstance(att, dict):
-                attachments.append(
-                    {
-                        "type": "unknown",
-                        "url": None,
-                        "status": "unsupported_attachment",
-                        "label": _MEDIA_LABELS["unknown"],
-                        "fallback_label": "Неподдерживаемое вложение",
-                    }
-                )
-                continue
-            raw_type = att.get("type")
-            media_type = _MEDIA_TYPES.get(raw_type.lower(), "unknown") if isinstance(raw_type, str) else "unknown"
-            url = safe_media_url(att.get("url")) if media_type != "unknown" else None
+            entry = attachment_evidence(att)
+            url = entry.get("url")
             if url:
                 if url in seen_media_urls:
                     continue
                 seen_media_urls.add(url)
-                media_urls.append(url)
-                attachments.append(
-                    {
-                        "type": media_type,
-                        "url": url,
-                        "status": "available",
-                        "label": _MEDIA_LABELS[media_type],
-                        "fallback_label": None,
-                    }
-                )
-            else:
-                status = "unsupported_attachment" if media_type == "unknown" else "missing_media_url"
-                fallback = (
-                    "Неподдерживаемое вложение"
-                    if status == "unsupported_attachment"
-                    else ("Изображение без прямой ссылки" if media_type == "image" else "Видео без прямой ссылки")
-                )
-                attachments.append(
-                    {
-                        "type": media_type,
-                        "url": None,
-                        "status": status,
-                        "label": _MEDIA_LABELS[media_type],
-                        "fallback_label": fallback,
-                    }
-                )
+                # Only a direct image/video file is analyzable media. Audio is
+                # evidence and displayed, but never sent to a media stage.
+                if entry["type"] in ("image", "video"):
+                    media_urls.append(url)
+            attachments.append(entry)
 
         if not permalink and not parent_permalink and not attachments and not ext_id:
             continue
@@ -183,6 +232,15 @@ def extract_post_evidence(summary_data: dict[str, Any]) -> list[dict[str, Any]]:
 
         content_type = "comment" if str(raw.get("content_type") or "").lower() == "comment" else "post"
         published_at = raw.get("published_at") if isinstance(raw.get("published_at"), str) else None
+        raw_author = raw.get("author_name")
+        author_name = " ".join(raw_author.split())[:120] if isinstance(raw_author, str) and raw_author.strip() else None
+        raw_metrics = raw.get("metrics")
+        metrics: dict[str, int] = {}
+        if isinstance(raw_metrics, dict):
+            for mkey in ("reactions", "likes", "comments", "shares", "views"):
+                mval = metric_number(raw_metrics.get(mkey))
+                if mval is not None:
+                    metrics[mkey] = int(mval)
         source_id = (
             raw.get("source_id")
             if type(raw.get("source_id")) is int
@@ -204,6 +262,10 @@ def extract_post_evidence(summary_data: dict[str, Any]) -> list[dict[str, Any]]:
             entry["parent_permalink"] = parent_permalink
         if published_at:
             entry["published_at"] = published_at
+        if author_name:
+            entry["author_name"] = author_name
+        if metrics:
+            entry["metrics"] = metrics
         if source_id is not None:
             entry["source_id"] = source_id
         if tenant_id is not None:
@@ -361,6 +423,7 @@ def summary_display_heading(summary: Any, limit: int = 120) -> str | None:
 COVERAGE_LIMIT_LABELS = {
     "text_sampled": "часть текстов не вошла в выборку для анализа",
     "media_uncovered": "часть вложений (изображения, видео, файлы) не проанализирована",
+    "audio_unanalysed": "аудио во вложениях показано, но не проанализировано",
     "stage_failed": "один из этапов анализа завершился ошибкой",
 }
 
@@ -468,3 +531,191 @@ def render_analysis(summary_data: dict[str, Any], *, source_name: str | None = N
         "content_window_start": window.get("earliest") or rollup.get("start") or date_range.get("first"),
         "content_window_end": window.get("latest") or rollup.get("end") or date_range.get("last"),
     }
+
+
+def split_post_title_and_body(
+    raw_text: Any, existing_title: str | None = None, *, title_limit: int = 160
+) -> tuple[str | None, str | None]:
+    """Derive display-only title (first non-empty line) and body remainder."""
+    title = existing_title.strip() if isinstance(existing_title, str) and existing_title.strip() else None
+    if not isinstance(raw_text, str) or not raw_text.strip():
+        return title, None
+    body = raw_text.strip()
+    if not title:
+        first_line = next((line.strip() for line in raw_text.splitlines() if line.strip()), "")
+        if first_line:
+            title = first_line[:title_limit] + ("…" if len(first_line) > title_limit else "")
+    if title:
+        prefix = title.rstrip("…")
+        if prefix and body.startswith(prefix):
+            body = body[len(prefix) :].lstrip(" \n\t")
+    return title, (body or None)
+
+
+def _normalize_post_metrics(raw_metrics: Any) -> dict[str, int]:
+    metrics: dict[str, int] = {}
+    if not isinstance(raw_metrics, dict):
+        return metrics
+    for field in ("reactions", "likes", "comments", "shares", "views"):
+        val = metric_number(raw_metrics.get(field))
+        if val is not None:
+            metrics[field] = int(val)
+    return metrics
+
+
+def _normalize_post_attachments(raw_attachments: Any) -> tuple[list[dict[str, Any]], list[str]]:
+    entries: list[dict[str, Any]] = []
+    urls: list[str] = []
+    seen_urls: set[str] = set()
+    for att in _as_list(raw_attachments):
+        entry = attachment_evidence(att)
+        url = entry.get("url")
+        if url:
+            if url in seen_urls:
+                continue
+            seen_urls.add(url)
+            if entry["type"] in ("image", "video"):
+                urls.append(url)
+        entries.append(entry)
+    return entries, urls
+
+
+def collected_item_to_evidence(
+    item: Any,
+    *,
+    source_name: str | None = None,
+    platform: str | None = None,
+) -> dict[str, Any]:
+    """Project a CollectedItem row into the post-evidence display contract."""
+    from datetime import datetime
+
+    from app.utils.date_parsing import universal_date_parser
+
+    raw_ext_id = getattr(item, "external_id", None)
+    ext_id = (
+        str(raw_ext_id).strip()[:128]
+        if isinstance(raw_ext_id, (str, int)) and not isinstance(raw_ext_id, bool) and str(raw_ext_id).strip()
+        else None
+    )
+    author = getattr(item, "author", None)
+    author_name: str | None = None
+    if isinstance(author, dict):
+        raw_name = author.get("name") or author.get("username")
+        if isinstance(raw_name, str) and raw_name.strip():
+            author_name = " ".join(raw_name.split())[:120]
+
+    raw_published = getattr(item, "published_at", None)
+    if isinstance(raw_published, datetime):
+        published_at: str | None = raw_published.isoformat()
+        published_dt = universal_date_parser(raw_published)
+    elif isinstance(raw_published, str) and raw_published.strip():
+        published_at = raw_published.strip()
+        published_dt = universal_date_parser(published_at)
+    else:
+        published_at = None
+        published_dt = None
+
+    raw_metrics = getattr(item, "metrics", None)
+    metrics = _normalize_post_metrics(raw_metrics)
+    parent_permalink = None
+    if isinstance(raw_metrics, dict) and isinstance(raw_metrics.get("parent_context"), dict):
+        parent_permalink = safe_original_url(raw_metrics["parent_context"].get("permalink"))
+    if not parent_permalink:
+        parent_permalink = safe_original_url(getattr(item, "parent_permalink", None))
+
+    attachments, media_urls = _normalize_post_attachments(getattr(item, "attachments", None))
+    title, text = split_post_title_and_body(getattr(item, "text", None))
+    content_type = "comment" if str(getattr(item, "content_type", "") or "").lower() == "comment" else "post"
+
+    entry: dict[str, Any] = {
+        "id": getattr(item, "id", None),
+        "external_id": ext_id,
+        "content_type": content_type,
+        "permalink": safe_original_url(getattr(item, "permalink", None)),
+        "media_urls": media_urls,
+        "attachments": attachments,
+    }
+    if parent_permalink:
+        entry["parent_permalink"] = parent_permalink
+    if published_at:
+        entry["published_at"] = published_at
+    if published_dt is not None:
+        entry["published_dt"] = published_dt
+    if author_name:
+        entry["author_name"] = author_name
+    if metrics:
+        entry["metrics"] = metrics
+    if title:
+        entry["title"] = title
+    if text:
+        entry["text"] = text
+    source_id = getattr(item, "source_id", None)
+    if type(source_id) is int:
+        entry["source_id"] = source_id
+    if source_name:
+        entry["source_name"] = source_name
+    item_platform = platform or getattr(item, "platform", None)
+    if isinstance(item_platform, str) and item_platform.strip():
+        entry["platform"] = item_platform.strip()
+    content_hash = getattr(item, "content_hash", None)
+    if isinstance(content_hash, str) and content_hash:
+        entry["content_hash"] = content_hash
+    return entry
+
+
+def backfill_evidence_from_collected(evidence: list[dict[str, Any]], rows: Iterable[Any]) -> None:
+    """Enrich stored post_evidence dicts with media, author, dates, metrics, and text from CollectedItem rows."""
+    by_key: dict[tuple[int | None, str], Any] = {}
+    by_hash: dict[str, Any] = {}
+    by_ext: dict[tuple[int | None, str], Any] = {}
+    for item in rows:
+        sid = getattr(item, "source_id", None)
+        chash = getattr(item, "content_hash", None)
+        ext = getattr(item, "external_id", None)
+        if isinstance(chash, str) and chash:
+            by_key.setdefault((sid, chash), item)
+            by_hash.setdefault(chash, item)
+        if isinstance(ext, (str, int)) and not isinstance(ext, bool) and str(ext).strip():
+            by_ext.setdefault((sid, str(ext).strip()[:128]), item)
+
+    for ev in evidence:
+        if not isinstance(ev, dict):
+            continue
+        source_id = ev.get("source_id")
+        chash = ev.get("content_hash")
+        ext_id = ev.get("external_id")
+        item = None
+        if isinstance(chash, str) and chash:
+            if type(source_id) is int:
+                item = by_key.get((source_id, chash))
+            else:
+                item = by_hash.get(chash)
+        if item is None and isinstance(ext_id, str) and ext_id and type(source_id) is int:
+            item = by_ext.get((source_id, ext_id))
+        if item is None:
+            continue
+
+        if not ev.get("media_urls"):
+            entries, urls = _normalize_post_attachments(getattr(item, "attachments", None))
+            if entries:
+                ev["media_urls"] = urls
+                ev["attachments"] = entries
+        if not ev.get("author_name"):
+            author = getattr(item, "author", None)
+            if isinstance(author, dict):
+                name = author.get("name") or author.get("username")
+                if isinstance(name, str) and name.strip():
+                    ev["author_name"] = " ".join(name.split())[:120]
+        if not ev.get("published_at") and getattr(item, "published_at", None) is not None:
+            raw_pub = item.published_at
+            ev["published_at"] = raw_pub.isoformat() if hasattr(raw_pub, "isoformat") else str(raw_pub)
+        if not ev.get("metrics"):
+            metrics = _normalize_post_metrics(getattr(item, "metrics", None))
+            if metrics:
+                ev["metrics"] = metrics
+        if not ev.get("title") or not ev.get("text"):
+            title, body = split_post_title_and_body(getattr(item, "text", None), ev.get("title"))
+            if not ev.get("title") and title:
+                ev["title"] = title
+            if not ev.get("text") and body:
+                ev["text"] = body

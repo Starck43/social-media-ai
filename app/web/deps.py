@@ -288,15 +288,20 @@ async def pending_approvals_badge(request: Request) -> None:
         request.state.pending_approvals_count = 0
 
 
-def render(request: Request, name: str, status_code: int = 200, **extra: Any):
-    perms = getattr(request.state, "web_perms", None)
-    admin_plus = perms is not None and perms.is_superuser_role
-    # Resolve the timezone for human_dt: tenant's own zone or the global default.
+def request_timezone(request: Request) -> str:
+    """Timezone for human_dt: the tenant's own zone or the global default."""
     tenant_tz = getattr(request.state, "tenant", None)
     if tenant_tz is None:
         tenant_tz = getattr(request.state, "_tenant_tz", "Europe/Moscow")
     if isinstance(tenant_tz, Tenant):
         tenant_tz = tenant_tz.timezone or "Europe/Moscow"
+    return tenant_tz or "Europe/Moscow"
+
+
+def render(request: Request, name: str, status_code: int = 200, **extra: Any):
+    perms = getattr(request.state, "web_perms", None)
+    admin_plus = perms is not None and perms.is_superuser_role
+    tenant_tz = request_timezone(request)
 
     context: dict[str, Any] = {
         "file_catalog_enabled": settings.FILE_CATALOG_UI_ENABLED,

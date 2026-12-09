@@ -20,19 +20,18 @@ nav = load_isolated_source(
 )
 
 EXPECTED = {
-    "dashboard": ("/", None),
-    "chat": ("/chat", None),
-    "communications": ("/communications", "scheduling.action.view"),
-    "tasks": ("/tasks", "scheduling.task.view"),
-    "contacts": ("/contacts", "contacts.contact.view"),
-    "cases": ("/cases", "scheduling.action.view"),
-    "knowledge": ("/knowledge", "analysis.result.view"),
-    "documents": ("/documents", "analysis.result.view"),
-    "sources": ("/sources", "collection.source.view"),
-    "scenarios": ("/scenarios", "analysis.scenario.view"),
-    "analytics": ("/analytics", "analysis.result.view"),
-    "digests": ("/digests", "notifications.digest_run.view"),
-    "files": ("/knowledge/files", "analysis.result.view"),
+    "dashboard": ("/web/", None),
+    "chat": ("/web/chat", None),
+    "communications": ("/web/communications", "scheduling.action.view"),
+    "tasks": ("/web/tasks", "scheduling.task.view"),
+    "contacts": ("/web/contacts", "contacts.contact.view"),
+    "cases": ("/web/cases", "scheduling.action.view"),
+    "knowledge": ("/web/knowledge", "analysis.result.view"),
+    "documents": ("/web/documents", "analysis.result.view"),
+    "scenarios": ("/web/scenarios", "analysis.scenario.view"),
+    "analytics": ("/web/analytics", "analysis.result.view"),
+    "digests": ("/web/digests", "notifications.digest_run.view"),
+    "files": ("/web/knowledge/files", "analysis.result.view"),
 }
 
 
@@ -58,7 +57,13 @@ def test_all_routes_are_unique_ready_and_keep_permissions():
             resource, _, action = item.required_permission.rpartition(".")
             assert not nav.allows(item, Perms())
             assert nav.allows(item, Perms({(resource, action)}))
-            assert nav.section_of(item.href) == item
+            section = nav.section_of(item.href)
+            if item.key == "tasks":
+                assert section.key == "agent_tasks"
+                assert section.href == item.href
+                assert section.required_permission == item.required_permission
+            else:
+                assert section == item
         else:
             assert nav.allows(item, Perms())
 
@@ -90,6 +95,18 @@ def test_template_orders_accessible_groups_and_exposes_drawer_button():
     base = (ROOT / "app/web/templates/web/base.html").read_text()
     assert 'aria-label="Быстрая навигация"' not in base
     assert 'aria-controls="navigation-drawer"' in base
+
+
+def test_admin_console_link_targets_the_mounted_console():
+    env = Environment(loader=FileSystemLoader(ROOT / "app/web/templates"), autoescape=True)
+    env.filters["ui_label"] = str
+    template = env.get_template("web/_shell_nav.html")
+    user = SimpleNamespace(username="Test", role=None, has_admin_access=lambda: True)
+    html = template.render(menu_id="desktop", user=user, tenant=None, nav=nav.NAV_ITEMS, workspaces=[], perms=None)
+    # The console is mounted at /admin (app/admin/setup.py, base_url="/admin");
+    # /web/admin/ is served by no route.
+    assert 'href="/admin/"' in html
+    assert "/web/admin/" not in html
 
 
 def test_mobile_drawer_opener_skips_embedded():
@@ -125,12 +142,11 @@ def test_mobile_drawer_opener_skips_embedded():
 
 def test_unified_tasks_hub_is_visible_for_either_task_kind_and_legacy_paths_stay_gated():
     tasks = next(item for item in nav.NAV_ITEMS if item.key == "tasks")
-    assert tasks.href == "/tasks"
+    assert tasks.href == "/web/tasks"
     assert nav.allows(tasks, Perms({("planner.task", "view")}))
     assert nav.allows(tasks, Perms({("scheduling.task", "view")}))
     assert not nav.allows(tasks, Perms())
-    # The legacy pages remain addressable directly and must still be classified
-    # for route authorization even though the sidebar exposes one unified item.
+    # Bare task and planner routes still resolve their authorization sections.
     assignments = nav.section_of("/tasks")
     assert assignments is not None and assignments.key == "agent_tasks"
     assert assignments.required_permission == "scheduling.task.view"

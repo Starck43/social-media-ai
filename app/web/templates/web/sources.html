@@ -1,16 +1,15 @@
-{% from "web/_macros.html" import connection_badge, control, source_fields, tenant_field, switch_toggle %}
+{% from "web/_macros.html" import connection_badge, tenant_field %}
 {% extends "web/base.html" %}
 {% block title %}Источники — Мониторинг{% endblock %}
 {% block page_heading %}Источники{% endblock %}
 {% block content %}
-<div x-data="sourcesPage()">
+<div>
     <p class="mb-4 text-sm text-slate-600 dark:text-slate-400">Источники — данные для анализа. Подключите источник, выберите методику в сценарии и задайте расписание в задаче.
         {% if perms and perms.can('agentscenario', 'view') %}<a href="/web/scenarios" class="text-cyan-700 dark:text-cyan-400 hover:underline">Сценарии →</a>{% endif %}
         {% if perms and perms.can('plannertask', 'create') %}<a href="/web/tasks/new" class="ml-2 text-cyan-700 dark:text-cyan-400 hover:underline">Создать задачу →</a>{% endif %}
         {% if perms and perms.can('plannertask', 'view') %}<a href="/web/tasks/discovery/sandbox" class="ml-2 text-cyan-700 dark:text-cyan-400 hover:underline">Песочница поиска VK →</a>{% endif %}
     </p>
     <div class="mb-6 flex items-center justify-between">
-
         <div class="flex items-center gap-3">
             {% if is_superuser and tenants %}
             <form method="get" class="flex items-center gap-2">
@@ -40,7 +39,7 @@
                             для {{ banner.count }} источник(ов)
                         </span>
                         {% if banner.is_oauth %}
-                            <a href="/connections/{{ banner.platform }}/authorize?next=/sources"
+                            <a href="/connections/{{ banner.platform }}/authorize?next=/web/sources"
                                class="rounded-lg border border-amber-600 px-3 py-1 text-xs font-medium text-amber-100 hover:bg-amber-500/20">
                                 Подключить {{ banner.title }}
                             </a>
@@ -66,12 +65,6 @@
                     Устаревший источник помечен в таблице.
                 </span>
             </div>
-            {% endif %}
-            {% if perms and perms.can('source', 'create') %}
-            <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><button @click="openAdd = true"
-                    class="rounded-lg bg-cyan-500 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-cyan-400">
-                Добавить источник
-            </button></div></template>
             {% endif %}
         </div>
     </div>
@@ -225,149 +218,11 @@
         </table>
     </div>
     {% else %}
-        {% from "web/_macros.html" import empty_state_cta %}
-        {{ empty_state_cta(
-            "Пока нет источников.",
-            "Добавьте первый" if perms and perms.can('source', 'create') else "",
-            "/web/onboarding",
-            hint=", чтобы начать сбор данных." if perms and perms.can('source', 'create') else "Источник добавляет владелец workspace.",
+        {% from "web/_macros.html" import empty_state %}
+        {{ empty_state(
+            "Пока нет источников. Источники создаются мастером настройки задачи.",
             height="h-60",
         ) }}
     {% endif %}
-
-    <!-- Add modal -->
-    <div x-show="openAdd" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 dark:bg-slate-950/80 p-4"
-         @keydown.escape.window="openAdd = false">
-        <div class="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl">
-            <h2 class="text-lg font-semibold">Добавить источник</h2>
-            <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">Укажите платформу и внешний идентификатор (ID сообщества, канала и
-                т.д.).</p>
-            <form method="post" action="/web/sources" class="mt-5 space-y-4">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                {{ tenant_field(is_superuser, filter_tenant_id) }}
-                {{ source_fields(platforms, source_types, "add") }}
-                <div>
-                    <label for="add-mode" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Режим сбора</label>
-                    <select id="add-mode" name="mode" class="{{ control() }}">
-                        {% for value, hint in modes %}
-                        <option value="{{ value }}">{{ value }} — {{ hint }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div>
-                    <label for="add-token_owner" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Чей личный токен</label>
-                    <select id="add-token_owner" name="token_owner" class="{{ control() }}">
-                        <option value="">владелец workspace по умолчанию</option>
-                        {% for member in members %}
-                        <option value="{{ member.id }}">{{ member.username }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div class="flex gap-2">
-                    <button type="button" @click="openAdd = false"
-                            class="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
-                        Отмена
-                    </button>
-                    <button
-                        class="flex-1 rounded-lg bg-cyan-500 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-cyan-400">
-                        Добавить
-                    </button>
-                </div>
-            </form>
-        </div>
-    </div>
-
-    <!-- Edit modal -->
-    <div x-show="openEdit" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 dark:bg-slate-950/80 p-4"
-         @keydown.escape.window="openEdit = false">
-        <div class="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl">
-            <h2 class="text-lg font-semibold">Редактировать источник</h2>
-            <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">Обновите данные источника.</p>
-            <form method="post" :action="'/web/sources/' + editing.id" class="mt-5 space-y-4">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                {{ tenant_field(is_superuser, filter_tenant_id) }}
-                <div>
-                    <label class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Название</label>
-                    <input name="name" maxlength="100" x-model="editing.name" class="{{ control() }}">
-                </div>
-                <div>
-                    <label class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Платформа</label>
-                    <select name="platform" required x-model="editing.platform" class="{{ control() }}">
-                        {% for platform in platforms %}
-                        <option value="{{ platform.platform_type.db_value }}">{{ platform.name }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div>
-                    <label class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Тип</label>
-                    <select name="source_type" required x-model="editing.source_type" class="{{ control() }}">
-                        {% for st in source_types %}
-                        <option value="{{ st.db_value }}">{{ st.display_name }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div>
-                    <label class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Внешний ID</label>
-                    <input name="external_id" required maxlength="200" x-model="editing.external_id"
-                           class="{{ control('font-mono') }}">
-                </div>
-                <div>
-                    <label class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Режим сбора</label>
-                    <select name="mode" x-model="editing.mode" class="{{ control() }}">
-                        {% for value, hint in modes %}
-                        <option value="{{ value }}">{{ value }} — {{ hint }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div>
-                    <label class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Чей личный токен</label>
-                    <select name="token_owner" x-model="editing.token_owner" class="{{ control() }}">
-                        <option value="">владелец workspace по умолчанию</option>
-                        {% for member in members %}
-                        <option value="{{ member.id }}">{{ member.username }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                {{ switch_toggle("is_active", "Активен", checked=False, attrs={'x-model': 'editing.is_active'}) }}
-                <div class="flex gap-2">
-                    <button type="button" @click="openEdit = false"
-                            class="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
-                        Отмена
-                    </button>
-                    <button
-                        class="flex-1 rounded-lg bg-cyan-500 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-cyan-400">
-                        Сохранить
-                    </button>
-                </div>
-            </form>
-        </div>
-    </div>
 </div>
-
-<script>
-    function sourcesPage() {
-        return {
-            openAdd: false,
-            openEdit: false,
-            editing: {
-                id: 0,
-                name: "",
-                platform: "",
-                external_id: "",
-                source_type: "",
-                is_active: true,
-                mode: "pull",
-                token_owner: "",
-            },
-            editSource(data) {
-                this.editing = {
-                    ...data,
-                    mode: data.mode || "pull",
-                    token_owner: String(data.token_owner || ""),
-                }
-                this.openEdit = true
-            },
-        }
-    }
-</script>
 {% endblock content %}

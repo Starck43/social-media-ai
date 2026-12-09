@@ -42,11 +42,9 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P6-T01](docs/tasks/p6-t01.md) Deploy-gated retention rollout — **BLOCKED** · product-owner · — · `P1` · `C3`
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 - [P22-T25](docs/tasks/p22-t25.md) Make triage a plan step, and let a thread become a task — **TODO** · unassigned · — · `P1` · `C4`
-- [P22-T28](docs/tasks/p22-t28.md) Make a disk folder a task source, not a settings-only listing — **IN_PROGRESS** · free-pi executor · `free-pi resume 01a226b6-baa7-706e-839a-82d3d0ee05a6` · `P1` · `C4`
+- [P22-T28](docs/tasks/p22-t28.md) Make a disk folder a task source, not a settings-only listing — **TODO** · unassigned · — · `P1` · `C4`
 
 ### Priority P2
-
-- [P22-T47](docs/tasks/p22-t47.md) Task run progress, bounded history and schedule-driven lifecycle — **IN_PROGRESS** · Codex · `codex resume 01a24839-e318-73e2-9475-5d119c98271c` · `P2` · `C4`
 
 - [P2-T09](docs/tasks/p2-t09.md) production billing verification — **TODO** (gate: production activation/cutover; not claimable before it) · unassigned · — · `P2` · `C4`
 - [P8-T34](docs/tasks/p8-t34.md) Yandex Disk read-only file pilot and Settings OAuth — **IN_PROGRESS** · Codex · `codex resume 01a1f7d1-8006-75a3-ac37-05c3d89df357` · [audit](docs/audit/p8/p8-t34.md) · `P2` · `C4`
@@ -58,7 +56,10 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P22-T20](docs/tasks/p22-t20.md) Page older chat messages and saved task conversations — **TODO** · unassigned · `codex resume 01a21254-6a51-7bb1-a259-488699b97b91` · `P2` · `C4`
 - [P22-T21](docs/tasks/p22-t21.md) Budget and compact agent conversation context — **TODO** · unassigned · `codex resume 01a21254-6a51-7bb1-a259-488699b97b91` · `P2` · `C4`
 - [P22-T26](docs/tasks/p22-t26.md) Priority rules: sender standing and deadline pressure — **TODO** · unassigned · — · `P2` · `C3`
+- [P8-T57](docs/tasks/p8-t57.md) Make media coverage completable: posts over the 6-URL sample cap stay forever uncovered and retry can never finish — **TODO** · unassigned · `opencode resume ses_da83861eeffetKudplE7FNzHWs` · `P2` · `C3`
+- [P16-T07](docs/tasks/p16-t07.md) Honest run counters: newly collected vs returned records, readable analysis-failure text — **IN_PROGRESS** · OpenCode · `opencode resume ses_da83861eeffetKudplE7FNzHWs` · `P2` · `C2`
 - [P22-T42](docs/tasks/p22-t42.md) Task action menu icons and scenario-aware quick action — **IN_PROGRESS** · OpenCode · `opencode resume ses_db50d9555ffecYYrjFbW31rN1q` · `P3` · `C2`
+- [P22-T56](docs/tasks/p22-t56.md) Digest control center on `/digests` and task linkage — **TODO** · unassigned · — · `P2` · `C3`
 
 Registered tooling follow-ups (not phase work; repo-level hygiene):
 

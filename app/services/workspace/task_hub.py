@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
@@ -26,7 +26,7 @@ from app.types import ActionType
 PAGE_SIZE = 50
 SCOPES = ("mine", "team")
 OPEN_STATUSES = ("todo", "in_progress")
-STATUS_LABELS = {"todo": "Ожидает", "in_progress": "В работе", "done": "Готово", "cancelled": "Отменено"}
+STATUS_LABELS = {"todo": "Ожидает", "in_progress": "В работе", "done": "Завершено", "cancelled": "Отменено"}
 PRIORITY_LABELS = {"low": "Низкий", "medium": "Обычный", "high": "Высокий", "critical": "Критический"}
 VISIBILITY_LABELS = {"private": "Личная", "shared": "Для команды", "workspace": "Всем в пространстве"}
 RUN_STATUS_LABELS = {
@@ -82,6 +82,25 @@ async def _latest_runs(session, task_ids) -> dict[int, dict]:
     return latest
 
 
+async def _active_runs(session, task_ids) -> dict[int, dict]:
+    """Newest pending/running receipt per listed task, bounded by the page."""
+    if not task_ids:
+        return {}
+    rows = await session.scalars(
+        select(TaskRun)
+        .where(TaskRun.task_id.in_(tuple(task_ids)), TaskRun.status.in_(("pending", "running")))
+        .distinct(TaskRun.task_id)
+        .order_by(TaskRun.task_id, TaskRun.id.desc())
+    )
+    active: dict[int, dict] = {}
+    for run in rows:
+        active.setdefault(
+            run.task_id,
+            {"id": run.id, "status": run.status, "status_label": RUN_STATUS_LABELS.get(run.status, run.status)},
+        )
+    return active
+
+
 async def _task_triggers(session, task_ids) -> dict[int, dict]:
     if not task_ids:
         return {}
@@ -106,7 +125,7 @@ async def _next_runs(session, task_ids) -> dict[int, object]:
 
 
 async def _delegable(session, task_ids) -> set[int]:
-    """Resolve T14 delegation for the cards on this page."""
+    """Tasks whose execution may be handed to the agent: open, with a scenario."""
     from app.services.task_chat import task_chat_service
 
     eligible = set()
@@ -150,7 +169,7 @@ async def _task_scenarios(session, identity, task_ids) -> dict[int, dict]:
 
     may_view = _may_view_scenario(identity[2]) and has_permission(get_current_user(), "agentscenario", ActionType.VIEW)
     scenario_ids: set[int] = set()
-    parsed_by_task: dict[int, tuple[bool, int | None, str, int | None]] = {}
+    parsed_by_task: dict[int, tuple[bool, bool, int | None, str, int | None]] = {}
     for t_id, stored in latest_by_task.items():
         rev = int(stored.revision) if getattr(stored, "revision", None) else None
         try:
@@ -158,20 +177,23 @@ async def _task_scenarios(session, identity, task_ids) -> dict[int, dict]:
             scenario_steps = [step for step in plan.steps if step.scenario_id is not None]
         except (ExecutionPlanError, PIIError, ValueError, KeyError, TypeError):
             # Fail closed on undecodable plans: treat scenario as attached without leaking names.
-            parsed_by_task[t_id] = (True, None, "", None)
+            parsed_by_task[t_id] = (True, False, None, "", None)
             continue
 
+        is_collect_only = bool(
+            plan.steps and not scenario_steps and any(step.operation == "social.collect" for step in plan.steps)
+        )
         has_scenario = bool(scenario_steps)
         run_rev = rev if plan.steps else None
         ref_id: int | None = None
-        fallback_name = ""
-        if has_scenario and may_view:
+        fallback_name = "Только собрать публикации" if is_collect_only else ""
+        if scenario_steps and may_view:
             last_step = scenario_steps[-1]
             ref_id = int(last_step.scenario_id)
             scenario_ids.add(ref_id)
             snapshot = (methodology.get("scenarios") or {}).get(str(ref_id)) or {}
             fallback_name = str(snapshot.get("name") or last_step.name or "")
-        parsed_by_task[t_id] = (has_scenario, ref_id, fallback_name, run_rev)
+        parsed_by_task[t_id] = (has_scenario, is_collect_only, ref_id, fallback_name, run_rev)
 
     scenario_names: dict[int, str] = {}
     if scenario_ids:
@@ -188,10 +210,14 @@ async def _task_scenarios(session, identity, task_ids) -> dict[int, dict]:
     return {
         t_id: {
             "has_scenario": has_scenario,
-            "scenario_name": (scenario_names.get(ref_id) or fallback_name) if (has_scenario and may_view) else "",
+            "scenario_name": (
+                (scenario_names.get(ref_id) or fallback_name)
+                if ((has_scenario or is_collect_only) and (ref_id is None or may_view))
+                else ""
+            ),
             "run_revision": run_rev,
         }
-        for t_id, (has_scenario, ref_id, fallback_name, run_rev) in parsed_by_task.items()
+        for t_id, (has_scenario, is_collect_only, ref_id, fallback_name, run_rev) in parsed_by_task.items()
     }
 
 
@@ -210,7 +236,9 @@ def _apply_task_filters(query, identity, *, scope="mine", status="open", priorit
     query = query.where(Task.tenant_id == identity[0], task_service.visibility(identity[1], identity[2]))
     query = task_service.filter_list(query, identity, "team" if scope == "team" else "mine")
     if status == "open":
-        query = query.where(Task.status.in_(OPEN_STATUSES))
+        from app.services.workspace.task_queries import default_task_visibility
+
+        query = query.where(default_task_visibility())
     elif status != "all":
         query = query.where(Task.status == status)
     if priority is not None:
@@ -222,6 +250,7 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
     items = await task_service.project_for_actor(rows, session, identity) if rows else []
     ids = [item.id for item in items]
     latest = await _latest_runs(session, ids)
+    active = await _active_runs(session, ids)
     triggers = await _task_triggers(session, ids)
     scenarios = await _task_scenarios(session, identity, ids)
     delegable = await _delegable(
@@ -229,7 +258,7 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
         [
             item.id
             for item in items
-            if item.status in OPEN_STATUSES and not scenarios.get(item.id, {}).get("has_scenario", False)
+            if item.status in OPEN_STATUSES and scenarios.get(item.id, {}).get("has_scenario", False)
         ],
     )
     editable = {row.id for row in rows if await task_service._can_edit(session, row, identity)}
@@ -239,6 +268,7 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
             **_labels(item),
             "href": f"/web/tasks/{item.id}",
             "latest_run": latest.get(item.id),
+            "active_run": active.get(item.id),
             "next_run_at": triggers.get(item.id, {}).get("next_run_at"),
             "schedule_cron": triggers.get(item.id, {}).get("schedule_cron", ""),
             "schedule_enabled": triggers.get(item.id, {}).get("schedule_enabled", False),
@@ -502,7 +532,6 @@ async def may_edit_plan(session, row, identity) -> bool:
 
 async def card(task_id, *, perms=None, boundary="cloud"):
     """Card projection: the task summary, its receipts and its authorized actions."""
-    from app.services.task_run_admission import task_run_service
     from app.services.workspace.task_surface import canonical_task_actions
 
     async with async_session_maker() as session, session.begin():
@@ -541,7 +570,16 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             "social": "Мониторинг соцсетей",
             "mail": "Мониторинг почты и переписки",
         }
-        platform = plan_values.get("platform", "")
+        from app.services.task_editor_drafts import read_draft
+
+        try:
+            editor_draft = await read_draft(item.id, session=session) if not plan_values else {}
+        except (PermissionError, ValueError, LookupError):
+            editor_draft = {}
+        platforms_list = plan_values.get("platforms") or (
+            [plan_values["platform"]] if plan_values.get("platform") else []
+        )
+        platform_label = ", ".join(PLATFORMS.get(p, p) for p in platforms_list)
         summary = {
             **item.model_dump(),
             **_labels(item),
@@ -552,11 +590,13 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             "run_revision": sc_info.get("run_revision"),
             "paused_by_username": paused_by_username or "",
             "plan_values": plan_values,
+            "editor_draft": editor_draft,
             "source_names": source_names,
             "task_type_label": task_type_labels.get(
                 task_type, "Расширенный план" if plan_values.get("plan_readonly") else "Вручную"
             ),
-            "platform_label": PLATFORMS.get(platform, platform),
+            "platforms": platforms_list,
+            "platform_label": platform_label,
             "trigger": (
                 {
                     "enabled": trigger.enabled,
@@ -575,8 +615,8 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             **_deadline_fields(item),
         }
     actions = await canonical_task_actions(task_id, perms=perms, boundary=boundary)
-    receipts = await task_run_service.list_receipts(task_id, limit=10)
-    return {"task": summary, "actions": actions, "receipts": receipts["items"]}
+    receipts = await run_history(task_id)
+    return {"task": summary, "actions": actions, "receipts": receipts}
 
 
 async def set_schedule(task_id, *, revision, expected_version, enabled):
@@ -624,6 +664,19 @@ async def pause_task(task_id: int, *, expected_version: int, comment: str, pause
     return await task_service.pause(task_id, expected_version, comment, pause_schedule=pause_schedule)
 
 
+async def _discard_dialog(task_id: int) -> None:
+    """Drop the task's conversations after work ended, in their own transaction.
+
+    Closing through a quick action bypasses the confirmed closure command, so
+    it has to remove the dialog itself; a closed task must not keep one.
+    """
+    from app.core.database import async_session_maker
+    from app.services.task_chat import discard_task_conversations
+
+    async with async_session_maker() as session, session.begin():
+        await discard_task_conversations(session, task_id)
+
+
 async def quick_action(task_id: int, *, operation: str, expected_version: int | None = None, now=None) -> str:
     """Execute a quick command from the task card listbox menu or management tab."""
     from app.services.planner.canonical_tasks import UpdateTask
@@ -634,6 +687,7 @@ async def quick_action(task_id: int, *, operation: str, expected_version: int | 
     if operation == "close":
         if task.status in OPEN_STATUSES:
             await task_service.complete(task_id, version)
+            await _discard_dialog(task_id)
         return "✓ Задача закрыта"
 
     if operation == "postpone":
@@ -647,15 +701,9 @@ async def quick_action(task_id: int, *, operation: str, expected_version: int | 
         )
         return "✓ Срок задачи перенесён на завтра"
 
-    if operation == "start":
-        if task.status in OPEN_STATUSES and (
-            task.status != "in_progress" or getattr(task, "paused_at", None) is not None
-        ):
-            await task_service.update(
-                task_id,
-                UpdateTask(expected_version=version, scope="occurrence", status="in_progress"),
-            )
-        return "✓ Задача переведена в работу"
+    if operation in {"start", "resume"}:
+        await task_service.resume(task_id, version)
+        return "✓ Задача возобновлена"
 
     if operation == "todo":
         if task.status in OPEN_STATUSES and task.status != "todo":
@@ -671,6 +719,7 @@ async def quick_action(task_id: int, *, operation: str, expected_version: int | 
                 task_id,
                 UpdateTask(expected_version=version, scope="occurrence", status="cancelled"),
             )
+            await _discard_dialog(task_id)
         return "✓ Задача отменена"
 
     raise ValueError("invalid_quick_action")
@@ -690,3 +739,72 @@ __all__ = [
     "task_list",
     "tomorrow_deadline",
 ]
+
+
+async def run_history(task_id):
+    """The polling endpoint and initial card use exactly the same task visibility gate."""
+    from app.core.config import settings
+    from app.models import Job
+    from app.web.task_progress import canonical_run_progress
+
+    async with async_session_maker() as session, session.begin():
+        identity = await task_service.action_actor(session, ActionType.VIEW)
+        row = await task_service._task(session, task_id, identity)
+        runs = list(
+            await session.scalars(
+                select(TaskRun)
+                .where(
+                    TaskRun.tenant_id == row.tenant_id,
+                    TaskRun.task_id == row.id,
+                    TaskRun.admitted_inputs_encrypted != "",
+                )
+                .order_by(case((TaskRun.status.in_(("pending", "running")), 0), else_=1), TaskRun.id.desc())
+                .limit(settings.TASK_RUN_HISTORY_LIMIT)
+            )
+        )
+        jobs = {
+            job.id: job
+            for job in await session.scalars(
+                select(Job).where(
+                    Job.tenant_id == row.tenant_id,
+                    Job.id.in_([run.job_id for run in runs if run.job_id]),
+                )
+            )
+        }
+        return [canonical_run_progress(run, jobs.get(run.job_id)) for run in runs]
+
+
+async def run_status(task_id, run_id):
+    """One authorized run with the same phases as the history card."""
+    from app.models import Job
+    from app.services.task_run_outcomes import run_outcome
+    from app.web.task_progress import canonical_run_progress
+
+    async with async_session_maker() as session, session.begin():
+        identity = await task_service.action_actor(session, ActionType.VIEW)
+        row = await task_service._task(session, task_id, identity)
+        run = await session.scalar(
+            select(TaskRun).where(
+                TaskRun.tenant_id == row.tenant_id,
+                TaskRun.task_id == row.id,
+                TaskRun.id == run_id,
+            )
+        )
+        if run is None:
+            raise ValueError("run_unavailable")
+        job = None
+        if run.job_id:
+            job = await session.scalar(select(Job).where(Job.tenant_id == row.tenant_id, Job.id == run.job_id))
+        receipt = canonical_run_progress(run, job)
+        outcome = run_outcome(run)
+        stored_id, status, title = row.id, run.status, row.title_encrypted
+    return {
+        "task_id": stored_id,
+        "task_title": title,
+        "task_url": f"/web/tasks/{stored_id}",
+        "run_id": run_id,
+        "status": status,
+        "terminal": status not in {"pending", "running"},
+        "receipt": receipt,
+        "outcome": outcome,
+    }

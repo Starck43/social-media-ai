@@ -802,3 +802,25 @@ and unknown `ENVIRONMENT` values default off. Explicit true/false overrides the
 default. It never changes endpoint authentication or membership requirements.
 See [business API conventions](API.md#business-modules) for the opt-in router and
 schema contract. Offline `app.openapi()` generation remains available.
+
+
+### Task run history
+
+`TASK_RUN_HISTORY_LIMIT` (default `10`, range `1..100`) bounds the task management
+run history and retained terminal run details. On terminal settlement, older
+admitted inputs, checkpoints and run result details are compacted. Active and
+unknown-outcome runs remain intact; minimal run receipts and Jobs retain identity
+for idempotent admission, usage accounting and audit. Independently stored collected
+content, analysis, digests and billing records follow their own retention policies.
+The setting takes effect as runs settle, a new overlap is recorded, or the scheduler
+performs its bounded periodic catch-up for old tasks. Expired Job payload/results
+are compacted too; Job identity, status, timestamps and accounting fields remain.
+
+A scheduled task's deadline is the inclusive final execution boundary. A date-only
+deadline covers the whole day in the task timezone. Without a deadline the cron
+continues until paused or completed. Exhausted schedules complete after active runs
+settle; an unknown outcome requires reconciliation. Pausing always disables future
+scheduled admission. Resume revalidates and arms an eligible published schedule.
+Completed tasks can change their deadline, then explicitly return to work. Default
+task and Today lists show completions only on their completion day in workspace
+timezone; the completed filter provides older history.

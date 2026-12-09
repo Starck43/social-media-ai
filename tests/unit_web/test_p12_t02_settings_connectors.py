@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import runpy
 import secrets
 import types
@@ -69,6 +70,7 @@ def test_platform_type_and_source_type_drive_folder_expansion():
         "yandex_disk": "Яндекс.Диск",
         "mailru_cloud": "Облако Mail.ru",
         "local_gateway": "Локальный шлюз",
+        "max": "MAX",
     }
     assert {p.db_value: p.display_name for p in PlatformType} == expected_platforms
     for db_val in expected_platforms:
@@ -266,6 +268,18 @@ def test_settings_template_renders_workspace_connectors_catalog():
     # One grid, and a card may not repeat: each connector appears once.
     assert html.count('data-p12-connectors="workspace-connectors"') == 1
     assert html.count('id="conn-ws-vk"') == 1
+
+    # Cards ship collapsed to icon + name + description + status: the header button
+    # owns its own body, so expanding one card never reorders the grid.
+    assert html.count("data-connector-toggle") == len(ctx["connections"])
+    body_ids = re.findall(r'aria-controls="(conn-body-[^"]+)"', html)
+    assert len(body_ids) == len(ctx["connections"])
+    for body_id in body_ids:
+        assert f'class="settings-connector-body" id="{body_id}" hidden' in html
+    settings_css = (ROOT / "app/static/css/settings.css").read_text()
+    assert ".settings-connectors-col" in settings_css
+    assert ".settings-connector-toggle:focus-visible" in settings_css
+    assert '"settings-connectors-col"' in (ROOT / "app/static/js/settings.js").read_text()
 
 
 @pytest.mark.asyncio

@@ -78,11 +78,15 @@
         {% for run in runs_24h %}
         <article class="today-run-card">
             <div class="today-run-meta">
-                <span>{{ run.source_label or run.origin_label }}</span>
+                <span>{{ run.source_label or run.origin_label }} · Запусков: {{ run.attempts|default(1) }}</span>
                 <span>{{ run.at|human_dt(tz=_tz) if run.at else '' }}</span>
             </div>
             <a href="/web/tasks/{{ run.task_id }}?run_id={{ run.run_id }}#run-{{ run.run_id }}" class="today-run-title hover:underline">{{ run.title }}</a>
             <div class="today-run-sub">{% if run.scenario %}Сценарий · {{ run.scenario }}{% else %}{{ run.origin_label or 'Сбор данных' }}{% endif %}</div>
+            {% if run.waiting_reason|default('') %}
+            <p class="today-run-sub">{{ run.waiting_reason }}</p>
+            <a class="today-run-sub hover:underline" href="/web/tasks/{{ run.task_id }}?tab=manage#task-actions-heading">Причина и действия →</a>
+            {% endif %}
             {% if run.observed is not none %}
             <div class="today-run-metric"><strong>{{ run.observed }}</strong></div>
             {% endif %}
@@ -238,7 +242,7 @@
                             <span class="today-plan-time">{{ item.get('time_label') or '—' }}</span>
                             <div class="today-row-body">
                                 <div class="flex flex-wrap items-center gap-2">
-                                    <a href="{{ item.href }}" class="today-row-title{% if item.get('is_done') %} today-done-title{% endif %}" {% if item.kind == 'external_task' %}target="_blank" rel="noopener noreferrer"{% endif %}>{{ item.title }}</a>
+                                    <a href="{{ item.href }}" class="today-row-title{% if item.get('is_done') %} today-done-title{% endif %}">{{ item.title }}</a>
                                     {% if item.stale_or_unavailable and item.marker_label %}
                                     <span data-today-stale-marker class="today-inline-badge today-inline-badge-warn">{{ icon('alert', 'today-inline-badge-icon') }}<span>{{ item.marker_label }}</span></span>
                                     {% endif %}
@@ -249,7 +253,7 @@
                                 {% if item.summary %}<p class="today-row-meta">{{ item.summary }}</p>{% endif %}
                             </div>
                             <div class="today-row-actions">
-                                <a href="{{ item.href }}" class="ui-button ui-button-small ui-button-quiet" {% if item.kind == 'external_task' %}target="_blank" rel="noopener noreferrer"{% endif %}>Открыть →</a>
+                                <a href="{{ item.href }}" class="ui-button ui-button-small ui-button-quiet">Открыть →</a>
                                 {{ render_item_state_controls(item, today, csrf) }}
                             </div>
                         </li>

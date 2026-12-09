@@ -25,6 +25,14 @@ router = APIRouter()
 BACK = "/settings?tab=connections"
 
 
+def _return_target(raw: str | None) -> str:
+    """`?next=` survives only for app source/settings pages and settings itself."""
+    value = (raw or "").strip()
+    if value.startswith(("/web/sources", "/sources", "/web/settings", "/settings")) and not value.startswith("//"):
+        return value
+    return safe_next(value) or BACK
+
+
 @router.get("/connections/{platform}/authorize")
 async def connection_authorize(request: Request, platform: str, next: str = ""):
     """Send the user to the platform to authorize personal access.
@@ -34,7 +42,7 @@ async def connection_authorize(request: Request, platform: str, next: str = ""):
     "connect" affordance for every platform it knows, and a dead link there is
     exactly the kind of thing that makes a UI feel unfinished.
     """
-    back = safe_next(next) or BACK
+    back = _return_target(next)
 
     spec = CONNECTIONS_BY_PLATFORM.get(platform)
     if spec is None:
@@ -48,7 +56,7 @@ async def connection_authorize(request: Request, platform: str, next: str = ""):
     user_id = getattr(getattr(request.state, "web_user", None), "id", None)
     if tenant_id is None or user_id is None:
         add_flash(request, "error", "Нет активного workspace — выберите workspace и повторите")
-        return RedirectResponse(BACK, status_code=302)
+        return RedirectResponse(back, status_code=302)
     tenant = getattr(request.state, "tenant", None)
     if hasattr(request.state, "tenant") and (tenant is None or hasattr(tenant, "plan")):
         from app.integrations.catalog.task_capabilities import connector_product_capabilities
@@ -65,7 +73,7 @@ async def connection_authorize(request: Request, platform: str, next: str = ""):
                     "error",
                     f"{spec.title}: подключение недоступно на тарифе «{plan_label}» (требуется {missing}).",
                 )
-                return RedirectResponse(BACK, status_code=302)
+                return RedirectResponse(back, status_code=302)
 
     if platform == "vk":
         from app.services.social.platform_config import PlatformConfigurationError
@@ -81,11 +89,11 @@ async def connection_authorize(request: Request, platform: str, next: str = ""):
                 "Не удалось начать авторизацию VK. Обратитесь к оператору для проверки "
                 "VK_APP_ID и общей конфигурации платформы.",
             )
-            return RedirectResponse(BACK, status_code=302)
+            return RedirectResponse(back, status_code=302)
         return RedirectResponse(url, status_code=302)
 
     add_flash(request, "error", f"Авторизация {spec.title} пока не настроена")
-    return RedirectResponse(BACK, status_code=302)
+    return RedirectResponse(back, status_code=302)
 
 
 @router.post("/connections/{platform}/disconnect")

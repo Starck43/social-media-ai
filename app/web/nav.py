@@ -211,7 +211,7 @@ def section_of(path: str) -> NavItem | None:
         for item in NAV_ITEMS
         if item.ready
         and (item.required_permission is not None or item.key == "chat")
-        and (path == item.href or path.startswith(item.href + "/web/"))
+        and (path == item.href or path.startswith(item.href + "/"))
     ]
     if not matches:
         return None

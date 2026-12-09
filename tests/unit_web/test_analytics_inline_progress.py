@@ -321,7 +321,11 @@ async def test_complete_summary_with_legacy_metrics_does_not_query_retry_backlog
     count.assert_not_awaited()
     source_jobs.assert_not_awaited()
     task_manager.for_source.assert_awaited_once_with(2939, 7, source_is_active=True)
-    assert context["task_links"][0]["id"] == 51
+    # An unlinked all-active schedule is a plain label, never a /tasks/{id} link:
+    # that surface is canonical, and this task has no verified mapping to it.
+    assert context["task_links"] == []
+    assert context["task_labels"][0]["id"] == 51
+    assert context["task_labels"][0]["linked"] is False
 
 
 def render_status(retry):

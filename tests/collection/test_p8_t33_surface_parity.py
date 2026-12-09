@@ -45,19 +45,6 @@ def test_web_route_serves_the_shared_catalog():
     assert "category_catalog" in inspect.getsource(task_routes.web_vk_search_categories)
 
 
-def test_web_editor_renders_the_catalog_read_only():
-    import app.web
-
-    template = (Path(app.web.__file__).parent / "templates" / "web" / "task_edit.html").read_text(encoding="utf-8")
-    assert "/tasks/vk-search-categories" in template
-    assert 'x-for="category in vkCategories"' in template
-    assert "category.status_label" in template
-    # The block is a status list, not a launcher: no form control writes a
-    # category. Slice the block itself, not everything after its heading.
-    block = template.split("Категории поиска ВКонтакте", 1)[1].split("</div>", 1)[0]
-    assert "<input" not in block and "<select" not in block
-
-
 def test_cli_command_serves_the_shared_catalog():
     from cli.commands import tasks as cli_tasks
 

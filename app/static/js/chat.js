@@ -878,10 +878,10 @@ function chatApp() {
             },
 
             conversationBlocked() {
-                if (this.conversation?.available === false) return true
-                // Closed work keeps its history readable; new delegation does
-                // not. The server rechecks on send.
-                return this.conversation?.kind === 'task' && this.conversation?.delegation === false
+                // Only an unavailable conversation is blocked. A task without a
+                // scenario still has a conversation; delegation of execution is
+                // a separate gate the server enforces on the run, not on talk.
+                return this.conversation?.available === false
             },
 
             draftKey() {

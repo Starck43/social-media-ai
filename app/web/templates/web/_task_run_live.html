@@ -1,0 +1,28 @@
+{% from "web/_run_progress.html" import canonical_phases %}
+<article class="task-run-live" data-run-id="{{ receipt.run_id }}" data-run-state="{{ receipt.status }}">
+    <div class="task-run-live-head">
+        <span class="task-run-live-status task-run-live-status--{{ outcome.tone }}">{{ receipt.status_label }}</span>
+        <span class="task-run-live-meta">Запуск №{{ receipt.run_id }}{% if receipt.effective_at %} · {{ receipt.effective_at|human_dt(tz=_tz|default('UTC')) }}{% endif %}</span>
+    </div>
+    {% if receipt.waiting_reason %}<p class="task-run-live-waiting">{{ receipt.waiting_reason }}</p>{% endif %}
+    {% if receipt.phases %}
+    <div class="task-run-live-phases">
+        {{ canonical_phases(receipt.phases) }}
+    </div>
+    {% endif %}
+    {% if receipt.live %}
+    <p class="task-run-live-pulse" role="status"><span class="task-run-live-dot" aria-hidden="true"></span>Обновляется автоматически…</p>
+    {% elif outcome and outcome.title %}
+    <section class="task-run-live-outcome task-run-live-outcome--{{ outcome.tone }}" role="{{ 'alert' if outcome.tone == 'error' else 'status' }}">
+        <p class="task-run-live-outcome-title">{{ outcome.title }}</p>
+        {% if outcome.message %}<p>{{ outcome.message }}</p>{% endif %}
+        {% if outcome.hint %}<p class="task-run-live-hint">{{ outcome.hint }}</p>{% endif %}
+        {% if outcome.auth_url %}<p><a class="ui-control" href="{{ outcome.auth_url }}" target="_blank" rel="noopener">{{ outcome.auth_label or 'Обновить подключение' }}</a></p>{% endif %}
+        {% if outcome.counts %}
+        <dl class="task-run-live-counts">
+            {% for row in outcome.counts %}<div><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></div>{% endfor %}
+        </dl>
+        {% endif %}
+    </section>
+    {% endif %}
+</article>

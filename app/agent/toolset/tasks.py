@@ -231,7 +231,7 @@ async def task_list() -> list[dict[str, Any]]:
                 "type": "object",
                 "description": (
                     "Универсальный план соцзадачи: goal, platforms, source_scope/source_ids, collection, "
-                    "window (fixed с start/end или rolling с days), scenario_id и trigger (once либо schedule "
+                    "window (since с start, fixed с start/end или rolling с days), scenario_id и trigger (once либо schedule "
                     "с cron/timezone). План задаёт источники, сценарий, сбор, окно и расписание."
                 ),
             },
@@ -292,7 +292,7 @@ async def task_add(
             source_ids = list(prepared_plan.source_ids) if prepared_plan.source_scope == "selected" else []
             scenario_id = prepared_plan.scenario_id
             collection = dict(task_plan.get("collection") or {})
-            if prepared_plan.plan.window and prepared_plan.plan.window.type == "fixed":
+            if prepared_plan.plan.window and prepared_plan.plan.window.type in {"fixed", "since"}:
                 start_date = prepared_plan.plan.window.start.isoformat()
                 end_date = prepared_plan.plan.window.end.isoformat() if prepared_plan.plan.window.end else None
         except TaskPlanCreateConflict as error:
@@ -673,7 +673,7 @@ async def task_update(
                 source_ids = mutation.changes["source_ids"]
                 scenario_id = parsed_plan.scenario_id
                 collection = None
-                if parsed_plan.window and parsed_plan.window.type == "fixed":
+                if parsed_plan.window and parsed_plan.window.type in {"fixed", "since"}:
                     start_date = parsed_plan.window.start.isoformat()
                     end_date = parsed_plan.window.end.isoformat() if parsed_plan.window.end else None
             if source_ids is not None and any(
@@ -1166,7 +1166,7 @@ async def task_vk_search_categories() -> dict[str, Any]:
                 "description": (
                     "version, goal, platforms, source_scope, source_ids, collection, "
                     "vk_access {mode: api|user, credential_id?}, "
-                    "window {type: fixed|rolling, start, end, days}, scenario_id, "
+                    "window {type: since|fixed|rolling, start, end, days}, scenario_id, "
                     "trigger {type: once|schedule, cron, timezone}"
                 ),
             }

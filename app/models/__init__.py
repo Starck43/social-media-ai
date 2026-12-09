@@ -87,6 +87,7 @@ from .llm import (
     PlanModelGrant,
 )
 from .notifications import DigestRun, Notification, NotificationDelivery, NotificationPreference, NotificationReceipt
+from .notifications.digest_subscription import DigestSubscription, DigestSubscriptionBatch
 from .onec import OneCQueryHistory
 from .planner import (
     LegacyTaskId,
@@ -115,6 +116,8 @@ from .tenancy import (
 )
 
 __all__ = [
+    "DigestSubscription",
+    "DigestSubscriptionBatch",
     "LocalConnector",
     "LocalConnectorPairing",
     "LocalConnectorRequest",

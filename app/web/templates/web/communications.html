@@ -21,7 +21,6 @@
 {% endblock %}
 
 {% block content %}
-{% set communications_legacy = active_tab is not defined %}
 {% set active_tab = active_tab | default('inbox') %}
 {% set boundary = boundary | default('cloud') %}
 {% set inbox_threads = inbox_threads | default([]) %}
@@ -236,7 +235,7 @@
         <a class="ui-control" href="/web/communications?tab=inbox&amp;boundary={{ boundary | urlencode }}&amp;q={{ q | urlencode }}&amp;channel={{ channel_filter | urlencode }}&amp;triage_category={{ triage_category_filter | urlencode }}&amp;before_id={{ next_before_id }}{% if contact_id_filter %}&amp;contact_id={{ contact_id_filter }}{% endif %}{% if is_read_filter is not none %}&amp;is_read={{ 'true' if is_read_filter else 'false' }}{% endif %}{% if is_archived_filter is not none %}&amp;is_archived={{ 'true' if is_archived_filter else 'false' }}{% endif %}">Следующие входящие →</a>
     </div>
     {% endif %}
-    {% if evidence_rows or communications_legacy %}{% set show_boundary_filter = false %}{% include "web/_evidence_rows.html" %}{% endif %}
+    {% if evidence_rows %}{% set show_boundary_filter = false %}{% include "web/_evidence_rows.html" %}{% endif %}
 
 </div>
 {% endblock %}

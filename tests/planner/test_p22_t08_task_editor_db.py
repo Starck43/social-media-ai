@@ -72,7 +72,7 @@ async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, 
             "/web/tasks/new", data={"_csrf": "test-form-token", "title": "Synthetic monitoring"}
         )
         assert created.status_code == 303
-        target = created.headers["location"]
+        target = created.headers["location"].split("?", 1)[0]
         task_id = int(target.rsplit("/", 1)[1])
         assert await _state(task_id) == (0, 0, None)
 
@@ -80,7 +80,7 @@ async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, 
         invalid = await editor_client.post(editor, data=_preview_form(foreign, expected_version="1"))
         assert invalid.status_code == 422 and "Выбранный источник недоступен" in invalid.text
         info = await editor_client.post(editor, data=_preview_form(own, expected_version="1"))
-        assert info.status_code == 200 and "По будням в 09:15" in info.text
+        assert info.status_code == 200 and 'name="confirmation"' in info.text
         confirmation = re.search(r'name="confirmation" value="([^"]+)"', info.text).group(1)
         assert await _state(task_id) == (0, 0, None)
 
@@ -90,14 +90,14 @@ async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, 
         assert await _state(task_id) == (0, 0, None)
 
         published = await editor_client.post(editor, data=data)
-        assert published.status_code == 303 and published.headers["location"] == target
+        assert published.status_code == 303 and published.headers["location"].split("?", 1)[0] == target
         revisions, runs, trigger = await _state(task_id)
         assert (revisions, runs, trigger.enabled, trigger.cron_expression) == (1, 0, True, "15 9 * * 1-5")
         assert (await editor_client.post(editor, data=data)).status_code == 409
         reopened = await editor_client.get(editor)
         assert reopened.status_code == 200 and "example\nsecond" in reopened.text
         detail = await editor_client.get(target)
-        assert detail.status_code == 200 and "Запустить сейчас" in detail.text
+        assert detail.status_code == 200 and "Выполнить сейчас" in detail.text
         run = await editor_client.post(
             f"{target}/run",
             data={"_csrf": "test-form-token", "expected_revision": "1", "request_key": "editor-manual"},
@@ -105,7 +105,7 @@ async def test_editor_publishes_on_same_task_only_after_confirmation(workspace, 
         assert run.status_code == 303
         revisions, runs, after = await _state(task_id)
         assert (revisions, runs, after.next_due_at) == (1, 1, trigger.next_due_at)
-        assert (await task_service.get(task_id)).status == "todo"
+        assert (await task_service.get(task_id)).status == "in_progress"
 
 
 async def test_create_preview_rolls_back_invalid_task_and_keeps_draft(workspace, vk_sources, editor_client):
@@ -121,7 +121,7 @@ async def test_create_preview_rolls_back_invalid_task_and_keeps_draft(workspace,
         async with async_session_maker() as session:
             task_id = await session.scalar(select(Task.id).where(Task.tenant_id == workspace.tenants[0].id))
         assert task_id is not None
-        assert f'action="/web/tasks/{task_id}/automation"' in saved.text
+        assert f'action="/web/tasks/{task_id}/compose"' in saved.text
         assert await _state(task_id) == (0, 0, None)
 
 
@@ -142,7 +142,7 @@ async def test_editor_back_keyboard_and_layout(workspace, vk_sources, editor_cli
             for width, theme in [(1360, "light"), (1360, "dark"), (390, "light"), (390, "dark")]:
                 page = await browser.new_page(viewport={"width": width, "height": 780}, color_scheme=theme)
                 await page.route("**/*", render)
-                await page.goto("http://editor.test/tasks/new")
+                await page.goto("http://editor.test/web/tasks/new")
                 panel = page.locator("[data-task-create]")
                 box = await panel.bounding_box()
                 assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1
@@ -151,18 +151,19 @@ async def test_editor_back_keyboard_and_layout(workspace, vk_sources, editor_cli
                 await page.get_by_role("button", name="Мастер настройки").press("Enter")
                 await page.get_by_role("radio", name="Мониторинг соцсетей").check()
                 await page.get_by_role("button", name="Далее").press("Enter")
-                await page.get_by_role("radio", name="ВКонтакте").check()
+                await page.get_by_role("checkbox", name="ВКонтакте").check()
                 await page.get_by_role("button", name="Далее").press("Enter")
                 await page.get_by_role("checkbox", name="Synthetic VK source").check()
                 await page.locator("#task-queries").fill("news\nreleases")
+                await page.get_by_role("button", name="Далее").press("Enter")
+                await page.locator('input[name="start_date"]').fill("2026-04-01")
+                await page.get_by_role("button", name="Далее").press("Enter")
                 for _ in range(2):
-                    await page.get_by_role("button", name="Далее").press("Enter")
-                for _ in range(2):
-                    await page.get_by_role("button", name="Назад", exact=True).press("Enter")
+                    await page.get_by_role("button", name="Назад").press("Enter")
                 assert await page.get_by_role("checkbox", name="Synthetic VK source").is_checked()
                 assert await page.locator("#task-queries").input_value() == "news\nreleases"
                 for _ in range(2):
-                    await page.get_by_role("button", name="Назад", exact=True).press("Enter")
+                    await page.get_by_role("button", name="Назад").press("Enter")
                 await page.get_by_role("radio", name="Выполнить вручную").check()
                 await page.get_by_role("radio", name="Мониторинг соцсетей").check()
                 await page.get_by_role("button", name="Далее").press("Enter")
@@ -174,7 +175,7 @@ async def test_editor_back_keyboard_and_layout(workspace, vk_sources, editor_cli
             await browser.close()
 
 
-async def test_editor_creates_an_optional_scenario_and_previews_the_digest(
+async def test_editor_creates_an_optional_scenario_and_subscription(
     workspace, vk_sources, editor_client, monkeypatch
 ):
     from datetime import datetime, timezone
@@ -210,28 +211,33 @@ async def test_editor_creates_an_optional_scenario_and_previews_the_digest(
                 },
             )
             assert created.status_code == 200
-            scenario_id = re.search(r'<option value="(\d+)" selected>Transit summary</option>', created.text).group(1)
+            scenario_id = re.search(
+                r'name="scenario_id" value="(\d+)".*?data-popover-option="\1" aria-selected="true"><span data-popover-option-label>Transit summary</span>',
+                created.text,
+                re.S,
+            ).group(1)
             preview_data = {
                 **data,
                 "scenario_id": scenario_id,
-                "digest": "yes",
+                "digest_period": "week",
                 "pay_with_own_account": "yes",
             }
             preview = await editor_client.post("/web/tasks/new", data=preview_data)
-            assert preview.status_code == 200 and "со сводкой в разделе" in preview.text
-            editor = re.search(r'<form method="post" action="(/web/tasks/\d+/automation)"', preview.text).group(1)
+            assert preview.status_code == 200 and "Рассылка" in preview.text
+            editor = re.search(
+                r'<form method="post" action="(/web/tasks/\d+/(?:automation|compose))"', preview.text
+            ).group(1)
             token = re.search(r'name="confirmation" value="([^"]+)"', preview.text).group(1)
             saved = await editor_client.post(
                 editor,
                 data={**preview_data, "intent": "publish", "expected_version": "1", "confirmation": token},
             )
             assert saved.status_code == 303
-            task_id = int(saved.headers["location"].rsplit("/", 1)[1])
+            task_id = int(saved.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
             admitted = await execution_plan_service.load_for_admission(task_id, 1)
             assert [step.operation for step in admitted.plan.steps] == [
                 "social.collect",
                 "social.analyze",
-                "social.digest",
             ]
             assert "Summarize changes in routes." in admitted.methodology_json
             assert (await _state(task_id))[1] == 0
@@ -289,3 +295,55 @@ async def test_published_phrases_filter_existing_post_references(workspace, vk_s
     with workspace.scope():
         result = await api.run_results(receipt.run_id)
         assert result["items"] == [{"kind": "collected", "id": expected.id, "source_id": source_id}]
+
+
+def _browser_form(html: str) -> dict[str, list[str]]:
+    """Rebuild the submission a browser would send for the wizard form."""
+    from bs4 import BeautifulSoup
+
+    form = BeautifulSoup(html, "html.parser").select_one("form[data-task-editor]")
+    assert form is not None
+    data: dict[str, list[str]] = {}
+    for element in form.select("input[name], select[name], textarea[name]"):
+        name = element.get("name")
+        if not name or element.has_attr("disabled"):
+            continue
+        if element.name == "input":
+            kind = (element.get("type") or "text").lower()
+            if kind in {"checkbox", "radio"}:
+                if not element.has_attr("checked"):
+                    continue
+                value = element.get("value", "on")
+            elif kind in {"submit", "button", "file"}:
+                continue
+            else:
+                value = element.get("value", "")
+        elif element.name == "select":
+            option = element.select_one("option[selected]") or element.select_one("option")
+            value = option.get("value", "") if option else ""
+        else:
+            value = element.get_text()
+        data.setdefault(name, []).append(value)
+    return data
+
+
+async def test_review_step_republishes_the_previewed_plan(workspace, vk_sources, editor_client):
+    """The review form must round-trip every field: a lost source type invalidates the token."""
+    own, _ = vk_sources
+    with workspace.scope():
+        created = await editor_client.post("/web/tasks/new", data={"_csrf": "test-form-token", "title": "Synthetic"})
+        assert created.status_code == 303
+        target = created.headers["location"].split("?", 1)[0]
+        editor = f"{target}/automation"
+        preview_data = {name: [value] for name, value in _preview_form(own, expected_version="1").items()}
+        # The wizard submits the checked chips in DOM order; the last one is «Пользователь».
+        preview_data["source_types"] = ["group", "public", "page", "search", "user"]
+        preview_data["window_type"] = ["since"]
+        preview_data["start_date"] = ["2026-04-01"]
+        preview = await editor_client.post(editor, data=preview_data)
+        assert preview.status_code == 200 and 'name="confirmation"' in preview.text
+        publish_data = _browser_form(preview.text)
+        publish_data["intent"] = "publish"
+        publish = await editor_client.post(editor, data=publish_data)
+        assert "Параметры изменились или подтверждение устарело" not in publish.text
+        assert publish.status_code == 303

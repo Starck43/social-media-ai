@@ -61,18 +61,28 @@ def _detail_ctx(*, has_scenario: bool = False, closed: bool = False, embedded: b
     if not closed:
         actions.extend([{"reference": "edit", "label": "Редактировать"}, {"reference": "close", "label": "Закрыть"}])
     else:
-        actions.append({"reference": "reopen", "label": "Открыть заново"})
+        actions.append({"reference": "reopen", "label": "Вернуть в работу"})
     actions.append({"reference": "delete", "label": "Удалить"})
-    if not closed and not has_scenario:
+    if not closed:
         actions.append(
             {
                 "reference": "open_task_chat",
-                "label": "Поручить агенту",
+                "label": "Чат с агентом",
                 "conversation": "task:9",
                 "href": "/web/chat?conversation=task:9",
             }
         )
     if has_scenario and not closed:
+        actions.append(
+            {
+                "reference": "delegate_task",
+                "label": "Поручить агенту",
+                "conversation": "task:9",
+                "href": "/web/chat?conversation=task:9",
+                "scenario": "Разбор комментариев",
+                "step": "analyze",
+            }
+        )
         actions.append({"reference": "run", "label": "Запустить", "revision": 2})
     return {
         **_common_ctx(),
@@ -109,7 +119,7 @@ def _detail_ctx(*, has_scenario: bool = False, closed: bool = False, embedded: b
 def test_task_edit_header_tabs_dissolved_manage_single_setup_and_conditional_agent():
     env = _templates()
 
-    # 1. Open existing task WITHOUT scenario -> #id in main heading, Управление + Редактировать + Перейти в диалог tabs
+    # 1. Open existing task WITHOUT scenario -> #id in main heading, Управление + Редактировать + Чат с агентом tabs
     html_no_scenario = env.get_template("web/task_hub_detail.html").render(**_detail_ctx(has_scenario=False))
     assert '<h1 id="page-heading">#9: Проверить отклики по рекламе</h1>' in html_no_scenario
     assert "task-drawer-heading" not in html_no_scenario
@@ -117,15 +127,16 @@ def test_task_edit_header_tabs_dissolved_manage_single_setup_and_conditional_age
     shell_start = html_no_scenario.split('aria-label="Карточка задачи">', 1)[1].lstrip()
     assert shell_start.startswith('<div class="task-drawer-tabs"')
 
-    # Redundant legacy links removed; single "Мастер настройки" + "Перейти в диалог" (no "Поручить агенту" on existing tasks)
+    # Redundant legacy links removed; unconfigured task shows setup choice block with Мастер настройки + Поручить агенту
     assert "Источники, сценарий и расписание" not in html_no_scenario
     assert "Мастер настройки с агентом" not in html_no_scenario
     assert "Обсудить с агентом" not in html_no_scenario
     assert "Переключиться к агенту-помощнику" not in html_no_scenario
     assert 'href="/web/tasks/9/automation?step=type"' in html_no_scenario
     assert "Мастер настройки" in html_no_scenario
-    assert "Перейти в диалог" in html_no_scenario
-    assert "Поручить агенту" not in html_no_scenario
+    assert "Чат с агентом" in html_no_scenario
+    assert "data-setup-choice-block" in html_no_scenario
+    assert "Поручить агенту" in html_no_scenario
 
     # Item 6: no ui-card on full-container task-editor--panel
     assert 'class="ui-card task-editor--panel task-drawer-shell"' not in html_no_scenario
@@ -139,19 +150,26 @@ def test_task_edit_header_tabs_dissolved_manage_single_setup_and_conditional_age
     assert "Удалить задачу" in html_no_scenario
     assert "data-drawer-close>Закрыть<" in html_no_scenario or ">Закрыть<" in html_no_scenario
 
-    # 2. Open task WITH scenario keeps close & delete and hides "Поручить агенту"
-    html_with_scenario = env.get_template("web/task_hub_detail.html").render(**_detail_ctx(has_scenario=True))
+    # 2. A configured task with its scenario connected keeps only the dialog:
+    # the wizard and delegation are onboarding offers and are not shown again.
+    configured = _detail_ctx(has_scenario=True)
+    configured["task"]["plan_values"] = {"task_type": "social", "source_ids": []}
+    html_with_scenario = env.get_template("web/task_hub_detail.html").render(**configured)
     assert "Поручить агенту" not in html_with_scenario
+    assert "Мастер настройки" not in html_with_scenario
+    assert "Чат с агентом" in html_with_scenario
     assert 'data-hub-tab-btn="agent"' not in html_with_scenario
     assert 'action="/web/tasks/9/close/preview"' in html_with_scenario
     assert 'action="/web/tasks/9/delete/preview"' in html_with_scenario
 
-    # 2b. New assist placeholder task keeps "Поручить агенту"
+    # 2b. A new placeholder task has no configured plan yet: it shows the setup choice
+    # block («Мастер настройки» + «Поручить агенту») alongside «Чат с агентом».
     new_ctx = _detail_ctx(has_scenario=False)
     new_ctx["task"]["title"] = "Новая задача — уточнить с агентом"
     new_ctx["task"]["description"] = ""
     html_new_assist = env.get_template("web/task_hub_detail.html").render(**new_ctx)
     assert "Поручить агенту" in html_new_assist
+    assert "Чат с агентом" in html_new_assist
 
     # 2c. Non-editable viewer defaults to manage tab and hides edit summary pane
     ro_ctx = _detail_ctx(has_scenario=False)
@@ -165,7 +183,7 @@ def test_task_edit_header_tabs_dissolved_manage_single_setup_and_conditional_age
     html_closed = env.get_template("web/task_hub_detail.html").render(**_detail_ctx(closed=True))
     assert "Завершить задачу" not in html_closed
     assert "Поручить агенту" not in html_closed
-    assert "Открыть заново" in html_closed
+    assert "Вернуть в работу" in html_closed
     assert 'action="/web/tasks/9/delete/preview"' in html_closed
 
 
@@ -181,7 +199,7 @@ def test_task_list_title_opens_full_container_and_scenario_hides_list_delegate()
         "priority_label": "Обычный",
         "visibility_label": "Личная",
         "href": "/web/tasks/11",
-        "delegable": True,
+        "delegable": False,
         "has_scenario": False,
         "scenario_name": "",
         "due_at": None,
@@ -203,11 +221,15 @@ def test_task_list_title_opens_full_container_and_scenario_hides_list_delegate()
         item=no_scenario_item, csrf="csrf", can_assist=True
     ) + env.get_template("web/_task_item_card.html").render(item=with_scenario_item, csrf="csrf", can_assist=True)
 
-    # Item 9: task title opens full container directly (no data-unified-task-editor on title link)
-    assert '<a class="task-hub-title" href="/web/tasks/11"' in html
+    # P22-T54 supersedes Item 9: task title opens fullscreen results modal, while edit stays in Действия
+    assert '<a class="task-hub-title" href="/web/tasks/11/results"' in html
+    assert 'data-task-results-open="/web/tasks/11/results"' in html
+    title_anchor = html.split('class="task-hub-title"', 1)[1].split("</a>", 1)[0]
+    assert "data-unified-task-editor" not in title_anchor
     assert 'data-task-edit-href="/web/tasks/11?edit=1#task-editor-summary"' in html
-    # Only the task without scenario gets "Поручить агенту"
+    # Only the task WITH a scenario gets «Поручить агенту»; both have a dialog.
     assert html.count("Поручить агенту") == 1
+    assert html.count("Чат с агентом") == 2
 
 
 @pytest.mark.asyncio
@@ -546,6 +568,8 @@ def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
         "/static/css/shell.css": ("text/css", ROOT / "app/static/css/shell.css"),
         "/static/css/task-list.css": ("text/css", ROOT / "app/static/css/task-list.css"),
         "/static/css/task-editor.css": ("text/css", ROOT / "app/static/css/task-editor.css"),
+        "/static/css/task-results.css": ("text/css", ROOT / "app/static/css/task-results.css"),
+        "/static/js/task-results-modal.js": ("application/javascript", ROOT / "app/static/js/task-results-modal.js"),
         "/static/css/work-redesign.css": ("text/css", ROOT / "app/static/css/work-redesign.css"),
         "/static/js/shell.js": ("application/javascript", ROOT / "app/static/js/shell.js"),
         "/static/js/task-editor.js": ("application/javascript", ROOT / "app/static/js/task-editor.js"),
@@ -561,6 +585,12 @@ def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
             url = route.request.url
             if url.endswith("/web/tasks"):
                 route.fulfill(status=200, content_type="text/html; charset=utf-8", body=list_html)
+            elif "/web/tasks/9/results" in url:
+                route.fulfill(
+                    status=200,
+                    content_type="text/html; charset=utf-8",
+                    body='<div data-task-results-view data-results-task-title="#9: Тест">Результаты</div>',
+                )
             elif "/web/tasks/9/edit" in url and route.request.method == "POST":
                 route.fulfill(
                     status=200,
@@ -602,8 +632,7 @@ def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
 
         # A. Item 6: full container /web/tasks/9 removes card border/bg and expands panel to full parent width
         page.goto("http://test.local/web/tasks/9", wait_until="load")
-        metrics = page.evaluate(
-            """() => {
+        metrics = page.evaluate("""() => {
                 const sc = document.querySelector('.shell-content');
                 const scCs = getComputedStyle(sc);
                 const detail = document.querySelector('.task-editor--detail');
@@ -617,19 +646,19 @@ def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
                     bg: cs.backgroundColor,
                     paddingLeft: cs.paddingLeft
                 };
-            }"""
-        )
+            }""")
         assert abs(metrics["panelWidth"] - metrics["scContentWidth"]) <= 2
         assert abs(metrics["panelWidth"] - metrics["detailWidth"]) <= 2
         assert metrics["borderTop"] == "0px"
         assert metrics["bg"] == "rgba(0, 0, 0, 0)"
         assert metrics["paddingLeft"] == "0px"
 
-        # B. Item 9: clicking title in /web/tasks navigates to /web/tasks/9 in full container (not modal)
+        # B. P22-T54 supersedes Item 9: clicking title in /web/tasks opens fullscreen results modal (not editor modal)
         page.goto("http://test.local/web/tasks", wait_until="load")
         page.locator(".task-hub-title").click()
-        page.wait_for_url("**/web/tasks/9")
+        page.locator("dialog[data-task-results-modal][open]").wait_for(state="visible")
         assert page.locator("dialog[data-unified-editor-dialog][open]").count() == 0
+        page.locator("[data-results-modal-close]").click()
 
         # C. Items 3, 4, 5: open via Действия -> Изменить задачу -> stays in modal on Save, dirty Close prompts, Мастер настройки jumps straight to radio types
         page.goto("http://test.local/web/tasks", wait_until="load")

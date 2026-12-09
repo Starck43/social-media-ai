@@ -21,6 +21,10 @@ or add tests. Test authoring requires explicit assignment.
   `setup_test_db.py`, `conftest` or schema inventory on your own. The P22-T08
   verification child spent 3.85M input tokens exploring setup and was killed by
   the limit without evidence.
+- Run each assigned command once and report it once: exact command, tested SHA,
+  exit code, passed/failed/skipped counts, failing node ids, the first error
+  line, and unrun checks with the reason. Do not repeat a run the caller can
+  already see, and do not run a broader suite than assigned.
 - Stop at ~1M input tokens or ~20 turns and report the exact blocker instead of
   continuing to explore.
 - Use an isolated schema, serialize shared test-schema use, and remove synthetic
@@ -29,13 +33,24 @@ or add tests. Test authoring requires explicit assignment.
 
 ## Route
 
-Run one bounded test command through the `tester` child
-(`tokenrouter/deepseek/deepseek-v4.1-flash-1017-free`), then the `hy4` child
-(`cent.ai/hy4-flash:free`), then the `perch` external executor. The tester is
-independent from the task executor and must receive the exact command, revision
-and scope. Never use the audit model as a test runner. Return the
-route/model actually used. A permission/HEAD/ownership failure is a blocked
-route, not permission to bypass a guard.
+Run one bounded test command through this ladder, falling to the next only when
+the previous is unavailable or fails:
+
+1. `free-pi` child (`free-pi/deepseek-v4.1-flash#medium`) — preferred cheap
+   runner; give it the exact command and quiet flags.
+2. `perch` external executor — `perch run "<exact command>"` in a scratch
+   directory; report its JSON and never let it edit the project.
+3. `tester` / `hy4` child, both on
+   `tokenrouter/deepseek/deepseek-v4.1-flash-1017-free` — native fallback.
+
+For large suites hand the runner one command:
+`scripts/ci/focused_tests.sh <test paths> [pytest args]`; it loads `.env`, uses
+the repo `.venv`, keeps the full log in a temp file and returns only failing node
+ids plus a short tail. The runner must receive the exact command, revision and
+scope, and must be independent from the task executor. If the same model is
+slated to issue the verdict, prefer the next route. Return the route/model
+actually used. A permission/HEAD/ownership failure is a blocked route, not
+permission to bypass a guard.
 
 ## Evidence rules
 

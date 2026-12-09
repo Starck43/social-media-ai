@@ -37,16 +37,31 @@
                 </span>
                 {% endif %}
             </div>
-            <a class="task-hub-title" href="{{ item.href }}"
+            <a class="task-hub-title" href="{{ item.href }}/results"
+               data-task-results-open="{{ item.href }}/results"
+               data-task-results-title="#{{ item.id }}: {{ item.title }}"
+               data-task-results-card-href="{{ item.href }}"
+               data-task-edit-href="{{ item.href }}?edit=1#task-editor-summary"
                {% if _modal %}target="_top"{% endif %}
-               title="Открыть карточку задачи">
+               title="Открыть результаты и собранные публикации">
                 <span>{{ item.title }}</span>
             </a>
         </div>
         <div class="task-hub-row-actions">
-            {% if (item.get('run_revision') or item.get('has_scenario')) and item.status in ('todo', 'in_progress') %}
+            {% if item.get('active_run') %}
+            <a href="{{ item.href }}#run-{{ item.active_run.id }}" class="ui-button task-hub-run-btn task-hub-run-btn--active"
+                    data-task-run-open
+                    data-task-run-status-url="/web/tasks/{{ item.id }}/runs/{{ item.active_run.id }}/status"
+                    data-task-run-task-url="{{ item.href }}"
+                    data-task-run-title="#{{ item.id }}: {{ item.title }}"
+                    title="Запуск уже выполняется: откройте ход выполнения">
+                <span class="task-hub-run-spinner" aria-hidden="true"></span>
+                <span>{% if item.active_run.status == 'pending' %}В очереди{% else %}Выполняется{% endif %}</span>
+            </a>
+            {% elif (item.get('run_revision') or item.get('has_scenario')) and item.status in ('todo', 'in_progress') %}
                 {% if item.get('run_revision') %}
-                <form method="post" action="/web/tasks/{{ item.id }}/run" class="task-hub-inline-form" data-task-run-form>
+                <form method="post" action="/web/tasks/{{ item.id }}/run" class="task-hub-inline-form" data-task-run-form
+                      data-task-run-title="#{{ item.id }}: {{ item.title }}" data-task-run-task-url="{{ item.href }}">
                     <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
                     <input type="hidden" name="expected_revision" value="{{ item.get('run_revision') }}">
                     <input type="hidden" name="request_key" value="{{ (run_key | default('run')) ~ '-' ~ item.id }}">
@@ -85,14 +100,26 @@
                         {{ icon('clock') }}<span data-popover-option-label>Отложить на день</span>
                     </button>
                     {% if item.get('has_scenario') and item.status in ('todo', 'in_progress') %}
-                    <button type="button" role="option" data-popover-option="run" data-task-quick-cmd="run" aria-selected="false">
-                        {{ icon('play') }}<span data-popover-option-label>Выполнить сейчас</span>
+                    <button type="button" role="option" data-popover-option="run" aria-selected="false"
+                            {% if item.get('active_run') %}data-task-run-open
+                            data-task-run-status-url="/web/tasks/{{ item.id }}/runs/{{ item.active_run.id }}/status"
+                            data-task-run-task-url="{{ item.href }}" data-task-run-title="#{{ item.id }}: {{ item.title }}"
+                            {% else %}data-task-quick-cmd="run"{% endif %}>
+                        {{ icon('play') }}<span data-popover-option-label>{{ 'Ход выполнения' if item.get('active_run') else 'Выполнить сейчас' }}</span>
                     </button>
-                    {% elif item.delegable %}
+                    {% endif %}
+                    {% if item.delegable %}
                     <a role="option" data-popover-option="delegate" href="/web/chat?conversation=task:{{ item.id }}"
                        aria-haspopup="dialog" aria-controls="task-chat-drawer" aria-selected="false"
                        data-task-chat-open data-task-chat-title="{{ item.title }}">
                         {{ icon('bot') }}<span data-popover-option-label>Поручить агенту</span>
+                    </a>
+                    {% endif %}
+                    {% if item.status in ('todo', 'in_progress') %}
+                    <a role="option" data-popover-option="dialog" href="/web/chat?conversation=task:{{ item.id }}"
+                       aria-haspopup="dialog" aria-controls="task-chat-drawer" aria-selected="false"
+                       data-task-chat-open data-task-chat-title="{{ item.title }}">
+                        {{ icon('chat') }}<span data-popover-option-label>Чат с агентом</span>
                     </a>
                     {% endif %}
                     <button type="button" role="option" data-popover-option="edit" data-task-quick-cmd="edit"
@@ -120,7 +147,7 @@
         {% if item.get('description') %}
         <p class="task-hub-detail-description">{{ item.get('description') }}</p>
         {% else %}
-        <p class="task-hub-detail-description task-hub-detail-description--empty">Описание пока не заполнено. Нажмите на заголовок задачи, чтобы добавить подробности.</p>
+        <p class="task-hub-detail-description task-hub-detail-description--empty">Описание пока не заполнено. Нажмите «Изменить задачу» в меню действий, чтобы добавить подробности.</p>
         {% endif %}
         <div class="task-hub-detail-grid">
             <div class="task-hub-detail-item">

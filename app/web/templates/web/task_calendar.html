@@ -8,6 +8,9 @@
 {% block page_actions %}{% include "web/_task_hub_actions.html" %}{% endblock %}
 
 {% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/task-run-progress.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/task-run-modal.css') }}">
+<script defer src="{{ static_v('js/task-run-modal.js') }}"></script>
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 <link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
@@ -105,4 +108,5 @@
 {% if (can_create | default(false)) or _cards %}
 {% include "web/_task_editor_dialog.html" %}
 {% endif %}
+{% include "web/_task_run_modal.html" %}
 {% endblock %}

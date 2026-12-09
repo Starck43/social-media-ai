@@ -1,0 +1,94 @@
+{% from "web/_macros.html" import tenant_field %}
+{# One compact source table shared by the settings tab and the wizard dialog.
+   `dialog_mode` keeps mutations inside the open dialog; the full page keeps
+   normal navigation. `table_id` stays unique when both live on a settings page. #}
+{% set table_id = table_id | default('sources-table-wrap') %}
+<div id="{{ table_id }}" class="sources-table-wrap">
+    {% if deleted_id | default('') %}<span data-sources-dialog-deleted="{{ deleted_id }}" hidden></span>{% endif %}
+    {% if show_flashes | default(false) and flashes %}
+    <div class="sources-dialog-flashes" role="status" aria-live="polite">
+        {% for f in flashes %}
+        <p class="sources-dialog-flash sources-dialog-flash--{{ f.kind }}">{{ f.text }}</p>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% if sources %}
+    <table class="sources-table">
+        <thead>
+        <tr>
+            <th scope="col">Название</th>
+            <th scope="col">Платформа</th>
+            <th scope="col">Тип</th>
+            <th scope="col">Статус</th>
+            {% if show_created %}<th scope="col">Создан</th>{% endif %}
+            {% if perms and perms.can('source', 'delete') %}<th scope="col"><span class="sr-only">Действия</span></th>{% endif %}
+        </tr>
+        </thead>
+        <tbody>
+        {% for source in sources %}
+        <tr>
+            <td>
+                <button type="button" class="sources-table-name"
+                        data-source-dialog-url="/web/sources/{{ source.id }}/dialog">{{ source.name|e }}</button>
+                {% if show_lane and source.owner_task_id %}
+                {% set lane_task = lane_tasks.get(source.owner_task_id) %}
+                <span class="sources-table-meta">
+                    Поиск задачи{% if lane_task %} «{{ lane_task.name|e }}»{% else %} №{{ source.owner_task_id }}{% endif %}
+                </span>
+                {% endif %}
+            </td>
+            <td>{{ source.platform.name }}</td>
+            <td>{{ source.source_type.display_name }}</td>
+            <td>
+                {% if source.is_active %}
+                <span class="sources-status sources-status--active">активен</span>
+                {% else %}
+                <span class="sources-status">неактивен</span>
+                {% endif %}
+                {% set conn = source_connections.get(source.id) %}
+                {% if conn and conn.needs_action %}
+                <span class="sources-status sources-status--attention" title="{{ conn.detail }}">{{ conn.label }}</span>
+                {% endif %}
+            </td>
+            {% if show_created %}
+            <td class="sources-table-date">{{ source.created_at|human_dt(tz=_tz) }}</td>
+            {% endif %}
+            {% if perms and perms.can('source', 'delete') %}
+            <td class="sources-table-actions">
+                {% set blocker = delete_blockers.get(source.id) %}
+                {% if blocker %}
+                <button type="button" disabled title="{{ blocker }}" aria-label="{{ blocker }}" class="sources-delete" hidden></button>
+                <span class="sources-table-blocked" title="{{ blocker }}">занят задачей</span>
+                {% else %}
+                <form method="post" action="/web/sources/{{ source.id }}/delete"
+                      {% if dialog_mode %}
+                      hx-post="/web/sources/{{ source.id }}/delete"
+                      hx-target="#{{ table_id }}" hx-select="#{{ table_id }}" hx-swap="outerHTML"
+                      {% endif %}
+                      data-confirm="«{{ source.name|e }}» будет удалён безвозвратно вместе с его аналитикой."
+                      data-confirm-title="Удалить источник?" data-confirm-label="Удалить навсегда">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <input type="hidden" name="return_to" value="{{ return_to }}">
+                    {{ tenant_field(is_superuser, filter_tenant_id) }}
+                    <button type="submit" title="Удалить источник" aria-label="Удалить источник {{ source.name|e }}" class="sources-delete">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                             stroke-width="1.5" stroke="currentColor" class="h-4 w-4" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round"
+                                  d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"/>
+                        </svg>
+                    </button>
+                </form>
+                {% endif %}
+            </td>
+            {% endif %}
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="sources-table-empty">
+        {% if platform %}Для этой платформы пока нет источников.{% else %}Источников пока нет.{% endif %}
+        Их создаёт мастер настройки задачи.
+    </p>
+    {% endif %}
+</div>

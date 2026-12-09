@@ -434,7 +434,7 @@ def _job_source(source_id, name):
 async def test_collect_job_records_a_deferred_source_apart_from_errors(stub_collect_job):
     from app.jobs.dispatcher import _job_success_message
     from app.jobs.handlers import handle_collect
-    from app.web.tasks import _job_summary, _source_links
+    from app.web.tasks import _job_summary
 
     async def behaviour(source):
         if source.id == 2:
@@ -462,7 +462,3 @@ async def test_collect_job_records_a_deferred_source_apart_from_errors(stub_coll
     summary = _job_summary(job)
     assert summary["outcome"] == "partial"
     assert any(stat["label"] == "отложено (лимит запросов)" for stat in summary["stats"])
-
-    links = {link["name"]: link for link in _source_links(job)}
-    assert links["beta"]["note"] == "отложено: лимит запросов"
-    assert links["beta"]["error"] is False

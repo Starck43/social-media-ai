@@ -178,7 +178,7 @@ def _render(name: str, **extra) -> str:
 
 def test_every_ready_section_has_a_real_route() -> None:
     # A `#` href is a dead link; placeholders carry `ready=False` instead.
-    assert all(item.href.startswith("/app") for item in NAV_ITEMS if item.ready)
+    assert all(item.href.startswith("/web/") for item in NAV_ITEMS if item.ready)
     assert all(item.href == "#" for item in NAV_ITEMS if not item.ready)
 
 
@@ -186,7 +186,7 @@ def test_mobile_bar_only_offers_reachable_sections() -> None:
     # The fixed bottom bar replaces the sidebar below `md`, so it has no room
     # for the "скоро" roadmap — a placeholder there is just a broken tap.
     assert MOBILE_NAV_ITEMS
-    assert all(item.ready and item.href.startswith("/app") for item in MOBILE_NAV_ITEMS)
+    assert all(item.ready and item.href.startswith("/web/") for item in MOBILE_NAV_ITEMS)
     assert set(MOBILE_NAV_ITEMS) <= set(NAV_ITEMS)
 
 
@@ -198,7 +198,7 @@ def test_no_dead_links_in_the_sidebar() -> None:
 
 def test_ready_sections_cover_the_pages_that_exist() -> None:
     keys = {item.key for item in NAV_ITEMS if item.ready}
-    assert {"dashboard", "sources", "tasks", "scenarios"} <= keys
+    assert {"dashboard", "tasks", "scenarios"} <= keys
 
 
 # ── the wizard, through the ASGI stack ─────────────────────────────────────
@@ -471,13 +471,6 @@ async def test_wizard_posts_exactly_the_fields_the_list_pages_expose() -> None:
     assert wizard_source - {"next"} <= list_source, f"wizard-only fields: {wizard_source - list_source}"
     assert list_source - wizard_source == {"mode", "token_owner"}
 
-    wizard_task = _form_fields(wizard, "/tasks")
-    list_task = _form_fields(_render("web/tasks.html"), "/tasks")
-    assert wizard_task - {"next"} <= list_task, f"wizard-only task fields: {wizard_task - list_task}"
-    # The schedule widget differs by design (a preset select vs. the
-    # interactive builder), but both post the same field name.
-    assert "cron_custom" in wizard_task & list_task
-
 
 def test_wizard_labels_point_at_real_inputs() -> None:
     """The shared macro renders `label for=` next to the id it names.
@@ -486,7 +479,7 @@ def test_wizard_labels_point_at_real_inputs() -> None:
     leave a label bound to the wrong input, which an assertion on field names
     would not catch.
     """
-    for name in ("web/onboarding.html", "web/sources.html", "web/tasks.html"):
+    for name in ("web/onboarding.html", "web/sources.html"):
         page = _render(name)
         targets = set(LABEL_FOR_RE.findall(page))
         assert targets, f"{name} renders no labelled field"
@@ -504,7 +497,7 @@ def test_form_controls_come_from_one_macro() -> None:
     from app.web.deps import templates
 
     offenders = []
-    for name in ("sources.html", "tasks.html", "onboarding.html"):
+    for name in ("sources.html", "task_quick_create.html", "onboarding.html"):
         source = templates.get_template(f"web/{name}").filename
         with open(source, encoding="utf-8") as fh:
             if RAW_CONTROL_CLASS in fh.read():

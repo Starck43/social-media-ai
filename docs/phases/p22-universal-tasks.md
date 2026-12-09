@@ -66,4 +66,19 @@ T01 and T02 supply the foundations for T03. T06 owns legacy writes and migration
 
 Open cards describe the remaining implementation and checks. Accepted entries link to their review and verification evidence.
 
-47. [P22-T47 — Task run progress, bounded history and schedule-driven lifecycle](../tasks/p22-t47.md) — active.
+47. [P22-T47 — Task run progress, bounded history and schedule-driven lifecycle](../audit/p22/p22-t47.md). DONE 2026-12-06 at `c9af1772` (source `ff1560aa`, PR [#564](https://github.com/Starck43/social-media-ai/pull/564)). Run progress, bounded history and schedule-driven lifecycle.
+48. [P22-T48 — Source management from settings and the task wizard](../audit/p22/p22-t48.md). DONE 2026-12-07 at `89c318fd` (source `96aec2ec`). Wizard and settings source dialogs, explicit linked tasks, VK authorization.
+
+49. [P22-T49 — Group dashboard runs, explain waiting and retry scenarios](../audit/p22/p22-t49.md). DONE 2026-12-06 at `ac04ec91` (source `28336c7a`, PR [#565](https://github.com/Starck43/social-media-ai/pull/565)). Grouping before limit, truthful waiting/retry UI and safe pending-run replacement.
+
+50. [P22-T50 — Finish the task dialog/run split and the admin console links](../audit/p22/p22-t50.md) — **DONE 2026-12-07** (`aefad9df`). The shell «Администрирование» link targets the mounted `/admin` console and has a rendered-template test; the delegation-split remainder landed concurrently as `0f0401ac`.
+51. [P22-T51 — Fix task setup wizard, full edit form, collection periods, multi-platform selection and agent draft handoff](../audit/p22/p22-t51.md) — **DONE 2026-12-08** (`74929fc4`, migration `0166` `795be2f7`, merge `08f6b2b5`, [PR #568](https://github.com/Starck43/social-media-ai/pull/568)). Accurate bound source types, `since`/`fixed` periods with L1/L2 dedup, custom scenario `listbox` + collect-only gating, direct Schedule save, full Edit tab, draft choice block + `last_error` handoff, `PlatformType.MAX` enum/migration (`0166`) & catalog; 60 DB-backed + 166 unit/Playwright checks passed.
+52. [P22-T52 — Retire dead templates and the legacy task web surface](../audit/p22/p22-t52.md) — **DONE 2026-12-07** (`d8a8a7fa`, merge `05cacd73`, [PR #567](https://github.com/Starck43/social-media-ai/pull/567)). Eight dead templates, legacy task pages/handlers, job-modal endpoints and no-caller source endpoints removed; agent-only hub ends at 403; 273 scoped checks passed.
+
+53. [P22-T53 — Task launch modal with live phases and outcome notification](../audit/p22/p22-t53.md) — **DONE 2026-12-07** (`5b34ace6`, merge `9dbc6c3d`, [PR #566](https://github.com/Starck43/social-media-ai/pull/566)). Shared pinned phases, per-run background observation, bounded notifications and progressive form fallback; 101 focused checks passed.
+
+54. [P22-T54 — Fullscreen task results modal for conclusions and collected posts](../audit/p22/p22-t54.md) — **DONE 2026-12-10** (`8f08f67d`, merge `8f91cda4`, [PR #569](https://github.com/Starck43/social-media-ai/pull/569)). Title click opens the results dialog while editing stays on «Изменить задачу»; scenario tasks show chronological conclusions with expandable raw posts and collect-only tasks show the collected publications, behind typed section adapters and the existing tenant/permission checks; real-PostgreSQL projection/chronology/permission scenarios pass.
+
+55. [P22-T55 — Per-task digest subscription with background delivery](../audit/p22/p22-t55.md) — **DONE 2026-12-10** (`3f7e01bb`, merge `1ba51e6d`, [PR #571](https://github.com/Starck43/social-media-ai/pull/571)). One workspace subscription per task with its own AgentTask schedule, identity-receipt watermark delivery over the existing checkpoint transport, and the legacy `social.digest` step degraded to partial; migration `0167`; 55 focused checks passed on PostgreSQL.
+
+56. [P22-T56 — Digest control center on `/digests` and task linkage](../tasks/p22-t56.md) — active.

@@ -65,6 +65,22 @@ under [acceptance rules](COLLABORATION.md#acceptance); other merges need the own
 No approval for production changes or solution publication is inferred from a
 short audit prompt.
 
+## Focused check handoff
+
+Send one command per suite, with the frozen SHA and cwd; the runner executes it
+once and returns counts, failing node ids and the tail. Do not assign the same
+command to two runners, and do not repeat it at review when the recorded SHA and
+counts match:
+
+```text
+cwd: <worktree>
+SHA: <frozen candidate>
+command: scripts/ci/focused_tests.sh <test paths> [pytest args]
+expected: exit 0, <N> passed
+rules: run only this command; no file reads or edits; on failure return failing
+       node ids and the last 15 lines
+```
+
 ## After checks
 
 Report the tested branch/SHA, exact commands and results, unrun checks, and a

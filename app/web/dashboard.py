@@ -427,9 +427,9 @@ async def _recent_runs_24h(offer: dict) -> list[dict]:
     if not offer.get("tasks"):
         return []
     try:
-        from app.services.workspace.task_run_window import run_window
+        from app.services.workspace.task_run_window import grouped_run_window
 
-        page = await run_window(hours=24, limit=6)
+        page = await grouped_run_window(hours=24, limit=6)
         items = page.get("items") if isinstance(page, dict) else None
         return list(items) if isinstance(items, list) else []
     except Exception:

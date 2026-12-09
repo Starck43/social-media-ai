@@ -629,10 +629,11 @@ async def test_run_now_executes_the_job_without_queueing_it(client: AsyncClient)
                 refreshed = await AgentTask.objects.get(id=task_id)
 
             # Executed, not queued: the worker had no chance to claim it, and the
-            # row carries the failure reason (PermissionError -> OSError family
-            # -> io_error): a provider-less digest cannot build a narrative.
+            # row carries the failure reason (PermissionError -> permission_error,
+            # not the OSError family's io_error): a provider-less digest cannot
+            # build a narrative.
             assert job.status == "failed"
-            assert type(job.error) is str and job.error.endswith("io_error")
+            assert type(job.error) is str and job.error.endswith("permission_error")
             # A recurring task keeps its schedule either way.
             assert refreshed.next_run_at == next_before
             assert refreshed.is_active is True

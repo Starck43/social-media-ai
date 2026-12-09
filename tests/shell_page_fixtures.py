@@ -199,15 +199,13 @@ for path in sorted((ROOT / "app/web/templates/web").glob("*.html")):
     if '{% extends "web/base.html" %}' not in path.read_text():
         continue
     c = {**common, "section": section_for(path.stem)}
-    if path.stem == "task_edit":
-        c["sources"] = detail["sources"]
     if path.stem == "analytics_detail":
         c["chain"] = []
     html = env.get_template("web/" + path.name).render(**c)
     (out / (path.stem + ".html")).write_text(offline(html))
     names.append(path.stem)
 # Read-only representative paths; these mock permission decisions, not authentication.
-for name in ["source_detail", "task_detail", "scenario_detail", "scenarios", "settings", "chat"]:
+for name in ["source_detail", "task_hub_detail", "scenario_wizard", "scenarios", "settings", "chat"]:
     c = {
         **common,
         "is_owner": False,

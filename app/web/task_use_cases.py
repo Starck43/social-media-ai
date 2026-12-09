@@ -39,9 +39,9 @@ async def queue_task_now(task: "AgentTask", initiated_by_user_id: int | None = N
     natural reaction was to click again, which collided with the row the first
     click had already written.
 
-    Queueing returns as soon as the job row exists, so the page reloads at once
-    and the run-status modal (which already polls `/tasks/job/<id>/status`)
-    follows the job to completion. The job executes in a background asyncio task
+    Queueing returns as soon as the job row exists. This compatibility helper
+    is used by legacy creation; canonical task runs use task_run_admission and
+    the canonical run status endpoint. The job executes in a background asyncio task
     in the same process (uvicorn event loop), so manual runs work even when
     `app.runtime` worker is not running (dev: uvicorn alone). A competing real
     worker may claim the job first (atomic claim) — either way the job runs.

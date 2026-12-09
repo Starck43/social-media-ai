@@ -44,7 +44,7 @@
 
         <section data-chat-conversations aria-labelledby="chat-conversations-title">
             <h3 id="chat-conversations-title">Разговоры</h3>
-            <p class="chat-panel-hint">Основной диалог и отдельные разговоры по задачам со сценарием. Выбор меняет диалог на месте.</p>
+            <p class="chat-panel-hint">Основной диалог и разговоры по задачам. Выбор меняет диалог на месте.</p>
             <ul class="chat-conversation-list" aria-label="Доступные разговоры">
                 <li>
                     <button type="button" data-chat-conversation="main" @click="selectConversation('main')"
@@ -57,8 +57,6 @@
                                 :aria-pressed="conversationParam() === tab.value">
                             <span x-text="tab.title"></span>
                             <span class="chat-conversation-meta" x-show="tab.scenario" x-text="tab.scenario"></span>
-                            <span class="chat-conversation-meta" x-show="tab.delegation === false" x-cloak
-                                  x-text="tab.reason === 'task_closed' ? 'закрыта' : 'только чтение'"></span>
                         </button>
                     </li>
                 </template>

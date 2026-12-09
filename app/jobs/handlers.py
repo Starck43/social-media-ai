@@ -1801,6 +1801,25 @@ async def handle_analyze(
                             )
                         continue
                     analytics = None
+                    # A detail-page retry re-runs one stored record. The analyzer
+                    # adopts that record's date, fingerprint and chain so the save
+                    # updates it; a missing or foreign record never degrades into a
+                    # fresh context, which would add a sibling to the chain.
+                    retry_of = None
+                    retry_target = payload.get("retry_analytics_id")
+                    if retry_target is not None:
+                        retry_of = await AIAnalytics.objects.filter(
+                            id=retry_target if type(retry_target) is int else -1
+                        ).first()
+                        if (
+                            retry_of is None
+                            or retry_of.source_id != source.id
+                            or retry_of.tenant_id != source.tenant_id
+                        ):
+                            logger.warning("analyze_retry_target_unavailable source_id=%s", _log_id(source.id))
+                            record_error(per, staged=True)
+                            per["error_code"] = "retry_target_unavailable"
+                            continue
                     # Selection already happened at collection for new rows;
                     # rejected text is not stored and cannot be retired here.
                     analyzer = AIAnalyzer()
@@ -1821,6 +1840,7 @@ async def handle_analyze(
                             "agent_task_id": task.id if task is not None else None,
                             "initiated_by_user_id": payload.get("_trusted_initiated_by_user_id"),
                         },
+                        **({"retry_of": retry_of} if retry_of is not None else {}),
                     )
                     # These are only rows persisted by this fresh analyzer call.
                     # Capture before trigger filtering, which may discard all of
@@ -2079,6 +2099,7 @@ async def handle_learn(payload: dict[str, Any]) -> dict[str, Any]:
     """
     from app.agent.identity import memory_actor_scope
     from app.agent.learning import run_learn
+    from app.core.tenant_context import current_tenant_id
     from app.models import User
     from app.models.managers.tenant_manager import tenant_users
 
@@ -2112,6 +2133,7 @@ async def handle_reflect(payload: dict[str, Any]) -> dict[str, Any]:
     """
     from app.agent.identity import memory_actor_scope
     from app.agent.learning import run_reflect
+    from app.core.tenant_context import current_tenant_id
     from app.models import User
     from app.models.managers.tenant_manager import tenant_users
 
@@ -2171,7 +2193,14 @@ async def handle_social_brief(payload: dict[str, Any]) -> dict[str, Any]:
     return await execute(payload, load_task=_load_task)
 
 
+async def handle_digest_subscription(payload):
+    from app.services.digest.subscriptions import handle_subscription
+
+    return await handle_subscription(payload)
+
+
 HANDLERS = {
+    "digest.subscription": handle_digest_subscription,
     "collect": handle_collect,
     "digest": handle_digest,
     "prune": handle_prune,

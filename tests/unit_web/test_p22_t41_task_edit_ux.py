@@ -153,18 +153,19 @@ def test_p22_t41_pills_header_tabs_manage_content_and_scenario_display():
     assert '<h1 id="page-heading">#9: Проверить отклики</h1>' in html
     assert 'class="task-drawer-id"' not in html
 
-    # Interactive custom UI listboxes on Status, Priority, and Visibility (with personal class)
-    assert 'data-pill-field="status"' in html and "task-hub-status" in html
+    # P22-T47: status follows lifecycle actions; priority and visibility remain editable.
+    assert 'data-pill-field="status"' not in html and "task-hub-status" in html
     assert 'data-pill-field="priority"' in html and "task-hub-priority" in html
     assert 'data-pill-field="visibility"' in html and "task-hub-visibility" in html
     assert 'role="listbox"' in html
 
-    # Tabs: Управление, Редактировать, Перейти в диалог; no Поручить агенту on existing task
+    # Tabs: Управление, Редактировать, Чат с агентом; unconfigured open task shows setup choice block
     assert 'data-hub-tab-btn="manage"' in html
     assert 'data-hub-tab-btn="edit"' in html
-    assert "Перейти в диалог" in html
+    assert "Чат с агентом" in html
     assert 'href="/web/chat?conversation=task:9"' in html
-    assert "Поручить агенту" not in html
+    assert "data-setup-choice-block" in html
+    assert "Поручить агенту" in html
 
     # Управление tab content & actions & pause comment messaging placeholder
     manage_pane = html.split('data-hub-tab-pane="manage"', 1)[1].split('data-hub-tab-pane="edit"', 1)[0]
@@ -177,11 +178,11 @@ def test_p22_t41_pills_header_tabs_manage_content_and_scenario_display():
         "Запусков не было",
         "Ждут моего решения",
         "Решений не требуется.",
-        "Результаты и история запусков (0)",
+        "Результаты и история запусков",
         "Запусков ещё не было.",
         "Перенести задачу на завтра",
         "Приостановить задачу",
-        "Взять в работу",
+        "Возобновить задачу",
         "Завершить задачу",
         "Удалить задачу",
         "Ждём ответ заказчика",
@@ -209,7 +210,7 @@ def test_p22_t41_pills_header_tabs_manage_content_and_scenario_display():
     assert "task-schedule-builder" in edit_sc
     # Concise preset labels (changed 2026-12-06 with the shared schedule builder).
     assert "Ежедневно 09:00" in edit_sc and "Еженедельно (Пн)" in edit_sc and "Каждые 6 ч" in edit_sc
-    assert "Запустить сейчас" in html_sc
+    assert "Выполнить сейчас" in html_sc
 
     # 3. setup_saved=True offers 3 options: Return to editing, Close, Run
     ctx_saved = _detail_ctx(has_scenario=True)
@@ -471,17 +472,19 @@ def test_p22_t41_browser_listbox_pills_pause_card_and_schedule_gating():
             page.get_by_role("button", name="Мастер настройки", exact=True).click()
             page.locator('input[name="task_type"][value="social"]').check()
             page.locator('[data-task-step="type"] [data-task-next]').click()
-            page.locator('input[name="platform"][value="vk"]').check()
+            page.locator('input[name="platforms"][value="vk"]').check()
             page.locator('[data-task-step="platform"] [data-task-next]').click()
             page.locator('input[name="source_ids"][value="12"]').check()
             page.locator('[data-task-step="sources"] [data-task-next]').click()
+            page.locator('input[name="start_date"]').fill("2026-04-01")
             page.locator('[data-task-step="period"] [data-task-next]').click()
             # Collect-only tasks (no scenario) can still proceed to schedule step
             assert page.locator('[data-task-step="scenario"] [data-task-next]').is_visible()
             assert page.locator("[data-no-scenario-note]").is_visible()
 
             # Selecting a scenario hides the collect-only note and leads to schedule step
-            page.locator('select[name="scenario_id"]').select_option("4")
+            page.locator("#wizard-scenario-trigger").click()
+            page.locator('#wizard-scenario-popover [data-popover-option="4"]').click()
             assert page.locator("[data-no-scenario-note]").is_hidden()
             page.locator('[data-task-step="scenario"] [data-task-next]').click()
             assert page.locator('[data-task-step="schedule"]').is_visible()

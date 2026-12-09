@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access_catalog import workspace_grants
@@ -66,10 +66,10 @@ class TaskChatDenied(PermissionError):
 class TaskChatAction:
     """What a task card may offer, and what the drawer will talk about.
 
-    `available` means this actor may read the conversation. `delegation` means
-    new setup work may be sent right now: the task is open.
-    A closed task keeps the history readable and refuses
-    new turns with `reason`.
+    `available` means this actor may hold the conversation: true for any open
+    task, with or without a scenario. `delegation` means the agent may be
+    handed the execution right now, which needs an attached scenario.
+    A closed or deleted task has neither: its dialog is removed with the work.
     """
 
     available: bool
@@ -179,10 +179,19 @@ async def _attached_scenario(session: AsyncSession, identity: tuple, task_id: in
 
 
 async def _open_task_chat(session: AsyncSession, task_id: int) -> TaskChatAction:
-    """The `open_task_chat` action, split into reading and delegating.
+    """What this task offers: a conversation, and separately a run to delegate.
 
-    An open task offers setup assistance before and after plan publication.
-    A closed task retains authorized history and refuses new turns.
+    Two independent questions, and they must not be confused:
+
+    - `available` — may this actor talk about the task at all. Any open task
+      has a conversation, whether or not a scenario is attached: the chat is
+      how the owner asks questions and shapes the task.
+    - `delegation` — may the agent be handed the *execution* of the task right
+      now. That needs something to execute, so it requires an attached
+      scenario. Without one the button has no work behind it.
+
+    A closed or deleted task has no conversation: its dialog is removed with
+    the work, so a stale drawer cannot outlive the task it belongs to.
     """
     actor = get_current_user()
     title = ""
@@ -197,21 +206,19 @@ async def _open_task_chat(session: AsyncSession, task_id: int) -> TaskChatAction
         scenario_id, scenario_name, step = await _attached_scenario(session, identity, task.id)
         attached = scenario_id is not None
         if attached and not _may_view_scenario(identity[2]):
-            # Scenario metadata remains private even when setup chat is available.
+            # Scenario metadata remains private even when the chat is available.
             scenario_id, scenario_name, step = None, "", ""
         open_work = task.status in OPEN_STATUSES
-        delegation = open_work and not attached
-        reason = "task_closed" if not open_work else ("scenario_attached" if attached else "")
         return TaskChatAction(
-            True,
+            open_work,
             task.id,
             title,
-            delegation=delegation,
+            delegation=open_work and attached,
             work_status=str(task.status or ""),
             scenario_id=scenario_id,
             scenario_name=scenario_name,
             step=step,
-            reason=reason,
+            reason="" if open_work else "task_closed",
         )
     except (PermissionError, PlannerUnavailable, ExecutionPlanError, PIIError, ValueError, KeyError, TypeError):
         # A missing right gets one answer: the conversation is not offered.
@@ -272,9 +279,6 @@ class TaskChatService:
         if not action.available:
             raise TaskChatDenied(action.reason)
         binding = await _binding_for(task_id)
-        if binding is None and not action.delegation:
-            # Nothing to read and nothing to start: an explicit unavailable state.
-            raise TaskChatDenied(action.reason or "conversation_unavailable")
         return _task_scope(action, binding.session_id if binding is not None else None)
 
     @with_db_session
@@ -298,7 +302,9 @@ class TaskChatService:
                 Task.tenant_id == identity[0],
                 Task.deleted_at.is_(None),
                 task_service.visibility(identity[1], identity[2]),
-                or_(has_history, Task.status.in_(OPEN_STATUSES)),
+                # A closed task has no conversation: its dialog is removed with
+                # the work, so only open tasks are listed.
+                Task.status.in_(OPEN_STATUSES),
             )
             .order_by(has_history.desc(), Task.id.desc())
             .limit(limit)
@@ -306,7 +312,7 @@ class TaskChatService:
         items = []
         for task_id, bound in rows:
             action = await _open_task_chat(session, task_id)
-            if action.available and (bound or action.delegation):
+            if action.available:
                 items.append(
                     {
                         "task_id": action.task_id,
@@ -323,14 +329,14 @@ class TaskChatService:
     async def ensure_task_conversation(self, task_id: int, *, session: AsyncSession | None = None) -> ChatScope:
         """Allocate this actor's task conversation once, on the first send.
 
-        Send-time recheck: delegation needs an open task and current AI/task rights.
-        A stale drawer fails closed when those rights change.
+        Send-time recheck: the task must still be open and this actor must still
+        hold AI and task rights. Delegation of execution is a separate gate —
+        a task without a scenario still has a conversation, it just has no run
+        to hand over.
         """
         action = await _open_task_chat(session, task_id)
         if not action.available:
             raise TaskChatDenied(action.reason)
-        if not action.delegation:
-            raise TaskChatDenied(action.reason or "conversation_unavailable")
         actor = get_current_user()
         if actor is None:
             raise TaskChatDenied("ai_chat_denied")
@@ -350,6 +356,43 @@ async def _binding_for(task_id: int):
     if actor is None:
         return None
     return await task_chat_bindings.get_for(user_id=actor.id, task_id=task_id)
+
+
+async def discard_task_conversations(session: AsyncSession, task_id: int) -> int:
+    """Remove every dialog bound to this task, for every actor.
+
+    A closed or deleted task has no conversation left to hold: the dialog goes
+    with the work, so it cannot linger in a sidebar or a stale drawer. The
+    transcript rows belong to the bound agent sessions and go with them.
+    Returns how many bindings were removed.
+    """
+    from sqlalchemy import delete as sql_delete
+
+    from app.models import AgentSession, TaskChatBinding
+
+    session_ids = list(
+        await session.scalars(
+            select(TaskChatBinding.session_id).where(
+                TaskChatBinding.tenant_id == current_tenant_id(),
+                TaskChatBinding.task_id == task_id,
+            )
+        )
+    )
+    if not session_ids:
+        return 0
+    await session.execute(
+        sql_delete(TaskChatBinding).where(
+            TaskChatBinding.tenant_id == current_tenant_id(),
+            TaskChatBinding.task_id == task_id,
+        )
+    )
+    await session.execute(
+        sql_delete(AgentSession).where(
+            AgentSession.tenant_id == current_tenant_id(),
+            AgentSession.id.in_(session_ids),
+        )
+    )
+    return len(session_ids)
 
 
 async def _allocate_session(actor_id: int, task_id: int) -> int | None:
@@ -379,6 +422,7 @@ __all__ = [
     "TaskChatAction",
     "TaskChatDenied",
     "TaskChatService",
+    "discard_task_conversations",
     "task_chat_actor_id",
     "task_chat_service",
 ]

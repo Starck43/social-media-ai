@@ -32,7 +32,7 @@ from app.web.task_surface import router
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 MOSCOW = ZoneInfo("Europe/Moscow")
-COARSE_SOCIAL_PLAN = {"task_type": "social", "platform": "vk", "plan_readonly": "yes"}
+COARSE_SOCIAL_PLAN = {"task_type": "social", "platform": "vk", "platforms": ["vk"], "plan_readonly": "yes"}
 
 
 @pytest_asyncio.fixture
@@ -83,7 +83,11 @@ async def _publish_social_task(
         )
         assert created.status_code == 200
         scenario_id = re.search(
-            r'<option value="(\d+)" selected>' + re.escape(f"{title} scenario") + "</option>", created.text
+            r'name="scenario_id" value="(\d+)".*?data-popover-option="\1" aria-selected="true"><span data-popover-option-label>'
+            + re.escape(f"{title} scenario")
+            + r"</span>",
+            created.text,
+            re.S,
         ).group(1)
         form.update(scenario_id=scenario_id, pay_with_own_account="yes")
     preview = await client.post("/web/tasks/new", data=form)
@@ -163,8 +167,16 @@ async def test_pause_comment_disables_schedule_and_resumes_on_start(workspace, v
             assert card["task"]["pause_comment"] == "Ожидаем данные клиента"
 
             # Taking task into work clears pause metadata
-            msg = await task_hub.quick_action(task_id, operation="start", expected_version=paused.version)
-            assert "в работу" in msg
+            response = await p22_t41_client.post(
+                f"/web/tasks/{task_id}/quick-action",
+                data={
+                    "_csrf": "test-form-token",
+                    "operation": "resume",
+                    "expected_version": str(paused.version),
+                    "return_to": f"/web/tasks/{task_id}?tab=manage",
+                },
+            )
+            assert response.status_code == 303
             resumed = await task_service.get(task_id)
             assert resumed.status == "in_progress"
             assert resumed.paused_at is None
@@ -488,7 +500,7 @@ async def test_quick_pills_persist_and_reject_stale_versions(workspace, p22_t41_
     with workspace.scope():
         task = await task_service.create(CreateTask(title="Editable pills"))
         version = task.version
-        for field, value in (("priority", "high"), ("visibility", "shared"), ("status", "in_progress")):
+        for field, value in (("priority", "high"), ("visibility", "shared")):
             response = await p22_t41_client.post(
                 f"/web/tasks/{task.id}/field",
                 data={"_csrf": "test-form-token", "expected_version": str(version), "field": field, "value": value},
@@ -498,6 +510,17 @@ async def test_quick_pills_persist_and_reject_stale_versions(workspace, p22_t41_
             saved = await task_service.get(task.id)
             assert getattr(saved, field) == value
             assert saved.version == version
+        denied_status = await p22_t41_client.post(
+            f"/web/tasks/{task.id}/field",
+            data={
+                "_csrf": "test-form-token",
+                "expected_version": str(version),
+                "field": "status",
+                "value": "in_progress",
+            },
+        )
+        assert denied_status.status_code == 422
+        assert (await task_service.get(task.id)).status == "todo"
         stale = await p22_t41_client.post(
             f"/web/tasks/{task.id}/field",
             data={
@@ -549,16 +572,13 @@ async def test_accepted_inline_plan_save_preserves_pause_and_manual_resume(
                 task_id, revision=card["task"]["run_revision"], expected_version=saved.version, enabled=True
             )
             assert (await task_hub.card(task_id))["task"]["trigger"]["enabled"] is False
-            # Taking into work resumes manual work; restoring autostart is explicit.
+            # P22-T47: resuming revalidates and restores autostart atomically.
             await task_hub.quick_action(task_id, operation="start", expected_version=saved.version)
             resumed = await task_service.get(task_id)
-            assert resumed.paused_at is None
+            assert resumed.paused_at is None and resumed.status == "in_progress"
             card = await task_hub.card(task_id)
-            assert card["task"]["trigger"]["enabled"] is False
-            await task_hub.set_schedule(
-                task_id, revision=card["task"]["run_revision"], expected_version=resumed.version, enabled=True
-            )
-            assert (await task_hub.card(task_id))["task"]["trigger"]["enabled"] is True
+            assert card["task"]["trigger"]["enabled"] is True
+            assert card["task"]["trigger"]["next_due_at"] is not None
     finally:
         await _drop_billing_account(workspace.user.id)
 

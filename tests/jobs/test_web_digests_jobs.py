@@ -27,7 +27,6 @@ from app.models import DigestRun, Job, User
 from app.models.managers.tenant_manager import TenantUserManager
 from app.types import PlatformRoleType, WorkspaceRoleType
 from app.web.digests import valid_period
-from app.web.jobs import RETRYABLE
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from app.models.scheduling.agent_task import AgentTask
@@ -48,12 +47,6 @@ def test_valid_period_falls_back_instead_of_passing_through() -> None:
     assert valid_period("nonsense") == "day"
     assert valid_period(None) == "day"
     assert valid_period("../../../etc/passwd") == "day"
-
-
-def test_only_failed_jobs_are_retryable() -> None:
-    # `claim_job` returns None for anything not pending, so re-running a
-    # `running` job would be a silent no-op and a `done` one is pointless.
-    assert RETRYABLE == {"failed"}
 
 
 def test_nav_ships_both_pages() -> None:

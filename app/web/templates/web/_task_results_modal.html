@@ -1,0 +1,36 @@
+{% from "web/_icons.html" import icon %}
+<dialog id="task-results-modal" class="task-results-modal" data-task-results-modal aria-labelledby="task-results-modal-title">
+    <header class="task-results-modal-head">
+        <div class="task-results-modal-heading">
+            <p class="task-results-modal-kicker">Результаты задачи</p>
+            <h2 id="task-results-modal-title" data-task-results-modal-title>Загрузка…</h2>
+        </div>
+        <div class="task-results-modal-actions">
+            <button type="button" class="ui-button" data-results-modal-edit hidden>
+                {{ icon('edit') }}<span>Изменить задачу</span>
+            </button>
+            <a class="ui-control" href="/web/tasks" data-results-modal-card>
+                {{ icon('arrow-right') }}<span>Карточка задачи</span>
+            </a>
+            <button type="button" class="task-results-modal-close" data-results-modal-close aria-label="Закрыть результаты">×</button>
+        </div>
+    </header>
+    <div class="task-results-modal-body" data-task-results-modal-body>
+        <p class="task-results-loading" role="status">
+            <span class="task-results-spinner" aria-hidden="true"></span>
+            <span>Загружаем выводы и публикации…</span>
+        </p>
+    </div>
+</dialog>
+
+<dialog id="results-media-lightbox" class="results-media-lightbox" data-results-lightbox aria-label="Просмотр изображения">
+    <div class="results-media-lightbox-stage">
+        <button type="button" class="results-lightbox-btn results-lightbox-close" data-lightbox-close aria-label="Закрыть">Закрыть ✕</button>
+        <button type="button" class="results-lightbox-btn results-lightbox-prev" data-lightbox-prev aria-label="Предыдущее изображение">‹</button>
+        <button type="button" class="results-lightbox-btn results-lightbox-next" data-lightbox-next aria-label="Следующее изображение">›</button>
+        <figure class="results-lightbox-figure">
+            <img data-lightbox-img src="" alt="" referrerpolicy="no-referrer" />
+            <figcaption data-lightbox-counter></figcaption>
+        </figure>
+    </div>
+</dialog>

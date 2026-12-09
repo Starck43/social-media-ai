@@ -102,7 +102,13 @@ def _permitted_result(value):
 
 def _receipt(run: TaskRun, *, replayed: bool = False) -> TaskRunReceipt:
     return TaskRunReceipt(
-        run.id, run.task_id, run.revision, run.job_id, run.status, _permitted_result(run.result), replayed
+        run.id,
+        run.task_id,
+        run.revision,
+        run.job_id,
+        run.status,
+        _permitted_result(run.result),
+        replayed,
     )
 
 
@@ -140,6 +146,8 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
         # Closure is the only way to end scheduled work; a closed task must not
         # admit another run, whether the request is manual or due.
         raise TaskRunAdmissionError("task_closed")
+    from app.services.task_run_history import compact_history
+
     plan = admitted.plan
     validate_admissible_plan(plan)
     from app.services.task_run_correspondence import account_scope
@@ -187,6 +195,9 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
     session.add(run)
     await session.flush()
     if active_run_id is None:
+        if task.paused_at is None and task.status != "in_progress":
+            task.status = "in_progress"
+            task.version += 1
         job = Job(
             tenant_id=task.tenant_id,
             task_run_id=run.id,
@@ -200,13 +211,68 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
         await session.flush()
         run.job_id = job.id
         await session.flush()
+    if run.status == "skipped":
+        await compact_history(session, task.tenant_id, task.id)
     return _receipt(run)
+
+
+async def _supersede_waiting(session, task, run_id):
+    """Hold task admission lock, then queue Job -> Run locks; never wait on a worker."""
+    from app.jobs.recovery_policy import CANCELLED_BEFORE_START_ERROR
+    from app.services.task_run_worker import project_job_status
+
+    runs = list(
+        await session.scalars(
+            select(TaskRun).where(
+                TaskRun.tenant_id == task.tenant_id,
+                TaskRun.task_id == task.id,
+                TaskRun.status.in_(("pending", "running", "unknown")),
+            )
+        )
+    )
+    if len(runs) != 1 or runs[0].id != run_id or runs[0].status != "pending":
+        raise TaskRunAdmissionError("retry_unavailable")
+    observed = runs[0]
+    job = await session.scalar(
+        select(Job)
+        .where(
+            Job.tenant_id == task.tenant_id,
+            Job.id == observed.job_id,
+            Job.task_run_id == run_id,
+            Job.job_type == CANONICAL_JOB_TYPE,
+            Job.status == "pending",
+            Job.attempts == 0,
+            Job.started_at.is_(None),
+            Job.locked_at.is_(None),
+            Job.finished_at.is_(None),
+        )
+        .with_for_update(skip_locked=True)
+        .execution_options(populate_existing=True)
+    )
+    if job is None:
+        raise TaskRunAdmissionError("retry_unavailable")
+    run = await session.scalar(
+        select(TaskRun)
+        .where(
+            TaskRun.id == run_id,
+            TaskRun.tenant_id == task.tenant_id,
+            TaskRun.task_id == task.id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if run.status != "pending" or run.checkpoint_encrypted or run.result:
+        raise TaskRunAdmissionError("retry_requires_review")
+    job.status, job.error, job.finished_at = "failed", CANCELLED_BEFORE_START_ERROR, datetime.now(timezone.utc)
+    await project_job_status(session, task.tenant_id, run.id, job.id, "cancelled", code="task_cancelled")
+    run.result = {**(run.result or {}), "reason": "superseded"}
+    await session.flush()
 
 
 class TaskRunService:
     @with_db_session
     async def admit_manual(
-        self, task_id: int, *, expected_revision: int, request_key: str, session=None
+        self, task_id: int, *, expected_revision: int, request_key: str, replace_run_id: int | None = None, session=None
     ) -> TaskRunReceipt:
         if (
             not isinstance(request_key, str)
@@ -225,7 +291,13 @@ class TaskRunService:
         # The planner UPDATE identity check locks this workspace before locking
         # the task. This also serializes manual keys across different tasks.
         key = _digest(request_key)
-        fingerprint = _digest(task_id, expected_revision)
+        if replace_run_id is not None and (type(replace_run_id) is not int or replace_run_id <= 0):
+            raise TaskRunAdmissionError("invalid_run")
+        fingerprint = (
+            _digest(task_id, expected_revision, replace_run_id)
+            if replace_run_id is not None
+            else _digest(task_id, expected_revision)
+        )
         existing = await session.scalar(
             select(TaskRun).where(
                 TaskRun.tenant_id == task.tenant_id,
@@ -238,6 +310,8 @@ class TaskRunService:
                 raise TaskRunAdmissionError("request_key_conflict")
             return _receipt(existing, replayed=True)
         admitted = await execution_plan_service.load_for_admission(task.id, expected_revision, session=session)
+        if replace_run_id is not None:
+            await _supersede_waiting(session, task, replace_run_id)
         return await _insert_run(
             session,
             task=task,
@@ -289,7 +363,12 @@ class TaskRunService:
             if existing.fingerprint != fingerprint:
                 raise TaskRunAdmissionError("occurrence_conflict")
             return _receipt(existing, replayed=True)
-        if not stored.enabled or stored.next_due_at != occurrence_at or occurrence_at > now:
+        if (
+            task.paused_at is not None
+            or not stored.enabled
+            or stored.next_due_at != occurrence_at
+            or occurrence_at > now
+        ):
             raise TaskRunAdmissionError("occurrence_unavailable")
         admitted = await execution_plan_service.load_for_scheduled_admission(
             task.id, stored.revision, principal_id=principal.id, session=session
@@ -318,7 +397,11 @@ class TaskRunService:
         if not has_permission(get_current_user(), "plannertask", ActionType.VIEW):
             raise PermissionError("task_view_denied")
         task = await task_service._task(session, task_id, identity)
-        query = select(TaskRun).where(TaskRun.tenant_id == task.tenant_id, TaskRun.task_id == task.id)
+        query = select(TaskRun).where(
+            TaskRun.tenant_id == task.tenant_id,
+            TaskRun.task_id == task.id,
+            TaskRun.admitted_inputs_encrypted != "",
+        )
         if before_id is not None:
             query = query.where(TaskRun.id < before_id)
         rows = list(
@@ -344,6 +427,8 @@ class TaskRunService:
         if run is None:
             raise TaskRunAdmissionError("run_unavailable")
         await task_service._task(session, run.task_id, identity)
+        if not run.admitted_inputs_encrypted:
+            return {"run_id": run.id, "items": [], "sources": [], "expired": True}
         return {
             "run_id": run.id,
             "items": await visible_artifacts(session, run, identity)

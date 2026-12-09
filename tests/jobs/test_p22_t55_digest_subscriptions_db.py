@@ -13,7 +13,7 @@ from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.jobs.dispatcher import _execute_claimed
-from app.models import AgentTask, AIAnalytics, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job, TaskRun
+from app.models import AgentTask, AIAnalytics, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskRun
 from app.services.digest import subscriptions as module

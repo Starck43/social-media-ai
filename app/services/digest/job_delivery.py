@@ -324,10 +324,11 @@ async def _finish(job: Any, ref: dict[str, Any], result: dict[str, Any]) -> dict
     return result
 
 
-async def _publish(job: Any, ref: dict[str, Any], alive) -> dict[str, Any]:
+async def publish_checkpoint(run_id: int, generation: str, alive) -> dict[str, Any]:
+    """Resume frozen transport parts with a caller-provided fresh authority fence."""
     from app.channels.registry import get_channel
     rate_limited = False
-    async with locked_checkpoint(ref["run_id"], generation=ref["generation"]) as store:
+    async with locked_checkpoint(run_id, generation=generation) as store:
         state, _ = await store.load()
         for ti, target in enumerate(state["targets"]):
             if rate_limited:
@@ -377,6 +378,11 @@ async def _publish(job: Any, ref: dict[str, Any], alive) -> dict[str, Any]:
         # The transport contract does not yet expose verified Retry-After.
         # Do not guess a delay and hammer the provider automatically.
         result.update(retryable=False, reason="rate_limit_requires_operator_delay")
+    return result
+
+
+async def _publish(job: Any, ref: dict[str, Any], alive) -> dict[str, Any]:
+    result = await publish_checkpoint(ref["run_id"], ref["generation"], alive)
     return await _finish(job, ref, result)
 
 

@@ -182,17 +182,7 @@
             const endInput = endWrap.querySelector('input[name="end_date"]');
             if (endInput) endInput.disabled = !isFixed;
         }
-        const scenarioInput = container.querySelector('input[name="scenario_id"]');
-        const digestWrap = container.querySelector("[data-inline-digest-field]");
-        if (scenarioInput && digestWrap) {
-            const hasAnalysis = Boolean((scenarioInput.value || "").trim());
-            digestWrap.hidden = !hasAnalysis;
-            const digestSelect = digestWrap.querySelector('select[name="digest"]');
-            if (digestSelect) {
-                digestSelect.disabled = !hasAnalysis;
-                if (!hasAnalysis) digestSelect.value = "no";
-            }
-        }
+
     }
 
     const inlinePlanBox = document.querySelector("[data-inline-plan-editor]");

@@ -311,49 +311,58 @@ external-write activation policy.
 
 ## Task digest subscriptions (target: P22-T55 / P22-T56)
 
-**Do not build on the run-step digest.** The editor option «Сводка (дайджест)»
-(`app/web/task_editor.py:678-690`) adds a `social.digest` step that writes
-`DigestRun(channel="web", status="built", agent_task_id=None)` and sends nothing;
-its label promises delivery, and its failure stops the whole run
-(`execution_plan_contracts.py:106`, `task_run_worker.py:315-325`). New work goes
-into the subscription model below.
+P22-T55 implements one optional workspace-scoped subscription per canonical
+Task. The wizard's «Рассылка» control selects `day`, `week`, `month` or disables
+the subscription without deleting its batches. A scenario is optional. Saving
+this setting does not append a plan step or change the task collection schedule.
+`digestrun.create` is required to enable; `digestrun.view` gates reads. The
+service checks the task's current visibility and membership on every access.
 
-**Target model**
+Each subscription owns an `AgentTask(job_type="digest.subscription")` schedule.
+The existing supervisor tick and worker run it without a web request. Presets
+fire at 09:00 daily, Monday weekly, or the first day of each month, in the
+workspace timezone. P22-T56 owns the subscription control center in `/digests`;
+this task supplies its model/service, wizard control and delivery history.
 
-- **Task results stay per run.** A task collects and optionally analyses; the
-  fullscreen results modal shows its runs in chronological order. A task does
-  not deliver anything by itself.
-- **One optional subscription per task.** The user marks a task «Рассылка» and
-  picks a period (`day`/`week`/`month`). The subscription has its own schedule
-  and is enabled/disabled without touching the task's collection schedule or
-  deleting history.
-- **Own background schedule.** A supervisor tick (the same mechanism as
-  scheduled jobs, `app/tasks/runner.py` and `agent_tasks.next_run_at`) enqueues
-  the digest job; delivery does not depend on the web process being up.
-- **Scope is the task's accumulated analyses.** Each send includes every
-  analysis result of that task the caller can see that has not been delivered
-  yet. A watermark (last sent time plus the last delivered analysis identity)
-  prevents duplicates across retries and overlapping periods. No workspace-wide
-  aggregation.
-- **Future task types use the same contract.** Any task type that records agent
-  analyses feeds the same subscription and watermark; do not add a second store.
-- **`/digests` is the control center.** It lists all subscriptions with their
-  task, period, schedule, next/last send, targets and status; a subscription can
-  be paused, resumed or created for a task that has none.
-- **Settings → «Каналы» is transport only.** Connect the channel, set the chat
-  and the digest target flag; period and scope live in `/digests`.
-- **Legacy.** New plans never get `social.digest`; existing plans keep running
-  it, the step is `partial` so it cannot fail a run, and `built`/`web` rows are
-  labelled «сводка задачи» or excluded from delivery history.
+A delivery batch freezes the distinct analysis identities referenced by the
+task's stored run artifacts, accumulated through the queued job creation time.
+It excludes identities in successful batches, rather than filtering on a
+numeric high-water mark: older identities arriving in later runs remain eligible.
+No workspace-wide aggregation is used. Current task/source/analysis access is
+rechecked before each transport attempt. Subscription-bearing tasks retain run
+provenance during history compaction, including while paused. Already expired
+run artifacts cannot be reconstructed or claimed as complete coverage.
 
-**Invariants**: tenant scoping on every read/write; `digestrun.create` to enable,
-`digestrun.view` to list; delivery deduplicated by analysis identity; an LLM
-failure omits the narrative but still delivers the rendered brief; the daily cost
-cap applies.
+The batch key `(subscription, period_start, period_end)` is idempotent. Empty
+batches record `skipped`, incur no summary cost and do not call transport. The
+first delivery in a period freezes its content; later analyses wait for the next
+scheduled period. A pending/failed batch takes precedence over a new period.
+`last_sent_at` and `last_analysis_id` advance only after **all** frozen targets
+and parts are confirmed sent. The identity list in successful batches is the
+authoritative deduplication receipt; the numeric watermark is informational.
 
-P8-T40's run-step digest generation is superseded by this model: keep it working
-for existing plans, do not extend it, and remove it once legacy plans and rows
-are gone.
+Delivery reuses active `tenant_channels.is_digest_target` bindings and the
+existing HTML splitter and per-part checkpoint authorization. Sent parts are
+never replayed on partial retry. An uncertain/in-flight outcome stops for review;
+a known rejected part may be retried by a subsequent occurrence. Pausing or
+revoking access prevents new sends; failures remain on the subscription and
+batch/history. No environment-wide fallback targets are added.
+
+An optional narrative uses the existing daily cost cap and scheduled payer
+resolver; unavailable consent, credentials, model or LLM output leaves the
+rendered saved-analysis brief deliverable. Additional LLM cost, when known, is
+recorded on `DigestRun`. Automatic collection alone does not authorize delivery:
+only the explicit subscription enables this background path.
+
+Newly authored plans reject `social.digest`. Existing plans still execute the
+legacy operation, whose failure degrades to `unavailable` and preserves earlier
+artifacts even when the persisted step used `on_failure="stop"`. Interrupted
+legacy digest attempts are not dispatched again. Historical `built` / `web`
+rows without `agent_task_id` are labelled «Сводка задачи · без отправки».
+Keep the compatibility executor/parameters until existing plans age out; archive
+those rows only after a release window. The legacy AgentTask digest pipeline,
+manual sends, report previews and channels remain available pending separate
+acceptance of their removal. Task results remain per run; P22-T54 owns that UI.
 
 ## Shared social task contract (P8-T29)
 

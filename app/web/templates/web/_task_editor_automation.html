@@ -323,19 +323,18 @@
 {% endif %}
 
 <section data-task-step="schedule" class="task-editor-step">
-    {{ step_header("Расписание и сводка", "Настройте периодичность запусков и сохраните задачу — проверка параметров и доступов выполнится при сохранении.") }}
+    {{ step_header("Расписание и рассылка", "Настройте периодичность запусков и сохраните задачу — проверка параметров и доступов выполнится при сохранении.") }}
     <div class="task-editor-schedule-wrap" data-schedule-fields>
         {{ legacy_schedule_block(initial_schedule_cron, values.get('schedule_timezone') or timezone_name, show_timezone=true) }}
     </div>
-    <label class="task-editor-label" data-digest-field>Сводка (дайджест)
-        <select class="ui-control task-editor-input" name="digest">
-            <option value="no">Оставить результаты в задаче</option>
-            {% if automation.can_digest %}
-            <option value="yes" {% if values.get('digest') == 'yes' %}selected{% endif %}>Добавлять сводку в раздел «Рассылки»</option>
-            {% endif %}
+    <label class="task-editor-label" data-digest-field>Рассылка
+        <select class="ui-control task-editor-input" name="digest_period" {% if not automation.can_digest %}disabled{% endif %}>
+            {% for period, label in [('no', 'Без рассылки'), ('day', 'Каждый день'), ('week', 'Каждую неделю'), ('month', 'Каждый месяц')] %}
+            <option value="{{ period }}" {% if values.get('digest_period', 'no') == period %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
         </select>
     </label>
-    <p class="task-editor-meta" data-digest-note>Дайджест доступен со сценарием анализа.</p>
+    <p class="task-editor-meta" data-digest-note>{% if automation.can_digest %}Новые накопленные анализы задачи будут отправлены в каналы рассылки по отдельному расписанию. Сценарий необязателен. Сводка может потребовать дополнительный вызов модели.{% else %}Для включения рассылки требуется право digestrun.create.{% endif %}</p>
     <footer class="task-editor-footer task-editor-footer--split">
         {{ back_step("mail" if task_type == "mail" else "scenario") }}
         <button class="ui-button ui-button-primary" type="submit" name="intent" value="publish">Сохранить</button>

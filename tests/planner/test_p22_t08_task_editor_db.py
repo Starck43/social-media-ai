@@ -175,7 +175,7 @@ async def test_editor_back_keyboard_and_layout(workspace, vk_sources, editor_cli
             await browser.close()
 
 
-async def test_editor_creates_an_optional_scenario_and_previews_the_digest(
+async def test_editor_creates_an_optional_scenario_and_subscription(
     workspace, vk_sources, editor_client, monkeypatch
 ):
     from datetime import datetime, timezone
@@ -219,11 +219,11 @@ async def test_editor_creates_an_optional_scenario_and_previews_the_digest(
             preview_data = {
                 **data,
                 "scenario_id": scenario_id,
-                "digest": "yes",
+                "digest_period": "week",
                 "pay_with_own_account": "yes",
             }
             preview = await editor_client.post("/web/tasks/new", data=preview_data)
-            assert preview.status_code == 200 and "Добавлять сводку в раздел" in preview.text
+            assert preview.status_code == 200 and "Рассылка" in preview.text
             editor = re.search(
                 r'<form method="post" action="(/web/tasks/\d+/(?:automation|compose))"', preview.text
             ).group(1)
@@ -238,7 +238,6 @@ async def test_editor_creates_an_optional_scenario_and_previews_the_digest(
             assert [step.operation for step in admitted.plan.steps] == [
                 "social.collect",
                 "social.analyze",
-                "social.digest",
             ]
             assert "Summarize changes in routes." in admitted.methodology_json
             assert (await _state(task_id))[1] == 0

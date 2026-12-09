@@ -1,15 +1,18 @@
-/* Fullscreen task results modal, conclusions timeline, and post/media cards */
+/* Task results side drawer, conclusions timeline, and post/media cards */
 
 dialog.task-results-modal {
     position: fixed;
-    inset: 0;
-    width: 100vw;
+    inset: 0 0 0 auto;
+    width: min(90vw, 64rem);
     height: 100dvh;
     max-width: none;
     max-height: none;
     margin: 0;
     padding: 0;
     border: 0;
+    border-inline-start: 1px solid var(--color-border);
+    border-radius: 14px 0 0 14px;
+    box-shadow: -12px 0 40px rgb(2 6 23 / .45);
     background: var(--color-surface);
     color: var(--color-text);
 }
@@ -206,7 +209,10 @@ dialog.task-results-modal::backdrop {
 .task-result-conclusion {
     display: grid;
     gap: 12px;
-    background: var(--color-surface);
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    padding-inline: 0;
 }
 
 .task-result-conclusion-head {
@@ -507,6 +513,11 @@ dialog.results-media-lightbox::backdrop {
 }
 
 @media (max-width: 640px) {
+    dialog.task-results-modal {
+        width: 100%;
+        border: 0;
+        border-radius: 0;
+    }
     .task-results-modal-head {
         padding: 12px 14px;
     }
@@ -517,3 +528,20 @@ dialog.results-media-lightbox::backdrop {
         max-width: calc(100vw - 24px);
     }
 }
+
+.task-result-engagement { min-width: 0; max-width: 100%; }
+.task-result-engagement summary {
+    cursor: pointer;
+    color: var(--color-text-secondary);
+    padding: 4px 0;
+}
+.task-result-engagement[open] { flex-basis: 100%; }
+.task-result-engagement-body {
+    color: var(--color-text);
+    padding: 10px 12px;
+    border-inline-start: 2px solid var(--color-border);
+    overflow-wrap: anywhere;
+}
+.task-result-engagement-body ul { display: grid; gap: 12px; }
+.task-result-engagement-body a { color: var(--ui-accent); }
+.task-result-engagement-body p { margin: 4px 0; }

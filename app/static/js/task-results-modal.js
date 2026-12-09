@@ -188,30 +188,6 @@
             return;
         }
 
-        const sortTrigger = event.target.closest("[data-results-sort-url]");
-        if (sortTrigger && modal && modal.open && modal.contains(sortTrigger)) {
-            if (
-                event.defaultPrevented ||
-                event.button !== 0 ||
-                event.ctrlKey ||
-                event.metaKey ||
-                event.shiftKey ||
-                event.altKey
-            ) {
-                return;
-            }
-            event.preventDefault();
-            const sortUrl = sortTrigger.getAttribute("data-results-sort-url");
-            if (sortUrl) {
-                loadResultsIntoModal(sortUrl, {
-                    title: modalTitle?.textContent || "",
-                    editHref: currentEditHref,
-                    cardHref: modalCardLink?.getAttribute("href") || "",
-                });
-            }
-            return;
-        }
-
         const postToggle = event.target.closest("[data-post-toggle]");
         if (postToggle) {
             event.preventDefault();

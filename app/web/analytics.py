@@ -1496,7 +1496,7 @@ async def _backfill_post_evidence_from_collected(display: dict, tenant_id: int |
         if sources:
             query = query.filter(source_id__in=sources)
         rows = list(await query.all())
-    backfill_evidence_from_collected(evidence, rows)
+    backfill_evidence_from_collected(needs, rows)
 
 
 @router.get("/{analysis_id}")

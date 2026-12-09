@@ -107,11 +107,6 @@ async def _run_allowed_sources(
 ) -> set[int]:
     if not _permits(identity, "source", ActionType.VIEW):
         return set()
-    try:
-        snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
-        plan = parse_execution_plan(json.dumps(snapshot["plan"], ensure_ascii=False, separators=(",", ":")))
-    except (PIIError, ExecutionPlanError, ValueError, KeyError, TypeError):
-        return set()
 
     allowed: set[int] = set()
 
@@ -122,19 +117,32 @@ async def _run_allowed_sources(
             cache[key] = not isinstance(resolved, ResolutionIssue)
         return cache[key]
 
-    for binding in plan.bindings:
-        selection = binding.selection()
-        if selection.kind != ResourceKind.SOCIAL_SOURCE:
-            continue
-        if await check(binding.capability, selection):
-            allowed.add(binding.resource_id)
+    try:
+        snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
+        if not isinstance(snapshot, dict):
+            return set()
+        plan = parse_execution_plan(json.dumps(snapshot["plan"], ensure_ascii=False, separators=(",", ":")))
 
-    for item in snapshot.get("resources", []):
-        selection = admitted_selection(item["selection"])
-        if selection.kind != ResourceKind.SOCIAL_SOURCE:
-            continue
-        if await check(item["capability_id"], selection):
-            allowed.add(selection.resource_id)
+        for binding in plan.bindings:
+            selection = binding.selection()
+            if selection.kind != ResourceKind.SOCIAL_SOURCE:
+                continue
+            if await check(binding.capability, selection):
+                allowed.add(binding.resource_id)
+
+        resources = snapshot.get("resources", [])
+        if not isinstance(resources, list):
+            return set()
+        for item in resources:
+            if not isinstance(item, dict):
+                return set()
+            selection = admitted_selection(item["selection"])
+            if selection.kind != ResourceKind.SOCIAL_SOURCE:
+                continue
+            if await check(item["capability_id"], selection):
+                allowed.add(selection.resource_id)
+    except (PIIError, ExecutionPlanError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
 
     return allowed
 

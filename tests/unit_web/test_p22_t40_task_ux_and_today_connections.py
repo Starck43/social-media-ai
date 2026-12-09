@@ -658,7 +658,7 @@ def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
         page.locator(".task-hub-title").click()
         page.locator("dialog[data-task-results-modal][open]").wait_for(state="visible")
         assert page.locator("dialog[data-unified-editor-dialog][open]").count() == 0
-        page.locator("[data-task-results-modal-close]").click()
+        page.locator("[data-results-modal-close]").click()
 
         # C. Items 3, 4, 5: open via Действия -> Изменить задачу -> stays in modal on Save, dirty Close prompts, Мастер настройки jumps straight to radio types
         page.goto("http://test.local/web/tasks", wait_until="load")

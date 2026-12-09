@@ -674,3 +674,81 @@ def test_templates_render_results_modal_conclusions_raw_drawer_and_collect_only(
     assert 'data-task-results-open="/web/tasks/11/results"' in card_html
     assert 'data-task-quick-cmd="edit"' in card_html
     assert "Изменить задачу" in card_html
+
+
+@pytest.mark.asyncio
+async def test_run_allowed_sources_fails_closed_on_malformed_resource_entry(monkeypatch):
+    from app.core.pii import encrypt_pii
+    from app.services.workspace import task_results_view as mod
+
+    plan_steps = [NS(name="collect", operation="social.collect", scenario_id=None)]
+    _patch_results_deps(monkeypatch, allowed_sources={10}, plan_steps=plan_steps)
+
+    malformed_payload = {
+        "plan": {
+            "version": 1,
+            "steps": [{"name": "collect", "operation": "social.collect", "bindings": ["src_10"]}],
+            "bindings": [{"name": "src_10", "capability": "vk.posts.read", "resource_id": 10}],
+        },
+        "resources": [
+            {"capability_id": "vk.posts.read"},  # missing "selection" -> KeyError if unguarded
+        ],
+    }
+    run = NS(
+        id=50,
+        effective_at=datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc),
+        admitted_inputs_encrypted=encrypt_pii(json.dumps(malformed_payload)),
+        result={"artifacts": {"collect": [{"kind": "collected", "id": 11, "source_ids": [10]}]}},
+    )
+    allowed = await mod._run_allowed_sources(_FakeSession(), run, (1, 7, "owner"), {})
+    assert allowed == set()
+
+    task_row = NS(id=9, tenant_id=1, title="Битый ресурс", description="", status="todo", priority="low")
+    session = _FakeSession(scalar_values=[NS(revision=1)], scalars_batches=[[run]])
+    payload = await mod.build_task_results_payload(session, (1, 7, "owner"), task_row, sort="asc")
+    assert payload["collected_items"] == []
+    assert payload["has_denied_artifacts"] is True
+
+
+@pytest.mark.asyncio
+async def test_run_allowed_sources_fails_closed_on_unknown_capability(monkeypatch):
+    from app.core.pii import encrypt_pii
+    from app.services.execution_plan_contracts import Binding
+    from app.services.workspace import task_results_view as mod
+
+    plan_steps = [NS(name="collect", operation="social.collect", scenario_id=None)]
+    _patch_results_deps(monkeypatch, allowed_sources={10}, plan_steps=plan_steps)
+
+    # Real Binding.selection() raises ExecutionPlanError("unsupported_capability")
+    unknown_binding = Binding.model_construct(
+        name="src_10",
+        capability="removed.capability.read",
+        resource_id=10,
+        path=None,
+        credential_pin=None,
+    )
+    monkeypatch.setattr(mod, "parse_execution_plan", lambda _raw: NS(bindings=(unknown_binding,)))
+
+    snap_payload = {
+        "plan": {"version": 1, "steps": [], "bindings": []},
+        "resources": [
+            {
+                "capability_id": "removed.capability.read",
+                "selection": {"kind": "social_source", "resource_id": 10},
+            }
+        ],
+    }
+    run = NS(
+        id=51,
+        effective_at=datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc),
+        admitted_inputs_encrypted=encrypt_pii(json.dumps(snap_payload)),
+        result={"artifacts": {"collect": [{"kind": "collected", "id": 11, "source_ids": [10]}]}},
+    )
+    allowed = await mod._run_allowed_sources(_FakeSession(), run, (1, 7, "owner"), {})
+    assert allowed == set()
+
+    task_row = NS(id=10, tenant_id=1, title="Неизвестная capability", description="", status="todo", priority="low")
+    session = _FakeSession(scalar_values=[NS(revision=1)], scalars_batches=[[run]])
+    payload = await mod.build_task_results_payload(session, (1, 7, "owner"), task_row, sort="asc")
+    assert payload["collected_items"] == []
+    assert payload["has_denied_artifacts"] is True

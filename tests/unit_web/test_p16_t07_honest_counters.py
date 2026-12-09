@@ -89,7 +89,7 @@ def test_discovery_lane_entries_do_not_block_staged_sum():
                     "sources": [
                         {"source_id": 2939, "status": "done", "count": 3},
                         {"source_id": 2939, "staged_items": 1},
-                        {"source_id": 2939, "lane": "vk_search_posts", "status": "done", "count": 1},
+                        {"source_id": 2939, "lane": "vk_post_search", "status": "done", "count": 1},
                     ],
                 },
                 "analyze": {"status": "done", "count": 1},

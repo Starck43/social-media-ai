@@ -65,7 +65,6 @@ Registered tooling follow-ups (not phase work; repo-level hygiene):
 Business modules P13–P19 ([adapted TZ and review](docs/product/BUSINESS_MODULES.md)); bands set by owner decision D1 ([Q-18](docs/audit/q/q-18-owner-decisions.md)). Their open rows take the band their own marker names; the deferred on-premise form is parked below.
 
 - [P22-T57](docs/tasks/p22-t57.md) Results side drawer, newest-first order and reaction/comment details — **IN_PROGRESS** · Codex · `codex resume 01a25ce8-4b9f-71a3-96e3-2877d9bd7e9f` · `P2` · `C2`
-- [P22-T58](docs/tasks/p22-t58.md) Explain non-structured run errors and collapse run history to latest 3 — **IN_PROGRESS** · Antigravity · [conversation](conversation://eab1f2c0-3ce0-4580-a50f-96749a8e3592) · `P2` · `C2`
 
 ### Priority P3
 

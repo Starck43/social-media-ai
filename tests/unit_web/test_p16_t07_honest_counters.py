@@ -76,6 +76,29 @@ def test_collection_phase_sums_staged_new_rows_across_sources():
     assert collect["new_received"] == 3
 
 
+def test_discovery_lane_entries_do_not_block_staged_sum():
+    from app.web.task_progress import canonical_run_progress
+
+    view = canonical_run_progress(
+        _run(
+            status="done",
+            steps={
+                "collect": {
+                    "status": "done",
+                    "count": 4,
+                    "sources": [
+                        {"source_id": 2939, "status": "done", "count": 3},
+                        {"source_id": 2939, "staged_items": 1},
+                        {"source_id": 2939, "lane": "vk_search_posts", "status": "done", "count": 1},
+                    ],
+                },
+                "analyze": {"status": "done", "count": 1},
+            },
+        )
+    )
+    assert view["phases"][0]["new_received"] == 1
+
+
 def test_collection_phase_without_complete_staging_measurement_stays_plain():
     from app.web.task_progress import canonical_run_progress
 

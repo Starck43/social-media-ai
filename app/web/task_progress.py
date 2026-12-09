@@ -170,7 +170,9 @@ def canonical_run_progress(run, job=None):
         if received_values and covered_values:
             phase["received"] = sum(received_values)
             phase["covered"] = sum(covered_values)
-        done_entries = [entry for entry in coverage_entries if entry.get("status") == "done"]
+        done_entries = [
+            entry for entry in coverage_entries if entry.get("status") == "done" and "lane" not in entry
+        ]
         staged_entries = [entry for entry in coverage_entries if "staged_items" in entry]
         if (
             done_entries

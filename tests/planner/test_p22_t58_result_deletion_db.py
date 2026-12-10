@@ -450,12 +450,12 @@ async def test_per_item_analysis_and_collected_deletion_preserves_siblings(works
         ana1 = await AIAnalyzer()._save_analysis(
             source,
             {"summary": "First conclusion", "post_evidence": [{"content_hash": "post-a", "external_id": "post-a"}]},
-            _producer_job_id=admitted1.job_id,
+            producer_job_id=admitted1.job_id,
         )
         ana2 = await AIAnalyzer()._save_analysis(
             source,
             {"summary": "Second conclusion", "post_evidence": [{"content_hash": "post-b", "external_id": "post-b"}]},
-            _producer_job_id=admitted2.job_id,
+            producer_job_id=admitted2.job_id,
         )
     async with async_session_maker() as session, session.begin():
         for admitted, ana, raw_id in ((admitted1, ana1, raw1), (admitted2, ana2, raw2)):

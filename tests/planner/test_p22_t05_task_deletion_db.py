@@ -10,6 +10,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
+from app.core.pii import encrypt_pii
 from app.models import Job
 from app.models.managers.job_manager import JobManager
 from app.models.planner import Task, TaskPlanRevision, TaskRun, TaskTrigger
@@ -46,6 +47,10 @@ async def test_occurrence_delete_and_series_confirmation(task_world, monkeypatch
         with pytest.raises(PlannerUnavailable):
             await task_service.get(task.id)
         (successor,) = (await task_service.list())["items"]
+        async with async_session_maker() as session:
+            assert await session.get(Task, task.id) is None
+            surviving = await session.get(Task, successor.id)
+            assert surviving is not None and surviving.previous_occurrence_id is None
         preview = await task_deletion_service.preview(successor.id, scope="series")
         assert preview.effects.occurrences == 1
         assert preview.effects.next_occurrence is None
@@ -53,15 +58,21 @@ async def test_occurrence_delete_and_series_confirmation(task_world, monkeypatch
         assert (await task_service.list())["items"] == []
     async with async_session_maker() as session:
         assert await session.get(Task, task.id) is None
-        surviving = await session.get(Task, successor.id)
-        assert surviving is not None and surviving.previous_occurrence_id is None
+        assert await session.get(Task, successor.id) is None
 
 
 async def _seed_run(task, world):
     now = datetime.now(timezone.utc)
     tenant_id, actor_id = world.tenants[0].id, world.users[0].id
     async with async_session_maker() as session, session.begin():
-        session.add(TaskPlanRevision(tenant_id=tenant_id, task_id=task.id, revision=1, definition_encrypted="fixture"))
+        session.add(
+            TaskPlanRevision(
+                tenant_id=tenant_id,
+                task_id=task.id,
+                revision=1,
+                definition_encrypted=encrypt_pii('{"plan": {}}'),
+            )
+        )
         await session.flush()
         trigger = TaskTrigger(
             tenant_id=tenant_id,
@@ -140,7 +151,7 @@ async def test_task_delete_cascades_subscriptions_and_owned_results_preserving_s
     from app.models.notifications.digest_subscription import DigestSubscription
     from app.models.planner import TaskBackfillRecord
     from app.models.scheduling.agent_task import AgentTask
-    from app.types import PlatformType
+    from app.types import PlatformType, SourceType
 
     require_isolated_schema()
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
@@ -158,10 +169,18 @@ async def test_task_delete_cascades_subscriptions_and_owned_results_preserving_s
             session.add(plat)
             await session.flush()
         src_owned = Source(
-            tenant_id=tenant_id, platform_id=plat.id, name="Owned source", source_type="vk", external_id="owned-1"
+            tenant_id=tenant_id,
+            platform_id=plat.id,
+            name="Owned source",
+            source_type=SourceType.GROUP,
+            external_id="owned-1",
         )
         src_shared = Source(
-            tenant_id=tenant_id, platform_id=plat.id, name="Shared source", source_type="vk", external_id="shared-1"
+            tenant_id=tenant_id,
+            platform_id=plat.id,
+            name="Shared source",
+            source_type=SourceType.GROUP,
+            external_id="shared-1",
         )
         session.add_all([src_owned, src_shared])
         await session.flush()

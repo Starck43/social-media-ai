@@ -57,7 +57,7 @@
                 {% if post_metrics.shares is defined %}<span class="task-result-metric-stat">репост.: {{ post_metrics.shares }}</span>{% endif %}
                 {% if post_metrics.views is defined %}<span class="task-result-metric-stat">просм.: {{ post_metrics.views }}</span>{% endif %}
                 {% if _can_del_collected and task is defined and task.id and item.id %}
-                <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-result-item-delete-form" data-task-results-item-delete data-delete-confirm="Удалить эту публикацию из результатов задачи? Восстановить удалённые данные нельзя.">
+                <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-result-item-delete-form" data-task-results-item-delete data-confirm="Удалить эту публикацию из результатов задачи? Восстановить удалённые данные нельзя." data-confirm-title="Удалить публикацию?" data-confirm-label="Удалить">
                     <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
                     <input type="hidden" name="kind" value="collected">
                     <input type="hidden" name="item_id" value="{{ item.id }}">

@@ -81,7 +81,7 @@
                         <div class="task-result-conclusion-actions">
                             <a href="{{ c.analytics_url }}" class="ui-control task-result-analytics-link">Открыть в аналитике ↗</a>
                             {% if _can_del_analysis %}
-                            <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-result-item-delete-form" data-task-results-item-delete data-delete-confirm="Удалить этот вывод анализа? Восстановить удалённые данные нельзя.">
+                            <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-result-item-delete-form" data-task-results-item-delete data-confirm="Удалить этот вывод анализа? Восстановить удалённые данные нельзя." data-confirm-title="Удалить вывод анализа?" data-confirm-label="Удалить">
                                 <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
                                 <input type="hidden" name="kind" value="analysis">
                                 <input type="hidden" name="item_id" value="{{ c.id }}">
@@ -256,7 +256,7 @@
                                 <div class="task-result-conclusion-actions">
                             <a href="{{ c.analytics_url }}" class="ui-control task-result-analytics-link">Открыть в аналитике ↗</a>
                             {% if _can_del_analysis %}
-                            <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-result-item-delete-form" data-task-results-item-delete data-delete-confirm="Удалить этот вывод анализа? Восстановить удалённые данные нельзя.">
+                            <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-result-item-delete-form" data-task-results-item-delete data-confirm="Удалить этот вывод анализа? Восстановить удалённые данные нельзя." data-confirm-title="Удалить вывод анализа?" data-confirm-label="Удалить">
                                 <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
                                 <input type="hidden" name="kind" value="analysis">
                                 <input type="hidden" name="item_id" value="{{ c.id }}">

@@ -626,7 +626,7 @@ dialog.results-media-lightbox::backdrop {
 .task-result-post-head {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
+    align-items: flex-start;
     gap: 6px 12px;
 }
 .task-result-post-author {
@@ -634,18 +634,28 @@ dialog.results-media-lightbox::backdrop {
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 10px;
-    margin-inline-end: auto;
+    flex: 1 1 160px;
     min-width: 0;
+    padding-top: 2px;
 }
 .task-result-post-metrics {
     display: contents;
 }
 .task-result-metric-stat {
+    flex: 0 0 auto;
     font-size: 0.75rem;
+    line-height: 26px;
     color: var(--color-text-secondary);
     white-space: nowrap;
 }
+.task-result-item-delete-form {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    margin: 0;
+}
 .task-result-engagement {
+    flex: 0 0 auto;
     min-width: 0;
     max-width: 100%;
     font-size: 0.75rem;
@@ -658,7 +668,8 @@ dialog.results-media-lightbox::backdrop {
     list-style: none;
     cursor: pointer;
     color: var(--color-text-secondary);
-    padding: 4px 0;
+    min-height: 26px;
+    padding: 0;
     transition: color 150ms ease;
     white-space: nowrap;
 }

@@ -88,16 +88,21 @@ def _build_results_html(*, empty_after_delete: bool = False):
     )
     css = "\n".join((ROOT / "app/static/css" / f).read_text() for f in ("theme.css", "ui.css", "task-results.css"))
     modal = env.get_template("web/_task_results_modal.html").render()
-    js = (ROOT / "app/static/js/task-results-modal.js").read_text()
+    confirm_modal = env.get_template("web/_confirm.html").render()
+    js = (
+        (ROOT / "app/static/js/ui-confirm.js").read_text()
+        + "\n"
+        + (ROOT / "app/static/js/task-results-modal.js").read_text()
+    )
     drawer_host = (
         f'<!doctype html><html><head><meta charset="utf-8"><style>{css}</style></head>'
         f'<body class="ui-shell"><a id="opener" href="/web/tasks/2/results" data-task-results-open="/web/tasks/2/results">Результаты</a>'
-        f"{modal}<script>{js}</script></body></html>"
+        f"{modal}{confirm_modal}<script>{js}</script></body></html>"
     )
     embedded_host = (
         f'<!doctype html><html><head><meta charset="utf-8"><style>{css}</style></head>'
         f'<body class="ui-shell"><div class="task-results-embedded" data-task-results-panel="/web/tasks/2/results">{content}</div>'
-        f"<script>{js}</script></body></html>"
+        f"{confirm_modal}<script>{js}</script></body></html>"
     )
     return drawer_host, embedded_host, content
 
@@ -143,7 +148,6 @@ def test_expanded_engagement_layout_pagination_and_per_item_delete_in_chromium(w
     drawer_host, embedded_host, initial_partial = _build_results_html()
     _, _, post_deleted_partial = _build_results_html(empty_after_delete=True)
     posts_made = []
-    confirm_accept = {"allow": False}
 
     def route_handler(route):
         req = route.request
@@ -166,14 +170,6 @@ def test_expanded_engagement_layout_pagination_and_per_item_delete_in_chromium(w
         browser = pw.chromium.launch(headless=True, channel="chromium")
         page = browser.new_page(viewport={"width": width, "height": 900})
         page.route("http://ux.test/**", route_handler)
-
-        def on_dialog(dialog):
-            if confirm_accept["allow"]:
-                dialog.accept()
-            else:
-                dialog.dismiss()
-
-        page.on("dialog", on_dialog)
 
         # 1. Drawer modal: open raw drawer, expand reactions, check layout & pagination
         page.goto("http://ux.test/web/tasks")
@@ -224,13 +220,17 @@ def test_expanded_engagement_layout_pagination_and_per_item_delete_in_chromium(w
         assert layout["bodyFullWidthRatio"] > 0.85, layout
         assert layout["borderLeft"] == "2px", layout
 
-        # Per-post delete button sits after views; cancelling confirm sends no POST, accepting submits item_id=101
+        # Per-post delete button sits after views; cancelling #ui-confirm sends no POST, accepting submits item_id=101
         post_delete_btn = drawer.locator(".task-result-post-metrics [data-task-results-item-delete] button")
         expect(post_delete_btn).to_be_visible()
         post_delete_btn.click()
+        confirm_dialog = page.locator("#ui-confirm")
+        expect(confirm_dialog).to_have_attribute("open", "")
+        confirm_dialog.locator("[data-confirm-cancel]").click()
         assert len(posts_made) == 0
-        confirm_accept["allow"] = True
         post_delete_btn.click()
+        expect(confirm_dialog).to_have_attribute("open", "")
+        confirm_dialog.locator("[data-confirm-accept]").click()
         expect(drawer.locator("[data-result-conclusion]")).to_have_count(0)
         assert len(posts_made) == 1
         assert 'name="kind"' in posts_made[0] and "collected" in posts_made[0]
@@ -245,6 +245,8 @@ def test_expanded_engagement_layout_pagination_and_per_item_delete_in_chromium(w
         )
         expect(ana_delete_btn).to_be_visible()
         ana_delete_btn.click()
+        expect(page.locator("#ui-confirm")).to_have_attribute("open", "")
+        page.locator("#ui-confirm [data-confirm-accept]").click()
         expect(panel.locator("[data-result-conclusion]")).to_have_count(0)
         assert len(posts_made) == 1
         assert 'name="kind"' in posts_made[0] and "analysis" in posts_made[0]

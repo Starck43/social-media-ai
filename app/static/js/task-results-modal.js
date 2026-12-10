@@ -351,10 +351,6 @@
         const panel = form.closest("[data-task-results-panel]");
         if (!inModal && !panel) return;
         event.preventDefault();
-        const confirmMessage = form.getAttribute("data-delete-confirm");
-        if (confirmMessage && !window.confirm(confirmMessage)) {
-            return;
-        }
         const button = form.querySelector("button[type=submit]");
         const status = form.querySelector("[data-delete-status]");
         if (button) button.disabled = true;

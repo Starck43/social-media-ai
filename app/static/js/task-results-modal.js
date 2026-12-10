@@ -273,6 +273,25 @@
                 details.dataset.lazyState = "";
                 loadLazyEngagement(details);
             }
+            return;
+        }
+
+        const moreBtn = event.target.closest("[data-engagement-more]");
+        if (moreBtn) {
+            event.preventDefault();
+            const body = moreBtn.closest(".task-result-engagement-body");
+            if (!body) return;
+            const pageSize = Number.parseInt(moreBtn.dataset.pageSize || "10", 10) || 10;
+            const hiddenItems = Array.from(body.querySelectorAll("[data-engagement-item][hidden]"));
+            hiddenItems.slice(0, pageSize).forEach((el) => {
+                el.hidden = false;
+            });
+            const remaining = hiddenItems.length - Math.min(pageSize, hiddenItems.length);
+            if (remaining > 0) {
+                moreBtn.textContent = `Показать ещё (${remaining})`;
+            } else {
+                moreBtn.remove();
+            }
         }
     });
 
@@ -326,12 +345,19 @@
     );
 
     document.addEventListener("submit", async (event) => {
-        const form = event.target.closest("[data-task-results-delete]");
-        if (!form || !modal || !modal.open || !modal.contains(form)) return;
+        const form = event.target.closest("[data-task-results-delete], [data-task-results-item-delete]");
+        if (!form) return;
+        const inModal = Boolean(modal && modal.open && modal.contains(form));
+        const panel = form.closest("[data-task-results-panel]");
+        if (!inModal && !panel) return;
         event.preventDefault();
+        const confirmMessage = form.getAttribute("data-delete-confirm");
+        if (confirmMessage && !window.confirm(confirmMessage)) {
+            return;
+        }
         const button = form.querySelector("button[type=submit]");
         const status = form.querySelector("[data-delete-status]");
-        button.disabled = true;
+        if (button) button.disabled = true;
         try {
             const response = await fetch(form.action, {
                 method: "POST",
@@ -340,13 +366,22 @@
                 headers: { Accept: "application/json" },
             });
             if (!response.ok) throw new Error("delete_failed");
-            if (!modal.open || !form.isConnected || !modal.contains(form)) return;
-            const view = form.closest("[data-task-results-view]");
-            const href = `/web/tasks/${view.dataset.resultsTaskId}/results`;
-            await loadResultsIntoModal(href);
+            if (!form.isConnected) return;
+            if (inModal && modal.open && modal.contains(form)) {
+                const view = form.closest("[data-task-results-view]");
+                const href = `/web/tasks/${view.dataset.resultsTaskId}/results`;
+                await loadResultsIntoModal(href);
+            } else if (panel && panel.isConnected) {
+                await loadEmbeddedResultsPanel(panel, { force: true });
+            }
         } catch (_error) {
-            status.textContent = "Не удалось удалить результаты. Обновите окно и проверьте, завершены ли запуски.";
-            button.disabled = false;
+            const errMsg = "Не удалось удалить результаты. Обновите окно и проверьте, завершены ли запуски.";
+            if (status) {
+                status.textContent = errMsg;
+            } else {
+                window.alert(errMsg);
+            }
+            if (button) button.disabled = false;
         }
     });
 

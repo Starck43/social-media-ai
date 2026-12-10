@@ -3,14 +3,15 @@
 {% set _posts = posts | default([]) %}
 {% set _group_prefix = evidence_group_prefix | default('post-') %}
 {% set _show_source = show_source_badge | default(false) %}
+{% set _can_del_collected = can_delete_collected if can_delete_collected is defined else (can_delete_results | default(false) and mode | default('') == 'collection') %}
 {% if _posts %}
 <ul class="task-results-posts space-y-3 text-sm" data-evidence="posts">
     {% for item in _posts %}
     {% set _group_id = _group_prefix ~ (item.external_id or item.id or loop.index) %}
     <li class="task-result-post rounded-xl border border-slate-200 bg-slate-50/40 p-3.5 dark:border-slate-800 dark:bg-slate-900/30"
         data-evidence-item="{{ item.external_id or item.id or loop.index }}">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div class="task-result-post-head">
+            <div class="task-result-post-author">
                 <span class="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-slate-200 px-1.5 text-[11px] font-medium text-slate-600 dark:bg-slate-700 dark:text-slate-300">{{ loop.index }}</span>
                 {% if item.permalink %}
                 <a href="{{ item.permalink }}" target="_blank" rel="noopener noreferrer"
@@ -36,8 +37,8 @@
                 {% endif %}
             </div>
             {% set post_metrics = item.metrics|default({}, true) %}
-            <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                <details class="task-result-engagement"{% if item.can_lazy_reactions and task is defined and task.id and item.source_id and item.external_id %} data-lazy-engagement="reactions" data-lazy-engagement-url="/web/tasks/{{ task.id }}/results/engagement?source_id={{ item.source_id }}&amp;external_id={{ item.external_id|urlencode }}&amp;kind=reactions"{% endif %}>
+            <div class="task-result-post-metrics">
+                <details class="task-result-engagement" data-engagement-kind="reactions"{% if item.can_lazy_reactions and task is defined and task.id and item.source_id and item.external_id %} data-lazy-engagement="reactions" data-lazy-engagement-url="/web/tasks/{{ task.id }}/results/engagement?source_id={{ item.source_id }}&amp;external_id={{ item.external_id|urlencode }}&amp;kind=reactions"{% endif %}>
                     <summary>Реакции: {% if post_metrics.reactions is defined %}{{ post_metrics.reactions }}{% elif post_metrics.likes is defined %}{{ post_metrics.likes }}{% else %}—{% endif %}<span class="task-result-engagement-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span></summary>
                     <div class="task-result-engagement-body" data-lazy-engagement-body>
                         {% with kind='reactions', items=item.reaction_people, source='saved', partial=true, message=none %}
@@ -45,7 +46,7 @@
                         {% endwith %}
                     </div>
                 </details>
-                <details class="task-result-engagement"{% if item.can_lazy_comments and task is defined and task.id and item.source_id and item.external_id %} data-lazy-engagement="comments" data-lazy-engagement-url="/web/tasks/{{ task.id }}/results/engagement?source_id={{ item.source_id }}&amp;external_id={{ item.external_id|urlencode }}&amp;kind=comments"{% endif %}>
+                <details class="task-result-engagement" data-engagement-kind="comments"{% if item.can_lazy_comments and task is defined and task.id and item.source_id and item.external_id %} data-lazy-engagement="comments" data-lazy-engagement-url="/web/tasks/{{ task.id }}/results/engagement?source_id={{ item.source_id }}&amp;external_id={{ item.external_id|urlencode }}&amp;kind=comments"{% endif %}>
                     <summary>Комментарии: {{ post_metrics.comments if post_metrics.comments is defined else '—' }}<span class="task-result-engagement-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span></summary>
                     <div class="task-result-engagement-body" data-lazy-engagement-body>
                         {% with kind='comments', items=item.saved_comments, source='saved', partial=true, message=none %}
@@ -53,8 +54,17 @@
                         {% endwith %}
                     </div>
                 </details>
-                {% if post_metrics.shares is defined %}<span>репост.: {{ post_metrics.shares }}</span>{% endif %}
-                {% if post_metrics.views is defined %}<span>просм.: {{ post_metrics.views }}</span>{% endif %}
+                {% if post_metrics.shares is defined %}<span class="task-result-metric-stat">репост.: {{ post_metrics.shares }}</span>{% endif %}
+                {% if post_metrics.views is defined %}<span class="task-result-metric-stat">просм.: {{ post_metrics.views }}</span>{% endif %}
+                {% if _can_del_collected and task is defined and task.id and item.id %}
+                <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-result-item-delete-form" data-task-results-item-delete data-delete-confirm="Удалить эту публикацию из результатов задачи? Восстановить удалённые данные нельзя.">
+                    <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
+                    <input type="hidden" name="kind" value="collected">
+                    <input type="hidden" name="item_id" value="{{ item.id }}">
+                    <input type="hidden" name="confirm" value="yes">
+                    <button type="submit" class="ui-control task-result-delete-btn task-result-delete-btn--compact">Удалить</button>
+                </form>
+                {% endif %}
             </div>
         </div>
 
@@ -113,15 +123,17 @@
                     <div class="w-full max-w-md" data-media-type="video" data-media-state="available">
                         {% if media.poster %}
                         <a href="{{ media.url or media.page }}" target="_blank" rel="noopener noreferrer"
+                           aria-label="Открыть видео {{ loop.index }}"
                            class="group relative block overflow-hidden rounded-lg border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
                             <img src="{{ media.poster }}" alt="Кадр видео {{ loop.index }}" loading="lazy" referrerpolicy="no-referrer" class="h-40 w-full object-contain" />
                             <span class="absolute inset-0 flex items-center justify-center">
                                 <span class="flex h-11 w-11 items-center justify-center rounded-full bg-slate-900/70 text-white transition group-hover:bg-slate-900/90" aria-hidden="true">▶</span>
                             </span>
                         </a>
-                        {% endif %}
+                        {% else %}
                         <a href="{{ media.url or media.page }}" target="_blank" rel="noopener noreferrer"
-                           class="mt-1 inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-cyan-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-400 dark:hover:bg-slate-800">Смотреть видео ↗</a>
+                           class="mt-1 inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-cyan-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-400 dark:hover:bg-slate-800">Открыть видео ↗</a>
+                        {% endif %}
                     </div>
                     {% elif media.type == 'audio' and media.url %}
                     <div class="w-full max-w-md" data-media-type="audio" data-media-state="available">

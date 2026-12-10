@@ -26,7 +26,9 @@ def _actor(role: str) -> User:
         (MANAGER, "source", ActionType.CREATE, True),
         (MANAGER, "aianalytics", ActionType.VIEW, True),
         (MANAGER, "agentscenario", ActionType.DELETE, True),
-        (MANAGER, "aianalytics", ActionType.DELETE, False),
+        (MANAGER, "aianalytics", ActionType.DELETE, True),
+        (MANAGER, "collecteditem", ActionType.VIEW, True),
+        (MANAGER, "collecteditem", ActionType.DELETE, True),
         (VIEWER, "source", ActionType.VIEW, True),
         (VIEWER, "source", ActionType.CREATE, False),
         (MANAGER, "llmprovider", ActionType.CONFIGURE, False),  # personal/account scope, never a preset

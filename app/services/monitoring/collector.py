@@ -234,6 +234,7 @@ class ContentCollector:
         try:
             async with session.begin():
                 written = await CollectedItem.objects.store_items(session, rows)
+                await CollectedItem.objects.merge_reaction_people(session, rows)
                 if raise_on_error:
                     await CollectedItem.objects.confirm_stored_items(session, rows)
         except Exception:  # noqa: BLE001 — legacy callers retain best-effort staging
@@ -351,6 +352,8 @@ class ContentCollector:
             lanes,
             budget=CandidateBudget(context.intent.candidates.limit),
             scope=selection_scope,
+            collect_per_post=True,
+            per_post_limit=100,
         )
 
     def _profile_fetch(self, context: Any, client: Any) -> Any:
@@ -558,6 +561,26 @@ class ContentCollector:
                 except Exception:  # noqa: BLE001 — candidates never fail the post batch
                     logger.warning("collection_candidates_failed error_code=candidates_operation_failed")
                     candidates = None
+            if candidates is not None and getattr(candidates, "by_post", None):
+                for item in content:
+                    if not isinstance(item, dict) or str(item.get("content_type") or "post").lower() == "comment":
+                        continue
+                    ext_id = str(item.get("external_id") or "")
+                    actors = candidates.by_post.get(ext_id) if ext_id else None
+                    if not actors:
+                        continue
+                    bounded = [
+                        {
+                            "name": str(actor.get("name") or "")[:120],
+                            "url": actor.get("url"),
+                            "label": "Репост" if actor.get("label") == "Репост" else "Нравится",
+                        }
+                        for actor in actors[:100]
+                        if actor.get("name")
+                    ]
+                    if bounded:
+                        metrics = item.get("metrics") if isinstance(item.get("metrics"), dict) else {}
+                        item["metrics"] = {**metrics, "reaction_people": bounded}
 
             # A city is not a post attribute: it is declared by the author's or
             # community's profile, so it arrives through the enrichment lane and

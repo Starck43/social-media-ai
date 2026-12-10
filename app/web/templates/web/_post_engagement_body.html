@@ -1,0 +1,32 @@
+{% if kind == 'reactions' %}
+    {% if items %}
+    <ul>{% for person in items %}
+        <li>{% if person.url %}<a href="{{ person.url }}" target="_blank" rel="noopener noreferrer">{{ person.name }} ↗</a>{% else %}{{ person.name }}{% endif %} · {{ person.label }}</li>
+    {% endfor %}</ul>
+    <p>{% if source == 'live' %}Показаны загруженные из VK участники.{% if partial %} Список может быть неполным.{% endif %}{% else %}Показаны сохранённые участники. Список может быть неполным.{% endif %}</p>
+    {% elif message %}
+    <p>{{ message }}</p>
+    {% elif source == 'live' %}
+    <p>Участников реакций не найдено или список скрыт настройками приватности VK.</p>
+    {% else %}
+    <p>Сведения об участниках реакций не сохранены или недоступны.</p>
+    {% endif %}
+{% elif kind == 'comments' %}
+    {% if items %}
+    <ul>{% for comment in items %}
+        <li><strong>{{ comment.author_name or 'Автор не указан' }}</strong>
+            {% if comment.published_at %}<time>{{ comment.published_at|human_dt(tz=_tz|default('Europe/Moscow')) }}</time>{% endif %}
+            {% if comment.title %}<p>{{ comment.title }}</p>{% endif %}
+            {% if comment.text %}<p class="whitespace-pre-line">{{ comment.text }}</p>{% endif %}
+            {% if comment.permalink %}<a href="{{ comment.permalink }}" target="_blank" rel="noopener noreferrer">Открыть комментарий ↗</a>{% endif %}
+        </li>
+    {% endfor %}</ul>
+    <p>{% if source == 'live' %}Показаны загруженные из VK комментарии.{% if partial %} Список может быть неполным.{% endif %}{% else %}Показаны комментарии, сохранённые в этом запуске. Список может быть неполным.{% endif %}</p>
+    {% elif message %}
+    <p>{{ message }}</p>
+    {% elif source == 'live' %}
+    <p>Комментариев не найдено или они скрыты настройками приватности VK.</p>
+    {% else %}
+    <p>Тексты комментариев не сохранены или недоступны.</p>
+    {% endif %}
+{% endif %}

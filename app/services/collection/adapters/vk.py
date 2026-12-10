@@ -414,6 +414,11 @@ class VKCollectionAdapter(CollectionProvider):
             for profile in (data.get("profiles") or [])
             if isinstance(profile, dict) and profile.get("id") is not None
         }
+        for group in data.get("groups") or []:
+            if isinstance(group, dict) and group.get("id") is not None:
+                gid = _as_int(group.get("id"))
+                if gid is not None:
+                    profiles[-abs(gid)] = group
         items = [
             self._comment(
                 item, owner_id=owner_id, post_id=post_id, post_external_id=post_external_id, profiles=profiles
@@ -505,11 +510,51 @@ class VKCollectionAdapter(CollectionProvider):
             self._raise_translated(error)
         data = response.get("response", {}) if isinstance(response, dict) else {}
         raw_items = data.get("items") or []
+        profiles_by_id = {
+            _as_int(profile.get("id")): profile
+            for profile in (data.get("profiles") or [])
+            if isinstance(profile, dict) and profile.get("id") is not None
+        }
+        groups_by_id = {
+            -abs(_as_int(group.get("id"))): group
+            for group in (data.get("groups") or [])
+            if isinstance(group, dict) and group.get("id") is not None and _as_int(group.get("id")) is not None
+        }
+        has_extended = bool(profiles_by_id or groups_by_id)
         candidates = []
         for row in raw_items:
             if isinstance(row, Mapping):
-                profile = row.get("user") if isinstance(row.get("user"), Mapping) else row
-                candidate = self._person(profile)
+                actor_id = _as_int(row.get("from_id"))
+                if actor_id is None:
+                    actor_id = _as_int(row.get("owner_id"))
+                if has_extended and actor_id is not None:
+                    if actor_id in profiles_by_id:
+                        candidate = self._person(profiles_by_id[actor_id])
+                    elif actor_id in groups_by_id:
+                        grp = groups_by_id[actor_id]
+                        screen_name = grp.get("screen_name")
+                        candidate = {
+                            "platform": "vk",
+                            "kind": "person",
+                            "external_id": str(actor_id),
+                            "name": grp.get("name"),
+                            "url": (
+                                f"https://vk.com/{screen_name}"
+                                if screen_name
+                                else f"https://vk.com/club{abs(actor_id)}"
+                            ),
+                            "city": grp.get("city"),
+                            "metrics": {
+                                "followers_count": grp.get("members_count"),
+                                "verified": grp.get("verified"),
+                            },
+                            "evidence": {},
+                        }
+                    else:
+                        candidate = self._person({"id": actor_id})
+                else:
+                    profile = row.get("user") if isinstance(row.get("user"), Mapping) else row
+                    candidate = self._person(profile)
             elif isinstance(row, (int, str)):
                 candidate = self._person({"id": row})
             else:

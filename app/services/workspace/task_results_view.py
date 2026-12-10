@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import date, datetime, time, timezone
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, Literal
 from urllib.parse import quote
 
 from sqlalchemy import select, tuple_
+from sqlalchemy.orm import selectinload
 
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
@@ -44,6 +47,55 @@ _MODE_LABELS = {
     "correspondence": "Переписка",
     "empty": "Результаты задачи",
 }
+
+logger = logging.getLogger(__name__)
+
+
+def _sanitize_reaction_people(raw: Any, *, limit: int = 100) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str | None]] = set()
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        raw_name = entry.get("name")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            continue
+        name = " ".join(raw_name.split())[:120]
+        label = "Репост" if entry.get("label") == "Репост" else "Нравится"
+        url = safe_original_url(entry.get("url"))
+        dedup_key = (name, label, url)
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        out.append({"name": name, "url": url, "label": label})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _run_source_binding(run: TaskRun, source_id: int) -> tuple[str, Any] | None:
+    try:
+        snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
+        if not isinstance(snapshot, dict):
+            return None
+        plan = parse_execution_plan(json.dumps(snapshot["plan"], ensure_ascii=False, separators=(",", ":")))
+        for binding in plan.bindings:
+            selection = binding.selection()
+            if selection.kind == ResourceKind.SOCIAL_SOURCE and selection.resource_id == source_id:
+                return binding.capability, selection
+        resources = snapshot.get("resources", [])
+        if isinstance(resources, list):
+            for item in resources:
+                if not isinstance(item, dict):
+                    continue
+                selection = admitted_selection(item["selection"])
+                if selection.kind == ResourceKind.SOCIAL_SOURCE and selection.resource_id == source_id:
+                    return item["capability_id"], selection
+    except (PIIError, ExecutionPlanError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return None
 
 
 def _platform_label(raw_value: Any) -> str | None:
@@ -750,10 +802,39 @@ async def build_task_results_payload(
                 key=lambda comment: (_utc_sort_dt(comment.get("published_at")), str(comment.get("id") or "")),
                 reverse=True,
             )
+    post_metrics_people: dict[tuple, list[dict]] = {}
+    if can_view_source:
+        for c_row in (*collected_rows_by_id.values(), *extra_collected_by_key.values()):
+            if c_row.source_id not in allowed_all_sources or not getattr(c_row, "external_id", None):
+                continue
+            raw_metrics = getattr(c_row, "metrics", None)
+            if not isinstance(raw_metrics, dict) or not raw_metrics.get("reaction_people"):
+                continue
+            sanitized = _sanitize_reaction_people(raw_metrics.get("reaction_people"))
+            if sanitized:
+                post_metrics_people.setdefault((c_row.source_id, str(c_row.external_id)), sanitized)
+
     for run_id, post in surfaces:
         key = (post.get("source_id"), str(post.get("external_id") or ""))
-        post["reaction_people"] = people_by_post.get(key, []) if can_view_source else []
+        if can_view_source:
+            merged_people = _sanitize_reaction_people([*post_metrics_people.get(key, []), *people_by_post.get(key, [])])
+        else:
+            merged_people = []
+        post["reaction_people"] = merged_people
         post["saved_comments"] = comments_by_post.get((run_id, *key), [])
+        platform_key = source_meta.get(post.get("source_id"), {}).get("platform_key")
+        is_vk_post = bool(
+            can_view_source
+            and platform_key == "vk"
+            and post.get("source_id") in allowed_all_sources
+            and post.get("external_id")
+            and post.get("content_type") != "comment"
+        )
+        metrics = post.get("metrics") if isinstance(post.get("metrics"), dict) else {}
+        reactions_count = metrics.get("reactions") if "reactions" in metrics else metrics.get("likes")
+        comments_count = metrics.get("comments")
+        post["can_lazy_reactions"] = bool(is_vk_post and not post["reaction_people"] and reactions_count != 0)
+        post["can_lazy_comments"] = bool(is_vk_post and not post["saved_comments"] and comments_count != 0)
 
     last_run_at = runs[-1].effective_at if runs else None
 
@@ -792,3 +873,252 @@ async def task_results_payload(task_id: int, *, sort: str = "desc") -> dict[str,
         identity = await task_service.action_actor(session, ActionType.VIEW)
         row = await task_service._task(session, task_id, identity)
         return await build_task_results_payload(session, identity, row, sort=sort)
+
+
+def _find_admitted_post(payload: dict[str, Any], *, source_id: int, external_id: str) -> dict[str, Any] | None:
+    posts = [
+        post for entry in payload.get("conclusions", []) + payload.get("digests", []) for post in entry["raw_posts"]
+    ]
+    posts.extend(payload.get("collected_items", []))
+    for post in posts:
+        if (
+            post.get("source_id") == source_id
+            and str(post.get("external_id") or "") == external_id
+            and post.get("content_type") != "comment"
+        ):
+            return post
+    return None
+
+
+async def fetch_task_post_engagement(
+    task_id: int,
+    *,
+    source_id: int,
+    external_id: str,
+    kind: Literal["reactions", "comments"],
+    limit: int = 100,
+) -> dict[str, Any]:
+    """Return saved or lazily fetched VK reactions/comments for an admitted task result post."""
+    from app.services.collection.adapters.vk import VKCollectionAdapter
+    from app.services.collection.pages import CollectionProviderError
+    from app.services.social.factory import get_social_client
+    from app.services.social.vk_client import VKSelectedRequestError
+    from app.services.social.vk_connections import VKConnectionDenied
+    from app.services.social.vk_task_access import vk_task_access_scope
+
+    async with async_session_maker() as session, session.begin():
+        identity = await task_service.action_actor(session, ActionType.VIEW)
+        if not _permits(identity, "source", ActionType.VIEW):
+            raise PermissionError("source_view_required")
+        row = await task_service._task(session, task_id, identity)
+        payload = await build_task_results_payload(session, identity, row)
+        admitted_post = _find_admitted_post(payload, source_id=source_id, external_id=external_id)
+        if admitted_post is None:
+            raise LookupError("post_not_in_task_results")
+
+        if kind == "reactions" and admitted_post.get("reaction_people"):
+            return {
+                "status": "ok",
+                "kind": "reactions",
+                "source": "saved",
+                "items": admitted_post["reaction_people"],
+                "partial": True,
+                "message": None,
+            }
+        if kind == "comments" and admitted_post.get("saved_comments"):
+            return {
+                "status": "ok",
+                "kind": "comments",
+                "source": "saved",
+                "items": admitted_post["saved_comments"],
+                "partial": True,
+                "message": None,
+            }
+
+        runs = list(
+            await session.scalars(
+                select(TaskRun)
+                .where(
+                    TaskRun.tenant_id == row.tenant_id,
+                    TaskRun.task_id == row.id,
+                    TaskRun.admitted_inputs_encrypted != "",
+                )
+                .order_by(TaskRun.effective_at.desc(), TaskRun.id.desc())
+            )
+        )
+        binding: tuple[str, Any] | None = None
+        for run in runs:
+            binding = _run_source_binding(run, source_id)
+            if binding is not None:
+                break
+        if binding is None:
+            return {
+                "status": "unavailable",
+                "kind": kind,
+                "source": "live",
+                "items": [],
+                "partial": False,
+                "message": "Не удалось подключиться к VK. Проверьте подключение ВКонтакте в настройках.",
+            }
+        capability_id, selection = binding
+        resolved = await resolve_task_resource(
+            session,
+            tenant_id=identity[0],
+            actor_id=identity[1],
+            capability_id=capability_id,
+            direction=Direction.READ,
+            selection=selection,
+            canonical_vk=True,
+            allow_expired_vk=False,
+        )
+        if isinstance(resolved, ResolutionIssue) or selection.vk_access is None:
+            return {
+                "status": "unavailable",
+                "kind": kind,
+                "source": "live",
+                "items": [],
+                "partial": False,
+                "message": "Не удалось подключиться к VK. Проверьте подключение ВКонтакте в настройках.",
+            }
+
+        source = await session.scalar(
+            select(Source)
+            .where(Source.tenant_id == identity[0], Source.id == source_id)
+            .options(selectinload(Source.platform))
+        )
+        if source is None or source.platform is None:
+            raise LookupError("source_unavailable")
+        plat_type = str(get_enum_value(source.platform.platform_type) or "").casefold()
+        if plat_type not in {"vk", "vkontakte"}:
+            return {
+                "status": "unavailable",
+                "kind": kind,
+                "source": "live",
+                "items": [],
+                "partial": False,
+                "message": "Подгрузка доступна только для публикаций ВКонтакте.",
+            }
+
+        try:
+            with vk_task_access_scope(
+                selection.vk_access,
+                tenant_id=identity[0],
+                actor_id=identity[1],
+                canonical_read=True,
+            ):
+                client = get_social_client(source.platform)
+                adapter = VKCollectionAdapter(client)
+                post_ref = {"external_id": external_id}
+                if kind == "reactions":
+                    likes_page = None
+                    reposts_page = None
+                    likes_ok = False
+                    reposts_ok = False
+                    try:
+                        likes_page = await adapter.fetch_likes(post_ref, limit=limit, cursor=None)
+                        likes_ok = True
+                    except (VKConnectionDenied, VKSelectedRequestError, CollectionProviderError, Exception) as exc:
+                        logger.warning(
+                            "lazy_vk_likes_failed task_id=%s source_id=%s err=%s",
+                            task_id,
+                            source_id,
+                            type(exc).__name__,
+                        )
+                    try:
+                        reposts_page = await adapter.fetch_reposts(post_ref, limit=min(limit, 50), cursor=None)
+                        reposts_ok = True
+                    except (VKConnectionDenied, VKSelectedRequestError, CollectionProviderError, Exception) as exc:
+                        logger.warning(
+                            "lazy_vk_reposts_failed task_id=%s source_id=%s err=%s",
+                            task_id,
+                            source_id,
+                            type(exc).__name__,
+                        )
+
+                    if not likes_ok and not reposts_ok:
+                        return {
+                            "status": "error",
+                            "kind": "reactions",
+                            "source": "live",
+                            "items": [],
+                            "partial": False,
+                            "message": "Не удалось загрузить данные из VK. Проверьте доступ к источнику или попробуйте позже.",
+                        }
+
+                    raw_people: list[dict[str, Any]] = []
+                    seen_keys: set[tuple[str, str]] = set()
+                    for lane_label, page in (("Нравится", likes_page), ("Репост", reposts_page)):
+                        if page is None:
+                            continue
+                        for person in getattr(page, "items", ()) or ():
+                            if not isinstance(person, dict):
+                                continue
+                            ext = str(person.get("external_id") or "")
+                            raw_name = person.get("name") or ext
+                            if not isinstance(raw_name, str) or not raw_name.strip():
+                                continue
+                            dedup = (lane_label, ext or raw_name.strip())
+                            if dedup in seen_keys:
+                                continue
+                            seen_keys.add(dedup)
+                            raw_people.append(
+                                {
+                                    "name": " ".join(raw_name.split())[:120],
+                                    "url": safe_original_url(person.get("url")),
+                                    "label": lane_label,
+                                }
+                            )
+                            if len(raw_people) >= limit:
+                                break
+                        if len(raw_people) >= limit:
+                            break
+                    partial = bool(
+                        (likes_page is not None and getattr(likes_page, "next_cursor", None))
+                        or (reposts_page is not None and getattr(reposts_page, "next_cursor", None))
+                    )
+                    return {
+                        "status": "ok",
+                        "kind": "reactions",
+                        "source": "live",
+                        "items": raw_people,
+                        "partial": partial,
+                        "message": None,
+                    }
+
+                comments_page = await adapter.fetch_comments(post_ref, limit=limit, cursor=None)
+                comments = [
+                    collected_item_to_evidence(SimpleNamespace(**comment_dict))
+                    for comment_dict in (getattr(comments_page, "items", ()) or ())
+                    if isinstance(comment_dict, dict)
+                ]
+                comments.sort(
+                    key=lambda comment: (
+                        _utc_sort_dt(comment.get("published_at")),
+                        str(comment.get("external_id") or comment.get("id") or ""),
+                    ),
+                    reverse=True,
+                )
+                return {
+                    "status": "ok",
+                    "kind": "comments",
+                    "source": "live",
+                    "items": comments,
+                    "partial": bool(getattr(comments_page, "next_cursor", None)),
+                    "message": None,
+                }
+        except (VKConnectionDenied, VKSelectedRequestError, CollectionProviderError, Exception) as exc:
+            logger.warning(
+                "lazy_vk_engagement_failed task_id=%s source_id=%s kind=%s err=%s",
+                task_id,
+                source_id,
+                kind,
+                type(exc).__name__,
+            )
+            return {
+                "status": "error",
+                "kind": kind,
+                "source": "live",
+                "items": [],
+                "partial": False,
+                "message": "Не удалось загрузить данные из VK. Проверьте доступ к источнику или попробуйте позже.",
+            }

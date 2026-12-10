@@ -95,7 +95,14 @@ def _form_values(form) -> dict:
         return {}
     if not hasattr(form, "getlist"):
         return dict(form)
-    repeated_keys = {"source_ids", "source_types", "platforms", "collaborator_ids"}
+    repeated_keys = {
+        "source_ids",
+        "source_types",
+        "platforms",
+        "collaborator_ids",
+        "collection_content_types",
+        "collection_engagement_types",
+    }
     values: dict = {}
     for key in form.keys():
         items = form.getlist(key)
@@ -269,7 +276,18 @@ async def task_hub_edit(
     return_to: str = Form(""),
 ):
     form = await request.form()
-    _form_checked(request, form, repeated=("collaborator_ids", "source_ids", "source_types", "platforms"))
+    _form_checked(
+        request,
+        form,
+        repeated=(
+            "collaborator_ids",
+            "source_ids",
+            "source_types",
+            "platforms",
+            "collection_content_types",
+            "collection_engagement_types",
+        ),
+    )
     from app.core.database import async_session_maker
     from app.services.execution_plan_contracts import ExecutionPlanError
     from app.services.planner.canonical_tasks import UpdateTask
@@ -819,7 +837,17 @@ async def task_automation_draft(request: Request, task_id: int = Path(gt=0)):
     from app.web.task_editor import load_editor_task
 
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids", "source_types", "platforms"))
+    _form_checked(
+        request,
+        form,
+        repeated=(
+            "source_ids",
+            "source_types",
+            "platforms",
+            "collection_content_types",
+            "collection_engagement_types",
+        ),
+    )
     task, _ = await _editor_target(load_editor_task(task_id))
     try:
         raw_version = (form.get("expected_version") or "").strip()
@@ -848,7 +876,17 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
     from app.web.task_editor import load_editor_task, prepare_plan
 
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids", "source_types", "platforms"))
+    _form_checked(
+        request,
+        form,
+        repeated=(
+            "source_ids",
+            "source_types",
+            "platforms",
+            "collection_content_types",
+            "collection_engagement_types",
+        ),
+    )
     task, _ = await _editor_target(load_editor_task(task_id))
     intent = form.get("intent")
     if intent == "scenario":
@@ -1376,7 +1414,18 @@ async def task_quick_create_post(
     cancel: str = Form(""),
 ):
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids", "source_types", "platforms", "collaborator_ids"))
+    _form_checked(
+        request,
+        form,
+        repeated=(
+            "source_ids",
+            "source_types",
+            "platforms",
+            "collaborator_ids",
+            "collection_content_types",
+            "collection_engagement_types",
+        ),
+    )
     from app.core.database import async_session_maker
     from app.services.workspace import task_hub as hub
     from app.services.workspace.task_surface import quick_origin
@@ -1651,6 +1700,31 @@ async def task_hub_results(
         is_partial=(partial == 1),
         **payload,
     )
+
+
+@router.get("/tasks/{task_id:int}/results/engagement", response_class=HTMLResponse)
+async def task_hub_results_engagement(
+    request: Request,
+    task_id: int = Path(gt=0),
+    source_id: int = Query(gt=0),
+    external_id: str = Query(min_length=1, max_length=128),
+    kind: Literal["reactions", "comments"] = Query(...),
+):
+    from app.services.workspace.task_results_view import fetch_task_post_engagement
+
+    try:
+        result = await fetch_task_post_engagement(
+            task_id,
+            source_id=source_id,
+            external_id=external_id,
+            kind=kind,
+        )
+    except PermissionError:
+        raise HTTPException(403, "Task results unavailable") from None
+    except (PlannerUnavailable, LookupError, ValueError):
+        raise HTTPException(404, "Task result item unavailable") from None
+
+    return render(request, "web/_post_engagement_body.html", **result)
 
 
 async def _can_assist():

@@ -7,9 +7,14 @@ Production UI refresh must wait for the P8-T34 transport/route integration revie
 
 from __future__ import annotations
 
-import httpx
+from typing import Any
 
-from app.models.managers.file_catalog_manager import CatalogInputError, FileCatalogManager
+from app.models.managers.file_catalog_manager import (
+    CLOUD_DISK_PROVIDERS,
+    CatalogInputError,
+    FileCatalogManager,
+)
+from app.models.managers.workspace_connection_manager import ConnectionDenied
 from app.services.file_workspace.yandex_reader import list_owned_folder
 
 
@@ -19,9 +24,11 @@ async def refresh_catalog_page(
     actor_id: int,
     connection_id: int,
     folder: str,
-    client: httpx.AsyncClient,
+    client: Any,
     offset: int = 0,
     limit: int = 100,
+    provider: str = "yandex_disk",
+    include_admitted: bool = False,
 ) -> dict:
     """Read/admit exactly one page, rechecking policy before and after the read.
 
@@ -34,9 +41,15 @@ async def refresh_catalog_page(
         raise CatalogInputError("invalid_page")
     if type(limit) is not int or not 1 <= limit <= 100:
         raise CatalogInputError("invalid_page")
+    if provider not in CLOUD_DISK_PROVIDERS:
+        raise ConnectionDenied()
     catalog = FileCatalogManager()
     ticket = await catalog.begin_page(
-        tenant_id=tenant_id, actor_id=actor_id, connection_id=connection_id, folder=folder
+        tenant_id=tenant_id,
+        actor_id=actor_id,
+        connection_id=connection_id,
+        folder=folder,
+        provider=provider,
     )
     page = await list_owned_folder(
         tenant_id=tenant_id,
@@ -46,8 +59,15 @@ async def refresh_catalog_page(
         client=client,
         offset=offset,
         limit=limit,
+        provider=provider,
     )
     result = await catalog.admit_page(
-        tenant_id=tenant_id, actor_id=actor_id, connection_id=connection_id, ticket=ticket, page=page
+        tenant_id=tenant_id,
+        actor_id=actor_id,
+        connection_id=connection_id,
+        ticket=ticket,
+        page=page,
+        provider=provider,
+        include_admitted=include_admitted,
     )
     return {**result, "next_offset": page.next_offset, "truncated": page.truncated}

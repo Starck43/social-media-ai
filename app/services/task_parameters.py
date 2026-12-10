@@ -173,6 +173,20 @@ class MailReadParameters(ParameterBlock):
     max_items: Annotated[int, Field(ge=1, le=1000)]
 
 
+class DiskReadParameters(ParameterBlock):
+    """Parameters ``disk.list_folder`` consumes: a bounded cap, never a folder path."""
+
+    max_items: Annotated[int, Field(ge=1, le=1000)]
+    recursive: bool = False
+
+    @field_validator("recursive")
+    @classmethod
+    def refuse_recursive(cls, value: bool) -> bool:
+        if value:
+            raise ValueError("invalid_step_parameters")
+        return value
+
+
 class ConnectedMessageParameters(ParameterBlock):
     """Optional bounds for a connected correspondence read."""
 
@@ -226,6 +240,7 @@ PARAMETER_MODELS = MappingProxyType(
         "messages.store_groups": StoreGroupsParameters,
         "messages.read_connected": ConnectedMessageParameters,
         "messages.group_by_sender": MailGroupParameters,
+        "disk.list_folder": DiskReadParameters,
     }
 )
 
@@ -241,6 +256,7 @@ _FIELDS = MappingProxyType(
         "mail.read_headers": ("mail_folders", "window", "max_items"),
         "mail.group_by_sender": (),
         "messages.store_groups": ("destination",),
+        "disk.list_folder": ("folder_path", "max_items"),
     }
 )
 

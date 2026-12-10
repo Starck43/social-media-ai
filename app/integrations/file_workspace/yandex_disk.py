@@ -101,6 +101,8 @@ async def list_folder(
         ) as response:
             if response.status_code in (401, 403):
                 raise MetadataError("reauthorization_required")
+            if response.status_code == 404:
+                raise MetadataError("folder_unavailable")
             if response.status_code == 429:
                 raise MetadataError("rate_limited")
             if response.status_code != 200:

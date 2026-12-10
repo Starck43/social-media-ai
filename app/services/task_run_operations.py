@@ -443,6 +443,12 @@ async def group_connected_messages(session, context, step, inputs, resources):
     return await group(session, context, step, inputs, resources)
 
 
+async def list_disk_folder(session, context, step, inputs, resources):
+    from app.services.task_run_disk import list_disk_folder as read
+
+    return await read(session, context, step, inputs, resources)
+
+
 OPERATIONS = MappingProxyType(
     {
         "messages.read_connected": read_connected,
@@ -454,5 +460,6 @@ OPERATIONS = MappingProxyType(
         "mail.read_headers": read_headers,
         "mail.group_by_sender": group_by_sender,
         "messages.store_groups": store_groups,
+        "disk.list_folder": list_disk_folder,
     }
 )

@@ -127,6 +127,8 @@ async def list_mailru_folder(
         raise MetadataError("provider_unavailable") from None
     if response.status_code in {401, 403}:
         raise MetadataError("reauthorization_required")
+    if response.status_code in {404, 410}:
+        raise MetadataError("folder_unavailable")
     if response.status_code == 429:
         raise MetadataError("rate_limited")
     if response.status_code != 207:

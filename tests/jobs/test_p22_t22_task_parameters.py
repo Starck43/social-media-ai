@@ -157,7 +157,7 @@ def test_analysis_targets_use_the_declared_vocabulary():
 
 def test_unknown_operation_has_no_parameter_model():
     with pytest.raises(ParameterError, match="invalid_operation"):
-        parse_step_parameters("disk.list_folder", {})
+        parse_step_parameters("portal.list_objects", {})
 
 
 def test_collection_block_is_normalised_and_unknown_keys_are_refused():

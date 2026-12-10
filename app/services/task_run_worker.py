@@ -15,8 +15,9 @@ from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.pii import decrypt_pii, encrypt_pii
 from app.core.tenant_context import current_tenant_id, is_bypass
+from app.integrations.catalog import task_capabilities
 from app.integrations.catalog.task_capabilities import Direction, ResourceKind
-from app.integrations.task_resources import ScopedResource, resolve_task_resource
+from app.integrations.task_resources import ResolutionIssue, ScopedResource, resolve_task_resource
 from app.jobs.claim_outcomes import JobClaimLostError
 from app.jobs.progress import current_claim
 from app.models import Job, User
@@ -38,6 +39,10 @@ class TaskStepRetry(RuntimeError):
 
 class TaskStepUnavailable(RuntimeError):
     """A supported operation could not produce its bounded output."""
+
+    def __init__(self, code: str, *, coverage: tuple[dict, ...] = ()) -> None:
+        super().__init__(code)
+        self.coverage = tuple(coverage)
 
 
 class TaskRunStopped(RuntimeError):
@@ -167,6 +172,13 @@ async def _resolve_bindings(session, run, plan, step, outputs):
             canonical_vk=True,
         )
         if not isinstance(resolved, ScopedResource):
+            capability = task_capabilities.CAPABILITIES.get(binding.capability)
+            if (
+                resolved == ResolutionIssue.REAUTH
+                and capability is not None
+                and capability.kind == ResourceKind.DISK_FOLDER
+            ):
+                raise TaskRunStopped("reauthorization_required")
             raise TaskRunStopped(resolved.value)
         resources.append(resolved)
     if plan.social_plan is not None and any(
@@ -251,9 +263,9 @@ async def _perform_step(session, run, plan, methodology, step, outputs):
     from app.services.task_run_operations import OPERATIONS as runtime_operations
 
     try:
-        # Authorization holds planner row locks. Release them before quota admission
-        # or provider billing opens its own transaction and acquires write locks.
-        if step.operation.startswith("social.") and not plan.dry_run:
+        # Authorization holds planner and connection row locks. Release them before
+        # quota admission, provider billing or catalog refresh opens its own transaction.
+        if (step.operation.startswith("social.") or step.operation == "disk.list_folder") and not plan.dry_run:
             async with async_session_maker() as authorization, authorization.begin():
                 user, identity, payer, resources, required = await _authorize_step(
                     authorization, run, plan, step, outputs
@@ -333,20 +345,24 @@ async def _execute_step(claim, plan, methodology, step):
             if not legacy_digest and not isinstance(error, TaskStepUnavailable):
                 raise
             detail = _bounded_step_error(error)
+            failed_outcome = {"status": "unavailable", "error": detail}
+            if isinstance(error, TaskStepUnavailable) and error.coverage:
+                failed_outcome["sources"] = list(error.coverage)
             if step.on_failure != "continue_partial" and not legacy_digest:
-                # Persist the bounded cause before stopping, in its own
-                # transaction: the run UI shows this text instead of a bare
-                # "Ошибка", and a persistence failure must never mask the stop.
+                # Persist the bounded cause (and any per-source coverage already
+                # observed) before stopping, in its own transaction: the run UI
+                # shows this detail instead of a bare "Ошибка", and a persistence
+                # failure must never mask the stop.
                 try:
                     async with async_session_maker() as persist, persist.begin():
                         current = await _locked_run(persist, claim)
                         steps = dict((current.result or {}).get("steps", {}))
-                        steps[step.name] = {"status": "unavailable", "error": detail}
+                        steps[step.name] = failed_outcome
                         current.result = {**(current.result or {}), "steps": steps}
                 except Exception:  # noqa: BLE001 — the stop below is the outcome
                     pass
                 raise TaskRunStopped("task_step_unavailable") from None
-            outcome = {"status": "unavailable", "error": detail}
+            outcome = failed_outcome
         else:
             outcome = {"status": "previewed"} if output is None else {"status": "done", "count": output.count}
         # Fence the checkpoint and local writes with the same acquired generation.

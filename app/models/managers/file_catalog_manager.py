@@ -120,13 +120,21 @@ def _visible_paths(column, config):
     return and_(*conditions)
 
 
-def _cloud_policy(connection):
+CLOUD_DISK_PROVIDERS = {
+    "yandex_disk": ("oauth_token", frozenset({"unverified", "verified"})),
+    "mailru_cloud": ("webdav_password", frozenset({"verified"})),
+}
+
+
+def _cloud_policy(connection, *, provider: str | None = "yandex_disk"):
+    spec = CLOUD_DISK_PROVIDERS.get(connection.provider_id)
     if (
         not connection.is_active
-        or connection.state not in {"unverified", "verified"}
-        or connection.provider_id != "yandex_disk"
-        or connection.platform != "yandex_disk"
-        or connection.auth_method != "oauth_token"
+        or spec is None
+        or (provider is not None and connection.provider_id != provider)
+        or connection.platform != connection.provider_id
+        or connection.auth_method != spec[0]
+        or connection.state not in spec[1]
         or connection.schema_version != CATALOG_VERSION
         # Future local/company policy cannot silently enter this cloud catalog.
         or not isinstance(connection.config, dict)
@@ -144,11 +152,11 @@ def _cloud_policy(connection):
 
 
 @asynccontextmanager
-async def _owned(tenant_id, actor_id, connection_id):
+async def _owned(tenant_id, actor_id, connection_id, *, provider: str | None = "yandex_disk"):
     async with async_session_maker() as session, session.begin():
         await _authorize(session, tenant_id, actor_id, require_source_view=True)
         connection = await _connection(session, tenant_id, actor_id, connection_id)
-        policy, root = _cloud_policy(connection)
+        policy, root = _cloud_policy(connection, provider=provider)
         secret_present = await session.scalar(
             select(WorkspaceConnectionSecret.connection_id).where(
                 WorkspaceConnectionSecret.connection_id == connection.id,
@@ -227,9 +235,9 @@ class FileCatalogManager:
                 result.append({"id": row.id, "label": row.label, "root": root})
             return result
 
-    async def begin_page(self, *, tenant_id, actor_id, connection_id, folder):
+    async def begin_page(self, *, tenant_id, actor_id, connection_id, folder, provider: str = "yandex_disk"):
         """Authorize an internal read's context; this does not contact a provider."""
-        async with _owned(tenant_id, actor_id, connection_id) as (_, connection, policy, __):
+        async with _owned(tenant_id, actor_id, connection_id, provider=provider) as (_, connection, policy, __):
             try:
                 folder = _path(folder)
             except ValueError:
@@ -240,7 +248,18 @@ class FileCatalogManager:
                 tenant_id, actor_id, connection_id, folder, _policy_key(connection.config), datetime.now(timezone.utc)
             )
 
-    async def admit_page(self, *, tenant_id, actor_id, connection_id, ticket, page, _scan_claim=None):
+    async def admit_page(
+        self,
+        *,
+        tenant_id,
+        actor_id,
+        connection_id,
+        ticket,
+        page,
+        _scan_claim=None,
+        provider: str = "yandex_disk",
+        include_admitted: bool = False,
+    ):
         """Atomically admit one trusted metadata page; reconcile absence only on exhausted scan.
 
         DiskPage carries no stable ID/version/size. An unchanged replay updates
@@ -282,7 +301,12 @@ class FileCatalogManager:
                 prepared[path] = item
         except (ValueError, TypeError, AttributeError):
             raise CatalogInputError("invalid_page") from None
-        async with _owned(tenant_id, actor_id, connection_id) as (session, connection, policy, root_key):
+        async with _owned(tenant_id, actor_id, connection_id, provider=provider) as (
+            session,
+            connection,
+            policy,
+            root_key,
+        ):
             if _policy_key(connection.config) != ticket.policy_key or not policy.permits(
                 ticket.folder, FileOperation.LIST
             ):
@@ -406,6 +430,8 @@ class FileCatalogManager:
                         )
                     )
             result = {"created": created, "metadata_changed": changed}
+            if include_admitted:
+                result["admitted"] = len(prepared)
             if scan is not None:
                 if scan.traversal is not None:
                     scan.traversal, scan.next_offset, scan.state = advance_traversal(
@@ -509,7 +535,7 @@ class FileCatalogManager:
             raise CatalogInputError("invalid_query")
         if lifecycle is not None and lifecycle not in ("present", "missing", "stale"):
             raise CatalogInputError("invalid_query")
-        async with _owned(tenant_id, actor_id, connection_id) as (session, connection, _, root_key):
+        async with _owned(tenant_id, actor_id, connection_id, provider=None) as (session, connection, _, root_key):
             stmt = select(FileCatalogObject).where(
                 FileCatalogObject.tenant_id == tenant_id,
                 FileCatalogObject.connection_id == connection_id,
@@ -531,7 +557,7 @@ class FileCatalogManager:
     async def detail(self, *, tenant_id, actor_id, connection_id, object_id):
         if type(object_id) is not int or not 1 <= object_id <= 2_147_483_647:
             raise ConnectionDenied()
-        async with _owned(tenant_id, actor_id, connection_id) as (session, connection, _, root_key):
+        async with _owned(tenant_id, actor_id, connection_id, provider=None) as (session, connection, _, root_key):
             row = await session.scalar(
                 select(FileCatalogObject).where(
                     FileCatalogObject.tenant_id == tenant_id,

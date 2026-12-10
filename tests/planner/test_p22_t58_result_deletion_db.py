@@ -188,14 +188,16 @@ async def test_independent_retention_windows_and_default_no_activation(workspace
         session.add_all([recent, old])
         await session.flush()
         recent_id, old_id = recent.id, old.id
-    assert await prune_result_overrides(tenant_id=workspace.tenants[1].id, now=now) == {
-        "analytics_deleted": 0,
-        "raw_deleted": 0,
-    }
-    assert await prune_result_overrides(tenant_id=workspace.tenants[0].id, now=now) == {
-        "analytics_deleted": 1,
-        "raw_deleted": 1,
-    }
+    with workspace.scope(1):
+        assert await prune_result_overrides(tenant_id=workspace.tenants[1].id, now=now) == {
+            "analytics_deleted": 0,
+            "raw_deleted": 0,
+        }
+    with workspace.scope():
+        assert await prune_result_overrides(tenant_id=workspace.tenants[0].id, now=now) == {
+            "analytics_deleted": 1,
+            "raw_deleted": 1,
+        }
     async with async_session_maker() as session:
         assert await session.get(CollectedItem, own_id) is None
         assert await session.get(CollectedItem, foreign_id) is not None

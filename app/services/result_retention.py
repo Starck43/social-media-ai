@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, select
 
 from app.core.database import async_session_maker
+from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
 from app.models import AIAnalytics, BotAction, CollectedItem, Tenant
 
 
@@ -27,6 +28,11 @@ async def prune_result_overrides(*, tenant_id: int | None = None, now: datetime 
     shorten a workspace override. Bot-action evidence remains protected.
     Raw text embedded in a retained analysis belongs to that analysis's lifetime.
     """
+    if not is_bypass():
+        scoped_id = current_tenant_id()
+        if type(scoped_id) is not int or scoped_id <= 0 or tenant_id not in (None, scoped_id):
+            raise TenantContextError("Result retention requires a matching tenant or explicit bypass")
+        tenant_id = scoped_id
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         raise ValueError("retention_time_must_be_aware")

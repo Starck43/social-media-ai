@@ -41,7 +41,8 @@
 {% set selected_collaborators = values.getlist('collaborator_ids') if values.getlist is defined else (values.get('collaborator_ids') if values.get('collaborator_ids') is iterable and values.get('collaborator_ids') is not string else (collaborator_participants | map(attribute='user_id') | map('string') | list)) %}
 {% set req_edit = (request is defined and request.query_params.get('edit') == '1') or (edit_step | default('') == 'main') %}
 {% set req_manage = (request is defined and request.query_params.get('tab') == 'manage') or (edit_step | default('') == 'manage') %}
-{% set default_tab = 'edit' if (req_edit and not req_manage) else ('edit' if (is_new_assist and editable) else ('agent' if (is_new_assist and can_show_agent) else 'manage')) %}
+{% set req_results = (request is defined and request.query_params.get('tab') == 'results') or (edit_step | default('') == 'results') %}
+{% set default_tab = 'results' if (req_results and not is_new_assist) else ('edit' if (req_edit and not req_manage) else ('edit' if (is_new_assist and editable) else ('agent' if (is_new_assist and can_show_agent) else 'manage'))) %}
 {% set _emb_q = '?embedded=1' if embedded_editor else '' %}
 {% set _manage_return = '/web/tasks/' ~ task.id ~ ('?embedded=1&tab=manage' if embedded_editor else '?tab=manage') %}
 {% set _automation = automation | default({'platforms': {}, 'sources': [], 'scenarios': []}) %}
@@ -57,10 +58,12 @@
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/task-run-progress.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/task-run-modal.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/task-results.css') }}">
 <script src="{{ static_v('js/task-schedule.js') }}"></script>
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 <script defer src="{{ static_v('js/task-run-history.js') }}"></script>
 <script defer src="{{ static_v('js/task-run-modal.js') }}"></script>
+<script defer src="{{ static_v('js/task-results-modal.js') }}"></script>
 {% if 'open_task_chat' in actions.actions | map(attribute='reference') | list %}
 <link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
 {% endif %}
@@ -146,6 +149,13 @@
                     aria-selected="{{ 'true' if default_tab == 'edit' else 'false' }}">
                 {{ icon('edit' if editable else 'document') }}<span>{{ 'Редактировать' if editable else 'Обзор' }}</span>
             </button>
+            {% if not is_new_assist %}
+            <button type="button" role="tab" class="task-drawer-tab"
+                    data-hub-tab-btn="results"
+                    aria-selected="{{ 'true' if default_tab == 'results' else 'false' }}">
+                {{ icon('chart') }}<span>Результаты</span>
+            </button>
+            {% endif %}
             {% if is_new_assist and can_show_agent %}
             <button type="button" role="tab" class="task-drawer-tab"
                     data-hub-tab-btn="agent"
@@ -361,7 +371,6 @@
 
             {% if 'delete' in refs %}
             <div class="task-drawer-section task-drawer-section--danger" aria-labelledby="task-lifecycle-card">
-                <h3 id="task-lifecycle-card" class="task-drawer-section-label">Удаление задачи</h3>
                 <div class="task-drawer-lifecycle-actions">
 
                     {% if 'delete' in refs %}
@@ -555,6 +564,31 @@
                             <span>Сценарий анализа</span>
                             {{ popover_select('scenario_id', 'edit-task-scenario', edit_scenario_ns.options, edit_scenario_id, 'Только собрать публикации', allow_empty=false, label='Сценарий анализа') }}
                         </div>
+                        {% set _inline_sc_defaults = (_automation.get('scenario_defaults') or {}).get(edit_scenario_id, {}) %}
+                        {% set _inline_has_explicit = values.get('collection_details_present') == '1' or ('collection_content_types' in values) or ('collection_engagement_types' in values) or ('collection_content_types' in plan_values) or ('collection_engagement_types' in plan_values) %}
+                        {% set _inline_ct_raw = (values.get('collection_content_types') if 'collection_content_types' in values else plan_values.get('collection_content_types', [])) if _inline_has_explicit else (['comments'] if _inline_sc_defaults.get('comments') else []) %}
+                        {% if _inline_ct_raw is string %}{% set _inline_ct = [_inline_ct_raw] %}{% else %}{% set _inline_ct = _inline_ct_raw | list %}{% endif %}
+                        {% set _inline_et_raw = (values.get('collection_engagement_types') if 'collection_engagement_types' in values else plan_values.get('collection_engagement_types', [])) if _inline_has_explicit else ((['likes'] if _inline_sc_defaults.get('likes') else []) + (['reposts'] if _inline_sc_defaults.get('reposts') else [])) %}
+                        {% if _inline_et_raw is string %}{% set _inline_et = [_inline_et_raw] %}{% else %}{% set _inline_et = _inline_et_raw | list %}{% endif %}
+                        <fieldset class="task-editor-block" data-collection-details-box data-scenario-defaults='{{ (_automation.get("scenario_defaults") or {}) | tojson }}'>
+                            <legend class="task-editor-legend">Данные вовлечённости при сборе</legend>
+                            <input type="hidden" name="collection_details_present" value="1">
+                            <div class="task-editor-type-chips" role="group" aria-label="Данные вовлечённости при сборе">
+                                <label class="task-editor-type-chip">
+                                    <input type="checkbox" name="collection_content_types" value="comments" {% if 'comments' in _inline_ct %}checked{% endif %}>
+                                    <span>Комментарии</span>
+                                </label>
+                                <label class="task-editor-type-chip">
+                                    <input type="checkbox" name="collection_engagement_types" value="likes" {% if 'likes' in _inline_et %}checked{% endif %}>
+                                    <span>Лайки (участники)</span>
+                                </label>
+                                <label class="task-editor-type-chip">
+                                    <input type="checkbox" name="collection_engagement_types" value="reposts" {% if 'reposts' in _inline_et %}checked{% endif %}>
+                                    <span>Репосты (участники)</span>
+                                </label>
+                            </div>
+                            <p class="task-editor-meta">Подставляется автоматически из выбранного сценария. Если отключено, реакции и комментарии подгрузятся по клику на странице результатов.</p>
+                        </fieldset>
 
                         <fieldset class="task-editor-block">
                             <legend class="task-editor-legend">Платформы</legend>
@@ -731,6 +765,17 @@
         </div>
         {% endif %}
 
+        {% if not is_new_assist %}
+        <div class="task-drawer-pane" data-hub-tab-pane="results" {% if default_tab != 'results' %}hidden{% endif %}>
+            <div class="task-results-embedded" data-task-results-panel="/web/tasks/{{ task.id }}/results">
+                <p class="task-results-loading" role="status">
+                    <span class="task-results-spinner" aria-hidden="true"></span>
+                    <span>Загружаем выводы и публикации…</span>
+                </p>
+            </div>
+        </div>
+        {% endif %}
+
         {% if can_show_agent %}
         {% set _handoff_parts = [] %}
         {% if task.title and task.title not in ('Новая задача — уточнить с агентом', 'Новая задача') %}
@@ -775,6 +820,7 @@
 {% endwith %}
 {% endif %}
 {% if editable %}{% include "web/_task_editor_dialog.html" %}{% endif %}
+{% if not is_new_assist %}{% include "web/_results_media_lightbox.html" %}{% endif %}
 {% if embedded_editor %}
 {% set _active_receipt = (receipts | selectattr('live') | list | first) if receipts else none %}
 <aside class="task-run-embedded-footer"
@@ -799,7 +845,9 @@
         <p class="task-run-ef-detail" data-task-run-ef-detail hidden></p>
     </div>
     <div class="task-run-ef-actions">
-        <button type="button" class="ui-control task-run-ef-stop" data-task-run-ef-stop hidden>Прервать</button>
+        <button type="button" class="ui-control task-run-ef-stop" data-task-run-ef-stop hidden aria-label="Прервать" title="Прервать">
+            <svg class="task-run-ef-stop-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor"/></svg>
+        </button>
         <button type="button" class="ui-control task-run-ef-dismiss" data-task-run-ef-dismiss hidden aria-label="Скрыть панель выполнения">×</button>
     </div>
 </aside>

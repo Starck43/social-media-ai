@@ -288,6 +288,33 @@
         <span>Сценарий</span>
         {{ popover_select('scenario_id', 'wizard-scenario', scenario_ns.options, current_scenario_id, 'Только собрать публикации', allow_empty=false, label='Сценарий анализа') }}
     </div>
+    {% set _sc_defaults = (automation.get('scenario_defaults') or {}).get(current_scenario_id, {}) %}
+    {% set _has_explicit_details = values.get('collection_details_present') == '1' or ('collection_content_types' in values) or ('collection_engagement_types' in values) %}
+    {% set _raw_ct = (values.getlist('collection_content_types') if values.getlist is defined else values.get('collection_content_types')) if _has_explicit_details else (['comments'] if _sc_defaults.get('comments') else []) %}
+    {% if _raw_ct is string %}{% set _raw_ct = [_raw_ct] %}{% endif %}
+    {% set _selected_ct = _raw_ct or [] %}
+    {% set _raw_et = (values.getlist('collection_engagement_types') if values.getlist is defined else values.get('collection_engagement_types')) if _has_explicit_details else ((['likes'] if _sc_defaults.get('likes') else []) + (['reposts'] if _sc_defaults.get('reposts') else [])) %}
+    {% if _raw_et is string %}{% set _raw_et = [_raw_et] %}{% endif %}
+    {% set _selected_et = _raw_et or [] %}
+    <fieldset class="task-editor-block" data-collection-details-box data-scenario-defaults='{{ (automation.get("scenario_defaults") or {}) | tojson }}'>
+        <legend class="task-editor-legend">Данные вовлечённости при сборе</legend>
+        <input type="hidden" name="collection_details_present" value="1">
+        <div class="task-editor-type-chips" role="group" aria-label="Данные вовлечённости при сборе">
+            <label class="task-editor-type-chip">
+                <input type="checkbox" name="collection_content_types" value="comments" {% if 'comments' in _selected_ct %}checked{% endif %}>
+                <span>Комментарии</span>
+            </label>
+            <label class="task-editor-type-chip">
+                <input type="checkbox" name="collection_engagement_types" value="likes" {% if 'likes' in _selected_et %}checked{% endif %}>
+                <span>Лайки (участники)</span>
+            </label>
+            <label class="task-editor-type-chip">
+                <input type="checkbox" name="collection_engagement_types" value="reposts" {% if 'reposts' in _selected_et %}checked{% endif %}>
+                <span>Репосты (участники)</span>
+            </label>
+        </div>
+        <p class="task-editor-meta">Подставляется автоматически из выбранного сценария. Если отключено, реакции и комментарии подгрузятся по клику на странице результатов.</p>
+    </fieldset>
     {% if automation.can_create_scenario %}
     <details class="task-editor-description-field" {% if values.get('scenario_name') or values.get('scenario_prompt') %}open{% endif %}>
         <summary>Создать сценарий</summary>

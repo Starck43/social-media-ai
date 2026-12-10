@@ -3,7 +3,7 @@
 import json
 from contextlib import nullcontext
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.models import CollectedItem, Source
@@ -141,10 +141,14 @@ async def _read_sources(session, context, step, inputs, resources, *, derived=No
             from datetime import datetime, time, timedelta, timezone
 
             start, end = date_window(window, context.effective_at)
-            query = query.where(
+            in_window = and_(
                 CollectedItem.published_at >= datetime.combine(start, time.min, tzinfo=timezone.utc),
                 CollectedItem.published_at < datetime.combine(end + timedelta(days=1), time.min, tzinfo=timezone.utc),
             )
+            if step.operation == "social.collect":
+                query = query.where(or_(CollectedItem.content_type == "comment", in_window))
+            else:
+                query = query.where(in_window)
         query = query.order_by(CollectedItem.id)
         if step.operation == "social.cached":
             query = query.limit(parameters.collection.limit if parameters is not None else step.max_items or 100)

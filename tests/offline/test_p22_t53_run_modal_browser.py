@@ -325,7 +325,9 @@ def test_embedded_drawer_uses_minimalist_footer_instead_of_nested_modal(browser)
         '<div class="task-run-ef-track" data-task-run-ef-track data-stages="1"><div class="task-run-ef-fill" data-task-run-ef-fill></div></div>'
         '<p class="task-run-ef-detail" data-task-run-ef-detail hidden></p></div>'
         '<div class="task-run-ef-actions">'
-        '<button type="button" data-task-run-ef-stop hidden>Прервать</button>'
+        '<button type="button" data-task-run-ef-stop hidden aria-label="Прервать" title="Прервать">'
+        '<svg class="task-run-ef-stop-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">'
+        '<rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor"/></svg></button>'
         '<button type="button" data-task-run-ef-dismiss hidden>×</button>'
         "</div></aside>" + env.get_template("web/_task_run_modal.html").render(embedded_editor=True) + "</body>"
     )
@@ -384,6 +386,7 @@ def test_embedded_drawer_uses_minimalist_footer_instead_of_nested_modal(browser)
     assert p.locator("[data-task-run-footer]").is_visible()
     assert p.locator("[data-task-run-ef-pct]").inner_text() == "75%"
     assert p.locator("[data-task-run-ef-track]").get_attribute("data-stages") == "2"
+    assert p.locator("[data-task-run-ef-stop] svg").count() == 1
     p.get_by_role("button", name="Прервать").click()
     p.wait_for_function(
         "window.cancelled === true && document.querySelector('[data-task-run-ef-title]').textContent.includes('остановлена')"

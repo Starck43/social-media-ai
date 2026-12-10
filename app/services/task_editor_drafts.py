@@ -34,6 +34,7 @@ def draft_payload(content) -> dict:
 FIELDS = frozenset("""
     search_everywhere source_types task_type platform platforms source_ids queries queries_match city city_id
     window_type rolling_days start_date end_date scenario_name scenario_prompt scenario_id
+    collection_details_present collection_content_types collection_engagement_types
     schedule_type schedule_time schedule_cron cron_expr schedule_timezone digest_period usernames last_error
     """.split())
 
@@ -68,6 +69,10 @@ def clean_fields(form):
             raw_fields["source_types"] = form.getlist("source_types")
         if "platforms" in form:
             raw_fields["platforms"] = form.getlist("platforms")
+        if "collection_content_types" in form:
+            raw_fields["collection_content_types"] = form.getlist("collection_content_types")
+        if "collection_engagement_types" in form:
+            raw_fields["collection_engagement_types"] = form.getlist("collection_engagement_types")
     fields: dict[str, str | list[str]] = {}
     for key, value in raw_fields.items():
         if value is None:

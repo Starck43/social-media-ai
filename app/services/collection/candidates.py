@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Iterable, Mapping
 
+from app.services.ai.analysis_render import safe_original_url
 from app.services.collection.pages import Candidate, Page
 from app.services.monitoring.selection import SelectionScope, eligible_posts
 
@@ -44,6 +45,7 @@ class CandidateExpansion:
     """Discovered identities plus the evidence of what the caps hid."""
 
     items: list[Mapping[str, Any]] = field(default_factory=list)
+    by_post: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     by_lane: dict[str, int] = field(default_factory=dict)
     fetched: int = 0
     duplicates: int = 0
@@ -82,16 +84,21 @@ async def expand_candidates(
     *,
     budget: CandidateBudget,
     scope: SelectionScope | None = None,
+    collect_per_post: bool = False,
+    per_post_limit: int = 100,
 ) -> CandidateExpansion:
     """Read every engagement lane for the eligible posts, capped once.
 
     The budget is shared by all lanes, so the cap is a property of the task and
     not of an arbitrary lane order. A candidate already seen in this run keeps
     its first evidence; a provider failure is counted per post and never stops
-    the remaining lanes.
+    the remaining lanes. When ``collect_per_post`` is enabled, per-post actor
+    lists are also collected up to ``per_post_limit`` per post regardless of
+    cross-post candidate deduplication.
     """
     result = CandidateExpansion()
     seen: dict[tuple[str, str, str], int] = {}
+    seen_per_post: dict[str, set[tuple[str, str]]] = {}
     remaining = budget.limit
     parents = eligible_posts(posts, scope)
     error_codes: list[str] = []
@@ -99,13 +106,18 @@ async def expand_candidates(
     for lane, fetch in lanes:
         result.by_lane.setdefault(lane, 0)
         for post in parents:
-            if remaining <= 0:
-                _warn(result, LIMIT_REACHED)
-                break
+            post_ext = str(post.get("external_id") or "") if isinstance(post, Mapping) else ""
+            post_remaining = per_post_limit if collect_per_post else remaining
+            if post_remaining <= 0:
+                if not collect_per_post:
+                    _warn(result, LIMIT_REACHED)
+                    break
+                continue
             cursor: str | None = None
-            while remaining > 0:
+            while post_remaining > 0:
+                fetch_limit = min(post_remaining, max(remaining, 1)) if not collect_per_post else post_remaining
                 try:
-                    page = await fetch(post, remaining, cursor)
+                    page = await fetch(post, fetch_limit, cursor)
                 except Exception as error:  # noqa: BLE001 — one lane never fails the collection
                     result.errors += 1
                     error_codes.append(str(getattr(error, "code", FETCH_FAILED)))
@@ -118,21 +130,46 @@ async def expand_candidates(
                         continue
                     result.fetched += 1
                     result.by_lane[lane] = result.by_lane.get(lane, 0) + 1
+                    if collect_per_post and post_ext:
+                        post_seen = seen_per_post.setdefault(post_ext, set())
+                        post_list = result.by_post.setdefault(post_ext, [])
+                        if (lane, identity[2]) not in post_seen and len(post_list) < per_post_limit:
+                            post_seen.add((lane, identity[2]))
+                            raw_name = item.get("name")
+                            clean_name = (
+                                " ".join(raw_name.split())[:120]
+                                if isinstance(raw_name, str) and raw_name.strip()
+                                else identity[2]
+                            )
+                            post_list.append(
+                                {
+                                    "external_id": identity[2],
+                                    "name": clean_name,
+                                    "url": safe_original_url(item.get("url")),
+                                    "lane": lane,
+                                    "label": "Репост" if lane == "reposts" else "Нравится",
+                                }
+                            )
+                        post_remaining -= 1
                     if identity in seen:
                         result.duplicates += 1
                         continue
                     if remaining <= 0:
                         _warn(result, LIMIT_REACHED)
-                        break
+                        if not collect_per_post:
+                            break
+                        continue
                     seen[identity] = len(result.items)
                     result.items.append(_candidate(item, lane, post))
                     remaining -= 1
+                    if not collect_per_post:
+                        post_remaining = remaining
                 if remaining <= 0 and getattr(page, "next_cursor", None) is not None:
                     _warn(result, LIMIT_REACHED)
                 cursor = getattr(page, "next_cursor", None)
                 if cursor is None or not items:
                     break
-        if remaining <= 0:
+        if not collect_per_post and remaining <= 0:
             break
 
     result.error_codes = tuple(dict.fromkeys(error_codes))

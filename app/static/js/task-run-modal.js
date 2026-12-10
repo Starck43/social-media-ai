@@ -163,7 +163,9 @@
             const showStop = Boolean(!data.terminal && watched.cancelUrl && watched.canCancel !== false);
             efStop.hidden = !showStop;
             efStop.disabled = Boolean(watched.cancelling);
-            efStop.textContent = watched.cancelling ? "Прерываем…" : "Прервать";
+            const stopLabel = watched.cancelling ? "Прерываем…" : "Прервать";
+            efStop.setAttribute("aria-label", stopLabel);
+            efStop.title = stopLabel;
         }
         if (efDismiss) efDismiss.hidden = !data.terminal;
     }

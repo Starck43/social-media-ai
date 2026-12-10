@@ -293,10 +293,13 @@ body[data-embedded="1"].has-task-run-footer .shell-content { padding-bottom: 5.5
     gap: 6px;
 }
 .task-run-ef-stop {
-    min-height: 28px;
-    padding: 3px 10px;
-    font-size: 12px;
-    font-weight: 600;
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    padding: 0;
+    display: inline-grid;
+    place-items: center;
+    border-radius: 9px;
 }
 .task-run-ef-dismiss {
     min-height: 28px;

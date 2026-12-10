@@ -139,6 +139,11 @@
                         sendHandoff();
                     }
                 }
+            } else if (active && tabName === "results") {
+                const panel = pane.querySelector("[data-task-results-panel]");
+                if (panel) {
+                    panel.dispatchEvent(new CustomEvent("task-results:load", { bubbles: true }));
+                }
             }
         });
     }
@@ -185,12 +190,38 @@
 
     }
 
+    function syncCollectionDetailsFromScenario(container, scenarioId) {
+        const box = container?.querySelector("[data-collection-details-box]");
+        if (!box) return;
+        let defaultsMap = {};
+        try {
+            defaultsMap = JSON.parse(box.dataset.scenarioDefaults || "{}");
+        } catch (_) {
+            defaultsMap = {};
+        }
+        const defaults = defaultsMap[String(scenarioId || "")] || {};
+        const commentsBox = box.querySelector('input[name="collection_content_types"][value="comments"]');
+        const likesBox = box.querySelector('input[name="collection_engagement_types"][value="likes"]');
+        const repostsBox = box.querySelector('input[name="collection_engagement_types"][value="reposts"]');
+        if (commentsBox) commentsBox.checked = Boolean(defaults.comments);
+        if (likesBox) likesBox.checked = Boolean(defaults.likes);
+        if (repostsBox) repostsBox.checked = Boolean(defaults.reposts);
+    }
+
     const inlinePlanBox = document.querySelector("[data-inline-plan-editor]");
     if (inlinePlanBox) {
         syncInlinePlanEditor(inlinePlanBox);
-        inlinePlanBox.addEventListener("change", () => syncInlinePlanEditor(inlinePlanBox));
+        inlinePlanBox.addEventListener("change", (event) => {
+            if (event.target?.name === "scenario_id") {
+                syncCollectionDetailsFromScenario(inlinePlanBox, event.target.value);
+            }
+            syncInlinePlanEditor(inlinePlanBox);
+        });
         inlinePlanBox.addEventListener("input", (event) => {
-            if (event.target?.name === "scenario_id") syncInlinePlanEditor(inlinePlanBox);
+            if (event.target?.name === "scenario_id") {
+                syncCollectionDetailsFromScenario(inlinePlanBox, event.target.value);
+                syncInlinePlanEditor(inlinePlanBox);
+            }
         });
     }
 
@@ -200,6 +231,8 @@
         const hash = window.location.hash;
         if (params.get("tab") === "agent" || hash === "#task-chat") {
             selectHubTab(drawerRoot, "agent");
+        } else if (params.get("tab") === "results") {
+            selectHubTab(drawerRoot, "results");
         } else if (params.get("tab") === "manage") {
             selectHubTab(drawerRoot, "manage");
         } else if (params.get("edit") === "1" || hash === "#task-editor-summary") {

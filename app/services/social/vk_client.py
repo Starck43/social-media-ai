@@ -115,9 +115,14 @@ class VKClient(BaseClient):
             if code in {6, 9, 29}:
                 return {"error": {"error_code": code, "error_msg": "rate_limited"}}
             # Provider descriptions can echo a token; only fixed codes may escape.
-            reason = {5: "authorization", 7: "permission", 15: "access", 6: "rate_limit", 1051: "profile"}.get(
-                code, "provider"
-            )
+            reason = {
+                5: "authorization",
+                7: "permission",
+                15: "access",
+                6: "rate_limit",
+                212: "comments_denied",
+                1051: "profile",
+            }.get(code, "provider")
             raise VKSelectedRequestError("vk_selected_" + reason + "_error")
         return response
 

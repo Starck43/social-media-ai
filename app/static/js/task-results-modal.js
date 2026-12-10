@@ -2,7 +2,7 @@
     const modal = document.querySelector("[data-task-results-modal]");
     const modalBody = modal ? modal.querySelector("[data-task-results-modal-body]") : null;
     const modalTitle = modal ? modal.querySelector("[data-task-results-modal-title]") : null;
-    const modalEditBtn = modal ? modal.querySelector("[data-results-modal-edit]") : null;
+    const modalEditLink = modal ? modal.querySelector("[data-results-modal-edit]") : null;
     const modalCardLink = modal ? modal.querySelector("[data-results-modal-card]") : null;
     const modalCloseBtn = modal ? modal.querySelector("[data-results-modal-close]") : null;
 
@@ -15,8 +15,6 @@
 
     let opener = null;
     let activeController = null;
-    let currentEditHref = "";
-    let currentEditTitle = "";
     let galleryItems = [];
     let galleryIndex = 0;
 
@@ -33,8 +31,8 @@
         return p;
     }
 
-    function renderError(message, fallbackHref) {
-        if (!modalBody) return;
+    function renderResultsError(container, message, fallbackHref) {
+        if (!container) return;
         const box = document.createElement("div");
         box.className = "task-results-error";
         box.setAttribute("role", "alert");
@@ -48,7 +46,34 @@
             link.textContent = "Открыть страницу результатов";
             box.append(link);
         }
-        modalBody.replaceChildren(box);
+        container.replaceChildren(box);
+    }
+
+    async function loadResultsPartial(container, resultsUrl, { signal, onLoaded } = {}) {
+        if (!container || !resultsUrl) return false;
+        container.replaceChildren(loadingMarkup());
+        const targetUrl = new URL(resultsUrl, window.location.origin);
+        targetUrl.searchParams.set("partial", "1");
+
+        try {
+            const response = await fetch(targetUrl.href, {
+                headers: { Accept: "text/html" },
+                signal,
+            });
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+            const html = await response.text();
+            container.innerHTML = html;
+            if (typeof onLoaded === "function") {
+                onLoaded();
+            }
+            return true;
+        } catch (err) {
+            if (err && err.name === "AbortError") return false;
+            renderResultsError(container, "Не удалось загрузить результаты задачи.", resultsUrl);
+            return false;
+        }
     }
 
     function syncModalHeaderFromView(fallbackTitle, fallbackEditHref, fallbackCardHref) {
@@ -58,10 +83,11 @@
         const resolvedCardHref = view?.getAttribute("data-results-card-href") || fallbackCardHref || "/web/tasks";
 
         if (modalTitle) modalTitle.textContent = resolvedTitle;
-        currentEditHref = resolvedEditHref;
-        currentEditTitle = resolvedTitle;
-        if (modalEditBtn) {
-            modalEditBtn.hidden = !resolvedEditHref;
+        if (modalEditLink) {
+            modalEditLink.hidden = !resolvedEditHref;
+            if (resolvedEditHref) {
+                modalEditLink.href = resolvedEditHref;
+            }
         }
         if (modalCardLink) {
             modalCardLink.href = resolvedCardHref;
@@ -74,29 +100,48 @@
             activeController.abort();
         }
         activeController = new AbortController();
-        modalBody.replaceChildren(loadingMarkup());
-        const targetUrl = new URL(resultsUrl, window.location.origin);
-        targetUrl.searchParams.set("partial", "1");
-
         try {
-            const response = await fetch(targetUrl.href, {
-                headers: { Accept: "text/html" },
+            await loadResultsPartial(modalBody, resultsUrl, {
                 signal: activeController.signal,
+                onLoaded: () => {
+                    syncModalHeaderFromView(title, editHref, cardHref);
+                    modalBody.scrollTop = 0;
+                },
             });
-            if (!response.ok) {
-                throw new Error(`HTTP ${response.status}`);
-            }
-            const html = await response.text();
-            modalBody.innerHTML = html;
-            syncModalHeaderFromView(title, editHref, cardHref);
-            modalBody.scrollTop = 0;
-        } catch (err) {
-            if (err && err.name === "AbortError") return;
-            renderError("Не удалось загрузить результаты задачи.", resultsUrl);
         } finally {
             activeController = null;
         }
     }
+
+    async function loadEmbeddedResultsPanel(panel, { force = false } = {}) {
+        if (!panel) return;
+        const resultsUrl = panel.getAttribute("data-task-results-panel");
+        if (!resultsUrl) return;
+        const state = panel.dataset.resultsState || "";
+        if (state === "loading" || (!force && state === "loaded")) return;
+        panel.dataset.resultsState = "loading";
+        const ok = await loadResultsPartial(panel, resultsUrl, {
+            onLoaded: () => {
+                panel.dataset.resultsState = "loaded";
+            },
+        });
+        if (!ok) {
+            panel.dataset.resultsState = "error";
+        }
+    }
+
+    document.addEventListener("task-results:load", (event) => {
+        const panel = event.target?.closest?.("[data-task-results-panel]") || document.querySelector("[data-task-results-panel]");
+        if (panel) {
+            loadEmbeddedResultsPanel(panel);
+        }
+    });
+
+    document.querySelectorAll("[data-task-results-panel]").forEach((panel) => {
+        if (!panel.closest("[hidden]")) {
+            loadEmbeddedResultsPanel(panel);
+        }
+    });
 
     function openResultsModal(resultsUrl, options = {}, triggerEl = null) {
         if (!modal || typeof modal.showModal !== "function") {
@@ -199,7 +244,13 @@
             if (excerpt) excerpt.classList.toggle("hidden", !expanded);
             if (full) full.classList.toggle("hidden", expanded);
             postToggle.setAttribute("aria-expanded", expanded ? "false" : "true");
-            postToggle.textContent = expanded ? "Показать все" : "Свернуть";
+            const toggleLabel = postToggle.querySelector(".task-result-post-toggle-label");
+            const toggleText = expanded ? "Показать все" : "Свернуть";
+            if (toggleLabel) {
+                toggleLabel.textContent = toggleText;
+            } else {
+                postToggle.textContent = toggleText;
+            }
             return;
         }
 
@@ -211,8 +262,68 @@
                 lightboxBtn.getAttribute("data-lightbox-group"),
                 lightboxBtn
             );
+            return;
+        }
+
+        const retryBtn = event.target.closest("[data-lazy-engagement-retry]");
+        if (retryBtn) {
+            event.preventDefault();
+            const details = retryBtn.closest("details[data-lazy-engagement-url]");
+            if (details) {
+                details.dataset.lazyState = "";
+                loadLazyEngagement(details);
+            }
         }
     });
+
+    async function loadLazyEngagement(details) {
+        if (!details) return;
+        const url = details.getAttribute("data-lazy-engagement-url");
+        const body = details.querySelector("[data-lazy-engagement-body]");
+        if (!url || !body) return;
+        const state = details.dataset.lazyState || "";
+        if (state === "loading" || state === "loaded") return;
+
+        details.dataset.lazyState = "loading";
+        const loadingP = document.createElement("p");
+        loadingP.setAttribute("role", "status");
+        loadingP.textContent = "Загружаем из VK…";
+        body.replaceChildren(loadingP);
+
+        try {
+            const response = await fetch(url, { headers: { Accept: "text/html" } });
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+            body.innerHTML = await response.text();
+            details.dataset.lazyState = "loaded";
+        } catch (_) {
+            details.dataset.lazyState = "error";
+            const errorP = document.createElement("p");
+            errorP.textContent = "Не удалось загрузить данные из VK.";
+            const retry = document.createElement("button");
+            retry.type = "button";
+            retry.className = "ui-control";
+            retry.setAttribute("data-lazy-engagement-retry", "");
+            retry.textContent = "Повторить";
+            body.replaceChildren(errorP, retry);
+        }
+    }
+
+    document.addEventListener(
+        "toggle",
+        (event) => {
+            const details = event.target;
+            if (
+                details instanceof HTMLDetailsElement &&
+                details.open &&
+                details.hasAttribute("data-lazy-engagement-url")
+            ) {
+                loadLazyEngagement(details);
+            }
+        },
+        true
+    );
 
     document.addEventListener("submit", async (event) => {
         const form = event.target.closest("[data-task-results-delete]");
@@ -241,21 +352,6 @@
 
     if (modalCloseBtn) {
         modalCloseBtn.addEventListener("click", closeResultsModal);
-    }
-
-    if (modalEditBtn) {
-        modalEditBtn.addEventListener("click", () => {
-            if (!currentEditHref) return;
-            const href = currentEditHref;
-            const title = currentEditTitle;
-            const prevOpener = opener;
-            closeResultsModal();
-            document.dispatchEvent(
-                new CustomEvent("task-editor:open", {
-                    detail: { href, title, trigger: prevOpener },
-                })
-            );
-        });
     }
 
     if (modal) {

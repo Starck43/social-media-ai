@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 
 from app.core.database import async_session_maker
 from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
@@ -38,7 +38,10 @@ async def prune_result_overrides(*, tenant_id: int | None = None, now: datetime 
         raise ValueError("retention_time_must_be_aware")
     counts = {"analytics_deleted": 0, "raw_deleted": 0}
     async with async_session_maker() as session, session.begin():
-        query = select(Tenant).where(Tenant.is_active.is_(True))
+        query = select(Tenant).where(
+            Tenant.is_active.is_(True),
+            or_(Tenant.analysis_retention_days.is_not(None), Tenant.raw_retention_days.is_not(None)),
+        )
         if tenant_id is not None:
             query = query.where(Tenant.id == tenant_id)
         tenants = list(await session.scalars(query))

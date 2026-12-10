@@ -211,3 +211,119 @@ async def test_retention_validation():
     for value in ("0", "-1", "3651", "1.5", "1e2", "abc", "١"):
         with pytest.raises(ValueError):
             retention_days(value)
+
+
+async def test_settings_persist_windows_and_reject_csrf_and_nonmanager(workspace):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    from app.admin.csrf import CSRFTokenManager
+    from app.core.access_catalog import workspace_grants
+    from app.models import TenantUser
+    from app.web.perms import WebPerms
+    from app.web.settings import retention_update
+
+    tenant_id = workspace.tenants[0].id
+    async with async_session_maker() as session:
+        membership = await session.scalar(
+            select(TenantUser).where(TenantUser.tenant_id == tenant_id, TenantUser.user_id == workspace.user.id)
+        )
+    csrf = CSRFTokenManager("synthetic-csrf-secret")
+    request = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/web/settings/retention",
+            "headers": [],
+            "session": {},
+            "app": SimpleNamespace(state=SimpleNamespace(csrf_manager=csrf)),
+        }
+    )
+    request.state.tenant_id = tenant_id
+    request.state.web_user = workspace.user
+    request.state.web_perms = WebPerms(workspace.user, [membership], tenant_id, workspace_grants("owner"))
+    with workspace.scope():
+        with pytest.raises(HTTPException) as error:
+            await retention_update(request, analysis_days="45", raw_days="60", token="invalid", tenant_id=None)
+        assert error.value.status_code == 403
+        response = await retention_update(
+            request, analysis_days="45", raw_days="60", token=csrf.generate_token(), tenant_id=None
+        )
+        assert response.status_code == 303
+        async with async_session_maker() as session:
+            saved = await session.get(Tenant, tenant_id)
+            assert (saved.analysis_retention_days, saved.raw_retention_days) == (45, 60)
+        response = await retention_update(
+            request, analysis_days="0", raw_days="7", token=csrf.generate_token(), tenant_id=None
+        )
+        async with async_session_maker() as session:
+            saved = await session.get(Tenant, tenant_id)
+            assert (saved.analysis_retention_days, saved.raw_retention_days) == (45, 60)
+        request.state.web_perms = WebPerms(workspace.user, [], tenant_id, frozenset())
+        response = await retention_update(
+            request, analysis_days="1", raw_days="1", token=csrf.generate_token(), tenant_id=None
+        )
+        assert response.status_code == 302
+        async with async_session_maker() as session:
+            saved = await session.get(Tenant, tenant_id)
+            assert (saved.analysis_retention_days, saved.raw_retention_days) == (45, 60)
+
+
+async def test_retention_requires_scope(workspace):
+    from app.core.tenant_context import TenantContextError
+
+    with pytest.raises(TenantContextError):
+        await prune_result_overrides()
+    with workspace.scope():
+        with pytest.raises(TenantContextError):
+            await prune_result_overrides(tenant_id=workspace.tenants[1].id)
+
+
+async def test_delete_route_requires_csrf_confirmation_and_refreshes_results(workspace, vk_sources, monkeypatch):
+    from types import SimpleNamespace
+    from urllib.parse import urlencode
+
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    from app.admin.csrf import CSRFTokenManager
+    from app.web.task_surface import task_results_delete
+
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", False)
+    source_id, _ = vk_sources
+    raw_id = await _raw(workspace.tenants[0].id, source_id)
+    task_id = await _task(workspace, source_id)
+    await _run(workspace, task_id, source_id, raw_id)
+    csrf = CSRFTokenManager("synthetic-csrf-secret")
+
+    def request_form(**data):
+        async def receive():
+            return {"type": "http.request", "body": urlencode(data).encode(), "more_body": False}
+
+        return Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": f"/web/tasks/{task_id}/results/delete",
+                "headers": [(b"content-type", b"application/x-www-form-urlencoded"), (b"accept", b"application/json")],
+                "app": SimpleNamespace(state=SimpleNamespace(csrf_manager=csrf)),
+            },
+            receive,
+        )
+
+    with workspace.scope():
+        for data, status in [
+            ({"_csrf": "invalid", "kind": "collected", "confirm": "yes"}, 403),
+            ({"_csrf": csrf.generate_token(), "kind": "collected"}, 400),
+        ]:
+            with pytest.raises(HTTPException) as error:
+                await task_results_delete(request_form(**data), task_id)
+            assert error.value.status_code == status
+            assert (await task_results_payload(task_id))["collected_items"]
+        response = await task_results_delete(
+            request_form(_csrf=csrf.generate_token(), kind="collected", confirm="yes"), task_id
+        )
+        assert response.status_code == 200
+        assert not (await task_results_payload(task_id))["collected_items"]

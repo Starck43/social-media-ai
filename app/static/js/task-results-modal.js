@@ -229,6 +229,7 @@
                 headers: { Accept: "application/json" },
             });
             if (!response.ok) throw new Error("delete_failed");
+            if (!modal.open || !form.isConnected || !modal.contains(form)) return;
             const view = form.closest("[data-task-results-view]");
             const href = `/web/tasks/${view.dataset.resultsTaskId}/results`;
             await loadResultsIntoModal(href);

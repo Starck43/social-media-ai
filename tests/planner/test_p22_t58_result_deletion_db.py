@@ -58,9 +58,9 @@ async def _task(workspace, source_id, *, analysis=False):
     return task.id
 
 
-async def _run(workspace, task_id, source_id, result_id, *, kind="collected"):
+async def _run(workspace, task_id, source_id, result_id, *, kind="collected", admitted=None):
     with workspace.scope():
-        run = await api.run_task(task_id, f"delete-{task_id}")
+        run = admitted or await api.run_task(task_id, f"delete-{task_id}")
     async with async_session_maker() as session, session.begin():
         job = await session.get(Job, run.job_id, with_for_update=True)
         job.status = "done"
@@ -94,10 +94,12 @@ async def test_collect_delete_removes_content_but_preserves_history_and_other_te
 ):
     monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", False)
     source_id, foreign_source = vk_sources
-    own_id = await _raw(workspace.tenants[0].id, source_id)
     foreign_id = await _raw(workspace.tenants[1].id, foreign_source)
     task_id = await _task(workspace, source_id)
-    run_id = await _run(workspace, task_id, source_id, own_id)
+    with workspace.scope():
+        admitted = await api.run_task(task_id, "owned-collection")
+    own_id = await _raw(workspace.tenants[0].id, source_id, run_id=admitted.job_id)
+    run_id = await _run(workspace, task_id, source_id, own_id, admitted=admitted)
     with workspace.scope():
         assert (await task_results_payload(task_id))["collected_items"]
         counts = await delete_task_results(task_id, "collected")
@@ -128,18 +130,26 @@ async def test_analysis_deletion_preserves_raw_and_refuses_raw_action(workspace,
     monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", False)
     source_id, _ = vk_sources
     raw_id = await _raw(workspace.tenants[0].id, source_id)
-    async with async_session_maker() as session, session.begin():
-        row = AIAnalytics(
-            tenant_id=workspace.tenants[0].id,
-            source_id=source_id,
-            analysis_fingerprint="deletion",
-            summary_data={"analysis_summary": "Conclusion"},
-        )
-        session.add(row)
-        await session.flush()
-        result_id = row.id
     task_id = await _task(workspace, source_id, analysis=True)
-    await _run(workspace, task_id, source_id, result_id, kind="analysis")
+    with workspace.scope():
+        admitted = await api.run_task(task_id, "owned-analysis")
+        from app.models import Source
+        from app.services.ai.analyzer import AIAnalyzer
+
+        source = await Source.objects.get(id=source_id)
+        row = await AIAnalyzer()._save_analysis(
+            analysis_results={"text_analysis": {"parsed": {"is_meaningful": True, "analysis_summary": "Conclusion"}}},
+            unified_summary={"analysis_summary": "Conclusion"},
+            source=source,
+            content_stats={},
+            platform_name="vk",
+            analysis_fingerprint="deletion",
+            producer_job_id=admitted.job_id,
+        )
+        assert row is not None
+        assert row.producer_job_id == admitted.job_id
+        result_id = row.id
+    await _run(workspace, task_id, source_id, result_id, kind="analysis", admitted=admitted)
     with workspace.scope():
         with pytest.raises(ValueError, match="collection_only_required"):
             await delete_task_results(task_id, "collected")
@@ -327,3 +337,66 @@ async def test_delete_route_requires_csrf_confirmation_and_refreshes_results(wor
         )
         assert response.status_code == 200
         assert not (await task_results_payload(task_id))["collected_items"]
+
+
+@pytest.mark.parametrize("kind", ["collected", "analysis"])
+async def test_unattributed_source_content_is_detached_not_reclaimed(workspace, vk_sources, monkeypatch, kind):
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", False)
+    source_id, _ = vk_sources
+    if kind == "collected":
+        result_id = await _raw(workspace.tenants[0].id, source_id)
+        model = CollectedItem
+    else:
+        model = AIAnalytics
+        with workspace.scope():
+            row = await AIAnalytics.objects.create(
+                source_id=source_id, summary_data={}, analysis_fingerprint="historical"
+            )
+            assert row.producer_job_id is None
+            result_id = row.id
+    task_id = await _task(workspace, source_id, analysis=kind == "analysis")
+    await _run(workspace, task_id, source_id, result_id, kind=kind)
+    with workspace.scope():
+        assert await delete_task_results(task_id, kind) == {"removed": 1, "deleted": 0, "retained_shared": 1}
+        view = await task_results_payload(task_id)
+        assert not view["collected_items" if kind == "collected" else "conclusions"]
+    async with async_session_maker() as session:
+        assert await session.get(model, result_id) is not None
+
+
+async def test_analysis_provenance_never_claims_reused_or_shared_rows(workspace, vk_sources):
+    source_id, _ = vk_sources
+    with workspace.scope():
+        original = await AIAnalytics.objects.create(source_id=source_id, summary_data={}, _producer_job_id=10101)
+        assert original.producer_job_id == 10101
+        same = await AIAnalytics.objects.update_by_id(original.id, summary_data={"same": True}, _producer_job_id=10101)
+        assert same.producer_job_id == 10101
+        shared = await AIAnalytics.objects.update_by_id(
+            original.id, summary_data={"other": True}, _producer_job_id=20202
+        )
+        assert shared.producer_job_id is None
+        reused = await AIAnalytics.objects.update_by_id(original.id, summary_data={}, _producer_job_id=10101)
+        assert reused.producer_job_id is None
+        with pytest.raises(ValueError, match="server-managed"):
+            await AIAnalytics.objects.update_by_id(original.id, producer_job_id=10101)
+
+
+async def test_compacted_other_task_reference_cannot_make_source_content_exclusive(workspace, vk_sources, monkeypatch):
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", False)
+    source_id, _ = vk_sources
+    first = await _task(workspace, source_id)
+    with workspace.scope():
+        admitted = await api.run_task(first, "source-owner")
+    raw_id = await _raw(workspace.tenants[0].id, source_id, run_id=admitted.job_id)
+    await _run(workspace, first, source_id, raw_id, admitted=admitted)
+    other = await _task(workspace, source_id)
+    other_run = await _run(workspace, other, source_id, raw_id)
+    async with async_session_maker() as session, session.begin():
+        compacted = await session.get(TaskRun, other_run)
+        compacted.result = {"history_expired": True}
+        compacted.admitted_inputs_encrypted = ""
+    with workspace.scope():
+        result = await delete_task_results(first, "collected")
+        assert result == {"removed": 1, "deleted": 0, "retained_shared": 1}
+    async with async_session_maker() as session:
+        assert await session.get(CollectedItem, raw_id) is not None

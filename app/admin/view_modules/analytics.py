@@ -67,6 +67,7 @@ class AIAnalyticsAdmin(BaseAdmin, model=AIAnalytics):
     # summary_data is rendered by the custom detail template; the metrics and keys
     # below are filled in by the analyzer and must not be hand-edited.
     form_excluded_columns = [
+        "producer_job_id",
         "summary_data",
         "content_hash",
         "topic_chain_id",
@@ -77,6 +78,12 @@ class AIAnalyticsAdmin(BaseAdmin, model=AIAnalytics):
         "parent_analysis_id",
         "children",
     ] + BaseAdmin.form_excluded_columns
+
+    async def on_model_change(self, data, model, is_created, request=None):
+        data.pop("producer_job_id", None)
+        model.producer_job_id = None
+        await super().on_model_change(data, model, is_created, request)
+
     form_widget_args = {
         "analysis_date": {
             "readonly": True,

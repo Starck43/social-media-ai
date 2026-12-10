@@ -5,8 +5,10 @@ from __future__ import annotations
 from sqlalchemy import delete, select
 
 from app.core.database import async_session_maker
-from app.models import AIAnalytics, BotAction, CollectedItem
+from app.models import AIAnalytics, BotAction, CollectedItem, Source
 from app.models.planner import TaskRun
+from app.models.planner.execution_plan import TaskPlanBinding
+from app.models.scheduling.agent_task import agent_task_sources
 from app.services.planner.canonical_tasks import task_service
 from app.services.task_execution_plans import _permits
 from app.services.workspace.task_hub import may_edit_plan
@@ -87,6 +89,34 @@ async def delete_task_results(task_id: int, kind: str) -> dict[str, int]:
                 select(model).where(model.tenant_id == identity[0], model.id.in_(targets)).with_for_update()
             )
         )
+        source_ids = {row.source_id for row in stored}
+        # Source FK locks serialize against concurrent publication of new
+        # canonical/legacy source bindings while checking shared consumers.
+        await session.scalars(
+            select(Source.id)
+            .where(Source.tenant_id == identity[0], Source.id.in_(source_ids))
+            .order_by(Source.id)
+            .with_for_update()
+        )
+        shared_sources = set(
+            await session.scalars(
+                select(TaskPlanBinding.source_id).where(
+                    TaskPlanBinding.tenant_id == identity[0],
+                    TaskPlanBinding.task_id != task_id,
+                    TaskPlanBinding.source_id.in_(source_ids),
+                )
+            )
+        )
+        shared_sources.update(
+            await session.scalars(
+                select(agent_task_sources.c.source_id).where(agent_task_sources.c.source_id.in_(source_ids))
+            )
+        )
+        job_ids = {run.job_id for run in own if type(run.job_id) is int}
+        for row in stored:
+            producer = row.producer_job_id if kind == "analysis" else row.run_id
+            if producer is None or producer not in job_ids or row.source_id in shared_sources:
+                shared.add(row.id)
         if any(row.source_id not in target_sources[row.id] for row in stored):
             raise PermissionError("result_source_denied")
         if any(run.status not in _TERMINAL for run in runs if run.task_id != task_id):

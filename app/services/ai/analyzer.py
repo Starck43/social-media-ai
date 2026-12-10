@@ -412,7 +412,10 @@ class AIAnalyzer(AnalysisStatsMixin):
         # Resolve the exact-context receipt before any provider call. A legacy
         # force flag cannot bypass durable protection.
         fresh_content, previously_covered = await filter_by_context_receipts(
-            content, source.id, source.tenant_id, context_fingerprint,
+            content,
+            source.id,
+            source.tenant_id,
+            context_fingerprint,
             agent_scenario.id if agent_scenario is not None and not force_reanalyze else None,
         )
         self.completed_hashes = set(previously_covered)
@@ -654,6 +657,7 @@ class AIAnalyzer(AnalysisStatsMixin):
                 output_contract=output_contract,
                 analysis_fingerprint=context_fingerprint,
                 replace_body_of=getattr(retry_of, "id", None),
+                producer_job_id=billing_execution.get("job_id"),
             )
             if analysis is not None:
                 persisted_hashes = (getattr(analysis, "summary_data", None) or {}).get("content_hashes") or []
@@ -715,11 +719,21 @@ class AIAnalyzer(AnalysisStatsMixin):
 
         if retry_of is None:
             # Apply theme linking; a retried record keeps its own chain.
-            await self._auto_link_to_existing_theme(analysis, source)
+            await self._auto_link_to_existing_theme(
+                analysis,
+                source,
+                **(
+                    {"producer_job_id": billing_execution["job_id"]}
+                    if billing_execution and billing_execution.get("job_id")
+                    else {}
+                ),
+            )
 
         return [analysis]
 
-    async def _auto_link_to_existing_theme(self, analysis: AIAnalytics, source: Source):
+    async def _auto_link_to_existing_theme(
+        self, analysis: AIAnalytics, source: Source, *, producer_job_id: int | None = None
+    ):
         """
         Automatically link analysis to existing theme if topics match.
 
@@ -739,7 +753,9 @@ class AIAnalyzer(AnalysisStatsMixin):
                 return
 
             # Update analysis with main_topics for future matching
-            await AIAnalytics.objects.update_by_id(analysis.id, main_topics=main_topics)
+            await AIAnalytics.objects.update_by_id(
+                analysis.id, main_topics=main_topics, _producer_job_id=producer_job_id
+            )
 
             # Find similar existing analytics using pre-initialized matcher
             similar_analytics = await self.theme_matcher.find_similar_analytics(main_topics, source.id)
@@ -748,6 +764,7 @@ class AIAnalyzer(AnalysisStatsMixin):
                 # Link to existing theme chain
                 await AIAnalytics.objects.update_by_id(
                     analysis.id,
+                    _producer_job_id=producer_job_id,
                     topic_chain_id=similar_analytics.topic_chain_id,
                     chain_label=similar_analytics.chain_label or similar_analytics.topic_chain_id,
                 )
@@ -1760,6 +1777,7 @@ class AIAnalyzer(AnalysisStatsMixin):
         text_coverage_limited: bool = False,
         analysis_fingerprint: str = "legacy",
         replace_body_of: Optional[int] = None,
+        producer_job_id: Optional[int] = None,
     ) -> Any | None:
         """Save useful results without claiming new coverage after reported failures."""
         from datetime import date as date_class
@@ -1846,7 +1864,11 @@ class AIAnalyzer(AnalysisStatsMixin):
                 )
                 updated_summary = dict(existing_analysis.summary_data or {})
                 updated_summary["content_hashes"] = merged_hashes
-                await AIAnalytics.objects.update_by_id(existing_analysis.id, summary_data=updated_summary)
+                await AIAnalytics.objects.update_by_id(
+                    existing_analysis.id,
+                    summary_data=updated_summary,
+                    _producer_job_id=producer_job_id,
+                )
                 self.completed_hashes.update(value for value in merged_hashes if type(value) is str)
                 logger.info(
                     "partial_analysis_update_skipped — merged %s coverage hashes into analysis %s",
@@ -2121,6 +2143,7 @@ class AIAnalyzer(AnalysisStatsMixin):
                                 current_stats["post_evidence"] = merged_ev
                     analytics = await AIAnalytics.objects.update_by_id(
                         existing_analysis.id,
+                        _producer_job_id=producer_job_id,
                         session=session,
                         summary_data=comprehensive_data,
                         content_hash=content_hash,
@@ -2146,6 +2169,7 @@ class AIAnalyzer(AnalysisStatsMixin):
                     )
                 else:
                     analytics = await AIAnalytics.objects.create(
+                        _producer_job_id=producer_job_id,
                         session=session,
                         source_id=source.id,
                         summary_data=comprehensive_data,

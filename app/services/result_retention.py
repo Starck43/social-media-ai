@@ -24,8 +24,8 @@ def retention_days(value: str) -> int | None:
 async def prune_result_overrides(*, tenant_id: int | None = None, now: datetime | None = None) -> dict[str, int]:
     """Apply only explicitly enabled policies; never activate legacy rollout by default.
 
-    This is also called by ordinary prune jobs so their server defaults cannot
-    shorten a workspace override. Bot-action evidence remains protected.
+    Worker maintenance enforces explicit overrides; ordinary prune jobs read
+    the same persisted windows. Bot-action evidence remains protected.
     Raw text embedded in a retained analysis belongs to that analysis's lifetime.
     """
     if not is_bypass():

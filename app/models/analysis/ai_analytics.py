@@ -21,7 +21,10 @@ class AIAnalytics(Base, TenantScopedMixin, TimestampMixin):
     __tablename__ = "ai_analytics"
     __table_args__ = (
         UniqueConstraint(
-            "source_id", "analysis_date", "period_type", "analysis_fingerprint",
+            "source_id",
+            "analysis_date",
+            "period_type",
+            "analysis_fingerprint",
             name="uq_analytics_source_date_period_context",
         ),
         Index("ix_ai_analytics_tenant_id", "tenant_id"),
@@ -47,9 +50,16 @@ class AIAnalytics(Base, TenantScopedMixin, TimestampMixin):
         comment="SHA256 hex digest of the analyzed content payload for deduplication",
     )
     analysis_fingerprint: Mapped[str] = Column(
-        String(64), nullable=False, default="legacy", server_default="legacy",
+        String(64),
+        nullable=False,
+        default="legacy",
+        server_default="legacy",
         comment="Versioned semantic identity of the analysis context; legacy rows are unattributed",
     )
+
+    # First producing Job while writes remain exclusive to that producer.
+    # Plain identity survives Job history pruning; NULL means shared/unattributed.
+    producer_job_id: Mapped[int | None] = Column(Integer, nullable=True)
 
     # Chain tracking for ongoing topics/threads
     topic_chain_id: Mapped[str] = Column(String(100), nullable=True)

@@ -5,6 +5,8 @@ from typing import Any, Optional, Sequence
 
 from sqlalchemy import select
 
+from app.core.database import with_db_session
+
 from ...types import PeriodType
 from .base_manager import BaseManager
 
@@ -24,6 +26,28 @@ class AIAnalyticsManager(BaseManager):
         from ..analysis.ai_analytics import AIAnalytics
 
         super().__init__(AIAnalytics)
+
+    @with_db_session
+    async def create(self, session, *, _producer_job_id=None, **kwargs):
+        if "producer_job_id" in kwargs:
+            raise ValueError("Analysis producer is server-managed")
+        producer = _producer_job_id if type(_producer_job_id) is int and _producer_job_id > 0 else None
+        return await super().create(session=session, producer_job_id=producer, **kwargs)
+
+    @with_db_session
+    async def update_by_id(self, instance_id, session, *, _producer_job_id=None, **kwargs):
+        if "producer_job_id" in kwargs:
+            raise ValueError("Analysis producer is server-managed")
+        row = await self.get(id=instance_id, session=session)
+        if row is None:
+            return None
+        await session.refresh(row, with_for_update=True)
+        # Never assign ownership to a reused row; an unknown/different writer
+        # permanently clears the original exclusive attribution.
+        producer = row.producer_job_id
+        if type(_producer_job_id) is not int or producer != _producer_job_id:
+            producer = None
+        return await super().update_by_id(instance_id, session=session, producer_job_id=producer, **kwargs)
 
     async def most_similar_by_topics(
         self, source_id: int, topics: list[str], *, threshold: float = 0.3
@@ -137,9 +161,7 @@ class AIAnalyticsManager(BaseManager):
 
     async def get_daily_summary(self, analysis_date: date) -> Sequence[Any]:
         """Get all daily summaries for a specific date."""
-        return await self.filter(analysis_date=analysis_date, period_type=PeriodType.DAY).order_by(
-            self.model.source_id
-        )
+        return await self.filter(analysis_date=analysis_date, period_type=PeriodType.DAY).order_by(self.model.source_id)
 
     async def save_analysis(
         self,

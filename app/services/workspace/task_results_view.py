@@ -860,6 +860,7 @@ async def build_task_results_payload(
                 (mode == "analysis" and _permits(identity, "aianalytics", ActionType.DELETE))
                 or (
                     mode == "collection"
+                    and plan_info["is_collect_only"]
                     and _permits(identity, "collecteditem", ActionType.VIEW)
                     and _permits(identity, "collecteditem", ActionType.DELETE)
                 )

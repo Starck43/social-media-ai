@@ -400,3 +400,23 @@ async def test_compacted_other_task_reference_cannot_make_source_content_exclusi
         assert result == {"removed": 1, "deleted": 0, "retained_shared": 1}
     async with async_session_maker() as session:
         assert await session.get(CollectedItem, raw_id) is not None
+
+
+async def test_collection_fallback_without_collect_only_plan_hides_delete_control(workspace, vk_sources, monkeypatch):
+    from sqlalchemy import delete as sa_delete
+
+    from app.models.planner.execution_plan import TaskPlanRevision
+
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", False)
+    source_id, _ = vk_sources
+    raw_id = await _raw(workspace.tenants[0].id, source_id)
+    task_id = await _task(workspace, source_id)
+    await _run(workspace, task_id, source_id, raw_id)
+    async with async_session_maker() as session, session.begin():
+        await session.execute(sa_delete(TaskPlanRevision).where(TaskPlanRevision.task_id == task_id))
+    with workspace.scope():
+        view = await task_results_payload(task_id)
+        assert view["mode"] == "collection"
+        assert view["collected_items"]
+        assert view["task"]["is_collect_only"] is False
+        assert view["can_delete_results"] is False

@@ -34,7 +34,7 @@
 
     </section>
 
-    {% if can_delete_results and (conclusions or collected_items) %}
+    {% if can_delete_results and ((mode == 'analysis' and conclusions) or (mode == 'collection' and collected_items)) %}
     <details class="ui-card task-results-delete">
         <summary>{{ 'Удалить выводы анализа' if mode == 'analysis' else 'Удалить собранные публикации' }}</summary>
         <form method="post" action="/web/tasks/{{ task.id }}/results/delete" data-task-results-delete>

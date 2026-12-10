@@ -47,3 +47,21 @@ def test_result_delete_form_is_confirmed_and_permission_gated(mode, kind):
     assert 'name="confirm" value="yes" required' in html
     assert "Восстановить удалённые данные нельзя" in html
     assert "data-task-results-delete" not in template.render(**{**context, "can_delete_results": False})
+    mismatched_items = (
+        {"conclusions": [], "collected_items": [{"id": 1, "text": "Stored publication", "metrics": {}}]}
+        if mode == "analysis"
+        else {
+            "conclusions": [
+                {
+                    "id": 1,
+                    "content_statistics": {},
+                    "raw_posts": [],
+                    "raw_posts_count": 0,
+                    "sentiment": {"score": None},
+                    "coverage": {"incomplete": False},
+                }
+            ],
+            "collected_items": [],
+        }
+    )
+    assert "data-task-results-delete" not in template.render(**{**context, **mismatched_items})

@@ -599,6 +599,15 @@ dialog.results-media-lightbox::backdrop {
     border-inline-start: 2px solid var(--color-border);
     overflow-wrap: anywhere;
 }
-.task-result-engagement-body ul { display: grid; gap: 12px; }
+.task-result-engagement-body ul { display: grid; gap: 10px; }
 .task-result-engagement-body a { color: var(--ui-accent); }
 .task-result-engagement-body p { margin: 4px 0; }
+.task-result-reaction-icon {
+    width: 14px;
+    height: 14px;
+    display: inline-block;
+    vertical-align: -2px;
+    margin-left: 6px;
+}
+.task-result-reaction-icon--like { color: #f43f5e; }
+.task-result-reaction-icon--repost { color: var(--ui-accent); }

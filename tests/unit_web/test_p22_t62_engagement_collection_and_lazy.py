@@ -195,7 +195,8 @@ def test_post_evidence_list_lazy_attributes_and_body_escaping():
     )
     assert "&lt;script&gt;xss&lt;/script&gt;" in live_reactions
     assert "<script>" not in live_reactions
-    assert "Показаны загруженные из VK участники." in live_reactions
+    assert 'aria-label="Нравится"' in live_reactions
+    assert "Показаны" not in live_reactions
 
     live_comments = env.get_template("web/_post_engagement_body.html").render(
         kind="comments",
@@ -212,7 +213,7 @@ def test_post_evidence_list_lazy_attributes_and_body_escaping():
         ],
     )
     assert "&lt;b&gt;Комментарий&lt;/b&gt;" in live_comments
-    assert "Показаны загруженные из VK комментарии. Список может быть неполным." in live_comments
+    assert "Показаны" not in live_comments
 
 
 @pytest.mark.asyncio

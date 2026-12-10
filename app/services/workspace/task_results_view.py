@@ -1114,11 +1114,16 @@ async def fetch_task_post_engagement(
                 kind,
                 type(exc).__name__,
             )
+            message = (
+                "VK ограничил доступ к комментариям этого поста (ошибка 212)."
+                if isinstance(exc, VKSelectedRequestError) and "comments_denied" in str(exc)
+                else "Не удалось загрузить данные из VK. Проверьте доступ к источнику или попробуйте позже."
+            )
             return {
                 "status": "error",
                 "kind": kind,
                 "source": "live",
                 "items": [],
                 "partial": False,
-                "message": "Не удалось загрузить данные из VK. Проверьте доступ к источнику или попробуйте позже.",
+                "message": message,
             }

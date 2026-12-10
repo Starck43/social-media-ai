@@ -292,8 +292,11 @@ async def test_read_only_member_cannot_send_a_digest() -> None:
 
             # The button is not the check: a crafted POST is refused and publishes nothing.
             token = CSRF_RE.search(page.text).group(1)
-            resp = await client.post("/digests/send-now", data={"period": "day", "_csrf": token})
-            assert resp.status_code == 403
+            resp = await client.post(
+                "/digests/send-now", data={"period": "day", "_csrf": token}, follow_redirects=False
+            )
+            assert resp.status_code == 302 and resp.headers["location"] == "/digests"
+            assert "Недостаточно прав для этого действия" in (await client.get("/digests")).text
             with tenant_scope(bypass=True):
                 assert list(await DigestRun.objects.filter(tenant_id=tenant_id)) == []
     finally:

@@ -165,7 +165,12 @@ async def test_preview_and_send_are_task_scoped_and_queue_is_coalesced(workspace
     assert "Included analysis" in preview and "Excluded analysis" not in preview
     for _ in range(2):
         response = await client.post(
-            "/web/digests/send-now", data={"subscription_id": own.sid, "_csrf": await token(client)}
+            "/web/digests/send-now",
+            data={
+                "subscription_id": own.sid,
+                "tenant_id": workspace.tenants[0].id + 100_000,
+                "_csrf": await token(client),
+            },
         )
         assert response.status_code == 200
     async with async_session_maker() as session:
@@ -282,12 +287,18 @@ async def test_view_without_create_can_pause_but_cannot_resume_edit_add_or_send(
         member.role_id = manager
     page = await client.get("/web/digests")
     assert page.status_code == 200 and prepared.task.title in page.text and "digestrun.create" in page.text
-    for path, data in [
-        (f"/web/digests/subscriptions/{prepared.sid}/edit", {"period": "month"}),
-        ("/web/digests/send-now", {"subscription_id": prepared.sid}),
-    ]:
-        response = await client.post(path, data={**data, "_csrf": await token(client)})
-        assert response.status_code == 403
+    edited = await client.post(
+        f"/web/digests/subscriptions/{prepared.sid}/edit",
+        data={"period": "month", "_csrf": await token(client)},
+    )
+    assert edited.status_code == 403
+    refused = await client.post(
+        "/web/digests/send-now",
+        data={"subscription_id": prepared.sid, "_csrf": await token(client)},
+        follow_redirects=False,
+    )
+    assert refused.status_code == 302 and refused.headers["location"] == "/digests"
+    assert "Недостаточно прав для этого действия" in (await client.get("/digests")).text
     response = await client.post(
         f"/web/digests/subscriptions/{prepared.sid}/toggle", data={"enabled": "0", "_csrf": await token(client)}
     )

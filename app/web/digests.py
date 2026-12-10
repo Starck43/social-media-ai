@@ -23,7 +23,7 @@ from app.services.task_execution_plans import _permits
 from app.services.task_run_results import visible_artifacts
 from app.types import ActionType
 
-from .deps import add_flash, ensure_csrf, perms_can, render, request_timezone
+from .deps import add_flash, ensure_csrf, guard_web, perms_can, render, request_timezone
 
 router = APIRouter(prefix="/digests")
 
@@ -436,6 +436,23 @@ async def _page(request: Request, *, preview_text=None):
                     raise
             else:
                 data.update(await _center_data(session, identity), can_view=True)
+    user = getattr(request.state, "web_user", None)
+    tenant_id = getattr(request.state, "tenant_id", None)
+    delivery, delivery_unavailable = None, False
+    if tenant_id is not None and user is not None:
+        # P8-T11: fresh role grants of the active workspace; no operator bypass.
+        try:
+            from app.core.access_catalog import workspace_grants
+            from app.services.notifications.delivery_signal import delivery_scope, workspace_signal
+
+            web_perms = getattr(request.state, "web_perms", None)
+            codename = web_perms.workspace_role if web_perms is not None else None
+            scope = delivery_scope(tenant_id, user.id, codename, workspace_grants(codename))
+            if scope is not None:
+                delivery = await workspace_signal(scope)
+        except Exception:
+            delivery_unavailable = True
+
     return render(
         request,
         "web/digests.html",
@@ -444,6 +461,8 @@ async def _page(request: Request, *, preview_text=None):
         period_labels=PERIOD_LABELS,
         timezone_name=request_timezone(request),
         preview_text=preview_text,
+        delivery=delivery,
+        delivery_unavailable=delivery_unavailable,
         runs=[],
         **data,
     )
@@ -526,9 +545,14 @@ async def digest_toggle(request: Request, subscription_id: int):
 @router.post("/send-now")
 async def digest_send_now(request: Request):
     form = await request.form()
-    _check_form(request, form)
-    if not perms_can(request, "digestrun", "create"):
-        raise HTTPException(403, "digestrun.create required")
+    if not ensure_csrf(request, form.get("_csrf", "")):
+        add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
+        return RedirectResponse("/digests", status_code=302)
+    denied = guard_web(request, "digestrun", "create", back="/digests")
+    if denied is not None:
+        return denied
+    if any(len(form.getlist(key)) != 1 for key in form):
+        raise HTTPException(403, "Invalid form")
     try:
         subscription_id = int(form.get("subscription_id", ""))
     except ValueError:

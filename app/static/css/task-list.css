@@ -192,7 +192,6 @@ body[data-shell-section="tasks"] .ui-segment {
     gap: .35rem;
     padding: .2rem .625rem;
     border-radius: 999px;
-    border: 1px solid var(--color-border);
     background: var(--color-surface-secondary);
     color: var(--color-text-secondary);
     font-size: .75rem;
@@ -214,9 +213,8 @@ body[data-shell-section="tasks"] .ui-segment {
 }
 
 .task-hub-status--in_progress {
-    border-color: color-mix(in srgb, var(--ui-accent) 42%, var(--color-border));
-    background: color-mix(in srgb, var(--ui-accent) 15%, var(--color-surface));
     color: var(--ui-accent);
+    background: color-mix(in srgb, var(--ui-accent) 15%, var(--color-surface));
 }
 
 .task-hub-status--done {

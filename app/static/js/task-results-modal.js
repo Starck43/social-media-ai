@@ -2,7 +2,7 @@
     const modal = document.querySelector("[data-task-results-modal]");
     const modalBody = modal ? modal.querySelector("[data-task-results-modal-body]") : null;
     const modalTitle = modal ? modal.querySelector("[data-task-results-modal-title]") : null;
-    const modalEditBtn = modal ? modal.querySelector("[data-results-modal-edit]") : null;
+    const modalEditLink = modal ? modal.querySelector("[data-results-modal-edit]") : null;
     const modalCardLink = modal ? modal.querySelector("[data-results-modal-card]") : null;
     const modalCloseBtn = modal ? modal.querySelector("[data-results-modal-close]") : null;
 
@@ -15,8 +15,6 @@
 
     let opener = null;
     let activeController = null;
-    let currentEditHref = "";
-    let currentEditTitle = "";
     let galleryItems = [];
     let galleryIndex = 0;
 
@@ -58,10 +56,11 @@
         const resolvedCardHref = view?.getAttribute("data-results-card-href") || fallbackCardHref || "/web/tasks";
 
         if (modalTitle) modalTitle.textContent = resolvedTitle;
-        currentEditHref = resolvedEditHref;
-        currentEditTitle = resolvedTitle;
-        if (modalEditBtn) {
-            modalEditBtn.hidden = !resolvedEditHref;
+        if (modalEditLink) {
+            modalEditLink.hidden = !resolvedEditHref;
+            if (resolvedEditHref) {
+                modalEditLink.href = resolvedEditHref;
+            }
         }
         if (modalCardLink) {
             modalCardLink.href = resolvedCardHref;
@@ -199,7 +198,13 @@
             if (excerpt) excerpt.classList.toggle("hidden", !expanded);
             if (full) full.classList.toggle("hidden", expanded);
             postToggle.setAttribute("aria-expanded", expanded ? "false" : "true");
-            postToggle.textContent = expanded ? "Показать все" : "Свернуть";
+            const toggleLabel = postToggle.querySelector(".task-result-post-toggle-label");
+            const toggleText = expanded ? "Показать все" : "Свернуть";
+            if (toggleLabel) {
+                toggleLabel.textContent = toggleText;
+            } else {
+                postToggle.textContent = toggleText;
+            }
             return;
         }
 
@@ -276,21 +281,6 @@
 
     if (modalCloseBtn) {
         modalCloseBtn.addEventListener("click", closeResultsModal);
-    }
-
-    if (modalEditBtn) {
-        modalEditBtn.addEventListener("click", () => {
-            if (!currentEditHref) return;
-            const href = currentEditHref;
-            const title = currentEditTitle;
-            const prevOpener = opener;
-            closeResultsModal();
-            document.dispatchEvent(
-                new CustomEvent("task-editor:open", {
-                    detail: { href, title, trigger: prevOpener },
-                })
-            );
-        });
     }
 
     if (modal) {

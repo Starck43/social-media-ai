@@ -1,4 +1,5 @@
 {# Reusable social post & media cards modeled on analytics_detail.html #}
+{% from "web/_icons.html" import icon %}
 {% set _posts = posts | default([]) %}
 {% set _group_prefix = evidence_group_prefix | default('post-') %}
 {% set _show_source = show_source_badge | default(false) %}
@@ -37,7 +38,7 @@
             {% set post_metrics = item.metrics|default({}, true) %}
             <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                 <details class="task-result-engagement"{% if item.can_lazy_reactions and task is defined and task.id and item.source_id and item.external_id %} data-lazy-engagement="reactions" data-lazy-engagement-url="/web/tasks/{{ task.id }}/results/engagement?source_id={{ item.source_id }}&amp;external_id={{ item.external_id|urlencode }}&amp;kind=reactions"{% endif %}>
-                    <summary>Реакции: {% if post_metrics.reactions is defined %}{{ post_metrics.reactions }}{% elif post_metrics.likes is defined %}{{ post_metrics.likes }}{% else %}—{% endif %}</summary>
+                    <summary>Реакции: {% if post_metrics.reactions is defined %}{{ post_metrics.reactions }}{% elif post_metrics.likes is defined %}{{ post_metrics.likes }}{% else %}—{% endif %}<span class="task-result-engagement-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span></summary>
                     <div class="task-result-engagement-body" data-lazy-engagement-body>
                         {% with kind='reactions', items=item.reaction_people, source='saved', partial=true, message=none %}
                             {% include "web/_post_engagement_body.html" %}
@@ -45,7 +46,7 @@
                     </div>
                 </details>
                 <details class="task-result-engagement"{% if item.can_lazy_comments and task is defined and task.id and item.source_id and item.external_id %} data-lazy-engagement="comments" data-lazy-engagement-url="/web/tasks/{{ task.id }}/results/engagement?source_id={{ item.source_id }}&amp;external_id={{ item.external_id|urlencode }}&amp;kind=comments"{% endif %}>
-                    <summary>Комментарии: {{ post_metrics.comments if post_metrics.comments is defined else '—' }}</summary>
+                    <summary>Комментарии: {{ post_metrics.comments if post_metrics.comments is defined else '—' }}<span class="task-result-engagement-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span></summary>
                     <div class="task-result-engagement-body" data-lazy-engagement-body>
                         {% with kind='comments', items=item.saved_comments, source='saved', partial=true, message=none %}
                             {% include "web/_post_engagement_body.html" %}
@@ -72,7 +73,7 @@
             <div class="mt-1.5">
                 <p class="text-xs leading-relaxed text-slate-600 dark:text-slate-400 line-clamp-2 whitespace-pre-line" data-post-excerpt>{{ item.text }}</p>
                 <p class="hidden text-xs leading-relaxed text-slate-600 dark:text-slate-400 whitespace-pre-line" data-post-full>{{ item.text }}</p>
-                <button type="button" class="mt-1 text-xs font-medium text-cyan-700 hover:underline dark:text-cyan-400" data-post-toggle aria-expanded="false">Показать все</button>
+                <button type="button" class="task-result-post-toggle mt-1 text-xs font-medium text-cyan-700 hover:underline dark:text-cyan-400" data-post-toggle aria-expanded="false"><span class="task-result-post-toggle-label">Показать все</span><span class="task-result-post-toggle-icon" aria-hidden="true">{{ icon('chevron-down') }}</span></button>
             </div>
             {% else %}
             <p class="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400 whitespace-pre-line">{{ item.text }}</p>

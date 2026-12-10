@@ -120,6 +120,7 @@
                         <summary class="task-result-raw-summary">
                             <span>Сырые публикации для ручного анализа</span>
                             <span class="ui-count">{{ c.raw_posts_count }}</span>
+                            <span class="task-result-raw-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
                         </summary>
                         <div class="task-result-raw-body">
                             {% if c.raw_posts %}
@@ -161,6 +162,7 @@
                         <summary class="task-result-raw-summary">
                             <span>Сырые публикации за период</span>
                             <span class="ui-count">{{ d.raw_posts_count }}</span>
+                            <span class="task-result-raw-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
                         </summary>
                         <div class="task-result-raw-body">
                             {% set posts = d.raw_posts %}
@@ -182,6 +184,7 @@
                 <summary class="task-result-raw-summary">
                     <span>Собранные публикации без вывода агента</span>
                     <span class="ui-count">{{ unanalyzed_items|length }}</span>
+                    <span class="task-result-raw-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
                 </summary>
                 <div class="task-result-raw-body">
                     {% set posts = unanalyzed_items %}
@@ -213,6 +216,7 @@
                 <summary class="task-result-raw-summary">
                     <span>Сохранённые выводы предыдущих запусков</span>
                     <span class="ui-count">{{ conclusions|length }}</span>
+                    <span class="task-result-raw-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
                 </summary>
                 <div class="task-result-raw-body">
                     <div class="task-results-conclusions">

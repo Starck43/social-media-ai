@@ -15,9 +15,9 @@
 {% block page_actions %}
 <div class="task-results-page-actions">
     <a class="ui-control" href="/web/tasks">{{ icon('arrow-left') }}<span>К списку задач</span></a>
-    <a class="ui-control" href="{{ task.href }}">{{ icon('arrow-right') }}<span>Карточка задачи</span></a>
+    <a class="ui-control" href="{{ task.href }}">{{ icon('sliders') }}<span>Управление</span></a>
     {% if task.can_edit %}
-    <a class="ui-button" href="{{ task.edit_href }}" data-unified-task-editor data-unified-task-title="#{{ task.id }}: {{ task.title }}">
+    <a class="ui-button" href="{{ task.edit_href }}">
         {{ icon('edit') }}<span>Изменить задачу</span>
     </a>
     {% endif %}

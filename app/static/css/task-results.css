@@ -355,6 +355,7 @@ dialog.task-results-modal::backdrop {
 
 .ui-card.task-result-raw-drawer {
     padding: 0;
+    border: none;
 }
 
 .task-result-raw-summary {

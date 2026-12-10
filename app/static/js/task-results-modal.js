@@ -211,8 +211,68 @@
                 lightboxBtn.getAttribute("data-lightbox-group"),
                 lightboxBtn
             );
+            return;
+        }
+
+        const retryBtn = event.target.closest("[data-lazy-engagement-retry]");
+        if (retryBtn) {
+            event.preventDefault();
+            const details = retryBtn.closest("details[data-lazy-engagement-url]");
+            if (details) {
+                details.dataset.lazyState = "";
+                loadLazyEngagement(details);
+            }
         }
     });
+
+    async function loadLazyEngagement(details) {
+        if (!details) return;
+        const url = details.getAttribute("data-lazy-engagement-url");
+        const body = details.querySelector("[data-lazy-engagement-body]");
+        if (!url || !body) return;
+        const state = details.dataset.lazyState || "";
+        if (state === "loading" || state === "loaded") return;
+
+        details.dataset.lazyState = "loading";
+        const loadingP = document.createElement("p");
+        loadingP.setAttribute("role", "status");
+        loadingP.textContent = "Загружаем из VK…";
+        body.replaceChildren(loadingP);
+
+        try {
+            const response = await fetch(url, { headers: { Accept: "text/html" } });
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+            body.innerHTML = await response.text();
+            details.dataset.lazyState = "loaded";
+        } catch (_) {
+            details.dataset.lazyState = "error";
+            const errorP = document.createElement("p");
+            errorP.textContent = "Не удалось загрузить данные из VK.";
+            const retry = document.createElement("button");
+            retry.type = "button";
+            retry.className = "ui-control";
+            retry.setAttribute("data-lazy-engagement-retry", "");
+            retry.textContent = "Повторить";
+            body.replaceChildren(errorP, retry);
+        }
+    }
+
+    document.addEventListener(
+        "toggle",
+        (event) => {
+            const details = event.target;
+            if (
+                details instanceof HTMLDetailsElement &&
+                details.open &&
+                details.hasAttribute("data-lazy-engagement-url")
+            ) {
+                loadLazyEngagement(details);
+            }
+        },
+        true
+    );
 
     if (modalCloseBtn) {
         modalCloseBtn.addEventListener("click", closeResultsModal);

@@ -21,7 +21,8 @@
             "task_type", "platform", "platforms", "source_ids", "source_types", "usernames",
             "queries", "queries_match", "city", "city_id",
             "window_type", "start_date", "end_date",
-            "scenario_id", "schedule_type", "schedule_time", "schedule_cron",
+            "scenario_id", "collection_details_present", "collection_content_types", "collection_engagement_types",
+            "schedule_type", "schedule_time", "schedule_cron",
             "cron_expr", "schedule_timezone", "digest_period",
         ];
 
@@ -47,7 +48,13 @@
             const payload = {};
             const data = new FormData(form);
             for (const key of DRAFT_FIELDS) {
-                if (key === "source_ids" || key === "source_types" || key === "platforms") {
+                if (
+                    key === "source_ids" ||
+                    key === "source_types" ||
+                    key === "platforms" ||
+                    key === "collection_content_types" ||
+                    key === "collection_engagement_types"
+                ) {
                     const list = data.getAll(key).map(String);
                     if (list.length) payload[key] = list;
                 } else if (data.has(key)) {
@@ -89,7 +96,13 @@
             for (const key of DRAFT_FIELDS) {
                 if (!(key in parsed)) continue;
                 const val = parsed[key];
-                if (key === "source_ids" || key === "source_types" || key === "platforms") {
+                if (
+                    key === "source_ids" ||
+                    key === "source_types" ||
+                    key === "platforms" ||
+                    key === "collection_content_types" ||
+                    key === "collection_engagement_types"
+                ) {
                     const wanted = new Set(Array.isArray(val) ? val.map(String) : (val ? [String(val)] : []));
                     form.querySelectorAll(`input[name="${key}"]`).forEach((input) => {
                         input.checked = wanted.has(String(input.value));
@@ -482,8 +495,27 @@
                 scheduleDraftSave(false);
             }
         });
+        function syncCollectionDetailsFromScenario(scenarioId) {
+            const box = form.querySelector("[data-collection-details-box]");
+            if (!box) return;
+            let defaultsMap = {};
+            try {
+                defaultsMap = JSON.parse(box.dataset.scenarioDefaults || "{}");
+            } catch (_) {
+                defaultsMap = {};
+            }
+            const defaults = defaultsMap[String(scenarioId || "")] || {};
+            const commentsBox = box.querySelector('input[name="collection_content_types"][value="comments"]');
+            const likesBox = box.querySelector('input[name="collection_engagement_types"][value="likes"]');
+            const repostsBox = box.querySelector('input[name="collection_engagement_types"][value="reposts"]');
+            if (commentsBox) commentsBox.checked = Boolean(defaults.comments);
+            if (likesBox) likesBox.checked = Boolean(defaults.likes);
+            if (repostsBox) repostsBox.checked = Boolean(defaults.reposts);
+        }
+
         form.addEventListener("input", (event) => {
             if (event.target?.name === "scenario_id") {
+                syncCollectionDetailsFromScenario(event.target.value);
                 updateChoices();
             }
             if (WIZARD_STEPS.has(active)) {

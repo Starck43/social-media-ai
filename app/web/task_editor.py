@@ -248,6 +248,7 @@ async def editor_options():
         "source_types": PLATFORM_SOURCE_TYPES,
         "sources": [],
         "scenarios": [],
+        "scenario_defaults": {},
         "can_create_scenario": False,
     }
     if not all(_allowed("plannertask", action) for action in (ActionType.VIEW, ActionType.UPDATE)):
@@ -261,21 +262,25 @@ async def editor_options():
             return empty
         sources = await _sources(session, identity)
         scenarios = []
+        scenario_defaults: dict[str, dict[str, bool]] = {}
         can_analyze = _allowed("source", ActionType.ANALYZE) and _allowed("agentscenario", ActionType.VIEW)
         if can_analyze:
-            scenarios = list(
+            rows = list(
                 await session.execute(
-                    select(AgentScenario.id, AgentScenario.name)
+                    select(AgentScenario.id, AgentScenario.name, AgentScenario.content_types)
                     .where(AgentScenario.tenant_id == identity[0], AgentScenario.is_active.is_(True))
                     .order_by(AgentScenario.name, AgentScenario.id)
                 )
             )
+            scenarios = [(row.id, row.name) for row in rows]
+            scenario_defaults = {str(row.id): _scenario_collection_defaults(row.content_types) for row in rows}
     return {
         "platforms": PLATFORMS,
         "source_types": PLATFORM_SOURCE_TYPES,
         "connections": await connection_options(),
         "sources": sources,
         "scenarios": scenarios,
+        "scenario_defaults": scenario_defaults,
         "can_create_scenario": can_analyze and _allowed("agentscenario", ActionType.CREATE),
         "can_digest": _allowed("digestrun", ActionType.CREATE),
     }
@@ -353,8 +358,87 @@ def _normalize_discovery_kinds(kinds) -> list[str]:
     return [kind for kind in DEFAULT_DISCOVERY_KINDS if kind in requested]
 
 
-def _collection(queries, match, *, discover=False, city=None, people=True, communities=True):
-    raw = {"queries": queries, "queries_match": match}
+def _scenario_collection_defaults(content_types) -> dict[str, bool]:
+    """Derive collection flags (comments, likes, reposts) from a scenario's content_types."""
+    lowered = {str(value).strip().lower() for value in (content_types or ()) if str(value).strip()}
+    return {
+        "comments": "comments" in lowered,
+        "likes": "reactions" in lowered,
+        "reposts": "reactions" in lowered,
+    }
+
+
+def _form_values_list(form, key: str) -> list[str]:
+    if hasattr(form, "getlist"):
+        return [str(v).strip().lower() for v in form.getlist(key) if str(v).strip()]
+    raw = form.get(key)
+    if isinstance(raw, (list, tuple)):
+        return [str(v).strip().lower() for v in raw if str(v).strip()]
+    if isinstance(raw, str) and raw.strip():
+        return [raw.strip().lower()]
+    return []
+
+
+def _selected_collection_details(
+    form, *, scenario_defaults: dict[str, bool] | None = None
+) -> tuple[list[str], list[str]]:
+    """Resolve collection content_types and engagement_types from form overrides or scenario defaults."""
+    has_explicit = (
+        form.get("collection_details_present") == "1"
+        or "collection_content_types" in form
+        or "collection_engagement_types" in form
+    )
+    if has_explicit:
+        ct_values = set(_form_values_list(form, "collection_content_types"))
+        et_values = set(_form_values_list(form, "collection_engagement_types"))
+        content_types = ["posts", *(["comments"] if "comments" in ct_values else [])]
+        engagement_types = [item for item in ("likes", "reposts") if item in et_values]
+        return content_types, engagement_types
+    if scenario_defaults:
+        content_types = ["posts", *(["comments"] if scenario_defaults.get("comments") else [])]
+        engagement_types = [item for item in ("likes", "reposts") if scenario_defaults.get(item)]
+        return content_types, engagement_types
+    return ["posts"], []
+
+
+async def _scenario_defaults_for_id(session, tenant_id: int, scenario_id: str) -> dict[str, bool] | None:
+    if not scenario_id or not scenario_id.isdigit() or not callable(getattr(session, "scalar", None)):
+        return None
+    content_types = await session.scalar(
+        select(AgentScenario.content_types).where(
+            AgentScenario.tenant_id == tenant_id,
+            AgentScenario.id == int(scenario_id),
+        )
+    )
+    if content_types is None:
+        return None
+    return _scenario_collection_defaults(content_types)
+
+
+def _collection(
+    queries,
+    match,
+    *,
+    discover=False,
+    city=None,
+    people=True,
+    communities=True,
+    content_types=None,
+    engagement_types=None,
+):
+    raw: dict = {"queries": queries, "queries_match": match}
+    if content_types is not None:
+        normalized_ct = [str(item).strip().lower() for item in content_types if str(item).strip()]
+        invalid_ct = set(normalized_ct) - {"posts", "comments"}
+        if invalid_ct:
+            raise ValueError("invalid_collection_content_types")
+        raw["content_types"] = ["posts", *(["comments"] if "comments" in normalized_ct else [])]
+    if engagement_types is not None:
+        normalized_et = [str(item).strip().lower() for item in engagement_types if str(item).strip()]
+        invalid_et = set(normalized_et) - {"likes", "reposts"}
+        if invalid_et:
+            raise ValueError("invalid_collection_engagement_types")
+        raw["engagement_types"] = [item for item in ("likes", "reposts") if item in normalized_et]
     if discover and queries:
         raw["discovery"] = {
             "queries": queries,
@@ -622,6 +706,9 @@ async def social_plan(session, identity, form, *, global_search=False):
         # Search-anchor tasks without concrete wall sources still require at least one phrase.
         raise ValueError("discovery_needs_phrases")
     people, communities = _discovery_flags(selected_types)
+    scenario_id = str(form.get("scenario_id", "") or "").strip()
+    scenario_defaults = await _scenario_defaults_for_id(session, identity[0], scenario_id)
+    content_types, engagement_types = _selected_collection_details(form, scenario_defaults=scenario_defaults)
     parameters = {
         "collection": _collection(
             queries,
@@ -630,6 +717,8 @@ async def social_plan(session, identity, form, *, global_search=False):
             city=city,
             people=people,
             communities=communities,
+            content_types=content_types,
+            engagement_types=engagement_types,
         )
     }
     window = (form.get("window_type") or "").strip()
@@ -665,7 +754,7 @@ async def social_plan(session, identity, form, *, global_search=False):
             "parameters": parameters,
         }
     ]
-    scenario_id = form.get("scenario_id", "")
+    scenario_id = str(form.get("scenario_id", "") or "").strip()
     if scenario_id:
         steps.append(
             {
@@ -809,6 +898,8 @@ def _decode_editor_plan(stored) -> dict:
     has_discovery = "vk" in platforms and bool(discovery.get("queries"))
     disc_people = bool(discovery.get("people", True)) if has_discovery else True
     disc_communities = bool(discovery.get("communities", True)) if has_discovery else True
+    ct = list(collection.get("content_types") or ["posts"])
+    et = list(collection.get("engagement_types") or [])
     supported = _collection(
         collection.get("queries", []),
         collection.get("queries_match", "any"),
@@ -816,6 +907,8 @@ def _decode_editor_plan(stored) -> dict:
         city=city,
         people=disc_people,
         communities=disc_communities,
+        content_types=ct,
+        engagement_types=et,
     )
     if set(parameters) - {"collection", "window"} or collection != supported:
         raise ValueError("unsupported_editor_plan")
@@ -848,6 +941,8 @@ def _decode_editor_plan(stored) -> dict:
         "start_date": window.get("start", ""),
         "end_date": window.get("end", ""),
         "scenario_id": steps[1].scenario_id if len(steps) > 1 else "",
+        "collection_content_types": ct,
+        "collection_engagement_types": et,
         "digest_period": "no",
         "pay_with_own_account": "yes" if plan.pay_with_own_account else "",
         **schedule_values,

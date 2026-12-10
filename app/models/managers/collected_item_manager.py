@@ -140,6 +140,66 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
         )
         return int(stored.scalar() or 0)
 
+    async def merge_reaction_people(self, session: Any, rows: Sequence[dict[str, Any]]) -> int:
+        """Persist per-post reaction_people on matching staged items skipped by ON CONFLICT."""
+        if not rows:
+            return 0
+        from app.core.tenant_context import current_tenant_id, is_bypass
+
+        tenant_id = current_tenant_id()
+        if is_bypass() or type(tenant_id) is not int or tenant_id <= 0:
+            raise ValueError("content_tenant_invalid")
+        by_key: dict[tuple[int, str, str], list[dict[str, Any]]] = {}
+        for row in rows:
+            metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
+            people = metrics.get("reaction_people")
+            source_id = row.get("source_id")
+            external_id = row.get("external_id")
+            content_type = str(row.get("content_type") or "post")
+            if (
+                not isinstance(people, list)
+                or not people
+                or type(source_id) is not int
+                or not isinstance(external_id, str)
+                or not external_id
+            ):
+                continue
+            by_key[(source_id, content_type, external_id)] = people
+        if not by_key:
+            return 0
+
+        model = self.model
+        clauses = [
+            and_(
+                model.source_id == source_id,
+                model.content_type == content_type,
+                model.external_id == external_id,
+            )
+            for source_id, content_type, external_id in by_key
+        ]
+        existing = (
+            await session.scalars(
+                select(model).where(
+                    model.tenant_id == tenant_id,
+                    or_(*clauses),
+                )
+            )
+        ).all()
+        updated = 0
+        for stored in existing:
+            key = (stored.source_id, stored.content_type or "post", stored.external_id or "")
+            people = by_key.get(key)
+            if not people:
+                continue
+            metrics = dict(stored.metrics) if isinstance(stored.metrics, dict) else {}
+            if metrics.get("reaction_people") != people:
+                metrics["reaction_people"] = people
+                stored.metrics = metrics
+                updated += 1
+        if updated:
+            await session.flush()
+        return updated
+
     async def confirm_stored_items(self, session: Any, rows: Sequence[dict[str, Any]]) -> None:
         """Confirm a strict staging receipt inside the caller's transaction.
 
@@ -788,12 +848,16 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
             scenario_ids = {scenario_id for _, scenario_id in context_hashes if scenario_id is not None}
             completed_by_scenario: dict[int, set[str]] = {}
             if scenario_ids:
-                receipts = await AnalyzedContentReceipt.objects.filter(
-                    AnalyzedContentReceipt.scenario_id.in_(scenario_ids),
-                    AnalyzedContentReceipt.content_hash.in_(all_hashes),
-                    source_id=source_id,
-                    tenant_id=tenant_id,
-                ).values(AnalyzedContentReceipt.scenario_id, AnalyzedContentReceipt.content_hash).rows()
+                receipts = (
+                    await AnalyzedContentReceipt.objects.filter(
+                        AnalyzedContentReceipt.scenario_id.in_(scenario_ids),
+                        AnalyzedContentReceipt.content_hash.in_(all_hashes),
+                        source_id=source_id,
+                        tenant_id=tenant_id,
+                    )
+                    .values(AnalyzedContentReceipt.scenario_id, AnalyzedContentReceipt.content_hash)
+                    .rows()
+                )
                 for scenario_id, digest in receipts:
                     completed_by_scenario.setdefault(scenario_id, set()).add(digest)
             for (fingerprint, scenario_id), eligible in context_hashes.items():

@@ -96,7 +96,18 @@ async def save_existing(request, task_id):
     from app.web.task_surface import _form_checked, _task_redirect
 
     form = await request.form()
-    _form_checked(request, form, repeated=("source_ids", "source_types", "platforms", "collaborator_ids"))
+    _form_checked(
+        request,
+        form,
+        repeated=(
+            "source_ids",
+            "source_types",
+            "platforms",
+            "collaborator_ids",
+            "collection_content_types",
+            "collection_engagement_types",
+        ),
+    )
     intent = form.get("intent", "save")
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
     if intent == "scenario":

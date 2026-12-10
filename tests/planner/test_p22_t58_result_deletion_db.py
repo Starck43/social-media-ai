@@ -431,3 +431,152 @@ async def test_collection_fallback_without_collect_only_plan_hides_delete_contro
         assert view["collected_items"]
         assert view["task"]["is_collect_only"] is False
         assert view["can_delete_results"] is False
+
+
+async def test_per_item_analysis_and_collected_deletion_preserves_siblings(workspace, vk_sources, monkeypatch):
+    from app.models import Source
+    from app.services.ai.analyzer import AIAnalyzer
+
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", False)
+    source_id, _ = vk_sources
+    task_id = await _task(workspace, source_id, analysis=True)
+    with workspace.scope():
+        admitted1 = await api.run_task(task_id, "single-analysis-1")
+    raw1 = await _raw(workspace.tenants[0].id, source_id, suffix="post-a", run_id=admitted1.job_id)
+    with workspace.scope():
+        source = await Source.objects.get(id=source_id)
+        ana1 = await AIAnalyzer()._save_analysis(
+            analysis_results={
+                "text_analysis": {"parsed": {"is_meaningful": True, "analysis_summary": "First conclusion"}}
+            },
+            unified_summary={
+                "analysis_summary": "First conclusion",
+                "post_evidence": [{"content_hash": "post-a", "external_id": "post-a"}],
+            },
+            source=source,
+            content_stats={},
+            platform_name="vk",
+            analysis_fingerprint="single-ana-1",
+            producer_job_id=admitted1.job_id,
+        )
+    async with async_session_maker() as session, session.begin():
+        job = await session.get(Job, admitted1.job_id, with_for_update=True)
+        job.status = "done"
+        await project_job_status(session, workspace.tenants[0].id, admitted1.run_id, admitted1.job_id, "done")
+        run = await session.get(TaskRun, admitted1.run_id)
+        run.result = {
+            "artifacts": {
+                "analyze": [{"kind": "analysis", "id": ana1.id, "source_ids": [source_id]}],
+                "collect": [{"kind": "collected", "id": raw1, "source_ids": [source_id]}],
+            }
+        }
+    with workspace.scope():
+        admitted2 = await api.run_task(task_id, "single-analysis-2")
+    raw2 = await _raw(workspace.tenants[0].id, source_id, suffix="post-b", run_id=admitted2.job_id)
+    with workspace.scope():
+        source = await Source.objects.get(id=source_id)
+        ana2 = await AIAnalyzer()._save_analysis(
+            analysis_results={
+                "text_analysis": {"parsed": {"is_meaningful": True, "analysis_summary": "Second conclusion"}}
+            },
+            unified_summary={
+                "analysis_summary": "Second conclusion",
+                "post_evidence": [{"content_hash": "post-b", "external_id": "post-b"}],
+            },
+            source=source,
+            content_stats={},
+            platform_name="vk",
+            analysis_fingerprint="single-ana-2",
+            producer_job_id=admitted2.job_id,
+        )
+    async with async_session_maker() as session, session.begin():
+        job = await session.get(Job, admitted2.job_id, with_for_update=True)
+        job.status = "done"
+        await project_job_status(session, workspace.tenants[0].id, admitted2.run_id, admitted2.job_id, "done")
+        run = await session.get(TaskRun, admitted2.run_id)
+        run.result = {
+            "artifacts": {
+                "analyze": [{"kind": "analysis", "id": ana2.id, "source_ids": [source_id]}],
+                "collect": [{"kind": "collected", "id": raw2, "source_ids": [source_id]}],
+            }
+        }
+    with workspace.scope():
+        before = await task_results_payload(task_id)
+        assert before["can_delete_analysis"] is True
+        assert before["can_delete_collected"] is True
+        assert {c["id"] for c in before["conclusions"]} == {ana1.id, ana2.id}
+
+        # Delete only raw1 from an analysis task — raw2 and both analyses stay visible.
+        res_post = await delete_task_results(task_id, "collected", item_id=raw1)
+        assert res_post == {"removed": 1, "deleted": 1, "retained_shared": 0}
+        mid = await task_results_payload(task_id)
+        all_post_ids = {p.get("id") for c in mid["conclusions"] for p in c["raw_posts"]}
+        assert raw1 not in all_post_ids and raw2 in all_post_ids
+
+        # Delete only ana1 — ana2 stays intact.
+        res_ana = await delete_task_results(task_id, "analysis", item_id=ana1.id)
+        assert res_ana == {"removed": 1, "deleted": 1, "retained_shared": 0}
+        after = await task_results_payload(task_id)
+        assert [c["id"] for c in after["conclusions"]] == [ana2.id]
+    async with async_session_maker() as session:
+        assert await session.get(CollectedItem, raw1) is None
+        assert await session.get(CollectedItem, raw2) is not None
+        assert await session.get(AIAnalytics, ana1.id) is None
+        assert await session.get(AIAnalytics, ana2.id) is not None
+
+
+async def test_manager_can_delete_analysis_and_collected_results(workspace, vk_sources, monkeypatch):
+    from types import SimpleNamespace
+    from urllib.parse import urlencode
+
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    from app.admin.csrf import CSRFTokenManager
+    from app.core.permissions import permission_scope, workspace_grants
+    from app.web.task_surface import task_results_delete
+
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", False)
+    source_id, _ = vk_sources
+    task_id = await _task(workspace, source_id)
+    with workspace.scope():
+        admitted = await api.run_task(task_id, "manager-delete")
+    raw_id = await _raw(workspace.tenants[0].id, source_id, suffix="mgr-1", run_id=admitted.job_id)
+    await _run(workspace, task_id, source_id, raw_id, admitted=admitted)
+    csrf = CSRFTokenManager("synthetic-csrf-secret")
+
+    def request_form(**data):
+        async def receive():
+            return {"type": "http.request", "body": urlencode(data).encode(), "more_body": False}
+
+        return Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": f"/web/tasks/{task_id}/results/delete",
+                "headers": [(b"content-type", b"application/x-www-form-urlencoded"), (b"accept", b"application/json")],
+                "app": SimpleNamespace(state=SimpleNamespace(csrf_manager=csrf)),
+            },
+            receive,
+        )
+
+    with workspace.scope():
+        with permission_scope(workspace.user, member_grants=workspace_grants("viewer")):
+            viewer_view = await task_results_payload(task_id)
+            assert viewer_view["can_delete_analysis"] is False and viewer_view["can_delete_collected"] is False
+            with pytest.raises(HTTPException) as err:
+                await task_results_delete(
+                    request_form(_csrf=csrf.generate_token(), kind="collected", item_id=str(raw_id), confirm="yes"),
+                    task_id,
+                )
+            assert err.value.status_code == 403
+
+        with permission_scope(workspace.user, member_grants=workspace_grants("manager")):
+            mgr_view = await task_results_payload(task_id)
+            assert mgr_view["can_delete_analysis"] is True and mgr_view["can_delete_collected"] is True
+            resp = await task_results_delete(
+                request_form(_csrf=csrf.generate_token(), kind="collected", item_id=str(raw_id), confirm="yes"),
+                task_id,
+            )
+            assert resp.status_code == 200
+            assert not (await task_results_payload(task_id))["collected_items"]

@@ -623,14 +623,14 @@ async def task_hub_delete_preview(request: Request, task_id: int = Path(gt=0), s
         request,
         task_id,
         "delete",
-        "Удалить задачу?",
-        "Задача будет скрыта для всех участников. История запусков сохраняется.",
+        "Удалить задачу и связанные данные?",
+        "Задача и все связанные запуски, задания (jobs), расписания, подписки на дайджест, диалоги и уникальные результаты будут удалены безвозвратно. Общие материалы других задач сохранятся.",
         {
             "Задач в серии": effects.occurrences,
             "Активных расписаний": effects.enabled_schedules,
             "Заданий в очереди": effects.queued_jobs,
             "Выполняющихся запусков": effects.running_jobs,
-            "Сохранённых результатов": effects.retained_run_receipts,
+            "Запусков к удалению": effects.retained_run_receipts,
         },
         f"/tasks/{task_id}/delete",
         preview.confirmation,
@@ -662,7 +662,7 @@ async def task_hub_delete(
         raise HTTPException(404, "Task unavailable") from None
     except (PlannerConflict, ValueError):
         raise HTTPException(409, "Подтверждение устарело; повторите удаление") from None
-    add_flash(request, "success", "Задача удалена; результаты запусков сохранены")
+    add_flash(request, "success", "Задача и все связанные данные удалены")
     if _is_embedded(request, form):
         return HTMLResponse(
             "<!doctype html><html><body><script>"
@@ -2011,8 +2011,14 @@ async def task_results_delete(request: Request, task_id: int = Path(gt=0)):
     _form_checked(request, form)
     if form.get("confirm") != "yes":
         raise HTTPException(400, "Deletion confirmation required")
+    raw_item_id = (str(form.get("item_id") or "")).strip()
+    item_id: int | None = None
+    if raw_item_id:
+        if not raw_item_id.isdigit() or int(raw_item_id) <= 0:
+            raise HTTPException(400, "Invalid result item")
+        item_id = int(raw_item_id)
     try:
-        counts = await delete_task_results(task_id, str(form.get("kind", "")))
+        counts = await delete_task_results(task_id, str(form.get("kind", "")), item_id=item_id)
     except PermissionError:
         raise HTTPException(403, "Result deletion unavailable") from None
     except (PlannerUnavailable, ValueError):

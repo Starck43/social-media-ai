@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 
 from app.core.database import async_session_maker
 from app.models import AIAnalytics, BotAction, CollectedItem, Source
+from app.models.notifications.digest_subscription import DigestSubscriptionBatch
 from app.models.planner import TaskRun
 from app.models.planner.execution_plan import TaskPlanBinding
 from app.models.scheduling.agent_task import agent_task_sources
+from app.services.ai.analysis_render import render_analysis
 from app.services.planner.canonical_tasks import task_service
 from app.services.task_execution_plans import _permits
 from app.services.workspace.task_hub import may_edit_plan
@@ -30,14 +32,187 @@ def result_references(result: dict | None):
                     yield ref
 
 
-async def delete_task_results(task_id: int, kind: str) -> dict[str, int]:
-    """Remove a task's visible terminal results without deleting shared consumers.
+async def _collect_shared_consumers(
+    session,
+    tenant_id: int,
+    task_ids: set[int],
+    own_runs: list[TaskRun],
+    all_runs: list[TaskRun],
+    kind: str,
+    targets: set[int],
+    stored: list,
+    *,
+    single_collected_delete: bool = False,
+) -> set[int]:
+    """Identify target IDs that are unattributed or still consumed outside the deleted scope."""
+    other_runs = [run for run in all_runs if run.task_id not in task_ids]
+    shared = {
+        ref["id"]
+        for run in other_runs
+        for ref in result_references(run.result)
+        if ref.get("kind") == kind and ref["id"] in targets
+    }
+    source_ids = {row.source_id for row in stored}
+    if source_ids:
+        # Source FK locks serialize against concurrent publication of new
+        # canonical/legacy source bindings while checking shared consumers.
+        await session.scalars(
+            select(Source.id)
+            .where(Source.tenant_id == tenant_id, Source.id.in_(source_ids))
+            .order_by(Source.id)
+            .with_for_update()
+        )
+        shared_sources = set(
+            await session.scalars(
+                select(TaskPlanBinding.source_id).where(
+                    TaskPlanBinding.tenant_id == tenant_id,
+                    TaskPlanBinding.task_id.not_in(task_ids),
+                    TaskPlanBinding.source_id.in_(source_ids),
+                )
+            )
+        )
+        shared_sources.update(
+            await session.scalars(
+                select(agent_task_sources.c.source_id).where(agent_task_sources.c.source_id.in_(source_ids))
+            )
+        )
+    else:
+        shared_sources = set()
+
+    job_ids = {run.job_id for run in own_runs if type(run.job_id) is int}
+    for row in stored:
+        producer = row.producer_job_id if kind == "analysis" else row.run_id
+        if producer is None or producer not in job_ids or row.source_id in shared_sources:
+            shared.add(row.id)
+    if any(run.status not in _TERMINAL for run in other_runs):
+        shared.update(targets)
+
+    if kind == "analysis":
+        batches = await session.scalars(
+            select(DigestSubscriptionBatch.analysis_ids).where(DigestSubscriptionBatch.tenant_id == tenant_id)
+        )
+        for analysis_ids in batches:
+            if isinstance(analysis_ids, list):
+                shared.update(aid for aid in analysis_ids if type(aid) is int and aid in targets)
+        shared.update(await session.scalars(select(BotAction.analytics_id).where(BotAction.analytics_id.in_(targets))))
+    elif source_ids:
+        # Preserve raw rows needed by surviving analyses: for bulk deletion keep
+        # any source with stored analysis; for single-post deletion preserve only
+        # if another task's or unattributed analysis exists on that source.
+        stmt = select(AIAnalytics.source_id).where(
+            AIAnalytics.tenant_id == tenant_id, AIAnalytics.source_id.in_(source_ids)
+        )
+        if single_collected_delete:
+            other_analysis_ids = {
+                ref["id"]
+                for run in other_runs
+                for ref in result_references(run.result)
+                if ref.get("kind") == "analysis"
+            }
+            filters = [AIAnalytics.producer_job_id.is_(None)]
+            if job_ids:
+                filters.append(AIAnalytics.producer_job_id.not_in(job_ids))
+            if other_analysis_ids:
+                filters.append(AIAnalytics.id.in_(other_analysis_ids))
+            stmt = stmt.where(or_(*filters))
+        analysis_sources = set(await session.scalars(stmt))
+        shared.update(row.id for row in stored if row.source_id in analysis_sources)
+    return shared
+
+
+async def reclaim_task_artifacts(
+    session,
+    tenant_id: int,
+    task_ids: set[int],
+    own_runs: list[TaskRun],
+    all_runs: list[TaskRun],
+) -> None:
+    """Physically delete unshared analysis and collected rows owned by deleted tasks."""
+    job_ids = {run.job_id for run in own_runs if type(run.job_id) is int}
+    # Reclaim analyses first so orphaned collected items on the same source can follow.
+    for kind, model in (("analysis", AIAnalytics), ("collected", CollectedItem)):
+        targets = {ref["id"] for run in own_runs for ref in result_references(run.result) if ref.get("kind") == kind}
+        if job_ids:
+            producer_col = AIAnalytics.producer_job_id if kind == "analysis" else CollectedItem.run_id
+            targets.update(
+                await session.scalars(select(model.id).where(model.tenant_id == tenant_id, producer_col.in_(job_ids)))
+            )
+        if not targets:
+            continue
+        stored = list(
+            await session.scalars(
+                select(model).where(model.tenant_id == tenant_id, model.id.in_(targets)).with_for_update()
+            )
+        )
+        if not stored:
+            continue
+        shared = await _collect_shared_consumers(
+            session,
+            tenant_id,
+            task_ids,
+            own_runs,
+            all_runs,
+            kind,
+            targets,
+            stored,
+        )
+        disposable = {row.id for row in stored} - shared
+        if disposable:
+            await session.execute(delete(model).where(model.tenant_id == tenant_id, model.id.in_(disposable)))
+
+
+async def _find_evidence_collected_item(
+    session,
+    tenant_id: int,
+    own_runs: list[TaskRun],
+    allowed_sources: set[int],
+    job_ids: set[int],
+    item_id: int,
+) -> CollectedItem | None:
+    """Resolve a single CollectedItem when linked through this task's analysis evidence."""
+    row = await session.scalar(
+        select(CollectedItem).where(CollectedItem.tenant_id == tenant_id, CollectedItem.id == item_id)
+    )
+    if row is None:
+        return None
+    if row.source_id not in allowed_sources:
+        raise PermissionError("result_source_denied")
+    if row.run_id in job_ids:
+        return row
+    analysis_ids = {
+        ref["id"] for run in own_runs for ref in result_references(run.result) if ref.get("kind") == "analysis"
+    }
+    if not analysis_ids:
+        return None
+    analyses = await session.scalars(
+        select(AIAnalytics).where(
+            AIAnalytics.tenant_id == tenant_id,
+            AIAnalytics.id.in_(analysis_ids),
+            AIAnalytics.source_id == row.source_id,
+        )
+    )
+    row_ext = str(row.external_id).strip() if getattr(row, "external_id", None) is not None else None
+    for a_row in analyses:
+        for ev in render_analysis(a_row.summary_data).get("post_evidence") or []:
+            if not isinstance(ev, dict):
+                continue
+            if row.content_hash and ev.get("content_hash") == row.content_hash:
+                return row
+            if row_ext and ev.get("external_id") is not None and str(ev.get("external_id")).strip() == row_ext:
+                return row
+    return None
+
+
+async def delete_task_results(task_id: int, kind: str, *, item_id: int | None = None) -> dict[str, int]:
+    """Remove a task's visible terminal results (all or one item) without deleting shared consumers.
 
     Shared rows stay available to other tasks. Only artifact references are
     removed from this task; execution, deduplication and accounting receipts stay.
     """
     if kind not in {"analysis", "collected"}:
         raise ValueError("unsupported_result_kind")
+    if item_id is not None and (type(item_id) is not int or item_id <= 0):
+        raise ValueError("invalid_item_id")
     async with async_session_maker() as session, session.begin():
         identity = await task_service.action_actor(session, ActionType.UPDATE)
         task = await task_service._task(session, task_id, identity, lock=True)
@@ -47,7 +222,7 @@ async def delete_task_results(task_id: int, kind: str) -> dict[str, int]:
         if not all(_permits(identity, resource, action) for action in (ActionType.VIEW, ActionType.DELETE)):
             raise PermissionError("result_delete_denied")
         plan = await _task_plan_summary(session, identity, task)
-        if kind == "collected" and not plan["is_collect_only"]:
+        if kind == "collected" and item_id is None and not plan["is_collect_only"]:
             raise ValueError("collection_only_required")
 
         runs = list(
@@ -61,8 +236,10 @@ async def delete_task_results(task_id: int, kind: str) -> dict[str, int]:
         cache = {}
         targets: set[int] = set()
         target_sources: dict[int, set[int]] = {}
+        allowed_all_sources: set[int] = set()
         for run in own:
             allowed = await _run_allowed_sources(session, run, identity, cache)
+            allowed_all_sources.update(allowed)
             for ref in result_references(run.result):
                 if ref.get("kind") != kind:
                     continue
@@ -74,91 +251,89 @@ async def delete_task_results(task_id: int, kind: str) -> dict[str, int]:
                     or not set(sources).issubset(allowed)
                 ):
                     raise PermissionError("result_source_denied")
-                targets.add(ref["id"])
-                target_sources.setdefault(ref["id"], set()).update(sources)
-        shared = {
-            ref["id"]
-            for run in runs
-            if run.task_id != task_id
-            for ref in result_references(run.result)
-            if ref.get("kind") == kind and ref["id"] in targets
-        }
+                if item_id is None or ref["id"] == item_id:
+                    targets.add(ref["id"])
+                    target_sources.setdefault(ref["id"], set()).update(sources)
+
+        job_ids = {run.job_id for run in own if type(run.job_id) is int}
+        if item_id is not None and kind == "collected" and item_id not in targets:
+            matched_row = await _find_evidence_collected_item(
+                session, identity[0], own, allowed_all_sources, job_ids, item_id
+            )
+            if matched_row is not None:
+                targets.add(matched_row.id)
+                target_sources[matched_row.id] = {matched_row.source_id}
+
+        if not targets:
+            return {"removed": 0, "deleted": 0, "retained_shared": 0}
+
         model = AIAnalytics if kind == "analysis" else CollectedItem
         stored = list(
             await session.scalars(
                 select(model).where(model.tenant_id == identity[0], model.id.in_(targets)).with_for_update()
             )
         )
-        source_ids = {row.source_id for row in stored}
-        # Source FK locks serialize against concurrent publication of new
-        # canonical/legacy source bindings while checking shared consumers.
-        await session.scalars(
-            select(Source.id)
-            .where(Source.tenant_id == identity[0], Source.id.in_(source_ids))
-            .order_by(Source.id)
-            .with_for_update()
-        )
-        shared_sources = set(
-            await session.scalars(
-                select(TaskPlanBinding.source_id).where(
-                    TaskPlanBinding.tenant_id == identity[0],
-                    TaskPlanBinding.task_id != task_id,
-                    TaskPlanBinding.source_id.in_(source_ids),
-                )
-            )
-        )
-        shared_sources.update(
-            await session.scalars(
-                select(agent_task_sources.c.source_id).where(agent_task_sources.c.source_id.in_(source_ids))
-            )
-        )
-        job_ids = {run.job_id for run in own if type(run.job_id) is int}
-        for row in stored:
-            producer = row.producer_job_id if kind == "analysis" else row.run_id
-            if producer is None or producer not in job_ids or row.source_id in shared_sources:
-                shared.add(row.id)
         if any(row.source_id not in target_sources[row.id] for row in stored):
             raise PermissionError("result_source_denied")
-        if any(run.status not in _TERMINAL for run in runs if run.task_id != task_id):
-            shared.update(targets)
-        if kind == "analysis":
-            from app.models.notifications.digest_subscription import DigestSubscriptionBatch
 
-            batches = await session.scalars(
-                select(DigestSubscriptionBatch.analysis_ids).where(DigestSubscriptionBatch.tenant_id == identity[0])
-            )
-            for analysis_ids in batches:
-                if isinstance(analysis_ids, list):
-                    shared.update(aid for aid in analysis_ids if type(aid) is int and aid in targets)
-            shared.update(
-                await session.scalars(select(BotAction.analytics_id).where(BotAction.analytics_id.in_(targets)))
-            )
-        else:
-            # Analyses can embed raw evidence without a collected artifact ref.
-            # Keep raw rows for any source that still has stored analysis.
-            source_ids = {row.source_id for row in stored}
-            analysis_sources = set(
-                await session.scalars(
-                    select(AIAnalytics.source_id).where(
-                        AIAnalytics.tenant_id == identity[0], AIAnalytics.source_id.in_(source_ids)
-                    )
-                )
-            )
-            shared.update(row.id for row in stored if row.source_id in analysis_sources)
+        shared = await _collect_shared_consumers(
+            session,
+            identity[0],
+            {task_id},
+            own,
+            runs,
+            kind,
+            targets,
+            stored,
+            single_collected_delete=(item_id is not None and kind == "collected"),
+        )
         disposable = {row.id for row in stored} - shared
         if disposable:
             await session.execute(delete(model).where(model.tenant_id == identity[0], model.id.in_(disposable)))
-        for run in own:
-            if not any(ref.get("kind") == kind for ref in result_references(run.result)):
-                continue
-            result = dict(run.result)
-            result["artifacts"] = {
-                step: (
-                    [ref for ref in refs if not (isinstance(ref, dict) and ref.get("kind") == kind)]
-                    if isinstance(refs, list)
-                    else refs
-                )
-                for step, refs in result["artifacts"].items()
+
+        exclusion = None
+        if item_id is not None and kind == "collected":
+            row_obj = stored[0] if stored else None
+            exclusion = {
+                "id": item_id,
+                "source_id": row_obj.source_id if row_obj is not None else None,
+                "content_hash": getattr(row_obj, "content_hash", None) if row_obj is not None else None,
+                "external_id": (
+                    str(row_obj.external_id)
+                    if row_obj is not None and getattr(row_obj, "external_id", None) is not None
+                    else None
+                ),
             }
+
+        for run in own:
+            has_ref = any(
+                ref.get("kind") == kind and (item_id is None or ref.get("id") == item_id)
+                for ref in result_references(run.result)
+            )
+            if not has_ref and exclusion is None:
+                continue
+            result = dict(run.result or {})
+            if has_ref and isinstance(result.get("artifacts"), dict):
+                result["artifacts"] = {
+                    step: (
+                        [
+                            ref
+                            for ref in refs
+                            if not (
+                                isinstance(ref, dict)
+                                and ref.get("kind") == kind
+                                and (item_id is None or ref.get("id") == item_id)
+                            )
+                        ]
+                        if isinstance(refs, list)
+                        else refs
+                    )
+                    for step, refs in result["artifacts"].items()
+                }
+            if exclusion is not None:
+                existing_excluded = list(result.get("excluded_collected") or [])
+                if not any(isinstance(e, dict) and e.get("id") == item_id for e in existing_excluded):
+                    existing_excluded.append(exclusion)
+                    result["excluded_collected"] = existing_excluded
             run.result = result
         return {"removed": len(targets), "deleted": len(disposable), "retained_shared": len(targets & shared)}

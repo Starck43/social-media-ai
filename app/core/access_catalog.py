@@ -202,7 +202,9 @@ def workspace_grants(codename):
                 actions = set(r.actions) - {ActionType.DELETE}
             elif r.key == "comms.outbox":
                 actions = {ActionType.VIEW, ActionType.UPDATE}
-            elif r.key in ("analysis.result", "notifications.digest_run", "notifications.notification"):
+            elif r.key in ("analysis.result", "collection.collected_item"):
+                actions = {ActionType.VIEW, ActionType.DELETE}
+            elif r.key in ("notifications.digest_run", "notifications.notification"):
                 actions = {ActionType.VIEW}
         elif role == WorkspaceRoleType.ANALYST:
             if r.key == "onec.data":

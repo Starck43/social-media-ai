@@ -34,6 +34,7 @@
 
     </section>
 
+    {% set _can_del_analysis = can_delete_analysis if can_delete_analysis is defined else (can_delete_results | default(false) and mode == 'analysis') %}
     {% if can_delete_results and ((mode == 'analysis' and conclusions) or (mode == 'collection' and collected_items)) %}
     <details class="ui-card task-results-delete">
         <summary>{{ 'Удалить выводы анализа' if mode == 'analysis' else 'Удалить собранные публикации' }}</summary>
@@ -77,7 +78,18 @@
                             {% if c.sentiment.score is not none %}{{ sentiment_badge(c.sentiment.score) }}{% endif %}
                             {{ incomplete_analysis_badge(c.coverage.incomplete) }}
                         </div>
-                        <a href="{{ c.analytics_url }}" class="ui-control task-result-analytics-link">Открыть в аналитике ↗</a>
+                        <div class="task-result-conclusion-actions">
+                            <a href="{{ c.analytics_url }}" class="ui-control task-result-analytics-link">Открыть в аналитике ↗</a>
+                            {% if _can_del_analysis %}
+                            <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-result-item-delete-form" data-task-results-item-delete data-delete-confirm="Удалить этот вывод анализа? Восстановить удалённые данные нельзя.">
+                                <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
+                                <input type="hidden" name="kind" value="analysis">
+                                <input type="hidden" name="item_id" value="{{ c.id }}">
+                                <input type="hidden" name="confirm" value="yes">
+                                <button type="submit" class="ui-control task-result-delete-btn">Удалить</button>
+                            </form>
+                            {% endif %}
+                        </div>
                     </header>
 
                     <h3 class="task-result-conclusion-title">{{ c.display_title }}</h3>
@@ -241,7 +253,18 @@
                                     <span>{{ (c.analyzed_at or c.run_effective_at or c.analysis_date)|human_dt(tz=_tz|default('Europe/Moscow')) }}</span>
                                     <span>{{ c.source_name }}</span>
                                 </div>
-                                <a href="{{ c.analytics_url }}" class="ui-control task-result-analytics-link">Открыть в аналитике ↗</a>
+                                <div class="task-result-conclusion-actions">
+                            <a href="{{ c.analytics_url }}" class="ui-control task-result-analytics-link">Открыть в аналитике ↗</a>
+                            {% if _can_del_analysis %}
+                            <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-result-item-delete-form" data-task-results-item-delete data-delete-confirm="Удалить этот вывод анализа? Восстановить удалённые данные нельзя.">
+                                <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
+                                <input type="hidden" name="kind" value="analysis">
+                                <input type="hidden" name="item_id" value="{{ c.id }}">
+                                <input type="hidden" name="confirm" value="yes">
+                                <button type="submit" class="ui-control task-result-delete-btn">Удалить</button>
+                            </form>
+                            {% endif %}
+                        </div>
                             </header>
                             <h3 class="task-result-conclusion-title">{{ c.display_title }}</h3>
                             {% if c.analysis_summary %}<p class="task-result-conclusion-summary whitespace-pre-line">{{ c.analysis_summary }}</p>{% endif %}

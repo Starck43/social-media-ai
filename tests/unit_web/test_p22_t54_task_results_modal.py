@@ -611,7 +611,9 @@ def test_templates_render_results_modal_conclusions_raw_drawer_and_collect_only(
     assert "Сырые публикации для ручного анализа" in analysis_html
     assert "data-raw-posts-drawer" in analysis_html
     assert 'data-lightbox-src="https://sun9-1.userapi.com/p1.jpg"' in analysis_html
-    assert "Смотреть видео ↗" in analysis_html
+    assert 'href="https://vk.com/video-1_1"' in analysis_html
+    assert 'src="https://sun9-1.userapi.com/v1.jpg"' in analysis_html
+    assert "Смотреть видео ↗" not in analysis_html
     assert "<audio controls" in analysis_html
     assert "data-post-toggle" in analysis_html
     assert "/web/analytics/55?return_to=%2Fweb%2Ftasks%2F2%2Fresults" in analysis_html

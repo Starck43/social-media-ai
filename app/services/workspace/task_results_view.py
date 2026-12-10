@@ -372,6 +372,48 @@ async def build_task_results_payload(
                         continue
                     collected_refs.append((run, ref_id, source_ids))
 
+    excluded_collected_ids: set[int] = set()
+    excluded_collected_hashes: set[tuple[int | None, str]] = set()
+    excluded_collected_externals: set[tuple[int | None, str]] = set()
+    for run in runs:
+        raw_excluded = (run.result or {}).get("excluded_collected") if isinstance(run.result, dict) else None
+        if not isinstance(raw_excluded, list):
+            continue
+        for entry in raw_excluded:
+            if type(entry) is int:
+                excluded_collected_ids.add(entry)
+            elif isinstance(entry, dict):
+                if type(entry.get("id")) is int:
+                    excluded_collected_ids.add(entry["id"])
+                sid = entry.get("source_id") if type(entry.get("source_id")) is int else None
+                chash = entry.get("content_hash")
+                ext_id = entry.get("external_id")
+                if isinstance(chash, str) and chash:
+                    excluded_collected_hashes.add((sid, chash))
+                if isinstance(ext_id, str) and ext_id:
+                    excluded_collected_externals.add((sid, ext_id))
+
+    def _is_excluded_collected(ev: dict[str, Any], default_source_id: int | None = None) -> bool:
+        ev_id = ev.get("id")
+        if type(ev_id) is int and ev_id in excluded_collected_ids:
+            return True
+        sid = ev.get("source_id") if type(ev.get("source_id")) is int else default_source_id
+        chash = ev.get("content_hash")
+        if (
+            isinstance(chash, str)
+            and chash
+            and ((sid, chash) in excluded_collected_hashes or (None, chash) in excluded_collected_hashes)
+        ):
+            return True
+        ext_val = ev.get("external_id")
+        if ext_val is not None:
+            ext_str = str(ext_val).strip()
+            if ext_str and (
+                (sid, ext_str) in excluded_collected_externals or (None, ext_str) in excluded_collected_externals
+            ):
+                return True
+        return False
+
     analytics_rows_by_id: dict[int, AIAnalytics] = {}
     if analysis_refs and allowed_all_sources:
         a_ids = tuple({ref_id for _, ref_id, _ in analysis_refs})
@@ -525,14 +567,27 @@ async def build_task_results_payload(
         candidate_by_ext = {
             str(c.external_id): c.id for c in candidate_items if getattr(c, "external_id", None) is not None
         }
+        filtered_raw_posts: list[dict[str, Any]] = []
         for ev in raw_posts:
+            matched_id = None
             if ev.get("content_hash") in candidate_by_hash:
-                used_collected_ids.add(candidate_by_hash[ev["content_hash"]])
-            elif ev.get("external_id") in candidate_by_ext:
-                used_collected_ids.add(candidate_by_ext[ev["external_id"]])
+                matched_id = candidate_by_hash[ev["content_hash"]]
+            elif ev.get("external_id") is not None and str(ev.get("external_id")).strip() in candidate_by_ext:
+                matched_id = candidate_by_ext[str(ev.get("external_id")).strip()]
+            if matched_id is not None:
+                used_collected_ids.add(matched_id)
+                if type(ev.get("id")) is not int:
+                    ev["id"] = matched_id
+            if type(ev.get("source_id")) is not int:
+                ev["source_id"] = a_row.source_id
+            if not _is_excluded_collected(ev, default_source_id=a_row.source_id):
+                filtered_raw_posts.append(ev)
+        raw_posts = filtered_raw_posts
 
         for c_row in run_items_for_source:
             used_collected_ids.add(c_row.id)
+            if c_row.id in excluded_collected_ids:
+                continue
             projected = collected_item_to_evidence(
                 c_row,
                 source_name=source_name,
@@ -540,6 +595,8 @@ async def build_task_results_payload(
             )
             keys = _evidence_dedup_keys(projected)
             if keys and any(k in seen_post_keys for k in keys):
+                continue
+            if _is_excluded_collected(projected, default_source_id=c_row.source_id):
                 continue
             raw_posts.append(projected)
             seen_post_keys.update(keys)
@@ -643,6 +700,8 @@ async def build_task_results_payload(
 
     collected_items: list[dict[str, Any]] = []
     for c_row in collected_rows_by_id.values():
+        if c_row.id in excluded_collected_ids:
+            continue
         s_info = source_meta.get(c_row.source_id, {})
         run_id_val, run_eff_at = collected_item_run_meta.get(c_row.id, (getattr(c_row, "run_id", None), None))
         projected = collected_item_to_evidence(
@@ -650,6 +709,8 @@ async def build_task_results_payload(
             source_name=s_info.get("name"),
             platform=s_info.get("platform_label"),
         )
+        if _is_excluded_collected(projected, default_source_id=c_row.source_id):
+            continue
         projected["run_id"] = run_id_val
         projected["run_effective_at"] = run_eff_at
         projected["_sort_dt"] = _utc_sort_dt(
@@ -838,6 +899,21 @@ async def build_task_results_payload(
 
     last_run_at = runs[-1].effective_at if runs else None
 
+    all_terminal_runs = all(getattr(run, "status", None) in {"done", "failed", "cancelled", "skipped"} for run in runs)
+    can_delete_analysis = bool(
+        can_edit
+        and not has_denied_artifacts
+        and all_terminal_runs
+        and _permits(identity, "aianalytics", ActionType.DELETE)
+    )
+    can_delete_collected = bool(
+        can_edit
+        and not has_denied_artifacts
+        and all_terminal_runs
+        and _permits(identity, "collecteditem", ActionType.VIEW)
+        and _permits(identity, "collecteditem", ActionType.DELETE)
+    )
+
     return {
         "task": {
             **item.model_dump(),
@@ -852,19 +928,11 @@ async def build_task_results_payload(
             "source_names": source_names,
             "can_edit": bool(can_edit),
         },
+        "can_delete_analysis": can_delete_analysis,
+        "can_delete_collected": can_delete_collected,
         "can_delete_results": bool(
-            can_edit
-            and not has_denied_artifacts
-            and all(getattr(run, "status", None) in {"done", "failed", "cancelled", "skipped"} for run in runs)
-            and (
-                (mode == "analysis" and _permits(identity, "aianalytics", ActionType.DELETE))
-                or (
-                    mode == "collection"
-                    and plan_info["is_collect_only"]
-                    and _permits(identity, "collecteditem", ActionType.VIEW)
-                    and _permits(identity, "collecteditem", ActionType.DELETE)
-                )
-            )
+            (mode == "analysis" and can_delete_analysis)
+            or (mode == "collection" and plan_info["is_collect_only"] and can_delete_collected)
         ),
         "mode": mode,
         "mode_label": _MODE_LABELS.get(mode, _MODE_LABELS["empty"]),

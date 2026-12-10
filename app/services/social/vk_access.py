@@ -120,6 +120,7 @@ def decide_vk_access(
     required_methods: frozenset[str],
     required_scopes: frozenset[str] = frozenset(),
     now: datetime | None = None,
+    allow_expired: bool = False,
 ) -> VKAccessDecision:
     """Fail closed without selecting another credential or renewing a token.
 
@@ -156,7 +157,7 @@ def decide_vk_access(
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None:
         current = current.replace(tzinfo=timezone.utc)
-    if snapshot.expires_at is not None:
+    if not allow_expired and snapshot.expires_at is not None:
         expiry = snapshot.expires_at
         if expiry.tzinfo is None:
             expiry = expiry.replace(tzinfo=timezone.utc)

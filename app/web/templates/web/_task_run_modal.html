@@ -1,4 +1,4 @@
-<dialog class="task-run-modal" data-task-run-modal aria-labelledby="task-run-modal-title">
+<dialog class="task-run-modal" data-task-run-modal data-task-run-csrf="{{ csrf | default('') }}" aria-labelledby="task-run-modal-title">
     <div class="task-run-modal-panel">
         <header class="task-run-modal-head">
             <div class="task-run-modal-heading">
@@ -16,9 +16,10 @@
             <p class="task-run-modal-loading" data-task-run-loading>Отправляем запуск…</p>
         </div>
         <footer class="task-run-modal-foot">
-            <p class="task-run-modal-note">Окно можно закрыть: задача продолжит выполняться на сервере, а итог придёт уведомлением.</p>
+            <p class="task-run-modal-note" data-task-run-note>Окно можно закрыть: задача продолжит выполняться на сервере, а итог придёт уведомлением.</p>
             <div class="task-run-modal-actions">
-                <a class="ui-control" data-task-run-task-link href="#"{% if embedded_editor | default(false) %} hidden{% endif %}>Открыть задачу</a>
+                <button type="button" class="ui-button task-run-stop-btn" data-task-run-stop hidden>Остановить работу</button>
+                <a class="ui-control" data-task-run-task-link href="#" hidden>Открыть задачу</a>
                 <button type="button" class="ui-button ui-button-primary" data-task-run-retry hidden>Повторить</button>
                 <button type="button" class="ui-button" data-task-run-close>Свернуть</button>
             </div>

@@ -775,5 +775,34 @@
 {% endwith %}
 {% endif %}
 {% if editable %}{% include "web/_task_editor_dialog.html" %}{% endif %}
+{% if embedded_editor %}
+{% set _active_receipt = (receipts | selectattr('live') | list | first) if receipts else none %}
+<aside class="task-run-embedded-footer"
+       data-task-run-footer
+       data-task-url="/web/tasks/{{ task.id }}"
+       data-task-title="#{{ task.id }}: {{ task.title }}"
+       data-csrf="{{ csrf | default('') }}"
+       {% if _active_receipt %}
+       data-active-status-url="/web/tasks/{{ task.id }}/runs/{{ _active_receipt.run_id }}/status"
+       data-active-cancel-url="/web/tasks/{{ task.id }}/runs/{{ _active_receipt.run_id }}/cancel"
+       {% endif %}
+       hidden
+       aria-live="polite">
+    <div class="task-run-ef-main">
+        <div class="task-run-ef-head">
+            <span class="task-run-ef-title" data-task-run-ef-title>Запуск…</span>
+            <span class="task-run-ef-pct" data-task-run-ef-pct></span>
+        </div>
+        <div class="task-run-ef-track" data-task-run-ef-track data-stages="1" role="progressbar" aria-label="Ход выполнения задачи" aria-valuemin="0" aria-valuemax="100">
+            <div class="task-run-ef-fill" data-task-run-ef-fill></div>
+        </div>
+        <p class="task-run-ef-detail" data-task-run-ef-detail hidden></p>
+    </div>
+    <div class="task-run-ef-actions">
+        <button type="button" class="ui-control task-run-ef-stop" data-task-run-ef-stop hidden>Прервать</button>
+        <button type="button" class="ui-control task-run-ef-dismiss" data-task-run-ef-dismiss hidden aria-label="Скрыть панель выполнения">×</button>
+    </div>
+</aside>
+{% endif %}
 {% include "web/_task_run_modal.html" %}
 {% endblock %}

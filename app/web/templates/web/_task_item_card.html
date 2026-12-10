@@ -51,10 +51,13 @@
             {% if item.get('active_run') %}
             <a href="{{ item.href }}#run-{{ item.active_run.id }}" class="ui-button task-hub-run-btn task-hub-run-btn--active"
                     data-task-run-open
+                    data-task-run-prompt-stop="1"
                     data-task-run-status-url="/web/tasks/{{ item.id }}/runs/{{ item.active_run.id }}/status"
+                    data-task-run-cancel-url="/web/tasks/{{ item.id }}/runs/{{ item.active_run.id }}/cancel"
+                    data-task-run-csrf="{{ csrf | default('') }}"
                     data-task-run-task-url="{{ item.href }}"
                     data-task-run-title="#{{ item.id }}: {{ item.title }}"
-                    title="Запуск уже выполняется: откройте ход выполнения">
+                    title="Запуск выполняется: нажмите, чтобы посмотреть ход или прервать работу">
                 <span class="task-hub-run-spinner" aria-hidden="true"></span>
                 <span>{% if item.active_run.status == 'pending' %}В очереди{% else %}Выполняется{% endif %}</span>
             </a>
@@ -103,6 +106,8 @@
                     <button type="button" role="option" data-popover-option="run" aria-selected="false"
                             {% if item.get('active_run') %}data-task-run-open
                             data-task-run-status-url="/web/tasks/{{ item.id }}/runs/{{ item.active_run.id }}/status"
+                            data-task-run-cancel-url="/web/tasks/{{ item.id }}/runs/{{ item.active_run.id }}/cancel"
+                            data-task-run-csrf="{{ csrf | default('') }}"
                             data-task-run-task-url="{{ item.href }}" data-task-run-title="#{{ item.id }}: {{ item.title }}"
                             {% else %}data-task-quick-cmd="run"{% endif %}>
                         {{ icon('play') }}<span data-popover-option-label>{{ 'Ход выполнения' if item.get('active_run') else 'Выполнить сейчас' }}</span>

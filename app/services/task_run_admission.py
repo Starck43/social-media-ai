@@ -337,6 +337,75 @@ class TaskRunService:
             request_key=key,
         )
 
+    @with_db_session
+    async def cancel_run(self, task_id: int, run_id: int, *, session=None) -> TaskRunReceipt:
+        """Cancel a live manual or scheduled TaskRun following Task -> Job -> TaskRun lock order."""
+        if type(run_id) is not int or run_id <= 0:
+            raise TaskRunAdmissionError("invalid_run")
+
+        from app.jobs.recovery_policy import CANCELLED_BEFORE_START_ERROR, OPERATOR_CANCELLED_ERROR
+        from app.services.task_run_worker import project_job_status
+
+        task = await authorize_task_run(session, task_id, lock=True)
+        observed = await session.scalar(
+            select(TaskRun).where(
+                TaskRun.id == run_id,
+                TaskRun.tenant_id == task.tenant_id,
+                TaskRun.task_id == task.id,
+            )
+        )
+        if observed is None:
+            raise TaskRunAdmissionError("run_unavailable")
+        if observed.status == "cancelled":
+            return _receipt(observed)
+        if observed.status not in ACTIVE_RUN_STATUSES:
+            raise TaskRunAdmissionError("run_not_active")
+
+        if observed.job_id is not None:
+            job = await session.scalar(
+                select(Job)
+                .where(
+                    Job.tenant_id == task.tenant_id,
+                    Job.id == observed.job_id,
+                    Job.task_run_id == observed.id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if job is not None and job.status in ACTIVE_RUN_STATUSES:
+                was_pending = job.status == "pending"
+                job.status = "failed"
+                job.error = CANCELLED_BEFORE_START_ERROR if was_pending else OPERATOR_CANCELLED_ERROR
+                job.finished_at = datetime.now(timezone.utc)
+            await project_job_status(
+                session, task.tenant_id, observed.id, observed.job_id, "cancelled", code="task_cancelled"
+            )
+            run = await session.scalar(
+                select(TaskRun)
+                .where(
+                    TaskRun.id == run_id,
+                    TaskRun.tenant_id == task.tenant_id,
+                    TaskRun.task_id == task.id,
+                )
+                .execution_options(populate_existing=True)
+            )
+        else:
+            run = await session.scalar(
+                select(TaskRun)
+                .where(
+                    TaskRun.id == run_id,
+                    TaskRun.tenant_id == task.tenant_id,
+                    TaskRun.task_id == task.id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            run.status = "cancelled"
+            run.checkpoint_encrypted = None
+            run.result = {**(run.result or {}), "code": "task_cancelled"}
+        await session.flush()
+        return _receipt(run)
+
     async def admit_scheduled(
         self, trigger: TaskTrigger, *, occurrence_at: datetime, now: datetime, session
     ) -> TaskRunReceipt:

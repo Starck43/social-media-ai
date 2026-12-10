@@ -77,23 +77,38 @@ def page(browser):
             const post = options.method === 'POST';
             const id = Number(String(url).match(/tasks\/(\d+)/)[1]);
             window.calls.push({url: String(url), post, key: post ? options.body.get('request_key') : null});
+            if (post && String(url).includes('/cancel')) {
+                const runId = Number(String(url).match(/runs\/(\d+)/)[1]);
+                window.runStates[runId] = 'cancelled';
+                return new Response(JSON.stringify({
+                    ok: true, run_id: runId, status: 'cancelled', status_label: 'Отменён',
+                    terminal: true, status_url: `/web/tasks/${id}/runs/${runId}/status`,
+                    task_url: `/web/tasks/${id}`
+                }));
+            }
             if (post && window.admissionError) {
                 return new Response(JSON.stringify(window.admissionError), {status: 409});
             }
             if (post) {
-                const count = window.calls.filter(c => c.post && c.url === String(url)).length;
+                const count = window.calls.filter(c => c.post && !c.url.includes('/cancel') && c.url === String(url)).length;
                 const runId = id * 10 + count - 1;
                 const data = {ok: true, run_id: runId, status: window.admissionStatus, task_url: `/web/tasks/${id}`,
-                    status_url: `/web/tasks/${id}/runs/${runId}/status`};
+                    status_url: `/web/tasks/${id}/runs/${runId}/status`,
+                    cancel_url: `/web/tasks/${id}/runs/${runId}/cancel`, can_cancel: true};
                 if (window.deferTask === id) await new Promise(resolve => { window.pendingPosts[id] = resolve; });
                 return new Response(JSON.stringify(data));
             }
             if (window.failPoll) return new Response('', {status: 503});
             const runId = Number(String(url).match(/runs\/(\d+)/)[1]);
             const status = window.runStates[runId] || 'running';
+            const terminal = status === 'done' || status === 'cancelled';
             return new Response(JSON.stringify({ok: true, run_id: runId, title: `Run ${runId}`, status,
-                terminal: status === 'done', status_label: status, tone: status === 'done' ? 'ok' : 'live',
-                outcome_title: `finished ${runId}`, outcome_message: 'confirmed', task_url: `/web/tasks/${id}`,
+                terminal, can_cancel: !terminal, cancel_url: `/web/tasks/${id}/runs/${runId}/cancel`,
+                status_label: status === 'cancelled' ? 'Отменён' : status,
+                tone: status === 'done' ? 'ok' : (status === 'cancelled' ? 'quiet' : 'live'),
+                outcome_title: status === 'cancelled' ? 'Отменён' : `finished ${runId}`, outcome_message: 'confirmed',
+                task_url: `/web/tasks/${id}`,
+                combined_progress: window.combinedProgress || null,
                 html: `<p>run ${runId} ${status}</p>`}));
         };
     }""")
@@ -269,4 +284,109 @@ def test_embedded_modal_hides_close_x_and_open_link_in_browser(browser):
     assert embedded_page.locator(".task-run-modal-back").is_visible()
     assert not embedded_page.locator(".task-run-modal-close").is_visible()
     assert not embedded_page.locator("[data-task-run-task-link]").is_visible()
+    context.close()
+
+
+def test_running_task_offers_stop_instead_of_open_and_cancels_run(page):
+    submit(page, 1)
+    page.wait_for_function(
+        "document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 running')"
+    )
+    footer = page.locator(".task-run-modal-foot")
+    assert footer.get_by_role("button", name="Остановить работу").is_visible()
+    assert not footer.get_by_role("link", name="Открыть задачу").is_visible()
+
+    close(page)
+    # Clicking "Выполняется" re-opens modal with stop prompt
+    page.locator("[data-task-row='1'] form[data-task-run-form] button[type='submit']").click()
+    assert page.locator("[data-task-run-modal]").evaluate("el => el.open") is True
+    assert "остановить работу" in footer.locator("[data-task-run-note]").inner_text().lower()
+    footer.get_by_role("button", name="Остановить работу").click()
+    page.wait_for_function(
+        "document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 cancelled')"
+    )
+    assert page.evaluate("calls.some(c => c.post && c.url.includes('/runs/10/cancel'))") is True
+    assert "Запустить" in page.locator("[data-task-row='1'] .task-hub-row-actions").inner_text()
+
+
+def test_embedded_drawer_uses_minimalist_footer_instead_of_nested_modal(browser):
+    env = Environment(loader=FileSystemLoader(ROOT / "app/web/templates"), autoescape=True)
+    html = (
+        '<meta charset="utf-8"><body data-embedded="1">'
+        '<form method="post" action="/web/tasks/5/run" data-task-run-form '
+        'data-task-run-title="#5: Мониторинг" data-task-run-task-url="/web/tasks/5">'
+        '<input type="hidden" name="_csrf" value="tok"><input type="hidden" name="request_key" value="k1">'
+        '<button type="submit">Выполнить сейчас</button></form>'
+        '<aside class="task-run-embedded-footer" data-task-run-footer data-task-url="/web/tasks/5" '
+        'data-task-title="#5: Мониторинг" data-csrf="tok" hidden>'
+        '<div class="task-run-ef-main"><div class="task-run-ef-head">'
+        '<span class="task-run-ef-title" data-task-run-ef-title></span>'
+        '<span class="task-run-ef-pct" data-task-run-ef-pct></span></div>'
+        '<div class="task-run-ef-track" data-task-run-ef-track data-stages="1"><div class="task-run-ef-fill" data-task-run-ef-fill></div></div>'
+        '<p class="task-run-ef-detail" data-task-run-ef-detail hidden></p></div>'
+        '<div class="task-run-ef-actions">'
+        '<button type="button" data-task-run-ef-stop hidden>Прервать</button>'
+        '<button type="button" data-task-run-ef-dismiss hidden>×</button>'
+        "</div></aside>" + env.get_template("web/_task_run_modal.html").render(embedded_editor=True) + "</body>"
+    )
+    context = browser.new_context(reduced_motion="reduce")
+    context.route(
+        "**/*",
+        lambda route: (
+            route.fulfill(content_type="text/html", body=html)
+            if route.request.url == "http://task.test/"
+            else route.abort()
+        ),
+    )
+    p = context.new_page()
+    p.set_default_timeout(3000)
+    p.goto("http://task.test/")
+    p.add_style_tag(path=str(ROOT / "app/static/css/task-run-modal.css"))
+    p.evaluate(r"""() => {
+        window.cancelled = false;
+        window.runStatus = 'running';
+        window.fetch = async (url, options = {}) => {
+            if (options.method === 'POST' && String(url).includes('/cancel')) {
+                window.cancelled = true;
+                window.runStatus = 'cancelled';
+                return new Response(JSON.stringify({ok: true, run_id: 50, status: 'cancelled', status_label: 'Отменён', terminal: true}));
+            }
+            if (options.method === 'POST') {
+                return new Response(JSON.stringify({
+                    ok: true, run_id: 50, status: 'running',
+                    status_url: '/web/tasks/5/runs/50/status',
+                    cancel_url: '/web/tasks/5/runs/50/cancel',
+                    can_cancel: true, task_url: '/web/tasks/5'
+                }));
+            }
+            const terminal = window.runStatus === 'cancelled';
+            return new Response(JSON.stringify({
+                ok: true, run_id: 50, status: window.runStatus, terminal,
+                can_cancel: !terminal, cancel_url: '/web/tasks/5/runs/50/cancel',
+                status_label: terminal ? 'Отменён' : 'Выполняется',
+                tone: terminal ? 'quiet' : 'live',
+                outcome_title: terminal ? 'Отменён' : 'Выполняется', outcome_message: '',
+                task_url: '/web/tasks/5',
+                combined_progress: {
+                    title: terminal ? 'Работа остановлена' : 'Этап 2/2 · Анализ данных',
+                    detail: terminal ? '' : 'Обработано 3 из 6 записей',
+                    percent: 75, stages: 2, stage_labels: ['Сбор', 'Анализ'],
+                    state: window.runStatus, live: !terminal
+                },
+                html: ''
+            }));
+        };
+    }""")
+    p.add_script_tag(path=str(ROOT / "app/static/js/task-run-modal.js"))
+    p.get_by_role("button", name="Выполнить сейчас").click()
+    p.wait_for_function("document.querySelector('[data-task-run-ef-title]').textContent.includes('Этап 2/2')")
+    assert p.locator("[data-task-run-modal]").evaluate("el => el.open") is False
+    assert p.locator("[data-task-run-footer]").is_visible()
+    assert p.locator("[data-task-run-ef-pct]").inner_text() == "75%"
+    assert p.locator("[data-task-run-ef-track]").get_attribute("data-stages") == "2"
+    p.get_by_role("button", name="Прервать").click()
+    p.wait_for_function(
+        "window.cancelled === true && document.querySelector('[data-task-run-ef-title]').textContent.includes('остановлена')"
+    )
+    assert p.locator("[data-task-run-ef-dismiss]").is_visible()
     context.close()

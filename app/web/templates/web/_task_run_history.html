@@ -1,12 +1,24 @@
 {% from "web/_run_progress.html" import canonical_phases %}
+{% set _task_id = task_id | default(task.id if task is defined else none) %}
+{% set _csrf = csrf | default('') %}
 <h3 id="task-results-card" class="task-drawer-section-label">Результаты и история запусков</h3>
 {% if receipts %}
 <ul class="task-run-history" data-live="{{ 'true' if receipts|selectattr('live')|list else 'false' }}">
     {% for receipt in receipts %}
     <li id="run-{{ receipt.run_id }}" class="task-run-card" data-run-state="{{ receipt.status }}"{% if loop.index > 3 %} data-run-history-extra hidden{% endif %}>
-        <div class="task-run-card-heading">
-            <strong>{{ receipt.status_label }}</strong>
-            <time>{{ receipt.effective_at|human_dt(tz=_tz|default('UTC')) }}</time>
+        <div class="task-run-card-head-row">
+            <div class="task-run-card-heading">
+                <strong>{{ receipt.status_label }}</strong>
+                <time>{{ receipt.effective_at|human_dt(tz=_tz|default('UTC')) }}</time>
+            </div>
+            {% set _run_task_id = _task_id or receipt.get('task_id') %}
+            {% if receipt.live and _run_task_id and receipt.get('can_cancel', editable | default(false)) %}
+            <form method="post" action="/web/tasks/{{ _run_task_id }}/runs/{{ receipt.run_id }}/cancel"
+                  class="task-run-cancel-form" data-task-run-cancel-form data-run-id="{{ receipt.run_id }}" data-task-id="{{ _run_task_id }}">
+                <input type="hidden" name="_csrf" value="{{ _csrf }}">
+                <button type="submit" class="ui-control task-run-cancel-btn">Прервать работу</button>
+            </form>
+            {% endif %}
         </div>
         <p class="task-editor-meta">{{ 'По расписанию' if receipt.scheduled else 'Ручной запуск' }}</p>
         {% if receipt.waiting_reason|default('') %}<p class="task-editor-meta">{{ receipt.waiting_reason }}</p>{% endif %}

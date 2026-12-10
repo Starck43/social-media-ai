@@ -824,7 +824,9 @@ def test_run_modal_hides_duplicate_close_and_open_link_when_embedded():
     )
     assert standalone.select_one(".task-run-modal-back").has_attr("hidden")
     assert not standalone.select_one(".task-run-modal-close").has_attr("hidden")
-    assert not standalone.select_one("[data-task-run-task-link]").has_attr("hidden")
+    assert standalone.select_one("[data-task-run-stop]") is not None
+    assert "Остановить работу" in standalone.select_one("[data-task-run-stop]").get_text()
+    assert standalone.select_one("[data-task-run-task-link]").has_attr("hidden")
 
     embedded = BeautifulSoup(env.get_template("web/_task_run_modal.html").render(embedded_editor=True), "html.parser")
     assert not embedded.select_one(".task-run-modal-back").has_attr("hidden")

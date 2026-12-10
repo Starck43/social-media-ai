@@ -1,0 +1,7 @@
+{% if digest_link %}
+<p class="mt-2 text-sm ui-muted" data-task-digest-link>
+    Рассылка: <a class="underline" href="{{ digest_link.href }}">{{ digest_link.label }}</a>.
+    {% if digest_link.active %}Результаты этой задачи поступают в рассылку.{% endif %}
+    {% if digest_link.last_sent %}Последняя доставка: {{ digest_link.last_sent|human_dt(tz=_tz|default('UTC')) }}.{% endif %}
+</p>
+{% endif %}

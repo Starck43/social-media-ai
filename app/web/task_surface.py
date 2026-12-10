@@ -226,6 +226,8 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
         raise HTTPException(403, "Task unavailable") from None
     except (PlannerUnavailable, ValueError):
         raise HTTPException(404, "Task unavailable") from None
+    from app.web.digests import task_digest_link
+
     query_params = getattr(request, "query_params", {}) or {}
     is_editable = any(action["reference"] == "edit" for action in data["actions"]["actions"])
     automation = (
@@ -234,6 +236,7 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
     return render(
         request,
         "web/task_hub_detail.html",
+        digest_link=await task_digest_link(task_id),
         section="tasks",
         status_code=status,
         form_values=_form_values(form),
@@ -1635,10 +1638,13 @@ async def task_hub_results(
     except (PlannerUnavailable, ValueError):
         raise HTTPException(404, "Task unavailable") from None
 
+    from app.web.digests import task_digest_link
+
     template_name = "web/_task_results_content.html" if partial == 1 else "web/task_results_page.html"
     return render(
         request,
         template_name,
+        digest_link=await task_digest_link(task_id),
         section="tasks",
         is_partial=(partial == 1),
         **payload,

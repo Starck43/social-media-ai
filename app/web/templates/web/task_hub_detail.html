@@ -171,6 +171,7 @@
         <!-- TAB 1: MANAGEMENT (Управление) -->
         <div class="task-drawer-pane" id="task-editor-manage" data-hub-tab-pane="manage" {% if default_tab != 'manage' %}hidden{% endif %}>
             <div class="task-drawer-summary-box">
+                {% include "web/_task_digest_link.html" %}
                 {% if task.description %}
                 <p class="task-editor-description">{{ task.description }}</p>
                 {% endif %}
@@ -639,19 +640,10 @@
                             </label>
                         </div>
 
-                        <label class="task-editor-label" data-inline-digest-field {% if not edit_scenario_id %}hidden{% endif %}>Сводка (дайджест)
-                            <select class="ui-control task-editor-input" name="digest" {% if not edit_scenario_id %}disabled{% endif %}>
-                                <option value="no" {% if values.get('digest', plan_values.get('digest', 'no')) != 'yes' %}selected{% endif %}>Оставить результаты в задаче</option>
-                                {% if _automation.get('can_digest') %}
-                                <option value="yes" {% if values.get('digest', plan_values.get('digest', 'no')) == 'yes' %}selected{% endif %}>Добавлять сводку в раздел «Рассылки»</option>
-                                {% endif %}
-                            </select>
-                        </label>
                     </div>
                     {% elif not plan_values.get('plan_readonly') %}
                     <input type="hidden" name="platform" value="{{ plan_values.get('platform', '') }}">
                     <input type="hidden" name="scenario_id" value="{{ plan_values.get('scenario_id', '') }}">
-                    <input type="hidden" name="digest" value="{{ plan_values.get('digest', 'no') }}">
                     {% endif %}
 
                     {% if not plan_values.get('plan_readonly') %}

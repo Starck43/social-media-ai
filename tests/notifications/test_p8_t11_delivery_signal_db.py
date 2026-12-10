@@ -151,6 +151,8 @@ async def test_bell_cross_workspace_post_only_and_fresh_revocation(evidence):
         assert response.status_code == 303 and response.headers["location"] == "/digests#delivery"
         assert workspace_session(client) == destination
         assert response.headers["cache-control"] == "no-store"
+        landing = await client.get(response.headers["location"])
+        assert landing.status_code == 200 and '<section id="delivery"' in landing.text
         with tenant_scope(destination), operator_permission_scope():
             await TenantUser.objects.update_by_id(w.memberships[1].id, is_active=False)
         assert (await client.post(url, data={"_csrf": csrf})).status_code == 404

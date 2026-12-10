@@ -442,9 +442,7 @@ async def test_per_item_analysis_and_collected_deletion_preserves_siblings(works
     task_id = await _task(workspace, source_id, analysis=True)
     with workspace.scope():
         admitted1 = await api.run_task(task_id, "single-analysis-1")
-        admitted2 = await api.run_task(task_id, "single-analysis-2")
     raw1 = await _raw(workspace.tenants[0].id, source_id, suffix="post-a", run_id=admitted1.job_id)
-    raw2 = await _raw(workspace.tenants[0].id, source_id, suffix="post-b", run_id=admitted2.job_id)
     with workspace.scope():
         source = await Source.objects.get(id=source_id)
         ana1 = await AIAnalyzer()._save_analysis(
@@ -461,6 +459,22 @@ async def test_per_item_analysis_and_collected_deletion_preserves_siblings(works
             analysis_fingerprint="single-ana-1",
             producer_job_id=admitted1.job_id,
         )
+    async with async_session_maker() as session, session.begin():
+        job = await session.get(Job, admitted1.job_id, with_for_update=True)
+        job.status = "done"
+        await project_job_status(session, workspace.tenants[0].id, admitted1.run_id, admitted1.job_id, "done")
+        run = await session.get(TaskRun, admitted1.run_id)
+        run.result = {
+            "artifacts": {
+                "analyze": [{"kind": "analysis", "id": ana1.id, "source_ids": [source_id]}],
+                "collect": [{"kind": "collected", "id": raw1, "source_ids": [source_id]}],
+            }
+        }
+    with workspace.scope():
+        admitted2 = await api.run_task(task_id, "single-analysis-2")
+    raw2 = await _raw(workspace.tenants[0].id, source_id, suffix="post-b", run_id=admitted2.job_id)
+    with workspace.scope():
+        source = await Source.objects.get(id=source_id)
         ana2 = await AIAnalyzer()._save_analysis(
             analysis_results={
                 "text_analysis": {"parsed": {"is_meaningful": True, "analysis_summary": "Second conclusion"}}
@@ -476,17 +490,16 @@ async def test_per_item_analysis_and_collected_deletion_preserves_siblings(works
             producer_job_id=admitted2.job_id,
         )
     async with async_session_maker() as session, session.begin():
-        for admitted, ana, raw_id in ((admitted1, ana1, raw1), (admitted2, ana2, raw2)):
-            job = await session.get(Job, admitted.job_id, with_for_update=True)
-            job.status = "done"
-            await project_job_status(session, workspace.tenants[0].id, admitted.run_id, admitted.job_id, "done")
-            run = await session.get(TaskRun, admitted.run_id)
-            run.result = {
-                "artifacts": {
-                    "analyze": [{"kind": "analysis", "id": ana.id, "source_ids": [source_id]}],
-                    "collect": [{"kind": "collected", "id": raw_id, "source_ids": [source_id]}],
-                }
+        job = await session.get(Job, admitted2.job_id, with_for_update=True)
+        job.status = "done"
+        await project_job_status(session, workspace.tenants[0].id, admitted2.run_id, admitted2.job_id, "done")
+        run = await session.get(TaskRun, admitted2.run_id)
+        run.result = {
+            "artifacts": {
+                "analyze": [{"kind": "analysis", "id": ana2.id, "source_ids": [source_id]}],
+                "collect": [{"kind": "collected", "id": raw2, "source_ids": [source_id]}],
             }
+        }
     with workspace.scope():
         before = await task_results_payload(task_id)
         assert before["can_delete_analysis"] is True

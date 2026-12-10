@@ -126,7 +126,7 @@ async def test_delete_fences_queue_and_keeps_receipts(task_world, monkeypatch, c
             restricted = await canonical_task_actions(task.id)
             restricted_refs = {action["reference"] for action in restricted["actions"]}
             assert "delete" not in restricted_refs
-            assert restricted_refs <= {"open_task_chat", "open_task_results"}
+            assert restricted_refs <= {"delegate_task", "open_task_chat", "open_task_results"}
             with pytest.raises(PermissionError):
                 await task_deletion_service.confirm(task.id, scope="occurrence", confirmation=preview.confirmation)
         if claimed:
@@ -151,7 +151,7 @@ async def test_task_delete_cascades_subscriptions_and_owned_results_preserving_s
 ):  # noqa: F811
     from app.models import AIAnalytics, CollectedItem, Platform, Source
     from app.models.notifications.digest_subscription import DigestSubscription
-    from app.models.planner import TaskBackfillRecord
+    from app.models.planner import TaskBackfillRecord, TaskBackfillRun
     from app.models.scheduling.agent_task import AgentTask
     from app.types import PlatformType, SourceType
 
@@ -236,10 +236,18 @@ async def test_task_delete_cascades_subscriptions_and_owned_results_preserving_s
         session.add(sched)
         await session.flush()
         sub = DigestSubscription(tenant_id=tenant_id, task_id=victim.id, schedule_id=sched.id, period="day")
+        bf_run = TaskBackfillRun(tenant_id=tenant_id, watermark=datetime.now(timezone.utc), status="completed")
+        session.add_all([sub, bf_run])
+        await session.flush()
         backfill = TaskBackfillRecord(
-            tenant_id=tenant_id, task_id=victim.id, legacy_table="agent_tasks", legacy_id=victim.id
+            tenant_id=tenant_id,
+            run_id=bf_run.id,
+            legacy_namespace="agent_tasks",
+            legacy_id=victim.id,
+            task_id=victim.id,
+            outcome="mapped",
         )
-        session.add_all([sub, backfill])
+        session.add(backfill)
         await session.flush()
         sub_id, sched_id = sub.id, sched.id
         own_raw_id, shared_raw_id, own_ana_id, shared_ana_id = own_raw.id, shared_raw.id, own_ana.id, shared_ana.id

@@ -5,7 +5,7 @@ from alembic import op
 
 from app.core.config import settings
 
-revision = "p22t58_result_retention"
+revision = "0168"
 down_revision = "0167"
 branch_labels = None
 depends_on = None

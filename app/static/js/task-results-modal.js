@@ -234,6 +234,18 @@
     }
 
     if (modal) {
+        modal.addEventListener("click", (event) => {
+            if (event.target !== modal || (event.clientX === 0 && event.clientY === 0)) return;
+            const rect = modal.getBoundingClientRect();
+            if (
+                event.clientX < rect.left ||
+                event.clientX > rect.right ||
+                event.clientY < rect.top ||
+                event.clientY > rect.bottom
+            ) {
+                closeResultsModal();
+            }
+        });
         modal.addEventListener("close", () => {
             if (activeController) {
                 activeController.abort();

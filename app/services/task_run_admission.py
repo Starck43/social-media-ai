@@ -1,6 +1,7 @@
 """Transactional admission for a published canonical Task revision."""
 
 import json
+import logging
 import re
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -24,6 +25,7 @@ from app.types import ActionType
 CANONICAL_JOB_TYPE = "task.execute"
 ACTIVE_RUN_STATUSES = ("pending", "running")
 MAX_RUN_ATTEMPTS = 3
+logger = logging.getLogger(__name__)
 
 
 class TaskRunAdmissionError(ValueError):
@@ -212,7 +214,19 @@ async def _insert_run(session, *, task, admitted, principal_id, effective_at, fi
         run.job_id = job.id
         await session.flush()
     if run.status == "skipped":
-        await compact_history(session, task.tenant_id, task.id)
+        try:
+            if hasattr(session, "begin_nested"):
+                async with session.begin_nested():
+                    await compact_history(session, task.tenant_id, task.id)
+            else:
+                await compact_history(session, task.tenant_id, task.id)
+        except Exception as error:  # noqa: BLE001 — housekeeping failure must never abort admission
+            logger.warning(
+                "task_run_compact_history_failed task_id=%s run_id=%s error_type=%s",
+                task.id,
+                run.id,
+                type(error).__name__,
+            )
     return _receipt(run)
 
 

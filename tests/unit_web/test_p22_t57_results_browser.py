@@ -72,9 +72,18 @@ def test_results_drawer_geometry_disclosures_and_close(width, dark):
         expect(page.get_by_text("Вывод", exact=True)).to_be_visible()
         box = modal.bounding_box()
         assert box is not None
-        assert abs(box["x"] + box["width"] - width) < 2
-        assert abs(box["height"] - 850) < 2
-        assert (box["width"] == width) if width <= 640 else (box["width"] < width)
+        if width <= 640:
+            assert abs(box["x"]) < 2
+            assert abs(box["width"] - width) < 2
+            assert abs(box["height"] - 850) < 2
+        else:
+            left = box["x"]
+            right = width - (box["x"] + box["width"])
+            top = box["y"]
+            bottom = 850 - (box["y"] + box["height"])
+            assert abs(left - right) < 2 and left > 0
+            assert abs(top - bottom) < 2 and top > 0
+            assert box["width"] < width and box["height"] < 850
         assert page.locator("[data-results-sort]").count() == 0
         assert (
             page.locator(".task-result-conclusion").evaluate("(el) => getComputedStyle(el).backgroundColor")

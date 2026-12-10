@@ -12,8 +12,8 @@ from sqlalchemy import select, tuple_
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
 from app.core.pii import PIIError, decrypt_pii
-from app.integrations.catalog.task_capabilities import ResourceKind
-from app.integrations.task_resources import ResolutionIssue
+from app.integrations.catalog.task_capabilities import Direction, ResourceKind
+from app.integrations.task_resources import ResolutionIssue, resolve_task_resource
 from app.models import AgentScenario, AIAnalytics, CollectedItem, CollectionCandidate, DigestRun, Platform, Source
 from app.models.planner import TaskPlanRevision, TaskRun
 from app.services.ai.analysis_render import (
@@ -25,7 +25,7 @@ from app.services.ai.analysis_render import (
 from app.services.execution_plan_contracts import ExecutionPlanError, parse_execution_plan
 from app.services.planner.canonical_tasks import task_service
 from app.services.task_chat import _latest_definition, _may_view_scenario
-from app.services.task_execution_plans import _permits, _resolve, admitted_selection
+from app.services.task_execution_plans import _permits, admitted_selection
 from app.services.workspace.task_hub import _labels, may_edit_plan
 from app.types import ActionType
 from app.utils.date_parsing import universal_date_parser
@@ -100,11 +100,25 @@ def _enrich_post_evidence_entry(
     return ev
 
 
+async def _resolve(session, identity, capability, selection):
+    """Resolve stored-result source access without triggering external VK token refresh."""
+    return await resolve_task_resource(
+        session,
+        tenant_id=identity[0],
+        actor_id=identity[1],
+        capability_id=capability,
+        direction=Direction.READ,
+        selection=selection,
+        canonical_vk=True,
+        allow_expired_vk=True,
+    )
+
+
 async def _run_allowed_sources(
     session,
     run: TaskRun,
     identity: tuple,
-    cache: dict[tuple[str, str, int], bool],
+    cache: dict[tuple[Any, ...], bool],
 ) -> set[int]:
     if not _permits(identity, "source", ActionType.VIEW):
         return set()
@@ -112,7 +126,13 @@ async def _run_allowed_sources(
     allowed: set[int] = set()
 
     async def check(capability_id: str, selection) -> bool:
-        key = (str(capability_id), str(selection.kind.value), int(selection.resource_id))
+        key = (
+            str(capability_id),
+            str(selection.kind.value),
+            int(selection.resource_id),
+            selection.path,
+            selection.credential_pin,
+        )
         if key not in cache:
             resolved = await _resolve(session, identity, capability_id, selection)
             cache[key] = not isinstance(resolved, ResolutionIssue)
@@ -244,7 +264,7 @@ async def build_task_results_payload(
     can_view_analytics = _permits(identity, "aianalytics", ActionType.VIEW)
     can_view_digest = _permits(identity, "digestrun", ActionType.VIEW)
 
-    resolution_cache: dict[tuple[str, str, int], bool] = {}
+    resolution_cache: dict[tuple[Any, ...], bool] = {}
     has_denied_artifacts = False
     allowed_all_sources: set[int] = set()
 

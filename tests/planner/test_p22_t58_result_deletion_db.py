@@ -448,13 +448,31 @@ async def test_per_item_analysis_and_collected_deletion_preserves_siblings(works
     with workspace.scope():
         source = await Source.objects.get(id=source_id)
         ana1 = await AIAnalyzer()._save_analysis(
-            source,
-            {"summary": "First conclusion", "post_evidence": [{"content_hash": "post-a", "external_id": "post-a"}]},
+            analysis_results={
+                "text_analysis": {"parsed": {"is_meaningful": True, "analysis_summary": "First conclusion"}}
+            },
+            unified_summary={
+                "analysis_summary": "First conclusion",
+                "post_evidence": [{"content_hash": "post-a", "external_id": "post-a"}],
+            },
+            source=source,
+            content_stats={},
+            platform_name="vk",
+            analysis_fingerprint="single-ana-1",
             producer_job_id=admitted1.job_id,
         )
         ana2 = await AIAnalyzer()._save_analysis(
-            source,
-            {"summary": "Second conclusion", "post_evidence": [{"content_hash": "post-b", "external_id": "post-b"}]},
+            analysis_results={
+                "text_analysis": {"parsed": {"is_meaningful": True, "analysis_summary": "Second conclusion"}}
+            },
+            unified_summary={
+                "analysis_summary": "Second conclusion",
+                "post_evidence": [{"content_hash": "post-b", "external_id": "post-b"}],
+            },
+            source=source,
+            content_stats={},
+            platform_name="vk",
+            analysis_fingerprint="single-ana-2",
             producer_job_id=admitted2.job_id,
         )
     async with async_session_maker() as session, session.begin():

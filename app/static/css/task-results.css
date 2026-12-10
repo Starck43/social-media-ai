@@ -682,7 +682,7 @@ dialog.results-media-lightbox::backdrop {
     width: 100%;
     margin-top: 2px;
 }
-.task-result-engagement[data-engagement-kind="comments"][open] {
+.task-result-post-metrics > .task-result-engagement:nth-of-type(2)[open] {
     order: 11;
 }
 .task-result-engagement-body {

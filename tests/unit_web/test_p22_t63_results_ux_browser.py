@@ -186,7 +186,7 @@ def test_expanded_engagement_layout_pagination_and_per_item_delete_in_chromium(w
         expect(drawer.locator("a", has_text="Смотреть видео")).to_have_count(0)
 
         drawer.locator(".task-result-raw-summary").click()
-        reactions_details = drawer.locator("details[data-engagement-kind='reactions']")
+        reactions_details = drawer.locator("details.task-result-engagement").nth(0)
         reactions_details.locator("summary").click()
         expect(reactions_details).to_have_attribute("open", "")
 
@@ -206,7 +206,7 @@ def test_expanded_engagement_layout_pagination_and_per_item_delete_in_chromium(w
             const modalBody = document.querySelector('[data-task-results-modal-body]');
             const post = document.querySelector('.task-result-post');
             const author = post.querySelector('.task-result-post-author');
-            const body = post.querySelector('details[data-engagement-kind="reactions"] .task-result-engagement-body');
+            const body = post.querySelector('details.task-result-engagement .task-result-engagement-body');
             const postRect = post.getBoundingClientRect();
             const authorRect = author.getBoundingClientRect();
             const bodyRect = body.getBoundingClientRect();

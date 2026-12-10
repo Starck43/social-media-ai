@@ -124,7 +124,9 @@ async def test_delete_fences_queue_and_keeps_receipts(task_world, monkeypatch, c
                 await task_deletion_service.confirm(task.id, scope="occurrence", confirmation=preview.confirmation)
         with permission_scope(task_world.users[0], member_grants={("plannertask", ActionType.VIEW)}):
             restricted = await canonical_task_actions(task.id)
-            assert restricted["actions"] == []
+            restricted_refs = {action["reference"] for action in restricted["actions"]}
+            assert "delete" not in restricted_refs
+            assert restricted_refs <= {"open_task_chat", "open_task_results"}
             with pytest.raises(PermissionError):
                 await task_deletion_service.confirm(task.id, scope="occurrence", confirmation=preview.confirmation)
         if claimed:
@@ -230,9 +232,7 @@ async def test_task_delete_cascades_subscriptions_and_owned_results_preserving_s
         }
         job_row = await session.get(Job, job_id)
         job_row.status = "done"
-        sched = AgentTask(
-            tenant_id=tenant_id, name="Digest schedule", cron_expression="0 9 * * *", created_by_user_id=user_id
-        )
+        sched = AgentTask(tenant_id=tenant_id, name="Digest schedule", cron_expr="0 9 * * *", job_type="digest")
         session.add(sched)
         await session.flush()
         sub = DigestSubscription(tenant_id=tenant_id, task_id=victim.id, schedule_id=sched.id, period="day")

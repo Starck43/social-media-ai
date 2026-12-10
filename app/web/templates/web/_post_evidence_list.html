@@ -38,7 +38,7 @@
             </div>
             {% set post_metrics = item.metrics|default({}, true) %}
             <div class="task-result-post-metrics">
-                <details class="task-result-engagement" data-engagement-kind="reactions"{% if item.can_lazy_reactions and task is defined and task.id and item.source_id and item.external_id %} data-lazy-engagement="reactions" data-lazy-engagement-url="/web/tasks/{{ task.id }}/results/engagement?source_id={{ item.source_id }}&amp;external_id={{ item.external_id|urlencode }}&amp;kind=reactions"{% endif %}>
+                <details class="task-result-engagement"{% if item.can_lazy_reactions and task is defined and task.id and item.source_id and item.external_id %} data-lazy-engagement="reactions" data-lazy-engagement-url="/web/tasks/{{ task.id }}/results/engagement?source_id={{ item.source_id }}&amp;external_id={{ item.external_id|urlencode }}&amp;kind=reactions"{% endif %}>
                     <summary>Реакции: {% if post_metrics.reactions is defined %}{{ post_metrics.reactions }}{% elif post_metrics.likes is defined %}{{ post_metrics.likes }}{% else %}—{% endif %}<span class="task-result-engagement-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span></summary>
                     <div class="task-result-engagement-body" data-lazy-engagement-body>
                         {% with kind='reactions', items=item.reaction_people, source='saved', partial=true, message=none %}
@@ -46,7 +46,7 @@
                         {% endwith %}
                     </div>
                 </details>
-                <details class="task-result-engagement" data-engagement-kind="comments"{% if item.can_lazy_comments and task is defined and task.id and item.source_id and item.external_id %} data-lazy-engagement="comments" data-lazy-engagement-url="/web/tasks/{{ task.id }}/results/engagement?source_id={{ item.source_id }}&amp;external_id={{ item.external_id|urlencode }}&amp;kind=comments"{% endif %}>
+                <details class="task-result-engagement"{% if item.can_lazy_comments and task is defined and task.id and item.source_id and item.external_id %} data-lazy-engagement="comments" data-lazy-engagement-url="/web/tasks/{{ task.id }}/results/engagement?source_id={{ item.source_id }}&amp;external_id={{ item.external_id|urlencode }}&amp;kind=comments"{% endif %}>
                     <summary>Комментарии: {{ post_metrics.comments if post_metrics.comments is defined else '—' }}<span class="task-result-engagement-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span></summary>
                     <div class="task-result-engagement-body" data-lazy-engagement-body>
                         {% with kind='comments', items=item.saved_comments, source='saved', partial=true, message=none %}

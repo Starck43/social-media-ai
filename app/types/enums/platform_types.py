@@ -93,7 +93,7 @@ class SourceType(DatabaseEnum, Enum):
     ALBUM = ("album", "Альбом", "📸")
     # A global search query (VK `newsfeed.search`), not a wall: the source's
     # params carry the phrase and optional owner/date filters.
-    SEARCH = ("search", "Поисковый запрос", "🔎")
+    SEARCH = ("search", "Глобальный поиск", "🔎")
 
     # Telegram specific
     SUPERGROUP = ("supergroup", "Супергруппа", "👥+")

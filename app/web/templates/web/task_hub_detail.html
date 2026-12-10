@@ -41,7 +41,8 @@
 {% set selected_collaborators = values.getlist('collaborator_ids') if values.getlist is defined else (values.get('collaborator_ids') if values.get('collaborator_ids') is iterable and values.get('collaborator_ids') is not string else (collaborator_participants | map(attribute='user_id') | map('string') | list)) %}
 {% set req_edit = (request is defined and request.query_params.get('edit') == '1') or (edit_step | default('') == 'main') %}
 {% set req_manage = (request is defined and request.query_params.get('tab') == 'manage') or (edit_step | default('') == 'manage') %}
-{% set default_tab = 'edit' if (req_edit and not req_manage) else ('edit' if (is_new_assist and editable) else ('agent' if (is_new_assist and can_show_agent) else 'manage')) %}
+{% set req_results = (request is defined and request.query_params.get('tab') == 'results') or (edit_step | default('') == 'results') %}
+{% set default_tab = 'results' if (req_results and not is_new_assist) else ('edit' if (req_edit and not req_manage) else ('edit' if (is_new_assist and editable) else ('agent' if (is_new_assist and can_show_agent) else 'manage'))) %}
 {% set _emb_q = '?embedded=1' if embedded_editor else '' %}
 {% set _manage_return = '/web/tasks/' ~ task.id ~ ('?embedded=1&tab=manage' if embedded_editor else '?tab=manage') %}
 {% set _automation = automation | default({'platforms': {}, 'sources': [], 'scenarios': []}) %}
@@ -57,10 +58,12 @@
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/task-run-progress.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/task-run-modal.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/task-results.css') }}">
 <script src="{{ static_v('js/task-schedule.js') }}"></script>
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 <script defer src="{{ static_v('js/task-run-history.js') }}"></script>
 <script defer src="{{ static_v('js/task-run-modal.js') }}"></script>
+<script defer src="{{ static_v('js/task-results-modal.js') }}"></script>
 {% if 'open_task_chat' in actions.actions | map(attribute='reference') | list %}
 <link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
 {% endif %}
@@ -146,6 +149,13 @@
                     aria-selected="{{ 'true' if default_tab == 'edit' else 'false' }}">
                 {{ icon('edit' if editable else 'document') }}<span>{{ 'Редактировать' if editable else 'Обзор' }}</span>
             </button>
+            {% if not is_new_assist %}
+            <button type="button" role="tab" class="task-drawer-tab"
+                    data-hub-tab-btn="results"
+                    aria-selected="{{ 'true' if default_tab == 'results' else 'false' }}">
+                {{ icon('chart') }}<span>Результаты</span>
+            </button>
+            {% endif %}
             {% if is_new_assist and can_show_agent %}
             <button type="button" role="tab" class="task-drawer-tab"
                     data-hub-tab-btn="agent"
@@ -755,6 +765,17 @@
         </div>
         {% endif %}
 
+        {% if not is_new_assist %}
+        <div class="task-drawer-pane" data-hub-tab-pane="results" {% if default_tab != 'results' %}hidden{% endif %}>
+            <div class="task-results-embedded" data-task-results-panel="/web/tasks/{{ task.id }}/results">
+                <p class="task-results-loading" role="status">
+                    <span class="task-results-spinner" aria-hidden="true"></span>
+                    <span>Загружаем выводы и публикации…</span>
+                </p>
+            </div>
+        </div>
+        {% endif %}
+
         {% if can_show_agent %}
         {% set _handoff_parts = [] %}
         {% if task.title and task.title not in ('Новая задача — уточнить с агентом', 'Новая задача') %}
@@ -799,6 +820,7 @@
 {% endwith %}
 {% endif %}
 {% if editable %}{% include "web/_task_editor_dialog.html" %}{% endif %}
+{% if not is_new_assist %}{% include "web/_results_media_lightbox.html" %}{% endif %}
 {% if embedded_editor %}
 {% set _active_receipt = (receipts | selectattr('live') | list | first) if receipts else none %}
 <aside class="task-run-embedded-footer"

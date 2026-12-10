@@ -93,7 +93,8 @@ dialog.task-results-modal::backdrop {
 }
 
 .task-results-modal-body > .task-results-view,
-.task-results-standalone > .task-results-view {
+.task-results-standalone > .task-results-view,
+.task-results-embedded > .task-results-view {
     max-width: 72rem;
     margin-inline: auto;
     display: grid;

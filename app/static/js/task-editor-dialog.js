@@ -139,6 +139,11 @@
                         sendHandoff();
                     }
                 }
+            } else if (active && tabName === "results") {
+                const panel = pane.querySelector("[data-task-results-panel]");
+                if (panel) {
+                    panel.dispatchEvent(new CustomEvent("task-results:load", { bubbles: true }));
+                }
             }
         });
     }
@@ -226,6 +231,8 @@
         const hash = window.location.hash;
         if (params.get("tab") === "agent" || hash === "#task-chat") {
             selectHubTab(drawerRoot, "agent");
+        } else if (params.get("tab") === "results") {
+            selectHubTab(drawerRoot, "results");
         } else if (params.get("tab") === "manage") {
             selectHubTab(drawerRoot, "manage");
         } else if (params.get("edit") === "1" || hash === "#task-editor-summary") {

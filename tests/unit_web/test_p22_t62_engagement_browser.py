@@ -213,3 +213,65 @@ def test_task_editor_updates_collection_checkboxes_on_scenario_change():
         assert not likes_cb.is_checked()
         assert not reposts_cb.is_checked()
         browser.close()
+
+
+def test_task_card_results_tab_reuses_partial_and_lazy_engagement():
+    _, _, partial_content = _results_fixtures()
+    css = "\n".join((ROOT / "app/static/css" / f).read_text() for f in ("theme.css", "ui.css", "task-results.css"))
+    dialog_js = (ROOT / "app/static/js/task-editor-dialog.js").read_text()
+    results_js = (ROOT / "app/static/js/task-results-modal.js").read_text()
+    card_html = (
+        f'<!doctype html><html><head><meta charset="utf-8"><style>{css}</style></head>'
+        f'<body class="ui-shell">'
+        f"<div data-task-drawer-root>"
+        f'<div role="tablist">'
+        f'<button type="button" role="tab" data-hub-tab-btn="manage" aria-selected="true">Управление</button>'
+        f'<button type="button" role="tab" data-hub-tab-btn="results" aria-selected="false">Результаты</button>'
+        f"</div>"
+        f'<div data-hub-tab-pane="manage"><p>Панель управления</p></div>'
+        f'<div data-hub-tab-pane="results" hidden><div class="task-results-embedded" data-task-results-panel="/web/tasks/2/results"></div></div>'
+        f"</div>"
+        f"<script>{dialog_js}\n{results_js}</script></body></html>"
+    )
+
+    partial_fetches = []
+    engagement_fetches = []
+
+    def handle_route(route):
+        url = route.request.url
+        if "/results/engagement" in url:
+            engagement_fetches.append(url)
+            route.fulfill(
+                status=200,
+                content_type="text/html",
+                body='<ul><li><a href="https://vk.com/id1">Елена Лайк ↗</a></li></ul>',
+            )
+            return
+        if "partial=1" in url:
+            partial_fetches.append(url)
+            route.fulfill(status=200, content_type="text/html", body=partial_content)
+            return
+        route.fulfill(status=200, content_type="text/html", body=card_html)
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True, channel="chromium")
+        page = browser.new_page(viewport={"width": 1280, "height": 850})
+        page.route("http://results.test/**", handle_route)
+        page.goto("http://results.test/web/tasks/2")
+        assert len(partial_fetches) == 0
+
+        page.locator('[data-hub-tab-btn="results"]').click()
+        expect(page.get_by_text("Вывод", exact=True)).to_be_visible()
+        assert len(partial_fetches) == 1
+
+        # Switching away and back does not re-fetch already-loaded partial
+        page.locator('[data-hub-tab-btn="manage"]').click()
+        page.locator('[data-hub-tab-btn="results"]').click()
+        assert len(partial_fetches) == 1
+
+        # Lazy reactions inside the embedded tab work via the shared loader
+        page.locator("[data-raw-posts-drawer] > summary").click()
+        page.get_by_text("Реакции: 80", exact=True).click()
+        expect(page.get_by_text("Елена Лайк ↗", exact=True)).to_be_visible()
+        assert len(engagement_fetches) == 1
+        browser.close()

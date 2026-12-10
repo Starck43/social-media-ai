@@ -31,8 +31,8 @@
         return p;
     }
 
-    function renderError(message, fallbackHref) {
-        if (!modalBody) return;
+    function renderResultsError(container, message, fallbackHref) {
+        if (!container) return;
         const box = document.createElement("div");
         box.className = "task-results-error";
         box.setAttribute("role", "alert");
@@ -46,7 +46,34 @@
             link.textContent = "Открыть страницу результатов";
             box.append(link);
         }
-        modalBody.replaceChildren(box);
+        container.replaceChildren(box);
+    }
+
+    async function loadResultsPartial(container, resultsUrl, { signal, onLoaded } = {}) {
+        if (!container || !resultsUrl) return false;
+        container.replaceChildren(loadingMarkup());
+        const targetUrl = new URL(resultsUrl, window.location.origin);
+        targetUrl.searchParams.set("partial", "1");
+
+        try {
+            const response = await fetch(targetUrl.href, {
+                headers: { Accept: "text/html" },
+                signal,
+            });
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+            const html = await response.text();
+            container.innerHTML = html;
+            if (typeof onLoaded === "function") {
+                onLoaded();
+            }
+            return true;
+        } catch (err) {
+            if (err && err.name === "AbortError") return false;
+            renderResultsError(container, "Не удалось загрузить результаты задачи.", resultsUrl);
+            return false;
+        }
     }
 
     function syncModalHeaderFromView(fallbackTitle, fallbackEditHref, fallbackCardHref) {
@@ -73,29 +100,48 @@
             activeController.abort();
         }
         activeController = new AbortController();
-        modalBody.replaceChildren(loadingMarkup());
-        const targetUrl = new URL(resultsUrl, window.location.origin);
-        targetUrl.searchParams.set("partial", "1");
-
         try {
-            const response = await fetch(targetUrl.href, {
-                headers: { Accept: "text/html" },
+            await loadResultsPartial(modalBody, resultsUrl, {
                 signal: activeController.signal,
+                onLoaded: () => {
+                    syncModalHeaderFromView(title, editHref, cardHref);
+                    modalBody.scrollTop = 0;
+                },
             });
-            if (!response.ok) {
-                throw new Error(`HTTP ${response.status}`);
-            }
-            const html = await response.text();
-            modalBody.innerHTML = html;
-            syncModalHeaderFromView(title, editHref, cardHref);
-            modalBody.scrollTop = 0;
-        } catch (err) {
-            if (err && err.name === "AbortError") return;
-            renderError("Не удалось загрузить результаты задачи.", resultsUrl);
         } finally {
             activeController = null;
         }
     }
+
+    async function loadEmbeddedResultsPanel(panel, { force = false } = {}) {
+        if (!panel) return;
+        const resultsUrl = panel.getAttribute("data-task-results-panel");
+        if (!resultsUrl) return;
+        const state = panel.dataset.resultsState || "";
+        if (state === "loading" || (!force && state === "loaded")) return;
+        panel.dataset.resultsState = "loading";
+        const ok = await loadResultsPartial(panel, resultsUrl, {
+            onLoaded: () => {
+                panel.dataset.resultsState = "loaded";
+            },
+        });
+        if (!ok) {
+            panel.dataset.resultsState = "error";
+        }
+    }
+
+    document.addEventListener("task-results:load", (event) => {
+        const panel = event.target?.closest?.("[data-task-results-panel]") || document.querySelector("[data-task-results-panel]");
+        if (panel) {
+            loadEmbeddedResultsPanel(panel);
+        }
+    });
+
+    document.querySelectorAll("[data-task-results-panel]").forEach((panel) => {
+        if (!panel.closest("[hidden]")) {
+            loadEmbeddedResultsPanel(panel);
+        }
+    });
 
     function openResultsModal(resultsUrl, options = {}, triggerEl = null) {
         if (!modal || typeof modal.showModal !== "function") {

@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import case, select
 
+from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
 from app.models.identity.user import User
@@ -741,6 +742,14 @@ __all__ = [
 ]
 
 
+async def _can_cancel_run(session, row, identity) -> bool:
+    return (
+        ("plannertask", ActionType.UPDATE) in workspace_grants(identity[2])
+        and has_permission(get_current_user(), "plannertask", ActionType.UPDATE)
+        and await task_service._can_edit(session, row, identity)
+    )
+
+
 async def run_history(task_id):
     """The polling endpoint and initial card use exactly the same task visibility gate."""
     from app.core.config import settings
@@ -771,7 +780,16 @@ async def run_history(task_id):
                 )
             )
         }
-        return [canonical_run_progress(run, jobs.get(run.job_id)) for run in runs]
+        can_cancel = any(run.status in {"pending", "running"} for run in runs) and await _can_cancel_run(
+            session, row, identity
+        )
+        receipts = []
+        for run in runs:
+            receipt = canonical_run_progress(run, jobs.get(run.job_id))
+            receipt["task_id"] = row.id
+            receipt["can_cancel"] = can_cancel and run.status in {"pending", "running"}
+            receipts.append(receipt)
+        return receipts
 
 
 async def run_status(task_id, run_id):
@@ -797,6 +815,7 @@ async def run_status(task_id, run_id):
             job = await session.scalar(select(Job).where(Job.tenant_id == row.tenant_id, Job.id == run.job_id))
         receipt = canonical_run_progress(run, job)
         outcome = run_outcome(run)
+        can_cancel = run.status in {"pending", "running"} and await _can_cancel_run(session, row, identity)
         stored_id, status, title = row.id, run.status, row.title_encrypted
     return {
         "task_id": stored_id,
@@ -805,6 +824,8 @@ async def run_status(task_id, run_id):
         "run_id": run_id,
         "status": status,
         "terminal": status not in {"pending", "running"},
+        "can_cancel": can_cancel,
+        "cancel_url": f"/web/tasks/{stored_id}/runs/{run_id}/cancel",
         "receipt": receipt,
         "outcome": outcome,
     }

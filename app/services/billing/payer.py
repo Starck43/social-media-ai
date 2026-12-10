@@ -86,7 +86,11 @@ async def resolve_scheduled_workspace_owner(*, tenant_id: int) -> OwnerModePayer
 
 
 async def _owner_mode_task_initiator(task_id: int, tenant_id: int) -> int:
-    """Take the catalog owner from the admitted job's stored initiator."""
+    """Take the catalog owner from the newest stored job initiator.
+
+    Scheduled admission stores no initiator, so the newest job is NULL by
+    construction and would shadow an earlier manual run; skip NULL rows.
+    """
     from sqlalchemy import select
 
     from app.core.database import async_session_maker
@@ -96,7 +100,11 @@ async def _owner_mode_task_initiator(task_id: int, tenant_id: int) -> int:
         value = (
             await session.execute(
                 select(Job.initiated_by_user_id)
-                .where(Job.agent_task_id == task_id, Job.tenant_id == tenant_id)
+                .where(
+                    Job.agent_task_id == task_id,
+                    Job.tenant_id == tenant_id,
+                    Job.initiated_by_user_id.is_not(None),
+                )
                 .order_by(Job.id.desc())
                 .limit(1)
             )

@@ -73,10 +73,13 @@ async def enrich_posts(
         identity = _identity(
             author.get("platform") or item.get("platform"), author.get("external_id") or author.get("id")
         )
-        profile_city = profiles.get(identity) if identity is not None else None
-        if not profile_city:
+        city_name, city_id = profiles.get(identity, (None, None)) if identity is not None else (None, None)
+        if not city_name and city_id is None:
             continue
-        author["city"] = profile_city
+        if city_name:
+            author["city"] = city_name
+        if city_id is not None:
+            author["city_id"] = city_id
         author["city_source"] = CITY_SOURCE_PROFILE
         author["city_confidence"] = PROFILE_CITY_CONFIDENCE
     _finish(result, identities, profiles)
@@ -96,10 +99,13 @@ async def enrich_candidates(
     profiles = await _load(fetch, identities, result, batch_size)
     for candidate in materialised:
         identity = _identity(candidate.get("platform"), candidate.get("external_id"))
-        profile_city = profiles.get(identity) if identity is not None else None
-        if not profile_city:
+        city_name, city_id = profiles.get(identity, (None, None)) if identity is not None else (None, None)
+        if not city_name and city_id is None:
             continue
-        candidate["city"] = profile_city
+        if city_name:
+            candidate["city"] = city_name
+        if city_id is not None:
+            candidate["city_id"] = city_id
         candidate["city_source"] = CITY_SOURCE_PROFILE
         candidate["city_confidence"] = PROFILE_CITY_CONFIDENCE
     _finish(result, identities, profiles)
@@ -109,12 +115,14 @@ async def enrich_candidates(
 def _finish(
     result: ProfileEnrichment,
     identities: Iterable[tuple[str, str]],
-    profiles: Mapping[tuple[str, str], str | None],
+    profiles: Mapping[tuple[str, str], tuple[str | None, int | None]],
 ) -> None:
     unique = list(identities)
     result.error_codes = tuple(dict.fromkeys(result.error_codes))
     result.requested = len(unique)
-    result.resolved = sum(1 for identity in unique if profiles.get(identity))
+    result.resolved = sum(
+        1 for identity in unique if (info := profiles.get(identity)) and (info[0] or info[1] is not None)
+    )
     result.unknown = max(result.requested - result.resolved, 0)
 
 
@@ -123,9 +131,9 @@ async def _load(
     identities: list[tuple[str, str]],
     result: ProfileEnrichment,
     batch_size: int,
-) -> dict[tuple[str, str], str | None]:
+) -> dict[tuple[str, str], tuple[str | None, int | None]]:
     """Fetch profiles in bounded batches, keeping one failure local to its batch."""
-    profiles: dict[tuple[str, str], str | None] = {}
+    profiles: dict[tuple[str, str], tuple[str | None, int | None]] = {}
     if not identities:
         return profiles
     size = max(int(batch_size), 1)
@@ -143,17 +151,23 @@ async def _load(
             identity = _identity(row.get("platform"), row.get("external_id") or row.get("id"))
             if identity is None:
                 continue
-            profiles[identity] = _profile_city(row)
+            profiles[identity] = _profile_city_info(row)
     return profiles
 
 
+def _profile_city_info(row: Mapping[str, Any]) -> tuple[str | None, int | None]:
+    raw_city = row.get("city")
+    city_name = raw_city.get("title") if isinstance(raw_city, Mapping) else raw_city
+    clean_name = city_name.strip() if isinstance(city_name, str) and city_name.strip() else None
+    raw_id = raw_city.get("id") if isinstance(raw_city, Mapping) else row.get("city_id")
+    city_id = int(raw_id) if type(raw_id) is int and raw_id > 0 else None
+    if city_id is None and isinstance(raw_id, str) and raw_id.strip().isdigit() and int(raw_id.strip()) > 0:
+        city_id = int(raw_id.strip())
+    return clean_name, city_id
+
+
 def _profile_city(row: Mapping[str, Any]) -> str | None:
-    value = row.get("city")
-    if isinstance(value, Mapping):
-        value = value.get("title")
-    if isinstance(value, str) and value.strip():
-        return value
-    return None
+    return _profile_city_info(row)[0]
 
 
 def _post_identities(posts: Iterable[Mapping[str, Any]]) -> list[tuple[str, str]]:

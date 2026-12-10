@@ -319,6 +319,7 @@ async def check_canonical_read_access(
     tenant_id: int,
     actor_id: int,
     required_methods: frozenset[str],
+    allow_expired: bool = False,
 ) -> VKAccessDecision:
     """Check pinned read metadata for canonical plans without legacy task-write grants."""
     snapshot, _, members = await _authorized_snapshot(
@@ -333,8 +334,9 @@ async def check_canonical_read_access(
         tenant_id=tenant_id,
         active_member_ids=members,
         required_methods=required_methods,
+        allow_expired=allow_expired,
     )
-    if not decision.allowed and decision.reason == "connection_expired":
+    if not allow_expired and not decision.allowed and decision.reason == "connection_expired":
         retried = await _renew_expired_selection(
             selection, tenant_id=tenant_id, actor_id=actor_id, include_credential=False, canonical_read=True
         )

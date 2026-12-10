@@ -1,56 +1,97 @@
 {% extends "web/base.html" %}
-{% from "web/_macros.html" import switch_toggle %}
 {% block title %}Рассылки — AI Monitor{% endblock %}
 {% block page_heading %}Рассылки{% endblock %}
 {% block content %}
-<div class="mb-6 flex flex-wrap items-center justify-between gap-3">
-    <div>
-
-        <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Что уходит в каналы, чем это стоит и что отправить прямо сейчас.
-        </p>
-    </div>
-    {% if is_superuser and tenants %}
-        <form method="get" class="flex items-center gap-2">
-            <label for="f-tenant" class="text-xs text-slate-600 dark:text-slate-400">Пространство</label>
-            <select id="f-tenant" name="tenant_id" onchange="this.form.submit()"
-                    class="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2 py-1.5 text-xs">
-                <option value="">Все</option>
-                {% for t in tenants %}
-                    <option value="{{ t.id }}" {% if filter_tenant_id == t.id %}selected{% endif %}>{{ t.name }}</option>
-                {% endfor %}
-            </select>
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+{% set periods = periods|default([('day', 'День'), ('week', 'Неделя'), ('month', 'Месяц')]) %}
+{% set may_view = can_view|default(true) %}
+<p class="mb-4 text-sm ui-muted">Рассылки отправляют новые результаты выбранной задачи. <a class="underline" href="/web/settings?tab=channels">Каналы доставки</a></p>
+{% if not may_view %}
+<p class="ui-card" role="status">Недостаточно прав: требуется digestrun.view. Обратитесь к владельцу пространства.</p>
+{% else %}
+{% if not can_create %}<p class="mb-4 text-sm ui-muted">Требуется digestrun.create, чтобы добавить, возобновить или изменить рассылку.</p>{% endif %}
+<section aria-label="Подписки" class="space-y-4">
+{% for sub in subscriptions %}
+<article class="ui-card" id="subscription-{{ sub.id }}">
+    <h2 class="font-semibold"><a class="underline" href="/web/tasks/{{ sub.task_id }}">{{ sub.title }}</a></h2>
+    <p class="mt-2 text-sm">{% if sub.status == 'paused' %}Выключена{% elif sub.status == 'error' %}Ошибка{% else %}Активна{% endif %} · {{ sub.schedule }} ({{ timezone_name|default('часовой пояс пространства') }})</p>
+    <dl class="mt-2 text-sm space-y-1">
+        <div><dt class="inline">Следующая отправка:</dt> <dd class="inline">{% if sub.next_run %}{{ sub.next_run|human_dt(tz=_tz) }}{% else %}—{% endif %}</dd></div>
+        <div><dt class="inline">Последняя отправка:</dt> <dd class="inline">{% if sub.last_sent %}{{ sub.last_sent|human_dt(tz=_tz) }}{% else %}ещё не было{% endif %}</dd></div>
+        <div><dt class="inline">Каналы:</dt> <dd class="inline">{{ sub.targets|join(', ') or 'Нет активных каналов доставки' }}</dd></div>
+    </dl>
+    {% if sub.error %}<p class="mt-2 text-sm text-rose-700 dark:text-rose-400">{{ sub.error }}</p>{% endif %}
+    {% if not sub.can_edit %}<p class="mt-2 text-sm ui-muted">Изменение требует права редактирования задачи.</p>{% endif %}
+    <div class="mt-3 flex flex-wrap items-end gap-3">
+        <form method="post" action="/web/digests/subscriptions/{{ sub.id }}/toggle">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="enabled" value="{{ '0' if sub.active else '1' }}">
+            <button class="ui-control" {% if not sub.can_edit or (not sub.active and not can_create) %}disabled{% endif %}>{{ 'Выключить' if sub.active else 'Включить' }}</button>
         </form>
-    {% endif %}
-</div>
-
-<!-- KPI ──────────────────────────────────────────────────────────────── -->
-<div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-    <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 p-4">
-        <p class="text-sm text-slate-600 dark:text-slate-400">Отправлено</p>
-        <p class="mt-1 text-2xl font-semibold text-emerald-700 dark:text-emerald-400">{{ stats.sent }}</p>
+        <form method="post" action="/web/digests/subscriptions/{{ sub.id }}/edit" class="flex flex-wrap items-end gap-2">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <label class="text-sm">Период и расписание
+                <select class="ui-control" name="period" {% if not sub.can_edit or not can_create %}disabled{% endif %}>
+                    {% for value, label in periods %}<option value="{{ value }}" {% if sub.period == value %}selected{% endif %}>{{ label }} · 09:00{% if value == 'week' %}, пн{% elif value == 'month' %}, 1-е число{% endif %}</option>{% endfor %}
+                </select>
+            </label>
+            <button class="ui-control" {% if not sub.can_edit or not can_create %}disabled{% endif %}>Сохранить</button>
+        </form>
+        <a class="ui-control" href="/web/digests/preview?subscription_id={{ sub.id }}">Предпросмотр</a>
+        <form method="post" action="/web/digests/send-now">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="subscription_id" value="{{ sub.id }}">
+            <button class="ui-control" {% if not sub.can_edit or not can_create or not sub.active %}disabled{% endif %}>Отправить сейчас</button>
+        </form>
     </div>
-    <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 p-4">
-        <p class="text-sm text-slate-600 dark:text-slate-400">Ошибок</p>
-        <p class="mt-1 text-2xl font-semibold {% if stats.failed %}text-rose-700 dark:text-rose-400{% else %}text-slate-600{% endif %}">{{ stats.failed }}</p>
-    </div>
-    <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 p-4">
-        <p class="text-sm text-slate-600 dark:text-slate-400">Пропущено</p>
-        <p class="mt-1 text-2xl font-semibold text-slate-600 dark:text-slate-400">{{ stats.skipped }}</p>
-    </div>
-    <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 p-4">
-        <p class="text-sm text-slate-600 dark:text-slate-400">LLM-расход</p>
-        <p class="mt-1 text-2xl font-semibold">${{ "%.2f"|format(stats.cost_usd) }}</p>
-        <p class="mt-1 text-[11px] uppercase tracking-wider text-slate-700">за {{ runs|length }} последних</p>
-    </div>
-</div>
-
-<!-- Delivery signal (P8-T11) ─────────────────────────────────────────── -->
+    <p class="mt-2 text-xs ui-muted">Отправка идёт через очередь. Уже отправленные результаты повторно не отправляются; неподтверждённая доставка требует сверки.</p>
+</article>
+{% else %}<p class="ui-card">Рассылок пока нет. Добавьте рассылку для задачи с результатами.</p>{% endfor %}
+</section>
+<section class="mt-6 ui-card" aria-labelledby="digest-add-heading">
+    <h2 id="digest-add-heading" class="font-semibold">Добавить рассылку</h2>
+    {% if available_tasks %}
+    <form method="post" action="/web/digests/subscriptions" class="mt-3 flex flex-wrap items-end gap-3">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <label class="text-sm">Задача <select class="ui-control" name="task_id" {% if not can_create %}disabled{% endif %}>
+            {% for task in available_tasks %}<option value="{{ task.id }}">{{ task.title }}</option>{% endfor %}
+        </select></label>
+        <label class="text-sm">Период <select class="ui-control" name="period" {% if not can_create %}disabled{% endif %}>
+            {% for value, label in periods %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+        </select></label>
+        <button class="ui-control" {% if not can_create %}disabled{% endif %}>Добавить рассылку</button>
+    </form>
+    {% else %}<p class="mt-2 text-sm ui-muted">Нет задач с доступными результатами без рассылки.</p>{% endif %}
+</section>
+{% if preview_text is not none %}
+<section class="mt-6 ui-card" aria-label="Предпросмотр">
+    <h2 class="font-semibold">Предпросмотр · без AI-сводки и без отправки</h2>
+    <p class="mt-2 text-sm ui-muted">Новые доступные анализы этой задачи. Состав ранее начатой доставки заморожен и при повторе не меняется.</p>
+    <pre class="mt-3 whitespace-pre-wrap break-words max-h-96 overflow-auto text-sm">{{ preview_text }}</pre>
+</section>
+{% endif %}
+<section class="mt-6 ui-card" aria-labelledby="digest-history-heading">
+    <h2 id="digest-history-heading" class="font-semibold">История доставки</h2>
+    {% for item in history %}
+    <article class="mt-3 border-t border-slate-200 dark:border-slate-800 pt-3 text-sm">
+        <p>{{ item.task_title }} · {{ item.period }} · {% if item.status == 'sent' %}отправлено{% elif item.status == 'failed' %}ошибка{% elif item.status == 'skipped' %}нет новых результатов{% else %}ожидает доставки{% endif %}</p>
+        <p class="ui-muted">{{ item.created_at|human_dt(tz=_tz) }}</p>
+        {% if item.channel is defined %}<p class="ui-muted">{{ item.channel }}{% if item.cost is not none %} · ${{ "%.4f"|format(item.cost) }}{% endif %}</p>{% endif %}
+        {% if item.error %}<p class="text-rose-700 dark:text-rose-400">{{ item.error }}</p>{% endif %}
+    </article>
+    {% else %}<p class="mt-2 text-sm ui-muted">Отправок ещё не было.</p>{% endfor %}
+    {% for run in runs %}
+        {% if run.status == 'built' and run.channel == 'web' and not run.agent_task_id %}
+        <details class="mt-3"><summary>Сводка задачи · без отправки</summary><pre class="whitespace-pre-wrap break-words text-sm">{{ run.content }}</pre></details>
+        {% endif %}
+    {% endfor %}
+</section>
+{% endif %}
 <section id="delivery" class="mt-6 ui-card" aria-labelledby="delivery-heading">
     <h2 id="delivery-heading" class="text-sm font-medium text-slate-700 dark:text-slate-300">Незавершённые доставки за 7 дней</h2>
-    {% if delivery_unavailable %}
+    {% if delivery_unavailable|default(false) %}
         <p class="mt-2 text-sm text-rose-700 dark:text-rose-400" role="status">Сводка доставки сейчас недоступна. Это не означает, что проблем нет.</p>
-    {% elif delivery is none %}
+    {% elif delivery|default(none) is none %}
         <p class="mt-2 text-sm text-slate-600 dark:text-slate-400">Сводка доставки показывается в выбранном пространстве участникам с доступом к дайджестам.</p>
     {% else %}
         <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">
@@ -83,154 +124,4 @@
         {% if delivery.truncated %}<p class="mt-2 text-xs">Окно превышает лимит 200 записей на источник: счётчики неполные (нижняя граница).</p>{% endif %}
     {% endif %}
 </section>
-
-<!-- Preview ───────────────────────────────────────────────────────────── -->
-<div class="mt-6 grid gap-4 lg:grid-cols-2">
-    <div class="ui-card">
-        <h2 class="text-sm font-medium text-slate-700 dark:text-slate-300">Предпросмотр</h2>
-        <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Что дайджест скажет за выбранный период — <span class="text-slate-600 dark:text-slate-400">без AI-сводки</span>
-            и без отправки. Смотреть можно сколько угодно: LLM не вызывается, каналы не трогаются.
-        </p>
-        <form method="get" action="/web/digests/preview" class="mt-4 flex flex-wrap gap-2">
-            <select name="period" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm">
-                {% for value, label in periods %}
-                    <option value="{{ value }}" {% if value == selected_period %}selected{% endif %}>{{ label }}</option>
-                {% endfor %}
-            </select>
-            <select name="group_by" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm">
-                {% for g in [('themes', 'По темам'), ('sources', 'По источникам'), ('entities', 'По упоминаниям'), ('intent', 'По намерению'), ('topic_chains', 'Тематические цепочки')] %}
-                    <option value="{{ g[0] }}" {% if g[0] == selected_group_by %}selected{% endif %}>{{ g[1] }}</option>
-                {% endfor %}
-            </select>
-            {{ switch_toggle("time_breakdown", "Разбивка по дням", checked=selected_time_breakdown) }}
-            <button class="rounded-lg bg-slate-100 dark:bg-slate-800 px-4 py-2 text-sm text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700">
-                Показать
-            </button>
-        </form>
-
-        {% if preview_text is not none %}
-            <div class="mt-4 max-h-96 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-4">
-                <pre class="whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-700 dark:text-slate-300">{{ preview_text }}</pre>
-            </div>
-            <p class="mt-2 text-xs text-slate-600 dark:text-slate-400">
-                Период: {{ preview_period[0] }} · {{ preview_period[1] }} — {{ preview_period[2] }}
-            </p>
-        {% endif %}
-    </div>
-
-    <div class="ui-card">
-        <h2 class="text-sm font-medium text-slate-700 dark:text-slate-300">Отправить сейчас</h2>
-        <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Та же сборка, что запускает расписание, но с AI-сводкой и доставкой в каналы.
-            Каждый запуск — отдельная запись в истории ниже.
-        </p>
-
-        {% if perms and perms.can('digestrun', 'create') %}
-            <form method="post" action="/web/digests/send-now" class="mt-4 space-y-3"
-                  x-data="{ busy: false }"
-                  @submit="busy = true">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                {% if is_superuser and filter_tenant_id %}
-                    <input type="hidden" name="tenant_id" value="{{ filter_tenant_id }}">
-                {% endif %}
-                <select name="period" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm">
-                    {% for value, label in periods %}
-                        <option value="{{ value }}" {% if value == selected_period %}selected{% endif %}>{{ label }}</option>
-                    {% endfor %}
-                </select>
-                <select name="group_by" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm">
-                    {% for g in [('themes', 'По темам'), ('sources', 'По источникам'), ('entities', 'По упоминаниям'), ('intent', 'По намерению'), ('topic_chains', 'Тематические цепочки')] %}
-                        <option value="{{ g[0] }}" {% if g[0] == selected_group_by %}selected{% endif %}>{{ g[1] }}</option>
-                    {% endfor %}
-                </select>
-                {{ switch_toggle("time_breakdown", "Разбивка по дням") }}
-                <button :disabled="busy"
-                        class="w-full rounded-lg bg-cyan-500 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-cyan-400 disabled:opacity-50">
-                    <span x-show="!busy">Отправить дайджест</span>
-                    <span x-show="busy" x-cloak>Отправляем…</span>
-                </button>
-                <p class="text-xs text-slate-600 dark:text-slate-400">
-                    Если каналы не настроены, отправка будет пропущена — это видно в истории.
-                </p>
-            </form>
-        {% else %}
-            <p class="mt-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-3 text-sm text-slate-600 dark:text-slate-400">
-                Недостаточно прав, чтобы отправлять дайджесты — обратитесь к владельцу workspace.
-            </p>
-        {% endif %}
-    </div>
-</div>
-
-<!-- History ───────────────────────────────────────────────────────────── -->
-<h2 class="mb-3 mt-8 text-sm font-medium text-slate-700 dark:text-slate-300">История</h2>
-{% if runs %}
-    {# `open` lives on the wrapper so the "Показать" button toggles the detail row. #}
-    <div class="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800" x-data="{ open: false }">
-        <table class="w-full text-sm">
-            <thead class="bg-white dark:bg-slate-900/70 text-left text-xs uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                <tr>
-                    <th class="px-4 py-3">Период</th>
-                    <th class="px-4 py-3">Статус</th>
-                    <th class="px-4 py-3">Канал</th>
-                    <th class="px-4 py-3">LLM</th>
-                    <th class="px-4 py-3">Когда</th>
-                    <th class="px-4 py-3"></th>
-                </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-200 dark:divide-slate-800/70">
-                {% for run in runs %}
-                    <tr x-data="{ open: false }">
-                        <td class="px-4 py-3">
-                            <div class="font-medium text-slate-800 dark:text-slate-200">{{ run.period }}</div>
-                            <div class="text-xs text-slate-600 dark:text-slate-400">{{ run.period_start }} — {{ run.period_end }}</div>
-                        </td>
-                        <td class="px-4 py-3">
-                            {% if run.status == 'sent' %}
-                                <span class="rounded-full bg-emerald-50 dark:bg-emerald-950 px-2 py-0.5 text-xs text-emerald-700 dark:text-emerald-400">отправлен</span>
-                            {% elif run.status == 'failed' %}
-                                <span class="rounded-full bg-rose-50 dark:bg-rose-950 px-2 py-0.5 text-xs text-rose-700 dark:text-rose-400">ошибка</span>
-                            {% elif run.status == 'built' and run.channel == 'web' and not run.agent_task_id %}
-                                <span>Сводка задачи · без отправки</span>
-                            {% elif run.status == 'skipped' %}
-                                <span class="rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs text-slate-600 dark:text-slate-400">пропущен</span>
-                            {% else %}
-                                <span class="rounded-full bg-amber-50 dark:bg-amber-950 px-2 py-0.5 text-xs text-amber-800 dark:text-amber-300">{{ run.status }}</span>
-                            {% endif %}
-                        </td>
-                        <td class="px-4 py-3 text-xs text-slate-600 dark:text-slate-400">
-                            {{ run.channel }}
-                            {% if run.chat_id %}<div class="text-slate-600 dark:text-slate-400">{{ run.chat_id }}</div>{% endif %}
-                        </td>
-                        <td class="px-4 py-3 text-xs text-slate-600 dark:text-slate-400">
-                            {% if run.llm_cost is not none %}${{ "%.4f"|format(run.llm_cost) }}{% else %}—{% endif %}
-                        </td>
-                        <td class="px-4 py-3 text-xs text-slate-600 dark:text-slate-400">{{ run.created_at|human_dt(tz=_tz) }}</td>
-                        <td class="px-4 py-3 text-right">
-                            <button @click="open = !open" class="text-xs text-cyan-700 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300">
-                                <span x-show="!open">Показать</span>
-                                <span x-show="open" x-cloak>Скрыть</span>
-                            </button>
-                        </td>
-                    </tr>
-                    <tr x-show="open" x-cloak>
-                        <td colspan="6" class="px-4 pb-4">
-                            {% if run.error %}
-                                <p class="mb-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">{{ run.error }}</p>
-                            {% endif %}
-                            {% if run.content %}
-                                <pre class="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-3 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{{ run.content }}</pre>
-                            {% else %}
-                                <p class="text-xs text-slate-600 dark:text-slate-400">Текст не сохранён.</p>
-                            {% endif %}
-                        </td>
-                    </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
-{% else %}
-    {% from "web/_macros.html" import empty_state %}
-    {{ empty_state("Дайджестов ещё не было.", "Они появятся здесь после первого запуска расписания.") }}
-{% endif %}
 {% endblock %}

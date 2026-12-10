@@ -7,24 +7,25 @@ from datetime import date, datetime, time, timezone
 from typing import Any
 from urllib.parse import quote
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
 from app.core.pii import PIIError, decrypt_pii
-from app.integrations.catalog.task_capabilities import ResourceKind
-from app.integrations.task_resources import ResolutionIssue
-from app.models import AgentScenario, AIAnalytics, CollectedItem, DigestRun, Platform, Source
+from app.integrations.catalog.task_capabilities import Direction, ResourceKind
+from app.integrations.task_resources import ResolutionIssue, resolve_task_resource
+from app.models import AgentScenario, AIAnalytics, CollectedItem, CollectionCandidate, DigestRun, Platform, Source
 from app.models.planner import TaskPlanRevision, TaskRun
 from app.services.ai.analysis_render import (
     backfill_evidence_from_collected,
     collected_item_to_evidence,
     render_analysis,
+    safe_original_url,
 )
 from app.services.execution_plan_contracts import ExecutionPlanError, parse_execution_plan
 from app.services.planner.canonical_tasks import task_service
 from app.services.task_chat import _latest_definition, _may_view_scenario
-from app.services.task_execution_plans import _permits, _resolve, admitted_selection
+from app.services.task_execution_plans import _permits, admitted_selection
 from app.services.workspace.task_hub import _labels, may_edit_plan
 from app.types import ActionType
 from app.utils.date_parsing import universal_date_parser
@@ -99,11 +100,25 @@ def _enrich_post_evidence_entry(
     return ev
 
 
+async def _resolve(session, identity, capability, selection):
+    """Resolve stored-result source access without triggering external VK token refresh."""
+    return await resolve_task_resource(
+        session,
+        tenant_id=identity[0],
+        actor_id=identity[1],
+        capability_id=capability,
+        direction=Direction.READ,
+        selection=selection,
+        canonical_vk=True,
+        allow_expired_vk=True,
+    )
+
+
 async def _run_allowed_sources(
     session,
     run: TaskRun,
     identity: tuple,
-    cache: dict[tuple[str, str, int], bool],
+    cache: dict[tuple[Any, ...], bool],
 ) -> set[int]:
     if not _permits(identity, "source", ActionType.VIEW):
         return set()
@@ -111,7 +126,13 @@ async def _run_allowed_sources(
     allowed: set[int] = set()
 
     async def check(capability_id: str, selection) -> bool:
-        key = (str(capability_id), str(selection.kind.value), int(selection.resource_id))
+        key = (
+            str(capability_id),
+            str(selection.kind.value),
+            int(selection.resource_id),
+            selection.path,
+            selection.credential_pin,
+        )
         if key not in cache:
             resolved = await _resolve(session, identity, capability_id, selection)
             cache[key] = not isinstance(resolved, ResolutionIssue)
@@ -215,12 +236,12 @@ async def build_task_results_payload(
     identity: tuple,
     row,
     *,
-    sort: str = "asc",
+    sort: str = "desc",
     can_edit: bool | None = None,
 ) -> dict[str, Any]:
     """Build the permission-checked task results projection using an active DB session."""
     (item,) = await task_service.project_for_actor([row], session, identity, authoritative=True)
-    sort_mode = "desc" if sort == "desc" else "asc"
+    sort_mode = "desc"
     reverse_order = sort_mode == "desc"
 
     plan_info = await _task_plan_summary(session, identity, row)
@@ -243,7 +264,7 @@ async def build_task_results_payload(
     can_view_analytics = _permits(identity, "aianalytics", ActionType.VIEW)
     can_view_digest = _permits(identity, "digestrun", ActionType.VIEW)
 
-    resolution_cache: dict[tuple[str, str, int], bool] = {}
+    resolution_cache: dict[tuple[Any, ...], bool] = {}
     has_denied_artifacts = False
     allowed_all_sources: set[int] = set()
 
@@ -394,6 +415,7 @@ async def build_task_results_payload(
                 "platform_label": _platform_label(plat.platform_type if plat is not None else None)
                 or (plat.name if plat is not None else None),
                 "vk_reactions": plat_type in ("vk", "vkontakte"),
+                "platform_key": "vk" if plat_type == "vkontakte" else plat_type,
             }
 
     run_collected: dict[int, list[CollectedItem]] = {}
@@ -588,6 +610,10 @@ async def build_task_results_payload(
 
     collected_items.sort(key=lambda p: (p["_sort_dt"], int(p.get("id") or 0)), reverse=reverse_order)
     unanalyzed_items = [ev for ev in collected_items if ev.get("id") not in used_collected_ids]
+    correspondence_refs.sort(
+        key=lambda group: (_utc_sort_dt(group["run_effective_at"]), group["run_id"]),
+        reverse=True,
+    )
 
     if plan_info["has_scenario"]:
         mode = "analysis"
@@ -664,6 +690,71 @@ async def build_task_results_payload(
         if s_name and s_name not in source_names:
             source_names.append(s_name)
 
+    # Attach details only to posts already admitted by the task/source checks above.
+    surfaces = [(entry["run_id"], post) for entry in conclusions + digests for post in entry["raw_posts"]]
+    surfaces.extend((post["run_id"], post) for post in collected_items)
+    post_keys = {
+        (post.get("source_id"), str(post["external_id"]))
+        for _, post in surfaces
+        if post.get("source_id") in allowed_all_sources and post.get("external_id")
+    }
+    people_by_post: dict[tuple, list[dict]] = {}
+    if can_view_source and post_keys:
+        people = await session.scalars(
+            select(CollectionCandidate)
+            .where(
+                CollectionCandidate.tenant_id == identity[0],
+                tuple_(
+                    CollectionCandidate.source_id,
+                    CollectionCandidate.evidence["post_external_id"].as_string(),
+                ).in_(tuple(post_keys)),
+                CollectionCandidate.kind == "person",
+                CollectionCandidate.discovered_by == "collection",
+                CollectionCandidate.evidence["lane"].as_string().in_(("likes", "reposts")),
+            )
+            .order_by(CollectionCandidate.id.desc())
+        )
+        for person in people:
+            evidence = person.evidence or {}
+            key = (person.source_id, str(evidence.get("post_external_id") or ""))
+            platform_key = source_meta.get(person.source_id, {}).get("platform_key")
+            if (
+                key not in post_keys
+                or not platform_key
+                or person.platform != platform_key
+                or evidence.get("lane") not in {"likes", "reposts"}
+            ):
+                continue
+            people_by_post.setdefault(key, []).append(
+                {
+                    "name": person.name or person.external_id,
+                    "url": safe_original_url(person.url),
+                    "label": "Репост" if evidence["lane"] == "reposts" else "Нравится",
+                }
+            )
+    comments_by_post: dict[tuple, list[dict]] = {}
+    if can_view_source:
+        for run_id, comments in run_collected.items():
+            for comment in comments:
+                parent_id = str(getattr(comment, "parent_external_id", None) or "")
+                if (
+                    getattr(comment, "content_type", None) == "comment"
+                    and parent_id
+                    and (comment.source_id, parent_id) in post_keys
+                ):
+                    comments_by_post.setdefault((run_id, comment.source_id, parent_id), []).append(
+                        collected_item_to_evidence(comment)
+                    )
+        for comments in comments_by_post.values():
+            comments.sort(
+                key=lambda comment: (_utc_sort_dt(comment.get("published_at")), str(comment.get("id") or "")),
+                reverse=True,
+            )
+    for run_id, post in surfaces:
+        key = (post.get("source_id"), str(post.get("external_id") or ""))
+        post["reaction_people"] = people_by_post.get(key, []) if can_view_source else []
+        post["saved_comments"] = comments_by_post.get((run_id, *key), [])
+
     last_run_at = runs[-1].effective_at if runs else None
 
     return {
@@ -695,7 +786,7 @@ async def build_task_results_payload(
     }
 
 
-async def task_results_payload(task_id: int, *, sort: str = "asc") -> dict[str, Any]:
+async def task_results_payload(task_id: int, *, sort: str = "desc") -> dict[str, Any]:
     """Load task and return its authorized results view."""
     async with async_session_maker() as session, session.begin():
         identity = await task_service.action_actor(session, ActionType.VIEW)

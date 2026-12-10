@@ -44,6 +44,7 @@ TZ criteria: tasks with deadlines/priorities (T01); reminders 1 day/week ahead (
 4. P16-T04 — Yandex Calendar two-way sync over CalDAV · `P3` · `C4` · [accepted 2026-11-09](../audit/p16/p16-t04.md), source `dd7571ebf940c6e2eecb2e3903373ec13858dcee`
 5. P16-T05 — Event planning: birthday tasks and templates · `P3` · `C3` · depends: P16-T01 accepted, [P14-T04 accepted](../audit/p13/p13-t04-p14-t04-business-crm.md)
 6. [P16-T06](../audit/p16/p16-t06.md) — scheduled agent job failures repaired (calendar payload boundary, scoped payer fallback/skip, truthful diagnostics), analytics task links honest (verified canonical links or labels, evidence text backfill), public residue inventoried and owner-approved cleanup executed · DONE 2026-12-09, accepted `a56f7536`, merged `5475db82`
+7. [P16-T07](../audit/p16/p16-t07.md) — honest run counters (newly staged vs returned records, readable analysis-failure phase text) · DONE 2026-12-10, accepted `f1ac651e`, merged `96d7bc70`
 
 ## Dependencies and gates
 

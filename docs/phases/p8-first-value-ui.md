@@ -120,6 +120,7 @@ Yandex Disk read-only pilot. It is not a P8 social release gate.
 - [P8-T55](../audit/p8/p8-t55.md) — VK CDN photo URLs in analytics evidence, post/media cards, analytics links, and staged video/audio references · 2026-12-08 · `9189cacc`
 - [P8-T56](../archive/tasks/p8-t56.md) — retried analysis replaces its own record; receipts stop repeat paid analysis across contexts — DONE 2026-12-09, [audit](../audit/p8/p8-t56.md), accepted `a8724c9b`, merged `77423850`
 - [P8-T57](../tasks/p8-t57.md) — make media coverage completable (posts over the 6-URL sample cap stay forever uncovered; retry can never finish) · TODO, registered 2026-12-09 from P16-T06 live evidence
+- [P8-T58](../archive/tasks/p8-t58.md) — scheduled digest resolves its owner-mode payer from the newest non-NULL task initiator instead of the scheduled job's own NULL — DONE 2026-12-10, [audit](../audit/p8/p8-t58.md), accepted `41555049`, merged `f48dc7f7`
 
 **Phase status:** Active phase; close only after active plan items are accepted.
 P8-T34 was transferred to P12 by owner selection; existing diagnostic/support

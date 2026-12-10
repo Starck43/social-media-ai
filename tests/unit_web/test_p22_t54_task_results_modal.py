@@ -334,17 +334,18 @@ async def test_task_results_payload_scenario_mode_chronological_and_merged_raw(m
     )
     payload_asc = await build_task_results_payload(session_asc, (1, 7, "owner"), task_row, sort="asc")
     assert payload_asc["mode"] == "analysis"
-    assert [c["id"] for c in payload_asc["conclusions"]] == [101, 102]
-    assert payload_asc["conclusions"][0]["analytics_url"] == "/web/analytics/101?return_to=%2Fweb%2Ftasks%2F7%2Fresults"
+    assert [c["id"] for c in payload_asc["conclusions"]] == [102, 101]
+    assert payload_asc["sort"] == "desc"
+    assert payload_asc["conclusions"][1]["analytics_url"] == "/web/analytics/101?return_to=%2Fweb%2Ftasks%2F7%2Fresults"
     # Conclusion 101 includes backfilled p11 AND merged p12 from the same run
-    assert [p["external_id"] for p in payload_asc["conclusions"][0]["raw_posts"]] == ["p11", "p12"]
-    assert payload_asc["conclusions"][0]["raw_posts"][0]["title"] == "Пост 11"
-    assert payload_asc["conclusions"][0]["raw_posts"][0]["media_urls"]
+    assert [p["external_id"] for p in payload_asc["conclusions"][1]["raw_posts"]] == ["p12", "p11"]
+    assert payload_asc["conclusions"][1]["raw_posts"][1]["title"] == "Пост 11"
+    assert payload_asc["conclusions"][1]["raw_posts"][1]["media_urls"]
     # Run 3 collected item14 without analysis -> surfaced in unanalyzed_items
     assert [p["external_id"] for p in payload_asc["unanalyzed_items"]] == ["p14"]
     assert [s["kind"] for s in payload_asc["sections"]] == ["social_conclusions", "social_unanalyzed"]
 
-    # Descending sort flips conclusions order
+    # Legacy asc requests also stay newest first
     session_desc = _FakeSession(
         scalar_values=[stored_rev, "Анализ постов"],
         scalars_batches=[
@@ -413,7 +414,7 @@ async def test_task_results_payload_collect_only_chronological_and_dedup(monkeyp
     payload = await build_task_results_payload(session, (1, 7, "owner"), task_row, sort="asc")
     assert payload["mode"] == "collection"
     assert payload["mode_label"] == "Только сбор публикаций"
-    assert [p["external_id"] for p in payload["collected_items"]] == ["c21", "c22", "c23"]
+    assert [p["external_id"] for p in payload["collected_items"]] == ["c23", "c22", "c21"]
     assert payload["sections"] == [
         {"kind": "social_collection", "title": "Собранные публикации", "items": payload["collected_items"]}
     ]
@@ -505,7 +506,7 @@ async def test_task_results_route_partial_standalone_and_errors(monkeypatch):
 
         r_full = await client.get("/web/tasks/15/results")
         assert r_full.status_code == 200
-        assert "tpl=web/task_results_page.html;partial=False;sort=asc" in r_full.text
+        assert "tpl=web/task_results_page.html;partial=False;sort=desc" in r_full.text
 
         r_403 = await client.get("/web/tasks/403/results")
         assert r_403.status_code == 403

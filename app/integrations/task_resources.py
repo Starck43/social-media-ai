@@ -88,7 +88,7 @@ class ResolutionIssue(StrEnum):
     INSTALLATION = "installation_required"
 
 
-async def _social_issue(session, tenant_id, actor_id, capability, selection, *, canonical_vk):
+async def _social_issue(session, tenant_id, actor_id, capability, selection, *, canonical_vk, allow_expired_vk=False):
     if selection.path is not None:
         return ResolutionIssue.SELECT_RESOURCE
     if capability.platform_type is None:
@@ -124,12 +124,14 @@ async def _social_issue(session, tenant_id, actor_id, capability, selection, *, 
         from app.types import SourceType
 
         vk_method = "newsfeed.search" if getattr(source, "source_type", None) == SourceType.SEARCH else "wall.get"
-        decision = await check_access(
-            vk_access,
-            tenant_id=tenant_id,
-            actor_id=actor_id,
-            required_methods=frozenset({vk_method}),
-        )
+        check_kwargs = {
+            "tenant_id": tenant_id,
+            "actor_id": actor_id,
+            "required_methods": frozenset({vk_method}),
+        }
+        if canonical_vk and allow_expired_vk:
+            check_kwargs["allow_expired"] = True
+        decision = await check_access(vk_access, **check_kwargs)
         if not decision.allowed:
             return ResolutionIssue.REAUTH if vk_access.mode == "user" else ResolutionIssue.UNAVAILABLE
     elif isinstance(pin, TelegramGrantPin):
@@ -190,6 +192,7 @@ async def resolve_task_resource(
     direction: Direction,
     selection: ResourceSelection | None,
     canonical_vk: bool = False,
+    allow_expired_vk: bool = False,
 ) -> ScopedResource | ResolutionIssue:
     """Re-run at execution; owning handlers retain their checks and secret access."""
     try:
@@ -214,7 +217,15 @@ async def resolve_task_resource(
         elif not isinstance(pin, PIN_TYPES.get(capability.pin_kind, ())):
             return ResolutionIssue.SELECT_RESOURCE
         if capability.kind == ResourceKind.SOCIAL_SOURCE:
-            issue = await _social_issue(session, tenant_id, actor_id, capability, selection, canonical_vk=canonical_vk)
+            issue = await _social_issue(
+                session,
+                tenant_id,
+                actor_id,
+                capability,
+                selection,
+                canonical_vk=canonical_vk,
+                allow_expired_vk=allow_expired_vk,
+            )
             if issue is not None:
                 return issue
         elif capability.kind == ResourceKind.PAIRED_ROOT:

@@ -11,7 +11,7 @@ import importlib.util
 from enum import Enum
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("_digest_source_loader", ROOT / "tests/source_import_isolation.py")
@@ -275,11 +275,13 @@ class DigestEnvironment:
                 self.status_code = status_code
                 self.headers = {"location": url}
 
+        from starlette.exceptions import HTTPException
+
         fastapi = module_with(
             APIRouter=Router,
             Form=lambda default=None, **kwargs: default,
             Request=SimpleNamespace,
-            HTTPException=type("HTTPException", (Exception,), {}),
+            HTTPException=HTTPException,
         )
         response_module = module_with(RedirectResponse=Response)
         self.webperms = source(
@@ -299,6 +301,7 @@ class DigestEnvironment:
                 "fastapi": fastapi,
                 "fastapi.responses": response_module,
                 "fastapi.templating": module_with(Jinja2Templates=lambda env: SimpleNamespace(env=env)),
+                "app.core.config": module_with(settings=SimpleNamespace(FILE_CATALOG_UI_ENABLED=False)),
                 "app.models": self.models,
                 "app.types": self.enums,
                 "app.web.nav": nav,
@@ -313,15 +316,33 @@ class DigestEnvironment:
             },
         )
         self.csrf = csrf.CSRFTokenManager("synthetic-digest-test-key-only")
+        self.web_session_factory = Mock()
         self.webhandler = source(
             "app.web._digest_handler",
             "app/web/digests.py",
             {
                 "fastapi": fastapi,
                 "fastapi.responses": response_module,
-                **dict.fromkeys(("app.models.notifications.digest_run",), module_with(DigestRun=object)),
-                "app.services.digest.builder": self.builder,
-                "app.services.digest.render": module_with(render_digest=lambda *args: "mock rendering"),
+                "app.core.database": module_with(async_session_maker=self.web_session_factory),
+                "app.models": module_with(
+                    AgentTask=object,
+                    DigestSubscription=object,
+                    DigestSubscriptionBatch=object,
+                    Job=object,
+                    TenantChannel=object,
+                ),
+                "app.models.notifications.digest_run": module_with(DigestRun=object),
+                "app.models.planner": module_with(Task=object, TaskRun=object),
+                "app.services.digest": module_with(subscriptions=SimpleNamespace()),
+                "app.services.planner.canonical_tasks": module_with(task_service=object),
+                "app.services.planner.tasks": module_with(
+                    PlannerUnavailable=type("PlannerUnavailable", (Exception,), {})
+                ),
+                "app.services.task_execution_plans": module_with(
+                    _permits=Mock(side_effect=AssertionError("Unexpected database permission lookup"))
+                ),
+                "app.services.task_run_results": module_with(visible_artifacts=AsyncMock()),
+                "app.types": self.enums,
                 "app.web.deps": self.webdeps,
                 "app.core.tenant_context": self.tenant,
             },

@@ -82,6 +82,8 @@ def _step_error_note(detail: str) -> str:
         return "Ошибка: VK-токен недоступен"
     if "vk_access" in text or "vk_selected" in text:
         return "Ошибка: нет доступа к VK"
+    if "analysis_unavailable" in text:
+        return "Ошибка: анализ не выполнен"
     if "upstream_unavailable" in text:
         return "Ошибка: нет данных предыдущего этапа"
     if "social_collection_unavailable" in text:
@@ -168,6 +170,16 @@ def canonical_run_progress(run, job=None):
         if received_values and covered_values:
             phase["received"] = sum(received_values)
             phase["covered"] = sum(covered_values)
+        done_entries = [entry for entry in coverage_entries if entry.get("status") == "done" and "lane" not in entry]
+        staged_entries = [entry for entry in coverage_entries if "staged_items" in entry]
+        if (
+            done_entries
+            and len(staged_entries) == len(done_entries)
+            and all(
+                type(entry["staged_items"]) is int and 0 <= entry["staged_items"] <= 10**9 for entry in staged_entries
+            )
+        ):
+            phase["new_received"] = sum(entry["staged_items"] for entry in staged_entries)
         limit_codes = {
             code
             for entry in coverage_entries
@@ -176,9 +188,7 @@ def canonical_run_progress(run, job=None):
             if code
         }
         if limit_codes:
-            phase["reason_text"] = "; ".join(
-                _COVERAGE_REASON_TEXT.get(code, code) for code in sorted(limit_codes)
-            )
+            phase["reason_text"] = "; ".join(_COVERAGE_REASON_TEXT.get(code, code) for code in sorted(limit_codes))
         if not group:
             phase.update(note="Сбор новых данных не включён", state="skipped")
         elif not done:
@@ -199,11 +209,7 @@ def canonical_run_progress(run, job=None):
                 phase.update(note="Начнётся после предыдущего этапа")
             first_unfinished = False
             error_detail = next(
-                (
-                    item["error"]
-                    for item in completed
-                    if isinstance(item.get("error"), str) and item["error"]
-                ),
+                (item["error"] for item in completed if isinstance(item.get("error"), str) and item["error"]),
                 None,
             )
             if error_detail:
@@ -221,3 +227,112 @@ def canonical_run_progress(run, job=None):
             phase.update(note="Проверочный запуск: модель не вызывается", percent=None)
         view["phases"].append(phase)
     return view
+
+
+def _phase_summary(phase: dict | None) -> str:
+    if not isinstance(phase, dict):
+        return ""
+    if phase.get("covered") is not None and phase.get("received") is not None:
+        return f"Обработано записей: {phase['covered']} из {phase['received']}"
+    if phase.get("key") == "collection" and phase.get("processed") is not None:
+        return f"Получено записей: {phase['processed']}"
+    if phase.get("processed") is not None and phase.get("total") is not None:
+        return f"Обработано {phase['processed']} из {phase['total']}"
+    if phase.get("processed") is not None:
+        return f"Обработано записей: {phase['processed']}"
+    return str(phase.get("note") or "")
+
+
+def _first_error_note(phases: list[dict]) -> str:
+    for phase in phases:
+        if isinstance(phase, dict) and phase.get("error"):
+            return str(phase.get("note") or "")
+    return ""
+
+
+def _stage_percent_2(collection: dict | None, analysis: dict | None) -> int:
+    c_done = isinstance(collection, dict) and collection.get("state") in {"done", "partial"}
+    if not c_done:
+        c_pct = collection.get("percent") if isinstance(collection, dict) else None
+        return round(c_pct * 0.5) if type(c_pct) is int else 0
+    a_pct = analysis.get("percent") if isinstance(analysis, dict) else None
+    return 50 + round(a_pct * 0.5) if type(a_pct) is int else 50
+
+
+def combined_run_progress(receipt: dict) -> dict:
+    """Project canonical phases onto a single minimalist progress bar."""
+    phases = receipt.get("phases") or []
+    status = str(receipt.get("status") or "")
+    live = bool(receipt.get("live"))
+    collection = next((p for p in phases if isinstance(p, dict) and p.get("key") == "collection"), None)
+    analysis = next((p for p in phases if isinstance(p, dict) and p.get("key") == "analysis"), None)
+    state = "partial" if status == "done" and receipt.get("status_label") == "Выполнено частично" else status
+
+    if collection is not None and analysis is not None:
+        stages = 2
+        stage_labels = ["Сбор", "Анализ"]
+        if not live:
+            if status == "done":
+                percent = 100
+                title = receipt.get("status_label") or "Выполнено"
+                detail = _phase_summary(analysis) or _phase_summary(collection)
+            elif status == "cancelled":
+                percent = _stage_percent_2(collection, analysis)
+                title = "Работа остановлена"
+                detail = receipt.get("waiting_reason") or ""
+            else:
+                percent = _stage_percent_2(collection, analysis)
+                title = receipt.get("status_label") or "Ошибка"
+                detail = _first_error_note(phases) or receipt.get("waiting_reason") or ""
+        elif status == "pending":
+            percent = 0
+            title = "В очереди · Сбор и анализ"
+            detail = receipt.get("waiting_reason") or "Ожидает запуска"
+        elif collection.get("state") not in {"done", "partial", "skipped"}:
+            p = collection.get("percent")
+            percent = round(p * 0.5) if type(p) is int else None
+            title = "Этап 1/2 · Сбор данных"
+            detail = _phase_summary(collection)
+        else:
+            p = analysis.get("percent")
+            percent = 50 + round(p * 0.5) if type(p) is int else 50
+            title = "Этап 2/2 · Анализ данных"
+            detail = _phase_summary(analysis)
+    else:
+        stages = 1
+        stage_labels = ["Сбор"] if collection is not None else ["Выполнение"]
+        phase = collection if collection is not None else (phases[0] if phases else {})
+        if not live:
+            if status == "done":
+                percent = 100
+                title = receipt.get("status_label") or "Выполнено"
+                detail = _phase_summary(phase)
+            elif status == "cancelled":
+                p = phase.get("percent") if isinstance(phase, dict) else None
+                percent = p if type(p) is int else 0
+                title = "Работа остановлена"
+                detail = receipt.get("waiting_reason") or ""
+            else:
+                p = phase.get("percent") if isinstance(phase, dict) else None
+                percent = p if type(p) is int else 0
+                title = receipt.get("status_label") or "Ошибка"
+                detail = _first_error_note(phases) or receipt.get("waiting_reason") or ""
+        elif status == "pending":
+            percent = 0
+            title = "В очереди · Сбор данных" if collection is not None else "В очереди"
+            detail = receipt.get("waiting_reason") or "Ожидает запуска"
+        else:
+            p = phase.get("percent") if isinstance(phase, dict) else None
+            percent = p if type(p) is int else None
+            title = (phase.get("label") if isinstance(phase, dict) else None) or "Выполняется"
+            detail = _phase_summary(phase)
+
+    return {
+        "title": title,
+        "detail": detail,
+        "percent": percent,
+        "stages": stages,
+        "stage_labels": stage_labels,
+        "state": state,
+        "live": live,
+    }

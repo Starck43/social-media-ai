@@ -100,13 +100,19 @@ def _collection_summary(context: Any) -> dict | None:
 
 def _city_scope(context: Any) -> Any:
     """The task's city preference as a selection scope, if one is configured."""
-    city = getattr(getattr(context, "intent", None), "city", None)
-    if city is None:
+    intent = getattr(context, "intent", None)
+    city = getattr(intent, "city", None)
+    discovery_city = getattr(getattr(intent, "discovery", None), "city", None)
+    if city is None and discovery_city is None:
         return None
-    from app.services.monitoring.selection import CityScope
+    from app.services.monitoring.selection import CITY_REQUIRE, CityScope
 
+    raw_city_id = getattr(discovery_city, "id", None) if discovery_city is not None else None
+    city_id = raw_city_id if type(raw_city_id) is int and raw_city_id > 0 else None
     try:
-        return CityScope(name=city.name, mode=city.mode)
+        if city is not None:
+            return CityScope(name=city.name, mode=city.mode, city_id=city_id)
+        return CityScope(name=discovery_city.name, mode=CITY_REQUIRE, city_id=city_id)
     except Exception:  # noqa: BLE001 - a malformed city must not fail a collection
         logger.warning("collection_city_invalid error_code=city_invalid")
         return None
@@ -511,6 +517,9 @@ class ContentCollector:
                         "content_count": 0,
                         "parent_count": parent_count,
                         "new_items": 0,
+                        "staged": 0,
+                        "content_hashes": [],
+                        "selected_hashes": [],
                         "limit_count": effective_limit,
                         "limit_reached": parent_limit_reached,
                         "empty": True,
@@ -616,6 +625,7 @@ class ContentCollector:
                 # The gate exists only when the provider could actually answer it.
                 city=city_scope if profiles is not None else None,
             )
+            selected_hashes = [item_hash(item) for item in selection_result.selected if isinstance(item, dict)]
             selection_by_hash = {
                 item_hash(decision.item): (decision.status, decision.reason)
                 for decision in selection_result.decisions
@@ -690,6 +700,7 @@ class ContentCollector:
                     "analytics_count": 0,
                     "staged": 0,
                     "content_hashes": hashes,
+                    "selected_hashes": selected_hashes,
                     "dry_run": True,
                     "preview": _dry_run_preview(content),
                     "selection": selection_preview,
@@ -787,6 +798,7 @@ class ContentCollector:
                 },
                 # This run's "seen" ledger, carried in the job result.
                 "content_hashes": hashes,
+                "selected_hashes": selected_hashes,
                 # Comment expansion evidence: parents read, comments fetched and
                 # every cap the lane hit. `None` means the task did not ask for
                 # comments or the platform cannot provide them.

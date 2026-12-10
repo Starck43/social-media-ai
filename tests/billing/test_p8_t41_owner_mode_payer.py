@@ -77,8 +77,15 @@ class OwnerModePayerTests(unittest.IsolatedAsyncioTestCase):
             async def __aexit__(self, *args):
                 return False
 
-            async def execute(self, _statement):
-                return SimpleNamespace(scalar_one_or_none=lambda: self.state["job_initiator"])
+            async def execute(self, statement):
+                # The double keys off the query predicate, not a call count: a
+                # statement that filters out NULL initiators sees the newest
+                # non-NULL one, anything else sees the newest row's value.
+                if "IS NOT NULL" in str(statement):
+                    value = self.state.get("job_initiator_nonnull", self.state["job_initiator"])
+                else:
+                    value = self.state["job_initiator"]
+                return SimpleNamespace(scalar_one_or_none=lambda: value)
 
         state = self.state
         session = Session()
@@ -115,6 +122,16 @@ class OwnerModePayerTests(unittest.IsolatedAsyncioTestCase):
     async def test_worker_resolves_job_initiator_without_stored_consent(self):
         result = await self.payer.resolve_scheduled_task_payer(task_id=42, tenant_id=3)
         self.assertEqual(result.user_id, 7)
+        self.manager.resolve_task_payer.assert_not_awaited()
+
+    async def test_worker_resolves_manual_initiator_behind_a_scheduled_job(self):
+        # Scheduled admission stores no initiator, so the newest job is NULL and
+        # shadows the earlier manual run unless the query skips NULL rows.
+        self.state["job_initiator"] = None
+        self.state["job_initiator_nonnull"] = 7
+        result = await self.payer.resolve_scheduled_task_payer(task_id=42, tenant_id=3)
+        self.assertEqual(result.user_id, 7)
+        self.assertEqual(result.payer_user_id, 7)
         self.manager.resolve_task_payer.assert_not_awaited()
 
     async def test_worker_refuses_when_job_has_no_trusted_initiator(self):

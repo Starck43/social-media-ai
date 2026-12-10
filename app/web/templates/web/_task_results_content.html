@@ -20,6 +20,7 @@
                 <span class="task-hub-pill">{{ task.platform_label }}</span>
                 {% endif %}
             </div>
+            {% include "web/_task_digest_link.html" %}
             <div class="task-results-meta">
                 {% if task.source_names %}
                 <span>Источники: {{ task.source_names|join(', ') }}</span>
@@ -30,24 +31,7 @@
                 {% endif %}
             </div>
         </div>
-        <div class="task-results-controls" aria-label="Порядок отображения">
-            <nav class="ui-segments" aria-label="Сортировка по времени">
-                <a href="/web/tasks/{{ task.id }}/results?sort=asc"
-                   class="ui-segment"
-                   data-results-sort="asc"
-                   data-results-sort-url="/web/tasks/{{ task.id }}/results?partial=1&sort=asc"
-                   {% if sort == 'asc' %}aria-current="true"{% endif %}>
-                    <span>Хронологически</span>
-                </a>
-                <a href="/web/tasks/{{ task.id }}/results?sort=desc"
-                   class="ui-segment"
-                   data-results-sort="desc"
-                   data-results-sort-url="/web/tasks/{{ task.id }}/results?partial=1&sort=desc"
-                   {% if sort == 'desc' %}aria-current="true"{% endif %}>
-                    <span>Сначала новые</span>
-                </a>
-            </nav>
-        </div>
+
     </section>
 
     {% if has_denied_artifacts %}

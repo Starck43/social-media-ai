@@ -12,6 +12,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("_digest_current_support", ROOT / "tests/digest_permission_support.py")
@@ -358,49 +359,59 @@ class DigestWebBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.env = SUPPORT.DigestEnvironment()
         self.handler = self.env.web()
 
-    async def send(self, request=None, token=None, **kwargs):
+    async def send(self, request=None, token=None, subscription_id="42", **fields):
+        from starlette.datastructures import FormData
+
         request = request or self.env.web_request()
         if token is None:
             token = self.env.csrf.generate_token()
-        return await self.handler.digest_send_now(
-            request,
-            period=kwargs.get("period", "day"),
-            group_by=kwargs.get("group_by", "themes"),
-            time_breakdown=kwargs.get("time_breakdown", ""),
-            token=token,
-            tenant_id=kwargs.get("tenant_id"),
-        )
+        data = {"_csrf": token, **fields}
+        if subscription_id is not None:
+            data["subscription_id"] = subscription_id
+        request.form = AsyncMock(return_value=FormData(data))
+        return await self.handler.digest_send_now(request)
+
+    def assert_refused(self, request, reply):
+        self.assertEqual(reply.status_code, 302)
+        self.assertEqual(reply.headers["location"], "/digests")
+        self.assertEqual(request.session["_flashes"][-1]["kind"], "error")
+        self.env.web_session_factory.assert_not_called()
+
+    async def assert_requires_subscription(self, request):
+        from starlette.exceptions import HTTPException
+
+        with self.assertRaises(HTTPException) as exc:
+            await self.send(request, subscription_id=None, period="week", group_by="sources")
+        self.assertEqual(exc.exception.status_code, 422)
+        self.assertEqual(exc.exception.detail, "Subscription required")
+        self.env.web_session_factory.assert_not_called()
 
     async def test_web_view_and_update_are_denied_by_real_guard_with_valid_csrf(self):
         for right in (self.env.action.VIEW, self.env.action.UPDATE):
             request = self.env.web_request(frozenset({("digestrun", right)}))
-            reply = await self.send(request)
-            self.assertEqual(reply.status_code, 302)
-            self.assertEqual(request.session["_flashes"][-1]["kind"], "error")
-            self.env.publisher.assert_not_awaited()
+            self.assert_refused(request, await self.send(request))
 
-    async def test_web_create_dispatches_same_arguments_without_owner_or_superuser(self):
+    async def test_web_create_reaches_subscription_validation_without_owner_or_superuser(self):
         request = self.env.web_request()
         self.assertFalse(request.state.web_perms.is_owner)
         self.assertFalse(request.state.web_perms.is_superuser)
-        await self.send(request, period="week", group_by="sources", time_breakdown="true")
-        self.env.publisher.assert_awaited_once_with(period="week", force=True, group_by="sources", time_breakdown=True)
+        await self.assert_requires_subscription(request)
 
     async def test_missing_and_invalid_csrf_deny_create(self):
         for token in ("", "invalid", self.env.csrf.generate_token() + "modified"):
-            await self.send(token=token)
-        self.env.publisher.assert_not_awaited()
+            request = self.env.web_request()
+            self.assert_refused(request, await self.send(request, token=token))
+            self.assertIn("Сессия истекла", request.session["_flashes"][-1]["text"])
 
     async def test_inactive_user_with_create_and_valid_csrf_is_denied(self):
         self.env.user.is_active = False
-        await self.send()
-        self.env.publisher.assert_not_awaited()
+        request = self.env.web_request()
+        self.assert_refused(request, await self.send(request))
 
     async def test_refreshed_empty_member_grants_deny_previously_allowed_request(self):
-        # Represent middleware's fresh result; not a test of its DB lookup.
+        # Represent middleware's fresh result; its DB lookup is covered by route tests.
         request = self.env.web_request(frozenset())
-        await self.send(request)
-        self.env.publisher.assert_not_awaited()
+        self.assert_refused(request, await self.send(request))
 
     async def test_platform_admin_viewer_cannot_send_or_widen_posted_workspace(self):
         env = self.env
@@ -410,50 +421,29 @@ class DigestWebBoundaryTests(unittest.IsolatedAsyncioTestCase):
         env.workspace_role("viewer")
         request = env.web_request()
         self.assertFalse(request.state.web_perms.is_superuser)
-        reply = await self.send(request, tenant_id=999)
-        self.assertEqual(reply.status_code, 302)
-        self.assertEqual(request.session["_flashes"][-1]["kind"], "error")
-        self.assertEqual(env.webdeps.action_tenant_id(request, 999), 31)
-        env.publisher.assert_not_awaited()
+        self.assert_refused(request, await self.send(request, tenant_id="999"))
 
     async def test_current_workspace_presets_control_web_digest_send(self):
         for role in ("owner", "admin", "manager", "analyst", "viewer"):
             with self.subTest(role=role):
-                self.env = SUPPORT.DigestEnvironment()
-                self.handler = self.env.web()
                 self.env.workspace_role(role)
                 request = self.env.web_request()
-                await self.send(request)
                 if role in ("owner", "admin", "analyst"):
-                    self.env.publisher.assert_awaited_once()
+                    await self.assert_requires_subscription(request)
                 else:
-                    self.assertEqual(request.session["_flashes"][-1]["kind"], "error")
-                    self.env.publisher.assert_not_awaited()
+                    self.assert_refused(request, await self.send(request))
 
     async def test_ai_chat_flag_is_not_a_web_digest_permission(self):
         self.env.workspace_role("analyst")
         self.env.membership.ai_chat_enabled = False
         request = self.env.web_request()
         self.assertFalse(request.state.web_perms.can_open_chat)
-        await self.send(request)
-        self.env.publisher.assert_awaited_once()
-
-    async def test_foreign_posted_tenant_cannot_widen_ordinary_caller_scope(self):
-        seen = []
-
-        async def publish(**kwargs):
-            seen.append(self.env.tenant.current_tenant_id())
-            return {"status": "sent"}
-
-        self.env.publisher.side_effect = publish
-        await self.send(tenant_id=999)
-        self.assertEqual(seen, [31])
-        self.assertIsNone(self.env.tenant.current_tenant_id())
+        await self.assert_requires_subscription(request)
 
     async def test_real_csrf_rejects_signed_token_from_different_key(self):
         other = type(self.env.csrf)("different-synthetic-test-key")
-        await self.send(token=other.generate_token())
-        self.env.publisher.assert_not_awaited()
+        request = self.env.web_request()
+        self.assert_refused(request, await self.send(request, token=other.generate_token()))
 
     async def test_web_source_loader_does_not_publish_app_modules(self):
         before = {name: value for name, value in sys.modules.items() if name == "app" or name.startswith("app.")}

@@ -34,15 +34,38 @@
                 <span class="text-xs text-slate-500 dark:text-slate-400">{{ (item.published_dt or item.published_at)|human_dt(tz=_tz|default('Europe/Moscow')) }}</span>
                 {% endif %}
             </div>
-            {% if item.metrics %}
+            {% set post_metrics = item.metrics|default({}, true) %}
             <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                {% if item.metrics.reactions is defined %}<span>реакц.: {{ item.metrics.reactions }}</span>{% endif %}
-                {% if item.metrics.likes is defined and item.metrics.reactions is not defined %}<span>лайк.: {{ item.metrics.likes }}</span>{% endif %}
-                {% if item.metrics.comments is defined %}<span>коммент.: {{ item.metrics.comments }}</span>{% endif %}
-                {% if item.metrics.shares is defined %}<span>репост.: {{ item.metrics.shares }}</span>{% endif %}
-                {% if item.metrics.views is defined %}<span>просм.: {{ item.metrics.views }}</span>{% endif %}
+                <details class="task-result-engagement">
+                    <summary>Реакции: {% if post_metrics.reactions is defined %}{{ post_metrics.reactions }}{% elif post_metrics.likes is defined %}{{ post_metrics.likes }}{% else %}—{% endif %}</summary>
+                    <div class="task-result-engagement-body">
+                        {% if item.reaction_people %}
+                        <ul>{% for person in item.reaction_people %}
+                            <li>{% if person.url %}<a href="{{ person.url }}" target="_blank" rel="noopener noreferrer">{{ person.name }} ↗</a>{% else %}{{ person.name }}{% endif %} · {{ person.label }}</li>
+                        {% endfor %}</ul>
+                        <p>Показаны сохранённые участники. Список может быть неполным.</p>
+                        {% else %}<p>Сведения об участниках реакций не сохранены или недоступны.</p>{% endif %}
+                    </div>
+                </details>
+                <details class="task-result-engagement">
+                    <summary>Комментарии: {{ post_metrics.comments if post_metrics.comments is defined else '—' }}</summary>
+                    <div class="task-result-engagement-body">
+                        {% if item.saved_comments %}
+                        <ul>{% for comment in item.saved_comments %}
+                            <li><strong>{{ comment.author_name or 'Автор не указан' }}</strong>
+                                {% if comment.published_at %}<time>{{ comment.published_at|human_dt(tz=_tz|default('Europe/Moscow')) }}</time>{% endif %}
+                                {% if comment.title %}<p>{{ comment.title }}</p>{% endif %}
+                                {% if comment.text %}<p class="whitespace-pre-line">{{ comment.text }}</p>{% endif %}
+                                {% if comment.permalink %}<a href="{{ comment.permalink }}" target="_blank" rel="noopener noreferrer">Открыть комментарий ↗</a>{% endif %}
+                            </li>
+                        {% endfor %}</ul>
+                        <p>Показаны комментарии, сохранённые в этом запуске. Список может быть неполным.</p>
+                        {% else %}<p>Тексты комментариев не сохранены или недоступны.</p>{% endif %}
+                    </div>
+                </details>
+                {% if post_metrics.shares is defined %}<span>репост.: {{ post_metrics.shares }}</span>{% endif %}
+                {% if post_metrics.views is defined %}<span>просм.: {{ post_metrics.views }}</span>{% endif %}
             </div>
-            {% endif %}
         </div>
 
         {% if item.title %}

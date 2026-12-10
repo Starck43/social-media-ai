@@ -51,6 +51,7 @@ _RUN_ADMISSION_MESSAGES = {
     "retry_requires_review": "У предыдущей попытки уже есть результат или контрольная точка.",
     "request_key_conflict": "Тот же запрос уже создан с другими параметрами.",
     "active_run": "Новый запуск не создан, чтобы не мешать текущему.",
+    "invalid_form": "Не удалось подтвердить форму запуска.",
 }
 
 
@@ -225,6 +226,8 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
         raise HTTPException(403, "Task unavailable") from None
     except (PlannerUnavailable, ValueError):
         raise HTTPException(404, "Task unavailable") from None
+    from app.web.digests import task_digest_link
+
     query_params = getattr(request, "query_params", {}) or {}
     is_editable = any(action["reference"] == "edit" for action in data["actions"]["actions"])
     automation = (
@@ -233,6 +236,7 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
     return render(
         request,
         "web/task_hub_detail.html",
+        digest_link=await task_digest_link(task_id),
         section="tasks",
         status_code=status,
         form_values=_form_values(form),
@@ -497,7 +501,12 @@ async def task_hub_run(
     replace_run_id: int | None = Form(None, gt=0),
 ):
     form = await request.form()
-    _form_checked(request, form)
+    try:
+        _form_checked(request, form)
+    except HTTPException:
+        if _wants_json(request):
+            return JSONResponse(_run_error("invalid_form", task_id), status_code=403)
+        raise
     from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 
     try:
@@ -531,6 +540,8 @@ async def task_hub_run(
                 "replayed": run.replayed,
                 "title": f"Запуск №{run.run_id}",
                 "status_url": f"/web/tasks/{task_id}/runs/{run.run_id}/status",
+                "cancel_url": f"/web/tasks/{task_id}/runs/{run.run_id}/cancel",
+                "can_cancel": run.status in {"pending", "running"},
                 "task_url": f"/web/tasks/{task_id}",
             }
         )
@@ -1618,7 +1629,7 @@ async def task_hub_results(
     request: Request,
     task_id: int = Path(gt=0),
     partial: int = Query(0),
-    sort: Literal["asc", "desc"] = Query("asc"),
+    sort: Literal["asc", "desc"] = Query("desc"),
 ):
     from app.services.workspace.task_results_view import task_results_payload
 
@@ -1629,10 +1640,13 @@ async def task_hub_results(
     except (PlannerUnavailable, ValueError):
         raise HTTPException(404, "Task unavailable") from None
 
+    from app.web.digests import task_digest_link
+
     template_name = "web/_task_results_content.html" if partial == 1 else "web/task_results_page.html"
     return render(
         request,
         template_name,
+        digest_link=await task_digest_link(task_id),
         section="tasks",
         is_partial=(partial == 1),
         **payload,
@@ -1816,6 +1830,52 @@ async def task_hub_closure_confirm(
     return _task_redirect(task_id, embedded=_is_embedded(request, form), saved=True)
 
 
+@router.post("/tasks/{task_id}/runs/{run_id}/cancel")
+async def task_run_cancel(request: Request, task_id: int = Path(gt=0), run_id: int = Path(gt=0)):
+    form = await request.form()
+    try:
+        _form_checked(request, form)
+    except HTTPException:
+        if _wants_json(request):
+            return JSONResponse(_run_error("invalid_form", task_id), status_code=403)
+        raise
+    from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
+
+    try:
+        run = await task_run_service.cancel_run(task_id, run_id)
+    except PermissionError as error:
+        if _wants_json(request):
+            return JSONResponse(_run_error(_error_code(error, "task_run_denied"), task_id), status_code=403)
+        raise HTTPException(403, "Run cancel denied") from None
+    except PlannerUnavailable:
+        if _wants_json(request):
+            return JSONResponse(_run_error("task_unavailable", task_id), status_code=404)
+        raise HTTPException(404, "Task unavailable") from None
+    except (PlannerConflict, TaskRunAdmissionError, ValueError) as error:
+        code = _error_code(error, "run_unavailable")
+        if _wants_json(request):
+            return JSONResponse(_run_error(code, task_id), status_code=409)
+        failure = _run_error(code, task_id)
+        add_flash(
+            request, "error", " ".join(part for part in (failure["title"], failure["message"], failure["hint"]) if part)
+        )
+        return _task_redirect(task_id, embedded=_is_embedded(request, form))
+    if _wants_json(request):
+        return JSONResponse(
+            {
+                "ok": True,
+                "run_id": run.run_id,
+                "status": run.status,
+                "status_label": "Отменён",
+                "terminal": True,
+                "status_url": f"/web/tasks/{task_id}/runs/{run.run_id}/status",
+                "task_url": f"/web/tasks/{task_id}",
+            }
+        )
+    add_flash(request, "success", "Запуск остановлен")
+    return _task_redirect(task_id, embedded=_is_embedded(request, form))
+
+
 @router.get("/tasks/{task_id}/run-history", response_class=HTMLResponse)
 async def task_run_history(request: Request, task_id: int = Path(gt=0)):
     from app.services.workspace.task_hub import run_history
@@ -1826,7 +1886,7 @@ async def task_run_history(request: Request, task_id: int = Path(gt=0)):
         raise HTTPException(403, "Task unavailable") from None
     except (PlannerUnavailable, ValueError):
         raise HTTPException(404, "Task unavailable") from None
-    return render(request, "web/_task_run_history.html", receipts=receipts)
+    return render(request, "web/_task_run_history.html", receipts=receipts, task_id=task_id)
 
 
 @router.get("/tasks/{task_id}/runs/{run_id}/status")
@@ -1834,6 +1894,7 @@ async def task_run_status(request: Request, task_id: int = Path(gt=0), run_id: i
     """Poll one run for the launch modal; the same visibility gate as its card."""
     from app.services.workspace.task_hub import run_status
     from app.web.deps import templates
+    from app.web.task_progress import combined_run_progress
 
     try:
         view = await run_status(task_id, run_id)
@@ -1856,10 +1917,13 @@ async def task_run_status(request: Request, task_id: int = Path(gt=0), run_id: i
             "status": view["status"],
             "status_label": view["receipt"]["status_label"],
             "terminal": view["terminal"],
+            "can_cancel": bool(view.get("can_cancel", False)),
+            "cancel_url": view.get("cancel_url") or f"/web/tasks/{task_id}/runs/{run_id}/cancel",
             "tone": outcome["tone"],
             "outcome_title": outcome["title"],
             "outcome_message": " ".join(part for part in (outcome["message"], outcome["hint"]) if part),
             "task_url": view["task_url"],
+            "combined_progress": combined_run_progress(view["receipt"]),
             "html": html,
         }
     )

@@ -43,7 +43,7 @@ async def _complete_run(
         row.result = result
 
 
-async def test_task_results_db_scenario_projection_chronological_and_permissions(workspace, vk_sources, monkeypatch):
+async def test_task_results_db_scenario_projection_newest_first_and_permissions(workspace, vk_sources, monkeypatch):
     require_isolated_schema()
     monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", False)
     own_source, foreign_source = vk_sources
@@ -215,10 +215,14 @@ async def test_task_results_db_scenario_projection_chronological_and_permissions
     assert asc["mode"] == "analysis"
     assert asc["task"]["has_scenario"] is True
     assert asc["task"]["scenario_name"] == "P22-T54 DB scenario"
-    assert [c["id"] for c in asc["conclusions"]] == [ana_old_id, ana_new_id]
+    # P22-T57 contract: results are always newest-first; legacy sort=asc is ignored.
+    assert asc["sort"] == "desc"
+    assert [c["id"] for c in asc["conclusions"]] == [ana_new_id, ana_old_id]
     assert [c["id"] for c in desc["conclusions"]] == [ana_new_id, ana_old_id]
-    assert asc["conclusions"][0]["raw_posts"][0]["title"] == "Заголовок 1"
-    assert asc["conclusions"][0]["raw_posts"][0]["media_urls"] == ["https://cdn.example.invalid/p1.jpg"]
+    assert asc["conclusions"][0]["raw_posts"][0]["title"] == "Заголовок 2"
+    assert asc["conclusions"][0]["raw_posts"][0]["media_urls"] == []
+    assert asc["conclusions"][1]["raw_posts"][0]["title"] == "Заголовок 1"
+    assert asc["conclusions"][1]["raw_posts"][0]["media_urls"] == ["https://cdn.example.invalid/p1.jpg"]
     assert asc["has_denied_artifacts"] is True
     assert all(item.get("id") != foreign_post_id for item in asc["collected_items"])
     assert "Секрет другого тенанта" not in repr(asc)
@@ -228,7 +232,7 @@ async def test_task_results_db_scenario_projection_chronological_and_permissions
         no_analytics = await task_results_payload(task.id, sort="asc")
     assert no_analytics["conclusions"] == []
     assert no_analytics["has_denied_artifacts"] is True
-    assert [p["id"] for p in no_analytics["collected_items"]] == [post_old_id, post_new_id]
+    assert [p["id"] for p in no_analytics["collected_items"]] == [post_new_id, post_old_id]
 
     with workspace.scope(grants=owner_grants - {("source", ActionType.VIEW)}):
         no_source = await task_results_payload(task.id, sort="asc")
@@ -324,7 +328,7 @@ async def test_task_results_db_collect_only_dedup_and_revoked_source_fail_closed
         payload = await task_results_payload(task.id, sort="asc")
     assert payload["mode"] == "collection"
     assert payload["task"]["is_collect_only"] is True
-    assert [item["id"] for item in payload["collected_items"]] == [p1_id, p2_id]
+    assert [item["id"] for item in payload["collected_items"]] == [p2_id, p1_id]
     assert payload["has_denied_artifacts"] is False
 
     # Revoking source availability fails closed on existing run artifacts.

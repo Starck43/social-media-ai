@@ -124,9 +124,11 @@ def test_ledger_and_home_classification_parity(state, expected):
             checkpoint = transition(checkpoint, 0, 0, state, **({"message_id": "private"} if state == "sent" else {}))
     row = run(status="pending" if state == "pending" else "failed", error="", delivery_state=checkpoint)
     tree = ast.parse((Path(__file__).resolve().parents[2] / "app/web/dashboard.py").read_text())
-    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_digest_delivery_status")
-    fn.decorator_list = []
-    module = ast.Module(body=[fn], type_ignores=[])
+    names = {"_digest_delivery_status", "_digest_delivery_evidence"}
+    functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
+    for function in functions:
+        function.decorator_list = []
+    module = ast.Module(body=functions, type_ignores=[])
     scope = {}
     exec(compile(ast.fix_missing_locations(module), "home delivery parity", "exec"), scope)
     for candidate in (

@@ -53,6 +53,14 @@ class Tenant(Base, TimestampMixin):
             "plan IN ('starter', 'pro', 'business')",
             name="ck_tenants_plan",
         ),
+        CheckConstraint(
+            "analysis_retention_days IS NULL OR analysis_retention_days BETWEEN 1 AND 3650",
+            name="ck_tenants_analysis_retention_days",
+        ),
+        CheckConstraint(
+            "raw_retention_days IS NULL OR raw_retention_days BETWEEN 1 AND 3650",
+            name="ck_tenants_raw_retention_days",
+        ),
         {"schema": settings.DB_SCHEMA},
     )
 
@@ -150,6 +158,8 @@ class Tenant(Base, TimestampMixin):
     is_active: Mapped[bool] = Column(Boolean, nullable=False, default=True, server_default="true")
     daily_cost_limit: Mapped[float] = Column(Float, nullable=False, default=5.0, server_default="5.0")
     max_sources: Mapped[int] = Column(Integer, nullable=False, default=20, server_default="20")
+    analysis_retention_days: Mapped[int | None] = Column(Integer, nullable=True)
+    raw_retention_days: Mapped[int | None] = Column(Integer, nullable=True)
     agent_style: Mapped[dict[str, Any] | None] = Column(
         JSON,
         nullable=True,

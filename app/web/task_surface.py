@@ -1927,3 +1927,23 @@ async def task_run_status(request: Request, task_id: int = Path(gt=0), run_id: i
             "html": html,
         }
     )
+
+
+@router.post("/tasks/{task_id:int}/results/delete")
+async def task_results_delete(request: Request, task_id: int = Path(gt=0)):
+    from app.services.workspace.task_result_deletion import delete_task_results
+
+    form = await request.form()
+    _form_checked(request, form)
+    if form.get("confirm") != "yes":
+        raise HTTPException(400, "Deletion confirmation required")
+    try:
+        counts = await delete_task_results(task_id, str(form.get("kind", "")))
+    except PermissionError:
+        raise HTTPException(403, "Result deletion unavailable") from None
+    except (PlannerUnavailable, ValueError):
+        raise HTTPException(409, "Результаты нельзя удалить. Дождитесь завершения запусков и обновите окно.") from None
+    if _wants_json(request):
+        return JSONResponse(counts)
+    add_flash(request, "success", "Результаты задачи удалены. Общие материалы сохранены для других задач.")
+    return RedirectResponse(f"/web/tasks/{task_id}/results", status_code=303)

@@ -88,6 +88,21 @@
                     {% endif %}
                 </form>
 
+                <form method="post" action="/web/settings/retention" class="mt-6 ui-card settings-form" data-result-retention-form>
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <input type="hidden" name="tenant_id" value="{{ tenant.id }}">
+                    <h2 class="text-lg font-semibold">Хранение результатов задач</h2>
+                    <p class="text-sm ui-muted">Старые данные удаляются автоматически. Пустое поле оставляет срок сервера: выводы — {{ server_retention_months }} мес., сырые публикации — до 7 дней (или срок задачи очистки).</p>
+                    <label class="block">Выводы анализа, дней
+                        <input class="ui-control" name="analysis_days" type="number" min="1" max="3650" value="{{ tenant.analysis_retention_days if tenant.analysis_retention_days is not none else '' }}" placeholder="По настройкам сервера">
+                    </label>
+                    <label class="block">Сырые публикации, дней
+                        <input class="ui-control" name="raw_days" type="number" min="1" max="3650" value="{{ tenant.raw_retention_days if tenant.raw_retention_days is not none else '' }}" placeholder="По настройкам сервера">
+                    </label>
+                    <p class="text-sm ui-muted">Сокращение срока удалит уже сохранённые старые данные. Публикации внутри сохранённых выводов хранятся вместе с выводами. Материалы, связанные с действиями, сохраняются как подтверждение.</p>
+                    <button class="ui-button ui-button-primary">Сохранить сроки хранения</button>
+                </form>
+
                 {% if tenant %}
                     <dl class="mt-6 grid gap-4 sm:grid-cols-3">
                         <div class="ui-card">

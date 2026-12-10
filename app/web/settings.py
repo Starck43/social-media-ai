@@ -26,9 +26,10 @@ import math
 from html import escape
 from typing import Any
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from app.core.config import settings
 from app.models.tenancy.tenant import Tenant
 from app.services.tenancy import member_roles
 from app.types import ActionType
@@ -215,6 +216,7 @@ async def settings_page(request: Request):
                 plan_labels=_plan_labels(),
                 plan_rows=_plan_table(),
                 plan_usage=await _plan_usage(tenant, perms),
+                server_retention_months=settings.DATA_RETENTION_MONTHS,
             )
         else:
             # Explicit member read contract: no budget/prompt/channel/plan configuration.
@@ -1650,3 +1652,34 @@ async def mailru_cloud_start(request: Request):
     expires = datetime.now(timezone.utc) + timedelta(seconds=DEFAULT_STATE_TTL_SECONDS)
     handle = issue(PendingFolder(binding, "mailru_cloud", json.dumps([account, password]), expires))
     return await _show_folder_picker(request, handle, "/", 0, "list")
+
+
+@router.post("/retention")
+async def retention_update(
+    request: Request,
+    analysis_days: str = Form(""),
+    raw_days: str = Form(""),
+    token: str = Form("", alias="_csrf"),
+    tenant_id: int | None = Form(default=None),
+):
+    """Set independent storage windows for the concrete managed workspace."""
+    tenant_id = action_tenant_id(request, tenant_id)
+    denied = _guard_workspace_settings(request, tenant_id)
+    if denied is not None:
+        return denied
+    if not ensure_csrf(request, token):
+        raise HTTPException(403, "Invalid form")
+    from app.models.managers.tenant_manager import tenants
+    from app.services.result_retention import retention_days
+
+    try:
+        analysis = retention_days(analysis_days)
+        raw = retention_days(raw_days)
+    except ValueError:
+        add_flash(request, "error", "Укажите срок от 1 до 3650 дней или оставьте поле пустым.")
+        return RedirectResponse("/web/settings?tab=workspace", status_code=303)
+    if await tenants.get(id=tenant_id) is None:
+        raise HTTPException(404, "Workspace unavailable")
+    await tenants.update_by_id(tenant_id, analysis_retention_days=analysis, raw_retention_days=raw)
+    add_flash(request, "success", "Сроки хранения сохранены. Фоновая очистка применит их автоматически.")
+    return RedirectResponse("/web/settings?tab=workspace", status_code=303)

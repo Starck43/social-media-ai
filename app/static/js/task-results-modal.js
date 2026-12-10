@@ -214,6 +214,30 @@
         }
     });
 
+    document.addEventListener("submit", async (event) => {
+        const form = event.target.closest("[data-task-results-delete]");
+        if (!form || !modal || !modal.open || !modal.contains(form)) return;
+        event.preventDefault();
+        const button = form.querySelector("button[type=submit]");
+        const status = form.querySelector("[data-delete-status]");
+        button.disabled = true;
+        try {
+            const response = await fetch(form.action, {
+                method: "POST",
+                body: new FormData(form),
+                credentials: "same-origin",
+                headers: { Accept: "application/json" },
+            });
+            if (!response.ok) throw new Error("delete_failed");
+            const view = form.closest("[data-task-results-view]");
+            const href = `/web/tasks/${view.dataset.resultsTaskId}/results`;
+            await loadResultsIntoModal(href);
+        } catch (_error) {
+            status.textContent = "Не удалось удалить результаты. Обновите окно и проверьте, завершены ли запуски.";
+            button.disabled = false;
+        }
+    });
+
     if (modalCloseBtn) {
         modalCloseBtn.addEventListener("click", closeResultsModal);
     }

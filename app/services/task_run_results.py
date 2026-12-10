@@ -5,12 +5,26 @@ import json
 from sqlalchemy import select
 
 from app.core.pii import decrypt_pii
-from app.integrations.catalog.task_capabilities import ResourceKind
-from app.integrations.task_resources import ResolutionIssue
+from app.integrations.catalog.task_capabilities import Direction, ResourceKind
+from app.integrations.task_resources import ResolutionIssue, resolve_task_resource
 from app.models import AIAnalytics, CollectedItem, DigestRun
 from app.services.execution_plan_contracts import parse_execution_plan
-from app.services.task_execution_plans import _permits, _resolve, admitted_selection
+from app.services.task_execution_plans import _permits, admitted_selection
 from app.types import ActionType
+
+
+async def _resolve(session, identity, capability, selection):
+    """Resolve stored-result source access without triggering external VK token refresh."""
+    return await resolve_task_resource(
+        session,
+        tenant_id=identity[0],
+        actor_id=identity[1],
+        capability_id=capability,
+        direction=Direction.READ,
+        selection=selection,
+        canonical_vk=True,
+        allow_expired_vk=True,
+    )
 
 
 async def visible_artifacts(session, run, identity):

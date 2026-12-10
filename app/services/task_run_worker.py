@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -28,6 +29,7 @@ from app.types import ActionType
 
 JOB_TYPE = "task.execute"
 MAX_CHECKPOINT_BYTES = 512 * 1024
+logger = logging.getLogger(__name__)
 
 
 class TaskStepRetry(RuntimeError):
@@ -108,7 +110,19 @@ async def project_job_status(session, tenant_id, run_id, job_id, status, *, code
         run.checkpoint_encrypted = None
         from app.services.task_run_history import compact_history
 
-        await compact_history(session, tenant_id, run.task_id)
+        try:
+            if hasattr(session, "begin_nested"):
+                async with session.begin_nested():
+                    await compact_history(session, tenant_id, run.task_id)
+            else:
+                await compact_history(session, tenant_id, run.task_id)
+        except Exception as error:  # noqa: BLE001 — housekeeping failure must never roll back terminal status
+            logger.warning(
+                "task_run_compact_history_failed task_id=%s run_id=%s error_type=%s",
+                run.task_id,
+                run.id,
+                type(error).__name__,
+            )
 
 
 async def _locked_run(session, claim):

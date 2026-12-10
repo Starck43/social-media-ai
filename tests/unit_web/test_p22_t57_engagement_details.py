@@ -28,7 +28,8 @@ def test_saved_people_and_comment_text_are_expandable_and_escaped():
     assert "&lt;script&gt;actor&lt;/script&gt;" in html
     assert "&lt;script&gt;comment&lt;/script&gt;" in html
     assert "<script>" not in html
-    assert "Список может быть неполным" in html
+    assert 'aria-label="Нравится"' in html
+    assert "Показаны" not in html
 
 
 def test_unknown_counts_still_allow_details_without_inventing_zero():

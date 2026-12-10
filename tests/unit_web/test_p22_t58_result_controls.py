@@ -20,7 +20,18 @@ def test_result_delete_form_is_confirmed_and_permission_gated(mode, kind):
         "mode": mode,
         "mode_label": "Results",
         "conclusions": (
-            [{"id": 1, "content_statistics": {}, "raw_posts": [], "raw_posts_count": 0}] if mode == "analysis" else []
+            [
+                {
+                    "id": 1,
+                    "content_statistics": {},
+                    "raw_posts": [],
+                    "raw_posts_count": 0,
+                    "sentiment": {"score": None},
+                    "coverage": {"incomplete": False},
+                }
+            ]
+            if mode == "analysis"
+            else []
         ),
         "digests": [],
         "collected_items": [{"id": 1, "text": "Stored publication", "metrics": {}}] if mode == "collection" else [],

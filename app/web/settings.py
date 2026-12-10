@@ -85,7 +85,7 @@ PLAN_ROWS: tuple[dict[str, Any], ...] = (
     {"key": "max_scenarios", "label": "Сценарии агента", "unit": "шт"},
     {"key": "max_team_members", "label": "Участники команды", "unit": "чел"},
     {"key": "max_tasks", "label": "Задачи по расписанию", "unit": "шт"},
-    {"key": "retention_days", "label": "Хранение данных", "unit": "дн."},
+    {"key": "retention_days", "label": "Хранение журнала действий", "unit": "дн."},
     {"key": "allow_auto_actions", "label": "Авто-комментарии", "unit": ""},
     {"key": "allow_learning", "label": "Обучение агента", "unit": ""},
     {"key": "allow_reflection", "label": "Рефлексия", "unit": ""},

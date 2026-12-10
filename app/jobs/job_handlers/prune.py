@@ -124,9 +124,10 @@ async def handle_prune(payload: dict[str, Any], *, logger, log_id, error_kind) -
         "messages_deleted": messages_deleted,
         "analytics_deleted": analytics_deleted,
         "retention_months": retention_months,
-        "analysis_retention_days": analysis_days,
         "action_audit_deleted": action_audit_deleted,
     }
+    if analysis_days is not None:
+        result["analysis_retention_days"] = analysis_days
     if action_audit_retention_failed:
         result["action_audit_retention_failed"] = True
     if analytics_retention_failed:

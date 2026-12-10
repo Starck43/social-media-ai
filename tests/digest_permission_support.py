@@ -301,6 +301,7 @@ class DigestEnvironment:
                 "fastapi": fastapi,
                 "fastapi.responses": response_module,
                 "fastapi.templating": module_with(Jinja2Templates=lambda env: SimpleNamespace(env=env)),
+                "app.core.config": module_with(settings=SimpleNamespace(FILE_CATALOG_UI_ENABLED=False)),
                 "app.models": self.models,
                 "app.types": self.enums,
                 "app.web.nav": nav,

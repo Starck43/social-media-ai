@@ -403,18 +403,29 @@ async def test_compacted_other_task_reference_cannot_make_source_content_exclusi
 
 
 async def test_collection_fallback_without_collect_only_plan_hides_delete_control(workspace, vk_sources, monkeypatch):
-    from sqlalchemy import delete as sa_delete
-
-    from app.models.planner.execution_plan import TaskPlanRevision
-
     monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", False)
     source_id, _ = vk_sources
     raw_id = await _raw(workspace.tenants[0].id, source_id)
     task_id = await _task(workspace, source_id)
     await _run(workspace, task_id, source_id, raw_id)
-    async with async_session_maker() as session, session.begin():
-        await session.execute(sa_delete(TaskPlanRevision).where(TaskPlanRevision.task_id == task_id))
+    non_collect_only_plan = {
+        "version": 1,
+        "dry_run": True,
+        "bindings": [
+            {"name": "vk", "capability": "vk.posts.read", "resource_id": source_id, "vk_access": {"mode": "api"}}
+        ],
+        "steps": [
+            {
+                "name": "cached",
+                "operation": "social.cached",
+                "bindings": ["vk"],
+                "window": {"type": "rolling", "days": 7},
+            }
+        ],
+    }
     with workspace.scope():
+        current = await api.get_task(task_id)
+        await api.publish_plan(PlanPublication(plan=non_collect_only_plan, expected_version=current.version), task_id)
         view = await task_results_payload(task_id)
         assert view["mode"] == "collection"
         assert view["collected_items"]

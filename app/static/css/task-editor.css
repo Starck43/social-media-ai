@@ -1085,10 +1085,7 @@ dialog.task-editor-dialog::backdrop {
     flex-wrap: wrap;
     align-items: center;
     gap: .4rem;
-    padding: .55rem .75rem;
-    border-radius: .6rem;
-    border: 1px solid var(--color-border);
-    background: color-mix(in srgb, var(--color-text) 3%, var(--color-surface));
+    padding: .55rem 0;
     font-size: .875rem;
 }
 

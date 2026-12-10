@@ -194,14 +194,6 @@
             {% endif %}
         </div>
         <div class="task-hub-detail-links">
-            <a class="task-hub-detail-link" href="{{ item.href }}?edit=1#task-editor-summary"
-               data-unified-task-editor data-unified-task-title="#{{ item.id }}: {{ item.title }}">
-                {{ icon('edit') }}<span>Редактировать параметры</span>
-            </a>
-            <a class="task-hub-detail-link" href="{{ item.href }}/automation?step=type"
-               data-unified-task-editor data-unified-task-title="#{{ item.id }}: {{ item.title }}">
-                {{ icon('sliders') }}<span>Мастер настройки</span>
-            </a>
             <a class="task-hub-detail-link" href="{{ item.href }}">
                 {{ icon('arrow-right') }}<span>Открыть карточку задачи</span>
             </a>

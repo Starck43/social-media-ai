@@ -34,6 +34,20 @@
 
     </section>
 
+    {% if can_delete_results and ((mode == 'analysis' and conclusions) or (mode == 'collection' and collected_items)) %}
+    <details class="ui-card task-results-delete">
+        <summary>{{ 'Удалить выводы анализа' if mode == 'analysis' else 'Удалить собранные публикации' }}</summary>
+        <form method="post" action="/web/tasks/{{ task.id }}/results/delete" data-task-results-delete>
+            <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
+            <input type="hidden" name="kind" value="{{ 'analysis' if mode == 'analysis' else 'collected' }}">
+            <p>Будут удалены {{ 'все сохранённые выводы анализа' if mode == 'analysis' else 'все собранные публикации' }} этой задачи. Материалы, нужные другим задачам и действиям, сохранятся для них. Восстановить удалённые данные нельзя.</p>
+            <label><input type="checkbox" name="confirm" value="yes" required> Подтверждаю удаление</label>
+            <button type="submit" class="ui-button">Удалить</button>
+            <p role="status" data-delete-status></p>
+        </form>
+    </details>
+    {% endif %}
+
     {% if has_denied_artifacts %}
     <div class="task-results-notice" role="status">
         Часть материалов скрыта, так как у вашей роли нет доступа к отдельным источникам или разделам аналитики.

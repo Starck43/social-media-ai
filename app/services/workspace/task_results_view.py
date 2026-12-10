@@ -852,6 +852,20 @@ async def build_task_results_payload(
             "source_names": source_names,
             "can_edit": bool(can_edit),
         },
+        "can_delete_results": bool(
+            can_edit
+            and not has_denied_artifacts
+            and all(getattr(run, "status", None) in {"done", "failed", "cancelled", "skipped"} for run in runs)
+            and (
+                (mode == "analysis" and _permits(identity, "aianalytics", ActionType.DELETE))
+                or (
+                    mode == "collection"
+                    and plan_info["is_collect_only"]
+                    and _permits(identity, "collecteditem", ActionType.VIEW)
+                    and _permits(identity, "collecteditem", ActionType.DELETE)
+                )
+            )
+        ),
         "mode": mode,
         "mode_label": _MODE_LABELS.get(mode, _MODE_LABELS["empty"]),
         "sort": sort_mode,

@@ -60,8 +60,15 @@ async def handle_prune(payload: dict[str, Any], *, logger, log_id, error_kind) -
             "action_audit_retention_failed": action_audit_retention_failed,
         }
 
+    from app.core.tenant_context import current_tenant_id
+    from app.models import Tenant
+
+    workspace = await Tenant.objects.get(id=current_tenant_id())
+    analysis_days = workspace.analysis_retention_days if workspace else None
+    raw_days = workspace.raw_retention_days if workspace else None
     retention_months = settings.DATA_RETENTION_MONTHS
-    retention_cutoff = months_before(now, retention_months)
+    server_cutoff = months_before(now, retention_months)
+    retention_cutoff = now - timedelta(days=analysis_days) if analysis_days is not None else server_cutoff
     # Job history retention is a built-in lifecycle policy. Legacy prune tasks
     # continue to manage raw and analytics data, but cannot bypass that policy.
     deleted = 0
@@ -70,7 +77,9 @@ async def handle_prune(payload: dict[str, Any], *, logger, log_id, error_kind) -
     # Unanalysed raw content: same age budget as the job history. Raw text is
     # kept only while an analysis might still want it, so `staged_days` follows
     # `days` unless the task says otherwise.
-    staged_days = min(int(payload.get("staged_days", days)), (now - retention_cutoff).days)
+    staged_days = (
+        raw_days if raw_days is not None else min(int(payload.get("staged_days", days)), (now - server_cutoff).days)
+    )
     staged_deleted = 0
     messages_deleted = 0
     session = new_session()
@@ -82,7 +91,7 @@ async def handle_prune(payload: dict[str, Any], *, logger, log_id, error_kind) -
 
             messages_deleted = await prune_expired_messages(
                 session,
-                retention_days=max(1, (now - retention_cutoff).days),
+                retention_days=max(1, (now - server_cutoff).days),
                 now=now,
                 tenant_id=current_tenant_id(),
             )
@@ -117,6 +126,8 @@ async def handle_prune(payload: dict[str, Any], *, logger, log_id, error_kind) -
         "retention_months": retention_months,
         "action_audit_deleted": action_audit_deleted,
     }
+    if analysis_days is not None:
+        result["analysis_retention_days"] = analysis_days
     if action_audit_retention_failed:
         result["action_audit_retention_failed"] = True
     if analytics_retention_failed:

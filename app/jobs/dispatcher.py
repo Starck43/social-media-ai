@@ -855,6 +855,13 @@ async def _worker_loop(poll_seconds: int) -> None:
                         await cleanup_terminal_job_history()
                 except Exception as error:  # noqa: BLE001 — keep queue processing available
                     logger.warning("job_maintenance_failed error_code=%s", _error_kind(error))
+                try:
+                    from app.services.result_retention import prune_result_overrides
+
+                    with tenant_scope(bypass=True):
+                        await prune_result_overrides()
+                except Exception as error:  # noqa: BLE001 — retry without interrupting jobs
+                    logger.warning("result_retention_failed error_code=%s", _error_kind(error))
                 last_maintenance = now
             processed = await drain(max_jobs=10)
             await asyncio.sleep(0 if processed else poll_seconds)

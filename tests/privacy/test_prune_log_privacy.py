@@ -115,6 +115,7 @@ class PruneLogPrivacyTests(unittest.IsolatedAsyncioTestCase):
             "app.core.database": module_with(new_session=lambda: self.session),
             "app.jobs.attempt_budget": module_with(ATTEMPT_BUDGET_STOP_PREFIX="bounded_stop"),
             "app.models": module_with(
+                Tenant=SimpleNamespace(objects=SimpleNamespace(get=AsyncMock(return_value=None))),
                 Job=job,
                 CollectedItem=SimpleNamespace(objects=SimpleNamespace(delete_older_than=self.sweep)),
                 AIAnalytics=SimpleNamespace(objects=SimpleNamespace(delete_expired=self.expire)),

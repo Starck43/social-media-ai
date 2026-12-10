@@ -165,6 +165,7 @@ class PruneWiringTests(unittest.IsolatedAsyncioTestCase):
                 OPERATOR_CANCELLED_ERROR="Cancelled by operator", OUTCOME_UNCONFIRMED_PREFIX="unconfirmed"
             ),
             "app.models": module_with(
+                Tenant=SimpleNamespace(objects=SimpleNamespace(get=AsyncMock(return_value=None))),
                 Job=SimpleNamespace(objects=Query(), created_at=Field(), error=Field()),
                 CollectedItem=SimpleNamespace(objects=SimpleNamespace(delete_older_than=self.sweep)),
                 AIAnalytics=SimpleNamespace(objects=SimpleNamespace(delete_expired=self.expire)),
@@ -174,6 +175,18 @@ class PruneWiringTests(unittest.IsolatedAsyncioTestCase):
         patcher = patch.dict(sys.modules, modules)
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    async def test_workspace_overrides_are_independent_and_can_extend_server_window(self):
+        tenant = SimpleNamespace(analysis_retention_days=15, raw_retention_days=60)
+        sys.modules["app.models"].Tenant.objects.get.return_value = tenant
+        before = datetime.now(UTC)
+        result = await self.prune({})
+        after = datetime.now(UTC)
+        self.assertEqual(self.sweep.await_args.args[1], 60)
+        cutoff = self.expire.await_args.args[0]
+        self.assertGreaterEqual(cutoff, before - timedelta(days=15))
+        self.assertLessEqual(cutoff, after - timedelta(days=15))
+        self.assertEqual(result["analysis_retention_days"], 15)
 
     async def test_analytics_cutoff_follows_the_setting_in_calendar_months(self):
         for months in (1, 3):

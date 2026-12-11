@@ -42,6 +42,8 @@ class ScenarioDraft:
 
     name: str
     description: Optional[str] = None
+    task_type: str = "social"
+    thinking_effort: str = "medium"
     is_active: bool = True
     is_default: bool = False
     content_types: list[str] = field(default_factory=list)
@@ -56,6 +58,17 @@ class ScenarioDraft:
     image_llm_model_id: Optional[int] = None
     video_llm_model_id: Optional[int] = None
     max_tokens: Optional[int] = None
+
+    @property
+    def include_media(self) -> bool:
+        """True when non-text media analysis is enabled on this draft."""
+        media = set(ScenarioBuilder.media_types_for(self.content_types))
+        return bool(media - {"text"})
+
+    @property
+    def llm_model_id(self) -> Optional[int]:
+        """Single selected model ID across legacy per-modality columns."""
+        return self.text_llm_model_id or self.image_llm_model_id or self.video_llm_model_id
 
     @property
     def media_type(self) -> MediaType:
@@ -181,6 +194,8 @@ class ScenarioBuilder:
         scenario = AgentScenario(
             name=draft.name,
             description=draft.description,
+            task_type=draft.task_type,
+            thinking_effort=draft.thinking_effort,
             content_types=draft.content_types,
             analysis_types=draft.analysis_types,
             scope=draft.scope or {},
@@ -264,9 +279,20 @@ class ScenarioBuilder:
     @classmethod
     def draft_from_scenario(cls, scenario) -> ScenarioDraft:
         """Snapshot a stored scenario into a wizard draft (for edit mode)."""
+        from app.types import ScenarioTaskType, ThinkingEffort
+
+        raw_strategy = (
+            scenario.llm_strategy
+            if isinstance(scenario.llm_strategy, str)
+            else (scenario.llm_strategy.value if scenario.llm_strategy else None)
+        )
+        raw_effort = getattr(scenario, "thinking_effort", None)
+        effort = ThinkingEffort.normalize(raw_effort) if raw_effort else ThinkingEffort.from_llm_strategy(raw_strategy)
         return ScenarioDraft(
             name=scenario.name,
             description=scenario.description,
+            task_type=ScenarioTaskType.normalize(getattr(scenario, "task_type", None)),
+            thinking_effort=effort,
             is_active=scenario.is_active,
             is_default=scenario.is_default,
             content_types=list(scenario.content_types or []),
@@ -275,9 +301,7 @@ class ScenarioBuilder:
             base_prompt=scenario.base_prompt,
             media_overrides=dict(scenario.media_overrides or {}),
             summary_prompt=scenario.summary_prompt,
-            llm_strategy=scenario.llm_strategy if isinstance(scenario.llm_strategy, str) else (
-                scenario.llm_strategy.value if scenario.llm_strategy else None
-            ),
+            llm_strategy=raw_strategy,
             text_llm_model_id=scenario.text_llm_model_id,
             image_llm_model_id=scenario.image_llm_model_id,
             video_llm_model_id=scenario.video_llm_model_id,
@@ -287,8 +311,12 @@ class ScenarioBuilder:
     @classmethod
     def apply_draft(cls, scenario, draft: ScenarioDraft) -> None:
         """Write the draft onto a scenario row (create or edit)."""
+        from app.types import ScenarioTaskType, ThinkingEffort
+
         scenario.name = draft.name
         scenario.description = draft.description
+        scenario.task_type = ScenarioTaskType.normalize(draft.task_type)
+        scenario.thinking_effort = ThinkingEffort.normalize(draft.thinking_effort)
         scenario.is_active = draft.is_active
         scenario.is_default = draft.is_default
         scenario.content_types = list(draft.content_types)
@@ -302,6 +330,11 @@ class ScenarioBuilder:
         scenario.image_llm_model_id = draft.image_llm_model_id
         scenario.video_llm_model_id = draft.video_llm_model_id
         scenario.max_tokens = draft.max_tokens
+
+    @classmethod
+    def content_types_for_media(cls, include_media: bool) -> list[str]:
+        """Canonical content_types backing the simplified media toggle."""
+        return ["text", "image", "video"] if include_media else ["text"]
 
     @classmethod
     def media_types_for(cls, content_types: list[str]) -> list[str]:

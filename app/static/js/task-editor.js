@@ -83,6 +83,11 @@
         function restoreSessionDraft() {
             // Existing tasks rely on authoritative server-side drafts; sessionStorage only assists /web/tasks/new.
             if (form.dataset.taskId) return;
+            if (form.dataset.prefilledScenario) {
+                syncCollectionDetailsFromScenario(form.dataset.prefilledScenario);
+                saveSessionDraft();
+                return;
+            }
             if (form.closest(".task-editor")?.querySelector(".task-editor-error, .task-editor-notice")) return;
             let parsed = null;
             try {

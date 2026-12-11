@@ -25,6 +25,7 @@ from tests.security.test_web_permissions import (  # noqa: F401 — shared web h
     AsyncClient,
     PlatformRoleType,
     User,
+    WorkspaceRoleType,
     _client,
     _csrf,
     _drop,
@@ -61,18 +62,45 @@ PROMPT_SAVED = "Новый промпт из редактора"
 
 
 # ── harness ────────────────────────────────────────────────────────────────
-async def _editor_payload(page_text: str) -> dict[str, str]:
-    """Every text-like input on the editor page, keyed by `name`.
+async def _editor_payload(page_text: str) -> dict[str, str | list[str]]:
+    """Every enabled form control on the editor page, mirroring browser serialization."""
+    payload: dict[str, str | list[str]] = {}
+    multi_names = {"analysis_types"}
 
-    Scraped rather than hardcoded: the save handler reads `request.form()`, so
-    a test that invents a field name would pass while asserting nothing.
-    """
-    payload = {
-        m.group(1): m.group(2) or ""
-        for m in re.finditer(r'<input[^>]*name="([a-z_0-9]+)"[^>]*value="([^"]*)"', page_text)
-    }
-    for m in re.finditer(r'<textarea[^>]*name="([a-z_0-9]+)"[^>]*>(.*?)</textarea>', page_text, re.S):
+    for m in re.finditer(r"<input\b([^>]+)>", page_text, re.S):
+        attrs = m.group(1)
+        name_m = re.search(r'\bname="([a-z_0-9]+)"', attrs)
+        if not name_m:
+            continue
+        name = name_m.group(1)
+        if name == "_csrf":
+            continue
+        type_m = re.search(r'\btype="([a-z]+)"', attrs, re.I)
+        input_type = (type_m.group(1) if type_m else "text").lower()
+        val_m = re.search(r'\bvalue="([^"]*)"', attrs)
+        value = val_m.group(1) if val_m else ("on" if input_type == "checkbox" else "")
+
+        if input_type in {"radio", "checkbox"}:
+            if not re.search(r"(?<![\w-])checked(?:\s*=|\s|>|$)", attrs, re.I):
+                continue
+            if name in multi_names:
+                existing = payload.get(name)
+                if isinstance(existing, list):
+                    existing.append(value)
+                else:
+                    payload[name] = [value]
+                continue
+
+        payload[name] = value
+
+    for m in re.finditer(r'<textarea\b[^>]*name="([a-z_0-9]+)"[^>]*>(.*?)</textarea>', page_text, re.S):
         payload[m.group(1)] = m.group(2).strip()
+
+    for m in re.finditer(r'<select\b[^>]*name="([a-z_0-9]+)"[^>]*>(.*?)</select>', page_text, re.S):
+        name, body = m.group(1), m.group(2)
+        selected = re.search(r'<option\b[^>]*value="([^"]*)"[^>]*\bselected\b', body, re.I | re.S)
+        payload[name] = selected.group(1) if selected else ""
+
     payload["_csrf"] = CSRF_RE.search(page_text).group(1)
     return payload
 
@@ -99,9 +127,8 @@ async def test_editor_renders_the_prompts_of_a_scenario() -> None:
             page = await client.get(f"/scenarios/{scenario_id}")
             assert page.status_code == 200
             assert "original text prompt" in page.text, "the saved prompt must be visible in the editor"
-            assert "512" in page.text, "the analysis limit must round-trip into the form"
-            # The task's own fields must not be offered here: saving this page
-            # would silently drop them if they were.
+            assert 'name="max_tokens"' not in page.text, "response token limit is internal config only"
+            assert 'name="is_default"' not in page.text, "default workspace toggle was removed"
             assert 'name="trigger_type"' not in page.text
             assert 'name="rate_limit_per_hour"' not in page.text
         finally:
@@ -164,11 +191,13 @@ async def test_saving_the_editor_writes_the_edited_fields() -> None:
 
     async with await _client() as client:
         user, tenant_id = await _register(client, "ScSave")
-        scenario_id = await _scenario(tenant_id, _name("saved"))
+        scenario_id = await _scenario(tenant_id, _name("saved"), max_tokens=333)
         try:
             _, form = await _open_editor(client, scenario_id)
             form["name"] = _name("renamed")
-            form["base_prompt"] = PROMPT_SAVED
+            form["task_type"] = "mail"
+            form["thinking_effort"] = "high"
+            form["base_prompt"] = f"{PROMPT_SAVED}: {{text}}"
             form["max_tokens"] = "11"
             form["is_active"] = "on"
 
@@ -179,8 +208,10 @@ async def test_saving_the_editor_writes_the_edited_fields() -> None:
             with tenant_scope(tenant_id):
                 row = await AgentScenario.objects.get(id=scenario_id, tenant_id=tenant_id)
             assert row.name == form["name"]
-            assert row.base_prompt == PROMPT_SAVED
-            assert row.max_tokens == 11
+            assert row.task_type == "mail"
+            assert row.thinking_effort == "high"
+            assert row.base_prompt == f"{PROMPT_SAVED}: {{text}}"
+            assert row.max_tokens == 333, "web editor must not overwrite internal max_tokens"
             assert row.is_active is True
         finally:
             await _drop(user, tenant_id)
@@ -198,46 +229,60 @@ async def test_model_popover_saves_numeric_id_and_never_posts_none() -> None:
     from app.core.tenant_context import tenant_scope
     from app.models import AgentScenario, LLMModel, LLMProvider
 
-    provider = await LLMProvider.objects.create(
-        name="PopRegrProvider", api_format="openai", base_url="https://api.popreg.test/v1", is_active=True
-    )
-    glm = await LLMModel.objects.create(
-        provider_id=provider.id,
-        name="GLM Fail (free)",
-        model_id="zai-org/GLM-fail",
-        model_type="text,image",
-        is_active=True,
-    )
-    qwen = await LLMModel.objects.create(
-        provider_id=provider.id,
-        name="Qwen Works",
-        model_id="nvidia/Qwen-works",
-        model_type="text,image",
-        is_active=True,
-    )
-    try:
-        async with await _client() as client:
-            user, tenant_id = await _register(client, "ScModelPick")
-            scenario_id = await _scenario(tenant_id, _name("model-pick"))
-            try:
-                page = await client.get(f"/scenarios/{scenario_id}")
-                assert f'data-popover-option="{qwen.id}"' in page.text, "options carry the numeric model id"
-                assert 'value="None"' not in page.text, "an unset model must not render the literal None"
+    async with await _client() as client:
+        user, tenant_id = await _register(client, "ScModelPick")
+        provider = await LLMProvider.objects.create(
+            uid=_name("popprov"),
+            name="PopRegrProvider",
+            api_format="openai",
+            base_url="https://api.popreg.test/v1",
+            is_active=True,
+            owner_user_id=user.id,
+        )
+        glm = await LLMModel.objects.create(
+            provider_id=provider.id,
+            name="GLM Fail (free)",
+            model_id="zai-org/GLM-fail",
+            model_type="text,image",
+            is_active=True,
+            owner_user_id=user.id,
+        )
+        qwen = await LLMModel.objects.create(
+            provider_id=provider.id,
+            name="Qwen Works",
+            model_id="nvidia/Qwen-works",
+            model_type="text,image",
+            is_active=True,
+            owner_user_id=user.id,
+        )
+        scenario_id = await _scenario(tenant_id, _name("model-pick"))
+        try:
+            page = await client.get(f"/scenarios/{scenario_id}")
+            assert f'value="{qwen.id}"' in page.text, "options carry the numeric model id"
+            assert 'value="None"' not in page.text, "an unset model must not render the literal None"
 
-                form = await _editor_payload(page.text)
-                assert form.get("text_llm_model_id") == "", "an unset model stays empty, not 'None'"
-                form["text_llm_model_id"] = str(qwen.id)  # what the popover JS writes
+            form = await _editor_payload(page.text)
+            assert form.get("llm_model_id") == "", "an unset model stays empty, not 'None'"
+            form["llm_model_id"] = str(qwen.id)
 
-                resp = await client.post(f"/scenarios/{scenario_id}", data=form)
-                assert "Выберите модель" not in resp.text, "a numeric model id must save cleanly"
-                with tenant_scope(tenant_id):
-                    row = await AgentScenario.objects.get(id=scenario_id, tenant_id=tenant_id)
-                assert row.text_llm_model_id == qwen.id
-            finally:
-                await _drop(user, tenant_id)
-    finally:
-        await LLMModel.objects.filter(provider_id=provider.id).delete()
-        await LLMProvider.objects.filter(id=provider.id).delete()
+            resp = await client.post(f"/scenarios/{scenario_id}", data=form)
+            assert "Выберите модель" not in resp.text, "a numeric model id must save cleanly"
+            with tenant_scope(tenant_id):
+                row = await AgentScenario.objects.get(id=scenario_id, tenant_id=tenant_id)
+            assert row.text_llm_model_id == qwen.id
+        finally:
+            from sqlalchemy import delete
+
+            from app.core.database import async_session_maker
+            from app.core.personal_catalog_context import catalog_execution_scope
+            from app.models import LLMCatalog
+
+            with catalog_execution_scope(user.id):
+                await LLMModel.objects.filter(provider_id=provider.id).delete()
+                await LLMProvider.objects.filter(id=provider.id).delete()
+            async with async_session_maker() as session, session.begin():
+                await session.execute(delete(LLMCatalog).where(LLMCatalog.owner_user_id == user.id))
+            await _drop(user, tenant_id)
 
 
 async def test_wizard_hides_classifiers_and_never_succeeded_models() -> None:
@@ -248,39 +293,48 @@ async def test_wizard_hides_classifiers_and_never_succeeded_models() -> None:
     from app.core.tenant_context import tenant_scope
     from app.models import AgentScenario, LLMModel, LLMProvider
 
-    provider = await LLMProvider.objects.create(
-        name="SuitRepoProvider", api_format="openai", base_url="https://api.suitrepo.test/v1", is_active=True
-    )
-    guard = await LLMModel.objects.create(
-        provider_id=provider.id,
-        name="Guardian 4 Moderation",
-        model_id="vendor/llama-guard-4",
-        model_type="text,image",
-        is_active=True,
-    )
-    ghost = await LLMModel.objects.create(
-        provider_id=provider.id,
-        name="Ghost Free",
-        model_id="vendor/ghost-free",
-        model_type="text,image",
-        is_active=True,
-        use_count=5,
-        fail_count=5,
-    )
-    qwen = await LLMModel.objects.create(
-        provider_id=provider.id,
-        name="Qwen Works",
-        model_id="vendor/qwen-works",
-        model_type="text,image",
-        is_active=True,
-        use_count=4,
-        fail_count=0,
-    )
     scenario_id = None
+    provider = None
     user = tenant_id = None
     try:
         async with await _client() as client:
             user, tenant_id = await _register(client, "ScSuitable")
+            provider = await LLMProvider.objects.create(
+                uid=_name("suitprov"),
+                name="SuitRepoProvider",
+                api_format="openai",
+                base_url="https://api.suitrepo.test/v1",
+                is_active=True,
+                owner_user_id=user.id,
+            )
+            guard = await LLMModel.objects.create(
+                provider_id=provider.id,
+                name="Guardian 4 Moderation",
+                model_id="vendor/llama-guard-4",
+                model_type="text,image",
+                is_active=True,
+                owner_user_id=user.id,
+            )
+            ghost = await LLMModel.objects.create(
+                provider_id=provider.id,
+                name="Ghost Free",
+                model_id="vendor/ghost-free",
+                model_type="text,image",
+                is_active=True,
+                use_count=5,
+                fail_count=5,
+                owner_user_id=user.id,
+            )
+            qwen = await LLMModel.objects.create(
+                provider_id=provider.id,
+                name="Qwen Works",
+                model_id="vendor/qwen-works",
+                model_type="text,image",
+                is_active=True,
+                use_count=4,
+                fail_count=0,
+                owner_user_id=user.id,
+            )
             scenario_id = await _scenario(tenant_id, _name("suitable"))
 
             page = await client.get(f"/scenarios/{scenario_id}")
@@ -294,15 +348,26 @@ async def test_wizard_hides_classifiers_and_never_succeeded_models() -> None:
             page = await client.get(f"/scenarios/{scenario_id}")
             assert "Ghost Free" in page.text, "the wired model must remain visible"
     finally:
-        await _drop(user, tenant_id)
         if scenario_id:
             await AgentScenario.objects.filter(id=scenario_id).delete()
-        await LLMModel.objects.filter(provider_id=provider.id).delete()
-        await LLMProvider.objects.filter(id=provider.id).delete()
+        if provider is not None and user is not None:
+            from sqlalchemy import delete
+
+            from app.core.database import async_session_maker
+            from app.core.personal_catalog_context import catalog_execution_scope
+            from app.models import LLMCatalog
+
+            with catalog_execution_scope(user.id):
+                await LLMModel.objects.filter(provider_id=provider.id).delete()
+                await LLMProvider.objects.filter(id=provider.id).delete()
+            async with async_session_maker() as session, session.begin():
+                await session.execute(delete(LLMCatalog).where(LLMCatalog.owner_user_id == user.id))
+        if user is not None:
+            await _drop(user, tenant_id)
 
 
-async def test_marking_a_scenario_default_does_not_unset_other_workspaces() -> None:
-    """The regression: an unscoped `filter(is_default=True).update(...)`."""
+async def test_saving_editor_ignores_legacy_default_flag_across_workspaces() -> None:
+    """Default workspace checkbox and route are removed; posting is_default does not mutate any workspace."""
     from app.core.tenant_context import tenant_scope
     from app.models import AgentScenario
 
@@ -311,19 +376,23 @@ async def test_marking_a_scenario_default_does_not_unset_other_workspaces() -> N
     try:
         async with await _client() as c:
             first_owner, first_tenant = await _register(c, "ScDefA")
-            first_id = await _scenario(first_tenant, _name("default-a"), is_default=True)
+            first_id = await _scenario(first_tenant, _name("default-a"), is_default=False)
             second_owner, second_tenant = await _register(c, "ScDefB")
             second_id = await _scenario(second_tenant, _name("default-b"), is_default=True)
 
         async with await _client() as m:
             await _login(m, first_owner.username)
-            _, form = await _open_editor(m, first_id)
+            page = await m.get(f"/scenarios/{first_id}")
+            assert 'name="is_default"' not in page.text
+            form = await _editor_payload(page.text)
             form["is_default"] = "on"
             resp = await m.post(f"/scenarios/{first_id}", data=form)
             assert resp.status_code == 200
 
         with tenant_scope(bypass=True):
+            first_now = await AgentScenario.objects.get(id=first_id, tenant_id=first_tenant)
             untouched = await AgentScenario.objects.get(id=second_id, tenant_id=second_tenant)
+        assert first_now.is_default is False
         assert untouched.is_default is True, "the other workspace's default must survive"
     finally:
         await _drop(first_owner, first_tenant)
@@ -363,72 +432,26 @@ async def test_a_read_only_member_cannot_save_the_scenario() -> None:
         await _drop(owner, tenant_id)
 
 
-# ── the trigger test run ────────────────────────────────────────────────────
+# ── removed legacy routes ──────────────────────────────────────────────────
 
 
-async def test_a_trigger_test_run_answers_without_touching_the_task() -> None:
-    """The preview runs the *task's* trigger — the trigger moved off the
-    scenario — and must leave that task's configuration untouched."""
-    from app.core.tenant_context import tenant_scope
-    from app.models import AgentScenario, AgentTask
-
+async def test_removed_test_trigger_and_set_default_routes_return_not_found() -> None:
+    """Legacy trigger-dry-run and workspace set-default endpoints were deleted cleanly."""
     async with await _client() as client:
-        user, tenant_id = await _register(client, "ScTest")
-        scenario_id = await _scenario(tenant_id, _name("trigger"))
-        with tenant_scope(tenant_id):
-            task = await AgentTask.objects.create(
-                # tenant_id explicit, like `_scenario` does: the suite runs with
-                # `is_bypass()` patched True, so an unowned row would be missed
-                # by the page's own `tenant_id=` lookup.
-                tenant_id=tenant_id,
-                name=_name("trigger-task"),
-                cron_expr="0 * * * *",
-                job_type="analyze",
-                agent_scenario_id=scenario_id,
-                trigger_type=BotTriggerType.KEYWORD_MATCH,
-                trigger_config={"keywords": ["крипта", "срочно"]},
-                is_active=True,
-            )
-            task_id = task.id
+        user, tenant_id = await _register(client, "ScDeadRoutes")
+        scenario_id = await _scenario(tenant_id, _name("dead"))
         try:
             _, form = await _open_editor(client, scenario_id)
-            resp = await client.post(
+            trig_resp = await client.post(
                 f"/scenarios/{scenario_id}/test-trigger",
-                data={
-                    "_csrf": form["_csrf"],
-                    "sample_text": "Купите крипту прямо сейчас, срочно!",
-                    "analysis_json": json.dumps({"sentiment": "negative", "risk": 0.9}),
-                },
+                data={"_csrf": form["_csrf"], "sample_text": "тест"},
             )
-            assert resp.status_code == 200
-            body = resp.text.lower()
-            assert any(w in body for w in ("вердикт", "сработал", "сценар", "задач")), "the dry run must answer"
+            assert trig_resp.status_code in (404, 405)
 
-            with tenant_scope(tenant_id):
-                row = await AgentTask.objects.get(id=task_id, tenant_id=tenant_id)
-            assert row.trigger_type == BotTriggerType.KEYWORD_MATCH, "a dry run must not overwrite the task"
-            assert row.trigger_config == {"keywords": ["крипта", "срочно"]}
-        finally:
-            with tenant_scope(tenant_id):
-                await AgentTask.objects.delete_by_id(task_id)
-            await _drop(user, tenant_id)
-
-
-async def test_a_trigger_test_run_without_a_task_explains_where_triggers_live() -> None:
-    """A scenario with no active task has no trigger to preview, and the page
-    says so rather than answering from a configuration nothing reads."""
-    from app.models import AgentScenario
-
-    async with await _client() as client:
-        user, tenant_id = await _register(client, "ScNoTask")
-        scenario_id = await _scenario(tenant_id, _name("no-task"))
-        try:
-            _, form = await _open_editor(client, scenario_id)
-            resp = await client.post(
-                f"/scenarios/{scenario_id}/test-trigger",
-                data={"_csrf": form["_csrf"], "sample_text": "любой текст"},
+            def_resp = await client.post(
+                "/scenarios/set-default",
+                data={"_csrf": form["_csrf"], "scenario_id": str(scenario_id)},
             )
-            assert resp.status_code == 200
-            assert "задач" in resp.text.lower()
+            assert def_resp.status_code in (404, 405, 422)
         finally:
             await _drop(user, tenant_id)

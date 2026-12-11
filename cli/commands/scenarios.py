@@ -111,13 +111,14 @@ def list_scenarios(
         scenarios = await AgentScenario.objects.filter(tenant_id=tid)
 
         table = Table(title=f"Agent scenarios — workspace {tid}")
-        for col in ("id", "name", "is_default", "is_active", "analysis_types", "media_types"):
+        for col in ("id", "name", "task_type", "thinking_effort", "is_active", "analysis_types", "media_types"):
             table.add_column(col)
         for s in scenarios:
             table.add_row(
                 str(s.id),
                 s.name,
-                "yes" if s.is_default else "no",
+                getattr(s, "task_type", "social") or "social",
+                getattr(s, "thinking_effort", "medium") or "medium",
                 "yes" if s.is_active else "no",
                 ",".join(s.analysis_types or []),
                 ",".join(ScenarioBuilder.media_types_for(s.content_types or [])),
@@ -271,8 +272,12 @@ def create_scenario(
     tenant: str = typer.Option(..., "--tenant", help="Workspace slug or id"),
     user: int = typer.Option(..., "--user", min=1, help="Active workspace member"),
     name: str = typer.Option(..., "--name", help="Scenario name"),
+    task_type: str = typer.Option("social", "--task-type", help="Task type group: social, mail, documents, general"),
     template_key: str | None = typer.Option(None, "--template-key", help="Optional template key"),
     description: str | None = typer.Option(None, "--description"),
+    include_media: bool | None = typer.Option(None, "--include-media/--text-only", help="Enable media analysis"),
+    thinking_effort: str = typer.Option("medium", "--thinking-effort", help="Reasoning depth: low, medium, high"),
+    model_id: int | None = typer.Option(None, "--model-id", help="Single LLM model ID"),
     content_types: str | None = typer.Option(None, "--content-types", help="Comma-separated content types"),
     analysis_types: str | None = typer.Option(None, "--analysis-types", help="Comma-separated analysis types"),
     prompt: str | None = typer.Option(None, "--prompt", help="Base prompt text"),
@@ -304,8 +309,12 @@ def create_scenario(
         user,
         lambda: tool.scenario_create(
             name=name,
+            task_type=extra.get("task_type", task_type),
             template_key=template_key,
             description=description if description is not None else extra.get("description"),
+            include_media=include_media if include_media is not None else extra.get("include_media"),
+            thinking_effort=extra.get("thinking_effort", thinking_effort),
+            llm_model_id=model_id if model_id is not None else extra.get("llm_model_id"),
             content_types=_split_csv(content_types) if content_types is not None else extra.get("content_types"),
             analysis_types=_split_csv(analysis_types) if analysis_types is not None else extra.get("analysis_types"),
             scope=extra.get("scope"),
@@ -324,10 +333,13 @@ def update_scenario(
     user: int = typer.Option(..., "--user", min=1, help="Active workspace member"),
     changes_json: str | None = typer.Option(None, "--changes-json", help="JSON object of changes"),
     name: str | None = typer.Option(None, "--name"),
+    task_type: str | None = typer.Option(None, "--task-type"),
     description: str | None = typer.Option(None, "--description"),
+    include_media: bool | None = typer.Option(None, "--include-media/--text-only"),
+    thinking_effort: str | None = typer.Option(None, "--thinking-effort"),
+    model_id: int | None = typer.Option(None, "--model-id"),
     prompt: str | None = typer.Option(None, "--prompt"),
     is_active: bool | None = typer.Option(None, "--active/--inactive"),
-    is_default: bool | None = typer.Option(None, "--default/--no-default"),
 ):
     """Update a scenario partially as a workspace member."""
     import json
@@ -349,10 +361,13 @@ def update_scenario(
         changes.update(parsed)
     for key, val in (
         ("name", name),
+        ("task_type", task_type),
         ("description", description),
+        ("include_media", include_media),
+        ("thinking_effort", thinking_effort),
+        ("llm_model_id", model_id),
         ("base_prompt", prompt),
         ("is_active", is_active),
-        ("is_default", is_default),
     ):
         if val is not None:
             changes[key] = val

@@ -488,9 +488,10 @@
                     {% set edit_window_raw = values.get('window_type', plan_values.get('window_type', '')) %}
                     {% set edit_window_type = 'fixed' if edit_window_raw == 'fixed' else 'since' %}
                     {% set edit_scenario_id = '' if values.get('scenario_id', plan_values.get('scenario_id', '')) is none else values.get('scenario_id', plan_values.get('scenario_id', ''))|string %}
+                    {% set edit_scenario_descriptions = _automation.get('scenario_descriptions') or {} %}
                     {% set edit_scenario_ns = namespace(options=[('', 'Только собрать публикации', 'Сбор публикаций без анализа агентом')]) %}
                     {% for sid, sname in _automation.get('scenarios', []) %}
-                        {% set edit_scenario_ns.options = edit_scenario_ns.options + [(sid|string, sname, '')] %}
+                        {% set edit_scenario_ns.options = edit_scenario_ns.options + [(sid|string, sname, edit_scenario_descriptions.get(sid|string, ''))] %}
                     {% endfor %}
                     {% set edit_platforms_catalog = _automation.get('platforms') or {'vk': 'ВКонтакте', 'telegram': 'Telegram', 'max': 'MAX'} %}
                     {% set edit_source_types_catalog = _automation.get('source_types') or {

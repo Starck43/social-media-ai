@@ -1333,8 +1333,14 @@ async def _render_create(
             values["source_types"] = [source["source_type"]]
         if source_id not in selected:
             selected = [*selected, source_id]
+    prefilled_scenario_id = None
     if not context and scenario_id and any(key == scenario_id for key, _ in options["scenarios"]):
-        values.update(scenario_id=scenario_id, task_type="social")
+        scenario_task_type = (options.get("scenario_task_types") or {}).get(str(scenario_id), "social")
+        values.update(
+            scenario_id=scenario_id,
+            task_type="mail" if scenario_task_type == "mail" else "social",
+        )
+        prefilled_scenario_id = scenario_id
     if form is None and task is None and not context:
         query_params = getattr(request, "query_params", None)
         prefilled, unmatched_candidates = _apply_sandbox_prefill(values, selected, options, query_params)
@@ -1384,6 +1390,7 @@ async def _render_create(
         ),
         plan_preview=preview,
         automation=options,
+        prefilled_scenario_id=prefilled_scenario_id,
         selected_sources={str(source_id) for source_id in selected},
         section="tasks",
         context=context,

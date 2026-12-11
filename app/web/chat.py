@@ -719,6 +719,7 @@ async def chat_send(
     context_id: str | None = Form(None),
     boundary: str | None = Form(None),
     conversation: str = Form(""),
+    draft_context: str | None = Form(None),
 ):
     """Run one agent turn and show the answer on the same page.
 
@@ -789,6 +790,7 @@ async def chat_send(
         if is_ajax:
             return JSONResponse({"error": "Пустое сообщение"}, status_code=400)
         return RedirectResponse("/chat", status_code=302)
+    raw_is_slash = _is_slash_command(text)
 
     # P22-T14: resolve the selected conversation before any model spend. The
     # selector only names it; rights, binding and scenario are rechecked here.
@@ -886,6 +888,14 @@ async def chat_send(
             f"[Сохранённый контекст: {selected_context['title']} | {selected_context['source_ref']} | "
             f"{selected_context['citation_anchor']} | {selected_context['revision_hash']}]\n"
             f"{selected_context['excerpt']}\n\n{text}"
+        )
+
+    clean_draft = (draft_context if isinstance(draft_context, str) else "").strip()
+    if clean_draft and not raw_is_slash and not await _confirmation_pending(scope.session_id):
+        text = (
+            "[Черновик сценария со страницы — используй заполненные поля как отправную точку, "
+            "не переспрашивай уже указанное]\n"
+            f"{clean_draft[:4000]}\n\n{text}"
         )
 
     from app.agent.runtime import LIMIT_REACHED_PREFIX, handle_web_message, web_session_id

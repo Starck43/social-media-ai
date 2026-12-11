@@ -44,8 +44,9 @@ async def _clean_state():
     every row in the schema — leftovers from this file would block them as
     "Scenario blocked for tenant ... on plan pro".
     """
-    before = {s.id for s in await AgentScenario.objects.all()}
-    tasks_before = {t.id for t in await AgentTask.objects.all()}
+    with tenant_scope(bypass=True):
+        before = {s.id for s in await AgentScenario.objects.all()}
+        tasks_before = {t.id for t in await AgentTask.objects.all()}
     yield
     with tenant_scope(bypass=True):
         created = [s.id for s in await AgentScenario.objects.all() if s.id not in before]
@@ -216,11 +217,26 @@ async def test_create_from_fields_generates_scope_and_rejects_bad_input() -> Non
     stored = await AgentScenario.objects.get(id=ok["scenario"]["id"])
     assert "sentiment" in stored.scope
 
-    no_types = await tools.scenario_create(name=_name("no-types"), base_prompt="x")
-    assert "тип анализа" in no_types["error"]
+    bad_task_type = await tools.scenario_create(name=_name("bad-tt"), task_type="unknown")
+    assert "Неизвестный тип задачи" in bad_task_type["error"]
 
-    no_prompt = await tools.scenario_create(name=_name("no-prompt"), analysis_types=["sentiment"])
-    assert "base_prompt" in no_prompt["error"]
+    bad_effort = await tools.scenario_create(name=_name("bad-eff"), thinking_effort="extreme")
+    assert "Неизвестная глубина" in bad_effort["error"]
+
+    mail_auto = await tools.scenario_create(
+        name=_name("mail-auto"),
+        task_type="mail",
+        description="Разбор срочных писем",
+    )
+    assert mail_auto["status"] == "created"
+    mail_stored = await AgentScenario.objects.get(id=mail_auto["scenario"]["id"])
+    assert mail_stored.task_type == "mail"
+    assert "{text}" in (mail_stored.base_prompt or "")
+
+    no_prompt_auto = await tools.scenario_create(name=_name("no-prompt"), analysis_types=["sentiment"])
+    assert no_prompt_auto["status"] == "created"
+    auto_stored = await AgentScenario.objects.get(id=no_prompt_auto["scenario"]["id"])
+    assert "{text}" in (auto_stored.base_prompt or "")
 
     bad_enum = await tools.scenario_create(name=_name("bad"), analysis_types=["vibes"])
     assert "Неизвестный тип анализа" in bad_enum["error"]
@@ -256,11 +272,14 @@ async def test_update_reports_unknown_prompt_variables_as_a_warning() -> None:
 async def test_update_setting_default_clears_the_other_one() -> None:
     other = await _scenario(is_default=True)
     row = await _scenario()
-    await tools.scenario_update(row.id, {"is_default": True})
+    denied = await tools.scenario_update(row.id, {"is_default": True})
+    assert "is_default" in denied["error"]
 
     with tenant_scope(bypass=True):
         other_now = await AgentScenario.objects.get(id=other.id)
-    assert other_now.is_default is False
+        row_now = await AgentScenario.objects.get(id=row.id)
+    assert other_now.is_default is True
+    assert row_now.is_default is False
 
 
 async def test_clone_copies_fields_and_never_the_default_flag() -> None:
@@ -320,27 +339,50 @@ async def test_create_remembers_the_grouping_mode() -> None:
     assert "preferred_analyze_type" not in prefs
 
 
+@pytest.mark.tenancy
 async def test_preferences_fill_an_empty_draft_but_not_a_chosen_one() -> None:
+    from app.agent.identity import memory_actor_scope
+    from app.core.config import settings
+    from app.models.managers.tenant_manager import tenants
     from app.services.ai.scenario_builder import ScenarioDraft
 
     # After refactoring, preferred_analyze_type is removed from scenario_prefs
     # Only brands preference remains
-    await scenario_prefs.remember(brands=["Fanta", "Sprite"])
-
-    filled = await scenario_prefs.apply_to_draft(ScenarioDraft(name="x"))
+    with tenant_scope(bypass=True):
+        tenant = await tenants.get_or_create_owner(settings.DEFAULT_TENANT_SLUG)
+    with tenant_scope(tenant.id), memory_actor_scope(2, True):
+        await scenario_prefs.remember(brands=["Fanta", "Sprite"])
+        filled = await scenario_prefs.apply_to_draft(ScenarioDraft(name="x"))
     assert filled.scope["competitor"]["brand_names"] == ["Fanta", "Sprite"]
 
 
+@pytest.mark.tenancy
 async def test_preferences_round_trip_lists_through_json() -> None:
-    await scenario_prefs.remember(brands=["A", "B"])
-    assert (await scenario_prefs.load())["brands"] == ["A", "B"]
+    from app.agent.identity import memory_actor_scope
+    from app.core.config import settings
+    from app.models.managers.tenant_manager import tenants
+
+    with tenant_scope(bypass=True):
+        tenant = await tenants.get_or_create_owner(settings.DEFAULT_TENANT_SLUG)
+    with tenant_scope(tenant.id), memory_actor_scope(2, True):
+        await scenario_prefs.remember(brands=["A", "B"])
+        assert (await scenario_prefs.load())["brands"] == ["A", "B"]
 
 
+@pytest.mark.tenancy
 async def test_preferences_ignore_unknown_keys_and_empty_values() -> None:
+    from app.agent.identity import memory_actor_scope
+    from app.core.config import settings
+    from app.models.managers.tenant_manager import tenants
+
     # preferred_analyze_type is no longer stored, only brands
-    written = await scenario_prefs.remember(something_else="x", brands=["TestBrand"])
+    with tenant_scope(bypass=True):
+        tenant = await tenants.get_or_create_owner(settings.DEFAULT_TENANT_SLUG)
+    with tenant_scope(tenant.id), memory_actor_scope(2, True):
+        written = await scenario_prefs.remember(something_else="x", brands=["TestBrand"])
+        loaded = await scenario_prefs.load()
     assert written == {"brands": ["TestBrand"]}
-    assert "something_else" not in await scenario_prefs.load()
+    assert "something_else" not in loaded
 
 
 # ── system prompt ──────────────────────────────────────────────────────────

@@ -14,8 +14,10 @@ from .enums import (  # User & Permissions; Platform & Sources; Content; Analysi
     PeriodType,
     PlatformRoleType,
     PlatformType,
+    ScenarioTaskType,
     SentimentLabel,
     SourceType,
+    ThinkingEffort,
     WorkspaceRoleType,
 )
 from .enums.user_types import (  # Role rank: who may assign what
@@ -39,8 +41,10 @@ __all__ = [
     "ContentType",
     "MediaType",
     "AnalysisType",
+    "ScenarioTaskType",
     "SentimentLabel",
     "PeriodType",
+    "ThinkingEffort",
     "BotActionStatus",
     "AgentActionType",
     "BotTriggerType",

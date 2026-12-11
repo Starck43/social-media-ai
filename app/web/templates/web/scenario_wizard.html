@@ -1,440 +1,350 @@
 {% extends "web/base.html" %}
-{% from "web/_macros.html" import check_card, switch_toggle, icon, popover_select %}
+{% from "web/_macros.html" import switch_toggle, icon %}
 {% block title %}{% if create %}Новый сценарий{% else %}{{ draft.name }} | Сценарии{% endif %}{% endblock %}
 {% block page_heading %}{% if create %}Новый сценарий{% else %}{{ draft.name }}{% endif %}{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/scenarios.css') }}">
+{% if not create and scenario_id %}
+<link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
+<script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
+{% endif %}
+<script src="{{ static_v('js/scenario-editor.js') }}"></script>
+{% endblock %}
 {% block content %}
 {% set editable = perms and perms.can('agentscenario', 'create' if create else 'update') %}
+{% set can_duplicate = not create and scenario_id and perms and perms.can('agentscenario', 'create') %}
+{% set can_create_task = not create and scenario_id and perms and perms.can('plannertask', 'create') %}
+{% set has_usage = not create and usage and usage.total > 0 %}
 {% set action_url = '/web/scenarios/new' if create else '/web/scenarios/' ~ scenario_id %}
-{# Step 4 («Предпросмотр») belongs to a platform role above ADMIN — for everyone
-   else the wizard is three steps wide and «Сохранить» lands on step 3. #}
 {% set show_preview = show_preview_step | default(false) %}
-{% set max_step = 4 if show_preview else 3 %}
-{% set steps = [(1, 'Интерес'), (2, 'Промпт'), (3, 'Модели')] %}
-{% if show_preview %}{% set steps = steps + [(4, 'Предпросмотр')] %}{% endif %}
-<div class="mx-auto max-w-4xl">
-    <div class="mb-6 flex flex-wrap items-start justify-between gap-3">
-        <div>
-            <a href="/web/scenarios" class="text-sm text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200">← Все сценарии</a>
+{% set ro = '' if editable else 'pointer-events-none opacity-60' %}
 
-            <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                Методика анализа; её выбирают в задаче. Если задача не задаёт сценарий, используется сценарий workspace по умолчанию.
-            </p>
+{% set task_type_labels = {} %}
+{% for tt in task_types %}{% do task_type_labels.update({tt.value: tt.label}) %}{% endfor %}
+{% set effort_hints = {} %}
+{% for eff in thinking_efforts %}{% do effort_hints.update({eff.value: eff.hint}) %}{% endfor %}
+
+{% if not create and scenario_id %}
+<script type="application/json" data-dock-context-data>
+{{ {
+    "context_type": "scenario",
+    "context_id": scenario_id|string,
+    "boundary": "cloud",
+    "title": draft.name
+} | tojson }}
+</script>
+{% endif %}
+
+<div class="scenario-page"
+     x-data="scenarioEditor({
+        scenarioId: {{ scenario_id | tojson }},
+        taskType: {{ draft.task_type | tojson }},
+        includeMedia: {{ draft.include_media | tojson }},
+        selectedModelId: {{ (selected_model_id | string if selected_model_id else '') | tojson }},
+        thinkingEffort: {{ draft.thinking_effort | tojson }},
+        models: {{ llm_models | tojson }},
+        initialLimitationNote: {{ (model_selection.limitation_note or '') | tojson }},
+        promptSpecs: {{ prompt_specs | tojson }},
+        taskTypeLabels: {{ task_type_labels | tojson }},
+        effortHints: {{ effort_hints | tojson }},
+        socialPlatforms: {{ social_catalog.platforms | tojson }},
+        availableVariables: {{ available_variables | tojson }},
+        analysisDefaults: {{ analysis_defaults | tojson }},
+        allAnalysisTypes: {{ all_analysis_types | tojson }}
+     })">
+
+    {% if not create and scenario_id %}
+    <template x-teleport="#page-actions">
+        <div class="scenario-header-actions">
+            {% if can_create_task and draft.is_active %}
+                <a href="/web/tasks/new?scenario_id={{ scenario_id }}"
+                   class="ui-button ui-button-primary"
+                   data-unified-task-editor
+                   data-unified-task-title="Новая задача">Создать задачу</a>
+            {% elif can_create_task %}
+                <span class="scenario-hint">Активируйте сценарий для создания задачи</span>
+            {% endif %}
+            {% if can_duplicate %}
+                <form method="post" action="/web/scenarios/{{ scenario_id }}/duplicate">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <button type="submit" class="ui-button">{{ icon('copy') }}<span>Дублировать</span></button>
+                </form>
+            {% endif %}
+            {% if has_usage %}
+                <button type="button"
+                        class="ui-button ui-button-quiet ui-button-icon"
+                        x-ref="panelToggle"
+                        @click="toggleUsagePanel()"
+                        aria-controls="scenario-usage-panel"
+                        :aria-expanded="usagePanelOpen"
+                        :aria-label="usagePanelOpen ? 'Свернуть использование сценария' : 'Развернуть использование сценария'"
+                        :title="usagePanelOpen ? 'Свернуть использование сценария' : 'Развернуть использование сценария'">
+                    {{ icon('panel-right') }}
+                </button>
+            {% endif %}
         </div>
-        {% if editable %}
-            <template x-data="{}" x-teleport="#page-actions"><div class="shell-page-actions"><button type="submit" form="scenario-form"
-                    class="rounded-lg bg-cyan-500 px-5 py-2 text-sm font-medium text-slate-950 hover:bg-cyan-400">
-                Сохранить
-            </button></div></template>
+    </template>
+    {% endif %}
+
+    <div class="mb-5 flex flex-wrap items-center justify-between gap-2">
+        <a href="/web/scenarios" class="text-sm text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100">← Все сценарии</a>
+        {% if not editable %}
+            <span class="scenario-hint">
+                {% if create %}Нет прав на создание сценариев.{% else %}Режим просмотра: изменение доступно администраторам и редакторам.{% endif %}
+            </span>
         {% endif %}
     </div>
 
-    {% if not editable %}
-        <div class="mb-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 p-4 text-sm text-slate-600 dark:text-slate-400">
-            {% if create %}У вас нет прав создавать сценарии.{% else %}Вы можете читать сценарий, но не менять его — правомочие требуется ролью.{% endif %}
-        </div>
-    {% endif %}
+    <div class="scenario-workspace-grid">
+        <div class="scenario-editor-main">
+            <form id="scenario-form" method="post" action="{{ action_url }}" class="scenario-form">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="include_media_present" value="1">
 
-    {% set canonical_create = perms and perms.can('plannertask', 'create') %}
-    {% if usage is not none or (canonical_create and not create and scenario_id) %}
-    <section class="ui-card mb-5" aria-labelledby="scenario-usage-title">
-        <div class="flex flex-wrap items-start justify-between gap-3">
-            <div>
-                <h2 id="scenario-usage-title" class="text-sm font-medium text-slate-800 dark:text-slate-200">Использование сценария</h2>
-                {% if usage is not none %}<p class="mt-1 text-xs text-slate-600 dark:text-slate-400">Связанных задач: {{ usage.total }}</p>{% endif %}
-            </div>
-            {% if canonical_create and draft.is_active %}
-            <a href="/web/tasks/new?scenario_id={{ scenario_id }}" class="rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-medium text-slate-950 hover:bg-cyan-400">Создать задачу с этим сценарием</a>
-            {% elif canonical_create %}
-            <span class="text-xs text-amber-800 dark:text-amber-300">Активируйте сценарий, чтобы создать задачу по нему.</span>
-            {% endif %}
-        </div>
-        {% if usage is not none and usage.tasks %}
-        <ul class="mt-3 grid gap-2 sm:grid-cols-2">
-            {% for task in usage.tasks %}
-            <li><a href="/web/tasks/{{ task.id }}" class="text-sm text-cyan-700 dark:text-cyan-400 hover:underline">{{ task.name }}</a></li>
-            {% endfor %}
-        </ul>
-        {% if usage.total > usage.tasks | length %}
-        <a href="/web/tasks?scenario_filter={{ scenario_id }}" class="mt-3 inline-block text-sm text-cyan-700 dark:text-cyan-400 hover:underline">Все связанные задачи</a>
-        {% endif %}
-        {% endif %}
-    </section>
-    {% endif %}
+                {# ── 1. Основное и группа по типу задачи ──────────────────── #}
+                <section class="scenario-section {{ ro }}" aria-labelledby="sc-sec-main">
+                    <div class="scenario-section-head">
+                        <h2 id="sc-sec-main" class="scenario-section-title">Основное</h2>
+                        {{ switch_toggle("is_active", "Активен", checked=draft.is_active, disabled=not editable) }}
+                    </div>
 
-    {% set ro = '' if editable else 'pointer-events-none opacity-60' %}
-    <div x-data="wizard()" x-cloak>
-        <form id="scenario-form" method="post" action="{{ action_url }}" class="space-y-5">
-            <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <div>
+                        <span class="scenario-field-label">Группа (тип задачи)</span>
+                        <div class="scenario-group-picker" role="radiogroup" aria-label="Тип задачи сценария">
+                            {% for tt in task_types %}
+                                <label class="scenario-group-option">
+                                    <input type="radio" name="task_type" value="{{ tt.value }}"
+                                           x-model="taskType"
+                                           {% if draft.task_type == tt.value %}checked{% endif %}>
+                                    <span class="scenario-group-option-title">{{ tt.label }}</span>
+                                </label>
+                            {% endfor %}
+                        </div>
+                    </div>
 
-            {# Steps nav #}
-            <ol class="flex gap-1 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 p-2 text-sm">
-                {% for n, label in steps %}
-                    <li class="flex-1">
-                        <button type="button" @click="step = {{ n }}"
-                                class="w-full rounded-xl px-3 py-2 text-center transition"
-                                :class="step === {{ n }} ? 'bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 ring-1 ring-cyan-500/40' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'">
-                            {{ n }}. {{ label }}
+                    <div>
+                        <label for="sc-name" class="scenario-field-label">Название</label>
+                        <input id="sc-name" name="name" required maxlength="255" value="{{ draft.name }}"
+                               placeholder="Например: Мониторинг отзывов о продукте"
+                               class="ui-control w-full">
+                    </div>
+
+                    <div>
+                        <label for="sc-desc" class="scenario-field-label">Описание <span class="scenario-hint font-normal">· необязательно</span></label>
+                        <textarea id="sc-desc" name="description" rows="2"
+                                  placeholder="Кратко: для каких задач подходит. Помогает при выборе в мастере настройки задач и агенту при составлении промпта."
+                                  class="ui-control w-full">{{ draft.description or '' }}</textarea>
+                    </div>
+                </section>
+
+                {# ── 2. Что анализировать (только для мониторинга соцсетей) ─ #}
+                <section class="scenario-section {{ ro }}" x-show="taskType === 'social'" x-cloak aria-labelledby="sc-sec-analysis">
+                    <div class="scenario-section-head">
+                        <h2 id="sc-sec-analysis" class="scenario-section-title">Что анализировать</h2>
+                        <div class="scenario-platform-bar" role="group" aria-label="Проверка возможностей соцсетей">
+                            <button type="button" class="scenario-platform-btn"
+                                    :aria-pressed="socialPlatformFilter === 'all'"
+                                    @click="socialPlatformFilter = 'all'">Все сети</button>
+                            {% for plat in social_catalog.platforms %}
+                                <button type="button" class="scenario-platform-btn"
+                                        :aria-pressed="socialPlatformFilter === '{{ plat.key }}'"
+                                        @click="socialPlatformFilter = '{{ plat.key }}'">{{ plat.label }}</button>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    <p class="scenario-hint" x-text="currentPlatformSummary()"></p>
+
+                    {% for group in social_catalog.groups %}
+                        <div class="scenario-chip-group">
+                            <span class="scenario-chip-group-label">{{ group.label }} · {{ group.note }}</span>
+                            <div class="scenario-chip-list">
+                                {% for item in group['items'] %}
+                                    <label class="scenario-option-chip"
+                                           :class="{ 'is-dimmed': isAnalysisDimmed({{ item.platforms | tojson }}) }"
+                                           title="{{ item.hint }}">
+                                        <input type="checkbox"
+                                               class="analysis-cb"
+                                               name="analysis_types"
+                                               value="{{ item.value }}"
+                                               data-label="{{ item.label }}"
+                                               @change="rebuildScope()"
+                                               {% if draft.analysis_types and item.value in draft.analysis_types %}checked{% endif %}>
+                                        <span>{{ item.label }}</span>
+                                        {% if item.vk_only %}
+                                            <span class="scenario-chip-tag">VK</span>
+                                        {% endif %}
+                                    </label>
+                                {% endfor %}
+                            </div>
+                        </div>
+                    {% endfor %}
+                </section>
+
+                {# ── 3. Промпт для агента ─────────────────────────────────── #}
+                <section class="scenario-section {{ ro }}" aria-labelledby="sc-sec-prompt">
+                    <div class="scenario-section-head">
+                        <label for="sc-prompt-text" id="sc-sec-prompt" class="scenario-section-title">Промпт для агента <span class="scenario-hint font-normal">· необязательно</span></label>
+                        {% if editable and user and tenant and request.query_params.get('embedded') != '1' and (not perms or perms.can_open_chat) %}
+                        <button type="button"
+                                class="ui-button ui-button-quiet"
+                                data-ask-agent-trigger>
+                            {{ icon('sparkles') }}<span>Настроить с агентом</span>
                         </button>
-                    </li>
-                {% endfor %}
-            </ol>
-
-            {# ── Шаг 1: Интерес ─────────────────────────────────────────── #}
-            <section x-show="step === 1" class="space-y-8">
-                <div>
-                    <h2 class="mb-3 text-lg font-semibold tracking-tight text-slate-800 dark:text-slate-200">Основное</h2>
-                    <fieldset class="ui-card {{ ro }}">
-                    <div class="space-y-4">
-                        <div>
-                            <label for="sc-name" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Название</label>
-                            <input id="sc-name" name="name" required maxlength="255" value="{{ draft.name }}"
-                                   class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm outline-none focus:border-cyan-500">
-                        </div>
-                        <div>
-                            <label for="sc-desc" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Описание</label>
-                            <textarea id="sc-desc" name="description" rows="2"
-                                      class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm outline-none focus:border-cyan-500">{{ draft.description or '' }}</textarea>
-                        </div>
-                        <div class="flex flex-wrap gap-6">
-                            {{ switch_toggle("is_active", "Активен", checked=draft.is_active, disabled=not editable) }}
-                            {% if not create %}
-                            {{ switch_toggle("is_default", "Сценарий workspace по умолчанию", checked=draft.is_default, disabled=not editable) }}
-                            {% endif %}
-                        </div>
+                        {% endif %}
                     </div>
-                    </fieldset>
-                </div>
-
-                <div>
-                    <h2 class="mb-3 text-lg font-semibold tracking-tight text-slate-800 dark:text-slate-200">Поддерживаемые медиа</h2>
-                    <fieldset class="ui-card {{ ro }}">
-                    <p class="mb-3 text-xs text-slate-600 dark:text-slate-400">Какие форматы сценарий умеет анализировать. Что и где собирать — задаётся в задаче.</p>
-                    <ul class="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                        {% for ct in content_types %}
-                            {{ check_card(
-                                "sc-ct-" ~ ct.db_value, "content_types", ct.db_value,
-                                icon("source") ~ " " ~ ct.display_name,
-                                checked=(selected_media and ct.db_value in selected_media),
-                                cls="content-cb"
-                            ) }}
-                        {% endfor %}
-                    </ul>
-                    </fieldset>
-                </div>
-
-                <div>
-                    <h2 class="mb-3 text-lg font-semibold tracking-tight text-slate-800 dark:text-slate-200">Что анализировать</h2>
-                    <fieldset class="ui-card {{ ro }}">
-                    <p class="mb-3 text-xs text-slate-600 dark:text-slate-400">
-                        Выберите виды анализа — параметры сценария сформируются сами.
+                    <textarea id="sc-prompt-text" name="base_prompt" rows="5"
+                              @input="validatePrompt($el)"
+                              :placeholder="currentPromptSpec().placeholder"
+                              class="ui-control w-full font-mono text-xs">{{ draft.base_prompt or '' }}</textarea>
+                    <p class="scenario-hint">
+                        Если оставить поле пустым или описать задачу своими словами без переменных, при сохранении итоговый промпт соберётся автоматически под выбранный тип задачи с помощью выбранной модели.
                     </p>
-                    <ul class="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                        {% for at in analysis_types %}
-                            {# `.analysis-cb` is read by rebuildScope() to rebuild the scope JSON. #}
-                            {{ check_card(
-                                "sc-at-" ~ at.db_value, "analysis_types", at.db_value,
-                                icon("topics") ~ " " ~ at.display_name,
-                                checked=(draft.analysis_types and at.db_value in draft.analysis_types),
-                                cls="analysis-cb",
-                                attrs={'@change': 'rebuildScope()'}
-                            ) }}
-                        {% endfor %}
-                    </ul>
+                    <p x-show="varWarning" x-cloak class="scenario-warning-note" x-text="varWarning"></p>
+                </section>
 
-                    {# Advanced: the scope JSON the wizard maintains for the user. #}
-                    <details class="mt-4" @toggle="scopeOpen = $event.target.open">
-                        <summary class="cursor-pointer text-xs text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200">
-                            Дополнительные параметры (для продвинутых)
-                        </summary>
-                        <div class="mt-2">
-                            <textarea id="scope-input" name="scope" rows="6" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 font-mono text-xs outline-none focus:border-cyan-500">{{ pretty_json(draft.scope) }}</textarea>
-                            <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                                Параметры обновляются автоматически при выборе типов анализа. Меняйте только если понимаете формат.
-                            </p>
-                        </div>
-                    </details>
-                    </fieldset>
-                </div>
-            </section>
+                {# ── 4. Модель и глубина размышлений ──────────────────────── #}
+                <section class="scenario-section {{ ro }}" aria-labelledby="sc-sec-model">
+                    <h2 id="sc-sec-model" class="scenario-section-title">Модель и глубина размышлений</h2>
 
-            {# ── Шаг 2: Промпт ─────────────────────────────────────────── #}
-            <section x-show="step === 2" class="space-y-8">
-                <div>
-                    <h2 class="mb-3 text-lg font-semibold tracking-tight text-slate-800 dark:text-slate-200">Промпт анализа</h2>
-                    <fieldset class="ui-card {{ ro }}">
-                    <p class="mb-3 text-xs text-slate-600 dark:text-slate-400">
-                        Как модель должна анализировать собранный контент. Пусто — возьмётся промпт по умолчанию.
-                        {% if media_types %}Охватывает: {{ media_types | join(', ') }}.{% endif %}
-                    </p>
-
-                    {% if editable %}
-                    <div class="mb-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-3">
-                        <p class="mb-1 text-sm text-slate-700 dark:text-slate-300">Сгенерировать промпт по описанию</p>
-                        <textarea id="prompt-description" rows="2"
-                                  class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm outline-none focus:border-cyan-500"
-                                  placeholder="Например: следить за упоминаниями бренда и тональностью, выделять главные темы, ловить негатив"></textarea>
-                        <div class="mt-2 flex flex-wrap items-center gap-2">
-                            <button type="button" @click="suggestPrompt()" :disabled="generating"
-                                    class="rounded-lg border border-cyan-700 px-3 py-1.5 text-xs text-cyan-700 dark:text-cyan-300 hover:bg-slate-100 dark:hover:bg-slate-800">
-                                Сгенерировать
-                            </button>
-                            <span x-show="generating" class="text-xs text-slate-600 dark:text-slate-400">Модель думает…</span>
-                            <span id="suggest-result" class="text-xs"></span>
-                        </div>
+                    <div>
+                        {{ switch_toggle(
+                            "include_media",
+                            "Включать медиафайлы для анализа",
+                            checked=draft.include_media,
+                            disabled=not editable,
+                            attrs={'x-model': 'includeMedia', '@change': 'refreshModels(true)'}
+                        ) }}
+                        <p class="scenario-hint mt-1.5">
+                            Анализ изображений и видео расходует больше токенов. Без этой опции выполняется только анализ текста.
+                        </p>
                     </div>
-                    {% endif %}
 
-                    <div class="mb-2 flex items-center gap-2">
-                        <label for="var-select" class="text-xs text-slate-600 dark:text-slate-400">Вставить переменную:</label>
-                        <select id="var-select" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs outline-none focus:border-cyan-500">
-                            <option value="">— выберите —</option>
-                            {% for var, desc in available_variables.items() %}
-                                <option value="{{ var }}">{{ '{' ~ var ~ '}' }} — {{ desc }}</option>
+                    <div>
+                        <label for="sc-model-id" class="scenario-field-label">Модель</label>
+                        <select id="sc-model-id" name="llm_model_id" x-model="selectedModelId" @change="refreshModels(false)" class="ui-control w-full">
+                            <option value="">Автовыбор (лучшая подходящая)</option>
+                            {% for m in model_selection.models %}
+                                <option value="{{ m.id }}" {% if selected_model_id == m.id %}selected{% endif %}>
+                                    {{ m.name }} · {{ m.source_label }} · {{ m.capability_label }}
+                                </option>
                             {% endfor %}
                         </select>
-                        <button type="button" @click="insertVar('sc-prompt-text')"
-                                class="rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
-                            Вставить
-                        </button>
+                        <p x-show="modelLimitationNote" x-cloak class="scenario-warning-note mt-2" x-text="modelLimitationNote"></p>
                     </div>
 
-                    <textarea id="sc-prompt-text" name="base_prompt" rows="7"
-                              @input="validate($el)"
-                              class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 font-mono text-xs outline-none focus:border-cyan-500"
-                              placeholder="Проанализируй посты из {platform}: {text}. Выдели темы и тональность.">{{ draft.base_prompt or '' }}</textarea>
-                    <p id="var-warnings" class="mt-1 text-xs text-rose-700 dark:text-rose-400"></p>
-
-                    <details class="mt-4">
-                        <summary class="cursor-pointer text-xs text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200">
-                            Переопределения по типу контента (необязательно)
-                        </summary>
-                        <div class="mt-2 grid gap-3">
-                            {% for field, label, hint in [
-                                ('media_overrides_image', 'Изображения', 'Переменные: {count}, {platform}'),
-                                ('media_overrides_video', 'Видео', 'Переменные: {count}, {platform}'),
-                                ('media_overrides_audio', 'Аудио', 'Переменные: {count}, {platform}'),
-                            ] %}
-                                <div>
-                                    <label for="sc-{{ field }}" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">{{ label }}</label>
-                                    <textarea id="sc-{{ field }}" name="{{ field }}" rows="3"
-                                              @input="validate($el)"
-                                              class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 font-mono text-xs outline-none focus:border-cyan-500"
-                                              placeholder="{{ hint }}">{{ draft.media_overrides.get(field.removeprefix('media_overrides_')) or '' }}</textarea>
-                                </div>
+                    <div>
+                        <span class="scenario-field-label">Глубина размышлений</span>
+                        <div class="ui-segments scenario-effort-segments" role="radiogroup" aria-label="Глубина размышлений">
+                            {% for eff in thinking_efforts %}
+                                <label class="scenario-effort-option">
+                                    <input type="radio" name="thinking_effort" value="{{ eff.value }}"
+                                           x-model="thinkingEffort"
+                                           {% if draft.thinking_effort == eff.value %}checked{% endif %}>
+                                    <span>{{ eff.label }}</span>
+                                </label>
                             {% endfor %}
                         </div>
-                    </details>
-
-                    <details class="mt-4">
-                        <summary class="cursor-pointer text-xs text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200">
-                            Сводный промпт для общего резюме (необязательно)
-                        </summary>
-                        <div class="mt-2">
-                            <textarea id="sc-summary-prompt" name="summary_prompt" rows="3"
-                                      @input="validate($el)"
-                                      class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 font-mono text-xs outline-none focus:border-cyan-500"
-                                      placeholder="Переменные: {text_analysis}, {image_analysis}, {video_analysis}">{{ draft.summary_prompt or '' }}</textarea>
-                        </div>
-                    </details>
-                    </fieldset>
-                </div>
-            </section>
-
-            {# ── Шаг 3: Модели ─────────────────────────────────────────── #}
-            <section x-show="step === 3" class="space-y-8">
-                <div>
-                    <h2 class="mb-3 text-lg font-semibold tracking-tight text-slate-800 dark:text-slate-200">Модели LLM</h2>
-                    <fieldset class="ui-card {{ ro }}">
-                    <div class="space-y-4">
-                        <div>
-                            <label for="sc-strategy" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Стратегия выбора</label>
-                            <select id="sc-strategy" name="llm_strategy"
-                                    class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm outline-none focus:border-cyan-500">
-                                <option value="">Автовыбор</option>
-                                {% for value, label in llm_strategies %}
-                                    <option value="{{ value }}"
-                                            {% if draft.llm_strategy == value %}selected{% endif %}>{{ label }}</option>
-                                {% endfor %}
-                            </select>
-                        </div>
-                        <div class="grid gap-4 sm:grid-cols-3">
-                            {% for field, current, label in [
-                                ('text_llm_model_id', draft.text_llm_model_id, 'Текст'),
-                                ('image_llm_model_id', draft.image_llm_model_id, 'Изображения'),
-                                ('video_llm_model_id', draft.video_llm_model_id, 'Видео'),
-                            ] %}
-                                <div>
-                                    <label for="sc-{{ field }}" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">{{ label }}</label>
-                                    {% set model_options = [] %}
-                                    {% for m in llm_models if field.split('_')[0] in m.model_type.split(',') %}
-                                        {% set provider = m.provider.name if m.provider else '?' %}
-                                        {% set status = 'активна' if m.is_active else 'неактивна' %}
-                                        {% set last_used = m.last_used_at.strftime('%d.%m %H:%M') if m.last_used_at else 'никогда' %}
-                                        {% do model_options.append((m.id, m.name ~ ' / ' ~ m.model_id, provider ~ ' · ' ~ m.model_type ~ ' · ' ~ status ~ ' · ' ~ last_used ~ ' · ' ~ m.use_count ~ '/' ~ m.fail_count ~ ' тестов')) %}
-                                    {% endfor %}
-                                    {{ popover_select(field, 'sc-' ~ loop.index0, model_options, current=current, placeholder='Модель') }}
-                                </div>
-                            {% endfor %}
-                        </div>
-                        <div>
-                            <label for="sc-max-tokens" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Лимит токенов ответа</label>
-                            <input id="sc-max-tokens" name="max_tokens" type="number" min="0"
-                                   value="{{ draft.max_tokens or '' }}"
-                                   class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm outline-none focus:border-cyan-500 {{ ro }}">
-                        </div>
+                        <p class="scenario-hint mt-1.5" x-text="currentEffortHint()"></p>
                     </div>
-                    </fieldset>
-                </div>
-            </section>
+                </section>
 
-            {% if show_preview %}
-            {# ── Шаг 4: Предпросмотр ───────────────────────────────────── #}
-            {# Entering the step fires the preview once — the reader should see the
-               final prompt without an extra click; the button stays for a manual
-               refresh after edits (no-op for a read-only user: no button). #}
-            <section x-show="step === 4" class="space-y-8"
-                     x-effect="step === 4 && document.getElementById('preview-btn')?.click()">
-                <div>
-                    <h2 class="mb-3 text-lg font-semibold tracking-tight text-slate-800 dark:text-slate-200">Предпросмотр финального промпта</h2>
-                    <fieldset class="ui-card {{ ro }}">
-                    <p class="mb-3 text-xs text-slate-600 dark:text-slate-400">
-                        Здесь видно, что реально уйдёт в модель: ваш промпт, общие поля и схема
-                        ответа от выбранных типов анализа. Ничего не сохраняется и не вызывается.
-                    </p>
-                    {% if editable %}
-                        <button type="button" id="preview-btn"
-                                hx-post="/web/scenarios/preview"
-                                hx-include="#scenario-form"
-                                hx-target="#preview-panel"
-                                hx-swap="innerHTML"
-                                hx-indicator="#preview-loading"
-                                class="rounded-lg bg-cyan-500 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-cyan-400">
-                            Показать предпросмотр
-                        </button>
-                        <span id="preview-loading" class="htmx-indicator ml-2 text-xs text-slate-600 dark:text-slate-400">Собираю…</span>
-                    {% endif %}
-                    <div id="preview-panel" class="mt-4"></div>
-                    </fieldset>
-                </div>
-            </section>
-            {% endif %}
+                {# ── 5. Расширенные настройки ─────────────────────────────── #}
+                <details class="scenario-advanced {{ ro }}">
+                    <summary>Расширенные настройки</summary>
+                    <div class="mt-4 space-y-5">
+                        <div>
+                            <span class="scenario-field-label">Переменные промпта</span>
+                            <p class="scenario-hint mb-2">Нажмите на переменную, чтобы вставить её в «Промпт для агента» в позицию курсора.</p>
+                            <div class="scenario-var-chips">
+                                <template x-for="item in currentPromptSpec().variables" :key="item.name">
+                                    <button type="button" class="scenario-var-chip" @click="insertVariable(item.name)" :title="item.hint">
+                                        <code x-text="'{' + item.name + '}'"></code>
+                                        <span x-text="item.label"></span>
+                                    </button>
+                                </template>
+                            </div>
+                        </div>
 
-            {# ── Навигация ─────────────────────────────────────────────── #}
-            <div class="flex items-center justify-between">
-                <button type="button" @click="prev()" x-show="step > 1"
-                        class="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
-                    ← Назад
-                </button>
-                <div class="flex gap-3">
-                    <button type="button" @click="next()" x-show="step < {{ max_step }}"
-                            class="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
-                        Далее →
-                    </button>
-                    <button type="submit" x-show="step === {{ max_step }}"
-                            class="rounded-lg bg-cyan-500 px-5 py-2 text-sm font-medium text-slate-950 hover:bg-cyan-400">
+                        <div x-show="taskType === 'social'" x-cloak>
+                            <label for="scope-input" class="scenario-field-label">Дополнительные параметры анализа (JSON)</label>
+                            <textarea id="scope-input" name="scope" rows="5" class="ui-control w-full font-mono text-xs">{{ pretty_json(draft.scope) }}</textarea>
+                            <p class="scenario-hint mt-1">Обновляются автоматически при выборе направлений анализа.</p>
+                        </div>
+
+                        {% if show_preview and editable %}
+                        <div>
+                            <div class="flex items-center gap-3">
+                                <button type="button" id="preview-btn"
+                                        hx-post="/web/scenarios/preview"
+                                        hx-include="#scenario-form"
+                                        hx-target="#preview-panel"
+                                        hx-swap="innerHTML"
+                                        hx-indicator="#preview-loading"
+                                        class="ui-button">
+                                    Предпросмотр итогового промпта
+                                </button>
+                                <span id="preview-loading" class="htmx-indicator scenario-hint">Собираю…</span>
+                            </div>
+                            <div id="preview-panel" class="mt-3"></div>
+                        </div>
+                        {% endif %}
+                    </div>
+                </details>
+
+                {% if editable %}
+                <div class="scenario-form-footer">
+                    <a href="/web/scenarios" class="ui-button ui-button-quiet">Отмена</a>
+                    <button type="submit" class="ui-button ui-button-primary">
                         {% if create %}Создать сценарий{% else %}Сохранить{% endif %}
                     </button>
                 </div>
+                {% endif %}
+            </form>
+        </div>
+
+        {% if has_usage %}
+        <aside id="scenario-usage-panel"
+               class="scenario-usage-panel"
+               tabindex="-1"
+               x-ref="usagePanel"
+               x-show="usagePanelOpen"
+               x-cloak
+               x-transition:enter="scenario-panel-transition"
+               x-transition:enter-start="scenario-panel-enter-start"
+               x-transition:enter-end="scenario-panel-enter-end"
+               x-transition:leave="scenario-panel-transition"
+               x-transition:leave-start="scenario-panel-leave-start"
+               x-transition:leave-end="scenario-panel-leave-end"
+               :aria-hidden="!usagePanelOpen"
+               aria-labelledby="scenario-usage-title"
+               @keydown.escape.stop="if (usagePanelOpen) toggleUsagePanel()">
+            <div class="scenario-usage-heading">
+                <div>
+                    <h2 id="scenario-usage-title">Использование сценария</h2>
+                    <p class="scenario-hint mt-0.5">Активных задач: {{ usage.total }}</p>
+                </div>
             </div>
-        </form>
+            <ul class="scenario-usage-list">
+                {% for task in usage.tasks %}
+                <li>
+                    <a href="{{ task.href }}">
+                        <span class="truncate">{{ task.name }}</span>
+                        {% if task.status_label %}
+                        <span class="scenario-usage-status">{{ task.status_label }}</span>
+                        {% endif %}
+                    </a>
+                </li>
+                {% endfor %}
+            </ul>
+            {% if usage.total > usage.tasks | length %}
+            <a href="/web/tasks?scenario_filter={{ scenario_id }}" class="scenario-open mt-3">Все связанные задачи →</a>
+            {% endif %}
+        </aside>
+        {% endif %}
     </div>
 </div>
 
-{% if editable %}
-<script>
-function wizard() {
-    return {
-        step: 1,
-        scopeOpen: false,
-        generating: false,
-        known: {{ available_variables | tojson }},
-        allTypes: {{ all_analysis_types | tojson }},
-        defaults: {{ analysis_defaults | tojson }},
-        max: {{ max_step }},
-        next() { this.step = Math.min(this.max, this.step + 1); },
-        prev() { this.step = Math.max(1, this.step - 1); },
-        insertVar(fieldId) {
-            const sel = document.getElementById('var-select');
-            const ta = document.getElementById(fieldId);
-            if (!sel || !ta) return;
-            const varName = sel.value;
-            if (!varName) return;
-            sel.value = '';
-            const start = ta.selectionStart ?? ta.value.length;
-            const end = ta.selectionEnd ?? ta.value.length;
-            ta.value = ta.value.slice(0, start) + '{' + varName + '}' + ta.value.slice(end);
-            ta.focus();
-            ta.setSelectionRange(start + varName.length + 2, start + varName.length + 2);
-            this.validate(ta);
-        },
-        validate(ta) {
-            const el = document.getElementById('var-warnings');
-            if (!el || !ta) return;
-            const names = Array.from((ta.value || '').matchAll(/\{([^}]+)\}/g))
-                .map(m => m[1].split('.')[0])
-                .filter(name => !(name in this.known));
-            const unique = [...new Set(names)];
-            if (unique.length) {
-                el.textContent = 'Неизвестные переменные: ' + unique.map(n => '{' + n + '}').join(', ') +
-                    ' — они не будут подставлены при анализе.';
-                el.classList.add('text-rose-400');
-            } else {
-                el.textContent = '';
-            }
-        },
-        async suggestPrompt() {
-            const desc = document.getElementById('prompt-description');
-            const out = document.getElementById('suggest-result');
-            const ta = document.getElementById('sc-prompt-text');
-            if (!desc || !out || !ta) return;
-            const description = desc.value.trim();
-            if (!description) {
-                out.textContent = 'Сначала опишите задачу.';
-                out.classList.add('text-rose-400');
-                return;
-            }
-            this.generating = true;
-            out.textContent = '';
-            out.classList.remove('text-rose-400', 'text-emerald-400');
-            const csrf = document.querySelector('input[name="_csrf"]')?.value || '';
-            try {
-                const resp = await fetch('/web/scenarios/suggest-prompt', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-                    body: new URLSearchParams({description, _csrf: csrf})
-                });
-                const data = await resp.json();
-                if (data.fallback || data.error) {
-                    out.textContent = data.message || data.error || 'Модель недоступна — напишите вручную.';
-                } else {
-                    ta.value = data.prompt;
-                    this.validate(ta);
-                    out.textContent = 'Промпт сгенерирован — проверьте и сохраните.';
-                    out.classList.add('text-emerald-400');
-                }
-            } catch (e) {
-                out.textContent = 'Не удалось сгенерировать — напишите промпт вручную.';
-                out.classList.add('text-rose-400');
-            } finally {
-                this.generating = false;
-            }
-        },
-        rebuildScope() {
-            const ta = document.getElementById('scope-input');
-            if (!ta) return;
-            let scope = {};
-            try { scope = JSON.parse(ta.value || '{}'); } catch (e) { scope = {}; }
-            const selected = Array.from(document.querySelectorAll('.analysis-cb:checked')).map(cb => cb.value);
-            this.allTypes.forEach(type => { if (!selected.includes(type)) delete scope[type]; });
-            selected.forEach(type => {
-                if (scope[type] === undefined && this.defaults[type]) {
-                    scope[type] = JSON.parse(JSON.stringify(this.defaults[type]));
-                }
-            });
-            ta.value = JSON.stringify(scope, null, 2);
-        }
-    };
-}
-</script>
+{% if not create and scenario_id %}
+{% include "web/_task_editor_dialog.html" %}
 {% endif %}
 {% endblock %}

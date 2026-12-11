@@ -1,27 +1,21 @@
-"""Tools: read and change the scenarios of the current workspace.
-
-The chat surface for `AgentScenario` — the analysis lens a task borrows. Read
-tools answer immediately; the four write tools are `confirm=True`, so the
-runtime stages them in `session.state['pending_confirmation']` and only executes
-them after the owner answers «да».
-
-Everything goes through the same `ScenarioBuilder`/enums the web wizard uses, so
-a scenario created from a chat and one created from a wizard are the same row.
-"""
+"""Tools: read, match, model-filter, create, clone, and edit scenarios of the workspace."""
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 from typing import Any, Optional
 
 from app.agent.tools import tool
+from app.types import ScenarioTaskType, ThinkingEffort
 
-# Fields the owner may set through `scenario_update` / `scenario_clone`. Scoped
-# to the scenario's own columns so a tool argument can never reach `id`,
-# `tenant_id` or the timestamps.
 WRITABLE_FIELDS: tuple[str, ...] = (
     "name",
     "description",
+    "task_type",
+    "thinking_effort",
+    "include_media",
+    "llm_model_id",
     "content_types",
     "analysis_types",
     "scope",
@@ -29,66 +23,87 @@ WRITABLE_FIELDS: tuple[str, ...] = (
     "media_overrides",
     "summary_prompt",
     "is_active",
-    "is_default",
-    "max_tokens",
+    "llm_strategy",
+    "text_llm_model_id",
+    "image_llm_model_id",
+    "video_llm_model_id",
 )
 
 
 def _brief(scenario: Any) -> dict[str, Any]:
-    """The short form both `scenario_list` and every write tool answer with."""
+    """Short form returned by `scenario_list` and write tools."""
+    from app.services.ai.scenario_builder import ScenarioBuilder
+
+    task_type = ScenarioTaskType.normalize(getattr(scenario, "task_type", None))
+    effort = ThinkingEffort.normalize(
+        getattr(scenario, "thinking_effort", None)
+        or ThinkingEffort.from_llm_strategy(getattr(scenario, "llm_strategy", None))
+    )
+    media = set(ScenarioBuilder.media_types_for(list(getattr(scenario, "content_types", None) or [])))
+    include_media = bool(media - {"text"}) if media else False
     return {
         "id": scenario.id,
         "name": scenario.name,
         "description": scenario.description or "",
+        "task_type": task_type,
+        "task_type_label": ScenarioTaskType(task_type).label,
+        "thinking_effort": effort,
+        "include_media": include_media,
+        "llm_model_id": scenario.text_llm_model_id or scenario.image_llm_model_id or scenario.video_llm_model_id,
         "is_active": scenario.is_active,
-        "is_default": scenario.is_default,
         "analysis_types": list(scenario.analysis_types or []),
         "content_types": list(scenario.content_types or []),
     }
 
 
 def _full(scenario: Any) -> dict[str, Any]:
-    """Everything a stored scenario carries, prompts included."""
+    """Full stored scenario configuration including prompts."""
     return {
         **_brief(scenario),
         "scope": scenario.scope or {},
         "base_prompt": scenario.base_prompt or "",
         "media_overrides": dict(scenario.media_overrides or {}),
         "summary_prompt": scenario.summary_prompt or "",
-        "max_tokens": scenario.max_tokens,
     }
 
 
 def _validate(changes: dict[str, Any]) -> dict[str, Any]:
-    """Check enum values in a change set, raising on anything unknown.
-
-    The model gets the error back and can correct itself, which is far cheaper
-    than a scenario that fails silently at analysis time.
-    """
+    """Check enum values in a change set, raising on anything unknown."""
     from app.services.ai.scenario_builder import ScenarioBuilder
     from app.services.ai.scenario_templates import _enum_values
     from app.types import AnalysisType
 
     checked = dict(changes)
-    if "content_types" in checked:
+    if "task_type" in checked:
+        raw_tt = str(checked["task_type"] or "").strip().lower()
+        if raw_tt not in ScenarioTaskType.values():
+            raise ValueError(
+                f"Неизвестный тип задачи: {checked['task_type']}. Доступные: {', '.join(ScenarioTaskType.values())}"
+            )
+        checked["task_type"] = raw_tt
+
+    if "thinking_effort" in checked:
+        raw_eff = str(checked["thinking_effort"] or "").strip().lower()
+        if raw_eff not in ThinkingEffort.values():
+            raise ValueError(
+                f"Неизвестная глубина размышлений: {checked['thinking_effort']}. "
+                f"Доступные: {', '.join(ThinkingEffort.values())}"
+            )
+        checked["thinking_effort"] = raw_eff
+
+    if "include_media" in checked and checked["include_media"] is not None:
+        include_media = bool(checked.pop("include_media"))
+        checked["content_types"] = ScenarioBuilder.content_types_for_media(include_media)
+    elif "content_types" in checked:
         checked["content_types"] = ScenarioBuilder.normalize_media_types(checked["content_types"])
-    for field, enum_cls, label in (
-        ("analysis_types", AnalysisType, "тип анализа"),
-    ):
-        if field in checked:
-            checked[field] = _enum_values(checked[field], enum_cls, label)
+
+    if "analysis_types" in checked:
+        checked["analysis_types"] = _enum_values(checked["analysis_types"], AnalysisType, "тип анализа")
     return checked
 
 
 def _reject_targets_in_scope(scope: dict[str, Any]) -> None:
-    """Raise when a scenario's scope carries specific targets instead of methodology.
-
-    Methodology (categories, limits, scales) lives in `AgentScenario.scope`; the
-    specific objects to look for (brands, competitors, hashtags, influencers,
-    keywords, topics) live on the task's `payload`. A scope that stores targets
-    turns a reusable scenario into a one-brand template — reject it with guidance
-    instead of silently building that.
-    """
+    """Reject specific targets in scenario scope; targets belong on task payload."""
     from app.services.ai.param_registry import target_params_in_scope
 
     found = target_params_in_scope(scope)
@@ -96,16 +111,12 @@ def _reject_targets_in_scope(scope: dict[str, Any]) -> None:
         raise ValueError(
             "Конкретные цели анализа хранятся в задаче (payload: brands, competitors, "
             "hashtags, influencer_names, keywords_list, topic_list), а не в сценарии — сценарий "
-            "это методика. Укажите цели при создании задачи (task_add). Найдено в scope: " + ", ".join(found)
+            "это методика. Укажите цели при создании задачи (work_task_publish). Найдено в scope: " + ", ".join(found)
         )
 
 
 def _unknown_variables(draft: Any) -> list[str]:
-    """Placeholders in a draft's prompts that no variable will fill.
-
-    A warning, never an error: the same rule the web wizard and the REST layer
-    apply on save.
-    """
+    """Placeholders in a draft's prompts that no known variable will fill."""
     from app.services.ai.scenario_builder import ScenarioBuilder
 
     unknown: list[str] = []
@@ -117,17 +128,18 @@ def _unknown_variables(draft: Any) -> list[str]:
 
 
 def _prompt_warnings(draft: Any) -> list[str]:
-    """Explain task-bound prompt placeholders and targets that callers must supply."""
+    """Warn on missing task payload placeholder or unknown prompt variables."""
     warnings: list[str] = []
-    if "{payload_instruction}" not in (draft.base_prompt or ""):
+    if draft.base_prompt and "{payload_instruction}" not in draft.base_prompt:
         warnings.append(
             "Промпт не содержит {payload_instruction}; сценарий не получит конкретные цели и условия из задачи."
         )
-    from app.services.ai.param_registry import missing_target_params
+    if draft.task_type == "social":
+        from app.services.ai.param_registry import missing_target_params
 
-    missing = missing_target_params(draft.analysis_types, {})
-    if missing:
-        warnings.append("При создании задачи укажите цели для сценария: " + ", ".join(missing))
+        missing = missing_target_params(draft.analysis_types, {})
+        if missing:
+            warnings.append("При создании задачи укажите цели для сценария: " + ", ".join(missing))
     unknown = _unknown_variables(draft)
     if unknown:
         warnings.append("Неизвестные переменные промпта останутся незаполненными: " + ", ".join(unknown))
@@ -135,11 +147,7 @@ def _prompt_warnings(draft: Any) -> list[str]:
 
 
 async def _save_preferences(draft: Any) -> dict[str, Any]:
-    """Remember the choices this scenario was created with.
-
-    Only what a person could plausibly want again: the competitor/brand list.
-    Called after a successful write, so a rejected scenario teaches nothing.
-    """
+    """Remember non-secret competitor preferences after a scenario write."""
     from app.services.ai import scenario_prefs
 
     prefs: dict[str, Any] = {}
@@ -150,60 +158,128 @@ async def _save_preferences(draft: Any) -> dict[str, Any]:
     return await scenario_prefs.remember(**prefs) if prefs else {}
 
 
-def _draft_from_fields(fields: dict[str, Any]) -> Any:
-    """Build a draft from explicit fields, generating the scope from the types.
+async def _actor_model_context() -> tuple[int | None, str | None]:
+    """Resolve current acting user_id and tenant plan for eligible model lookup."""
+    from app.core.permissions import get_current_user
+    from app.core.tenant_context import current_tenant_id
+    from app.models.managers.tenant_manager import tenants
 
-    Same rule as the wizard: nobody has to write JSON, so a scenario created
-    from the chat arrives with a working scope.
-    """
+    user = get_current_user()
+    user_id = getattr(user, "id", None) if user is not None else None
+    tid = current_tenant_id()
+    plan = None
+    if tid is not None:
+        try:
+            tenant = await tenants.get(id=tid)
+            plan = getattr(tenant, "plan", None) if tenant is not None else None
+        except Exception:
+            plan = None
+    return (user_id if isinstance(user_id, int) else None), plan
+
+
+async def _resolve_model_for_tool(
+    *,
+    include_media: bool,
+    requested_model_id: int | None,
+    wired_model_id: int | None = None,
+) -> tuple[int | None, int | None, int | None, str | None]:
+    """Filter/validate workspace models and map single choice onto (text, image, video) IDs."""
+    from app.services.ai.scenario_models import (
+        load_workspace_scenario_models,
+        resolve_single_model_ids,
+        select_models_for_scenario,
+    )
+
+    user_id, plan = await _actor_model_context()
+    models = await load_workspace_scenario_models(user_id=user_id, tenant_plan=plan, wired_model_id=wired_model_id)
+    if requested_model_id is not None:
+        if not models or requested_model_id not in {m["id"] for m in models}:
+            raise ValueError(f"Модель №{requested_model_id} недоступна в текущем пространстве")
+    selection = select_models_for_scenario(
+        models,
+        include_media=include_media,
+        selected_model_id=requested_model_id,
+    )
+    if requested_model_id is None and not models:
+        return None, None, None, None
+    chosen = selection["selected_model"]
+    text_id, image_id, video_id = resolve_single_model_ids(chosen, include_media=include_media)
+    return text_id, image_id, video_id, selection.get("limitation_note")
+
+
+def _draft_from_fields(fields: dict[str, Any]) -> Any:
+    """Build a ScenarioDraft from explicit tool arguments."""
     from app.services.ai.scenario_builder import ScenarioBuilder, ScenarioDraft
 
     checked = _validate(fields)
-    analysis_types = checked.get("analysis_types") or []
-    scope = checked.get("scope") or ScenarioBuilder.build_scope_template(analysis_types)
+    task_type = checked.get("task_type") or ScenarioTaskType.SOCIAL.value
+    thinking_effort = checked.get("thinking_effort") or ThinkingEffort.MEDIUM.value
+    analysis_types = (checked.get("analysis_types") or []) if task_type == "social" else []
+    content_types = checked.get("content_types")
+    if not content_types:
+        content_types = ScenarioBuilder.content_types_for_media(True)
+    include_media = bool(set(ScenarioBuilder.media_types_for(content_types)) - {"text"})
+    scope = (
+        (checked.get("scope") or ScenarioBuilder.build_scope_template(analysis_types)) if task_type == "social" else {}
+    )
     _reject_targets_in_scope(scope)
     return ScenarioDraft(
         name=(checked.get("name") or "").strip()[:255],
         description=checked.get("description"),
+        task_type=task_type,
+        thinking_effort=thinking_effort,
         is_active=True,
-        content_types=checked.get("content_types") or [],
+        is_default=False,
+        content_types=content_types,
         analysis_types=analysis_types,
         scope=ScenarioBuilder.sanitize_scope(scope, analysis_types),
         base_prompt=checked.get("base_prompt"),
         media_overrides=dict(checked.get("media_overrides") or {}),
         summary_prompt=checked.get("summary_prompt"),
-        max_tokens=checked.get("max_tokens"),
+        llm_strategy=ThinkingEffort(thinking_effort).to_llm_strategy(include_media),
+        text_llm_model_id=checked.get("llm_model_id") or checked.get("text_llm_model_id"),
+        image_llm_model_id=checked.get("image_llm_model_id"),
+        video_llm_model_id=checked.get("video_llm_model_id"),
     )
 
 
 @tool(
     name="scenario_list",
     description=(
-        "Показать список сценариев бота: id, название, описание, активен ли, является ли дефолтным, "
-        "типы анализа и контента, режим группировки."
+        "Показать список сценариев, сгруппированный по типу задачи (task_type): id, название, описание, "
+        "группа, медиарежим, глубина размышлений, модель, активен ли."
     ),
     parameters={
         "type": "object",
         "properties": {
             "only_active": {"type": "boolean", "description": "Только активные (по умолчанию true)"},
+            "task_type": {
+                "type": "string",
+                "enum": ["social", "mail", "documents", "general"],
+                "description": "Фильтр по группе типа задачи (необязательно)",
+            },
         },
         "required": [],
     },
     required_permission="analysis.scenario.view",
 )
-async def scenario_list(only_active: bool = True) -> list[dict[str, Any]]:
+async def scenario_list(only_active: bool = True, task_type: Optional[str] = None) -> list[dict[str, Any]]:
     from app.models import AgentScenario
 
     qs = AgentScenario.objects.filter(is_active=True) if only_active else AgentScenario.objects.all()
-    rows = await qs.order_by(AgentScenario.is_default.desc(), AgentScenario.name)
+    if task_type:
+        norm = ScenarioTaskType.normalize(task_type, default="")
+        if norm:
+            qs = qs.filter(task_type=norm)
+    rows = await qs.order_by(AgentScenario.task_type, AgentScenario.name)
     return [_brief(s) for s in rows]
 
 
 @tool(
     name="scenario_get",
     description=(
-        "Показать все поля сценария по id: типы контента и анализа, режим группировки, "
-        "параметры анализа (scope) и тексты промптов."
+        "Показать все поля сценария по id: группа task_type, глубина размышлений, поддержка медиа, "
+        "выбранная модель, направления анализа, параметры (scope) и тексты промптов."
     ),
     parameters={
         "type": "object",
@@ -215,7 +291,6 @@ async def scenario_list(only_active: bool = True) -> list[dict[str, Any]]:
 async def scenario_get(id: int) -> dict[str, Any]:
     from app.models import AgentScenario
 
-    # Through the manager, so another workspace's scenario reads as "not found".
     scenario = await AgentScenario.objects.get(id=int(id))
     if scenario is None:
         return {"error": f"Сценарий {id} не найден"}
@@ -223,10 +298,148 @@ async def scenario_get(id: int) -> dict[str, Any]:
 
 
 @tool(
+    name="scenario_models",
+    description=(
+        "Показать доступные модели (по тарифу и свои), отфильтрованные и отсортированные под режим анализа "
+        "(include_media=true для текста+медиа, false для только текста), с рекомендуемой моделью и "
+        "предупреждением об ограничениях, если медиа поддерживается не полностью."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "include_media": {
+                "type": "boolean",
+                "description": "Нужен ли анализ изображений и видео (по умолчанию true)",
+            },
+        },
+        "required": [],
+    },
+    required_permission="analysis.scenario.view",
+)
+async def scenario_models(include_media: bool = True) -> dict[str, Any]:
+    from app.services.ai.scenario_models import load_workspace_scenario_models, select_models_for_scenario
+
+    user_id, plan = await _actor_model_context()
+    models = await load_workspace_scenario_models(user_id=user_id, tenant_plan=plan)
+    selection = select_models_for_scenario(models, include_media=bool(include_media))
+    return {
+        "include_media": bool(include_media),
+        "recommended_model_id": selection["recommended_model_id"],
+        "limitation_note": selection["limitation_note"],
+        "models": [
+            {
+                "id": m["id"],
+                "name": m["name"],
+                "provider_name": m["provider_name"],
+                "source_label": m["source_label"],
+                "capability_label": m["capability_label"],
+                "media_tier": m["media_tier"],
+            }
+            for m in selection["models"]
+        ],
+    }
+
+
+@tool(
+    name="scenario_match",
+    description=(
+        "Подобрать похожий существующий сценарий или шаблон под цель пользователя для задачи. "
+        "Возвращает подходящие сценарии (для повторного использования или клонирования с уточнениями), "
+        "подходящие шаблоны и рекомендуемое действие (reuse / clone_and_adapt / create_new)."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "goal": {"type": "string", "description": "Цель задачи или анализа своими словами"},
+            "task_type": {
+                "type": "string",
+                "enum": ["social", "mail", "documents", "general"],
+                "description": "Предполагаемый тип задачи (если известен)",
+            },
+            "include_media": {"type": "boolean", "description": "Нужен ли анализ медиафайлов"},
+        },
+        "required": ["goal"],
+    },
+    required_permission="analysis.scenario.view",
+)
+async def scenario_match(
+    goal: str,
+    task_type: Optional[str] = None,
+    include_media: Optional[bool] = None,
+) -> dict[str, Any]:
+    from app.models import AgentScenario
+    from app.services.ai.scenario_templates import list_templates
+
+    norm_task_type = ScenarioTaskType.normalize(task_type, default="") if task_type else ""
+    tokens = {tok[:5] for tok in re.findall(r"[a-zа-яё0-9]{3,}", (goal or "").casefold())}
+
+    rows = await AgentScenario.objects.filter(is_active=True).order_by(AgentScenario.name)
+    scored: list[dict[str, Any]] = []
+    for row in rows:
+        brief = _brief(row)
+        if norm_task_type and brief["task_type"] != norm_task_type:
+            continue
+        haystack = " ".join(
+            [
+                brief["name"],
+                brief["description"],
+                " ".join(brief["analysis_types"]),
+                (getattr(row, "base_prompt", None) or "")[:300],
+            ]
+        ).casefold()
+        row_tokens = {tok[:5] for tok in re.findall(r"[a-zа-яё0-9]{3,}", haystack)}
+        overlap = tokens & row_tokens
+        score = len(overlap)
+        if norm_task_type and brief["task_type"] == norm_task_type:
+            score += 1
+        if include_media is not None and brief["include_media"] == include_media:
+            score += 1
+        if score > 0 or not tokens:
+            scored.append(
+                {
+                    **brief,
+                    "score": score,
+                    "match_reason": (
+                        f"Совпадают смыслы ({len(overlap)}) и тип задачи «{brief['task_type_label']}»"
+                        if overlap
+                        else f"Подходит по группе «{brief['task_type_label']}»"
+                    ),
+                }
+            )
+
+    scored.sort(key=lambda item: (item["score"], item["id"]), reverse=True)
+    top_matches = scored[:5]
+
+    template_candidates = []
+    for tpl in list_templates():
+        if norm_task_type and tpl["task_type"] != norm_task_type:
+            continue
+        haystack = f"{tpl['name']} {tpl['description']} {' '.join(tpl['analysis_types'])}".casefold()
+        tpl_tokens = {tok[:5] for tok in re.findall(r"[a-zа-яё0-9]{3,}", haystack)}
+        t_score = len(tokens & tpl_tokens) + (1 if norm_task_type and tpl["task_type"] == norm_task_type else 0)
+        template_candidates.append({**tpl, "score": t_score})
+    template_candidates.sort(key=lambda item: item["score"], reverse=True)
+
+    best_score = top_matches[0]["score"] if top_matches else 0
+    if best_score >= 3:
+        action = "reuse"
+    elif top_matches:
+        action = "clone_and_adapt"
+    else:
+        action = "create_new"
+
+    return {
+        "recommended_action": action,
+        "matches": top_matches,
+        "template_matches": template_candidates[:3],
+    }
+
+
+@tool(
     name="scenario_templates",
     description=(
-        "Показать готовые шаблоны сценариев: ключ, название, описание, какие типы контента и анализа "
-        "собирают. Возьми подходящий шаблон, если он есть, — не изобретай поля заново."
+        "Показать готовые шаблоны сценариев для разных типов задач: ключ, название, описание, группа task_type, "
+        "типы контента и анализа. Возьми подходящий шаблон, если он есть."
     ),
     parameters={"type": "object", "properties": {}, "required": []},
     required_permission="analysis.scenario.view",
@@ -240,19 +453,24 @@ async def scenario_templates() -> dict[str, Any]:
 @tool(
     name="scenario_suggest_prompt",
     description=(
-        "Написать текст промпта анализа по описанию задачи владельца на его языке. "
-        "Возвращает готовый base_prompt; если модель недоступна — подсказку, что написать вручную."
+        "Сформировать текст промпта анализа по описанию задачи, типу задачи и опциям. "
+        "Возвращает готовый base_prompt (с fallback на структурированный шаблон, если модель недоступна)."
     ),
     parameters={
         "type": "object",
         "properties": {
             "description": {"type": "string", "description": "Задача своими словами: что анализировать и зачем"},
+            "task_type": {
+                "type": "string",
+                "enum": ["social", "mail", "documents", "general"],
+                "description": "Тип задачи (по умолчанию social)",
+            },
         },
         "required": ["description"],
     },
     required_permission="analysis.scenario.view",
 )
-async def scenario_suggest_prompt(description: str) -> dict[str, Any]:
+async def scenario_suggest_prompt(description: str, task_type: str = "social") -> dict[str, Any]:
     from app.services.ai.scenario_builder import ScenarioBuilder
     from app.services.ai.scenario_prompt_suggest import suggest_base_prompt
 
@@ -262,9 +480,6 @@ async def scenario_suggest_prompt(description: str) -> dict[str, Any]:
             "ok": False,
             "message": "Модель сейчас недоступна — предложи владельцу написать промпт вручную.",
         }
-    # The prompt body is not returned: the next step needs its validity, and
-    # sending thousands of characters made the model narrate its own work
-    # («сгенерирую… проверяю…») instead of showing the result once.
     return {
         "ok": True,
         "unknown_variables": ScenarioBuilder.unknown_variables(prompt),
@@ -309,9 +524,9 @@ async def scenario_validate_prompt(prompt: str) -> dict[str, Any]:
 @tool(
     name="scenario_create",
     description=(
-        "Создать сценарий анализа. Два пути: из шаблона (template_key из scenario_templates, любые "
-        "поля можно переопределить) или с нуля (name + analysis_types + base_prompt). "
-        "Требует подтверждения владельца — сначала покажи ему превью, что получится."
+        "Создать сценарий с нуля или из шаблона (template_key) для любого типа задачи (social, mail, documents, general). "
+        "Если base_prompt не передан, итоговый промпт автоматически собирается по названию, описанию и параметрам. "
+        "Требует подтверждения владельца — сначала покажи понятное превью."
     ),
     confirm=True,
     required_permission="analysis.scenario.create",
@@ -319,46 +534,61 @@ async def scenario_validate_prompt(prompt: str) -> dict[str, Any]:
         "type": "object",
         "properties": {
             "name": {"type": "string", "description": "Название сценария"},
+            "task_type": {
+                "type": "string",
+                "enum": ["social", "mail", "documents", "general"],
+                "description": "Группа задачи (social, mail, documents, general)",
+            },
             "template_key": {
                 "type": "string",
                 "description": "Ключ шаблона из scenario_templates; поля шаблона можно переопределить",
             },
-            "description": {"type": "string", "description": "Что сценарий делает, одной фразой"},
+            "description": {"type": "string", "description": "Для каких задач подходит сценарий"},
+            "include_media": {
+                "type": "boolean",
+                "description": "Анализировать ли изображения и видео (true) или только текст (false)",
+            },
+            "thinking_effort": {
+                "type": "string",
+                "enum": ["low", "medium", "high"],
+                "description": "Глубина размышлений модели: low (быстрый), medium (сбалансированный), high (глубокий)",
+            },
+            "llm_model_id": {
+                "type": "integer",
+                "description": "ID одной выбранной модели из scenario_models (если не указан — подбирается лучшая)",
+            },
             "content_types": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": (
-                    "Какие форматы умеет анализировать: text, image, video, audio "
-                    "(legacy posts/comments/videos тоже принимаются)"
-                ),
+                "description": "Совместимый список медиа (text, image, video); обычно задаётся через include_media",
             },
             "analysis_types": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": (
-                    "Какие метрики считать: sentiment, keywords, topics, toxicity, engagement, "
-                    "demographics, competitor, brand_mentions, trends, viral_detection, influencer, "
-                    "intent, hashtag_analysis"
-                ),
+                "description": "Направления анализа (актуально для task_type=social)",
             },
             "scope": {
                 "type": "object",
-                "description": "Параметры анализа по типам; если не заданы — генерируются по analysis_types",
+                "description": "Параметры анализа для social; если не заданы — генерируются по analysis_types",
             },
-            "base_prompt": {"type": "string", "description": "Основной промпт анализа"},
+            "base_prompt": {
+                "type": "string",
+                "description": "Необязательный промпт; если пуст — формируется автоматически по настройкам",
+            },
             "summary_prompt": {"type": "string", "description": "Промпт итоговой сводки (необязательно)"},
-            "media_overrides": {
-                "type": "object",
-                "description": 'Промпты для отдельных типов медиа: {"image": "...", "video": "..."}',
-            },
+            "media_overrides": {"type": "object", "description": "Переопределения по медиа (необязательно)"},
         },
         "required": ["name"],
     },
 )
 async def scenario_create(
     name: str,
+    task_type: Optional[str] = None,
     template_key: Optional[str] = None,
     description: Optional[str] = None,
+    include_media: Optional[bool] = None,
+    thinking_effort: Optional[str] = None,
+    llm_model_id: Optional[int] = None,
     content_types: Optional[list[str]] = None,
     analysis_types: Optional[list[str]] = None,
     scope: Optional[dict[str, Any]] = None,
@@ -367,11 +597,16 @@ async def scenario_create(
     media_overrides: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     from app.services.ai.scenario import PlanLimitError, scenario_service
-    from app.services.ai.scenario_schema import ScenarioSchemaError
+    from app.services.ai.scenario_builder import ScenarioBuilder
+    from app.services.ai.scenario_prompt_composer import compose_scenario_prompt
 
     overrides: dict[str, Any] = {"name": name}
     for field, value in (
+        ("task_type", task_type),
         ("description", description),
+        ("include_media", include_media),
+        ("thinking_effort", thinking_effort),
+        ("llm_model_id", llm_model_id),
         ("content_types", content_types),
         ("analysis_types", analysis_types),
         ("scope", scope),
@@ -386,39 +621,75 @@ async def scenario_create(
         if template_key:
             from app.services.ai.scenario_templates import expand_template
 
-            draft = expand_template(template_key, overrides)
+            tpl_overrides = {k: v for k, v in overrides.items() if k not in {"include_media", "llm_model_id"}}
+            if include_media is not None:
+                tpl_overrides["content_types"] = ScenarioBuilder.content_types_for_media(bool(include_media))
+            draft = expand_template(template_key, tpl_overrides)
+            if llm_model_id is not None:
+                draft.text_llm_model_id = llm_model_id
         else:
             draft = _draft_from_fields(overrides)
     except ValueError as e:
         return {"error": str(e)}
 
-    if not draft.analysis_types:
-        return {"error": "Нужно выбрать хотя бы один тип анализа"}
-    if not (draft.base_prompt or "").strip():
-        return {"error": "Нужен основной промпт анализа (base_prompt)"}
+    if not draft.name.strip():
+        return {"error": "Нужно название сценария"}
+
+    eff_media = draft.include_media
+    try:
+        text_id, image_id, video_id, model_limitation = await _resolve_model_for_tool(
+            include_media=eff_media,
+            requested_model_id=draft.llm_model_id,
+        )
+    except ValueError as e:
+        return {"error": str(e)}
+
+    draft.text_llm_model_id = text_id
+    draft.image_llm_model_id = image_id
+    draft.video_llm_model_id = video_id
+    draft.llm_strategy = ThinkingEffort(draft.thinking_effort).to_llm_strategy(eff_media)
+
+    if not (draft.base_prompt or "").strip() or "{text}" not in (draft.base_prompt or ""):
+        draft.base_prompt, _ = await compose_scenario_prompt(
+            name=draft.name,
+            description=draft.description,
+            task_type=draft.task_type,
+            user_prompt=draft.base_prompt,
+            analysis_types=draft.analysis_types,
+            include_media=eff_media,
+            thinking_effort=draft.thinking_effort,
+            selected_model_id=text_id,
+        )
+
+    from app.services.ai.scenario_schema import ScenarioSchemaError
 
     try:
         scenario = await scenario_service.create_scenario(
             name=draft.name,
             description=draft.description,
+            task_type=draft.task_type,
+            thinking_effort=draft.thinking_effort,
             analysis_types=draft.analysis_types,
             content_types=draft.content_types,
             scope=draft.scope,
             base_prompt=draft.base_prompt,
             media_overrides=draft.media_overrides,
             summary_prompt=draft.summary_prompt,
-            max_tokens=draft.max_tokens,
+            is_default=False,
+            max_tokens=None,
+            llm_strategy=draft.llm_strategy,
+            text_llm_model_id=draft.text_llm_model_id,
+            image_llm_model_id=draft.image_llm_model_id,
+            video_llm_model_id=draft.video_llm_model_id,
         )
     except (PlanLimitError, ScenarioSchemaError) as e:
         return {"error": str(e)}
 
     await _save_preferences(draft)
-
-    # Short form only: a preview the owner actually asked to see (name, what it
-    # analyses), not every stored prompt and scope the owner did not request.
     return {
         "status": "created",
         "scenario": _brief(scenario),
+        "model_limitation": model_limitation,
         "unknown_variables": _unknown_variables(draft),
         "warnings": _prompt_warnings(draft),
     }
@@ -427,8 +698,8 @@ async def scenario_create(
 @tool(
     name="scenario_update",
     description=(
-        "Изменить поля сценария по id — частичное обновление, перечисленные поля только заменяются. "
-        "scope сливается с текущим по типам анализа. Требует подтверждения владельца."
+        "Изменить поля сценария по id — частичное обновление (name, description, task_type, thinking_effort, "
+        "include_media, llm_model_id, analysis_types, scope, base_prompt, is_active). Требует подтверждения владельца."
     ),
     confirm=True,
     required_permission="analysis.scenario.update",
@@ -439,8 +710,9 @@ async def scenario_create(
             "changes": {
                 "type": "object",
                 "description": (
-                    "Поля для изменения: name, description, content_types, analysis_types, "
-                    "scope, base_prompt, summary_prompt, media_overrides, is_active, is_default, max_tokens"
+                    "Поля для изменения: name, description, task_type, thinking_effort, include_media, "
+                    "llm_model_id, content_types, analysis_types, scope, base_prompt, summary_prompt, "
+                    "media_overrides, is_active"
                 ),
             },
         },
@@ -468,8 +740,6 @@ async def scenario_update(id: int, changes: dict[str, Any]) -> dict[str, Any]:
 
     draft = ScenarioBuilder.draft_from_scenario(scenario)
     if "scope" in checked:
-        # Editing must not drop parameters the new set does not mention — the
-        # same merge the wizard performs on save.
         merged = {**(scenario.scope or {})}
         for analysis_type, config in (checked.pop("scope") or {}).items():
             merged[analysis_type] = {**(merged.get(analysis_type) or {}), **config}
@@ -478,10 +748,43 @@ async def scenario_update(id: int, changes: dict[str, Any]) -> dict[str, Any]:
         except ValueError as e:
             return {"error": str(e)}
         checked["scope"] = merged
+
+    requested_model_id = checked.pop("llm_model_id", None)
+    model_changed = (
+        requested_model_id is not None
+        or "include_media" in changes
+        or "content_types" in checked
+        or "text_llm_model_id" in checked
+    )
     for field, value in checked.items():
         setattr(draft, field, value)
-    draft.scope = ScenarioBuilder.sanitize_scope(draft.scope or {}, draft.analysis_types or [])
 
+    if draft.task_type != "social":
+        draft.analysis_types = []
+        draft.scope = {}
+    else:
+        draft.scope = ScenarioBuilder.sanitize_scope(draft.scope or {}, draft.analysis_types or [])
+
+    model_limitation = None
+    if model_changed:
+        target_model_id = (
+            requested_model_id
+            if requested_model_id is not None
+            else (checked.get("text_llm_model_id") or draft.llm_model_id)
+        )
+        try:
+            text_id, image_id, video_id, model_limitation = await _resolve_model_for_tool(
+                include_media=draft.include_media,
+                requested_model_id=target_model_id,
+                wired_model_id=draft.llm_model_id,
+            )
+        except ValueError as e:
+            return {"error": str(e)}
+        draft.text_llm_model_id = text_id
+        draft.image_llm_model_id = image_id
+        draft.video_llm_model_id = video_id
+
+    draft.llm_strategy = ThinkingEffort(draft.thinking_effort).to_llm_strategy(draft.include_media)
     unknown_vars = _unknown_variables(draft)
 
     from app.services.ai.scenario_schema import ScenarioSchemaError, validate_scenario_values
@@ -493,13 +796,12 @@ async def scenario_update(id: int, changes: dict[str, Any]) -> dict[str, Any]:
     except ScenarioSchemaError as error:
         return {"error": str(error)}
 
-    if draft.is_default:
-        await AgentScenario.objects.filter(tenant_id=scenario.tenant_id, id__ne=scenario.id).update(is_default=False)
-
     await AgentScenario.objects.update_by_id(
         scenario.id,
         name=draft.name,
         description=draft.description,
+        task_type=draft.task_type,
+        thinking_effort=draft.thinking_effort,
         content_types=draft.content_types,
         analysis_types=draft.analysis_types,
         scope=draft.scope,
@@ -507,8 +809,10 @@ async def scenario_update(id: int, changes: dict[str, Any]) -> dict[str, Any]:
         media_overrides=draft.media_overrides,
         summary_prompt=draft.summary_prompt,
         is_active=draft.is_active,
-        is_default=draft.is_default,
-        max_tokens=draft.max_tokens,
+        llm_strategy=draft.llm_strategy,
+        text_llm_model_id=draft.text_llm_model_id,
+        image_llm_model_id=draft.image_llm_model_id,
+        video_llm_model_id=draft.video_llm_model_id,
     )
 
     await _save_preferences(draft)
@@ -516,6 +820,7 @@ async def scenario_update(id: int, changes: dict[str, Any]) -> dict[str, Any]:
     return {
         "status": "updated",
         "scenario": _full(stored),
+        "model_limitation": model_limitation,
         "unknown_variables": unknown_vars,
         "warnings": _prompt_warnings(draft),
     }
@@ -524,7 +829,8 @@ async def scenario_update(id: int, changes: dict[str, Any]) -> dict[str, Any]:
 @tool(
     name="scenario_clone",
     description=(
-        "Создать копию сценария по id под новым именем, при желании изменив часть полей в копии. "
+        "Создать копию сценария по id под новым именем, при желании изменив часть полей в копии "
+        "(task_type, thinking_effort, include_media, llm_model_id, description, base_prompt, analysis_types). "
         "Оригинал не меняется. Требует подтверждения владельца."
     ),
     confirm=True,
@@ -546,6 +852,7 @@ async def scenario_clone(source_id: int, new_name: str, changes: Optional[dict[s
     from app.models import AgentScenario
     from app.services.ai.scenario import PlanLimitError, scenario_service
     from app.services.ai.scenario_builder import ScenarioBuilder
+    from app.services.ai.scenario_prompt_composer import compose_scenario_prompt
     from app.services.ai.scenario_schema import ScenarioSchemaError
 
     source = await AgentScenario.objects.get(id=int(source_id))
@@ -562,27 +869,66 @@ async def scenario_clone(source_id: int, new_name: str, changes: Optional[dict[s
     except ValueError as e:
         return {"error": str(e)}
 
-    # A copy is a new row, so it cannot inherit the source's default flag —
-    # two defaults in one workspace is a state the list page cannot show.
+    requested_model_id = checked.pop("llm_model_id", None)
     for field, value in checked.items():
-        if field == "is_default":
-            continue
         setattr(draft, field, value)
     draft.name = new_name.strip()[:255]
     draft.is_default = False
-    draft.scope = ScenarioBuilder.sanitize_scope(draft.scope or {}, draft.analysis_types or [])
+    if draft.task_type != "social":
+        draft.analysis_types = []
+        draft.scope = {}
+    else:
+        draft.scope = ScenarioBuilder.sanitize_scope(draft.scope or {}, draft.analysis_types or [])
+
+    model_limitation = None
+    if requested_model_id is not None or (changes and ("include_media" in changes or "content_types" in checked)):
+        try:
+            text_id, image_id, video_id, model_limitation = await _resolve_model_for_tool(
+                include_media=draft.include_media,
+                requested_model_id=requested_model_id or draft.llm_model_id,
+                wired_model_id=draft.llm_model_id,
+            )
+            draft.text_llm_model_id = text_id
+            draft.image_llm_model_id = image_id
+            draft.video_llm_model_id = video_id
+        except ValueError as e:
+            return {"error": str(e)}
+
+    draft.llm_strategy = ThinkingEffort(draft.thinking_effort).to_llm_strategy(draft.include_media)
+    if (
+        changes
+        and "base_prompt" not in changes
+        and ("description" in changes or "task_type" in changes or "analysis_types" in changes)
+    ):
+        draft.base_prompt, _ = await compose_scenario_prompt(
+            name=draft.name,
+            description=draft.description,
+            task_type=draft.task_type,
+            user_prompt=None,
+            analysis_types=draft.analysis_types,
+            include_media=draft.include_media,
+            thinking_effort=draft.thinking_effort,
+            selected_model_id=draft.llm_model_id,
+        )
 
     try:
         clone = await scenario_service.create_scenario(
             name=draft.name,
             description=draft.description,
+            task_type=draft.task_type,
+            thinking_effort=draft.thinking_effort,
             analysis_types=draft.analysis_types,
             content_types=draft.content_types,
             scope=draft.scope,
             base_prompt=draft.base_prompt,
             media_overrides=draft.media_overrides,
             summary_prompt=draft.summary_prompt,
-            max_tokens=draft.max_tokens,
+            is_default=False,
+            max_tokens=None,
+            llm_strategy=draft.llm_strategy,
+            text_llm_model_id=draft.text_llm_model_id,
+            image_llm_model_id=draft.image_llm_model_id,
+            video_llm_model_id=draft.video_llm_model_id,
             output_schema=deepcopy(source.output_schema),
         )
     except (PlanLimitError, ScenarioSchemaError) as e:
@@ -592,6 +938,7 @@ async def scenario_clone(source_id: int, new_name: str, changes: Optional[dict[s
         "status": "cloned",
         "source_id": source.id,
         "scenario": _full(clone),
+        "model_limitation": model_limitation,
         "unknown_variables": _unknown_variables(draft),
         "warnings": _prompt_warnings(draft),
     }
@@ -619,8 +966,6 @@ async def scenario_delete(id: int) -> dict[str, Any]:
     if scenario is None:
         return {"error": f"Сценарий {id} не найден"}
 
-    # The FK is ON DELETE SET NULL, so the tasks survive but lose their lens.
-    # Saying so is the difference between an expected and a surprising result.
     affected = await AgentTask.objects.filter(agent_scenario_id=scenario.id).count()
     deleted = await AgentScenario.objects.delete(id=scenario.id)
     if not deleted:

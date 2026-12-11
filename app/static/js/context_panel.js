@@ -99,6 +99,19 @@
         const idInput = dock.querySelector('[data-dock-input-id]');
         const boundaryInput = dock.querySelector('[data-dock-input-boundary]');
         const conversationInput = dock.querySelector('[data-dock-input-conversation]');
+        const draftInput = dock.querySelector('[data-dock-input-draft]');
+
+        function readLiveDraftProvider() {
+            if (typeof window === 'undefined' || typeof window.__chatDockDraftContextProvider !== 'function') {
+                return null;
+            }
+            try {
+                const provided = window.__chatDockDraftContextProvider();
+                return provided && typeof provided === 'object' ? provided : null;
+            } catch (_) {
+                return null;
+            }
+        }
 
         function readSectionDefaults() {
             const script = dock.querySelector('[data-dock-section-defaults]');
@@ -200,6 +213,7 @@
             if (idInput) idInput.value = cId;
             if (boundaryInput) boundaryInput.value = boundary;
             if (conversationInput) conversationInput.value = taskConversationValue(readPageDockData());
+            if (draftInput) draftInput.value = (!ctx?.cleared && ctx && typeof ctx.draftText === 'string') ? ctx.draftText : '';
 
             if (chipEl) {
                 chipEl.hidden = Boolean(ctx && ctx.cleared);
@@ -240,12 +254,16 @@
 
         function detectPageContext(trigger) {
             const pageData = readPageDockData();
+            const liveDraft = readLiveDraftProvider();
             const source = trigger?.hasAttribute('data-context-id')
                 ? trigger
                 : document.querySelector('[data-object-context], [data-evidence-trigger][data-evidence-context-id]');
-            const defaultSuggestions = (pageData && Array.isArray(pageData.suggestions) && pageData.suggestions.length)
-                ? pageData.suggestions
-                : readSectionDefaults();
+            const defaultSuggestions = (liveDraft && Array.isArray(liveDraft.suggestions) && liveDraft.suggestions.length)
+                ? liveDraft.suggestions
+                : ((pageData && Array.isArray(pageData.suggestions) && pageData.suggestions.length)
+                    ? pageData.suggestions
+                    : readSectionDefaults());
+            const draftText = liveDraft && typeof liveDraft.draftText === 'string' ? liveDraft.draftText : '';
             if (source) {
                 const rawType = source.getAttribute('data-context-type') || source.getAttribute('data-evidence-context-type') || '';
                 const rawId = source.getAttribute('data-context-id') || source.getAttribute('data-evidence-context-id') || '';
@@ -253,8 +271,9 @@
                     contextType: rawType || (pageData?.context_type || ''),
                     contextId: rawId || (pageData?.context_id || ''),
                     boundary: source.getAttribute('data-boundary') || source.getAttribute('data-evidence-boundary') || pageData?.boundary || 'cloud',
-                    title: source.getAttribute('data-context-title') || source.getAttribute('data-evidence-title') || pageData?.title || document.getElementById('page-heading')?.textContent?.trim() || 'Объект',
-                    summary: source.getAttribute('data-context-summary') || pageData?.summary || '',
+                    title: (liveDraft && liveDraft.title) || source.getAttribute('data-context-title') || source.getAttribute('data-evidence-title') || pageData?.title || document.getElementById('page-heading')?.textContent?.trim() || 'Объект',
+                    summary: (liveDraft && liveDraft.summary) || source.getAttribute('data-context-summary') || pageData?.summary || '',
+                    draftText: draftText,
                     suggestions: defaultSuggestions,
                 };
             }
@@ -262,8 +281,9 @@
                 contextType: pageData?.context_type || 'page',
                 contextId: pageData?.context_id || '',
                 boundary: pageData?.boundary || 'cloud',
-                title: pageData?.title || document.getElementById('page-heading')?.textContent?.trim() || 'Текущая страница',
-                summary: pageData?.summary || '',
+                title: (liveDraft && liveDraft.title) || pageData?.title || document.getElementById('page-heading')?.textContent?.trim() || 'Текущая страница',
+                summary: (liveDraft && liveDraft.summary) || pageData?.summary || '',
+                draftText: draftText,
                 suggestions: defaultSuggestions,
             };
         }
@@ -287,6 +307,12 @@
             const loadingBubble = appendDockBubble('assistant', 'Агент готовит ответ…');
 
             try {
+                if (draftInput && chipEl && !chipEl.hidden) {
+                    const freshDraft = readLiveDraftProvider();
+                    if (freshDraft && typeof freshDraft.draftText === 'string') {
+                        draftInput.value = freshDraft.draftText;
+                    }
+                }
                 const body = new FormData(formEl);
                 body.set('text', text);
                 if (!typeInput?.value || !idInput?.value) {
@@ -295,6 +321,7 @@
                     body.set('boundary', 'cloud');
                 }
                 if (!conversationInput?.value) body.delete('conversation');
+                if (!draftInput?.value) body.delete('draft_context');
                 const response = await fetch(formEl.getAttribute('action') || '/web/chat', {
                     method: 'POST',
                     body: body,

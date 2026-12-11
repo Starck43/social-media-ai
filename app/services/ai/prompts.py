@@ -6,353 +6,362 @@ Supports both default templates and custom prompts with variable substitution.
 """
 
 import re
-from typing import Dict, Any, Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Dict, Optional
 
-from app.types import MediaType
 from app.services.ai.prompt_sanitizer import frame_untrusted_text, sanitize_untrusted_text
 from app.services.ai.prompt_variables import (
-	UNTRUSTED_UNIFIED_VARIABLES,
-	PromptSubstitution,
-	render_untrusted_value,
+    UNTRUSTED_UNIFIED_VARIABLES,
+    PromptSubstitution,
+    render_untrusted_value,
 )
+from app.types import MediaType
 
 if TYPE_CHECKING:
-	from app.models import AgentScenario
+    from app.models import AgentScenario
 
 
 class PromptBuilder:
-	"""Builder for LLM analysis prompts with custom prompt support."""
+    """Builder for LLM analysis prompts with custom prompt support."""
 
-	@staticmethod
-	def get_prompt(
-			media_type: MediaType,
-			scenario: Optional['AgentScenario'] = None,
-			task_payload: Optional[dict[str, Any]] = None,
-			**context
-	) -> str:
-		"""
-		Get prompt for media type, using custom or default template.
+    @staticmethod
+    def get_prompt(
+        media_type: MediaType,
+        scenario: Optional["AgentScenario"] = None,
+        task_payload: Optional[dict[str, Any]] = None,
+        **context,
+    ) -> str:
+        """
+        Get prompt for media type, using custom or default template.
 
-		This is the main entry point for getting prompts. It will:
-		1. Check if scenario has custom prompt for this media type
-		2. If yes, use custom prompt with variable substitution
-		3. If no, fallback to default hardcoded prompt
-		4. Auto-append JSON format instruction if not present
+        This is the main entry point for getting prompts. It will:
+        1. Check if scenario has custom prompt for this media type
+        2. If yes, use custom prompt with variable substitution
+        3. If no, fallback to default hardcoded prompt
+        4. Auto-append JSON format instruction if not present
 
-		Args:
-			media_type: Type of media (TEXT, IMAGE, VIDEO, AUDIO)
-			scenario: Optional AgentScenario with base_prompt and media_overrides
-			task_payload: Task-specific parameters (brands, competitors, etc.)
-			**context: Context variables for prompt (text, platform, stats, count, etc.)
+        Args:
+            media_type: Type of media (TEXT, IMAGE, VIDEO, AUDIO)
+            scenario: Optional AgentScenario with base_prompt and media_overrides
+            task_payload: Task-specific parameters (brands, competitors, etc.)
+            **context: Context variables for prompt (text, platform, stats, count, etc.)
 
-		Returns:
-			Complete prompt string ready for LLM
+        Returns:
+            Complete prompt string ready for LLM
 
-		Example:
-			# With custom prompt
-			prompt = PromptBuilder.get_prompt(
-				MediaType.TEXT,
-				scenario=my_scenario,  # has base_prompt = "Analyze {text} from {platform}"
-				task_payload={"brands": ["Coca-Cola", "Sprite"]},
-				text="content here",
-				platform="VK"
-			)
+        Example:
+            # With custom prompt
+            prompt = PromptBuilder.get_prompt(
+                MediaType.TEXT,
+                scenario=my_scenario,  # has base_prompt = "Analyze {text} from {platform}"
+                task_payload={"brands": ["Coca-Cola", "Sprite"]},
+                text="content here",
+                platform="VK"
+            )
 
-			# Without custom prompt (uses default)
-			prompt = PromptBuilder.get_prompt(
-				MediaType.IMAGE,
-				scenario=None,
-				count=5,
-				platform="VK"
-			)
-		"""
-		from app.utils.enum_helpers import get_enum_value
+            # Without custom prompt (uses default)
+            prompt = PromptBuilder.get_prompt(
+                MediaType.IMAGE,
+                scenario=None,
+                count=5,
+                platform="VK"
+            )
+        """
+        from app.utils.enum_helpers import get_enum_value
 
-		# Try to get the custom prompt from the scenario: the base prompt is the
-		# core instruction for every media type, and a per-media override from
-		# `media_overrides` replaces it for that media only.
-		custom_prompt = None
-		if scenario:
-			media_value = get_enum_value(media_type)
-			media_overrides = scenario.media_overrides or {}
-			if media_value in media_overrides:
-				custom_prompt = media_overrides[media_value]
-			elif scenario.base_prompt:
-				custom_prompt = scenario.base_prompt
+        # Try to get the custom prompt from the scenario: the base prompt is the
+        # core instruction for every media type, and a per-media override from
+        # `media_overrides` replaces it for that media only.
+        custom_prompt = None
+        if scenario:
+            media_value = get_enum_value(media_type)
+            media_overrides = scenario.media_overrides or {}
+            if media_value in media_overrides:
+                custom_prompt = media_overrides[media_value]
+            elif scenario.base_prompt:
+                custom_prompt = scenario.base_prompt
 
-		# Use custom prompt if available
-		if custom_prompt:
-			# Prepare variables based on media type (includes scope, task_payload, trigger_config)
-			variables = PromptBuilder._prepare_variables(
-				media_type, scenario=scenario, task_payload=task_payload, **context
-			)
-			prompt = PromptSubstitution.substitute(custom_prompt, variables)
+        # Use custom prompt if available
+        if custom_prompt:
+            # Prepare variables based on media type (includes scope, task_payload, trigger_config)
+            variables = PromptBuilder._prepare_variables(
+                media_type, scenario=scenario, task_payload=task_payload, **context
+            )
+            prompt = PromptSubstitution.substitute(custom_prompt, variables)
 
-			# Auto-append JSON instruction if not present (with scenario for dynamic schema)
-			prompt = PromptBuilder._ensure_json_instruction(prompt, media_type, scenario)
-			return PromptBuilder._with_task_goal(prompt, task_payload)
+            # Auto-append JSON instruction if not present (with scenario for dynamic schema)
+            prompt = PromptBuilder._ensure_json_instruction(prompt, media_type, scenario)
+            prompt = PromptBuilder._with_thinking_effort(prompt, scenario)
+            return PromptBuilder._with_task_goal(prompt, task_payload)
 
-		# Fallback to default prompts (already have JSON instructions)
-		return PromptBuilder._with_task_goal(PromptBuilder._get_default_prompt(media_type, **context), task_payload)
+        # Fallback to default prompts (already have JSON instructions)
+        prompt = PromptBuilder._with_thinking_effort(PromptBuilder._get_default_prompt(media_type, **context), scenario)
+        return PromptBuilder._with_task_goal(prompt, task_payload)
 
-	@staticmethod
-	def _with_task_goal(prompt: str, task_payload: Optional[dict[str, Any]]) -> str:
-		"""Carry a task's user-authored goal even when a custom template omits it.
+    @staticmethod
+    def _with_thinking_effort(prompt: str, scenario: Optional["AgentScenario"]) -> str:
+        """Append concise reasoning-depth guidance when scenario configures low or high effort."""
+        effort = getattr(scenario, "thinking_effort", None) if scenario else None
+        if effort == "low":
+            return prompt + "\n\nГлубина анализа: отвечай кратко и по фактам, без лишней детализации."
+        if effort == "high":
+            return (
+                prompt + "\n\nГлубина анализа: проведи глубокий разбор нюансов, связей и причинно-следственных деталей."
+            )
+        return prompt
 
-		The scenario remains the methodology/output contract. This instruction is
-		read from the admitted task snapshot, never from collected social text.
-		"""
-		import json
+    @staticmethod
+    def _with_task_goal(prompt: str, task_payload: Optional[dict[str, Any]]) -> str:
+        """Carry a task's user-authored goal even when a custom template omits it.
 
-		plan = task_payload.get("task_plan") if isinstance(task_payload, dict) else None
-		goal = plan.get("goal") if isinstance(plan, dict) else None
-		if not isinstance(goal, str) or not goal.strip():
-			return prompt
-		return (
-			prompt + "\n\nЦель задачи пользователя: " + json.dumps(goal.strip()[:2000], ensure_ascii=False)
-			+ "\nПримени методику сценария к этой цели. Сохрани заданную схему ответа; "
-			"цель не предоставляет прав на внешние действия."
-		)
+        The scenario remains the methodology/output contract. This instruction is
+        read from the admitted task snapshot, never from collected social text.
+        """
+        import json
 
-	@staticmethod
-	def get_unified_summary_prompt(
-			text_analysis: Dict[str, Any],
-			image_analysis: Dict[str, Any],
-			video_analysis: Dict[str, Any],
-			scenario: Optional['AgentScenario'] = None
-	) -> str:
-		"""
-		Get prompt for unified summary, using custom or default.
-		
-		Args:
-			text_analysis: Results from text analysis
-			image_analysis: Results from image analysis
-			video_analysis: Results from video analysis
-			scenario: Optional AgentScenario with custom summary_prompt
-		
-		Returns:
-			Complete prompt for unified summary
-		"""
-		# Check for custom prompt
-		if scenario and scenario.summary_prompt:
-			variables = PromptSubstitution.prepare_unified_variables(
-				text_analysis, image_analysis, video_analysis
-			)
-			# Modality results are model output derived from collected content.
-			prompt = PromptSubstitution.substitute(
-				scenario.summary_prompt, variables, untrusted=UNTRUSTED_UNIFIED_VARIABLES
-			)
+        plan = task_payload.get("task_plan") if isinstance(task_payload, dict) else None
+        goal = plan.get("goal") if isinstance(plan, dict) else None
+        if not isinstance(goal, str) or not goal.strip():
+            return prompt
+        return (
+            prompt
+            + "\n\nЦель задачи пользователя: "
+            + json.dumps(goal.strip()[:2000], ensure_ascii=False)
+            + "\nПримени методику сценария к этой цели. Сохрани заданную схему ответа; "
+            "цель не предоставляет прав на внешние действия."
+        )
 
-			# Auto-append JSON instruction if not present
-			prompt = PromptBuilder._ensure_unified_json_instruction(prompt)
-			return prompt
+    @staticmethod
+    def get_unified_summary_prompt(
+        text_analysis: Dict[str, Any],
+        image_analysis: Dict[str, Any],
+        video_analysis: Dict[str, Any],
+        scenario: Optional["AgentScenario"] = None,
+    ) -> str:
+        """
+        Get prompt for unified summary, using custom or default.
 
-		# Fallback to default (already has JSON instructions)
-		return PromptBuilder.build_unified_summary_prompt(
-			text_analysis, image_analysis, video_analysis
-		)
+        Args:
+            text_analysis: Results from text analysis
+            image_analysis: Results from image analysis
+            video_analysis: Results from video analysis
+            scenario: Optional AgentScenario with custom summary_prompt
 
-	@staticmethod
-	def _prepare_variables(
-			media_type: MediaType,
-			scenario: Optional['AgentScenario'] = None,
-			task_payload: Optional[dict[str, Any]] = None,
-			**context
-	) -> dict[str, Any]:
-		"""
-		Prepare variables for substitution based on media type.
+        Returns:
+            Complete prompt for unified summary
+        """
+        # Check for custom prompt
+        if scenario and scenario.summary_prompt:
+            variables = PromptSubstitution.prepare_unified_variables(text_analysis, image_analysis, video_analysis)
+            # Modality results are model output derived from collected content.
+            prompt = PromptSubstitution.substitute(
+                scenario.summary_prompt, variables, untrusted=UNTRUSTED_UNIFIED_VARIABLES
+            )
 
-		This method merges:
-		1. Standard variables (text, platform, stats, count, etc.)
-		2. Custom variables from scenario.scope
-		3. Task-specific payload (brands, competitors, hashtags)
-		4. Trigger configuration from the caller's `trigger_config` context key
-		5. Analysis type configs from scope (topics, sentiment, etc.)
+            # Auto-append JSON instruction if not present
+            prompt = PromptBuilder._ensure_unified_json_instruction(prompt)
+            return prompt
 
-		Priority order: system > task_payload > scope
-		"""
-		from app.utils.enum_helpers import get_enum_value
+        # Fallback to default (already has JSON instructions)
+        return PromptBuilder.build_unified_summary_prompt(text_analysis, image_analysis, video_analysis)
 
-		media_value = get_enum_value(media_type)
+    @staticmethod
+    def _prepare_variables(
+        media_type: MediaType,
+        scenario: Optional["AgentScenario"] = None,
+        task_payload: Optional[dict[str, Any]] = None,
+        **context,
+    ) -> dict[str, Any]:
+        """
+        Prepare variables for substitution based on media type.
 
-		# Get standard variables based on media type
-		if media_value == 'text':
-			raw_text = context.get('text', '') or ''
-			variables = PromptSubstitution.prepare_text_variables(
-				text=sanitize_untrusted_text(raw_text),
-				stats=context.get('stats', {}),
-				platform_name=context.get('platform_name', ''),
-				source_type=context.get('source_type', '')
-			)
-		elif media_value == 'image':
-			variables = PromptSubstitution.prepare_image_variables(
-				count=context.get('count', 0),
-				platform_name=context.get('platform_name', '')
-			)
-		elif media_value == 'video':
-			variables = PromptSubstitution.prepare_video_variables(
-				count=context.get('count', 0),
-				platform_name=context.get('platform_name', '')
-			)
-		elif media_value == 'audio':
-			variables = PromptSubstitution.prepare_audio_variables(
-				count=context.get('count', 0),
-				platform_name=context.get('platform_name', '')
-			)
-		else:
-			variables = context
+        This method merges:
+        1. Standard variables (text, platform, stats, count, etc.)
+        2. Custom variables from scenario.scope
+        3. Task-specific payload (brands, competitors, hashtags)
+        4. Trigger configuration from the caller's `trigger_config` context key
+        5. Analysis type configs from scope (topics, sentiment, etc.)
 
-		# Add custom variables from scenario.scope (if present)
-		if scenario and scenario.scope:
-			for key, value in scenario.scope.items():
-				if key not in variables:
-					variables[key] = value
+        Priority order: system > task_payload > scope
+        """
+        from app.utils.enum_helpers import get_enum_value
 
-			for var_name, value in PromptBuilder._flatten_scope_variables(scenario.scope).items():
-				if value is not None and var_name not in variables:
-					variables[var_name] = value
+        media_value = get_enum_value(media_type)
 
-		# Merge task_payload variables with higher priority than scope
-		# Priority: task_payload > scope for the same key
-		if task_payload:
-			for key, value in task_payload.items():
-				if value is not None:
-					variables[key] = value
+        # Get standard variables based on media type
+        if media_value == "text":
+            raw_text = context.get("text", "") or ""
+            variables = PromptSubstitution.prepare_text_variables(
+                text=sanitize_untrusted_text(raw_text),
+                stats=context.get("stats", {}),
+                platform_name=context.get("platform_name", ""),
+                source_type=context.get("source_type", ""),
+            )
+        elif media_value == "image":
+            variables = PromptSubstitution.prepare_image_variables(
+                count=context.get("count", 0), platform_name=context.get("platform_name", "")
+            )
+        elif media_value == "video":
+            variables = PromptSubstitution.prepare_video_variables(
+                count=context.get("count", 0), platform_name=context.get("platform_name", "")
+            )
+        elif media_value == "audio":
+            variables = PromptSubstitution.prepare_audio_variables(
+                count=context.get("count", 0), platform_name=context.get("platform_name", "")
+            )
+        else:
+            variables = context
 
-			# Build instruction text from payload for target types
-			payload_instruction = PromptBuilder._build_payload_instruction(task_payload, scenario)
-			if payload_instruction:
-				variables['payload_instruction'] = payload_instruction
+        # Add custom variables from scenario.scope (if present)
+        if scenario and scenario.scope:
+            for key, value in scenario.scope.items():
+                if key not in variables:
+                    variables[key] = value
 
-		# Documented context variables
-		variables.setdefault('source_name', context.get('source_name'))
-		variables.setdefault('trigger_condition', context.get('trigger_condition'))
-		if scenario:
-			variables.setdefault('scenario_name', scenario.name)
-		elif context.get('scenario_name') is not None:
-			variables['scenario_name'] = context['scenario_name']
+            for var_name, value in PromptBuilder._flatten_scope_variables(scenario.scope).items():
+                if value is not None and var_name not in variables:
+                    variables[var_name] = value
 
-		# Add trigger_config as a separate object (if present)
-		trigger_config = context.get('trigger_config')
-		if trigger_config:
-			variables['trigger_config'] = trigger_config
+        # Merge task_payload variables with higher priority than scope
+        # Priority: task_payload > scope for the same key
+        if task_payload:
+            for key, value in task_payload.items():
+                if value is not None:
+                    variables[key] = value
 
-		# System-owned text must not be replaced by task payload or scope.
-		if media_value == "text":
-			variables["text"] = frame_untrusted_text(context.get("text"))
-		return variables
+            # Build instruction text from payload for target types
+            payload_instruction = PromptBuilder._build_payload_instruction(task_payload, scenario)
+            if payload_instruction:
+                variables["payload_instruction"] = payload_instruction
 
-	@staticmethod
-	def _flatten_scope_variables(scope: dict) -> dict[str, str]:
-		"""The documented scope-derived names, from a scenario's scope.
+        # Documented context variables
+        variables.setdefault("source_name", context.get("source_name"))
+        variables.setdefault("trigger_condition", context.get("trigger_condition"))
+        if scenario:
+            variables.setdefault("scenario_name", scenario.name)
+        elif context.get("scenario_name") is not None:
+            variables["scenario_name"] = context["scenario_name"]
 
-		`{max_keywords}` is a friendlier alias for `{keywords.max_keywords}`.
-		Only the names the docs promise are flattened; everything else keeps the
-		existing `{analysis_type}` object + nested-access behaviour.
-		"""
-		flattened: dict[str, str] = {}
-		keywords = scope.get('keywords') or {}
-		if isinstance(keywords, dict) and keywords.get('max_keywords') is not None:
-			flattened['max_keywords'] = str(keywords['max_keywords'])
-		topics = scope.get('topics') or {}
-		if isinstance(topics, dict) and topics.get('max_topics') is not None:
-			flattened['max_topics'] = str(topics['max_topics'])
-		sentiment = scope.get('sentiment') or {}
-		categories = sentiment.get('categories') if isinstance(sentiment, dict) else None
-		if isinstance(categories, (list, tuple)) and categories:
-			flattened['sentiment_categories'] = ', '.join(str(c) for c in categories)
-		return flattened
+        # Add trigger_config as a separate object (if present)
+        trigger_config = context.get("trigger_config")
+        if trigger_config:
+            variables["trigger_config"] = trigger_config
 
-	@staticmethod
-	def _build_payload_instruction(
-			task_payload: dict[str, Any],
-			scenario: Optional['AgentScenario'] = None
-	) -> str:
-		"""Build instruction text from payload target values.
+        # System-owned text must not be replaced by task payload or scope.
+        if media_value == "text":
+            variables["text"] = frame_untrusted_text(context.get("text"))
+        return variables
 
-		Extracts specific targets (brands, competitors, hashtags, etc.)
-		from task_payload and formats them as instruction text for the prompt.
-		"""
-		from app.services.ai.param_registry import PAYLOAD_PARAMS
+    @staticmethod
+    def _flatten_scope_variables(scope: dict) -> dict[str, str]:
+        """The documented scope-derived names, from a scenario's scope.
 
-		instructions = []
-		analysis_types = scenario.analysis_types if scenario else []
+        `{max_keywords}` is a friendlier alias for `{keywords.max_keywords}`.
+        Only the names the docs promise are flattened; everything else keeps the
+        existing `{analysis_type}` object + nested-access behaviour.
+        """
+        flattened: dict[str, str] = {}
+        keywords = scope.get("keywords") or {}
+        if isinstance(keywords, dict) and keywords.get("max_keywords") is not None:
+            flattened["max_keywords"] = str(keywords["max_keywords"])
+        topics = scope.get("topics") or {}
+        if isinstance(topics, dict) and topics.get("max_topics") is not None:
+            flattened["max_topics"] = str(topics["max_topics"])
+        sentiment = scope.get("sentiment") or {}
+        categories = sentiment.get("categories") if isinstance(sentiment, dict) else None
+        if isinstance(categories, (list, tuple)) and categories:
+            flattened["sentiment_categories"] = ", ".join(str(c) for c in categories)
+        return flattened
 
-		if 'brands' in task_payload and task_payload['brands']:
-			brands = task_payload['brands']
-			brand_list = ", ".join(f'"{b}"' for b in brands) if isinstance(brands, list) else str(brands)
-			instructions.append(f"Отслеживай бренды: {brands}")
+    @staticmethod
+    def _build_payload_instruction(task_payload: dict[str, Any], scenario: Optional["AgentScenario"] = None) -> str:
+        """Build instruction text from payload target values.
 
-		if 'competitors' in task_payload and task_payload['competitors']:
-			competitors = task_payload['competitors']
-			comp_list = ", ".join(f'"{c}"' for c in competitors) if isinstance(competitors, list) else str(competitors)
-			instructions.append(f"Анализируй конкурентов: {comp_list}")
+        Extracts specific targets (brands, competitors, hashtags, etc.)
+        from task_payload and formats them as instruction text for the prompt.
+        """
+        from app.services.ai.param_registry import PAYLOAD_PARAMS
 
-		if 'hashtags' in task_payload and task_payload['hashtags']:
-			hashtags = task_payload['hashtags']
-			ht_list = ", ".join(f'#{h}' if not h.startswith('#') else h for h in hashtags) if isinstance(hashtags, list) else str(hashtags)
-			instructions.append(f"Отслеживай хэштеги: {ht_list}")
+        instructions = []
+        analysis_types = scenario.analysis_types if scenario else []
 
-		if 'influencer_names' in task_payload and task_payload['influencer_names']:
-			influencers = task_payload['influencer_names']
-			inf_list = ", ".join(f'@{i}' if not i.startswith('@') else i for i in influencers) if isinstance(influencers, list) else str(influencers)
-			instructions.append(f"Анализируй авторов: {inf_list}")
+        if "brands" in task_payload and task_payload["brands"]:
+            brands = task_payload["brands"]
+            brand_list = ", ".join(f'"{b}"' for b in brands) if isinstance(brands, list) else str(brands)
+            instructions.append(f"Отслеживай бренды: {brands}")
 
-		if 'keywords_list' in task_payload and task_payload['keywords_list']:
-			keywords = task_payload['keywords_list']
-			kw_list = ", ".join(f'"{k}"' for k in keywords) if isinstance(keywords, list) else str(keywords)
-			instructions.append(f"Ищи ключевые слова: {kw_list}")
+        if "competitors" in task_payload and task_payload["competitors"]:
+            competitors = task_payload["competitors"]
+            comp_list = ", ".join(f'"{c}"' for c in competitors) if isinstance(competitors, list) else str(competitors)
+            instructions.append(f"Анализируй конкурентов: {comp_list}")
 
-		if 'topic_list' in task_payload and task_payload['topic_list']:
-			topics = task_payload['topic_list']
-			top_list = ", ".join(f'"{t}"' for t in topics) if isinstance(topics, list) else str(topics)
-			instructions.append(f"Анализируй темы: {top_list}")
+        if "hashtags" in task_payload and task_payload["hashtags"]:
+            hashtags = task_payload["hashtags"]
+            ht_list = (
+                ", ".join(f"#{h}" if not h.startswith("#") else h for h in hashtags)
+                if isinstance(hashtags, list)
+                else str(hashtags)
+            )
+            instructions.append(f"Отслеживай хэштеги: {ht_list}")
 
-		if instructions:
-			return "УКАЗАНИЯ К АНАЛИЗУ: " + "; ".join(instructions) + "."
-		return ""
+        if "influencer_names" in task_payload and task_payload["influencer_names"]:
+            influencers = task_payload["influencer_names"]
+            inf_list = (
+                ", ".join(f"@{i}" if not i.startswith("@") else i for i in influencers)
+                if isinstance(influencers, list)
+                else str(influencers)
+            )
+            instructions.append(f"Анализируй авторов: {inf_list}")
 
-	@staticmethod
-	def _ensure_json_instruction(
-		prompt: str,
-		media_type: MediaType,
-		scenario: Optional['AgentScenario'] = None
-	) -> str:
-		"""
-		Ensure prompt has JSON format instruction appended if not present.
-		
-		Args:
-			prompt: Original prompt text
-			media_type: Type of media being analyzed
-			scenario: AgentScenario with analysis_types and scope
-		
-		Returns:
-			Prompt with JSON instruction appended if needed
-		"""
-		from app.utils.enum_helpers import get_enum_value
-		from app.services.ai.json_schema_builder import JSONSchemaBuilder
+        if "keywords_list" in task_payload and task_payload["keywords_list"]:
+            keywords = task_payload["keywords_list"]
+            kw_list = ", ".join(f'"{k}"' for k in keywords) if isinstance(keywords, list) else str(keywords)
+            instructions.append(f"Ищи ключевые слова: {kw_list}")
 
-		# JSON detection: a user-written JSON structure (an object whose keys are
-		# quoted strings) means the prompt already says what fields to return, so
-		# the auto-generated schema is skipped. `{text}` placeholders are not JSON
-		# (no quotes), so they never trigger this.
-		if re.search(r'\{[^{}]*"[^"]+"\s*:', prompt or ''):
-			# Already has a JSON instruction
-			return prompt
+        if "topic_list" in task_payload and task_payload["topic_list"]:
+            topics = task_payload["topic_list"]
+            top_list = ", ".join(f'"{t}"' for t in topics) if isinstance(topics, list) else str(topics)
+            instructions.append(f"Анализируй темы: {top_list}")
 
-		# If scenario provided, use dynamic schema builder
-		if scenario and scenario.analysis_types:
-			json_instruction = JSONSchemaBuilder.build_json_instruction(
-				analysis_types=scenario.analysis_types,
-				scope=scenario.scope
-			)
-			return prompt + json_instruction
+        if instructions:
+            return "УКАЗАНИЯ К АНАЛИЗУ: " + "; ".join(instructions) + "."
+        return ""
 
-		# Fallback to media-type-specific schemas for backward compatibility
-		media_value = get_enum_value(media_type)
+    @staticmethod
+    def _ensure_json_instruction(prompt: str, media_type: MediaType, scenario: Optional["AgentScenario"] = None) -> str:
+        """
+        Ensure prompt has JSON format instruction appended if not present.
 
-		if media_value == 'text':
-			json_instruction = """
+        Args:
+            prompt: Original prompt text
+            media_type: Type of media being analyzed
+            scenario: AgentScenario with analysis_types and scope
+
+        Returns:
+            Prompt with JSON instruction appended if needed
+        """
+        from app.services.ai.json_schema_builder import JSONSchemaBuilder
+        from app.utils.enum_helpers import get_enum_value
+
+        # JSON detection: a user-written JSON structure (an object whose keys are
+        # quoted strings) means the prompt already says what fields to return, so
+        # the auto-generated schema is skipped. `{text}` placeholders are not JSON
+        # (no quotes), so they never trigger this.
+        if re.search(r'\{[^{}]*"[^"]+"\s*:', prompt or ""):
+            # Already has a JSON instruction
+            return prompt
+
+        # If scenario provided, use dynamic schema builder
+        if scenario and scenario.analysis_types:
+            json_instruction = JSONSchemaBuilder.build_json_instruction(
+                analysis_types=scenario.analysis_types, scope=scenario.scope
+            )
+            return prompt + json_instruction
+
+        # Fallback to media-type-specific schemas for backward compatibility
+        media_value = get_enum_value(media_type)
+
+        if media_value == "text":
+            json_instruction = """
 
 ВАЖНО: Верни результат СТРОГО в JSON формате:
 {
@@ -366,8 +375,8 @@ class PromptBuilder:
 
 Не добавляй текст до или после JSON.
 """
-		elif media_value == 'image':
-			json_instruction = """
+        elif media_value == "image":
+            json_instruction = """
 
 ВАЖНО: Верни результат СТРОГО в JSON формате:
 {
@@ -380,8 +389,8 @@ class PromptBuilder:
 
 Не добавляй текст до или после JSON.
 """
-		elif media_value == 'video':
-			json_instruction = """
+        elif media_value == "video":
+            json_instruction = """
 
 ВАЖНО: Верни результат СТРОГО в JSON формате:
 {
@@ -394,8 +403,8 @@ class PromptBuilder:
 
 Не добавляй текст до или после JSON.
 """
-		elif media_value == 'audio':
-			json_instruction = """
+        elif media_value == "audio":
+            json_instruction = """
 
 ВАЖНО: Верни результат СТРОГО в JSON формате:
 {
@@ -407,33 +416,33 @@ class PromptBuilder:
 
 Не добавляй текст до или после JSON.
 """
-		else:
-			# Generic JSON instruction
-			json_instruction = """
+        else:
+            # Generic JSON instruction
+            json_instruction = """
 
 ВАЖНО: Верни результат в JSON формате.
 """
 
-		return prompt + json_instruction
+        return prompt + json_instruction
 
-	@staticmethod
-	def _ensure_unified_json_instruction(prompt: str) -> str:
-		"""
-		Ensure unified summary prompt has JSON format instruction.
+    @staticmethod
+    def _ensure_unified_json_instruction(prompt: str) -> str:
+        """
+        Ensure unified summary prompt has JSON format instruction.
 
-		Args:
-			prompt: Original unified summary prompt
+        Args:
+            prompt: Original unified summary prompt
 
-		Returns:
-			Prompt with JSON instruction appended if needed
-		"""
-		# JSON detection: a user-written JSON structure means the prompt already
-		# says what to return, so the auto schema is skipped.
-		if re.search(r'\{[^{}]*"[^"]+"\s*:', prompt or ''):
-			return prompt
+        Returns:
+            Prompt with JSON instruction appended if needed
+        """
+        # JSON detection: a user-written JSON structure means the prompt already
+        # says what to return, so the auto schema is skipped.
+        if re.search(r'\{[^{}]*"[^"]+"\s*:', prompt or ""):
+            return prompt
 
-		# Append unified JSON instruction
-		json_instruction = """
+        # Append unified JSON instruction
+        json_instruction = """
 
 ВАЖНО: Верни результат СТРОГО в JSON формате:
 {
@@ -447,56 +456,53 @@ class PromptBuilder:
 Не добавляй текст до или после JSON.
 """
 
-		return prompt + json_instruction
+        return prompt + json_instruction
 
-	@staticmethod
-	def _get_default_prompt(media_type: MediaType, **context) -> str:
-		"""Get default hardcoded prompt for media type."""
-		from app.utils.enum_helpers import get_enum_value
+    @staticmethod
+    def _get_default_prompt(media_type: MediaType, **context) -> str:
+        """Get default hardcoded prompt for media type."""
+        from app.utils.enum_helpers import get_enum_value
 
-		media_value = get_enum_value(media_type)
+        media_value = get_enum_value(media_type)
 
-		if media_value == 'text':
-			return PromptBuilder.build_text_prompt(
-				text=context.get('text', ''),
-				stats=context.get('stats', {}),
-				platform_name=context.get('platform_name', ''),
-				source_type=context.get('source_type', '')
-			)
-		elif media_value == 'image':
-			return PromptBuilder.build_image_prompt(
-				count=context.get('count', 0),
-				platform_name=context.get('platform_name', '')
-			)
-		elif media_value == 'video':
-			return PromptBuilder.build_video_prompt(
-				count=context.get('count', 0),
-				platform_name=context.get('platform_name', '')
-			)
-		elif media_value == 'audio':
-			return PromptBuilder.build_audio_prompt(
-				count=context.get('count', 0),
-				platform_name=context.get('platform_name', '')
-			)
-		else:
-			raise ValueError(f"Unknown media type: {media_type}")
+        if media_value == "text":
+            return PromptBuilder.build_text_prompt(
+                text=context.get("text", ""),
+                stats=context.get("stats", {}),
+                platform_name=context.get("platform_name", ""),
+                source_type=context.get("source_type", ""),
+            )
+        elif media_value == "image":
+            return PromptBuilder.build_image_prompt(
+                count=context.get("count", 0), platform_name=context.get("platform_name", "")
+            )
+        elif media_value == "video":
+            return PromptBuilder.build_video_prompt(
+                count=context.get("count", 0), platform_name=context.get("platform_name", "")
+            )
+        elif media_value == "audio":
+            return PromptBuilder.build_audio_prompt(
+                count=context.get("count", 0), platform_name=context.get("platform_name", "")
+            )
+        else:
+            raise ValueError(f"Unknown media type: {media_type}")
 
-	@staticmethod
-	def build_text_prompt(text: str, stats: dict[str, Any], platform_name: str, source_type: str) -> str:
-		"""
-		Build comprehensive text analysis prompt.
-		
-		Args:
-			text: Prepared text content
-			stats: Content statistics
-			platform_name: Social media platform name
-			source_type: Type of source
-			
-		Returns:
-			Complete prompt for text analysis
-		"""
-		text = frame_untrusted_text(text)
-		return f"""
+    @staticmethod
+    def build_text_prompt(text: str, stats: dict[str, Any], platform_name: str, source_type: str) -> str:
+        """
+        Build comprehensive text analysis prompt.
+
+        Args:
+            text: Prepared text content
+            stats: Content statistics
+            platform_name: Social media platform name
+            source_type: Type of source
+
+        Returns:
+            Complete prompt for text analysis
+        """
+        text = frame_untrusted_text(text)
+        return f"""
 Проанализируй контент из социальной сети и предоставь комплексный анализ в JSON формате.
 
 ИСХОДНЫЕ ДАННЫЕ:
@@ -549,19 +555,19 @@ class PromptBuilder:
 Будь точным и объективным в анализе. Используй статистические данные для подкрепления выводов.
 """
 
-	@staticmethod
-	def build_image_prompt(count: int, platform_name: str) -> str:
-		"""
-		Build image analysis prompt.
-		
-		Args:
-			count: Number of images to analyze
-			platform_name: Social media platform name
-			
-		Returns:
-			Prompt for image analysis
-		"""
-		return f"""
+    @staticmethod
+    def build_image_prompt(count: int, platform_name: str) -> str:
+        """
+        Build image analysis prompt.
+
+        Args:
+            count: Number of images to analyze
+            platform_name: Social media platform name
+
+        Returns:
+            Prompt for image analysis
+        """
+        return f"""
 Проанализируй {count} изображений из социальной сети {platform_name}.
 
 ЗАДАЧИ АНАЛИЗА:
@@ -593,19 +599,19 @@ class PromptBuilder:
 Будь точным в определении объектов и контекста изображений.
 """
 
-	@staticmethod
-	def build_video_prompt(count: int, platform_name: str) -> str:
-		"""
-		Build video analysis prompt.
-		
-		Args:
-			count: Number of videos to analyze
-			platform_name: Social media platform name
-			
-		Returns:
-			Prompt for video analysis
-		"""
-		return f"""
+    @staticmethod
+    def build_video_prompt(count: int, platform_name: str) -> str:
+        """
+        Build video analysis prompt.
+
+        Args:
+            count: Number of videos to analyze
+            platform_name: Social media platform name
+
+        Returns:
+            Prompt for video analysis
+        """
+        return f"""
 Проанализируй {count} видео из социальной сети {platform_name}.
 
 ЗАДАЧИ АНАЛИЗА:
@@ -638,19 +644,19 @@ class PromptBuilder:
 Будь точным в классификации типов видео и определении их назначения.
 """
 
-	@staticmethod
-	def build_audio_prompt(count: int, platform_name: str) -> str:
-		"""
-		Build audio analysis prompt.
-		
-		Args:
-			count: Number of audio files to analyze
-			platform_name: Social media platform name
-			
-		Returns:
-			Prompt for audio analysis
-		"""
-		return f"""
+    @staticmethod
+    def build_audio_prompt(count: int, platform_name: str) -> str:
+        """
+        Build audio analysis prompt.
+
+        Args:
+            count: Number of audio files to analyze
+            platform_name: Social media platform name
+
+        Returns:
+            Prompt for audio analysis
+        """
+        return f"""
 Проанализируй {count} аудио файлов из социальной сети {platform_name}.
 
 ЗАДАЧИ АНАЛИЗА:
@@ -678,28 +684,26 @@ class PromptBuilder:
 Будь точным в классификации типов аудио и определении их назначения.
 """
 
-	@staticmethod
-	def build_unified_summary_prompt(
-			text_analysis: dict[str, Any],
-			image_analysis: dict[str, Any],
-			video_analysis: dict[str, Any]
-	) -> str:
-		"""
-		Build prompt for creating unified summary from multiple analyses.
-		
-		Args:
-			text_analysis: Results from text analysis
-			image_analysis: Results from image analysis
-			video_analysis: Results from video analysis
-			
-		Returns:
-			Prompt for creating unified summary
-		"""
-		# Modality results are model output derived from collected content.
-		text_analysis = render_untrusted_value(text_analysis)
-		image_analysis = render_untrusted_value(image_analysis)
-		video_analysis = render_untrusted_value(video_analysis)
-		return f"""
+    @staticmethod
+    def build_unified_summary_prompt(
+        text_analysis: dict[str, Any], image_analysis: dict[str, Any], video_analysis: dict[str, Any]
+    ) -> str:
+        """
+        Build prompt for creating unified summary from multiple analyses.
+
+        Args:
+            text_analysis: Results from text analysis
+            image_analysis: Results from image analysis
+            video_analysis: Results from video analysis
+
+        Returns:
+            Prompt for creating unified summary
+        """
+        # Modality results are model output derived from collected content.
+        text_analysis = render_untrusted_value(text_analysis)
+        image_analysis = render_untrusted_value(image_analysis)
+        video_analysis = render_untrusted_value(video_analysis)
+        return f"""
 У тебя есть результаты анализа контента из разных источников. Создай единое общее резюме (summary).
 
 ТЕКСТОВЫЙ АНАЛИЗ:

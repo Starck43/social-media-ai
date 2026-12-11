@@ -125,7 +125,7 @@ Accept/Reject for eligible reviewers, and a confirmation before deletion.
 
 A commitment from correspondence or a document becomes a task with a deadline, source
 citation and reminder after approval. It appears in «Задачи» and the task calendar.
-`/app/followups` stays available as a legacy link during rollout. [P22-T15](../tasks/p22-t15.md) · [P22-T12](../tasks/p22-t12.md)
+`/app/followups` stays available as a legacy link during rollout. [P22-T15](../archive/tasks/p22-t15.md) · [P22-T12](../tasks/p22-t12.md)
 
 The [P20 hub](../audit/p20/p20-t10.md) remains the compatibility baseline for planner
 and agent links, calendar views and confirmed application of run results.

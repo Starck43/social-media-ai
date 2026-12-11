@@ -24,7 +24,7 @@ A person can save a deadline note, coordinate a team obligation, run social anal
 12. [P22-T12 — Workspace cutover, reconciliation and legacy retirement](../tasks/p22-t12.md). Depends on P22-T06, P22-T07, P22-T08, P22-T09, P22-T10, P22-T11. The follow-up redirect also depends on P22-T15. Any legacy execution retirement additionally requires explicit owner approval, T24 runtime parity, single-dispatch verification and rollback.
 13. [P22-T13 — Jira issue adapter and Slack task context](../tasks/p22-t13.md). Depends on P22-T11.
 14. [P22-T14 — Task-scoped agent chat and shared transcript UI](../audit/p22/p22-t14.md). DONE 2026-11-26 at `bdae7b33`. Private task chat and bounded conversation picker.
-15. [P22-T15 — Turn commitments into dated tasks with reminders](../tasks/p22-t15.md). Depends on P22-T08 and P22-T10, uses the accepted P22-T07 interface and has a soft dependency on P15-T04.
+15. [P22-T15 — Turn commitments into dated tasks with reminders](../audit/p22/p22-t15.md). **DONE 2026-12-12** (`1128288`, merged `242c33ed`). Depends on P22-T08 and P22-T10, uses the accepted P22-T07 interface and has a soft dependency on P15-T04.
 16. [P22-T16 — Sidebar sections for daily work](../audit/p22/p22-t16.md) — **DONE 2026-11-30** (`b6b6ca71`, merged
     `c18fc98e`). No hard prerequisite; supplies the structure P22-T08 and P22-T15 land in.
 17. [P22-T17 — Confirmed task closure, reopening and schedule lifecycle](../audit/p22/p22-t17.md) — **DONE 2026-11-25** (`de882eed`, merged `c70cfe6c`). Confirmed close/reopen with trigger hold, schedule choice and retained receipts.

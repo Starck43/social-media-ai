@@ -56,12 +56,12 @@
             {% if post_metrics.shares is defined %}<span class="task-result-metric-stat">репост.: {{ post_metrics.shares }}</span>{% endif %}
             {% if post_metrics.views is defined %}<span class="task-result-metric-stat">просм.: {{ post_metrics.views }}</span>{% endif %}
             {% if _can_del_collected and task is defined and task.id and item.id %}
-            <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-result-item-delete-form" data-task-results-item-delete data-confirm="Удалить эту публикацию из результатов задачи? Восстановить удалённые данные нельзя." data-confirm-title="Удалить публикацию?" data-confirm-label="Удалить">
+            <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-result-item-delete-form" data-task-results-item-delete data-confirm="Удалить эту публикацию из результатов задачи? Она больше не попадёт в будущие сборы и анализы этой задачи. Восстановить удалённые данные нельзя." data-confirm-title="Удалить публикацию?" data-confirm-label="Удалить">
                 <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
                 <input type="hidden" name="kind" value="collected">
                 <input type="hidden" name="item_id" value="{{ item.id }}">
                 <input type="hidden" name="confirm" value="yes">
-                <button type="submit" class="ui-control task-result-delete-btn task-result-delete-btn--compact" aria-label="Удалить" title="Удалить">{{ icon('trash') }}<span class="sr-only">Удалить</span></button>
+                <button type="submit" class="ui-control task-result-delete-btn task-result-delete-btn--compact" aria-label="Удалить" title="Удалить публикацию (больше не попадёт в сбор)">{{ icon('trash') }}<span class="sr-only">Удалить</span></button>
             </form>
             {% endif %}
         </div>

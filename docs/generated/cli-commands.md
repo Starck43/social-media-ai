@@ -52,11 +52,25 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main roles show | Show detailed information about a role |
 | python -m cli.main roles update | Update exact permissions for the operator role. |
 | python -m cli.main scenarios | Manage agent scenarios |
+| python -m cli.main scenarios clone | Clone an existing scenario under a new name. |
+| python -m cli.main scenarios create | Create a new scenario as a workspace member. |
+| python -m cli.main scenarios delete | Delete a scenario by id. |
 | python -m cli.main scenarios list | List agent scenarios for a workspace. |
 | python -m cli.main scenarios output-schema | Set an explicit output_schema for a scenario (dry-run unless --apply). The stored schema is extended with the requested fields; the derived contract of the scenario stays intact. Without --apply nothing is written. |
 | python -m cli.main scenarios seed-default | Seed a basic monitoring default scenario for a workspace. |
+| python -m cli.main scenarios show | Read full fields of one scenario as a workspace member. |
+| python -m cli.main scenarios suggest-prompt | Generate an analysis prompt from a task description. |
+| python -m cli.main scenarios templates | List built-in scenario templates. |
+| python -m cli.main scenarios update | Update a scenario partially as a workspace member. |
+| python -m cli.main scenarios validate-prompt | Validate template variables inside a scenario prompt. |
 | python -m cli.main social-brief | Read a social morning brief |
 | python -m cli.main social-brief preview | Print the read-only, deterministic brief; never sends or stores it. |
+| python -m cli.main sources | Manage workspace content sources |
+| python -m cli.main sources add | Add a new content source to the workspace. |
+| python -m cli.main sources disable | Disable collection for a source. |
+| python -m cli.main sources enable | Re-enable a previously disabled source. |
+| python -m cli.main sources list | List workspace sources visible to the member. |
+| python -m cli.main sources search | Search communities or people on a social platform. |
 | python -m cli.main task | Operator-only task management. Requires an authenticated active platform admin context. |
 | python -m cli.main task add | Add a task. |
 | python -m cli.main task analyze | Run a analyze task now. Use --task <name\|id> for an existing task, or pass direct parameters for a one-off run. |
@@ -75,16 +89,20 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main task update | Update an existing task. Only provided fields are changed. |
 | python -m cli.main task vk-connections | Read connection metadata and capabilities without resolving tokens. |
 | python -m cli.main task vk-search-categories | List declared VK search-result categories and their evidence status. |
-| python -m cli.main worktasks | Canonical work tasks: list, show, create, edit, draft, preview, publish, run, close, reopen, schedule, decide |
+| python -m cli.main worktasks | Canonical work tasks: list, show, create, edit, draft, plan, preview, publish, run, cancel-run, pause, close, reopen, schedule, delete, task-results, delete-results, decide |
 | python -m cli.main worktasks actions | Show available actions and pending decisions. |
+| python -m cli.main worktasks cancel-run | Cancel an active task run. |
 | python -m cli.main worktasks close | Preview the effects of closing the task version, or confirm with its token. |
 | python -m cli.main worktasks complete | Complete work on a task with its expected version. |
 | python -m cli.main worktasks create | Create one canonical task. |
 | python -m cli.main worktasks decide | Preview a decision, then close it with the returned token. |
 | python -m cli.main worktasks delete | Preview a deletion, or confirm it with the token the preview returned. |
+| python -m cli.main worktasks delete-results | Delete task-owned results while preserving shared workspace data. |
 | python -m cli.main worktasks draft | Save unfinished task-editor fields for the same task; never publishes or runs. |
 | python -m cli.main worktasks edit | Edit a task; a stale version is refused instead of overwritten. |
 | python -m cli.main worktasks list | List canonical tasks visible to the caller. |
+| python -m cli.main worktasks pause | Pause an open task with a comment and optionally disable its schedule. |
+| python -m cli.main worktasks plan | Read the published execution plan without exposing encrypted blobs or secrets. |
 | python -m cli.main worktasks preview | Validate a plan without publishing or running it. |
 | python -m cli.main worktasks publish | Publish a plan version without launching it. |
 | python -m cli.main worktasks reopen | Preview reopening this closed task, or confirm with its token. |
@@ -95,3 +113,4 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main worktasks runs | Show run receipts, newest first. |
 | python -m cli.main worktasks schedule | Pause or arm the published schedule; a manual run stays a separate command. |
 | python -m cli.main worktasks show | Read one task by canonical id. |
+| python -m cli.main worktasks task-results | Read conclusions, post evidence, collected posts, and digests for a task. |

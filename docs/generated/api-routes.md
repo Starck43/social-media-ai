@@ -257,12 +257,17 @@ and execution permissions remain in the handwritten references and code.
 | POST | /api/v2/tasks/{task_id}/delete | confirm_delete_api_v2_tasks__task_id__delete_post |
 | POST | /api/v2/tasks/{task_id}/delete/preview | preview_delete_api_v2_tasks__task_id__delete_preview_post |
 | POST | /api/v2/tasks/{task_id}/editor-draft | save_editor_draft_api_v2_tasks__task_id__editor_draft_post |
+| POST | /api/v2/tasks/{task_id}/pause | pause_task_api_v2_tasks__task_id__pause_post |
+| GET | /api/v2/tasks/{task_id}/plan | get_plan_api_v2_tasks__task_id__plan_get |
 | POST | /api/v2/tasks/{task_id}/plan/preview | preview_plan_api_v2_tasks__task_id__plan_preview_post |
 | POST | /api/v2/tasks/{task_id}/plan/publish | publish_plan_api_v2_tasks__task_id__plan_publish_post |
 | POST | /api/v2/tasks/{task_id}/reopen | reopen_task_api_v2_tasks__task_id__reopen_post |
 | POST | /api/v2/tasks/{task_id}/reopen/preview | preview_reopen_api_v2_tasks__task_id__reopen_preview_post |
+| GET | /api/v2/tasks/{task_id}/results | get_task_results_api_v2_tasks__task_id__results_get |
+| POST | /api/v2/tasks/{task_id}/results/delete | delete_results_api_v2_tasks__task_id__results_delete_post |
 | GET | /api/v2/tasks/{task_id}/runs | list_runs_api_v2_tasks__task_id__runs_get |
 | POST | /api/v2/tasks/{task_id}/runs | run_task_api_v2_tasks__task_id__runs_post |
+| POST | /api/v2/tasks/{task_id}/runs/{run_id}/cancel | cancel_task_run_api_v2_tasks__task_id__runs__run_id__cancel_post |
 | POST | /api/v2/tasks/{task_id}/schedule | set_schedule_api_v2_tasks__task_id__schedule_post |
 | GET | /health | readiness_health_get |
 | GET | /livez | liveness_livez_get |

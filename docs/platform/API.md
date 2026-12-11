@@ -1882,14 +1882,19 @@ closed instead of launching the wrong job. Every route uses the business envelop
 | GET | `/api/v2/tasks/run-window` | rolling authorized run results (`hours=1..168`, `limit`, `before_at`, `before_id`) |
 | GET | `/api/v2/tasks/{id}` | read one task |
 | POST | `/api/v2/tasks` | create; body is the canonical create schema with `visibility` |
-| PATCH | `/api/v2/tasks/{id}` | edit with `expected_version` and `scope=occurrence\|series` |
+| PATCH | `/api/v2/tasks/{id}` | edit with `expected_version`, `scope=occurrence\|series`, and full `UpdateTask` / `TaskReschedule` fields (`title`, `description`, `priority`, `status`, `visibility`, `category`, `tags`, `assignee_id`, `contact_id`, `parent_id`, `due_date`, `due_at`, `timezone`, `recurrence`) |
+| GET | `/api/v2/tasks/{id}/plan` | read the published `ExecutionPlan` v1 (sanitized, without secrets or encrypted blobs; optional `?revision=`) |
 | POST | `/api/v2/tasks/{id}/plan/preview` | inspect operations, bindings, payer requirements and runtime availability |
 | POST | `/api/v2/tasks/{id}/plan/publish` | publish `plan` against `expected_version`; returns revision and task version |
+| GET | `/api/v2/tasks/{id}/results` | read permission-filtered, JSON-safe conclusions, `post_evidence`, `collected_posts` and digests (`?run_id=`, `?limit=`, `?include_posts=`) |
+| POST | `/api/v2/tasks/{id}/results/delete` | delete task-owned analysis results (`kind=analysis`) or tombstoned collected publications (`kind=collected\|all`) with optional `item_id` |
 | GET | `/api/v2/tasks/runs/{run_id}/results` | current-permission-filtered artifacts and source coverage |
+| POST | `/api/v2/tasks/{id}/pause` | pause an open task with `expected_version`, `comment`, and optional `pause_schedule` |
 | POST | `/api/v2/tasks/{id}/complete` | complete work with `expected_version`; returns the successor |
 | POST | `/api/v2/tasks/{id}/delete/preview` | deletion effects and a signed token |
 | POST | `/api/v2/tasks/{id}/delete` | confirmed deletion with that token |
 | POST | `/api/v2/tasks/{id}/runs` | run the current published revision; `Idempotency-Key` required |
+| POST | `/api/v2/tasks/{id}/runs/{run_id}/cancel` | cancel an active run of the task |
 | GET | `/api/v2/tasks/{id}/runs` | run receipts, newest first |
 | GET | `/api/v2/tasks/{id}/actions` | available actions and pending decisions |
 | POST | `/api/v2/tasks/{id}/decisions/preview` | prepare a decision, returns its token |
@@ -1901,6 +1906,15 @@ Publication saves an immutable plan revision without starting a run. A paid plan
 admission. Each new all-connected saved-correspondence read pins its current account set.
 Its coverage reports `stored_metadata` and `reader_required` until a live reader supplies
 refresh evidence. [Implementation scope](../audit/p22/p22-t24.md)
+
+Readable task results (`GET /api/v2/tasks/{id}/results`, powered by `task_results_data`)
+enforce tenant, `planner.task.view`, source-level access, and `run_id` ownership before
+returning bounded text conclusions, `post_evidence`, `collected_posts`, and digests.
+Deletion semantics on `/api/v2/tasks/{id}/results/delete` mirror the web results UI:
+`kind=analysis` deletes only `AIAnalytics` rows and leaves `CollectedItem` rows and existing
+`AnalyzedContentReceipt` records intact (posts without receipts remain eligible for the next run),
+whereas `kind=collected` and `kind=all` tombstone `CollectedItem` rows so those publications
+are excluded from future collection and analysis runs for that task ([P22-T65 audit](../audit/p22/p22-t65.md)).
 
 Run-now binds the actor, the `Idempotency-Key` and the `(task, revision)`
 fingerprint: a replay returns the first receipt with `replayed: true`, and a

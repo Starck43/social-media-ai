@@ -145,6 +145,23 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main roles update | permissions | argument | str | yes | null |
 | python -m cli.main roles update | --strategy, -s | option | str | no | "replace" |
 | python -m cli.main roles update | --dry-run | option | boolean | no | false |
+| python -m cli.main scenarios clone | source_id | argument | int range | yes | null |
+| python -m cli.main scenarios clone | --tenant | option | str | yes | null |
+| python -m cli.main scenarios clone | --user | option | int range | yes | null |
+| python -m cli.main scenarios clone | --name | option | str | yes | null |
+| python -m cli.main scenarios clone | --changes-json | option | str | no | null |
+| python -m cli.main scenarios create | --tenant | option | str | yes | null |
+| python -m cli.main scenarios create | --user | option | int range | yes | null |
+| python -m cli.main scenarios create | --name | option | str | yes | null |
+| python -m cli.main scenarios create | --template-key | option | str | no | null |
+| python -m cli.main scenarios create | --description | option | str | no | null |
+| python -m cli.main scenarios create | --content-types | option | str | no | null |
+| python -m cli.main scenarios create | --analysis-types | option | str | no | null |
+| python -m cli.main scenarios create | --prompt | option | str | no | null |
+| python -m cli.main scenarios create | --json-file | option | str | no | null |
+| python -m cli.main scenarios delete | scenario_id | argument | int range | yes | null |
+| python -m cli.main scenarios delete | --tenant | option | str | yes | null |
+| python -m cli.main scenarios delete | --user | option | int range | yes | null |
 | python -m cli.main scenarios list | --tenant | option | str | no | "owner" |
 | python -m cli.main scenarios output-schema | scenario_id | argument | int | yes | null |
 | python -m cli.main scenarios output-schema | --add-field | option | str | no | [] |
@@ -154,13 +171,51 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main scenarios output-schema | --apply | option | boolean | no | false |
 | python -m cli.main scenarios seed-default | --tenant | option | str | no | "owner" |
 | python -m cli.main scenarios seed-default | --force | option | boolean | no | false |
+| python -m cli.main scenarios show | scenario_id | argument | int range | yes | null |
+| python -m cli.main scenarios show | --tenant | option | str | yes | null |
+| python -m cli.main scenarios show | --user | option | int range | yes | null |
+| python -m cli.main scenarios suggest-prompt | description | argument | str | yes | null |
+| python -m cli.main scenarios suggest-prompt | --tenant | option | str | yes | null |
+| python -m cli.main scenarios suggest-prompt | --user | option | int range | yes | null |
+| python -m cli.main scenarios templates | --tenant | option | str | yes | null |
+| python -m cli.main scenarios templates | --user | option | int range | yes | null |
+| python -m cli.main scenarios update | scenario_id | argument | int range | yes | null |
+| python -m cli.main scenarios update | --tenant | option | str | yes | null |
+| python -m cli.main scenarios update | --user | option | int range | yes | null |
+| python -m cli.main scenarios update | --changes-json | option | str | no | null |
+| python -m cli.main scenarios update | --name | option | str | no | null |
+| python -m cli.main scenarios update | --description | option | str | no | null |
+| python -m cli.main scenarios update | --prompt | option | str | no | null |
+| python -m cli.main scenarios update | --active, --inactive | option | boolean | no | null |
+| python -m cli.main scenarios update | --default, --no-default | option | boolean | no | null |
+| python -m cli.main scenarios validate-prompt | prompt | argument | str | yes | null |
+| python -m cli.main scenarios validate-prompt | --tenant | option | str | yes | null |
+| python -m cli.main scenarios validate-prompt | --user | option | int range | yes | null |
 | python -m cli.main social-brief preview | --tenant | option | str | yes | null |
 | python -m cli.main social-brief preview | --actor | option | int range | yes | null |
 | python -m cli.main social-brief preview | --days | option | int range | no | 1 |
 | python -m cli.main social-brief preview | --timezone | option | str | no | null |
 | python -m cli.main social-brief preview | --start | option | str | no | null |
 | python -m cli.main social-brief preview | --end | option | str | no | null |
+| python -m cli.main sources | --tenant | option | str | yes | null |
+| python -m cli.main sources | --user | option | int range | yes | null |
+| python -m cli.main sources add | --platform | option | str | yes | null |
+| python -m cli.main sources add | --source-type | option | str | yes | null |
+| python -m cli.main sources add | --external-id | option | str | yes | null |
+| python -m cli.main sources add | --name | option | str | no | null |
+| python -m cli.main sources add | --query | option | str | no | null |
+| python -m cli.main sources add | --mode | option | str | no | "auto" |
+| python -m cli.main sources disable | source_id | argument | int range | yes | null |
+| python -m cli.main sources enable | source_id | argument | int range | yes | null |
+| python -m cli.main sources list | --all | option | boolean | no | false |
+| python -m cli.main sources list | --limit | option | int range | no | 20 |
+| python -m cli.main sources search | --query, -q | option | str | yes | null |
+| python -m cli.main sources search | --platform | option | str | no | "vk" |
+| python -m cli.main sources search | --kind | option | str | no | "group" |
+| python -m cli.main sources search | --city | option | str | no | null |
+| python -m cli.main sources search | --limit | option | int range | no | 10 |
 | python -m cli.main task | --output | option | choice | no | "human" |
+| python -m cli.main task | --operator-user | option | int range | no | null |
 | python -m cli.main task add | name | argument | str | yes | null |
 | python -m cli.main task add | cron | argument | str | yes | null |
 | python -m cli.main task add | job_type | argument | str | yes | null |
@@ -312,6 +367,8 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main worktasks | --tenant | option | str | yes | null |
 | python -m cli.main worktasks | --user | option | int range | yes | null |
 | python -m cli.main worktasks actions | task_id | argument | int range | yes | null |
+| python -m cli.main worktasks cancel-run | task_id | argument | int range | yes | null |
+| python -m cli.main worktasks cancel-run | run_id | argument | int range | yes | null |
 | python -m cli.main worktasks close | task_id | argument | int range | yes | null |
 | python -m cli.main worktasks close | --confirm | option | str | no | null |
 | python -m cli.main worktasks complete | task_id | argument | int range | yes | null |
@@ -333,6 +390,9 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main worktasks delete | task_id | argument | int range | yes | null |
 | python -m cli.main worktasks delete | --scope | option | str | no | "occurrence" |
 | python -m cli.main worktasks delete | --confirm | option | str | no | null |
+| python -m cli.main worktasks delete-results | task_id | argument | int range | yes | null |
+| python -m cli.main worktasks delete-results | --kind | option | str | yes | null |
+| python -m cli.main worktasks delete-results | --item-id | option | int range | no | null |
 | python -m cli.main worktasks draft | task_id | argument | int range | yes | null |
 | python -m cli.main worktasks draft | --version | option | int range | yes | null |
 | python -m cli.main worktasks draft | --fields | option | str | yes | null |
@@ -343,9 +403,25 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main worktasks edit | --description | option | str | no | null |
 | python -m cli.main worktasks edit | --priority | option | str | no | null |
 | python -m cli.main worktasks edit | --status | option | str | no | null |
+| python -m cli.main worktasks edit | --visibility | option | str | no | null |
+| python -m cli.main worktasks edit | --category | option | str | no | null |
+| python -m cli.main worktasks edit | --tags | option | str | no | null |
+| python -m cli.main worktasks edit | --assignee-id | option | int range | no | null |
+| python -m cli.main worktasks edit | --contact-id | option | int range | no | null |
+| python -m cli.main worktasks edit | --parent-id | option | int range | no | null |
+| python -m cli.main worktasks edit | --due-date | option | str | no | null |
+| python -m cli.main worktasks edit | --due-at | option | str | no | null |
+| python -m cli.main worktasks edit | --timezone | option | str | no | null |
+| python -m cli.main worktasks edit | --recurrence | option | str | no | null |
 | python -m cli.main worktasks list | --limit | option | int range | no | 50 |
 | python -m cli.main worktasks list | --before-id | option | int range | no | null |
 | python -m cli.main worktasks list | --view | option | str | no | null |
+| python -m cli.main worktasks pause | task_id | argument | int range | yes | null |
+| python -m cli.main worktasks pause | --version | option | int range | yes | null |
+| python -m cli.main worktasks pause | --comment | option | str | yes | null |
+| python -m cli.main worktasks pause | --pause-schedule, --keep-schedule | option | boolean | no | true |
+| python -m cli.main worktasks plan | task_id | argument | int range | yes | null |
+| python -m cli.main worktasks plan | --revision | option | int range | no | null |
 | python -m cli.main worktasks preview | task_id | argument | int range | yes | null |
 | python -m cli.main worktasks preview | --plan | option | str | yes | null |
 | python -m cli.main worktasks publish | task_id | argument | int range | yes | null |
@@ -371,3 +447,7 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main worktasks schedule | --on, --off | option | boolean | yes | null |
 | python -m cli.main worktasks schedule | --version | option | int range | yes | null |
 | python -m cli.main worktasks show | task_id | argument | int range | yes | null |
+| python -m cli.main worktasks task-results | task_id | argument | int range | yes | null |
+| python -m cli.main worktasks task-results | --run-id | option | int range | no | null |
+| python -m cli.main worktasks task-results | --limit | option | int range | no | 20 |
+| python -m cli.main worktasks task-results | --posts, --no-posts | option | boolean | no | true |

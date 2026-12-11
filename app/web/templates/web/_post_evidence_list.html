@@ -4,8 +4,12 @@
 {% set _can_page = (posts_list_kind is defined and posts_list_kind and task is defined and task.id) %}
 {% set _visible_posts = _all_posts[:_page_size] if _can_page else _all_posts %}
 {% set _remaining = (_all_posts|length) - (_visible_posts|length) %}
+{% set _can_del_collected = can_delete_collected if can_delete_collected is defined else (can_delete_results | default(false) and mode | default('') == 'collection') %}
 {% if _all_posts %}
 <div class="task-results-posts-wrap" data-posts-wrap>
+    {% if _can_del_collected and task is defined and task.id %}
+    <p class="task-results-hint mb-2" data-collected-delete-hint>Удаление публикации исключает её из будущих сборов и анализов этой задачи; восстановить удалённые данные нельзя.</p>
+    {% endif %}
     <ul class="task-results-posts space-y-3 text-sm" data-evidence="posts" data-posts-list>
         {% set posts = _visible_posts %}
         {% set start_index = 0 %}

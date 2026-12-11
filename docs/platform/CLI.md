@@ -172,18 +172,28 @@ member; the CLI never acts as a bypass here.
 python -m cli.main worktasks --tenant owner --user 3 list --limit 20
 python -m cli.main worktasks --tenant owner --user 3 show 42
 python -m cli.main worktasks --tenant owner --user 3 create -t "Позвонить поставщику" --visibility workspace
-python -m cli.main worktasks --tenant owner --user 3 edit 42 --version 2 --title "Позвонить в 15:00"
+python -m cli.main worktasks --tenant owner --user 3 edit 42 --version 2 --title "Позвонить в 15:00" --assignee-id 3 --due-date 2026-12-15
+python -m cli.main worktasks --tenant owner --user 3 plan 42
 python -m cli.main worktasks --tenant owner --user 3 preview 42 --plan plan.json
 python -m cli.main worktasks --tenant owner --user 3 publish 42 --version 2 --plan plan.json
 python -m cli.main worktasks --tenant owner --user 3 results 17
+python -m cli.main worktasks --tenant owner --user 3 task-results 42 --limit 20 --posts
 python -m cli.main worktasks --tenant owner --user 3 run 42 --request-key call-1    # repeat returns the same receipt
 python -m cli.main worktasks --tenant owner --user 3 runs 42
+python -m cli.main worktasks --tenant owner --user 3 cancel-run 42 17
+python -m cli.main worktasks --tenant owner --user 3 pause 42 --version 3 --comment "Ждём ответ"
 python -m cli.main worktasks --tenant owner --user 3 actions 42
 python -m cli.main worktasks --tenant owner --user 3 delete 42 --scope series        # preview + token
 python -m cli.main worktasks --tenant owner --user 3 delete 42 --scope series --confirm <token>
+python -m cli.main worktasks --tenant owner --user 3 delete-results 42 --kind analysis --item-id 99
 python -m cli.main worktasks --tenant owner --user 3 decide 42 --reference local:7 --outcome accepted --preview
 python -m cli.main worktasks --tenant owner --user 3 resolve planner 118
 ```
+
+`worktasks edit` accepts all `UpdateTask` and `TaskReschedule` fields (`--title`, `--description`,
+`--priority`, `--status`, `--visibility`, `--category`, `--tags`, `--assignee-id`, `--contact-id`,
+`--parent-id`, `--due-date`, `--due-at`, `--timezone`, `--recurrence`). `worktasks task-results`
+reads bounded conclusions, `post_evidence`, `collected_posts`, and digests ([P22-T65 audit](../audit/p22/p22-t65.md)).
 
 Refusals print the same bounded `{"error", "code"}` shape as the tools and exit
 non-zero, so a script can tell "denied", "stale" and "not found" apart.
@@ -192,8 +202,12 @@ non-zero, so a script can tell "denied", "stale" and "not found" apart.
 ### List Tasks
 
 ```bash
-python -m cli.main task list
+python -m cli.main task [--operator-user <id>] list
 ```
+
+`cli task` enforces `_require_operator_context()` fail-closed; `--operator-user <id>`
+binds an explicit active `is_platform_admin` user for shell invocations without relaxing
+operator authorization.
 
 Displays all tasks in a table: `id`, `name`, `cron`, `job`, `active`,
 `next_run_at`, `last_status`.
@@ -772,6 +786,37 @@ python -m cli.main scenarios output-schema 1695 --tenant owner \
 python -m cli.main scenarios output-schema 1695 --tenant owner \
   --add-field is_relevant:boolean --add-field author_role:string \
   --base-prompt-file ./prompt-1695.txt --require is_relevant --apply
+```
+
+### Member-Scoped Scenario CRUD (RBAC-enforced)
+
+Added in [P22-T65](../audit/p22/p22-t65.md): these commands route through `run_as_workspace_member(..., required_permission=...)`
+against `analysis.scenario.*` permissions (requiring both `--tenant` and `--user`) and fail closed on missing rights or unknown tenants:
+
+```bash
+python -m cli.main scenarios show 10 --tenant owner --user 2
+python -m cli.main scenarios templates --tenant owner --user 2
+python -m cli.main scenarios create --tenant owner --user 2 --name "Мониторинг отзывов" --template-key monitoring
+python -m cli.main scenarios update 10 --tenant owner --user 2 --description "Обновлённое описание"
+python -m cli.main scenarios clone 10 --tenant owner --user 2 --name "Копия сценария"
+python -m cli.main scenarios delete 10 --tenant owner --user 2
+python -m cli.main scenarios suggest-prompt "Отслеживать жалобы на доставку" --tenant owner --user 2
+python -m cli.main scenarios validate-prompt "Проанализируй посты: {posts}" --tenant owner --user 2
+```
+
+---
+
+## Sources
+
+Manage workspace content sources with strict member-scoped RBAC (`collection.source.*` via `run_as_workspace_member`).
+Both `--tenant` and `--user` are required on the `sources` group ([P22-T65 audit](../audit/p22/p22-t65.md)):
+
+```bash
+python -m cli.main sources --tenant owner --user 2 list --limit 20
+python -m cli.main sources --tenant owner --user 2 search -q "Киров" --platform vk --kind group
+python -m cli.main sources --tenant owner --user 2 add --platform vk --source-type group --external-id 123456 --name "Сообщество"
+python -m cli.main sources --tenant owner --user 2 enable 42
+python -m cli.main sources --tenant owner --user 2 disable 42
 ```
 
 ---

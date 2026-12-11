@@ -40,24 +40,37 @@ messenger message
 (импорт `toolset` срабатывает по побочному эффекту). Схемы уходят в LLM как
 OpenAI function calling.
 
-### Canonical work tasks (`work_task_*`, P22-T07)
+### Canonical work tasks (`work_task_*`, P22-T07 / P22-T65)
 
 The tools mirror `/api/v2/tasks` and the `worktasks` CLI one-to-one; the
 parity test fails when a surface gains an operation the others lack. Reads:
-`work_task_list`, `work_task_get`, `work_task_runs`, `work_task_results`, `work_task_actions`,
-`work_task_delete_preview`, `work_task_preview`, `work_task_decision_preview`,
-`work_task_resolve_legacy`. Confirmed writes: `work_task_create`,
-`work_task_edit`, `work_task_publish`, `work_task_complete`, `work_task_delete`, `work_task_run`,
-`work_task_decide`. Each is gated on `planner.task.view|create|update|delete` and
-passes one-use confirmation for the writes, exactly like `planner_create`.
+`work_task_list`, `work_task_get`, `work_task_plan_get`, `work_task_runs`,
+`work_task_results`, `work_task_read_results`, `work_task_run_window`,
+`work_task_actions`, `work_task_delete_preview`, `work_task_preview`,
+`work_task_close_preview`, `work_task_reopen_preview`, `work_task_decision_preview`,
+`work_task_resolve_legacy`. Confirmed writes: `work_task_create`, `work_task_edit`
+(full `UpdateTask` + `TaskReschedule` fields), `work_task_editor_draft`,
+`work_task_publish` (`ExecutionPlan` v1), `work_task_pause`, `work_task_schedule`,
+`work_task_complete`, `work_task_close`, `work_task_reopen`, `work_task_delete`,
+`work_task_delete_results`, `work_task_run`, `work_task_cancel_run`, `work_task_decide`.
+Each is gated on `planner.task.view|create|update|delete` (and `aianalytics` /
+`collecteditem` permissions for result deletion) and passes one-use confirmation for
+the writes, exactly like `planner_create`.
 
 They return the service projection, not a copy: `actions` carries
 `work_status`, `latest_run`, `next_due_at`, the available action references and
-the actor-specific pending decisions. A refusal becomes
-`{"error", "code"}` (`work_task_unavailable`, `work_task_denied`,
-`work_task_stale`, `work_task_invalid_request`) instead of a raw exception.
-`work_task_run` requires `request_key`: the same key and revision replays the
-first receipt, a different revision under that key is refused.
+the actor-specific pending decisions; `work_task_read_results` exposes bounded,
+JSON-safe conclusions, `post_evidence`, `collected_posts` and digests so the chat
+agent can run follow-up custom analysis on collected posts without touching raw
+ORM models. A refusal becomes `{"error", "code"}` (`work_task_unavailable`,
+`work_task_denied`, `work_task_stale`, `work_task_invalid_request`) instead of a raw
+exception. `work_task_run` requires `request_key`: the same key and revision replays
+the first receipt, a different revision under that key is refused. For social media
+posts exceeding `MAX_MEDIA_SAMPLE_URLS` (6), single-post sampled coverage issues an
+`AnalyzedContentReceipt` once all sampled URLs succeed and records `media_sampled`,
+`media_urls_analyzed` and `media_urls_total` metadata instead of repeating analysis on
+every run ([P22-T65 audit](../audit/p22/p22-t65.md), superseding archived
+[P8-T57](../archive/tasks/p8-t57.md)).
 
 
 ### Permission gates (integrated foundation, PR #22)

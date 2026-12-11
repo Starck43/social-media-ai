@@ -320,7 +320,7 @@ async def test_card_and_results_linkage_including_task_without_subscription(work
     page = await client.get(f"/web/tasks/{prepared.task.id}")
     assert page.status_code == 200
     line = BeautifulSoup(page.text, "html.parser").select_one("[data-task-digest-link]")
-    assert line is not None and "выключена" in line.get_text()
+    assert line is not None and "Включить рассылку" in line.get_text()
     assert line.find("a")["href"] == "/web/digests"
     with workspace.scope():
         async with async_session_maker() as session, session.begin():
@@ -331,7 +331,8 @@ async def test_card_and_results_linkage_including_task_without_subscription(work
         assert page.status_code == 200
         line = BeautifulSoup(page.text, "html.parser").select_one("[data-task-digest-link]")
         assert line is not None and "ежедневно" in line.get_text() and "Последняя доставка" in line.get_text()
-        assert not line.find("form")
+        assert "Отключить рассылку" in line.get_text()
+        assert line.find("form")["action"] == f"/web/digests/subscriptions/{subscription.id}/toggle"
 
 
 async def test_failed_history_is_task_scoped_and_hides_revoked_evidence(workspace, vk_sources, client):

@@ -107,7 +107,9 @@ async def test_collect_delete_removes_content_but_preserves_history_and_other_te
         assert not (await task_results_payload(task_id))["collected_items"]
         assert (await delete_task_results(task_id, "collected"))["removed"] == 0
     async with async_session_maker() as session:
-        assert await session.get(CollectedItem, own_id) is None
+        tombstone = await session.get(CollectedItem, own_id)
+        assert tombstone is not None and tombstone.text is None and tombstone.content_hash == "one"
+        assert tombstone.selection_status == "deleted"
         assert await session.get(CollectedItem, foreign_id) is not None
         assert (await session.get(TaskRun, run_id)).result["steps"] == {"collect": {"count": 1}}
 
@@ -157,6 +159,54 @@ async def test_analysis_deletion_preserves_raw_and_refuses_raw_action(workspace,
     async with async_session_maker() as session:
         assert await session.get(AIAnalytics, result_id) is None
         assert await session.get(CollectedItem, raw_id) is not None
+
+
+async def test_delete_all_removes_scenario_results_and_related_raw(workspace, vk_sources, monkeypatch):
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", False)
+    source_id, _ = vk_sources
+    task_id = await _task(workspace, source_id, analysis=True)
+    with workspace.scope():
+        admitted = await api.run_task(task_id, "owned-analysis-all")
+        raw_id = await _raw(workspace.tenants[0].id, source_id, run_id=admitted.job_id)
+        from app.models import Source
+        from app.services.ai.analyzer import AIAnalyzer
+
+        source = await Source.objects.get(id=source_id)
+        row = await AIAnalyzer()._save_analysis(
+            analysis_results={"text_analysis": {"parsed": {"is_meaningful": True, "analysis_summary": "Conclusion"}}},
+            unified_summary={"analysis_summary": "Conclusion"},
+            source=source,
+            content_stats={},
+            platform_name="vk",
+            analysis_fingerprint="deletion-all",
+            producer_job_id=admitted.job_id,
+        )
+        assert row is not None
+        result_id = row.id
+    async with async_session_maker() as session, session.begin():
+        job = await session.get(Job, admitted.job_id, with_for_update=True)
+        job.status = "done"
+        await project_job_status(session, workspace.tenants[0].id, admitted.run_id, admitted.job_id, "done")
+        run_row = await session.get(TaskRun, admitted.run_id)
+        run_row.result = {
+            "artifacts": {
+                "step": [
+                    {"kind": "collected", "id": raw_id, "source_ids": [source_id]},
+                    {"kind": "analysis", "id": result_id, "source_ids": [source_id]},
+                ]
+            },
+            "steps": {"collect": {"count": 1}},
+        }
+    with workspace.scope():
+        counts = await delete_task_results(task_id, "all")
+        assert counts == {"removed": 2, "deleted": 2, "retained_shared": 0}
+        payload = await task_results_payload(task_id)
+        assert not payload["conclusions"] and not payload["collected_items"]
+    async with async_session_maker() as session:
+        assert await session.get(AIAnalytics, result_id) is None
+        tombstone = await session.get(CollectedItem, raw_id)
+        assert tombstone is not None and tombstone.text is None and tombstone.selection_status == "deleted"
+        assert tombstone.content_hash
 
 
 async def test_delete_requires_actor_permissions_and_terminal_runs(workspace, vk_sources, monkeypatch):
@@ -519,7 +569,8 @@ async def test_per_item_analysis_and_collected_deletion_preserves_siblings(works
         after = await task_results_payload(task_id)
         assert [c["id"] for c in after["conclusions"]] == [ana2.id]
     async with async_session_maker() as session:
-        assert await session.get(CollectedItem, raw1) is None
+        tombstone = await session.get(CollectedItem, raw1)
+        assert tombstone is not None and tombstone.text is None and tombstone.selection_status == "deleted"
         assert await session.get(CollectedItem, raw2) is not None
         assert await session.get(AIAnalytics, ana1.id) is None
         assert await session.get(AIAnalytics, ana2.id) is not None

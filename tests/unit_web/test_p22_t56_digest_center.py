@@ -182,15 +182,63 @@ def test_delivery_failure_history_displays_task_period_and_error(render):
     assert "ошибка" in text.lower()
 
 
-def test_linkage_is_read_only_and_no_subscription_uses_off_label():
+def test_linkage_toggles_digest_and_no_subscription_links_to_center():
     env = Environment(loader=FileSystemLoader(str(TEMPLATES)), autoescape=select_autoescape())
     env.filters["human_dt"] = lambda value, **kwargs: str(value)
     template = env.get_template("web/_task_digest_link.html")
     assert not template.render(digest_link=None).strip()
     page = BeautifulSoup(
-        template.render(digest_link={"href": "/web/digests", "label": "выключена", "active": False, "last_sent": None}),
+        template.render(
+            digest_link={
+                "href": "/web/digests",
+                "label": "выключена",
+                "action_label": "Включить рассылку",
+                "active": False,
+                "last_sent": None,
+                "subscription_id": None,
+                "can_toggle": False,
+            }
+        ),
         "html.parser",
     )
-    assert "Рассылка:" in page.get_text() and "выключена" in page.get_text()
+    assert "Рассылка:" in page.get_text() and "Включить рассылку" in page.get_text()
     assert page.find("a")["href"] == "/web/digests"
     assert not page.find("form")
+
+    active = BeautifulSoup(
+        template.render(
+            csrf="token",
+            digest_link={
+                "label": "ежедневно",
+                "period_label": "ежедневно",
+                "action_label": "Отключить рассылку",
+                "active": True,
+                "last_sent": None,
+                "subscription_id": 7,
+                "can_toggle": True,
+            },
+        ),
+        "html.parser",
+    )
+    form = active.find("form")
+    assert form["action"] == "/web/digests/subscriptions/7/toggle"
+    assert form.find("input", {"name": "enabled"})["value"] == "0"
+    assert "Отключить рассылку" in form.get_text() and "ежедневно" in active.get_text()
+
+    paused = BeautifulSoup(
+        template.render(
+            csrf="token",
+            digest_link={
+                "label": "выключена",
+                "period_label": "ежедневно",
+                "action_label": "Включить рассылку",
+                "active": False,
+                "last_sent": None,
+                "subscription_id": 7,
+                "can_toggle": True,
+            },
+        ),
+        "html.parser",
+    )
+    assert paused.find("input", {"name": "enabled"})["value"] == "1"
+    assert "Включить рассылку" in paused.find("form").get_text()

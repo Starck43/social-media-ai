@@ -345,6 +345,37 @@
     );
 
     document.addEventListener("submit", async (event) => {
+        const toggleForm = event.target.closest?.("[data-task-digest-toggle]");
+        if (toggleForm) {
+            event.preventDefault();
+            const toggleButton = toggleForm.querySelector("button[type=submit]");
+            if (toggleButton) toggleButton.disabled = true;
+            try {
+                const response = await fetch(toggleForm.action, {
+                    method: "POST",
+                    body: new FormData(toggleForm),
+                    credentials: "same-origin",
+                    headers: { Accept: "application/json" },
+                });
+                if (!response.ok) throw new Error("digest_toggle_failed");
+                if (!toggleForm.isConnected) return;
+                if (modal && modal.open && modal.contains(toggleForm)) {
+                    const view = toggleForm.closest("[data-task-results-view]");
+                    await loadResultsIntoModal(`/web/tasks/${view.dataset.resultsTaskId}/results`);
+                } else {
+                    const panel = toggleForm.closest("[data-task-results-panel]");
+                    if (panel) {
+                        await loadEmbeddedResultsPanel(panel, { force: true });
+                    } else {
+                        window.location.reload();
+                    }
+                }
+            } catch (_error) {
+                window.alert("Не удалось изменить рассылку. Обновите окно и попробуйте ещё раз.");
+                if (toggleButton) toggleButton.disabled = false;
+            }
+            return;
+        }
         const form = event.target.closest("[data-task-results-delete], [data-task-results-item-delete]");
         if (!form) return;
         const inModal = Boolean(modal && modal.open && modal.contains(form));

@@ -522,6 +522,17 @@ async def digest_edit(request: Request, subscription_id: int):
     return RedirectResponse("/digests", status_code=303)
 
 
+def _task_return_url(request: Request) -> str:
+    """Back to the task page/drawer the toggle was clicked from, else /digests."""
+    from urllib.parse import urlparse
+
+    referer = urlparse(request.headers.get("referer") or "")
+    if referer.path.startswith("/web/tasks/") and (not referer.netloc or referer.netloc == request.url.netloc):
+        url = referer.path + (f"?{referer.query}" if referer.query else "")
+        return url
+    return "/digests"
+
+
 @router.post("/subscriptions/{subscription_id}/toggle")
 async def digest_toggle(request: Request, subscription_id: int):
     form = await request.form()
@@ -539,7 +550,12 @@ async def digest_toggle(request: Request, subscription_id: int):
             )
         except PermissionError:
             raise HTTPException(403, "Subscription edit denied") from None
-    return RedirectResponse("/digests", status_code=303)
+    wants_json = "application/json" in (request.headers.get("accept") or "")
+    if wants_json:
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse({"active": form["enabled"] == "1"})
+    return RedirectResponse(_task_return_url(request), status_code=303)
 
 
 @router.post("/send-now")
@@ -596,7 +612,7 @@ async def digest_send_now(request: Request):
 
 
 async def task_digest_link(task_id):
-    """Read-only linkage for the task card and fullscreen results body."""
+    """Digest status and one-click toggle for the task card and results body."""
     async with async_session_maker() as session:
         try:
             identity = await _identity(session)
@@ -604,11 +620,23 @@ async def task_digest_link(task_id):
             if error.status_code == 403:
                 return None
             raise
-        await task_service._task(session, task_id, identity)
+        task = await task_service._task(session, task_id, identity)
         row = await subscriptions.for_task(session, task_id)
+        active = bool(row is not None and row.is_active)
+        can_edit = task_service.action_allowed(identity, ActionType.UPDATE) and await task_service._can_edit(
+            session, task, identity
+        )
+        # Enabling needs digestrun.create (mirrors the digests page buttons);
+        # pausing an existing subscription does not.
+        can_toggle = bool(can_edit and (active or _permits(identity, "digestrun", ActionType.CREATE)))
         return {
-            "label": PERIOD_LABELS[row.period] if row is not None and row.is_active else "выключена",
-            "active": bool(row is not None and row.is_active),
+            "label": PERIOD_LABELS[row.period] if active else "выключена",
+            "period_label": PERIOD_LABELS[row.period] if row is not None else None,
+            "active": active,
             "last_sent": row.last_sent_at if row is not None else None,
             "href": f"/web/digests#subscription-{row.id}" if row is not None else "/web/digests",
+            "subscription_id": row.id if row is not None else None,
+            "task_id": task_id,
+            "can_toggle": can_toggle,
+            "action_label": "Отключить рассылку" if active else "Включить рассылку",
         }

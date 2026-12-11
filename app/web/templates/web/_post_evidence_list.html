@@ -62,7 +62,7 @@
                     <input type="hidden" name="kind" value="collected">
                     <input type="hidden" name="item_id" value="{{ item.id }}">
                     <input type="hidden" name="confirm" value="yes">
-                    <button type="submit" class="ui-control task-result-delete-btn task-result-delete-btn--compact">Удалить</button>
+                    <button type="submit" class="ui-control task-result-delete-btn task-result-delete-btn--compact" aria-label="Удалить" title="Удалить">{{ icon('trash') }}<span class="sr-only">Удалить</span></button>
                 </form>
                 {% endif %}
             </div>

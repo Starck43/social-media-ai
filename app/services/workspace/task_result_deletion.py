@@ -208,19 +208,28 @@ async def delete_task_results(task_id: int, kind: str, *, item_id: int | None = 
 
     Shared rows stay available to other tasks. Only artifact references are
     removed from this task; execution, deduplication and accounting receipts stay.
+    Unshared collected rows are tombstoned to their content hash (see the
+    collected branch below) instead of being physically deleted.
     """
-    if kind not in {"analysis", "collected"}:
+    if kind not in {"analysis", "collected", "all"}:
         raise ValueError("unsupported_result_kind")
     if item_id is not None and (type(item_id) is not int or item_id <= 0):
         raise ValueError("invalid_item_id")
+    if item_id is not None and kind == "all":
+        raise ValueError("bulk_kind_rejects_item_id")
+    # ``all`` is the scenario-results purge: conclusions first, then the
+    # collected rows they referenced, so shared-consumer checks for the raw
+    # rows observe the analyses already gone (same order as reclaim).
+    kinds = ["analysis", "collected"] if kind == "all" else [kind]
     async with async_session_maker() as session, session.begin():
         identity = await task_service.action_actor(session, ActionType.UPDATE)
         task = await task_service._task(session, task_id, identity, lock=True)
         if not await may_edit_plan(session, task, identity):
             raise PermissionError("task_update_denied")
-        resource = "aianalytics" if kind == "analysis" else "collecteditem"
-        if not all(_permits(identity, resource, action) for action in (ActionType.VIEW, ActionType.DELETE)):
-            raise PermissionError("result_delete_denied")
+        for sub_kind in kinds:
+            resource = "aianalytics" if sub_kind == "analysis" else "collecteditem"
+            if not all(_permits(identity, resource, action) for action in (ActionType.VIEW, ActionType.DELETE)):
+                raise PermissionError("result_delete_denied")
         plan = await _task_plan_summary(session, identity, task)
         if kind == "collected" and item_id is None and not plan["is_collect_only"]:
             raise ValueError("collection_only_required")
@@ -234,14 +243,14 @@ async def delete_task_results(task_id: int, kind: str, *, item_id: int | None = 
         if any(run.status not in _TERMINAL for run in own):
             raise ValueError("task_has_unfinished_runs")
         cache = {}
-        targets: set[int] = set()
-        target_sources: dict[int, set[int]] = {}
+        targets_by_kind: dict[str, set[int]] = {sub_kind: set() for sub_kind in kinds}
+        sources_by_kind: dict[str, dict[int, set[int]]] = {sub_kind: {} for sub_kind in kinds}
         allowed_all_sources: set[int] = set()
         for run in own:
             allowed = await _run_allowed_sources(session, run, identity, cache)
             allowed_all_sources.update(allowed)
             for ref in result_references(run.result):
-                if ref.get("kind") != kind:
+                if ref.get("kind") not in kinds:
                     continue
                 sources = ref.get("source_ids")
                 if (
@@ -252,44 +261,82 @@ async def delete_task_results(task_id: int, kind: str, *, item_id: int | None = 
                 ):
                     raise PermissionError("result_source_denied")
                 if item_id is None or ref["id"] == item_id:
-                    targets.add(ref["id"])
-                    target_sources.setdefault(ref["id"], set()).update(sources)
+                    targets_by_kind[ref["kind"]].add(ref["id"])
+                    sources_by_kind[ref["kind"]].setdefault(ref["id"], set()).update(sources)
 
         job_ids = {run.job_id for run in own if type(run.job_id) is int}
-        if item_id is not None and kind == "collected" and item_id not in targets:
+        if item_id is not None and kind == "collected" and item_id not in targets_by_kind["collected"]:
             matched_row = await _find_evidence_collected_item(
                 session, identity[0], own, allowed_all_sources, job_ids, item_id
             )
             if matched_row is not None:
-                targets.add(matched_row.id)
-                target_sources[matched_row.id] = {matched_row.source_id}
+                targets_by_kind["collected"].add(matched_row.id)
+                sources_by_kind["collected"][matched_row.id] = {matched_row.source_id}
 
-        if not targets:
+        if not any(targets_by_kind.values()):
             return {"removed": 0, "deleted": 0, "retained_shared": 0}
 
-        model = AIAnalytics if kind == "analysis" else CollectedItem
-        stored = list(
-            await session.scalars(
-                select(model).where(model.tenant_id == identity[0], model.id.in_(targets)).with_for_update()
+        totals = {"removed": 0, "deleted": 0, "retained_shared": 0}
+        stored = []
+        for sub_kind in kinds:
+            targets = targets_by_kind[sub_kind]
+            if not targets:
+                continue
+            model = AIAnalytics if sub_kind == "analysis" else CollectedItem
+            kind_stored = list(
+                await session.scalars(
+                    select(model).where(model.tenant_id == identity[0], model.id.in_(targets)).with_for_update()
+                )
             )
-        )
-        if any(row.source_id not in target_sources[row.id] for row in stored):
-            raise PermissionError("result_source_denied")
-
-        shared = await _collect_shared_consumers(
-            session,
-            identity[0],
-            {task_id},
-            own,
-            runs,
-            kind,
-            targets,
-            stored,
-            single_collected_delete=(item_id is not None and kind == "collected"),
-        )
-        disposable = {row.id for row in stored} - shared
-        if disposable:
-            await session.execute(delete(model).where(model.tenant_id == identity[0], model.id.in_(disposable)))
+            if any(row.source_id not in sources_by_kind[sub_kind][row.id] for row in kind_stored):
+                raise PermissionError("result_source_denied")
+            if sub_kind == "collected":
+                stored = kind_stored
+            shared = await _collect_shared_consumers(
+                session,
+                identity[0],
+                {task_id},
+                own,
+                runs,
+                sub_kind,
+                targets,
+                kind_stored,
+                single_collected_delete=(item_id is not None and kind == "collected"),
+            )
+            disposable = {row.id for row in kind_stored} - shared
+            if disposable:
+                if sub_kind == "analysis":
+                    await session.execute(
+                        delete(model).where(model.tenant_id == identity[0], model.id.in_(disposable))
+                    )
+                else:
+                    # Tombstone, not a physical delete: keep only the identity
+                    # and content hash so dedup (hashes_for_source) still
+                    # excludes the item from the next collection/analysis run,
+                    # while the text and payload are gone for good.
+                    await session.execute(
+                        CollectedItem.__table__.update()
+                        .where(CollectedItem.tenant_id == identity[0], CollectedItem.id.in_(disposable))
+                        .values(
+                            text=None,
+                            author=None,
+                            metrics=None,
+                            attachments=None,
+                            permalink=None,
+                            parent_external_id=None,
+                            published_at=None,
+                            media_type=None,
+                            lane_id=None,
+                            run_id=None,
+                            selection_status="deleted",
+                            selection_reason="results_deleted",
+                            analyze_attempts=0,
+                        )
+                    )
+                await session.flush()
+            totals["removed"] += len(targets)
+            totals["deleted"] += len(disposable)
+            totals["retained_shared"] += len(targets & shared)
 
         exclusion = None
         if item_id is not None and kind == "collected":
@@ -307,7 +354,7 @@ async def delete_task_results(task_id: int, kind: str, *, item_id: int | None = 
 
         for run in own:
             has_ref = any(
-                ref.get("kind") == kind and (item_id is None or ref.get("id") == item_id)
+                ref.get("kind") in kinds and (item_id is None or ref.get("id") == item_id)
                 for ref in result_references(run.result)
             )
             if not has_ref and exclusion is None:
@@ -321,7 +368,7 @@ async def delete_task_results(task_id: int, kind: str, *, item_id: int | None = 
                             for ref in refs
                             if not (
                                 isinstance(ref, dict)
-                                and ref.get("kind") == kind
+                                and ref.get("kind") in kinds
                                 and (item_id is None or ref.get("id") == item_id)
                             )
                         ]
@@ -336,4 +383,4 @@ async def delete_task_results(task_id: int, kind: str, *, item_id: int | None = 
                     existing_excluded.append(exclusion)
                     result["excluded_collected"] = existing_excluded
             run.result = result
-        return {"removed": len(targets), "deleted": len(disposable), "retained_shared": len(targets & shared)}
+        return totals

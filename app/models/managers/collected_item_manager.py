@@ -278,6 +278,10 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
             if stored.content_hash != row["content_hash"]:
                 raise ValueError("content_identity_conflict")
             stored_status = stored.selection_status or "selected"
+            if stored_status == "deleted":
+                # Tombstone from an operator results deletion: the hash stays
+                # durable on purpose, so re-admission is a no-op receipt.
+                continue
             incoming_status = row.get("selection_status") or "selected"
             if stored_status != incoming_status:
                 raise ValueError("content_selection_conflict")
@@ -360,6 +364,10 @@ class CollectedItemManager(BaseManager["CollectedItem"]):
                 stored_hash, stored_status = present[identity]
                 if stored_hash != row["content_hash"]:
                     raise ValueError("content_identity_conflict")
+                if stored_status == "deleted":
+                    # Operator-deleted tombstone: hash retained on purpose,
+                    # re-admission is a covered no-op, not a conflict.
+                    continue
                 # A locked row whose durable selection differs from this receipt
                 # is a conflicting admission, not a duplicate to swallow.
                 if (stored_status or "selected") != row["selection_status"]:

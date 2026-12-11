@@ -45,9 +45,11 @@ def test_drawer_confirms_deletion_and_refreshes_in_place(mode, dark, width):
     env, content = _content(mode)
     _, empty = _content(mode, empty=True)
     modal = env.get_template("web/_task_results_modal.html").render()
+    confirm = env.get_template("web/_confirm.html").render()
     css = "\n".join((ROOT / "app/static/css" / f).read_text() for f in ("theme.css", "ui.css", "task-results.css"))
+    confirm_js = (ROOT / "app/static/js/ui-confirm.js").read_text()
     js = (ROOT / "app/static/js/task-results-modal.js").read_text()
-    html = f'<!doctype html><html class="{"dark" if dark else ""}"><head><style>{css}</style></head><body><a id="opener" href="/web/tasks/12/results" data-task-results-open="/web/tasks/12/results">Результаты</a>{modal}<script>{js}</script></body></html>'
+    html = f'<!doctype html><html class="{"dark" if dark else ""}"><head><style>{css}</style></head><body><a id="opener" href="/web/tasks/12/results" data-task-results-open="/web/tasks/12/results">Результаты</a>{modal}{confirm}<script>{confirm_js}</script><script>{js}</script></body></html>'
     posted = []
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, channel="chromium")
@@ -61,7 +63,7 @@ def test_drawer_confirms_deletion_and_refreshes_in_place(mode, dark, width):
                 # Fetch sends multipart FormData; inspect its individual fields below.
                 assert 'name="_csrf"' in request.post_data and "signed-csrf-token" in request.post_data
                 assert 'name="confirm"' in request.post_data and "yes" in request.post_data
-                assert ("analysis" if mode == "analysis" else "collected") in request.post_data
+                assert ("all" if mode == "analysis" else "collected") in request.post_data
                 route.fulfill(status=200, content_type="application/json", body='{"removed":1}')
             elif "partial=1" in request.url:
                 route.fulfill(content_type="text/html", body=empty if posted else content)
@@ -73,12 +75,10 @@ def test_drawer_confirms_deletion_and_refreshes_in_place(mode, dark, width):
         page.locator("#opener").click()
         drawer = page.locator("[data-task-results-modal]")
         expect(drawer).to_have_attribute("open", "")
-        page.locator(".task-results-delete > summary").click()
-        form = page.locator("[data-task-results-delete]")
-        form.get_by_role("button", name="Удалить", exact=True).click()
+        label = "Удалить сценарий и связанные данные" if mode == "analysis" else "Удалить собранные данные"
+        page.get_by_role("button", name=label, exact=True).click()
         assert not posted
-        form.get_by_role("checkbox").check()
-        form.get_by_role("button", name="Удалить", exact=True).click()
+        page.locator("[data-confirm-accept]").click()
         expect(page.locator("[data-task-results-delete]")).to_have_count(0)
         expect(drawer).to_have_attribute("open", "")
         assert len(posted) == 1

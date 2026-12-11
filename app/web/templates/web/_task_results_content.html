@@ -21,6 +21,17 @@
                 {% endif %}
             </div>
             {% include "web/_task_digest_link.html" %}
+            {% set _del_kind = 'all' if mode == 'analysis' else 'collected' %}
+            {% set _del_label = 'Удалить сценарий и связанные данные' if mode == 'analysis' else 'Удалить собранные данные' %}
+            {% set _del_confirm = 'Будут удалены выводы сценария и связанные собранные публикации этой задачи. Материалы, нужные другим задачам, сохранятся для них. Восстановить удалённые данные нельзя.' if mode == 'analysis' else 'Будут удалены все собранные публикации этой задачи. Материалы, нужные другим задачам, сохранятся для них. Восстановить удалённые данные нельзя.' %}
+            {% if can_delete_results | default(false) and ((mode == 'analysis' and (conclusions or collected_items or unanalyzed_items)) or (mode == 'collection' and collected_items)) %}
+            <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-results-quick-delete" data-task-results-delete data-confirm="{{ _del_confirm }}" data-confirm-title="Удалить данные задачи?" data-confirm-label="Удалить">
+                <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
+                <input type="hidden" name="kind" value="{{ _del_kind }}">
+                <input type="hidden" name="confirm" value="yes">
+                <button type="submit" class="task-digest-toggle-link">{{ _del_label }}</button>
+            </form>
+            {% endif %}
             <div class="task-results-meta">
                 {% if task.source_names %}
                 <span>Источники: {{ task.source_names|join(', ') }}</span>
@@ -35,19 +46,6 @@
     </section>
 
     {% set _can_del_analysis = can_delete_analysis if can_delete_analysis is defined else (can_delete_results | default(false) and mode == 'analysis') %}
-    {% if can_delete_results and ((mode == 'analysis' and conclusions) or (mode == 'collection' and collected_items)) %}
-    <details class="ui-card task-results-delete">
-        <summary>{{ 'Удалить выводы анализа' if mode == 'analysis' else 'Удалить собранные публикации' }}</summary>
-        <form method="post" action="/web/tasks/{{ task.id }}/results/delete" data-task-results-delete>
-            <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
-            <input type="hidden" name="kind" value="{{ 'analysis' if mode == 'analysis' else 'collected' }}">
-            <p>Будут удалены {{ 'все сохранённые выводы анализа' if mode == 'analysis' else 'все собранные публикации' }} этой задачи. Материалы, нужные другим задачам и действиям, сохранятся для них. Восстановить удалённые данные нельзя.</p>
-            <label><input type="checkbox" name="confirm" value="yes" required> Подтверждаю удаление</label>
-            <button type="submit" class="ui-button">Удалить</button>
-            <p role="status" data-delete-status></p>
-        </form>
-    </details>
-    {% endif %}
 
     {% if has_denied_artifacts %}
     <div class="task-results-notice" role="status">
@@ -86,7 +84,7 @@
                                 <input type="hidden" name="kind" value="analysis">
                                 <input type="hidden" name="item_id" value="{{ c.id }}">
                                 <input type="hidden" name="confirm" value="yes">
-                                <button type="submit" class="ui-control task-result-delete-btn">Удалить</button>
+                                <button type="submit" class="ui-control task-result-delete-btn" aria-label="Удалить" title="Удалить">{{ icon('trash') }}<span class="sr-only">Удалить</span></button>
                             </form>
                             {% endif %}
                         </div>
@@ -261,7 +259,7 @@
                                 <input type="hidden" name="kind" value="analysis">
                                 <input type="hidden" name="item_id" value="{{ c.id }}">
                                 <input type="hidden" name="confirm" value="yes">
-                                <button type="submit" class="ui-control task-result-delete-btn">Удалить</button>
+                                <button type="submit" class="ui-control task-result-delete-btn" aria-label="Удалить" title="Удалить">{{ icon('trash') }}<span class="sr-only">Удалить</span></button>
                             </form>
                             {% endif %}
                         </div>

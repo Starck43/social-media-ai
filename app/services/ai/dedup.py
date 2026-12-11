@@ -118,11 +118,33 @@ async def filter_by_context_receipts(
     if not content:
         return [], set()
     hashes = {item_hash(item) for item in content}
-    from app.models import AnalyzedContentReceipt
+    from app.models import AnalyzedContentReceipt, CollectedItem
 
     covered = await AnalyzedContentReceipt.objects.covered_hashes(
         source_id, analysis_fingerprint, list(hashes), tenant_id=tenant_id
     )
+    # Operator-deleted tombstones keep only their hash in collected_items so a
+    # later run still excludes them. They filter fresh content here but stay
+    # out of `covered`, so staged-row retirement cannot physically delete the
+    # tombstone the way it retires analysed rows.
+    tombstone_hashes: set[str] = set()
+    try:
+        from sqlalchemy import select
+
+        from app.core.database import async_session_maker
+
+        async with async_session_maker() as session:
+            rows = await session.scalars(
+                select(CollectedItem.content_hash).where(
+                    CollectedItem.tenant_id == tenant_id,
+                    CollectedItem.source_id == source_id,
+                    CollectedItem.selection_status == "deleted",
+                    CollectedItem.content_hash.in_(list(hashes)),
+                )
+            )
+            tombstone_hashes = {row for row in rows if isinstance(row, str)}
+    except Exception as e:  # noqa: BLE001 — dedup degradation stays fail-open like the receipt lookup
+        logger.warning(f"Tombstone lookup failed for source {source_id}: {e}")
     if scenario_id is not None and hashes - covered:
         rows = await AnalyzedContentReceipt.objects.filter(
             AnalyzedContentReceipt.content_hash.in_(hashes - covered),
@@ -131,7 +153,7 @@ async def filter_by_context_receipts(
             scenario_id=scenario_id,
         ).values(AnalyzedContentReceipt.content_hash).rows()
         covered.update(row[0] for row in rows)
-    return [item for item in content if item_hash(item) not in covered], covered
+    return [item for item in content if item_hash(item) not in covered | tombstone_hashes], covered
 
 
 # ---------------------------------------------------------------------------

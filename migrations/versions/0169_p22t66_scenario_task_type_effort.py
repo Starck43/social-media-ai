@@ -1,6 +1,6 @@
 """Add task_type and thinking_effort columns to agent_scenarios.
 
-Revision ID: p22t66_scenario_task_type_effort
+Revision ID: 0169
 Revises: p22t28_disk_folder_binding
 Create Date: 2026-12-11
 """
@@ -12,7 +12,7 @@ from alembic import op
 
 from app.core.config import settings
 
-revision: str = "p22t66_scenario_task_type_effort"
+revision: str = "0169"
 down_revision: Union[str, Sequence[str], None] = "p22t28_disk_folder_binding"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

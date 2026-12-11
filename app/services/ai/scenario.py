@@ -57,11 +57,10 @@ def build_output_schema(analysis_types: Optional[list[str]] = None, scope: Optio
     return JSONSchemaBuilder.build_json_schema(analysis_types or [], scope or {})
 
 
-
 class ScenarioPromptBuilder:
     """
     Helper class for building AI prompts from scenario configuration.
-    
+
     This class handles:
     — Variable substitution in prompt templates
     — Merging scenario scope with default parameters
@@ -93,16 +92,15 @@ class ScenarioPromptBuilder:
         # Build complete variables dict
         variables = {
             # System variables
-            'platform': str(context.get('platform', '')),
-            'source_type': str(context.get('source_type', '')),
-            'total_posts': str(context.get('total_posts', 0)),
-            'date_range': str(context.get('date_range', {})),
-            'content': str(context.get('content', '')),
-            
+            "platform": str(context.get("platform", "")),
+            "source_type": str(context.get("source_type", "")),
+            "total_posts": str(context.get("total_posts", 0)),
+            "date_range": str(context.get("date_range", {})),
+            "content": str(context.get("content", "")),
             # Analysis types
-            'analysis_types': ', '.join(scenario.analysis_types) if scenario.analysis_types else '',
+            "analysis_types": ", ".join(scenario.analysis_types) if scenario.analysis_types else "",
         }
-        
+
         # Add flattened config for template access (e.g., {sentiment_config.categories})
         # Convert nested dicts to dot-notation accessible format
         for key, value in config.items():
@@ -113,7 +111,7 @@ class ScenarioPromptBuilder:
                 for nested_key, nested_value in value.items():
                     # Convert lists/dicts to comma-separated strings or JSON
                     if isinstance(nested_value, (list, tuple)):
-                        formatted_value = ', '.join(str(v) for v in nested_value)
+                        formatted_value = ", ".join(str(v) for v in nested_value)
                     elif isinstance(nested_value, dict):
                         formatted_value = str(nested_value)
                     else:
@@ -131,7 +129,7 @@ class ScenarioPromptBuilder:
             prompt = prompt_template
             for key, value in variables.items():
                 # Replace both {key} and {key.nested}
-                prompt = prompt.replace(f'{{{key}}}', str(value))
+                prompt = prompt.replace(f"{{{key}}}", str(value))
 
         return prompt
 
@@ -177,6 +175,8 @@ class ScenarioService:
         self,
         name: str,
         description: Optional[str] = None,
+        task_type: str = "social",
+        thinking_effort: str = "medium",
         analysis_types: Optional[list[str]] = None,
         content_types: Optional[list[str]] = None,
         scope: Optional[dict] = None,
@@ -230,9 +230,13 @@ class ScenarioService:
         if blocked:
             raise PlanLimitError(blocked)
 
+        from app.types import ScenarioTaskType, ThinkingEffort
+
         scenario = await AgentScenario.objects.create(
             name=name,
             description=description,
+            task_type=ScenarioTaskType.normalize(task_type),
+            thinking_effort=ThinkingEffort.normalize(thinking_effort),
             tenant_id=tenant_id,
             analysis_types=analysis_types or [],
             content_types=content_types or [],

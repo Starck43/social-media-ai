@@ -23,35 +23,19 @@ from app.types import ActionType
 router = APIRouter(tags=["scenarios"])
 
 
-@router.post("/scenarios", response_model=ScenarioResponse)
-async def create_scenario(
-    request: ScenarioCreate,
-    _user: User = Depends(require_model_perm("agentscenario", ActionType.CREATE)),
-):
-    """Create a new agent scenario."""
-    try:
-        scenario = await scenario_service.create_scenario(
-            name=request.name,
-            description=request.description,
-            analysis_types=request.analysis_types,
-            content_types=request.content_types,
-            scope=request.scope,
-            base_prompt=request.base_prompt or request.ai_prompt,
-            media_overrides=request.media_overrides,
-            summary_prompt=request.summary_prompt,
-            is_active=request.is_active,
-            max_tokens=request.max_tokens,
-            output_schema=request.output_schema,
-        )
-    except PlanLimitError as e:
-        raise HTTPException(status_code=403, detail=str(e)) from e
-    except ScenarioSchemaError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
+def _scenario_response(scenario: AgentScenario, warnings: list[str] | None = None) -> ScenarioResponse:
+    from app.services.ai.scenario_builder import ScenarioBuilder
 
+    media = set(ScenarioBuilder.media_types_for(list(scenario.content_types or [])))
+    include_media = bool(media - {"text"}) if media else False
     return ScenarioResponse(
         id=scenario.id,
         name=scenario.name,
         description=scenario.description,
+        task_type=getattr(scenario, "task_type", None) or "social",
+        thinking_effort=getattr(scenario, "thinking_effort", None) or "medium",
+        include_media=include_media,
+        llm_model_id=scenario.text_llm_model_id or scenario.image_llm_model_id or scenario.video_llm_model_id,
         analysis_types=scenario.analysis_types or [],
         content_types=scenario.content_types or [],
         scope=scenario.scope,
@@ -59,13 +43,58 @@ async def create_scenario(
         media_overrides=scenario.media_overrides,
         summary_prompt=scenario.summary_prompt,
         ai_prompt=scenario.ai_prompt,
-        validation_warnings=getattr(request, "_validation_warnings", []),
+        validation_warnings=warnings or [],
         is_active=scenario.is_active,
         max_tokens=scenario.max_tokens,
         output_schema=scenario.output_schema,
         created_at=scenario.created_at.isoformat() if scenario.created_at else "",
         updated_at=scenario.updated_at.isoformat() if scenario.updated_at else "",
     )
+
+
+@router.post("/scenarios", response_model=ScenarioResponse)
+async def create_scenario(
+    request: ScenarioCreate,
+    _user: User = Depends(require_model_perm("agentscenario", ActionType.CREATE)),
+):
+    """Create a new agent scenario."""
+    from app.services.ai.scenario_builder import ScenarioBuilder
+    from app.types import ScenarioTaskType, ThinkingEffort
+
+    task_type = ScenarioTaskType.normalize(request.task_type)
+    thinking_effort = ThinkingEffort.normalize(request.thinking_effort)
+    content_types = (
+        ScenarioBuilder.content_types_for_media(request.include_media)
+        if request.include_media is not None
+        else request.content_types
+    )
+    analysis_types = request.analysis_types if task_type == "social" else []
+    try:
+        scenario = await scenario_service.create_scenario(
+            name=request.name,
+            description=request.description,
+            task_type=task_type,
+            thinking_effort=thinking_effort,
+            analysis_types=analysis_types,
+            content_types=content_types,
+            scope=request.scope,
+            base_prompt=request.base_prompt or request.ai_prompt,
+            media_overrides=request.media_overrides,
+            summary_prompt=request.summary_prompt,
+            is_active=request.is_active,
+            max_tokens=request.max_tokens,
+            output_schema=request.output_schema,
+            llm_strategy=ThinkingEffort(thinking_effort).to_llm_strategy(
+                bool(set(ScenarioBuilder.media_types_for(content_types)) - {"text"})
+            ),
+            text_llm_model_id=request.llm_model_id,
+        )
+    except PlanLimitError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from e
+    except ScenarioSchemaError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+    return _scenario_response(scenario, getattr(request, "_validation_warnings", []))
 
 
 @router.get("/scenarios", response_model=list[ScenarioResponse])
@@ -87,26 +116,7 @@ async def list_scenarios(
     else:
         scenarios = await AgentScenario.objects.filter().order_by(AgentScenario.id).limit(limit).offset(offset)
 
-    return [
-        ScenarioResponse(
-            id=s.id,
-            name=s.name,
-            description=s.description,
-            analysis_types=s.analysis_types or [],
-            content_types=s.content_types or [],
-            scope=s.scope,
-            base_prompt=s.base_prompt,
-            media_overrides=s.media_overrides,
-            summary_prompt=s.summary_prompt,
-            ai_prompt=s.ai_prompt,
-            is_active=s.is_active,
-            max_tokens=s.max_tokens,
-            output_schema=s.output_schema,
-            created_at=s.created_at.isoformat() if s.created_at else "",
-            updated_at=s.updated_at.isoformat() if s.updated_at else "",
-        )
-        for s in scenarios
-    ]
+    return [_scenario_response(s) for s in scenarios]
 
 
 @router.get("/scenarios/{scenario_id}", response_model=ScenarioResponse)
@@ -120,23 +130,7 @@ async def get_scenario(
     if not scenario:
         raise HTTPException(status_code=404, detail="Scenario not found")
 
-    return ScenarioResponse(
-        id=scenario.id,
-        name=scenario.name,
-        description=scenario.description,
-        analysis_types=scenario.analysis_types or [],
-        content_types=scenario.content_types or [],
-        scope=scenario.scope,
-        base_prompt=scenario.base_prompt,
-        media_overrides=scenario.media_overrides,
-        summary_prompt=scenario.summary_prompt,
-        ai_prompt=scenario.ai_prompt,
-        is_active=scenario.is_active,
-        max_tokens=scenario.max_tokens,
-        output_schema=scenario.output_schema,
-        created_at=scenario.created_at.isoformat() if scenario.created_at else "",
-        updated_at=scenario.updated_at.isoformat() if scenario.updated_at else "",
-    )
+    return _scenario_response(scenario)
 
 
 @router.put("/scenarios/{scenario_id}", response_model=ScenarioResponse)
@@ -146,16 +140,26 @@ async def update_scenario(
     _user: User = Depends(require_model_perm("agentscenario", ActionType.UPDATE)),
 ):
     """Update a bot scenario — only provided fields are changed."""
-    # Build update dict from non-None fields
+    from app.services.ai.scenario_builder import ScenarioBuilder
+    from app.types import ScenarioTaskType, ThinkingEffort
+
     updates = {}
     if request.name is not None:
         updates["name"] = request.name
     if request.description is not None:
         updates["description"] = request.description
+    if request.task_type is not None:
+        updates["task_type"] = ScenarioTaskType.normalize(request.task_type)
+    if request.thinking_effort is not None:
+        updates["thinking_effort"] = ThinkingEffort.normalize(request.thinking_effort)
     if request.analysis_types is not None:
         updates["analysis_types"] = request.analysis_types
-    if request.content_types is not None:
+    if request.include_media is not None:
+        updates["content_types"] = ScenarioBuilder.content_types_for_media(request.include_media)
+    elif request.content_types is not None:
         updates["content_types"] = request.content_types
+    if request.llm_model_id is not None:
+        updates["text_llm_model_id"] = request.llm_model_id
     if request.scope is not None:
         updates["scope"] = request.scope
     if request.base_prompt is not None or request.ai_prompt is not None:
@@ -180,24 +184,7 @@ async def update_scenario(
     if not scenario:
         raise HTTPException(status_code=404, detail="Scenario not found")
 
-    return ScenarioResponse(
-        id=scenario.id,
-        name=scenario.name,
-        description=scenario.description,
-        analysis_types=scenario.analysis_types or [],
-        content_types=scenario.content_types or [],
-        scope=scenario.scope,
-        base_prompt=scenario.base_prompt,
-        media_overrides=scenario.media_overrides,
-        summary_prompt=scenario.summary_prompt,
-        ai_prompt=scenario.ai_prompt,
-        validation_warnings=getattr(request, "_validation_warnings", []),
-        is_active=scenario.is_active,
-        max_tokens=scenario.max_tokens,
-        output_schema=scenario.output_schema,
-        created_at=scenario.created_at.isoformat() if scenario.created_at else "",
-        updated_at=scenario.updated_at.isoformat() if scenario.updated_at else "",
-    )
+    return _scenario_response(scenario, getattr(request, "_validation_warnings", []))
 
 
 @router.delete("/scenarios/{scenario_id}")

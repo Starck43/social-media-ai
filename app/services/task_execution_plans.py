@@ -29,6 +29,7 @@ from app.integrations.task_resources import (
 from app.models import AgentScenario, Platform, Source, User
 from app.models.planner.execution_plan import TaskPlanBinding, TaskPlanRevision
 from app.services.ai.scenario_schema import compile_scenario_output
+from app.services.collection.intent import COLLECTION_ERROR_TEXT, CollectionIntentError, parse_collection_intent
 from app.services.execution_plan_contracts import (
     MAX_BINDINGS,
     OPERATIONS,
@@ -40,7 +41,6 @@ from app.services.planner.canonical_tasks import task_service
 from app.services.social.connector_authorizations import AuthorizationUnavailable
 from app.services.social.telegram_grant_access import source_grant_selection
 from app.services.social.vk_connections import VKConnectionDenied, check_canonical_read_access
-from app.services.collection.intent import COLLECTION_ERROR_TEXT, CollectionIntentError, parse_collection_intent
 from app.services.social.vk_task_access import intent_required_methods, plan_required_methods, vk_mode_covers
 from app.services.task_parameters import ParameterError, social_read_parameters
 from app.services.task_plans import parse_task_plan
@@ -49,6 +49,8 @@ from app.types import ActionType
 SCENARIO_FIELDS = (
     "id",
     "name",
+    "task_type",
+    "thinking_effort",
     "content_types",
     "analysis_types",
     "scope",

@@ -11,7 +11,7 @@ from app.models.managers.knowledge_manager import BOUNDARIES
 from app.services.knowledge.documents import STATUS_LABELS
 from app.types import ActionType
 
-CONTEXT_TYPES = {"knowledge", "document", "communication", "followup", "case", "contact", "task"}
+CONTEXT_TYPES = {"knowledge", "document", "communication", "followup", "case", "contact", "task", "scenario"}
 
 
 def evidence_dict(record, *, context_type=None, revision=None):
@@ -172,6 +172,60 @@ async def _resolve_contact_context(object_id: int, boundary: str) -> dict | None
     }
 
 
+async def _resolve_scenario_context(object_id: int, boundary: str) -> dict | None:
+    """Resolve a workspace AgentScenario for chat handoff (`context_type='scenario'`)."""
+    if boundary != "cloud":
+        return None
+    tenant_id = current_tenant_id()
+    if tenant_id is None:
+        return None
+    user = get_current_user()
+    if not has_permission(user, "agentscenario", ActionType.VIEW):
+        return None
+    from app.models import AgentScenario
+    from app.services.ai.scenario_builder import ScenarioBuilder
+    from app.types import ScenarioTaskType, ThinkingEffort
+
+    scenario = await AgentScenario.objects.get(id=object_id, tenant_id=tenant_id)
+    if scenario is None:
+        return None
+
+    task_type = ScenarioTaskType.normalize(getattr(scenario, "task_type", None))
+    effort = ThinkingEffort.normalize(getattr(scenario, "thinking_effort", None))
+    media = set(ScenarioBuilder.media_types_for(list(scenario.content_types or [])))
+    include_media = bool(media - {"text"}) if media else False
+    excerpt_parts = [
+        f"Тип задачи: {ScenarioTaskType(task_type).label}",
+        f"Медиафайлы: {'включены' if include_media else 'только текст'}",
+        f"Глубина размышлений: {ThinkingEffort(effort).label}",
+    ]
+    if scenario.description:
+        excerpt_parts.append(f"Описание: {scenario.description[:250]}")
+    if scenario.analysis_types and task_type == "social":
+        excerpt_parts.append("Анализ: " + ", ".join(scenario.analysis_types))
+    if scenario.base_prompt:
+        excerpt_parts.append("Промпт: " + scenario.base_prompt[:300])
+    excerpt = "\n".join(excerpt_parts)[:800]
+
+    return {
+        "id": int(scenario.id),
+        "context_type": "scenario",
+        "title": (scenario.name or f"Сценарий #{scenario.id}")[:160],
+        "source_ref": f"scenario:{scenario.id}",
+        "href": f"/scenarios/{scenario.id}",
+        "citation_anchor": f"scenario:{scenario.id}",
+        "data_boundary": "cloud",
+        "acl_scope": "agentscenario.view",
+        "revision_hash": f"scenario:{scenario.id}",
+        "excerpt": excerpt,
+        "snippet": excerpt,
+        "extraction_limit_note": "",
+        "context_id": str(scenario.id),
+        "chat_url": "/chat?"
+        + urlencode({"context_type": "scenario", "context_id": str(scenario.id), "boundary": "cloud"}),
+    }
+
+
 async def _resolve_task_context(object_id: int, boundary: str) -> dict | None:
     """Resolve an AgentTask for chat handoff (`context_type='task'`, P20-T08)."""
     tenant_id = current_tenant_id()
@@ -282,6 +336,8 @@ async def resolve_context(context_type, context_id, boundary):
         row = await _resolve_contact_context(object_id, boundary)
     elif context_type == "task":
         row = await _resolve_task_context(object_id, boundary)
+    elif context_type == "scenario":
+        row = await _resolve_scenario_context(object_id, boundary)
     else:
         record = await KnowledgeSnippet.objects.visible(boundary, id=object_id, context_type=context_type).first()
         row = evidence_dict(record) if record else None

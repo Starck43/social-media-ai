@@ -250,6 +250,8 @@ async def editor_options():
         "source_types": PLATFORM_SOURCE_TYPES,
         "sources": [],
         "scenarios": [],
+        "scenario_descriptions": {},
+        "scenario_task_types": {},
         "scenario_defaults": {},
         "can_create_scenario": False,
     }
@@ -264,17 +266,27 @@ async def editor_options():
             return empty
         sources = await _sources(session, identity)
         scenarios = []
+        scenario_descriptions: dict[str, str] = {}
+        scenario_task_types: dict[str, str] = {}
         scenario_defaults: dict[str, dict[str, bool]] = {}
         can_analyze = _allowed("source", ActionType.ANALYZE) and _allowed("agentscenario", ActionType.VIEW)
         if can_analyze:
             rows = list(
                 await session.execute(
-                    select(AgentScenario.id, AgentScenario.name, AgentScenario.content_types)
+                    select(
+                        AgentScenario.id,
+                        AgentScenario.name,
+                        AgentScenario.description,
+                        AgentScenario.task_type,
+                        AgentScenario.content_types,
+                    )
                     .where(AgentScenario.tenant_id == identity[0], AgentScenario.is_active.is_(True))
                     .order_by(AgentScenario.name, AgentScenario.id)
                 )
             )
             scenarios = [(row.id, row.name) for row in rows]
+            scenario_descriptions = {str(row.id): (row.description or "").strip() for row in rows}
+            scenario_task_types = {str(row.id): (getattr(row, "task_type", None) or "social") for row in rows}
             scenario_defaults = {str(row.id): _scenario_collection_defaults(row.content_types) for row in rows}
     return {
         "platforms": PLATFORMS,
@@ -282,6 +294,8 @@ async def editor_options():
         "connections": await connection_options(),
         "sources": sources,
         "scenarios": scenarios,
+        "scenario_descriptions": scenario_descriptions,
+        "scenario_task_types": scenario_task_types,
         "scenario_defaults": scenario_defaults,
         "can_create_scenario": can_analyze and _allowed("agentscenario", ActionType.CREATE),
         "can_digest": _allowed("digestrun", ActionType.CREATE),

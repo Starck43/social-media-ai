@@ -4,7 +4,7 @@ This package contains all enum types used in the application.
 """
 
 # Analysis types
-from .analysis_types import AnalysisType, PeriodType, SentimentLabel
+from .analysis_types import AnalysisType, PeriodType, ScenarioTaskType, SentimentLabel, ThinkingEffort
 
 # Bot types
 from .bot_types import AgentActionType, BotActionStatus, BotTriggerType
@@ -41,8 +41,10 @@ __all__ = [
     "MediaType",
     # Analysis
     "AnalysisType",
+    "ScenarioTaskType",
     "SentimentLabel",
     "PeriodType",
+    "ThinkingEffort",
     # Bot
     "BotActionStatus",
     "AgentActionType",

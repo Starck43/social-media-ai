@@ -42,30 +42,35 @@ async def _scenario(tenant_id: int, name: str, **overrides) -> int:
 
 
 async def test_wizard_is_three_steps_below_the_admin_role() -> None:
-    """«Предпросмотр» (step 4) belongs to a platform role above ADMIN.
-
-    For everyone else the tab and the panel are gone server-side — not merely
-    `x-show`-hidden — and the save button waits on the last step they can see,
-    step 3.
-    """
+    """Single-page designer renders clean sections below ADMIN without preview or legacy clutter."""
     async with await _client() as client:
         user, tenant_id = await _register(client, "WizNew")
         try:
             page = await client.get("/scenarios/new")
             assert page.status_code == 200
-            for label in ("Интерес", "Промпт", "Модели"):
+            for label in ("Основное", "Что анализировать", "Промпт для агента", "Модель и глубина размышлений"):
                 assert label in page.text
-            assert "Предпросмотр" not in page.text, "step 4 is not offered"
-            assert 'x-show="step === 3"' in page.text, "«Сохранить» lands on the last visible step"
-            assert 'name="content_types"' in page.text
-            assert "Поддерживаемые медиа" in page.text
-            assert 'value="text"' in page.text, "media checkboxes, not the legacy content types"
+            assert "Предпросмотр итогового промпта" not in page.text, "preview stays hidden below admin"
+            assert 'x-show="step === 3"' not in page.text
+            assert "Поддерживаемые медиа" not in page.text
+            assert "Модели LLM" not in page.text
+            assert "Сценарий workspace по умолчанию" not in page.text
+            assert "Лимит токенов ответа" not in page.text
+            assert 'id="prompt-description"' not in page.text
+            assert 'name="is_default"' not in page.text
+            assert 'name="max_tokens"' not in page.text
+            assert 'name="media_overrides_image"' not in page.text
+            assert 'name="summary_prompt"' not in page.text
+            assert 'name="task_type"' in page.text
+            assert 'name="include_media"' in page.text
+            assert 'name="thinking_effort"' in page.text
+            assert 'name="llm_model_id"' in page.text
             assert 'name="analysis_types"' in page.text
             assert 'name="scope"' in page.text
             assert 'name="base_prompt"' in page.text
-            assert 'id="prompt-description"' in page.text, "the LLM assist box must render"
-            assert 'name="media_overrides_image"' in page.text
-            assert 'name="summary_prompt"' in page.text
+            assert "data-ask-agent-trigger" in page.text
+            assert "Создать задачу" not in page.text, "unsaved scenario must not expose task creation button"
+            assert "Дублировать" not in page.text, "unsaved scenario must not expose duplicate button"
         finally:
             await _drop(user, tenant_id)
 
@@ -83,7 +88,8 @@ async def test_platform_admin_does_not_gain_workspace_wizard_access() -> None:
             await _login(client, member.username)
 
             page = await client.get("/scenarios/new")
-            assert page.status_code == 302
+            assert page.status_code in (302, 403)
+            assert 'id="sc-name"' not in page.text
         finally:
             await _drop(member, None)
             await _drop(user, tenant_id)
@@ -99,9 +105,12 @@ async def test_wizard_create_persists_scenario() -> None:
             page = await client.get("/scenarios/new")
             form = {
                 "_csrf": CSRF_RE.search(page.text).group(1),
+                "task_type": "social",
                 "name": _name("wizard-created"),
-                "content_types": ["text", "image"],
+                "include_media_present": "1",
+                "include_media": "on",
                 "analysis_types": ["sentiment", "keywords"],
+                "thinking_effort": "medium",
                 "base_prompt": "Проанализируй {text} из {platform}",
             }
             resp = await client.post("/scenarios/new", data=form)
@@ -111,7 +120,8 @@ async def test_wizard_create_persists_scenario() -> None:
             with tenant_scope(tenant_id):
                 row = await AgentScenario.objects.filter(name=form["name"], tenant_id=tenant_id).first()
             assert row is not None
-            assert row.content_types == ["text", "image"]
+            assert row.task_type == "social"
+            assert set(row.content_types) == {"text", "image", "video"}
             assert row.analysis_types == ["sentiment", "keywords"]
             # The scope was generated server-side: each selected type got its defaults.
             assert "sentiment" in row.scope
@@ -159,17 +169,11 @@ async def test_edit_wizard_preserves_analysis_types_and_scope() -> None:
         )
         try:
             page = await client.get(f"/scenarios/{scenario_id}")
-            form = {
-                m.group(1): m.group(2) or ""
-                for m in __import__("re").finditer(r'<input[^>]*name="([a-z_0-9]+)"[^>]*value="([^"]*)"', page.text)
-            }
-            for m in __import__("re").finditer(
-                r'<textarea[^>]*name="([a-z_0-9]+)"[^>]*>(.*?)</textarea>', page.text, __import__("re").S
-            ):
+            form = {"_csrf": CSRF_RE.search(page.text).group(1), "name": _name("keep"), "task_type": "social"}
+            for m in re.finditer(r'<textarea[^>]*name="([a-z_0-9]+)"[^>]*>(.*?)</textarea>', page.text, re.S):
                 form[m.group(1)] = m.group(2).strip()
-            form["_csrf"] = CSRF_RE.search(page.text).group(1)
+            form["include_media_present"] = "1"
             form["analysis_types"] = "sentiment"
-            form["content_types"] = "posts"
             form["is_active"] = "on"
 
             resp = await client.post(f"/scenarios/{scenario_id}", data=form)
@@ -179,7 +183,7 @@ async def test_edit_wizard_preserves_analysis_types_and_scope() -> None:
             with tenant_scope(tenant_id):
                 row = await AgentScenario.objects.get(id=scenario_id, tenant_id=tenant_id)
             assert row.analysis_types == ["sentiment"], "analysis types must survive an edit"
-            assert row.content_types == ["text"], "a legacy content value folds into its medium"
+            assert row.content_types == ["text"], "unchecked include_media stores text-only"
             assert "sentiment" in (row.scope or {}), "analysis config must survive an edit"
             assert (row.scope or {}).get("brand") == "Acme", "custom scope keys must survive an edit"
             assert row.is_active is True
@@ -199,7 +203,7 @@ async def test_wizard_requires_create_permission() -> None:
             await _login(m, member.username)
             # The create page is gated: a viewer must not get the form.
             page = await m.get("/scenarios/new")
-            assert 'name="content_types"' not in page.text
+            assert 'id="sc-name"' not in page.text
 
             form = {"name": "sneaky", "analysis_types": ["sentiment"], "_csrf": CSRF_RE.search(page.text).group(1)}
             resp = await m.post("/scenarios/new", data=form)
@@ -214,22 +218,23 @@ async def test_wizard_requires_create_permission() -> None:
         await _drop(owner, tenant_id)
 
 
-async def test_wizard_create_persists_media_overrides() -> None:
+async def test_wizard_create_composes_prompt_when_omitted_even_without_llm() -> None:
+    """Omitting base_prompt synthesizes a usable {text} prompt at save time without blocking."""
     from app.core.tenant_context import tenant_scope
     from app.models import AgentScenario
 
     async with await _client() as client:
-        user, tenant_id = await _register(client, "WizMedia")
+        user, tenant_id = await _register(client, "WizAutoPrompt")
         try:
             page = await client.get("/scenarios/new")
             form = {
                 "_csrf": CSRF_RE.search(page.text).group(1),
-                "name": _name("wizard-media"),
-                "content_types": ["posts", "videos"],
-                "analysis_types": ["sentiment"],
-                "media_overrides_image": "Картинки {count}",
-                "summary_prompt": "Резюме",
-                "base_prompt": "Базовый {platform}",
+                "task_type": "documents",
+                "name": _name("contract-review"),
+                "description": "Проверка рисков в договорах поставки",
+                "include_media_present": "1",
+                "thinking_effort": "high",
+                "is_active": "on",
             }
             resp = await client.post("/scenarios/new", data=form)
             assert resp.status_code == 200
@@ -238,18 +243,21 @@ async def test_wizard_create_persists_media_overrides() -> None:
             with tenant_scope(tenant_id):
                 row = await AgentScenario.objects.filter(name=form["name"], tenant_id=tenant_id).first()
             assert row is not None
-            assert row.content_types == ["text", "video"], "legacy values are folded into media"
-            assert row.base_prompt == "Базовый {platform}"
-            assert row.media_overrides == {"image": "Картинки {count}"}
-            assert row.summary_prompt == "Резюме"
+            assert row.task_type == "documents"
+            assert row.thinking_effort == "high"
+            assert row.content_types == ["text"]
+            assert "{text}" in (row.base_prompt or "")
+            assert "contract-review" in (row.base_prompt or "")
+            assert row.is_default is False
+            assert row.max_tokens is None
         finally:
             await _drop(user, tenant_id)
 
 
-async def test_suggest_prompt_falls_back_when_no_model_answers() -> None:
-    """With no LLM model the LLM assist must answer 'fallback' instead of blocking."""
+async def test_legacy_suggest_prompt_endpoint_is_removed() -> None:
+    """The standalone suggest-prompt route was removed when prompt synthesis moved to save time."""
     async with await _client() as client:
-        user, tenant_id = await _register(client, "WizSuggest")
+        user, tenant_id = await _register(client, "WizSuggestGone")
         try:
             page = await client.get("/scenarios/new")
             csrf = CSRF_RE.search(page.text).group(1)
@@ -257,9 +265,7 @@ async def test_suggest_prompt_falls_back_when_no_model_answers() -> None:
                 "/scenarios/suggest-prompt",
                 data={"description": "следить за брендом", "_csrf": csrf},
             )
-            assert resp.status_code == 200
-            body = resp.json()
-            assert body.get("fallback") is True, "with no LLM model the wizard must not block"
+            assert resp.status_code in (404, 405, 422)
         finally:
             await _drop(user, tenant_id)
 
@@ -279,7 +285,7 @@ async def test_wizard_starts_from_remembered_preferences() -> None:
         user, tenant_id = await _register(client, "WizPrefs")
         try:
             with tenant_scope(tenant_id):
-                await scenario_prefs.remember(brands=["Fanta"])
+                await scenario_prefs.remember(actor_user_id=user.id, is_owner=True, brands=["Fanta"])
 
             page = await client.get("/scenarios/new")
             assert page.status_code == 200

@@ -1,22 +1,17 @@
-"""Scenarios `/scenarios` — list, create and manage bot scenarios.
-
-Creation and editing go through one 4-step wizard (`scenario_wizard.html`)
-that needs no JSON: the user ticks analysis/content types and the scope is
-generated for them; the preview shows the final prompt before it is saved.
-The shared logic lives in `app/services/ai/scenario_builder.py`, which the
-admin form reuses too.
-"""
+"""Scenarios `/scenarios` — single-page scenario designer, flat task-type groups, duplicate & active usage."""
 
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from sqlalchemy import and_, func
+from sqlalchemy import select
 
 from app.models.analysis.agent_scenario import AgentScenario
 from app.services.ai.scenario_schema import ScenarioSchemaError, validate_scenario_values
+from app.types import ScenarioTaskType, ThinkingEffort
 
 from .deps import add_flash, ensure_csrf, guard_web, perms_can, render
 
@@ -25,120 +20,192 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/scenarios")
 
 
+async def _scenario_usage_map(
+    request: Request, *, only_scenario_id: int | None = None
+) -> dict[int, list[dict[str, Any]]]:
+    """Return active (non-closed) tasks linked to scenarios in this workspace."""
+    tenant_id = getattr(request.state, "tenant_id", None)
+    if tenant_id is None:
+        return {}
+
+    can_planner = perms_can(request, "plannertask", "view")
+    can_legacy = perms_can(request, "agenttask", "view")
+    if not (can_planner or can_legacy):
+        return {}
+
+    by_scenario: dict[int, list[dict[str, Any]]] = {}
+    seen_titles: dict[int, set[str]] = {}
+
+    if can_planner:
+        from app.core.database import async_session_maker
+        from app.core.pii import PIIError
+        from app.models import TaskPlanRevision
+        from app.models.planner import Task
+        from app.services.execution_plan_contracts import ExecutionPlanError
+        from app.services.planner.canonical_tasks import task_service
+        from app.services.task_chat import _latest_definition
+        from app.services.workspace.task_hub import OPEN_STATUSES, STATUS_LABELS
+        from app.types import ActionType
+
+        try:
+            async with async_session_maker() as session:
+                identity = await task_service.action_actor(session, ActionType.VIEW)
+                tasks = list(
+                    (
+                        await session.scalars(
+                            select(Task)
+                            .where(
+                                Task.tenant_id == identity[0],
+                                task_service.visibility(identity[1], identity[2]),
+                                Task.status.in_(OPEN_STATUSES),
+                                Task.deleted_at.is_(None),
+                            )
+                            .order_by(Task.id)
+                        )
+                    ).all()
+                )
+                if tasks:
+                    task_ids = tuple(t.id for t in tasks)
+                    revisions = list(
+                        (
+                            await session.scalars(
+                                select(TaskPlanRevision)
+                                .where(
+                                    TaskPlanRevision.tenant_id == identity[0],
+                                    TaskPlanRevision.task_id.in_(task_ids),
+                                )
+                                .order_by(TaskPlanRevision.task_id, TaskPlanRevision.revision.desc())
+                            )
+                        ).all()
+                    )
+                    latest_rev: dict[int, TaskPlanRevision] = {}
+                    for rev in revisions:
+                        if rev.task_id not in latest_rev:
+                            latest_rev[rev.task_id] = rev
+
+                    for t in tasks:
+                        stored = latest_rev.get(t.id)
+                        if stored is None:
+                            continue
+                        try:
+                            plan, _ = _latest_definition(stored)
+                        except (ExecutionPlanError, PIIError, ValueError, KeyError, TypeError):
+                            continue
+                        linked_ids = {int(step.scenario_id) for step in plan.steps if step.scenario_id is not None}
+                        if only_scenario_id is not None:
+                            if only_scenario_id not in linked_ids:
+                                continue
+                            linked_ids = {only_scenario_id}
+                        title = (task_service.project(t).title or "").strip() or f"Задача #{t.id}"
+                        for sid in linked_ids:
+                            bucket = by_scenario.setdefault(sid, [])
+                            bucket.append(
+                                {
+                                    "id": t.id,
+                                    "name": title,
+                                    "status_label": STATUS_LABELS.get(t.status, t.status),
+                                    "href": f"/web/tasks/{t.id}",
+                                }
+                            )
+                            seen_titles.setdefault(sid, set()).add(title.casefold())
+        except Exception:  # noqa: BLE001 — usage block degrades to empty if task query fails
+            logger.warning("Could not query canonical task usage for scenarios", exc_info=True)
+
+    if can_legacy:
+        from app.models import AgentTask
+
+        qs = AgentTask.objects.filter(tenant_id=tenant_id, is_active=True)
+        if only_scenario_id is not None:
+            qs = qs.filter(agent_scenario_id=only_scenario_id)
+        else:
+            qs = qs.filter(agent_scenario_id__isnull=False)
+        for legacy in await qs.order_by(AgentTask.name, AgentTask.id):
+            sid = getattr(legacy, "agent_scenario_id", None)
+            if not sid:
+                continue
+            key_name = (legacy.name or "").strip().casefold()
+            if key_name in seen_titles.get(sid, set()):
+                continue
+            by_scenario.setdefault(sid, []).append(
+                {
+                    "id": legacy.id,
+                    "name": legacy.name,
+                    "status_label": "Активна",
+                    "href": "/web/tasks",
+                }
+            )
+            seen_titles.setdefault(sid, set()).add(key_name)
+
+    for items in by_scenario.values():
+        items.sort(key=lambda item: ((item.get("name") or "").casefold(), int(item.get("id") or 0)))
+
+    return by_scenario
+
+
 @router.get("")
 @router.get("/")
 async def scenarios_list(request: Request):
-    """List methodologies; task metadata is queried only for permitted viewers."""
-    from app.types import AnalysisType, ContentType, MediaType
+    """List scenarios grouped flatly by task type; active task counts only for permitted viewers."""
+    from app.services.ai.scenario_builder import ScenarioBuilder
+    from app.types import AnalysisType
 
     tenant_id = request.state.tenant_id
-    can_view_tasks = perms_can(request, "agenttask", "view")
-    query = AgentScenario.objects.filter(tenant_id=tenant_id)
-    if can_view_tasks:
-        from app.models import AgentTask
-
-        query = query.outerjoin(
-            AgentTask,
-            and_(AgentScenario.id == AgentTask.agent_scenario_id, AgentScenario.tenant_id == AgentTask.tenant_id),
-        )
-    fields = [
-        AgentScenario.id,
-        AgentScenario.name,
-        AgentScenario.description,
-        AgentScenario.is_default,
-        AgentScenario.is_active,
-        AgentScenario.analysis_types,
-        AgentScenario.content_types,
-    ]
-    if can_view_tasks:
-        fields.append(func.count(AgentTask.id).label("task_count"))
-    query = query.values(*fields).order_by(AgentScenario.is_default.desc(), AgentScenario.name)
-    if can_view_tasks:
-        query = query.group_by(AgentScenario.id)
-    rows = await query.rows()
+    can_view_tasks = perms_can(request, "plannertask", "view") or perms_can(request, "agenttask", "view")
+    rows = await AgentScenario.objects.filter(tenant_id=tenant_id).order_by(AgentScenario.name, AgentScenario.id)
+    usage_map = await _scenario_usage_map(request) if can_view_tasks else {}
     analysis_labels = {item.db_value: item.display_name for item in AnalysisType}
-    # New rows store media values; rows saved before the collection intent
-    # became task-owned still carry content-type values, so label those with
-    # the medium they need instead of showing a stale medium-less name.
-    content_labels = {item.db_value: item.display_name for item in MediaType}
-    for legacy in ContentType:
-        media = MediaType.get_by_value(legacy.required_media_type)
-        content_labels.setdefault(legacy.db_value, media.display_name if media else legacy.display_name)
 
-    scenarios = [
+    grouped_items: dict[str, list[dict[str, Any]]] = {tt.value: [] for tt in ScenarioTaskType.ordered()}
+    for r in rows:
+        task_type = ScenarioTaskType.normalize(getattr(r, "task_type", None))
+        effort = ThinkingEffort.normalize(
+            getattr(r, "thinking_effort", None) or ThinkingEffort.from_llm_strategy(getattr(r, "llm_strategy", None))
+        )
+        media = set(ScenarioBuilder.media_types_for(list(r.content_types or [])))
+        include_media = bool(media - {"text"}) if media else False
+        active_tasks = usage_map.get(r.id, [])
+        grouped_items[task_type].append(
+            {
+                "id": r.id,
+                "name": r.name,
+                "description": r.description or "",
+                "task_type": task_type,
+                "thinking_effort": effort,
+                "thinking_effort_label": ThinkingEffort(effort).label,
+                "is_active": r.is_active,
+                "include_media": include_media,
+                "media_label": "Текст и медиа" if include_media else "Только текст",
+                "analysis_types": (
+                    [analysis_labels.get(value, value) for value in (r.analysis_types or [])]
+                    if task_type == "social"
+                    else []
+                ),
+                "task_count": len(active_tasks) if can_view_tasks else None,
+            }
+        )
+
+    scenario_groups = [
         {
-            "id": r.id,
-            "name": r.name,
-            "description": r.description or "",
-            "is_default": r.is_default,
-            "is_active": r.is_active,
-            "analysis_types": [analysis_labels.get(value, value) for value in (r.analysis_types or [])],
-            "content_types": [content_labels.get(value, value) for value in (r.content_types or [])],
-            "task_count": r.task_count if can_view_tasks else None,
+            "key": tt.value,
+            "label": tt.label,
+            "description": tt.description,
+            "count": len(grouped_items[tt.value]),
+            "scenarios": grouped_items[tt.value],
         }
-        for r in rows
+        for tt in ScenarioTaskType.ordered()
+        if grouped_items[tt.value]
     ]
     return render(
         request,
         "web/scenarios.html",
         section="scenarios",
-        scenarios=scenarios,
+        scenario_groups=scenario_groups,
+        has_scenarios=bool(rows),
         can_view_tasks=can_view_tasks,
     )
 
 
-@router.post("/set-default")
-async def scenarios_set_default(
-    request: Request,
-    scenario_id: int = Form(...),
-    token: str = Form("", alias="_csrf"),
-):
-    if not ensure_csrf(request, token):
-        add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse("/scenarios", status_code=302)
-
-    denied = guard_web(request, "agentscenario", "update", back="/scenarios")
-    if denied is not None:
-        return denied
-
-    target_scenario = await _own_scenario(request, scenario_id)
-
-    if target_scenario is None:
-        add_flash(request, "error", "Сценарий не найден")
-        return RedirectResponse("/scenarios", status_code=302)
-
-    if not target_scenario.is_active:
-        add_flash(request, "error", "Нельзя сделать активным неактивный сценарий")
-        return RedirectResponse("/scenarios", status_code=302)
-
-    # Clear is_default on every other scenario, then set this one. Two bulk
-    # statements instead of a hand-built select().update() on a private session.
-    # The workspace predicate is explicit: under a tenant bypass (a superuser
-    # browsing) an unscoped `filter(is_default=True)` would clear *every*
-    # workspace's default scenario, not just this one's.
-    tenant_id = request.state.tenant_id
-    await AgentScenario.objects.filter(tenant_id=tenant_id, is_default=True).update(is_default=False)
-    await AgentScenario.objects.filter(tenant_id=tenant_id, id=scenario_id).update(is_default=True)
-
-    add_flash(request, "success", f"Сценарий '{target_scenario.name}' теперь используется по умолчанию")
-    return RedirectResponse("/scenarios", status_code=302)
-
-
 # ── editor helpers ──────────────────────────────────────────────────────────
-
-
-def _optional_int(raw: str) -> int | None:
-    """An empty form box is None (column is nullable), never 0."""
-    raw = raw.strip()
-    if not raw:
-        return None
-    try:
-        value = int(raw)
-    except ValueError:
-        raise ValueError(f"«{raw}» — нужно целое число или пустое значение")
-    if value < 0:
-        raise ValueError("значение не может быть отрицательным")
-    return value
 
 
 def _json_object(raw: str, label: str) -> dict:
@@ -165,48 +232,14 @@ def _pretty_json(value: object) -> str:
 
 
 async def _own_scenario(request: Request, scenario_id: int) -> "AgentScenario | None":
-    """Fetch one scenario of the *current* workspace, or None.
-
-    The `tenant_id` predicate is explicit rather than left to the manager's
-    guard, because every other `/app` lookup does the same (see `sources.py`,
-    `tasks.py`) and it stays fail-closed even when the surrounding code runs
-    under a tenant bypass — a superuser browsing, a test harness. No context,
-    no leak: a foreign scenario's prompts are unreachable.
-    """
+    """Fetch one scenario of the current workspace, or None (fail-closed)."""
     from app.models import AgentScenario
 
     return await AgentScenario.objects.get(id=scenario_id, tenant_id=request.state.tenant_id)
 
 
-async def _own_task(request: Request, scenario_id: int) -> "AgentTask | None":
-    """One active task of this workspace using the scenario, or None.
-
-    The trigger now belongs to the task, so a scenario detail page can only
-    preview a trigger by borrowing one of the tasks that actually runs it. With
-    several tasks sharing the scenario they may carry different triggers, and
-    this returns the first — the page says which one it is rather than implying
-    it is the scenario's single behaviour.
-    """
-    from app.models import AgentTask
-
-    return await (
-        AgentTask.objects.filter(
-            agent_scenario_id=scenario_id,
-            tenant_id=request.state.tenant_id,
-            is_active=True,
-        )
-        .order_by("id")
-        .first()
-    )
-
-
 def _enum_by_value(enum_cls, raw: str):
-    """Resolve a form value to its enum member, or None when unknown/blank.
-
-    Both shapes are accepted — `db_value` (what the select options carry) and
-    `name` — so a form written against either shape keeps working, and the
-    blank option still maps to None rather than raising.
-    """
+    """Resolve a form value to its enum member, or None when unknown/blank."""
     if not raw:
         return None
     getter = getattr(enum_cls, "get_by_value", None)
@@ -218,41 +251,72 @@ def _enum_by_value(enum_cls, raw: str):
     return member
 
 
-# ── the 4-step wizard ───────────────────────────────────────────────────────
+def _request_memory_actor(request: Request) -> tuple[int, bool] | None:
+    """Return the active workspace member allowed to see personal preferences."""
+    user = getattr(request.state, "web_user", None)
+    tenant_id = getattr(request.state, "tenant_id", None)
+    if user is None or not isinstance(getattr(user, "id", None), int) or tenant_id is None:
+        return None
+    for membership in getattr(request.state, "memberships", []) or []:
+        if (
+            membership.tenant_id == tenant_id
+            and membership.user_id == user.id
+            and membership.channel == "web"
+            and membership.is_active
+        ):
+            return user.id, bool(membership.is_owner)
+    return None
+
+
+def _tenant_plan(request: Request) -> str | None:
+    tenant = getattr(request.state, "tenant", None)
+    return getattr(tenant, "plan", None) if tenant is not None else None
+
+
+async def _load_models_for_request(request: Request, *, wired_model_id: int | None = None) -> list[dict[str, Any]]:
+    from app.services.ai.scenario_models import load_workspace_scenario_models
+
+    actor = _request_memory_actor(request)
+    user = getattr(request.state, "web_user", None)
+    user_id = actor[0] if actor else (getattr(user, "id", None) if user else None)
+    return await load_workspace_scenario_models(
+        user_id=user_id,
+        tenant_plan=_tenant_plan(request),
+        wired_model_id=wired_model_id,
+    )
+
+
+# ── single-page designer ─────────────────────────────────────────────────────
 
 
 @router.get("/new")
 async def scenario_new(request: Request):
-    """Start the step-by-step wizard for a new scenario (no JSON required).
-
-    Empty fields start from what the owner chose before (`scenario_prefs`), so a
-    second scenario is a couple of clicks rather than a re-type: the grouping
-    mode and the brand list are usually the same.
-    """
+    """Start the single-page designer for a new scenario (media ON by default)."""
     denied = guard_web(request, "agentscenario", "create", back="/scenarios")
     if denied is not None:
         return denied
 
     from app.services.ai import scenario_prefs
-    from app.services.ai.scenario_builder import ScenarioDraft
+    from app.services.ai.scenario_builder import ScenarioBuilder, ScenarioDraft
 
     actor = _request_memory_actor(request)
     draft = await scenario_prefs.apply_to_draft(
-        ScenarioDraft(name="", is_active=True),
+        ScenarioDraft(
+            name="",
+            task_type=ScenarioTaskType.SOCIAL.value,
+            thinking_effort=ThinkingEffort.MEDIUM.value,
+            is_active=True,
+            content_types=ScenarioBuilder.content_types_for_media(True),
+        ),
         actor_user_id=actor[0] if actor else None,
         is_owner=actor[1] if actor else False,
     )
-    return await _wizard_page(request, draft=draft, create=True)
+    return await _editor_page(request, draft=draft, create=True)
 
 
 @router.get("/{scenario_id}")
 async def scenario_detail(request: Request, scenario_id: int):
-    """Read + edit one scenario through the same 4-step wizard as create.
-
-    The scenario is looked up through the manager, so a foreign id reads as
-    "not found" rather than leaking another workspace's prompts. Edit renders
-    the wizard pre-filled with the stored draft.
-    """
+    """Read + edit one saved scenario."""
     scenario = await _own_scenario(request, scenario_id)
     if scenario is None:
         add_flash(request, "error", "Сценарий не найден")
@@ -261,7 +325,63 @@ async def scenario_detail(request: Request, scenario_id: int):
     from app.services.ai.scenario_builder import ScenarioBuilder
 
     draft = ScenarioBuilder.draft_from_scenario(scenario)
-    return await _wizard_page(request, draft=draft, create=False, scenario_id=scenario.id)
+    return await _editor_page(request, draft=draft, create=False, scenario_id=scenario.id)
+
+
+@router.post("/{scenario_id}/duplicate")
+async def scenario_duplicate(
+    request: Request,
+    scenario_id: int,
+    token: str = Form("", alias="_csrf"),
+):
+    """Duplicate a saved scenario in the current workspace and open the copy."""
+    from copy import deepcopy
+
+    from app.services.ai.scenario import PlanLimitError, scenario_service
+
+    back = f"/scenarios/{scenario_id}"
+    if not ensure_csrf(request, token):
+        add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
+        return RedirectResponse(back, status_code=302)
+
+    denied = guard_web(request, "agentscenario", "create", back=back)
+    if denied is not None:
+        return denied
+
+    source = await _own_scenario(request, scenario_id)
+    if source is None:
+        add_flash(request, "error", "Сценарий не найден")
+        return RedirectResponse("/scenarios", status_code=302)
+
+    copy_name = f"{(source.name or 'Сценарий')[:245]} (копия)"
+    try:
+        clone = await scenario_service.create_scenario(
+            name=copy_name,
+            description=source.description,
+            task_type=getattr(source, "task_type", None) or ScenarioTaskType.SOCIAL.value,
+            thinking_effort=getattr(source, "thinking_effort", None) or ThinkingEffort.MEDIUM.value,
+            tenant_id=request.state.tenant_id,
+            analysis_types=list(source.analysis_types or []),
+            content_types=list(source.content_types or []),
+            scope=deepcopy(source.scope or {}),
+            base_prompt=source.base_prompt,
+            media_overrides=deepcopy(source.media_overrides or {}),
+            summary_prompt=source.summary_prompt,
+            is_active=True,
+            is_default=False,
+            max_tokens=source.max_tokens,
+            output_schema=deepcopy(source.output_schema),
+            llm_strategy=source.llm_strategy,
+            text_llm_model_id=source.text_llm_model_id,
+            image_llm_model_id=source.image_llm_model_id,
+            video_llm_model_id=source.video_llm_model_id,
+        )
+    except (PlanLimitError, ScenarioSchemaError) as exc:
+        add_flash(request, "error", str(exc))
+        return RedirectResponse(back, status_code=302)
+
+    add_flash(request, "success", f"Создана копия сценария «{clone.name}»")
+    return RedirectResponse(f"/scenarios/{clone.id}", status_code=302)
 
 
 @router.get("/{scenario_id}/preview")
@@ -288,15 +408,11 @@ async def scenario_preview(request: Request, scenario_id: int):
 
 @router.post("/preview")
 async def scenario_preview_build(request: Request):
-    """Live final-prompt preview from the current (unsaved) wizard form.
-
-    Reuses the production `PromptBuilder` + `JSONSchemaBuilder`, so the reader
-    sees exactly what the analyzer would send. No write, no LLM call.
-    """
+    """Live final-prompt preview from the current (unsaved) editor form."""
     from app.services.ai.scenario_builder import ScenarioBuilder
 
     try:
-        draft = _draft_from_form(await request.form())
+        draft, _note = _draft_from_form(await request.form())
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
 
@@ -318,129 +434,128 @@ async def scenario_preview_build(request: Request):
     )
 
 
-@router.post("/suggest-prompt")
-async def scenario_suggest_prompt(request: Request):
-    """Turn a plain description into a `base_prompt` via the LLM (Step 4).
-
-    The user writes what they want to monitor in their own words; the model
-    answers with a ready analysis prompt. The fleet may be unconfigured or a
-    call may time out — then the response says so and the wizard falls back to
-    the manual field. Nothing is written here, only a prompt is generated.
-    """
-    form = await request.form()
-    token = form.get("_csrf") or ""
-    if not ensure_csrf(request, token):
-        return JSONResponse({"error": "Сессия истекла, попробуйте ещё раз"}, status_code=400)
-
-    description = (form.get("description") or "").strip()
-    if not description:
-        return JSONResponse({"error": "Опишите задачу — так модели будет что превратить в промпт"}, status_code=400)
-
-    generated = await _suggest_base_prompt(description)
-    if not generated:
-        return JSONResponse({"fallback": True, "message": "Модель сейчас недоступна — напишите промпт вручную."})
-    return JSONResponse({"fallback": False, "prompt": generated})
-
-
-async def _suggest_base_prompt(description: str) -> str | None:
-    """Ask the fleet for a base_prompt; None when no model answers.
-
-    Delegates to `scenario_prompt_suggest`, the same helper the chat tool
-    `scenario_suggest_prompt` calls, so the wizard and the agent phrase the
-    request identically and degrade the same way.
-    """
-    from app.services.ai.scenario_prompt_suggest import suggest_base_prompt
-
-    return await suggest_base_prompt(description)
-
-
-def _draft_from_form(form) -> "ScenarioDraft":
-    """Build a wizard draft from the posted form (create, edit and preview share it).
-
-    The wizard is deliberately JSON-free: analysis types and content types
-    arrive as checkbox values, the scope is re-generated from the ticked
-    analysis types (so the user never writes JSON), and the prompt is a
-    media-agnostic `base_prompt` plus optional per-media `media_overrides`
-    textareas (assembled into the JSON column here). Raises `ValueError` for
-    unknown enum values.
-    """
+def _draft_from_form(
+    form,
+    *,
+    eligible_models: list[dict[str, Any]] | None = None,
+) -> tuple["ScenarioDraft", str | None]:
+    """Build a ScenarioDraft from the posted form and resolve single-model media capabilities."""
     from app.services.ai.scenario_builder import ScenarioBuilder, ScenarioDraft
+    from app.services.ai.scenario_models import resolve_single_model_ids, select_models_for_scenario
     from app.types import AnalysisType
 
     def _getlist(key: str) -> list[str]:
         return form.getlist(key) if hasattr(form, "getlist") else (form.get(key) or [])
 
-    content_types = ScenarioBuilder.normalize_media_types([v for v in _getlist("content_types") if v])
-    analysis_types = [v for v in _getlist("analysis_types") if v]
+    raw_task_type = (form.get("task_type") or "").strip().lower()
+    if raw_task_type and raw_task_type not in ScenarioTaskType.values():
+        raise ValueError("Неизвестный тип задачи сценария")
+    task_type = ScenarioTaskType.normalize(raw_task_type)
 
-    for raw, enum_cls, label in ((analysis_types, AnalysisType, "тип анализа"),):
-        unknown = [v for v in raw if _enum_by_value(enum_cls, v) is None]
-        if unknown:
-            raise ValueError(f"Неизвестный {label}: {', '.join(unknown)}")
+    if "include_media_present" in form:
+        include_media = form.get("include_media") == "on"
+        content_types = ScenarioBuilder.content_types_for_media(include_media)
+    elif "content_types" in form:
+        content_types = ScenarioBuilder.normalize_media_types([v for v in _getlist("content_types") if v])
+        include_media = bool(set(content_types) - {"text"})
+    else:
+        include_media = True
+        content_types = ScenarioBuilder.content_types_for_media(True)
 
-    def _opt_int(key: str) -> int | None:
-        raw = (form.get(key) or "").strip()
-        return _optional_int(raw) if raw else None
+    raw_analysis_types = [v for v in _getlist("analysis_types") if v]
+    unknown = [v for v in raw_analysis_types if _enum_by_value(AnalysisType, v) is None]
+    if unknown:
+        raise ValueError(f"Неизвестный тип анализа: {', '.join(unknown)}")
+    analysis_types = raw_analysis_types if task_type == "social" else []
 
-    def _opt_model(key: str) -> int | None:
-        raw = (form.get(key) or "").strip()
-        if not raw:
-            return None
-        if not raw.isdigit():
+    raw_effort = (form.get("thinking_effort") or "").strip().lower()
+    if raw_effort and raw_effort not in ThinkingEffort.values():
+        raise ValueError("Неизвестная глубина размышлений")
+    thinking_effort = (
+        ThinkingEffort.normalize(raw_effort)
+        if raw_effort
+        else ThinkingEffort.from_llm_strategy(form.get("llm_strategy"))
+    )
+    llm_strategy = ThinkingEffort(thinking_effort).to_llm_strategy(include_media)
+
+    raw_model = (form.get("llm_model_id") or form.get("text_llm_model_id") or "").strip()
+    requested_model_id: int | None = None
+    if raw_model:
+        if not raw_model.isdigit():
             raise ValueError("Выберите модель из списка")
-        return int(raw)
+        requested_model_id = int(raw_model)
 
-    def _opt_prompt(key: str) -> str | None:
-        return (form.get(key) or "").strip() or None
+    model_note: str | None = None
+    text_id = image_id = video_id = None
+    if requested_model_id is not None:
+        if eligible_models is not None:
+            eligible_ids = {m["id"] for m in eligible_models}
+            if requested_model_id not in eligible_ids:
+                raise ValueError("Выбранная модель недоступна в текущем пространстве")
+            selection = select_models_for_scenario(
+                eligible_models,
+                include_media=include_media,
+                selected_model_id=requested_model_id,
+            )
+            text_id, image_id, video_id = resolve_single_model_ids(
+                selection["selected_model"], include_media=include_media
+            )
+            if selection["substituted"] and selection["limitation_note"]:
+                model_note = selection["limitation_note"]
+        else:
+            text_id = requested_model_id
+            image_id = requested_model_id if include_media else None
+            video_id = requested_model_id if include_media else None
 
     try:
         scope_raw = _json_object(form.get("scope", "") or "", "Параметры анализа (scope)")
     except ValueError:
-        # The wizard stores scope as JSON only as an escape hatch; an invalid
-        # body means the user hand-edited it, which the wizard does not require.
         scope_raw = {}
 
-    if not scope_raw:
-        # The wizard requires no JSON: with no hand-edited scope the template
-        # is generated from the ticked analysis types.
+    if task_type != "social":
+        scope = {}
+    elif not scope_raw:
         scope = ScenarioBuilder.build_scope_template(analysis_types)
     else:
         scope = ScenarioBuilder.sanitize_scope(scope_raw, analysis_types)
 
-    return ScenarioDraft(
-        name=form.get("name", "").strip()[:255],
-        description=form.get("description", "").strip() or None,
-        is_active=form.get("is_active") == "on",
-        is_default=form.get("is_default") == "on",
-        content_types=content_types,
-        analysis_types=analysis_types,
-        scope=scope,
-        base_prompt=_opt_prompt("base_prompt"),
-        media_overrides={
-            media: prompt
-            for media, prompt in (
-                ("image", _opt_prompt("media_overrides_image")),
-                ("video", _opt_prompt("media_overrides_video")),
-                ("audio", _opt_prompt("media_overrides_audio")),
-            )
-            if prompt
-        },
-        summary_prompt=_opt_prompt("summary_prompt"),
-        llm_strategy=form.get("llm_strategy", "").strip() or None,
-        text_llm_model_id=_opt_model("text_llm_model_id"),
-        image_llm_model_id=_opt_model("image_llm_model_id"),
-        video_llm_model_id=_opt_model("video_llm_model_id"),
-        max_tokens=_opt_int("max_tokens"),
+    def _opt_prompt(key: str) -> str | None:
+        return (form.get(key) or "").strip() or None
+
+    return (
+        ScenarioDraft(
+            name=form.get("name", "").strip()[:255],
+            description=form.get("description", "").strip() or None,
+            task_type=task_type,
+            thinking_effort=thinking_effort,
+            is_active=form.get("is_active") == "on",
+            is_default=False,
+            content_types=content_types,
+            analysis_types=analysis_types,
+            scope=scope,
+            base_prompt=_opt_prompt("base_prompt"),
+            media_overrides={
+                media: prompt
+                for media, prompt in (
+                    ("image", _opt_prompt("media_overrides_image")),
+                    ("video", _opt_prompt("media_overrides_video")),
+                    ("audio", _opt_prompt("media_overrides_audio")),
+                )
+                if prompt
+            },
+            summary_prompt=_opt_prompt("summary_prompt"),
+            llm_strategy=llm_strategy,
+            text_llm_model_id=text_id,
+            image_llm_model_id=image_id,
+            video_llm_model_id=video_id,
+            max_tokens=None,
+        ),
+        model_note,
     )
 
 
 def _prompt_warnings(draft: "ScenarioDraft") -> list[str]:
-    """Unknown prompt variables across the draft's prompt fields (Phase 1.5).
-
-    The docs' validation contract is a *warning*: the scenario is saved, but the
-    caller is told which `{var}` names will not be substituted. One message per
-    field, Russian (the web UI language).
-    """
+    """Unknown prompt variables across the draft's prompt fields."""
     from app.services.ai.prompt_variables import PromptVariables
 
     def _message(label: str, prompt: str) -> str | None:
@@ -450,7 +565,7 @@ def _prompt_warnings(draft: "ScenarioDraft") -> list[str]:
         names = ", ".join(f"{{{name}}}" for name in unknown)
         return f"{label}: незнакомые переменные {names} — не будут подставлены при анализе"
 
-    messages = [
+    return [
         m
         for m in (
             _message("Промпт анализа", draft.base_prompt),
@@ -462,34 +577,10 @@ def _prompt_warnings(draft: "ScenarioDraft") -> list[str]:
         )
         if m
     ]
-    return messages
-
-
-def _request_memory_actor(request: Request) -> tuple[int, bool] | None:
-    """Return the active workspace member allowed to see personal preferences."""
-    user = getattr(request.state, "web_user", None)
-    tenant_id = getattr(request.state, "tenant_id", None)
-    if user is None or not isinstance(getattr(user, "id", None), int) or tenant_id is None:
-        return None
-    for membership in getattr(request.state, "memberships", []) or []:
-        if (
-            membership.tenant_id == tenant_id
-            and membership.user_id == user.id
-            and membership.channel == "web"
-            and membership.is_active
-        ):
-            return user.id, bool(membership.is_owner)
-    return None
 
 
 async def _remember_preferences(request: Request, scenario) -> None:
-    """Store what this scenario was saved with as defaults for the next one.
-
-    Same source the chat tools write, so a scenario made in the browser and one
-    made in the chat teach the agent the same preferences. Best-effort: a
-    preference row that fails to write must not fail the save the owner asked
-    for.
-    """
+    """Store non-secret choices this scenario was saved with as defaults for the next one."""
     from app.services.ai import scenario_prefs
     from app.services.ai.scenario_builder import ScenarioBuilder
 
@@ -505,75 +596,69 @@ async def _remember_preferences(request: Request, scenario) -> None:
         logger.warning("Could not store scenario preferences", exc_info=True)
 
 
-async def _wizard_page(request: Request, *, draft, create: bool, scenario_id: int | None = None):
-    """Render the 4-step wizard for a new or existing scenario."""
+async def _editor_page(request: Request, *, draft, create: bool, scenario_id: int | None = None):
+    """Render the single-page scenario editor with reactive model filtering & collapsible usage sidebar."""
     from app.core.analysis_constants import ANALYSIS_TYPE_DEFAULTS
-    from app.models.llm.llm_model import LLMModel
     from app.services.ai.scenario_builder import ScenarioBuilder
-    from app.types import AnalysisType, LLMStrategyType, MediaType
+    from app.services.ai.scenario_capabilities import social_analysis_catalog
+    from app.services.ai.scenario_models import select_models_for_scenario
+    from app.services.ai.scenario_prompt_composer import prompt_specs_for_ui
+    from app.types import AnalysisType
 
     perms = getattr(request.state, "web_perms", None)
-    llm_models = [
-        {
-            "id": m.id,
-            "name": m.name,
-            "model_id": m.model_id,
-            "model_type": m.model_type,
-            "is_active": m.is_active,
-            "use_count": m.use_count,
-            "fail_count": m.fail_count,
-            "last_used_at": m.last_used_at,
-            "provider": m.provider,
-        }
-        for m in await LLMModel.objects.select_related("provider").filter(is_active=True).order_by(LLMModel.name)
-    ]
-    usage = None
-    can_view_tasks = perms is not None and perms.can("agenttask", "view")
-    if not create and scenario_id is not None and can_view_tasks:
-        from app.models.scheduling.agent_task import AgentTask
+    all_models = await _load_models_for_request(request, wired_model_id=draft.llm_model_id)
+    initial_selected = draft.llm_model_id
+    model_selection = select_models_for_scenario(
+        all_models,
+        include_media=draft.include_media,
+        selected_model_id=initial_selected,
+    )
+    if create and initial_selected is None and model_selection["recommended_model_id"] is not None:
+        initial_selected = model_selection["recommended_model_id"]
 
-        tasks = AgentTask.objects.filter(tenant_id=request.state.tenant_id, agent_scenario_id=scenario_id)
-        usage = {
-            "total": await tasks.count(),
-            "tasks": await tasks.order_by(AgentTask.name, AgentTask.id).limit(5),
-        }
-    # Scenario pickers must not offer models that only burn runs: safety
-    # classifiers answer with a verdict (analysis reads that as `failed_output`)
-    # and fleets that never once succeeded end runs in "модель не ответила".
-    # A model already wired into this draft stays listed — the operator has to
-    # see what is set to be able to judge it and switch away.
+    # Exclude raw classifiers/dead models unless already wired, keeping full catalog for instant JS switching.
     from app.services.ai.model_suitability import is_classifier_like, never_succeeded
 
-    wired_ids = {
-        model_id
-        for model_id in (draft.text_llm_model_id, draft.image_llm_model_id, draft.video_llm_model_id)
-        if model_id
-    }
-    llm_models = [
+    visible_models = [
         model
-        for model in llm_models
-        if model["id"] in wired_ids
+        for model in all_models
+        if model["id"] == draft.llm_model_id
         or not (
             is_classifier_like(model["model_id"], model["name"])
             or never_succeeded(model["use_count"], model["fail_count"])
         )
     ]
+
+    usage = None
+    if not create and scenario_id is not None:
+        usage_map = await _scenario_usage_map(request, only_scenario_id=scenario_id)
+        active_tasks = usage_map.get(scenario_id, [])
+        if active_tasks:
+            usage = {
+                "total": len(active_tasks),
+                "tasks": active_tasks[:10],
+            }
+
     return render(
         request,
         "web/scenario_wizard.html",
         section="scenarios",
-        # Step 4 («Предпросмотр») belongs to a platform role above ADMIN.
         show_preview_step=perms is not None and perms.is_superuser_role,
         create=create,
         scenario_id=scenario_id,
         usage=usage,
         draft=draft,
-        content_types=list(MediaType),
-        analysis_types=list(AnalysisType),
-        llm_strategies=LLMStrategyType.choices(),
-        llm_models=llm_models,
-        selected_media=ScenarioBuilder.media_types_for(draft.content_types),
-        media_types=ScenarioBuilder.media_types_for(draft.content_types),
+        selected_model_id=initial_selected,
+        task_types=[
+            {"value": tt.value, "label": tt.label, "description": tt.description} for tt in ScenarioTaskType.ordered()
+        ],
+        thinking_efforts=[
+            {"value": eff.value, "label": eff.label, "hint": eff.hint} for eff in ThinkingEffort.ordered()
+        ],
+        social_catalog=social_analysis_catalog(),
+        prompt_specs=prompt_specs_for_ui(),
+        llm_models=visible_models,
+        model_selection=model_selection,
         available_variables=ScenarioBuilder.base_variables(),
         analysis_defaults=ANALYSIS_TYPE_DEFAULTS,
         all_analysis_types=[at.db_value for at in AnalysisType],
@@ -587,8 +672,9 @@ async def scenario_create(
     name: str = Form(...),
     token: str = Form("", alias="_csrf"),
 ):
-    """Create a scenario from the wizard; parsing errors flash and return."""
+    """Create a scenario from the single-page editor and compose the prompt when omitted."""
     from app.services.ai.scenario import PlanLimitError, scenario_service
+    from app.services.ai.scenario_prompt_composer import compose_scenario_prompt
 
     back = "/scenarios/new"
     if not ensure_csrf(request, token):
@@ -600,8 +686,9 @@ async def scenario_create(
         return denied
 
     form = await request.form()
+    eligible_models = await _load_models_for_request(request)
     try:
-        draft = _draft_from_form(form)
+        draft, model_note = _draft_from_form(form, eligible_models=eligible_models)
     except ValueError as e:
         add_flash(request, "error", str(e))
         return RedirectResponse(back, status_code=302)
@@ -610,6 +697,21 @@ async def scenario_create(
         add_flash(request, "error", "Введите название сценария")
         return RedirectResponse(back, status_code=302)
 
+    raw_prompt = (draft.base_prompt or "").strip()
+    composed_prompt, _used_llm = await compose_scenario_prompt(
+        name=draft.name,
+        description=draft.description,
+        task_type=draft.task_type,
+        user_prompt=raw_prompt,
+        analysis_types=draft.analysis_types,
+        include_media=draft.include_media,
+        thinking_effort=draft.thinking_effort,
+        selected_model_id=draft.llm_model_id,
+    )
+    draft.base_prompt = composed_prompt
+
+    if model_note:
+        add_flash(request, "info", model_note)
     for warning in _prompt_warnings(draft):
         add_flash(request, "warning", warning)
 
@@ -617,6 +719,8 @@ async def scenario_create(
         scenario = await scenario_service.create_scenario(
             name=draft.name,
             description=draft.description,
+            task_type=draft.task_type,
+            thinking_effort=draft.thinking_effort,
             tenant_id=request.state.tenant_id,
             analysis_types=draft.analysis_types,
             content_types=draft.content_types,
@@ -625,8 +729,8 @@ async def scenario_create(
             media_overrides=draft.media_overrides,
             summary_prompt=draft.summary_prompt,
             is_active=draft.is_active,
-            is_default=draft.is_default,
-            max_tokens=draft.max_tokens,
+            is_default=False,
+            max_tokens=None,
             llm_strategy=draft.llm_strategy,
             text_llm_model_id=draft.text_llm_model_id,
             image_llm_model_id=draft.image_llm_model_id,
@@ -636,6 +740,8 @@ async def scenario_create(
         add_flash(request, "error", str(e))
         return RedirectResponse(back, status_code=302)
 
+    if not raw_prompt or "{text}" not in raw_prompt:
+        add_flash(request, "info", "Промпт для агента сформирован при сохранении")
     add_flash(request, "success", f"Сценарий «{scenario.name}» создан")
     await _remember_preferences(request, scenario)
     return RedirectResponse(f"/scenarios/{scenario.id}", status_code=302)
@@ -647,12 +753,9 @@ async def scenario_save(
     scenario_id: int,
     token: str = Form("", alias="_csrf"),
 ):
-    """Persist the wizard (edit mode). Parsing errors flash and return.
-
-    The draft preserves any custom scope keys a user added beyond the
-    auto-template, so editing does not silently drop them.
-    """
+    """Persist edits from the single-page scenario editor and compose prompt if omitted."""
     from app.services.ai.scenario_builder import ScenarioBuilder
+    from app.services.ai.scenario_prompt_composer import compose_scenario_prompt
 
     back = f"/scenarios/{scenario_id}"
 
@@ -669,18 +772,48 @@ async def scenario_save(
         add_flash(request, "error", "Сценарий не найден")
         return RedirectResponse("/scenarios", status_code=302)
 
-    # Read the raw body: the wizard posts multi-value fields (content_types,
-    # analysis_types), which a plain `Form(...)` signature cannot express.
     form = await request.form()
+    eligible_models = await _load_models_for_request(
+        request,
+        wired_model_id=scenario.text_llm_model_id or scenario.image_llm_model_id or scenario.video_llm_model_id,
+    )
     try:
-        draft = _draft_from_form(form)
+        draft, model_note = _draft_from_form(form, eligible_models=eligible_models)
     except ValueError as e:
         add_flash(request, "error", str(e))
         return RedirectResponse(back, status_code=302)
 
-    # Editing must not destroy custom scope keys the auto-template does not own.
-    draft.scope = {**(scenario.scope or {}), **draft.scope}
+    if not draft.name.strip():
+        add_flash(request, "error", "Введите название сценария")
+        return RedirectResponse(back, status_code=302)
 
+    if draft.task_type == "social":
+        draft.scope = ScenarioBuilder.sanitize_scope(
+            {**(scenario.scope or {}), **draft.scope},
+            draft.analysis_types,
+        )
+    else:
+        draft.scope = {}
+
+    raw_prompt = (draft.base_prompt or "").strip()
+    composed_prompt, _used_llm = await compose_scenario_prompt(
+        name=draft.name,
+        description=draft.description,
+        task_type=draft.task_type,
+        user_prompt=raw_prompt,
+        analysis_types=draft.analysis_types,
+        include_media=draft.include_media,
+        thinking_effort=draft.thinking_effort,
+        selected_model_id=draft.llm_model_id,
+    )
+    draft.base_prompt = composed_prompt
+    # Preserve existing legacy is_default / max_tokens columns only when already stored;
+    # UI never edits or exposes them.
+    draft.is_default = bool(scenario.is_default)
+    draft.max_tokens = scenario.max_tokens
+
+    if model_note:
+        add_flash(request, "info", model_note)
     for warning in _prompt_warnings(draft):
         add_flash(request, "warning", warning)
 
@@ -692,18 +825,13 @@ async def scenario_save(
         add_flash(request, "error", str(error))
         return RedirectResponse(back, status_code=302)
 
-    # When is_default is toggled on, clear it on every other scenario in this
-    # workspace so there is always at most one default.
-    if draft.is_default:
-        await AgentScenario.objects.filter(tenant_id=request.state.tenant_id, id__ne=scenario.id).update(
-            is_default=False
-        )
-
     ScenarioBuilder.apply_draft(scenario, draft)
     await AgentScenario.objects.update_by_id(
         scenario.id,
         name=scenario.name,
         description=scenario.description,
+        task_type=scenario.task_type,
+        thinking_effort=scenario.thinking_effort,
         content_types=scenario.content_types,
         analysis_types=scenario.analysis_types,
         scope=scenario.scope,
@@ -718,74 +846,8 @@ async def scenario_save(
         image_llm_model_id=scenario.image_llm_model_id,
         video_llm_model_id=scenario.video_llm_model_id,
     )
+    if not raw_prompt or "{text}" not in raw_prompt:
+        add_flash(request, "info", "Промпт для агента сформирован при сохранении")
     add_flash(request, "success", f"Сценарий «{draft.name}» сохранён")
     await _remember_preferences(request, scenario)
-    return RedirectResponse(back, status_code=302)
-
-
-@router.post("/{scenario_id}/test-trigger")
-async def scenario_test_trigger(
-    request: Request,
-    scenario_id: int,
-    sample_text: str = Form("", alias="sample_text"),
-    analysis_json: str = Form("", alias="analysis_json"),
-    token: str = Form("", alias="_csrf"),
-):
-    """Dry-run the scenario's trigger against sample text — no LLM, no writes.
-
-    The same `TriggerEvaluator` the pipeline calls decides the outcome, so the
-    answer is the real one; a hand-rolled preview would drift from production.
-    """
-    back = f"/scenarios/{scenario_id}"
-
-    if not ensure_csrf(request, token):
-        add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse(back, status_code=302)
-
-    denied = guard_web(request, "agentscenario", "update", back=back)
-    if denied is not None:
-        return denied
-
-    scenario = await _own_scenario(request, scenario_id)
-    if scenario is None:
-        add_flash(request, "error", "Сценарий не найден")
-        return RedirectResponse("/scenarios", status_code=302)
-
-    # The trigger lives on the task now. Testing against the scenario would test
-    # a configuration that no run reads any more.
-    task = await _own_task(request, scenario.id)
-    if task is None:
-        add_flash(request, "info", "У сценария нет активных задач — триггер проверяется в разделе «Задачи»")
-        return RedirectResponse(back, status_code=302)
-
-    if not task.trigger_type:
-        add_flash(request, "info", "Триггер не задан — контент проходит без фильтрации")
-        return RedirectResponse(back, status_code=302)
-
-    if not sample_text.strip():
-        add_flash(request, "error", "Вставьте текст поста для проверки")
-        return RedirectResponse(back, status_code=302)
-
-    from app.services.ai.trigger_evaluator import TriggerEvaluator
-
-    content = [{"text": sample_text.strip()}]
-    evaluator = TriggerEvaluator()
-    kept = await evaluator.should_analyze(content, task)
-
-    # Post-analysis triggers (sentiment threshold, manual) only decide after the
-    # LLM has run, so the JSON box is what feeds them.
-    if analysis_json.strip():
-        try:
-            result = _json_object(analysis_json, "Результат анализа (JSON)")
-        except ValueError as e:
-            add_flash(request, "error", str(e))
-            return RedirectResponse(back, status_code=302)
-        acts = await evaluator.should_act(result, task)
-        add_flash(request, "success", f"Действие: {'выполнится' if acts else 'пропустится'}")
-        return RedirectResponse(back, status_code=302)
-
-    if kept:
-        add_flash(request, "success", f"Текст прошёл триггер «{task.trigger_type.display_name}»")
-    else:
-        add_flash(request, "info", f"Текст отсечён триггером «{task.trigger_type.display_name}»")
     return RedirectResponse(back, status_code=302)

@@ -199,3 +199,105 @@ class PeriodType(DatabaseEnum, Enum):
         if use_db_value:
             return [(p.db_value, p.label) for p in cls]
         return [(p.name, p.label) for p in cls]
+
+
+SCENARIO_TASK_TYPE_META: dict[str, tuple[str, str]] = {
+    "social": ("Мониторинг соцсетей", "Публикации, комментарии и активность в VK, Telegram и MAX"),
+    "mail": ("Почта и переписка", "Письма, диалоги и обращения по отправителям"),
+    "documents": ("Документы и файлы", "Договоры, отчёты, таблицы и папки на диске"),
+    "general": ("Общие задачи", "Универсальный анализ произвольных материалов и заметок"),
+}
+
+
+class ScenarioTaskType(str, Enum):
+    """Task-type group for scenario categorization, grouping, and prompt shape."""
+
+    SOCIAL = "social"
+    MAIL = "mail"
+    DOCUMENTS = "documents"
+    GENERAL = "general"
+
+    @property
+    def label(self) -> str:
+        return SCENARIO_TASK_TYPE_META[self.value][0]
+
+    @property
+    def description(self) -> str:
+        return SCENARIO_TASK_TYPE_META[self.value][1]
+
+    @classmethod
+    def ordered(cls) -> tuple["ScenarioTaskType", ...]:
+        return (cls.SOCIAL, cls.MAIL, cls.DOCUMENTS, cls.GENERAL)
+
+    @classmethod
+    def choices(cls) -> list[tuple[str, str]]:
+        return [(item.value, item.label) for item in cls.ordered()]
+
+    @classmethod
+    def values(cls) -> tuple[str, ...]:
+        return tuple(item.value for item in cls.ordered())
+
+    @classmethod
+    def normalize(cls, raw: str | None, *, default: str = "social") -> str:
+        value = str(raw or "").strip().lower()
+        if value in SCENARIO_TASK_TYPE_META:
+            return value
+        return default
+
+
+THINKING_EFFORT_META: dict[str, tuple[str, str]] = {
+    "low": ("Быстрый", "Экономичный режим: быстрые ответы для типовых задач"),
+    "medium": ("Сбалансированный", "Оптимальный баланс скорости и глубины разбора"),
+    "high": ("Глубокий", "Вдумчивый анализ: выше точность и детализация, выше расход"),
+}
+
+
+class ThinkingEffort(str, Enum):
+    """Reasoning depth preference for a scenario."""
+
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+    @property
+    def label(self) -> str:
+        return THINKING_EFFORT_META[self.value][0]
+
+    @property
+    def hint(self) -> str:
+        return THINKING_EFFORT_META[self.value][1]
+
+    @classmethod
+    def ordered(cls) -> tuple["ThinkingEffort", ...]:
+        return (cls.LOW, cls.MEDIUM, cls.HIGH)
+
+    @classmethod
+    def choices(cls) -> list[tuple[str, str]]:
+        return [(item.value, item.label) for item in cls.ordered()]
+
+    @classmethod
+    def values(cls) -> tuple[str, ...]:
+        return tuple(item.value for item in cls.ordered())
+
+    @classmethod
+    def normalize(cls, raw: str | None, *, default: str = "medium") -> str:
+        value = str(raw or "").strip().lower()
+        if value in THINKING_EFFORT_META:
+            return value
+        return default
+
+    def to_llm_strategy(self, include_media: bool = True) -> str:
+        if self is ThinkingEffort.LOW:
+            return "cost_efficient"
+        if self is ThinkingEffort.HIGH:
+            return "quality"
+        return "multimodal" if include_media else "cost_efficient"
+
+    @classmethod
+    def from_llm_strategy(cls, strategy: str | None) -> str:
+        val = str(getattr(strategy, "value", strategy) or "").strip().lower()
+        if val == "quality":
+            return cls.HIGH.value
+        if val == "cost_efficient":
+            return cls.LOW.value
+        return cls.MEDIUM.value

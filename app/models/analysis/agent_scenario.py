@@ -19,6 +19,20 @@ class AgentScenario(Base, TenantScopedMixin, TimestampMixin):
     id: Mapped[int] = Column(Integer, primary_key=True)
     name: Mapped[str] = Column(String(255), nullable=False)
     description: Mapped[str] = Column(Text, nullable=True)
+    task_type: Mapped[str] = Column(
+        String(32),
+        nullable=False,
+        default="social",
+        server_default="social",
+        comment="Task type group: social, mail, documents, general",
+    )
+    thinking_effort: Mapped[str] = Column(
+        String(16),
+        nullable=False,
+        default="medium",
+        server_default="medium",
+        comment="Model reasoning depth: low, medium, high",
+    )
 
     # Supported media for prompts; what to collect is task-owned (legacy column name)
     content_types: Mapped[list[str]] = Column(JSON, nullable=True, default=list)

@@ -26,6 +26,8 @@ from app.types import AnalysisType
 PRESET_FIELDS: tuple[str, ...] = (
     "name",
     "description",
+    "task_type",
+    "thinking_effort",
     "content_types",
     "analysis_types",
     "scope",
@@ -38,6 +40,8 @@ TEMPLATES: dict[str, dict[str, Any]] = {
     "brand_monitoring": {
         "name": "Мониторинг бренда",
         "description": "Упоминания бренда, их тональность и ключевые слова вокруг них.",
+        "task_type": "social",
+        "thinking_effort": "medium",
         "content_types": ["text"],
         "analysis_types": ["brand_mentions", "sentiment", "keywords"],
         "scope": {"keywords": {"max_keywords": 10}, "relevance_filter": True, "min_confidence": 0.6},
@@ -50,6 +54,8 @@ TEMPLATES: dict[str, dict[str, Any]] = {
     "competitor_watch": {
         "name": "Мониторинг конкурентов",
         "description": "Активность конкурентов и реакция аудитории на неё, по дням.",
+        "task_type": "social",
+        "thinking_effort": "medium",
         "content_types": ["text"],
         "analysis_types": ["competitor", "sentiment", "trends"],
         "scope": {},
@@ -63,6 +69,8 @@ TEMPLATES: dict[str, dict[str, Any]] = {
     "customer_support": {
         "name": "Контроль поддержки",
         "description": "Обращения и жалобы клиентов: тональность и темы проблем.",
+        "task_type": "social",
+        "thinking_effort": "medium",
         "content_types": ["text"],
         "analysis_types": ["sentiment", "keywords", "intent"],
         "scope": {"relevance_filter": True, "min_confidence": 0.6},
@@ -75,6 +83,8 @@ TEMPLATES: dict[str, dict[str, Any]] = {
     "trend_spotter": {
         "name": "Поиск трендов",
         "description": "Что обсуждают и какие темы набирают обороты, по дням.",
+        "task_type": "social",
+        "thinking_effort": "medium",
         "content_types": ["text"],
         "analysis_types": ["trends", "keywords", "topics"],
         "scope": {},
@@ -87,6 +97,8 @@ TEMPLATES: dict[str, dict[str, Any]] = {
     "toxicity_guard": {
         "name": "Контроль токсичности",
         "description": "Резкий и оскорбительный контент в комментариях и постах.",
+        "task_type": "social",
+        "thinking_effort": "medium",
         "content_types": ["text"],
         "analysis_types": ["toxicity", "sentiment"],
         "scope": {},
@@ -94,6 +106,48 @@ TEMPLATES: dict[str, dict[str, Any]] = {
             "Ты — модератор контента. Найди резкие, оскорбительные и "
             "провокационные высказывания, оцени их токсичность и объясни, "
             "почему сообщение попало в этот список. Период анализа: {date_range}."
+        ),
+    },
+    "mail_urgent_triage": {
+        "name": "Срочные письма и договорённости",
+        "description": "Выделение срочных обращений, обязательств и вопросов без ответа в переписке.",
+        "task_type": "mail",
+        "thinking_effort": "medium",
+        "content_types": ["text"],
+        "analysis_types": [],
+        "scope": {},
+        "base_prompt": (
+            "Ты — ассистент по разбору деловой переписки. Проанализируй письма из {source_name} за период {date_range}: "
+            "выдели срочные запросы, конкретные договорённости, сроки и вопросы, ожидающие ответа.\n{payload_instruction}\n\n"
+            "ПИСЬМА:\n{text}"
+        ),
+    },
+    "document_review": {
+        "name": "Проверка документов и рисков",
+        "description": "Ключевые условия, суммы, сроки и потенциальные риски в загруженных документах.",
+        "task_type": "documents",
+        "thinking_effort": "high",
+        "content_types": ["text", "image"],
+        "analysis_types": [],
+        "scope": {},
+        "base_prompt": (
+            "Ты — эксперт по проверке рабочих документов. Изучи содержимое материалов из {source_name}: "
+            "зафиксируй основные условия, суммы, даты, обязательства сторон и спорные моменты.\n{payload_instruction}\n\n"
+            "ДОКУМЕНТЫ:\n{text}"
+        ),
+    },
+    "general_summary": {
+        "name": "Краткая сводка материалов",
+        "description": "Универсальный разбор произвольных данных с выделением сути и следующих шагов.",
+        "task_type": "general",
+        "thinking_effort": "medium",
+        "content_types": ["text"],
+        "analysis_types": [],
+        "scope": {},
+        "base_prompt": (
+            "Ты — универсальный аналитик. Систематизируй материалы из {source_name} за период {date_range}, "
+            "выдели главные факты, выводы и возможные следующие шаги.\n{payload_instruction}\n\n"
+            "МАТЕРИАЛЫ:\n{text}"
         ),
     },
 }
@@ -122,6 +176,8 @@ def list_templates() -> list[dict[str, Any]]:
             "key": key,
             "name": preset["name"],
             "description": preset["description"],
+            "task_type": preset.get("task_type", "social"),
+            "thinking_effort": preset.get("thinking_effort", "medium"),
             "content_types": list(preset["content_types"]),
             "analysis_types": list(preset["analysis_types"]),
         }
@@ -169,6 +225,7 @@ def expand_template(key: str, overrides: Optional[dict[str, Any]] = None) -> "Sc
     error it can correct — not a row that fails at analysis time.
     """
     from app.services.ai.scenario_builder import ScenarioBuilder, ScenarioDraft
+    from app.types import ScenarioTaskType, ThinkingEffort
 
     preset = get_template(key)
     if preset is None:
@@ -189,6 +246,8 @@ def expand_template(key: str, overrides: Optional[dict[str, Any]] = None) -> "Sc
     merged: dict[str, Any] = {
         "name": preset["name"],
         "description": preset["description"],
+        "task_type": preset.get("task_type", "social"),
+        "thinking_effort": preset.get("thinking_effort", "medium"),
         "content_types": content_types or list(preset["content_types"]),
         "analysis_types": analysis_types or list(preset["analysis_types"]),
         "base_prompt": preset["base_prompt"],
@@ -225,6 +284,8 @@ def expand_template(key: str, overrides: Optional[dict[str, Any]] = None) -> "Sc
 
     return ScenarioDraft(
         name=(merged["name"] or preset["name"]).strip()[:255],
+        task_type=ScenarioTaskType.normalize(merged.get("task_type")),
+        thinking_effort=ThinkingEffort.normalize(merged.get("thinking_effort")),
         is_active=True,
         content_types=merged["content_types"],
         analysis_types=merged["analysis_types"],

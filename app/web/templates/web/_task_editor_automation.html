@@ -67,9 +67,10 @@
 {% set raw_window_type = values.get('window_type', '') %}
 {% set active_window_type = 'fixed' if raw_window_type == 'fixed' else 'since' %}
 
+{% set scenario_descriptions = automation.get('scenario_descriptions') or {} %}
 {% set scenario_ns = namespace(options=[('', 'Только собрать публикации', 'Сбор публикаций по источникам и расписанию без анализа агентом')]) %}
 {% for id, name in automation.get('scenarios', []) %}
-    {% set scenario_ns.options = scenario_ns.options + [(id|string, name, '')] %}
+    {% set scenario_ns.options = scenario_ns.options + [(id|string, name, scenario_descriptions.get(id|string, ''))] %}
 {% endfor %}
 {% set current_scenario_id = '' if values.get('scenario_id') is none else values.get('scenario_id', '')|string %}
 

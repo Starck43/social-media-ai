@@ -444,7 +444,10 @@ class AIAnalyzer(AnalysisStatsMixin):
             # than treated as a coverage gap (owner decision 2026-10-19) — a
             # text-only scenario analyzes text and retires its posts without
             # waiting for media that nobody is configured to process.
-            #
+            allow_media = self._scenario_allows_media(agent_scenario)
+            if not allow_media:
+                media_coverage_gaps = set()
+
             # Text analysis
             if classified[MediaType.TEXT.db_value]:
                 text_result = await self._analyze_text(
@@ -476,7 +479,7 @@ class AIAnalyzer(AnalysisStatsMixin):
                     analysis_results["text_analysis"] = text_result
 
             # Image analysis
-            if classified[MediaType.IMAGE.db_value]:
+            if allow_media and classified[MediaType.IMAGE.db_value]:
                 if await self._get_llm_model(agent_scenario, MediaType.IMAGE) is None:
                     # No image model configured: per the coverage decision above,
                     # the modality is skipped and keeps no posts unretired.
@@ -505,7 +508,7 @@ class AIAnalyzer(AnalysisStatsMixin):
                         analysis_results["image_analysis"] = image_result
 
             # Video analysis
-            if classified[MediaType.VIDEO.db_value]:
+            if allow_media and classified[MediaType.VIDEO.db_value]:
                 if await self._get_llm_model(agent_scenario, MediaType.VIDEO) is None:
                     logger.info(
                         f"Video analysis ignored: no video model configured for source {source.id} "
@@ -867,6 +870,8 @@ class AIAnalyzer(AnalysisStatsMixin):
             kwargs: dict[str, Any] = {}
             if agent_scenario and agent_scenario.max_tokens:
                 kwargs["max_tokens"] = agent_scenario.max_tokens
+            if getattr(agent_scenario, "thinking_effort", None) == "low":
+                kwargs.setdefault("temperature", 0.1)
             if billing_execution is not None:
                 kwargs["personal_billing_execution"] = billing_execution
                 kwargs["personal_billing_stage"] = "text_analysis"
@@ -1117,6 +1122,8 @@ class AIAnalyzer(AnalysisStatsMixin):
                 kwargs: dict[str, Any] = {"media_urls": batch_urls}
                 if agent_scenario and agent_scenario.max_tokens:
                     kwargs["max_tokens"] = agent_scenario.max_tokens
+                if getattr(agent_scenario, "thinking_effort", None) == "low":
+                    kwargs.setdefault("temperature", 0.1)
                 if billing_execution is not None:
                     kwargs["personal_billing_execution"] = billing_execution
                     kwargs["personal_billing_stage"] = billing_stage
@@ -1300,6 +1307,8 @@ class AIAnalyzer(AnalysisStatsMixin):
             kwargs: dict[str, Any] = {}
             if agent_scenario and agent_scenario.max_tokens:
                 kwargs["max_tokens"] = agent_scenario.max_tokens
+            if getattr(agent_scenario, "thinking_effort", None) == "low":
+                kwargs.setdefault("temperature", 0.1)
             if billing_execution is not None:
                 kwargs["personal_billing_execution"] = billing_execution
                 kwargs["personal_billing_stage"] = "unified_summary"
@@ -1320,6 +1329,17 @@ class AIAnalyzer(AnalysisStatsMixin):
             logger.error("analysis_failed stage=summary error_kind=%s", _analysis_error_kind(e))
             return None
 
+    @staticmethod
+    def _scenario_allows_media(agent_scenario: Optional[AgentScenario]) -> bool:
+        """Return False only when the scenario explicitly restricts to text-only."""
+        raw_types = getattr(agent_scenario, "content_types", None) if agent_scenario else None
+        if not raw_types:
+            return True
+        from app.services.ai.scenario_builder import ScenarioBuilder
+
+        media = set(ScenarioBuilder.media_types_for(list(raw_types)))
+        return bool(media - {"text"})
+
     async def _get_llm_model(
         self, agent_scenario: Optional[AgentScenario], media_type: MediaType | str
     ) -> Optional[LLMModel]:
@@ -1327,7 +1347,7 @@ class AIAnalyzer(AnalysisStatsMixin):
         Get appropriate LLM model for media type.
 
         Priority:
-        1. Get model by media type from scenario
+        1. Get model by media type from scenario (or single text_llm_model_id when media-capable)
         2. Auto-resolve by llm_strategy (fallback)
         3. Fall back to default model for media type
 
@@ -1352,6 +1372,14 @@ class AIAnalyzer(AnalysisStatsMixin):
             capability = get_enum_value(media_type)
             selected_id = getattr(agent_scenario, f"{capability}_llm_model_id", None) if agent_scenario else None
             models = await scope.models(capabilities={capability}, model_id=selected_id)
+            if selected_id is None and capability in {"image", "video"} and agent_scenario:
+                single_id = getattr(agent_scenario, "text_llm_model_id", None)
+                if single_id is not None:
+                    matched = next(
+                        (model for model in models if model.id == single_id and analysis_capable(model)), None
+                    )
+                    if matched is not None:
+                        return matched
             return next((model for model in models if analysis_capable(model)), None)
 
         # Priority 1: Get model by media type from scenario, then provider from model
@@ -1360,10 +1388,10 @@ class AIAnalyzer(AnalysisStatsMixin):
 
             if media_type == MediaType.TEXT and agent_scenario.text_llm_model_id:
                 model_id = agent_scenario.text_llm_model_id
-            elif media_type == MediaType.IMAGE and agent_scenario.image_llm_model_id:
-                model_id = agent_scenario.image_llm_model_id
-            elif media_type == MediaType.VIDEO and agent_scenario.video_llm_model_id:
-                model_id = agent_scenario.video_llm_model_id
+            elif media_type == MediaType.IMAGE:
+                model_id = agent_scenario.image_llm_model_id or agent_scenario.text_llm_model_id
+            elif media_type == MediaType.VIDEO:
+                model_id = agent_scenario.video_llm_model_id or agent_scenario.text_llm_model_id
 
             # Load model and get its provider
             if model_id:

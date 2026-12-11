@@ -211,6 +211,70 @@
                 </dl>
             </div>
 
+            {% set _commitment = task.get('commitment') if task is mapping else none %}
+            {% if _commitment and _commitment.get('is_commitment') %}
+            <div class="task-drawer-section" aria-labelledby="task-commitment-source-heading" data-task-commitment-panel>
+                <h3 id="task-commitment-source-heading" class="task-drawer-section-label">Договорённость и источник</h3>
+                <dl class="task-editor-facts">
+                    <div>
+                        <dt class="ui-muted text-xs">Статус договорённости</dt>
+                        <dd data-commitment-state="{{ _commitment.get('state', '') }}">{{ _commitment.get('state_label', 'Подтверждено') }}</dd>
+                    </div>
+                    {% if _commitment.get('counterparty') %}
+                    <div>
+                        <dt class="ui-muted text-xs">Контрагент</dt>
+                        <dd data-commitment-counterparty>{{ _commitment.counterparty }}</dd>
+                    </div>
+                    {% endif %}
+                    <div>
+                        <dt class="ui-muted text-xs">Канал</dt>
+                        <dd data-commitment-channel>{{ _commitment.get('channel_label') or _commitment.get('channel') or 'Переписка' }}</dd>
+                    </div>
+                    <div>
+                        <dt class="ui-muted text-xs">Источник</dt>
+                        <dd data-commitment-citation-status="{{ _commitment.get('citation_status', 'source_unavailable') }}">
+                            {% if _commitment.get('citation_status') == 'available' and _commitment.get('citation_href') %}
+                            <a class="underline" href="{{ _commitment.citation_href }}" data-commitment-citation-link>Открыть исходное сообщение ({{ _commitment.get('citation_ref', '') }})</a>
+                            {% elif _commitment.get('citation_status') == 'permission_denied' %}
+                            <span role="status" data-commitment-permission-refusal>{{ _commitment.get('refusal_reason') or 'Нет прав на просмотр исходного сообщения.' }}</span>
+                            {% else %}
+                            <span role="status" data-commitment-unavailable>{{ _commitment.get('unavailable_reason') or 'Исходное сообщение удалено или канал отключён.' }}</span>
+                            {% endif %}
+                        </dd>
+                    </div>
+                    {% set _rem = _commitment.get('reminder') or {} %}
+                    <div>
+                        <dt class="ui-muted text-xs">Напоминание</dt>
+                        <dd data-commitment-reminder>
+                            Канал: {{ _rem.get('channel', 'telegram') }} · попыток: {{ _rem.get('attempt_count', 0) }}
+                            {% if _rem.get('gap_reason') %}
+                            <span class="block text-amber-300 text-xs" role="status" data-commitment-reminder-gap>Канал недоступен ({{ _rem.gap_reason }}): уведомление сохранено во входящих приложения.</span>
+                            {% endif %}
+                        </dd>
+                    </div>
+                </dl>
+                {% if (can_manage | default(false)) and task.status in ('todo', 'in_progress') %}
+                <form method="post" action="/web/tasks/{{ task.id }}/commitment/snooze" class="flex flex-wrap items-end gap-2 pt-2" data-commitment-snooze-form>
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <input type="hidden" name="expected_version" value="{{ task.version }}">
+                    <div>
+                        <label class="block ui-muted text-xs mb-1" for="commitment-snooze-date-{{ task.id }}">Отложить до даты</label>
+                        <input id="commitment-snooze-date-{{ task.id }}" type="date" name="snooze_until_date" value="{{ task.due_date or '' }}" class="ui-control text-xs" required>
+                    </div>
+                    <button type="submit" class="ui-control text-xs" data-commitment-snooze-btn>Отложить договорённость</button>
+                </form>
+                {% endif %}
+                {% if _commitment.get('can_reply') %}
+                <form method="post" action="/web/tasks/{{ task.id }}/commitment/reply-draft" class="space-y-2 pt-2" data-commitment-reply-form>
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <input type="text" name="subject" value="Re: {{ task.title }}" class="ui-control w-full text-xs" aria-label="Тема ответа контрагенту">
+                    <textarea name="body" rows="2" class="ui-control w-full text-xs" placeholder="Текст черновика ответа контрагенту (попадёт в Outbox без автоотправки)..." required aria-label="Текст ответа контрагенту"></textarea>
+                    <button type="submit" class="ui-control text-xs" data-commitment-reply-btn>Ответить (черновик в Outbox)</button>
+                </form>
+                {% endif %}
+            </div>
+            {% endif %}
+
             <div class="task-drawer-section" aria-labelledby="task-decisions-card">
                 <h3 id="task-decisions-card" class="task-drawer-section-label">Ждут моего решения</h3>
                 {% if actions.pending_decisions %}

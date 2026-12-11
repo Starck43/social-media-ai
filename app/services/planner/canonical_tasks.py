@@ -174,6 +174,13 @@ class CanonicalTaskService(PlannerService):
             )
 
     async def _change(self, session, task_id, request, *, reschedule=False):
+        fields_set = getattr(request, "model_fields_set", set())
+        due_touched = reschedule or bool(fields_set & {"due_at", "due_date", "timezone"})
+        previous_due = None
+        if due_touched:
+            prev_row = await session.get(Task, task_id)
+            if prev_row is not None:
+                previous_due = (prev_row.due_at, prev_row.due_date, prev_row.timezone)
         result = await super()._change(session, task_id, request, reschedule=reschedule)
         if not reschedule and getattr(request, "status", None) == "in_progress" and result.paused_at is not None:
             row = await session.scalar(select(Task).where(Task.id == task_id).execution_options(populate_existing=True))
@@ -182,7 +189,20 @@ class CanonicalTaskService(PlannerService):
                 row.paused_by_user_id = None
                 row.pause_comment_encrypted = None
                 await session.flush()
-                return result.model_copy(update={"paused_at": None, "paused_by_user_id": None, "pause_comment": ""})
+                result = result.model_copy(update={"paused_at": None, "paused_by_user_id": None, "pause_comment": ""})
+        if (
+            due_touched
+            and result.status in {"todo", "in_progress"}
+            and (result.due_at is not None or result.due_date is not None)
+            and (previous_due is None or (result.due_at, result.due_date, result.timezone) != previous_due)
+        ):
+            from app.services.communications.commitments import commitment_service
+
+            await commitment_service.sync_reminder_for_due_change(
+                session,
+                task_id=task_id,
+                mark_snoozed=True,
+            )
         return result
 
     @with_db_session

@@ -182,14 +182,26 @@ async def task_hub(
     before_id: int | None = Query(None, gt=0),
     status: Literal["all", "open", "todo", "in_progress", "done", "cancelled"] = "open",
     priority: Literal["", "low", "medium", "high", "critical"] = "",
+    filter: list[str] | None = Query(None),
 ):
     """One list over the canonical task."""
     if not _can(request, "plannertask"):
         raise HTTPException(403, "Tasks unavailable")
     from app.services.workspace import task_hub as hub
+    from app.tasks.cron import resolve_tz
 
+    active_filters = [item.strip() for item in (filter or []) if isinstance(item, str) and item.strip()]
+    list_kwargs: dict = {
+        "scope": scope,
+        "before_id": before_id,
+        "status": status,
+        "priority": priority or None,
+    }
+    if active_filters:
+        list_kwargs["filters"] = active_filters
+        list_kwargs["timezone_name"] = resolve_tz(getattr(request.state, "tenant", None))
     try:
-        page = await hub.task_list(scope=scope, before_id=before_id, status=status, priority=priority or None)
+        page = await hub.task_list(**list_kwargs)
     except PermissionError:
         raise HTTPException(403, "Tasks unavailable") from None
     except ValueError:
@@ -200,6 +212,7 @@ async def task_hub(
         "web/task_hub.html",
         section="tasks",
         page=page,
+        active_filters=page.get("filters", active_filters),
         decisions=decisions,
         can_create=has_permission(get_current_user(), "plannertask", ActionType.CREATE),
         can_assist=await _can_assist(),
@@ -2085,3 +2098,136 @@ async def task_results_delete(request: Request, task_id: int = Path(gt=0)):
         return JSONResponse(counts)
     add_flash(request, "success", "Результаты задачи удалены. Общие материалы сохранены для других задач.")
     return RedirectResponse(f"/web/tasks/{task_id}/results", status_code=303)
+
+
+@router.post("/tasks/{task_id:int}/commitment/reply-draft")
+async def task_commitment_reply_draft(
+    request: Request,
+    task_id: int = Path(gt=0),
+    body: str = Form(..., min_length=1, max_length=4000),
+    subject: str = Form("", max_length=240),
+    token: str = Form("", alias="_csrf"),
+):
+    """Create an Outbox reply draft for a commitment's source thread without sending (P22-T15)."""
+    if not ensure_csrf(request, token):
+        return JSONResponse({"ok": False, "error": "invalid_csrf"}, status_code=403)
+    if not _can(request, "plannertask"):
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+
+    from app.core.database import async_session_maker
+    from app.services.communications.commitments import (
+        CommitmentError,
+        CommitmentPermissionDenied,
+        CommitmentSourceUnavailable,
+        commitment_service,
+    )
+    from app.tasks.cron import resolve_tz
+
+    timezone_name = resolve_tz(getattr(request.state, "tenant", None))
+    try:
+        async with async_session_maker() as session, session.begin():
+            result = await commitment_service.open_reply_draft(
+                session,
+                task_id=task_id,
+                body=body,
+                subject=subject or None,
+                timezone_name=timezone_name,
+            )
+    except (CommitmentPermissionDenied, PermissionError):
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+    except CommitmentSourceUnavailable:
+        return JSONResponse({"ok": False, "error": "source_unavailable"}, status_code=404)
+    except (CommitmentError, ValueError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=422)
+
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "draft": result}, status_code=200)
+    draft_obj = result.get("draft") if isinstance(result, dict) else None
+    thread_id = (
+        result.get("thread_id")
+        if isinstance(result, dict) and result.get("thread_id")
+        else (draft_obj.get("thread_id") if isinstance(draft_obj, dict) else None)
+    )
+    target = f"/web/communications?tab=outbox&thread_id={thread_id}" if thread_id else "/web/communications?tab=outbox"
+    return RedirectResponse(url=target, status_code=303)
+
+
+@router.post("/tasks/{task_id:int}/commitment/snooze")
+async def task_commitment_snooze(
+    request: Request,
+    task_id: int = Path(gt=0),
+    expected_version: int = Form(..., gt=0),
+    snooze_until_date: str = Form("", max_length=40),
+    snooze_until_at: str = Form("", max_length=64),
+    snooze_preset: str = Form("", max_length=32),
+    reminder_channel: str = Form("", max_length=32),
+    token: str = Form("", alias="_csrf"),
+):
+    """Snooze a commitment task to a new confirmed deadline and reschedule its reminder (P22-T15)."""
+    if not ensure_csrf(request, token):
+        return JSONResponse({"ok": False, "error": "invalid_csrf"}, status_code=403)
+    if not has_permission(get_current_user(), "plannertask", ActionType.UPDATE):
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from app.core.database import async_session_maker
+    from app.services.communications.commitments import (
+        CommitmentDateConfirmationRequired,
+        CommitmentError,
+        commitment_service,
+        parse_explicit_due,
+    )
+    from app.tasks.cron import resolve_tz
+
+    timezone_name = resolve_tz(getattr(request.state, "tenant", None))
+    preset = (snooze_preset or "").strip().lower()
+    due_at = None
+    due_date = None
+    if preset in {"+1d", "+3d", "+7d"}:
+        days = int(preset[1:-1])
+        due_date = (datetime.now(ZoneInfo(timezone_name)) + timedelta(days=days)).date()
+    else:
+        raw_due = (snooze_until_at or snooze_until_date or "").strip()
+        try:
+            due_at, due_date, requires_confirmation = parse_explicit_due(raw_due, timezone_name=timezone_name)
+        except CommitmentError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=422)
+        if requires_confirmation or (due_at is None and due_date is None):
+            return JSONResponse({"ok": False, "error": "date_confirmation_required"}, status_code=422)
+
+    try:
+        async with async_session_maker() as session, session.begin():
+            result = await commitment_service.snooze_commitment(
+                session,
+                task_id,
+                expected_version=expected_version,
+                snooze_until_at=due_at,
+                snooze_until_date=due_date,
+                timezone_name=timezone_name,
+                reminder_channel=(reminder_channel or "").strip() or None,
+            )
+    except CommitmentDateConfirmationRequired:
+        return JSONResponse({"ok": False, "error": "date_confirmation_required"}, status_code=422)
+    except PermissionError:
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+    except PlannerConflict:
+        return JSONResponse({"ok": False, "error": "version_conflict"}, status_code=409)
+    except PlannerUnavailable:
+        return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+    except (CommitmentError, ValueError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=422)
+
+    if _wants_json(request):
+        return JSONResponse(
+            {
+                "ok": True,
+                "state": result["state"],
+                "state_label": result["state_label"],
+                "task_id": task_id,
+                "reminder": result["reminder"],
+            },
+            status_code=200,
+        )
+    return RedirectResponse(url=f"/web/tasks/{task_id}", status_code=303)

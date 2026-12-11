@@ -52,6 +52,50 @@
                             <button type="submit" class="ui-control text-xs">Создать черновик в Outbox (без отправки)</button>
                             <p data-reply-draft-status role="status" aria-live="polite"></p>
                         </form>
+                        {% elif prop.kind == "followup" and prop.fields.get("source_id") %}
+                        <div class="space-y-2" data-commitment-proposal>
+                            <div class="flex flex-wrap gap-2 text-xs ui-muted">
+                                {% if prop.fields.get("counterparty") %}
+                                <span data-commitment-counterparty>Контрагент: {{ prop.fields.counterparty }}</span>
+                                {% endif %}
+                                {% if prop.fields.get("channel_label") %}
+                                <span data-commitment-channel>Канал: {{ prop.fields.channel_label }}</span>
+                                {% endif %}
+                                {% if prop.fields.get("citation_ref") %}
+                                <span data-commitment-citation>Источник: {{ prop.fields.citation_ref }}</span>
+                                {% endif %}
+                            </div>
+                            {% if prop.fields.get("requires_confirmation") %}
+                            <p class="text-amber-300 text-xs" role="status" data-commitment-date-warning>Неточная формулировка срока — укажите точную дату перед созданием задачи.</p>
+                            {% endif %}
+                            <form method="post" action="/web/communications/threads/{{ selected_thread_triage.thread_id }}/commitments/approve" class="space-y-2" data-commitment-approve-form>
+                                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                <input type="hidden" name="source_id" value="{{ prop.fields.source_id }}">
+                                <input type="text" name="title" value="{{ prop.title }}" class="ui-control w-full text-xs" aria-label="Название задачи по договорённости" required>
+                                <input type="hidden" name="commitment_text" value="{{ prop.fields.get('commitment_text', prop.title) }}">
+                                <div class="flex flex-wrap items-end gap-2">
+                                    <div>
+                                        <label class="block ui-muted text-xs mb-1" for="commitment-due-{{ prop.fields.source_id }}">Срок выполнения</label>
+                                        <input id="commitment-due-{{ prop.fields.source_id }}" type="date" name="due_date" value="{{ prop.fields.get('proposed_due_date') or '' }}" class="ui-control text-xs" required>
+                                    </div>
+                                    <div>
+                                        <label class="block ui-muted text-xs mb-1" for="commitment-channel-{{ prop.fields.source_id }}">Канал напоминания</label>
+                                        <select id="commitment-channel-{{ prop.fields.source_id }}" name="reminder_channel" class="ui-control text-xs">
+                                            <option value="telegram">Telegram</option>
+                                            <option value="inbox">Внутри приложения</option>
+                                            <option value="email">Email</option>
+                                        </select>
+                                    </div>
+                                    <button type="submit" class="ui-control text-xs" data-commitment-create-btn>Создать задачу</button>
+                                </div>
+                            </form>
+                            <form method="post" action="/web/communications/threads/{{ selected_thread_triage.thread_id }}/commitments/reject" class="flex flex-wrap items-center gap-2" data-commitment-reject-form>
+                                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                <input type="hidden" name="source_id" value="{{ prop.fields.source_id }}">
+                                <input type="text" name="reason" value="" placeholder="Причина отклонения (необязательно)" class="ui-control text-xs flex-1 min-w-[140px]" aria-label="Причина отклонения договорённости">
+                                <button type="submit" class="ui-control text-xs" data-commitment-reject-btn>Отклонить</button>
+                            </form>
+                        </div>
                         {% endif %}
                     </div>
                     {% endfor %}

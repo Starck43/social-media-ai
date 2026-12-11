@@ -321,7 +321,56 @@ async def scheduled_in_range(session, identity, *, start_utc, end_utc, limit=50)
     ]
 
 
+async def canonical_deadlines_in_range(
+    session,
+    identity,
+    *,
+    first_day: date,
+    next_day: date,
+    start_utc: datetime,
+    end_utc: datetime,
+    exclude_task_ids: set[int] | tuple[int, ...] = (),
+    limit: int = 50,
+):
+    """Open canonical task deadlines in range, excluding calendar-owned rows (`recurrence_source == 'calendar'`).
+
+    Distinguishes accepted commitment tasks (`is_commitment=True`) from regular deadlines
+    so the calendar never duplicates Google/Yandex calendar events or mapped legacy planner rows.
+    """
+    if type(limit) is not int or not 1 <= limit <= PAGE_LIMIT:
+        raise ValueError("invalid_page")
+    query = select(Task, _accepted_proposal().label("is_commitment")).where(
+        Task.tenant_id == identity[0],
+        task_service.visibility(identity[1], identity[2]),
+        Task.status.in_(OPEN_STATUSES),
+        Task.recurrence_source != "calendar",
+        or_(
+            and_(Task.due_date.is_not(None), Task.due_date >= first_day, Task.due_date < next_day),
+            and_(Task.due_at.is_not(None), Task.due_at >= start_utc, Task.due_at < end_utc),
+        ),
+    )
+    excluded = tuple(sorted({int(tid) for tid in exclude_task_ids if type(tid) is int and tid > 0}))
+    if excluded:
+        query = query.where(Task.id.notin_(excluded))
+    rows = list((await session.execute(query.order_by(Task.id.desc()).limit(limit))).all())
+    results = []
+    for task, is_commitment in rows:
+        when = task.due_at or task.due_date
+        if when is None:
+            continue
+        results.append(
+            {
+                "task_id": task.id,
+                "title": task_service.project(task).title,
+                "when": when,
+                "is_commitment": bool(is_commitment),
+            }
+        )
+    return results
+
+
 __all__ = [
+    "canonical_deadlines_in_range",
     "FILTERS",
     "FILTER_LABELS",
     "day_bounds",

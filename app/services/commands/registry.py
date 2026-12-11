@@ -169,6 +169,21 @@ def _build_registry() -> dict[str, CapabilitySpec]:
             ("comms.max.bot_send.v1", "P15_MAX_BOT_SEND_KILL"),
         )
     )
+    specs += (
+        CapabilitySpec(
+            code="commitment.create_task.v1",
+            version=1,
+            domain="comms",
+            risk_class="medium",
+            required_resource="plannertask",
+            required_action=ActionType.CREATE,
+            approval_policy="per_item",
+            kill_switch_key="KILL_COMMITMENT_CREATE_TASK",
+            audit_create="comms.commitment_propose",
+            audit_approve="comms.commitment_approve",
+            audit_execute="comms.commitment_commit",
+        ),
+    )
     return {spec.code: spec for spec in specs}
 
 

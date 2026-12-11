@@ -23,7 +23,11 @@
 {% set _scope = page.scope | default('mine') %}
 {% set _status = page.status_filter | default('open') %}
 {% set _priority = page.priority_filter | default('') %}
-{% set task_filters = '&status=' ~ _status ~ ('&priority=' ~ _priority if _priority else '') %}
+{% set _active_filters = active_filters | default(page.get('filters', []) if page is mapping else []) %}
+{% set _filter_commitments = 'commitments' in _active_filters %}
+{% set _filter_today = 'today' in _active_filters %}
+{% set _facet_qs = ('&filter=commitments' if _filter_commitments else '') ~ ('&filter=today' if _filter_today else '') %}
+{% set task_filters = '&status=' ~ _status ~ ('&priority=' ~ _priority if _priority else '') ~ _facet_qs %}
 {% set list_url = '/web/tasks?scope=' ~ _scope ~ task_filters %}
 <div class="task-hub" data-task-hub="unified-list">
     {% set hub_view = 'list' %}
@@ -42,6 +46,16 @@
         <div class="task-hub-field">
             <label for="task-hub-priority-trigger">{{ icon('flag') }}<span>Приоритет</span></label>
             {{ work_picker('priority', 'task-hub-priority', [('', 'Любой'), ('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')], _priority, 'Приоритет', input_attrs={'data-priority-filter': ''}) }}
+        </div>
+        <div class="task-hub-field task-hub-facets" role="group" aria-label="Быстрые фильтры">
+            <label class="ui-control task-hub-facet" data-task-filter="commitments">
+                <input type="checkbox" name="filter" value="commitments" {% if _filter_commitments %}checked{% endif %}>
+                <span>Договорённости</span>
+            </label>
+            <label class="ui-control task-hub-facet" data-task-filter="today">
+                <input type="checkbox" name="filter" value="today" {% if _filter_today %}checked{% endif %}>
+                <span>Сегодня</span>
+            </label>
         </div>
         <button class="ui-button" type="submit">{{ icon('search') }}<span>Показать</span></button>
     </form>

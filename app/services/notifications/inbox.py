@@ -61,6 +61,16 @@ class PersonalInbox:
 
             with tenant_scope(event.tenant_id):
                 return await reminder_notifications.destination(event, self.user.id)
+        if event.related_entity_type == "commitment_reminder":
+            from app.core.permissions import permission_scope
+
+            from .reminders import reminder_notifications
+
+            with (
+                tenant_scope(event.tenant_id),
+                permission_scope(self.user, member_grants=self._grants[event.tenant_id]),
+            ):
+                return await reminder_notifications.commitment_destination(event, self.user.id)
         if event.related_entity_type == "social_morning_brief":
             from urllib.parse import urlencode
 

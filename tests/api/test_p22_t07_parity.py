@@ -31,6 +31,11 @@ API_ROUTES = {
     "decide": ("POST", "/tasks/{task_id}/decisions"),
     "resolve_legacy": ("GET", "/tasks/legacy/{namespace}/{legacy_id}"),
     "run_window": ("GET", "/tasks/run-window"),
+    "plan_get": ("GET", "/tasks/{task_id}/plan"),
+    "read_results": ("GET", "/tasks/{task_id}/results"),
+    "pause": ("POST", "/tasks/{task_id}/pause"),
+    "cancel_run": ("POST", "/tasks/{task_id}/runs/{run_id}/cancel"),
+    "delete_results": ("POST", "/tasks/{task_id}/results/delete"),
 }
 
 CLI_COMMANDS = {
@@ -57,6 +62,11 @@ CLI_COMMANDS = {
     "decide": "decide",
     "resolve_legacy": "resolve",
     "run_window": "run-window",
+    "plan_get": "plan",
+    "read_results": "task-results",
+    "pause": "pause",
+    "cancel_run": "cancel-run",
+    "delete_results": "delete-results",
 }
 
 TOOLS = {
@@ -83,6 +93,11 @@ TOOLS = {
     "decide": "work_task_decide",
     "resolve_legacy": "work_task_resolve_legacy",
     "run_window": "work_task_run_window",
+    "plan_get": "work_task_plan_get",
+    "read_results": "work_task_read_results",
+    "pause": "work_task_pause",
+    "cancel_run": "work_task_cancel_run",
+    "delete_results": "work_task_delete_results",
 }
 
 
@@ -119,6 +134,9 @@ def test_write_tools_ask_for_confirmation_and_reads_do_not():
         "work_task_close",
         "work_task_reopen",
         "work_task_schedule",
+        "work_task_pause",
+        "work_task_cancel_run",
+        "work_task_delete_results",
     }
     for name in TOOLS.values():
         assert TOOL_REGISTRY[name].requires_confirmation is (name in writes), name

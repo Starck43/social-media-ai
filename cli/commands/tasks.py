@@ -197,6 +197,12 @@ def _task_operator_boundary(
         "--output",
         help="Output format",
     ),
+    operator_user: int | None = typer.Option(
+        None,
+        "--operator-user",
+        min=1,
+        help="Active platform admin user ID to bind as operator context",
+    ),
 ) -> None:
     """Label and gate the group before any task subcommand can execute."""
     output_format = output.value if isinstance(output, TaskOutputFormat) else output
@@ -206,6 +212,24 @@ def _task_operator_boundary(
         task_print("[red]--output must be human or json[/red]")
         raise typer.Exit(EXIT_USAGE)
     set_task_output_format(output_format)
+    if isinstance(operator_user, int) and not isinstance(operator_user, bool):
+        import asyncio
+
+        from app.core.database import async_engine
+        from app.core.permissions import set_current_user
+        from app.core.tenant_context import tenant_scope
+        from app.models import User
+
+        async def _load_operator():
+            try:
+                with tenant_scope(bypass=True):
+                    return await User.objects.prefetch_related("role").get(id=operator_user, is_active=True)
+            finally:
+                await async_engine.dispose()
+
+        actor = asyncio.run(_load_operator())
+        if actor is not None and getattr(actor, "is_platform_admin", False):
+            set_current_user(actor)
     try:
         _require_operator_context()
     except OperatorIdentityRequired:

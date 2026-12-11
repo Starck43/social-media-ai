@@ -628,6 +628,20 @@ class AIAnalyzer(AnalysisStatsMixin):
                 content_hashes = [value for value in content_hashes if value not in audio_gaps]
                 coverage_limited = True
 
+            media_sampled = False
+            media_urls_analyzed = 0
+            media_urls_total = 0
+            for key in ("image_analysis", "video_analysis"):
+                mod_result = analysis_results.get(key)
+                if isinstance(mod_result, dict) and mod_result.get("_media_sampled") is True:
+                    media_sampled = True
+                    analyzed_val = mod_result.get("_media_urls_analyzed")
+                    total_val = mod_result.get("_media_urls_total")
+                    if type(analyzed_val) is int and analyzed_val >= 0:
+                        media_urls_analyzed += analyzed_val
+                    if type(total_val) is int and total_val >= 0:
+                        media_urls_total += total_val
+
             # Save comprehensive analysis
             analysis = await self._save_analysis(
                 analysis_results,
@@ -651,6 +665,9 @@ class AIAnalyzer(AnalysisStatsMixin):
                 text_coverage_limited=text_coverage_limited,
                 media_coverage_limited=bool(media_coverage_gaps),
                 audio_coverage_limited=bool(audio_gaps),
+                media_sampled=media_sampled,
+                media_urls_analyzed=media_urls_analyzed,
+                media_urls_total=media_urls_total,
                 reported_partial=self.reported_errors > errors_before,
                 task_payload=task_payload,
                 trigger_config=trigger_config,
@@ -1037,7 +1054,7 @@ class AIAnalyzer(AnalysisStatsMixin):
         billing_execution: Optional[dict[str, Any]] = None,
     ) -> Optional[dict[str, Any]]:
         """Analyze image or video attachments with bounded batching and model fallback."""
-        stage = get_enum_value(media_type)
+        stage = str(get_enum_value(media_type) or getattr(media_type, "db_value", None) or media_type)
         billing_stage = f"{stage}_analysis"
         try:
             if output_contract is None:
@@ -1051,7 +1068,9 @@ class AIAnalyzer(AnalysisStatsMixin):
             if not media_urls:
                 return None
 
+            unique_urls = list(dict.fromkeys(u for u in media_urls if isinstance(u, str) and u))
             sampled_urls = self._select_media_sample_urls(media_items, media_urls)
+            sampled_set = set(sampled_urls)
             url_batches = [
                 sampled_urls[i : i + MEDIA_BATCH_SIZE] for i in range(0, len(sampled_urls), MEDIA_BATCH_SIZE)
             ]
@@ -1162,12 +1181,28 @@ class AIAnalyzer(AnalysisStatsMixin):
                 len(media_urls),
                 stage,
             )
-            unsubmitted = [
+            covered_post_hashes = {item_hash(item) for item in media_items if item.get("media_url") in succeeded_urls}
+            failed_selected_post_hashes = {
                 item_hash(item)
                 for item in media_items
-                if not item.get("media_url") or item.get("media_url") not in succeeded_urls
-            ]
-            return {**merged, "_unsubmitted_media_hashes": unsubmitted}
+                if item.get("media_url") in sampled_set and item.get("media_url") not in succeeded_urls
+            }
+            missing_url_post_hashes = {item_hash(item) for item in media_items if not item.get("media_url")}
+            unsubmitted = list(
+                dict.fromkeys(
+                    h
+                    for item in media_items
+                    for h in (item_hash(item),)
+                    if h in missing_url_post_hashes or h in failed_selected_post_hashes or h not in covered_post_hashes
+                )
+            )
+            return {
+                **merged,
+                "_unsubmitted_media_hashes": unsubmitted,
+                "_media_sampled": bool(len(sampled_urls) < len(unique_urls) and succeeded_urls),
+                "_media_urls_analyzed": len(succeeded_urls),
+                "_media_urls_total": len(unique_urls),
+            }
 
         except Exception as e:
             from app.services.billing.errors import raise_personal_billing_block
@@ -1773,6 +1808,9 @@ class AIAnalyzer(AnalysisStatsMixin):
         coverage_limited: bool = False,
         media_coverage_limited: bool = False,
         audio_coverage_limited: bool = False,
+        media_sampled: bool = False,
+        media_urls_analyzed: int = 0,
+        media_urls_total: int = 0,
         output_contract: ScenarioOutputContract | None = None,
         text_coverage_limited: bool = False,
         analysis_fingerprint: str = "legacy",
@@ -2050,6 +2088,10 @@ class AIAnalyzer(AnalysisStatsMixin):
             ]
             if coverage_limits:
                 comprehensive_data["analysis_metadata"]["coverage_limits"] = coverage_limits
+        if media_sampled is True:
+            comprehensive_data["analysis_metadata"]["media_sampled"] = True
+            comprehensive_data["analysis_metadata"]["media_urls_analyzed"] = media_urls_analyzed
+            comprehensive_data["analysis_metadata"]["media_urls_total"] = media_urls_total
         # Absence of this marker is not proof of complete media/content coverage.
 
         # Dedup ledger: hashes of the items this run analyzed (merged with the

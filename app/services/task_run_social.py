@@ -1,12 +1,15 @@
 """Canonical social reads over the existing collection and raw-content services."""
 
 import json
+import logging
 from contextlib import nullcontext
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.models import CollectedItem, Source
+
+logger = logging.getLogger(__name__)
 from app.services.monitoring.selection import SelectionScope, select_for_collection
 from app.services.task_parameters import parse_step_parameters
 from app.services.task_run_operations import StepOutput, date_window
@@ -192,6 +195,60 @@ def pinned_scenario(context, step):
     )
 
 
+async def _retire_task_staged(
+    *,
+    source_id: int,
+    tenant_id: int,
+    completed_hashes: set[str],
+    analysis_fingerprint: str | None = None,
+) -> int:
+    """Retire staged items covered by canonical task analysis without failing the run."""
+    if not completed_hashes:
+        return 0
+    from app.core.database import new_session
+
+    retire_session = new_session()
+    try:
+        async with retire_session.begin():
+            return await CollectedItem.objects.delete_hashes(
+                retire_session,
+                source_id,
+                list(completed_hashes),
+                tenant_id=tenant_id,
+                analysis_fingerprint=analysis_fingerprint,
+            )
+    except Exception:  # noqa: BLE001 — leftovers are swept by retention
+        safe_source_id = source_id if type(source_id) is int and 0 < source_id <= 2**63 - 1 else None
+        logger.warning(
+            "task_staged_retirement_failed source_id=%s error_code=storage_operation_failed",
+            safe_source_id,
+        )
+        return 0
+    finally:
+        await retire_session.close()
+
+
+async def _record_uncovered_attempts(*, source_id: int, hashes: list[str]) -> int:
+    """Increment analyze_attempts for staged items that remained uncovered."""
+    if not hashes:
+        return 0
+    from app.core.database import new_session
+
+    attempt_session = new_session()
+    try:
+        async with attempt_session.begin():
+            return await CollectedItem.objects.record_attempts(attempt_session, source_id, hashes)
+    except Exception:  # noqa: BLE001 — losing the count keeps retry behavior
+        safe_source_id = source_id if type(source_id) is int and 0 < source_id <= 2**63 - 1 else None
+        logger.warning(
+            "task_staged_attempt_count_failed source_id=%s error_code=storage_operation_failed",
+            safe_source_id,
+        )
+        return 0
+    finally:
+        await attempt_session.close()
+
+
 async def analyze_posts(session, context, step, inputs, resources):
     from app.services.ai.analyzer import AIAnalyzer
     from app.services.task_run_worker import TaskStepUnavailable
@@ -251,6 +308,20 @@ async def analyze_posts(session, context, step, inputs, resources):
                 limit_codes.update(
                     value for value in (metadata.get("coverage_limits") or []) if isinstance(value, str) and value
                 )
+        completed_hashes = set(getattr(analyzer, "completed_hashes", set()) or set()) | covered_hashes
+        await _retire_task_staged(
+            source_id=source_id,
+            tenant_id=context.tenant_id,
+            completed_hashes=completed_hashes,
+            analysis_fingerprint=getattr(analyzer, "current_fingerprint", None),
+        )
+        uncovered_hashes = [
+            row.content_hash
+            for row in rows
+            if isinstance(row.content_hash, str) and row.content_hash and row.content_hash not in completed_hashes
+        ]
+        if uncovered_hashes:
+            await _record_uncovered_attempts(source_id=source_id, hashes=uncovered_hashes)
         input_hashes = {row.content_hash for row in rows if isinstance(row.content_hash, str) and row.content_hash}
         coverage.append(
             {

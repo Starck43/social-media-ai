@@ -16,6 +16,7 @@ from .commands import (
     pii,
     roles,
     scenarios,
+    sources,
     tasks,
     work_tasks,
 )
@@ -45,6 +46,7 @@ app.add_typer(pii.app, name="pii", help="Rotate the personal-data encryption key
 app.add_typer(llm.app, name="llm", help="Manage LLM providers and models")
 app.add_typer(chains.app, name="chains", help="Manage topic chains")
 app.add_typer(scenarios.app, name="scenarios", help="Manage agent scenarios")
+app.add_typer(sources.app, name="sources", help="Manage workspace content sources")
 app.add_typer(collection.app, name="collection", help="Manage task-scoped collection lanes")
 app.add_typer(documents.app, name="documents", help="Document version history, diff and restore")
 app.add_typer(social_brief.app, name="social-brief", help="Read a social morning brief")

@@ -443,7 +443,18 @@ def analysis_coverage(summary_data: Any) -> dict[str, Any]:
             label = COVERAGE_LIMIT_LABELS.get(code) if isinstance(code, str) else None
             if label and label not in reasons:
                 reasons.append(label)
-    return {"incomplete": incomplete, "reasons": reasons}
+    result: dict[str, Any] = {"incomplete": incomplete, "reasons": reasons}
+    if meta.get("media_sampled") is True:
+        analyzed = meta.get("media_urls_analyzed")
+        total = meta.get("media_urls_total")
+        result["media_sampled"] = True
+        if type(analyzed) is int and analyzed >= 0 and type(total) is int and total >= analyzed:
+            result["media_urls_analyzed"] = analyzed
+            result["media_urls_total"] = total
+            result["sampling_note"] = f"проанализирована выборка {analyzed} из {total} вложений по лимиту"
+        else:
+            result["sampling_note"] = "часть вложений пропущена по лимиту выборки"
+    return result
 
 
 def render_analysis(summary_data: dict[str, Any], *, source_name: str | None = None) -> dict[str, Any]:

@@ -440,6 +440,51 @@ class ExecutionPlanService:
         return PlanReference(task.id, stored.revision, task.version) if stored else None
 
     @with_db_session
+    async def get_plan(self, task_id: int, *, revision: int | None = None, session=None) -> dict:
+        """Read current or historical published plan without exposing encrypted blobs or secrets."""
+        identity = await task_service._actor(session, ActionType.VIEW)
+        task = await task_service._task(session, task_id, identity)
+        if revision is not None and (type(revision) is not int or revision <= 0):
+            raise ExecutionPlanError("invalid_plan_revision")
+        stored = await self._revision(session, task, revision)
+        if stored is None:
+            return {
+                "task_id": task.id,
+                "revision": None,
+                "published_at": None,
+                "plan": None,
+                "scenarios": [],
+            }
+        definition = json.loads(decrypt_pii(stored.definition_encrypted))
+        plan = parse_execution_plan(_encode(definition["plan"]))
+        plan_data = plan.model_dump(mode="json", exclude_none=False)
+        for binding in plan_data.get("bindings") or []:
+            if isinstance(binding, dict) and isinstance(binding.get("credential_pin"), dict):
+                pin = binding["credential_pin"]
+                binding["credential_pin"] = {
+                    k: v for k, v in pin.items() if k in {"kind", "connection_id", "grant_id", "account_id"}
+                }
+        scenarios: list[dict[str, object]] = []
+        if _permits(identity, "agentscenario", ActionType.VIEW):
+            raw_scenarios = (definition.get("methodology") or {}).get("scenarios") or {}
+            for sid, snap in raw_scenarios.items():
+                if isinstance(snap, dict):
+                    scenarios.append(
+                        {
+                            "id": int(sid) if str(sid).isdigit() else sid,
+                            "name": str(snap.get("name") or ""),
+                        }
+                    )
+        published_at = getattr(stored, "created_at", None)
+        return {
+            "task_id": task.id,
+            "revision": int(stored.revision),
+            "published_at": published_at.isoformat() if published_at is not None else None,
+            "plan": plan_data,
+            "scenarios": scenarios,
+        }
+
+    @with_db_session
     async def load_for_admission(self, task_id: int, expected_revision: int, session=None) -> AdmissionPlan:
         """Use the authenticated actor within T04's authorized admission transaction."""
         identity = await task_service._actor(session, ActionType.VIEW)

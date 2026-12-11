@@ -42,7 +42,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P4-T01](docs/tasks/p4-t01.md) staging operator-recovery evidence — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Deploy-gated retention rollout — **BLOCKED** · product-owner · — · `P1` · `C3`
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
-- [P22-T25](docs/tasks/p22-t25.md) Make triage a plan step, and let a thread become a task — **TODO** · unassigned · — · `P1` · `C4`
+- [P22-T25](docs/tasks/p22-t25.md) Make triage a plan step, and let a thread become a task — **IN_PROGRESS** · @Starck43 (remote-lane) · `remote-lane-p22-t25` · `P1` · `C4`
 
 ### Priority P2
 

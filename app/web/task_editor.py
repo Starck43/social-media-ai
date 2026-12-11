@@ -201,7 +201,9 @@ async def _sources(session, identity, ids=None):
             connections = await connection_catalog(tenant_id=identity[0], actor_id=identity[1], canonical_read=True)
         except VKConnectionDenied:
             connections = {}
-        candidates = [item for item in connections.get("connections", []) if item["state"] == "connected"]
+        candidates = [
+            item for item in connections.get("connections", []) if item["state"] in ("connected", "renewal_unverified")
+        ]
         candidates.sort(key=lambda item: item["mode"] != "user")
         vk_pins = [VKCredentialPin(parse_vk_selection(item["selection"])) for item in candidates]
     options = []
@@ -496,7 +498,7 @@ async def editor_vk_cities(query: str, city_id: int | None = None) -> dict:
         catalog = await connection_catalog(tenant_id=identity[0], actor_id=identity[1], canonical_read=True)
     except VKConnectionDenied:
         catalog = {}
-    candidates = [row for row in catalog.get("connections", []) if row["state"] == "connected"]
+    candidates = [row for row in catalog.get("connections", []) if row["state"] in ("connected", "renewal_unverified")]
     candidates.sort(key=lambda row: row["mode"] != "api")
     if candidates:
         pin = parse_vk_selection(candidates[0]["selection"])
@@ -567,7 +569,9 @@ async def editor_discovery(
         pin = parse_vk_selection(source["pin"]["selection"])
     else:
         catalog = await connection_catalog(tenant_id=identity[0], actor_id=identity[1], canonical_read=True)
-        candidates = [row for row in catalog.get("connections", []) if row["state"] == "connected"]
+        candidates = [
+            row for row in catalog.get("connections", []) if row["state"] in ("connected", "renewal_unverified")
+        ]
         candidates.sort(key=lambda row: row["mode"] != "user")
         if not candidates:
             raise PopulationError(
@@ -623,7 +627,9 @@ async def social_plan(session, identity, form, *, global_search=False):
             if has_vk and _allowed("source", ActionType.CREATE):
                 if vk_platform is None:
                     catalog = await connection_catalog(tenant_id=identity[0], actor_id=identity[1], canonical_read=True)
-                    if not any(row["state"] == "connected" for row in catalog.get("connections", [])):
+                    if not any(
+                        row["state"] in ("connected", "renewal_unverified") for row in catalog.get("connections", [])
+                    ):
                         raise ValueError("resource_unavailable")
                     platform_type = dynamic_social_capabilities()["vk"][1].platform_type
                     vk_platform = await session.scalar(
@@ -1131,7 +1137,7 @@ async def discovery_plan(session, identity, form):
         raise PermissionError("source_create_required")
     # Verify a usable VK connection before writing the search resource.
     catalog = await connection_catalog(tenant_id=identity[0], actor_id=identity[1], canonical_read=True)
-    if not any(row["state"] == "connected" for row in catalog.get("connections", [])):
+    if not any(row["state"] in ("connected", "renewal_unverified") for row in catalog.get("connections", [])):
         raise ValueError("resource_unavailable")
     platform_type = dynamic_social_capabilities()["vk"][1].platform_type
     platform = await session.scalar(

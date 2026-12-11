@@ -752,11 +752,16 @@ dialog.results-media-lightbox::backdrop {
 .task-result-engagement-body a { color: var(--ui-accent); }
 .task-result-engagement-body p { margin: 4px 0; }
 .task-result-engagement-more {
+    display: inline-block;
     margin-top: 8px;
-    min-height: 30px;
-    padding: 4px 10px;
     font-size: 0.78rem;
+    color: var(--ui-accent);
+    text-decoration: underline;
     cursor: pointer;
+}
+
+.task-result-engagement-more:hover {
+    text-decoration: none;
 }
 .task-result-reaction-icon {
     width: 14px;

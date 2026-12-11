@@ -141,6 +141,8 @@ def test_engagement_pagination_renders_10_per_page():
     assert html.count("data-engagement-item") == 23
     assert html.count(" hidden>") == 13
     assert "Показать ещё (13)" in html
+    assert '<a href="#" class="task-result-engagement-more"' in html
+    assert "ui-control task-result-engagement-more" not in html
 
 
 @pytest.mark.parametrize("width", [390, 1280])

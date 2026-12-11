@@ -35,7 +35,14 @@ async def tenant_label(tenant_id: int) -> str:
     return f"{tenant.slug} ({tenant.name})" if tenant else "?"
 
 
-def run_as_workspace_member(tenant: str | None, user: str | int | None, body, *, console=None):
+def run_as_workspace_member(
+    tenant: str | None,
+    user: str | int | None,
+    body,
+    *,
+    required_permission: str | None = None,
+    console=None,
+):
     """Run an async CLI operation strictly inside the declared member's workspace and role grants."""
     import asyncio
     import json
@@ -44,9 +51,9 @@ def run_as_workspace_member(tenant: str | None, user: str | int | None, body, *,
     from rich.console import Console
     from sqlalchemy import select
 
-    from app.core.access_catalog import workspace_grants
+    from app.core.access_catalog import resolve_permission_key, workspace_grants
     from app.core.database import async_session_maker
-    from app.core.permissions import permission_scope
+    from app.core.permissions import get_current_user, has_permission_by_codename, permission_scope
     from app.core.tenant_context import tenant_scope
     from app.models import TenantUser, User, WorkspaceRole
 
@@ -72,10 +79,18 @@ def run_as_workspace_member(tenant: str | None, user: str | int | None, body, *,
         if role is None:
             raise PermissionError("work_task_actor_required")
         with tenant_scope(tenant_id), permission_scope(actor, member_grants=workspace_grants(role)):
+            if required_permission is not None:
+                if resolve_permission_key(required_permission) is None or not has_permission_by_codename(
+                    get_current_user(), required_permission
+                ):
+                    raise PermissionError("work_task_denied")
             return await body()
 
     try:
         result = asyncio.run(_main())
+    except ValueError as exc:
+        out.print_json(json.dumps({"error": str(exc), "code": "work_task_tenant_unavailable"}, ensure_ascii=False))
+        raise typer.Exit(1) from None
     except PermissionError:
         out.print_json(json.dumps({"error": "Permission denied", "code": "work_task_denied"}, ensure_ascii=False))
         raise typer.Exit(1) from None

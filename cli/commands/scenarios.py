@@ -247,7 +247,9 @@ def show_scenario(
     from app.agent.toolset import scenarios as tool
     from cli._tenant import run_as_workspace_member
 
-    run_as_workspace_member(tenant, user, lambda: tool.scenario_get(scenario_id))
+    run_as_workspace_member(
+        tenant, user, lambda: tool.scenario_get(scenario_id), required_permission="analysis.scenario.view"
+    )
 
 
 @app.command("templates")
@@ -259,7 +261,9 @@ def list_templates(
     from app.agent.toolset import scenarios as tool
     from cli._tenant import run_as_workspace_member
 
-    run_as_workspace_member(tenant, user, lambda: tool.scenario_templates())
+    run_as_workspace_member(
+        tenant, user, lambda: tool.scenario_templates(), required_permission="analysis.scenario.view"
+    )
 
 
 @app.command("create")
@@ -309,6 +313,7 @@ def create_scenario(
             summary_prompt=extra.get("summary_prompt"),
             media_overrides=extra.get("media_overrides"),
         ),
+        required_permission="analysis.scenario.create",
     )
 
 
@@ -352,7 +357,9 @@ def update_scenario(
         if val is not None:
             changes[key] = val
 
-    run_as_workspace_member(tenant, user, lambda: tool.scenario_update(scenario_id, changes))
+    run_as_workspace_member(
+        tenant, user, lambda: tool.scenario_update(scenario_id, changes), required_permission="analysis.scenario.update"
+    )
 
 
 @app.command("clone")
@@ -381,7 +388,12 @@ def clone_scenario(
             Console().print_json(json.dumps({"error": "changes-json must be an object", "code": "invalid_arguments"}))
             raise typer.Exit(2)
 
-    run_as_workspace_member(tenant, user, lambda: tool.scenario_clone(source_id, name, changes=changes))
+    run_as_workspace_member(
+        tenant,
+        user,
+        lambda: tool.scenario_clone(source_id, name, changes=changes),
+        required_permission="analysis.scenario.create",
+    )
 
 
 @app.command("delete")
@@ -394,7 +406,9 @@ def delete_scenario(
     from app.agent.toolset import scenarios as tool
     from cli._tenant import run_as_workspace_member
 
-    run_as_workspace_member(tenant, user, lambda: tool.scenario_delete(scenario_id))
+    run_as_workspace_member(
+        tenant, user, lambda: tool.scenario_delete(scenario_id), required_permission="analysis.scenario.delete"
+    )
 
 
 @app.command("suggest-prompt")
@@ -407,7 +421,9 @@ def suggest_prompt_cmd(
     from app.agent.toolset import scenarios as tool
     from cli._tenant import run_as_workspace_member
 
-    run_as_workspace_member(tenant, user, lambda: tool.scenario_suggest_prompt(description))
+    run_as_workspace_member(
+        tenant, user, lambda: tool.scenario_suggest_prompt(description), required_permission="analysis.scenario.view"
+    )
 
 
 @app.command("validate-prompt")
@@ -420,4 +436,6 @@ def validate_prompt_cmd(
     from app.agent.toolset import scenarios as tool
     from cli._tenant import run_as_workspace_member
 
-    run_as_workspace_member(tenant, user, lambda: tool.scenario_validate_prompt(prompt))
+    run_as_workspace_member(
+        tenant, user, lambda: tool.scenario_validate_prompt(prompt), required_permission="analysis.scenario.view"
+    )

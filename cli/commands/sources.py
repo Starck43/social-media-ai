@@ -25,8 +25,14 @@ def _sources_scope(
     _SCOPE["tenant"], _SCOPE["user"] = tenant, str(user)
 
 
-def _run(body):
-    return run_as_workspace_member(_SCOPE["tenant"], _SCOPE["user"], body, console=console)
+def _run(body, *, required_permission: str):
+    return run_as_workspace_member(
+        _SCOPE["tenant"],
+        _SCOPE["user"],
+        body,
+        required_permission=required_permission,
+        console=console,
+    )
 
 
 @app.command("list")
@@ -37,7 +43,10 @@ def list_cmd(
     """List workspace sources visible to the member."""
     from app.agent.toolset import sources as tool
 
-    _run(lambda: tool.sources_list(only_active=not all_sources, limit=limit))
+    _run(
+        lambda: tool.sources_list(only_active=not all_sources, limit=limit),
+        required_permission="collection.source.view",
+    )
 
 
 @app.command("search")
@@ -51,7 +60,10 @@ def search_cmd(
     """Search communities or people on a social platform."""
     from app.agent.toolset import sources as tool
 
-    _run(lambda: tool.sources_search(platform=platform, query=query, kind=kind, city=city, limit=limit))
+    _run(
+        lambda: tool.sources_search(platform=platform, query=query, kind=kind, city=city, limit=limit),
+        required_permission="collection.source.view",
+    )
 
 
 @app.command("add")
@@ -74,7 +86,8 @@ def add_cmd(
             name=name,
             query=query,
             mode=mode,
-        )
+        ),
+        required_permission="collection.source.create",
     )
 
 
@@ -83,7 +96,7 @@ def enable_cmd(source_id: int = typer.Argument(..., min=1)):
     """Re-enable a previously disabled source."""
     from app.agent.toolset import sources as tool
 
-    _run(lambda: tool.source_enable(source_id))
+    _run(lambda: tool.source_enable(source_id), required_permission="collection.source.update")
 
 
 @app.command("disable")
@@ -91,4 +104,4 @@ def disable_cmd(source_id: int = typer.Argument(..., min=1)):
     """Disable collection for a source."""
     from app.agent.toolset import sources as tool
 
-    _run(lambda: tool.source_disable(source_id))
+    _run(lambda: tool.source_disable(source_id), required_permission="collection.source.update")

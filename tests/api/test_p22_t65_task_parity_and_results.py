@@ -273,14 +273,14 @@ def test_cli_sources_scenarios_and_worktasks_subcommands(monkeypatch):
     # Verify `cli sources` delegates through actor-scoped runner
     calls = []
 
-    def fake_run(tenant, user, body, console=None):
-        calls.append((tenant, str(user)))
+    def fake_run(tenant, user, body, *, required_permission=None, console=None):
+        calls.append((tenant, str(user), required_permission))
         return {"ok": True}
 
     monkeypatch.setattr(cli_sources, "run_as_workspace_member", fake_run)
     res = runner.invoke(cli_sources.app, ["--tenant", "owner", "--user", "2", "list"])
     assert res.exit_code == 0
-    assert calls == [("owner", "2")]
+    assert calls == [("owner", "2", "collection.source.view")]
 
     # Verify `cli scenarios` exposes CRUD commands
     sc_help = runner.invoke(cli_scenarios.app, ["--help"])
@@ -288,11 +288,80 @@ def test_cli_sources_scenarios_and_worktasks_subcommands(monkeypatch):
     for sub in ("show", "templates", "create", "update", "clone", "delete", "suggest-prompt", "validate-prompt"):
         assert sub in sc_help.stdout
 
-    # Verify `cli worktasks` exposes all 5 new commands
+    # Verify `cli worktasks` exposes all 5 new commands and expanded edit flags
     wt_help = runner.invoke(cli_wt.app, ["--help"])
     assert wt_help.exit_code == 0
     for sub in ("plan", "task-results", "pause", "cancel-run", "delete-results"):
         assert sub in wt_help.stdout
+    edit_help = runner.invoke(cli_wt.app, ["--tenant", "owner", "--user", "2", "edit", "--help"])
+    assert edit_help.exit_code == 0
+    for flag in ("--assignee-id", "--contact-id", "--parent-id", "--visibility", "--due-date", "--recurrence"):
+        assert flag in edit_help.stdout
+
+
+def test_cli_sources_and_scenarios_enforce_rbac_via_run_as_workspace_member(monkeypatch):
+    from cli import _tenant
+
+    runner = CliRunner()
+    viewer = SimpleNamespace(id=7, is_active=True, is_platform_admin=False, role=None)
+
+    @asynccontextmanager
+    async def _member_session():
+        s = AsyncMock()
+        s.scalar = AsyncMock(return_value="viewer")
+        yield s
+
+    monkeypatch.setattr(_tenant, "resolve_tenant_id", AsyncMock(return_value=1))
+    monkeypatch.setattr("app.core.database.async_session_maker", lambda: _member_session())
+    monkeypatch.setattr("app.models.User.objects.get", AsyncMock(return_value=viewer))
+
+    # Viewer cannot mutate sources or scenarios — handler must never execute.
+    with patch("app.agent.toolset.sources.source_add", new=AsyncMock()) as add_mock:
+        res = runner.invoke(
+            cli_sources.app,
+            [
+                "--tenant",
+                "owner",
+                "--user",
+                "7",
+                "add",
+                "--platform",
+                "vk",
+                "--source-type",
+                "user",
+                "--external-id",
+                "123",
+            ],
+        )
+    assert res.exit_code == 1
+    assert "work_task_denied" in res.stdout
+    add_mock.assert_not_awaited()
+
+    with patch("app.agent.toolset.scenarios.scenario_create", new=AsyncMock()) as sc_create_mock:
+        res_sc = runner.invoke(
+            cli_scenarios.app,
+            ["create", "--tenant", "owner", "--user", "7", "--name", "Unauthorized", "--prompt", "x"],
+        )
+    assert res_sc.exit_code == 1
+    assert "work_task_denied" in res_sc.stdout
+    sc_create_mock.assert_not_awaited()
+
+    with patch("app.agent.toolset.scenarios.scenario_delete", new=AsyncMock()) as sc_del_mock:
+        res_del = runner.invoke(
+            cli_scenarios.app,
+            ["delete", "10", "--tenant", "owner", "--user", "7"],
+        )
+    assert res_del.exit_code == 1
+    assert "work_task_denied" in res_del.stdout
+    sc_del_mock.assert_not_awaited()
+
+    # Unknown tenant returns structured JSON + exit 1 instead of an unhandled traceback.
+    monkeypatch.setattr(
+        _tenant, "resolve_tenant_id", AsyncMock(side_effect=ValueError("Workspace 'missing' not found"))
+    )
+    res_bad_tenant = runner.invoke(cli_sources.app, ["--tenant", "missing", "--user", "7", "list"])
+    assert res_bad_tenant.exit_code == 1
+    assert "work_task_tenant_unavailable" in res_bad_tenant.stdout
 
 
 def test_cli_task_operator_user_fails_closed_for_non_admin(monkeypatch):
@@ -399,3 +468,43 @@ async def test_canonical_analyze_posts_retires_covered_and_records_uncovered_att
         analysis_fingerprint="fp_123",
     )
     attempt_mock.assert_awaited_once_with(source_id=2939, hashes=["hash_uncov"])
+
+
+@pytest.mark.asyncio
+async def test_retire_task_staged_and_record_uncovered_attempts_call_collected_item_manager(monkeypatch):
+    from app.models import CollectedItem
+    from app.services import task_run_social as trs
+
+    fake_session = AsyncMock()
+    fake_session.close = AsyncMock()
+
+    @asynccontextmanager
+    async def _begin():
+        yield None
+
+    fake_session.begin = _begin
+    monkeypatch.setattr("app.core.database.new_session", lambda: fake_session)
+
+    delete_mock = AsyncMock(return_value=2)
+    attempts_mock = AsyncMock(return_value=1)
+    monkeypatch.setattr(CollectedItem.objects, "delete_hashes", delete_mock)
+    monkeypatch.setattr(CollectedItem.objects, "record_attempts", attempts_mock)
+
+    retired = await trs._retire_task_staged(
+        source_id=2939,
+        tenant_id=1,
+        completed_hashes={"h1", "h2"},
+        analysis_fingerprint="fp_123",
+    )
+    assert retired == 2
+    delete_mock.assert_awaited_once()
+    args, kwargs = delete_mock.await_args
+    assert args[0] is fake_session
+    assert args[1] == 2939
+    assert set(args[2]) == {"h1", "h2"}
+    assert kwargs == {"tenant_id": 1, "analysis_fingerprint": "fp_123"}
+
+    counted = await trs._record_uncovered_attempts(source_id=2939, hashes=["h3"])
+    assert counted == 1
+    attempts_mock.assert_awaited_once_with(fake_session, 2939, ["h3"])
+    assert fake_session.close.await_count == 2

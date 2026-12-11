@@ -260,7 +260,7 @@ async def test_commitment_approval_idempotency_and_intersecting_filters(workspac
             )
             assert (
                 await session.scalar(
-                    select(func.count(TaskDecisionLink.id)).where(
+                    select(func.count(TaskDecisionLink.task_id)).where(
                         TaskDecisionLink.tenant_id == tenant_id,
                         TaskDecisionLink.task_id == task_id,
                         TaskDecisionLink.source == "command",

@@ -142,7 +142,7 @@
 
                     <details class="task-result-raw-drawer" data-raw-posts-drawer>
                         <summary class="task-result-raw-summary">
-                            <span>Сырые публикации для ручного анализа</span>
+                            <span>Публикации для ручного анализа</span>
                             <span class="ui-count">{{ c.raw_posts_count }}</span>
                             <span class="task-result-raw-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
                         </summary>
@@ -153,7 +153,7 @@
                                 {% set show_source_badge = false %}
                                 {% include "web/_post_evidence_list.html" %}
                             {% else %}
-                                <p class="task-results-hint">Сырые публикации для этого вывода не сохранены.</p>
+                                <p class="task-results-hint">Публикации для этого вывода не сохранены.</p>
                             {% endif %}
                         </div>
                     </details>
@@ -184,7 +184,7 @@
                     {% if d.raw_posts %}
                     <details class="task-result-raw-drawer" data-raw-posts-drawer>
                         <summary class="task-result-raw-summary">
-                            <span>Сырые публикации за период</span>
+                            <span>Публикации за период</span>
                             <span class="ui-count">{{ d.raw_posts_count }}</span>
                             <span class="task-result-raw-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
                         </summary>

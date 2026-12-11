@@ -42,6 +42,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P6-T01](docs/tasks/p6-t01.md) Deploy-gated retention rollout — **BLOCKED** · product-owner · — · `P1` · `C3`
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 - [P22-T25](docs/tasks/p22-t25.md) Make triage a plan step, and let a thread become a task — **TODO** · unassigned · — · `P1` · `C4`
+- [P22-T65](docs/tasks/p22-t65.md) Unique analysis coverage (>cap media dedup), readable task results, and Web/CLI/Chat task parity — **IN_PROGRESS** · Antigravity · conversation://3c1ea5d5-3771-4783-9727-2305230feeb4 · `P1` · `C4`
 
 ### Priority P2
 

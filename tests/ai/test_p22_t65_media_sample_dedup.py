@@ -63,6 +63,14 @@ class MediaSampleDedupTests(unittest.IsolatedAsyncioTestCase):
         self.analyzer._get_llm_model = AsyncMock(side_effect=lambda scenario, media: self.models[media.db_value])
         self.client = SimpleNamespace(analyze=AsyncMock(side_effect=lambda *args, **kw: copy.deepcopy(f.good)))
         self.module.LLMClientFactory.create.return_value = self.client
+        self.module.filter_by_context_receipts = AsyncMock(side_effect=self._filter_receipts)
+
+    async def _filter_receipts(self, content, source_id, tenant_id, fingerprint, scenario_id=None):
+        covered = set()
+        for row in self.f.rows:
+            covered.update((getattr(row, "summary_data", None) or {}).get("content_hashes") or [])
+        fresh = [item for item in content if self.dedup.item_hash(item) not in covered]
+        return fresh, {self.dedup.item_hash(item) for item in content} & covered
 
     async def analyze(self, content: list[dict], force: bool = False):
         return await self.analyzer.base_analyze_content(

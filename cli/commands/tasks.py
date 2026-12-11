@@ -215,13 +215,17 @@ def _task_operator_boundary(
     if isinstance(operator_user, int) and not isinstance(operator_user, bool):
         import asyncio
 
+        from app.core.database import async_engine
         from app.core.permissions import set_current_user
         from app.core.tenant_context import tenant_scope
         from app.models import User
 
         async def _load_operator():
-            with tenant_scope(bypass=True):
-                return await User.objects.prefetch_related("role").get(id=operator_user, is_active=True)
+            try:
+                with tenant_scope(bypass=True):
+                    return await User.objects.prefetch_related("role").get(id=operator_user, is_active=True)
+            finally:
+                await async_engine.dispose()
 
         actor = asyncio.run(_load_operator())
         if actor is not None and getattr(actor, "is_platform_admin", False):

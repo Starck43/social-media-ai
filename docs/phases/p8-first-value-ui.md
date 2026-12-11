@@ -119,7 +119,7 @@ Yandex Disk read-only pilot. It is not a P8 social release gate.
 - [P8-T54](../audit/p8/p8-t54.md) — contract-test refresh supporting the P8-T41 acceptance gate · 2026-11-18 · `eb591b0d` (direct merge `8267b8e3`)
 - [P8-T55](../audit/p8/p8-t55.md) — VK CDN photo URLs in analytics evidence, post/media cards, analytics links, and staged video/audio references · 2026-12-08 · `9189cacc`
 - [P8-T56](../archive/tasks/p8-t56.md) — retried analysis replaces its own record; receipts stop repeat paid analysis across contexts — DONE 2026-12-09, [audit](../audit/p8/p8-t56.md), accepted `a8724c9b`, merged `77423850`
-- [P8-T57](../tasks/p8-t57.md) — make media coverage completable (posts over the 6-URL sample cap stay forever uncovered; retry can never finish) · TODO, registered 2026-12-09 from P16-T06 live evidence
+- [P8-T57](../audit/p22/p22-t65.md) — **DONE 2026-12-11** (resolved via P22-T65, merge `e1be5631`, closeout `63aa4644`; archived card [p8-t57.md](../archive/tasks/p8-t57.md)). Single-post `> MAX_MEDIA_SAMPLE_URLS` (6) media sampling now receipts covered posts with honest `media_sampled` coverage metadata instead of leaving them forever uncovered.
 - [P8-T58](../archive/tasks/p8-t58.md) — scheduled digest resolves its owner-mode payer from the newest non-NULL task initiator instead of the scheduled job's own NULL — DONE 2026-12-10, [audit](../audit/p8/p8-t58.md), accepted `41555049`, merged `f48dc7f7`
 
 **Phase status:** Active phase; close only after active plan items are accepted.

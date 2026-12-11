@@ -1727,6 +1727,60 @@ async def task_hub_results_engagement(
     return render(request, "web/_post_engagement_body.html", **result)
 
 
+@router.get("/tasks/{task_id:int}/results/posts", response_class=HTMLResponse)
+async def task_hub_results_posts(
+    request: Request,
+    task_id: int = Path(gt=0),
+    list_kind: Literal["conclusion", "digest", "unanalyzed", "collected"] = Query(..., alias="list"),
+    ref_id: int | None = Query(None, gt=0),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(10, ge=1, le=50),
+    sort: Literal["asc", "desc"] = Query("desc"),
+):
+    from app.services.workspace.task_results_view import task_results_posts_page
+
+    try:
+        page = await task_results_posts_page(
+            task_id,
+            list_kind=list_kind,
+            ref_id=ref_id,
+            offset=offset,
+            limit=limit,
+            sort=sort,
+        )
+    except PermissionError:
+        raise HTTPException(403, "Task results unavailable") from None
+    except (PlannerUnavailable, LookupError, ValueError):
+        raise HTTPException(404, "Task result posts unavailable") from None
+
+    return render(request, "web/_post_evidence_items.html", **page)
+
+
+@router.get("/tasks/{task_id:int}/results/video", response_class=JSONResponse)
+async def task_hub_results_video(
+    request: Request,
+    task_id: int = Path(gt=0),
+    source_id: int = Query(gt=0),
+    external_id: str = Query(min_length=1, max_length=128),
+    video: str = Query(min_length=3, max_length=64),
+):
+    from app.services.workspace.task_results_view import resolve_task_post_video_player
+
+    try:
+        result = await resolve_task_post_video_player(
+            task_id,
+            source_id=source_id,
+            external_id=external_id,
+            video=video,
+        )
+    except PermissionError:
+        raise HTTPException(403, "Task results unavailable") from None
+    except (PlannerUnavailable, LookupError, ValueError):
+        raise HTTPException(404, "Task result video unavailable") from None
+
+    return JSONResponse(result)
+
+
 async def _can_assist():
     from app.services.task_chat import task_chat_service
 

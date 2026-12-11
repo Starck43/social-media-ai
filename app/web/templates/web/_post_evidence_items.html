@@ -1,0 +1,186 @@
+{% from "web/_icons.html" import icon %}
+{% set _posts = posts | default([]) %}
+{% set _group_prefix = evidence_group_prefix | default('post-') %}
+{% set _show_source = show_source_badge | default(false) %}
+{% set _start = start_index | default(0) %}
+{% set _can_del_collected = can_delete_collected if can_delete_collected is defined else (can_delete_results | default(false) and mode | default('') == 'collection') %}
+{% for item in _posts %}
+{% set _post_num = _start + loop.index %}
+{% set _group_id = _group_prefix ~ (item.external_id or item.id or _post_num) %}
+<li class="task-result-post rounded-xl border border-slate-200 bg-slate-50/40 p-3.5 dark:border-slate-800 dark:bg-slate-900/30"
+    data-evidence-item="{{ item.external_id or item.id or _post_num }}">
+    <div class="task-result-post-head">
+        <div class="task-result-post-author">
+            <span class="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-slate-200 px-1.5 text-[11px] font-medium text-slate-600 dark:bg-slate-700 dark:text-slate-300">{{ _post_num }}</span>
+            {% if item.permalink %}
+            <a href="{{ item.permalink }}" target="_blank" rel="noopener noreferrer"
+               class="font-medium text-cyan-700 hover:underline dark:text-cyan-400">
+                {% if item.author_name %}{{ item.author_name }}{% elif item.content_type == 'comment' %}Комментарий{% else %}Публикация{% endif %} ↗
+            </a>
+            {% else %}
+            <span class="font-medium text-slate-600 dark:text-slate-400">
+                {% if item.author_name %}{{ item.author_name }}{% elif item.content_type == 'comment' %}Комментарий{% else %}Публикация{% endif %} (прямая ссылка недоступна)
+            </span>
+            {% endif %}
+            {% if item.parent_permalink %}
+            <a href="{{ item.parent_permalink }}" target="_blank" rel="noopener noreferrer"
+               class="text-xs text-slate-500 hover:underline dark:text-slate-400">Исходный пост ↗</a>
+            {% endif %}
+            {% if _show_source and (item.source_name or item.platform) %}
+            <span class="task-result-post-source text-xs text-slate-500 dark:text-slate-400">
+                {% if item.platform %}{{ item.platform }}{% endif %}{% if item.platform and item.source_name %} · {% endif %}{% if item.source_name %}{{ item.source_name }}{% endif %}
+            </span>
+            {% endif %}
+            {% if item.published_dt or item.published_at %}
+            <span class="text-xs text-slate-500 dark:text-slate-400">{{ (item.published_dt or item.published_at)|human_dt(tz=_tz|default('Europe/Moscow')) }}</span>
+            {% endif %}
+        </div>
+        {% set post_metrics = item.metrics|default({}, true) %}
+        <div class="task-result-post-metrics">
+            <details class="task-result-engagement"{% if item.can_lazy_reactions and task is defined and task.id and item.source_id and item.external_id %} data-lazy-engagement="reactions" data-lazy-engagement-url="/web/tasks/{{ task.id }}/results/engagement?source_id={{ item.source_id }}&amp;external_id={{ item.external_id|urlencode }}&amp;kind=reactions"{% endif %}>
+                <summary>Реакции: {% if post_metrics.reactions is defined %}{{ post_metrics.reactions }}{% elif post_metrics.likes is defined %}{{ post_metrics.likes }}{% else %}—{% endif %}<span class="task-result-engagement-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span></summary>
+                <div class="task-result-engagement-body" data-lazy-engagement-body>
+                    {% with kind='reactions', items=item.reaction_people, source='saved', partial=true, message=none %}
+                        {% include "web/_post_engagement_body.html" %}
+                    {% endwith %}
+                </div>
+            </details>
+            <details class="task-result-engagement"{% if item.can_lazy_comments and task is defined and task.id and item.source_id and item.external_id %} data-lazy-engagement="comments" data-lazy-engagement-url="/web/tasks/{{ task.id }}/results/engagement?source_id={{ item.source_id }}&amp;external_id={{ item.external_id|urlencode }}&amp;kind=comments"{% endif %}>
+                <summary>Комментарии: {{ post_metrics.comments if post_metrics.comments is defined else '—' }}<span class="task-result-engagement-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span></summary>
+                <div class="task-result-engagement-body" data-lazy-engagement-body>
+                    {% with kind='comments', items=item.saved_comments, source='saved', partial=true, message=none %}
+                        {% include "web/_post_engagement_body.html" %}
+                    {% endwith %}
+                </div>
+            </details>
+            {% if post_metrics.shares is defined %}<span class="task-result-metric-stat">репост.: {{ post_metrics.shares }}</span>{% endif %}
+            {% if post_metrics.views is defined %}<span class="task-result-metric-stat">просм.: {{ post_metrics.views }}</span>{% endif %}
+            {% if _can_del_collected and task is defined and task.id and item.id %}
+            <form method="post" action="/web/tasks/{{ task.id }}/results/delete" class="task-result-item-delete-form" data-task-results-item-delete data-confirm="Удалить эту публикацию из результатов задачи? Восстановить удалённые данные нельзя." data-confirm-title="Удалить публикацию?" data-confirm-label="Удалить">
+                <input type="hidden" name="_csrf" value="{{ csrf | default('') }}">
+                <input type="hidden" name="kind" value="collected">
+                <input type="hidden" name="item_id" value="{{ item.id }}">
+                <input type="hidden" name="confirm" value="yes">
+                <button type="submit" class="ui-control task-result-delete-btn task-result-delete-btn--compact" aria-label="Удалить" title="Удалить">{{ icon('trash') }}<span class="sr-only">Удалить</span></button>
+            </form>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if item.title %}
+    {% if item.permalink %}
+    <a href="{{ item.permalink }}" target="_blank" rel="noopener noreferrer"
+       class="mt-2 block text-sm font-medium leading-snug text-slate-800 hover:text-cyan-700 hover:underline dark:text-slate-200 dark:hover:text-cyan-400">{{ item.title }}</a>
+    {% else %}
+    <p class="mt-2 text-sm font-medium leading-snug text-slate-800 dark:text-slate-200">{{ item.title }}</p>
+    {% endif %}
+    {% endif %}
+
+    {% if item.text %}
+        {% if item.text|length > 200 or '
+' in item.text %}
+        <div class="mt-1.5">
+            <p class="text-xs leading-relaxed text-slate-600 dark:text-slate-400 line-clamp-2 whitespace-pre-line" data-post-excerpt>{{ item.text }}</p>
+            <p class="hidden text-xs leading-relaxed text-slate-600 dark:text-slate-400 whitespace-pre-line" data-post-full>{{ item.text }}</p>
+            <button type="button" class="task-result-post-toggle mt-1 text-xs font-medium text-cyan-700 hover:underline dark:text-cyan-400" data-post-toggle aria-expanded="false"><span class="task-result-post-toggle-label">Показать все</span><span class="task-result-post-toggle-icon" aria-hidden="true">{{ icon('chevron-down') }}</span></button>
+        </div>
+        {% else %}
+        <p class="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400 whitespace-pre-line">{{ item.text }}</p>
+        {% endif %}
+    {% endif %}
+
+    {% if item.attachments %}
+        {% set available_images = [] %}
+        {% set available_videos = [] %}
+        {% set other_media = [] %}
+        {% for media in item.attachments %}
+            {% if media.type == 'image' and media.url %}
+                {% set _ = available_images.append(media) %}
+            {% elif media.type == 'video' and (media.url or media.page) %}
+                {% set _ = available_videos.append(media) %}
+            {% else %}
+                {% set _ = other_media.append(media) %}
+            {% endif %}
+        {% endfor %}
+        {% if available_images or available_videos %}
+        <div class="task-result-media-grid mt-3" data-media-gallery>
+            {% for media in available_images %}
+            <button type="button"
+                    class="task-result-media-tile task-result-media-tile--image group"
+                    data-media-type="image"
+                    data-media-state="available"
+                    data-lightbox-type="image"
+                    data-lightbox-src="{{ media.url }}"
+                    data-lightbox-group="{{ _group_id }}"
+                    data-lightbox-label="{{ media.label|default('Изображение') }} {{ loop.index }}"
+                    aria-label="Открыть {{ (media.label|default('Изображение'))|lower }} {{ loop.index }} крупнее">
+                <img src="{{ media.url }}" alt="{{ media.label|default('Изображение') }} {{ loop.index }}" loading="lazy" referrerpolicy="no-referrer"
+                     class="task-result-media-thumb" />
+            </button>
+            {% endfor %}
+            {% for media in available_videos %}
+            {% set _video_href = media.url or media.page %}
+            {% set _can_resolve_vk = (not media.url) and media.page and task is defined and task.id and item.source_id and item.external_id and ('/video' in media.page) %}
+            <a href="{{ _video_href }}"
+               target="_blank"
+               rel="noopener noreferrer"
+               class="task-result-media-tile task-result-media-tile--video group"
+               data-media-type="video"
+               data-media-state="available"
+               data-lightbox-type="video"
+               data-lightbox-group="{{ _group_id }}"
+               data-lightbox-label="{{ media.label|default('Видео') }} {{ loop.index }}"
+               {% if media.url %}data-lightbox-src="{{ media.url }}"{% endif %}
+               {% if media.page %}data-lightbox-page="{{ media.page }}"{% endif %}
+               {% if media.poster %}data-lightbox-poster="{{ media.poster }}"{% endif %}
+               {% if _can_resolve_vk %}data-lightbox-video-resolve-url="/web/tasks/{{ task.id }}/results/video?source_id={{ item.source_id }}&amp;external_id={{ item.external_id|urlencode }}"{% endif %}
+               aria-label="Открыть видео {{ loop.index }}">
+                {% if media.poster %}
+                <img src="{{ media.poster }}" alt="Кадр видео {{ loop.index }}" loading="lazy" referrerpolicy="no-referrer" class="task-result-media-thumb" />
+                <span class="task-result-media-play-wrap" aria-hidden="true">
+                    <span class="task-result-media-play">▶</span>
+                </span>
+                <span class="task-result-media-badge" aria-hidden="true">Видео</span>
+                {% else %}
+                <span class="task-result-media-video-placeholder">
+                    <span class="task-result-media-play" aria-hidden="true">▶</span>
+                    <span class="task-result-media-video-label">Открыть видео ↗</span>
+                </span>
+                {% endif %}
+            </a>
+            {% endfor %}
+        </div>
+        {% endif %}
+        {% if other_media %}
+        <div class="mt-2.5 flex flex-wrap gap-2">
+            {% for media in other_media %}
+                {% if media.type == 'audio' and media.url %}
+                <div class="w-full max-w-md" data-media-type="audio" data-media-state="available">
+                    <audio controls preload="none" src="{{ media.url }}" class="w-full">
+                        <a href="{{ media.url }}" target="_blank" rel="noopener noreferrer">Аудио ↗</a>
+                    </audio>
+                </div>
+                {% elif media.type == 'audio' and media.page %}
+                <div class="inline-flex items-center" data-media-type="audio" data-media-state="available">
+                    <a href="{{ media.page }}" target="_blank" rel="noopener noreferrer"
+                       class="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-cyan-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-400 dark:hover:bg-slate-800">Открыть аудио ↗</a>
+                </div>
+                {% else %}
+                <div class="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-400"
+                     data-media-type="{{ media.type }}" data-media-state="{{ media.status }}">
+                    <span>{{ media.fallback_label or 'Медиа без прямой ссылки' }}</span>
+                    {% if item.permalink %}<span aria-hidden="true">·</span><a href="{{ item.permalink }}" target="_blank" rel="noopener noreferrer" class="text-cyan-700 hover:underline dark:text-cyan-400">открыть в источнике ↗</a>{% endif %}
+                </div>
+                {% endif %}
+            {% endfor %}
+        </div>
+        {% endif %}
+    {% endif %}
+</li>
+{% endfor %}
+{% if is_posts_page_fragment | default(false) and has_more | default(false) and task is defined and task.id and posts_list_kind is defined and posts_list_kind %}
+<li hidden
+    data-posts-next-sentinel
+    data-posts-next-url="/web/tasks/{{ task.id }}/results/posts?list={{ posts_list_kind }}{% if posts_ref_id %}&amp;ref_id={{ posts_ref_id }}{% endif %}&amp;offset={{ next_offset }}&amp;limit={{ page_size | default(10) }}"
+    data-posts-remaining="{{ remaining_posts }}"></li>
+{% endif %}

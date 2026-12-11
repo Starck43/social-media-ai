@@ -9,14 +9,25 @@
     const lightbox = document.querySelector("[data-results-lightbox]");
     const lightboxImg = lightbox ? lightbox.querySelector("[data-lightbox-img]") : null;
     const lightboxCounter = lightbox ? lightbox.querySelector("[data-lightbox-counter]") : null;
+    const lightboxExtLink = lightbox ? lightbox.querySelector("[data-lightbox-ext]") : null;
     const lightboxCloseBtn = lightbox ? lightbox.querySelector("[data-lightbox-close]") : null;
     const lightboxPrevBtn = lightbox ? lightbox.querySelector("[data-lightbox-prev]") : null;
     const lightboxNextBtn = lightbox ? lightbox.querySelector("[data-lightbox-next]") : null;
+    const lightboxViewport = lightbox ? lightbox.querySelector("[data-lightbox-viewport]") : null;
+    const lightboxLoading = lightbox ? lightbox.querySelector("[data-lightbox-loading]") : null;
+    const lightboxVideoSlot = lightbox ? lightbox.querySelector("[data-lightbox-video-slot]") : null;
+    const lightboxThumbs = lightbox ? lightbox.querySelector("[data-lightbox-thumbs]") : null;
 
     let opener = null;
     let activeController = null;
     let galleryItems = [];
     let galleryIndex = 0;
+    let lightboxOpener = null;
+    let slideToken = 0;
+    let videoResolveController = null;
+    let swipeStart = null;
+    const vkPlayerCache = new Map();
+    const pagerObservers = new WeakMap();
 
     function loadingMarkup() {
         const p = document.createElement("p");
@@ -49,8 +60,138 @@
         container.replaceChildren(box);
     }
 
+    function disconnectPagers(container) {
+        if (!container) return;
+        const set = pagerObservers.get(container);
+        if (set) {
+            set.forEach((observer) => observer.disconnect());
+            set.clear();
+        }
+        if (typeof container.querySelectorAll === "function") {
+            container.querySelectorAll("[data-posts-pager]").forEach((pager) => {
+                if (pager._postsObserver) {
+                    pager._postsObserver.disconnect();
+                    pager._postsObserver = null;
+                }
+            });
+        }
+    }
+
+    async function loadNextPostsPage(pager) {
+        if (!pager || !pager.isConnected) return;
+        const nextUrl = pager.dataset.postsNextUrl;
+        if (!nextUrl || pager.dataset.postsLoading === "1") return;
+        const wrap = pager.closest("[data-posts-wrap]");
+        const list = wrap ? wrap.querySelector("[data-posts-list]") : null;
+        if (!list) return;
+
+        const moreBtn = pager.querySelector("[data-posts-more]");
+        const statusEl = pager.querySelector("[data-posts-status]");
+        pager.dataset.postsLoading = "1";
+        if (moreBtn) moreBtn.disabled = true;
+        if (statusEl) {
+            statusEl.textContent = "Загружаем публикации…";
+            statusEl.hidden = false;
+        }
+
+        try {
+            const response = await fetch(nextUrl, {
+                headers: { Accept: "text/html" },
+                credentials: "same-origin",
+            });
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+            const html = await response.text();
+            if (!pager.isConnected || !list.isConnected) return;
+
+            const tpl = document.createElement("template");
+            tpl.innerHTML = html;
+            const sentinel = tpl.content.querySelector("[data-posts-next-sentinel]");
+            const nextPageUrl = sentinel ? sentinel.getAttribute("data-posts-next-url") || "" : "";
+            const nextRemaining = sentinel ? sentinel.getAttribute("data-posts-remaining") || "" : "";
+            if (sentinel) sentinel.remove();
+
+            list.append(tpl.content);
+            pager.dataset.postsLoading = "";
+
+            if (nextPageUrl) {
+                pager.dataset.postsNextUrl = nextPageUrl;
+                pager.dataset.postsRemaining = nextRemaining;
+                const remainingNum = Number.parseInt(nextRemaining, 10);
+                if (moreBtn) {
+                    moreBtn.disabled = false;
+                    moreBtn.textContent =
+                        Number.isFinite(remainingNum) && remainingNum > 0
+                            ? `Показать ещё (${remainingNum})`
+                            : "Показать ещё";
+                }
+                if (statusEl) {
+                    statusEl.textContent = "";
+                    statusEl.hidden = true;
+                }
+                if (pager._postsObserver) {
+                    const target = pager.querySelector("[data-posts-sentinel]") || pager;
+                    pager._postsObserver.unobserve(target);
+                    pager._postsObserver.observe(target);
+                }
+            } else {
+                if (pager._postsObserver) {
+                    pager._postsObserver.disconnect();
+                    pager._postsObserver = null;
+                }
+                pager.remove();
+            }
+        } catch (_) {
+            if (!pager.isConnected) return;
+            pager.dataset.postsLoading = "";
+            if (moreBtn) {
+                moreBtn.disabled = false;
+                moreBtn.textContent = "Повторить";
+            }
+            if (statusEl) {
+                statusEl.textContent = "Не удалось загрузить публикации.";
+                statusEl.hidden = false;
+            }
+        }
+    }
+
+    function initPostsPagers(container) {
+        if (!container || typeof container.querySelectorAll !== "function") return;
+        disconnectPagers(container);
+        if (typeof IntersectionObserver !== "function") return;
+
+        const scrollRoot =
+            container.matches?.("[data-task-results-modal-body]")
+                ? container
+                : container.closest?.("[data-task-results-modal-body]") || null;
+
+        let observerSet = pagerObservers.get(container);
+        if (!observerSet) {
+            observerSet = new Set();
+            pagerObservers.set(container, observerSet);
+        }
+
+        container.querySelectorAll("[data-posts-pager]").forEach((pager) => {
+            if (pager._postsObserver) return;
+            const target = pager.querySelector("[data-posts-sentinel]") || pager;
+            const observer = new IntersectionObserver(
+                (entries) => {
+                    if (entries.some((entry) => entry.isIntersecting)) {
+                        loadNextPostsPage(pager);
+                    }
+                },
+                { root: scrollRoot, rootMargin: "220px 0px", threshold: 0 }
+            );
+            pager._postsObserver = observer;
+            observerSet.add(observer);
+            observer.observe(target);
+        });
+    }
+
     async function loadResultsPartial(container, resultsUrl, { signal, onLoaded } = {}) {
         if (!container || !resultsUrl) return false;
+        disconnectPagers(container);
         container.replaceChildren(loadingMarkup());
         const targetUrl = new URL(resultsUrl, window.location.origin);
         targetUrl.searchParams.set("partial", "1");
@@ -65,6 +206,7 @@
             }
             const html = await response.text();
             container.innerHTML = html;
+            initPostsPagers(container);
             if (typeof onLoaded === "function") {
                 onLoaded();
             }
@@ -131,7 +273,8 @@
     }
 
     document.addEventListener("task-results:load", (event) => {
-        const panel = event.target?.closest?.("[data-task-results-panel]") || document.querySelector("[data-task-results-panel]");
+        const panel =
+            event.target?.closest?.("[data-task-results-panel]") || document.querySelector("[data-task-results-panel]");
         if (panel) {
             loadEmbeddedResultsPanel(panel);
         }
@@ -142,6 +285,8 @@
             loadEmbeddedResultsPanel(panel);
         }
     });
+
+    initPostsPagers(document);
 
     function openResultsModal(resultsUrl, options = {}, triggerEl = null) {
         if (!modal || typeof modal.showModal !== "function") {
@@ -165,44 +310,328 @@
             activeController.abort();
             activeController = null;
         }
+        disconnectPagers(modalBody);
         if (modal && modal.open) {
             modal.close();
         }
     }
 
-    function showLightboxImage(at) {
-        if (!galleryItems.length || !lightboxImg || !lightboxCounter) return;
-        galleryIndex = (at + galleryItems.length) % galleryItems.length;
-        lightboxImg.src = galleryItems[galleryIndex];
-        lightboxCounter.textContent = `${galleryIndex + 1} из ${galleryItems.length}`;
+    function isAllowedVkPlayerUrl(raw) {
+        if (typeof raw !== "string" || !raw) return false;
+        try {
+            const url = new URL(raw);
+            return (
+                url.protocol === "https:" &&
+                (url.hostname === "vk.com" || url.hostname === "vkvideo.ru") &&
+                url.pathname === "/video_ext.php" &&
+                Boolean(url.searchParams.get("oid")) &&
+                Boolean(url.searchParams.get("id"))
+            );
+        } catch (_) {
+            return false;
+        }
     }
 
-    function openLightbox(src, group, triggerEl) {
-        if (!lightbox || !lightboxImg || typeof lightbox.showModal !== "function") return;
-        const scopeRoot = triggerEl ? (triggerEl.closest("[data-task-results-view]") || document) : document;
+    function stopActiveMedia() {
+        if (videoResolveController) {
+            videoResolveController.abort();
+            videoResolveController = null;
+        }
+        if (lightboxImg) {
+            lightboxImg.onload = null;
+            lightboxImg.onerror = null;
+            lightboxImg.hidden = true;
+            lightboxImg.removeAttribute("src");
+        }
+        if (lightboxVideoSlot) {
+            lightboxVideoSlot.querySelectorAll("video").forEach((videoEl) => {
+                videoEl.pause();
+                videoEl.removeAttribute("src");
+                videoEl.load();
+            });
+            lightboxVideoSlot.replaceChildren();
+            lightboxVideoSlot.hidden = true;
+        }
+        if (lightboxLoading) {
+            lightboxLoading.hidden = true;
+        }
+    }
+
+    function preloadNeighborImages(idx) {
+        if (galleryItems.length <= 1) return;
+        const n = galleryItems.length;
+        [(idx + 1) % n, (idx - 1 + n) % n].forEach((neighborIdx) => {
+            const item = galleryItems[neighborIdx];
+            if (item && item.type === "image" && item.src) {
+                const img = new Image();
+                img.referrerPolicy = "no-referrer";
+                img.src = item.src;
+            }
+        });
+    }
+
+    function renderSlideFallback(slide, message) {
+        if (!lightboxVideoSlot) return;
+        const box = document.createElement("div");
+        box.className = "results-lightbox-fallback";
+        if (slide.poster) {
+            const poster = document.createElement("img");
+            poster.className = "results-lightbox-fallback-poster";
+            poster.src = slide.poster;
+            poster.alt = slide.label || "Кадр видео";
+            poster.referrerPolicy = "no-referrer";
+            box.append(poster);
+        }
+        const text = document.createElement("p");
+        text.className = "results-lightbox-fallback-text";
+        text.textContent = message || "Видео недоступно во встроенном плеере.";
+        box.append(text);
+
+        const externalHref = slide.page || slide.src;
+        if (externalHref) {
+            const link = document.createElement("a");
+            link.className = "results-lightbox-fallback-link";
+            link.href = externalHref;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.textContent =
+                slide.type === "image"
+                    ? "Открыть оригинал ↗"
+                    : slide.page && /vk\.com|vkvideo\.ru/i.test(slide.page)
+                      ? "Открыть в VK ↗"
+                      : "Открыть видео ↗";
+            box.append(link);
+        }
+        lightboxVideoSlot.replaceChildren(box);
+        lightboxVideoSlot.hidden = false;
+    }
+
+    function renderThumbs() {
+        if (!lightboxThumbs) return;
+        if (galleryItems.length <= 1) {
+            lightboxThumbs.replaceChildren();
+            lightboxThumbs.hidden = true;
+            return;
+        }
+        const frag = document.createDocumentFragment();
+        galleryItems.forEach((item, idx) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "results-lightbox-thumb";
+            btn.dataset.lightboxThumbIdx = String(idx);
+            btn.setAttribute("role", "tab");
+            btn.setAttribute("aria-label", item.label || `Слайд ${idx + 1}`);
+            if (item.type === "image" && item.src) {
+                const img = document.createElement("img");
+                img.src = item.src;
+                img.alt = "";
+                img.loading = "lazy";
+                img.referrerPolicy = "no-referrer";
+                btn.append(img);
+            } else if (item.poster) {
+                const img = document.createElement("img");
+                img.src = item.poster;
+                img.alt = "";
+                img.loading = "lazy";
+                img.referrerPolicy = "no-referrer";
+                const play = document.createElement("span");
+                play.className = "results-lightbox-thumb-play";
+                play.setAttribute("aria-hidden", "true");
+                play.textContent = "▶";
+                btn.append(img, play);
+            } else {
+                const ph = document.createElement("span");
+                ph.className = "results-lightbox-thumb-placeholder";
+                ph.setAttribute("aria-hidden", "true");
+                ph.textContent = "▶";
+                btn.append(ph);
+            }
+            frag.append(btn);
+        });
+        lightboxThumbs.replaceChildren(frag);
+        lightboxThumbs.hidden = false;
+    }
+
+    function highlightActiveThumb(idx) {
+        if (!lightboxThumbs || lightboxThumbs.hidden) return;
+        lightboxThumbs.querySelectorAll("[data-lightbox-thumb-idx]").forEach((btn) => {
+            const active = Number(btn.dataset.lightboxThumbIdx) === idx;
+            btn.classList.toggle("is-active", active);
+            btn.setAttribute("aria-selected", active ? "true" : "false");
+            if (active) {
+                btn.scrollIntoView({ inline: "nearest", block: "nearest" });
+            }
+        });
+    }
+
+    function showLightboxSlide(at) {
+        if (!galleryItems.length || !lightboxCounter) return;
+        const token = ++slideToken;
+        stopActiveMedia();
+
+        galleryIndex = (at + galleryItems.length) % galleryItems.length;
+        const slide = galleryItems[galleryIndex];
+
+        lightboxCounter.textContent = `${galleryIndex + 1} из ${galleryItems.length}`;
+        if (lightboxPrevBtn) lightboxPrevBtn.hidden = galleryItems.length <= 1;
+        if (lightboxNextBtn) lightboxNextBtn.hidden = galleryItems.length <= 1;
+
+        if (lightboxExtLink) {
+            const externalHref = slide.page || slide.src;
+            if (externalHref) {
+                lightboxExtLink.href = externalHref;
+                lightboxExtLink.textContent =
+                    slide.type === "video" && slide.page ? "Открыть в VK ↗" : "Открыть оригинал ↗";
+                lightboxExtLink.hidden = false;
+            } else {
+                lightboxExtLink.hidden = true;
+                lightboxExtLink.removeAttribute("href");
+            }
+        }
+
+        highlightActiveThumb(galleryIndex);
+        preloadNeighborImages(galleryIndex);
+
+        if (slide.type === "image") {
+            if (!lightboxImg || !slide.src) {
+                renderSlideFallback(slide, "Изображение недоступно.");
+                return;
+            }
+            if (lightboxLoading) lightboxLoading.hidden = false;
+            lightboxImg.onload = () => {
+                if (token !== slideToken) return;
+                if (lightboxLoading) lightboxLoading.hidden = true;
+                lightboxImg.hidden = false;
+            };
+            lightboxImg.onerror = () => {
+                if (token !== slideToken) return;
+                if (lightboxLoading) lightboxLoading.hidden = true;
+                lightboxImg.hidden = true;
+                renderSlideFallback(slide, "Не удалось загрузить изображение.");
+            };
+            lightboxImg.alt = slide.label || "";
+            lightboxImg.src = slide.src;
+            if (lightboxImg.complete && lightboxImg.naturalWidth > 0) {
+                if (lightboxLoading) lightboxLoading.hidden = true;
+                lightboxImg.hidden = false;
+            }
+            return;
+        }
+
+        if (!lightboxVideoSlot) return;
+        if (slide.src) {
+            const videoEl = document.createElement("video");
+            videoEl.className = "results-lightbox-video";
+            videoEl.controls = true;
+            videoEl.playsInline = true;
+            videoEl.preload = "metadata";
+            if (slide.poster) videoEl.poster = slide.poster;
+            videoEl.src = slide.src;
+            lightboxVideoSlot.replaceChildren(videoEl);
+            lightboxVideoSlot.hidden = false;
+            return;
+        }
+
+        if (slide.resolveUrl && slide.page) {
+            const match = slide.page.match(/\/video(-?\d+_\d+)/);
+            if (!match) {
+                renderSlideFallback(slide);
+                return;
+            }
+            const videoRef = match[1];
+            const cacheKey = `${slide.resolveUrl}|${videoRef}`;
+
+            const mountVkResult = (data) => {
+                if (token !== slideToken) return;
+                if (data && data.status === "ok" && isAllowedVkPlayerUrl(data.player)) {
+                    const wrap = document.createElement("div");
+                    wrap.className = "results-lightbox-iframe-wrap";
+                    const iframe = document.createElement("iframe");
+                    iframe.className = "results-lightbox-iframe";
+                    iframe.src = data.player;
+                    iframe.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
+                    iframe.allowFullscreen = true;
+                    iframe.referrerPolicy = "no-referrer-when-downgrade";
+                    iframe.title = slide.label || "Видео VK";
+                    wrap.append(iframe);
+                    lightboxVideoSlot.replaceChildren(wrap);
+                    lightboxVideoSlot.hidden = false;
+                } else {
+                    renderSlideFallback(slide, data?.message);
+                }
+            };
+
+            if (vkPlayerCache.has(cacheKey)) {
+                mountVkResult(vkPlayerCache.get(cacheKey));
+                return;
+            }
+
+            if (lightboxLoading) lightboxLoading.hidden = false;
+            videoResolveController = new AbortController();
+            const sep = slide.resolveUrl.includes("?") ? "&" : "?";
+            fetch(`${slide.resolveUrl}${sep}video=${encodeURIComponent(videoRef)}`, {
+                headers: { Accept: "application/json" },
+                credentials: "same-origin",
+                signal: videoResolveController.signal,
+            })
+                .then(async (response) => {
+                    if (!response.ok) return { status: "unavailable" };
+                    return await response.json();
+                })
+                .then((data) => {
+                    if (token !== slideToken) return;
+                    if (lightboxLoading) lightboxLoading.hidden = true;
+                    vkPlayerCache.set(cacheKey, data);
+                    mountVkResult(data);
+                })
+                .catch((err) => {
+                    if ((err && err.name === "AbortError") || token !== slideToken) return;
+                    if (lightboxLoading) lightboxLoading.hidden = true;
+                    renderSlideFallback(slide);
+                });
+            return;
+        }
+
+        renderSlideFallback(slide);
+    }
+
+    function slideFromNode(node) {
+        const type = node.getAttribute("data-lightbox-type") === "video" ? "video" : "image";
+        return {
+            type,
+            src: node.getAttribute("data-lightbox-src") || "",
+            page: node.getAttribute("data-lightbox-page") || "",
+            poster: node.getAttribute("data-lightbox-poster") || "",
+            resolveUrl: node.getAttribute("data-lightbox-video-resolve-url") || "",
+            label: node.getAttribute("data-lightbox-label") || "",
+        };
+    }
+
+    function openLightbox(triggerEl) {
+        if (!lightbox || !triggerEl || typeof lightbox.showModal !== "function") return;
+        const group = triggerEl.getAttribute("data-lightbox-group");
+        const scopeRoot = triggerEl.closest("[data-task-results-view]") || document;
         const nodes = group
             ? Array.from(scopeRoot.querySelectorAll("[data-lightbox-group]")).filter(
                   (node) => node.getAttribute("data-lightbox-group") === group
               )
-            : [];
-        galleryItems = nodes
-            .map((node) => node.getAttribute("data-lightbox-src"))
-            .filter((value) => Boolean(value));
-        if (!galleryItems.length && src) {
-            galleryItems = [src];
-        }
-        const initialIdx = Math.max(0, galleryItems.indexOf(src));
-        showLightboxImage(initialIdx);
+            : [triggerEl];
+
+        const activeNodes = nodes.length ? nodes : [triggerEl];
+        galleryItems = activeNodes.map(slideFromNode);
+        const initialIdx = Math.max(0, activeNodes.indexOf(triggerEl));
+
+        lightboxOpener = triggerEl;
+        renderThumbs();
+        showLightboxSlide(initialIdx);
         lightbox.showModal();
         lightboxCloseBtn?.focus();
     }
 
     function closeLightbox() {
+        stopActiveMedia();
         if (lightbox && lightbox.open) {
             lightbox.close();
-        }
-        if (lightboxImg) {
-            lightboxImg.src = "";
         }
     }
 
@@ -233,6 +662,16 @@
             return;
         }
 
+        const postsMoreBtn = event.target.closest("[data-posts-more]");
+        if (postsMoreBtn) {
+            event.preventDefault();
+            const pager = postsMoreBtn.closest("[data-posts-pager]");
+            if (pager) {
+                loadNextPostsPage(pager);
+            }
+            return;
+        }
+
         const postToggle = event.target.closest("[data-post-toggle]");
         if (postToggle) {
             event.preventDefault();
@@ -254,14 +693,21 @@
             return;
         }
 
-        const lightboxBtn = event.target.closest("[data-lightbox-src]");
+        const lightboxBtn = event.target.closest("[data-lightbox-type], [data-lightbox-src]");
         if (lightboxBtn) {
+            if (
+                lightboxBtn.tagName === "A" &&
+                (event.defaultPrevented ||
+                    event.button !== 0 ||
+                    event.ctrlKey ||
+                    event.metaKey ||
+                    event.shiftKey ||
+                    event.altKey)
+            ) {
+                return;
+            }
             event.preventDefault();
-            openLightbox(
-                lightboxBtn.getAttribute("data-lightbox-src"),
-                lightboxBtn.getAttribute("data-lightbox-group"),
-                lightboxBtn
-            );
+            openLightbox(lightboxBtn);
             return;
         }
 
@@ -434,6 +880,7 @@
                 activeController.abort();
                 activeController = null;
             }
+            disconnectPagers(modalBody);
             opener?.focus();
             opener = null;
         });
@@ -441,21 +888,62 @@
 
     if (lightbox) {
         lightboxCloseBtn?.addEventListener("click", closeLightbox);
-        lightboxPrevBtn?.addEventListener("click", () => showLightboxImage(galleryIndex - 1));
-        lightboxNextBtn?.addEventListener("click", () => showLightboxImage(galleryIndex + 1));
+        lightboxPrevBtn?.addEventListener("click", () => {
+            if (galleryItems.length > 1) showLightboxSlide(galleryIndex - 1);
+        });
+        lightboxNextBtn?.addEventListener("click", () => {
+            if (galleryItems.length > 1) showLightboxSlide(galleryIndex + 1);
+        });
+        lightboxThumbs?.addEventListener("click", (event) => {
+            const thumbBtn = event.target.closest("[data-lightbox-thumb-idx]");
+            if (!thumbBtn) return;
+            const idx = Number.parseInt(thumbBtn.dataset.lightboxThumbIdx || "", 10);
+            if (Number.isFinite(idx)) {
+                showLightboxSlide(idx);
+            }
+        });
+        lightboxViewport?.addEventListener("pointerdown", (event) => {
+            if (galleryItems.length <= 1) return;
+            if (event.target.closest("button, a, video, iframe")) return;
+            swipeStart = { x: event.clientX, y: event.clientY, id: event.pointerId };
+        });
+        lightboxViewport?.addEventListener("pointerup", (event) => {
+            if (!swipeStart || event.pointerId !== swipeStart.id) return;
+            const dx = event.clientX - swipeStart.x;
+            const dy = event.clientY - swipeStart.y;
+            swipeStart = null;
+            if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                showLightboxSlide(galleryIndex + (dx < 0 ? 1 : -1));
+            }
+        });
+        lightboxViewport?.addEventListener("pointercancel", () => {
+            swipeStart = null;
+        });
         lightbox.addEventListener("click", (event) => {
-            if (event.target === lightbox || event.target.classList.contains("results-media-lightbox-stage")) {
+            if (
+                event.target === lightbox ||
+                event.target === lightboxViewport ||
+                event.target.classList.contains("results-media-lightbox-stage")
+            ) {
                 closeLightbox();
             }
         });
         lightbox.addEventListener("keydown", (event) => {
+            if (galleryItems.length <= 1) return;
             if (event.key === "ArrowLeft") {
                 event.preventDefault();
-                showLightboxImage(galleryIndex - 1);
+                showLightboxSlide(galleryIndex - 1);
             } else if (event.key === "ArrowRight") {
                 event.preventDefault();
-                showLightboxImage(galleryIndex + 1);
+                showLightboxSlide(galleryIndex + 1);
             }
+        });
+        lightbox.addEventListener("close", () => {
+            stopActiveMedia();
+            if (lightboxOpener && lightboxOpener.isConnected) {
+                lightboxOpener.focus();
+            }
+            lightboxOpener = null;
         });
     }
 })();

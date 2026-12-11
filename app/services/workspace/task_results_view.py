@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import date, datetime, time, timezone
 from types import SimpleNamespace
 from typing import Any, Literal
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlsplit
 
 from sqlalchemy import select, tuple_
 from sqlalchemy.orm import selectinload
@@ -49,6 +50,12 @@ _MODE_LABELS = {
 }
 
 logger = logging.getLogger(__name__)
+
+POSTS_PAGE_SIZE = 10
+MAX_POSTS_PAGE_SIZE = 50
+_VK_VIDEO_REF_RE = re.compile(r"^(-?\d+)_(\d+)$")
+_VK_VIDEO_PAGE_RE = re.compile(r"^https://(?:vk\.com|vkvideo\.ru)/video(-?\d+_\d+)(?:[/?#].*)?$")
+_ALLOWED_VK_PLAYER_HOSTS = frozenset({"vk.com", "vkvideo.ru"})
 
 
 def _sanitize_reaction_people(raw: Any, *, limit: int = 100) -> list[dict[str, Any]]:
@@ -972,6 +979,188 @@ def _find_admitted_post(payload: dict[str, Any], *, source_id: int, external_id:
     return None
 
 
+def slice_task_results_posts(
+    payload: dict[str, Any],
+    *,
+    list_kind: Literal["conclusion", "digest", "unanalyzed", "collected"],
+    ref_id: int | None = None,
+    offset: int = 0,
+    limit: int = POSTS_PAGE_SIZE,
+) -> dict[str, Any]:
+    """Slice one admitted results post list for incremental pagination."""
+    if offset < 0 or limit < 1 or limit > MAX_POSTS_PAGE_SIZE:
+        raise ValueError("invalid_pagination")
+
+    if list_kind == "conclusion":
+        if ref_id is None:
+            raise ValueError("conclusion_ref_required")
+        entry = next((item for item in payload.get("conclusions", []) if item.get("id") == ref_id), None)
+        if entry is None:
+            raise LookupError("conclusion_not_found")
+        all_posts = entry.get("raw_posts") or []
+        prefix = f"conclusion-{ref_id}-"
+        show_source_badge = False
+    elif list_kind == "digest":
+        if ref_id is None:
+            raise ValueError("digest_ref_required")
+        entry = next((item for item in payload.get("digests", []) if item.get("id") == ref_id), None)
+        if entry is None:
+            raise LookupError("digest_not_found")
+        all_posts = entry.get("raw_posts") or []
+        prefix = f"digest-{ref_id}-"
+        show_source_badge = True
+    elif list_kind == "unanalyzed":
+        all_posts = payload.get("unanalyzed_items") or []
+        prefix = "unanalyzed-"
+        show_source_badge = True
+        ref_id = None
+    elif list_kind == "collected":
+        all_posts = payload.get("collected_items") or []
+        prefix = "collected-"
+        show_source_badge = True
+        ref_id = None
+    else:
+        raise ValueError("invalid_list_kind")
+
+    items = all_posts[offset : offset + limit]
+    total = len(all_posts)
+    next_offset = offset + len(items)
+    remaining = max(0, total - next_offset)
+    return {
+        "task": payload["task"],
+        "mode": payload.get("mode", ""),
+        "can_delete_results": payload.get("can_delete_results", False),
+        "can_delete_collected": payload.get("can_delete_collected", False),
+        "posts": items,
+        "start_index": offset,
+        "total_posts": total,
+        "next_offset": next_offset,
+        "remaining_posts": remaining,
+        "has_more": remaining > 0,
+        "page_size": limit,
+        "evidence_group_prefix": prefix,
+        "show_source_badge": show_source_badge,
+        "posts_list_kind": list_kind,
+        "posts_ref_id": ref_id,
+        "is_posts_page_fragment": True,
+    }
+
+
+async def task_results_posts_page(
+    task_id: int,
+    *,
+    list_kind: Literal["conclusion", "digest", "unanalyzed", "collected"],
+    ref_id: int | None = None,
+    offset: int = 0,
+    limit: int = POSTS_PAGE_SIZE,
+    sort: str = "desc",
+) -> dict[str, Any]:
+    """Load task and return one paginated slice of an admitted results post list."""
+    payload = await task_results_payload(task_id, sort=sort)
+    return slice_task_results_posts(
+        payload,
+        list_kind=list_kind,
+        ref_id=ref_id,
+        offset=offset,
+        limit=limit,
+    )
+
+
+def _safe_vk_player_url(raw: Any) -> str | None:
+    """Allow only HTTPS VK/VKVideo `video_ext.php` player URLs with `oid` and `id`."""
+    if not isinstance(raw, str):
+        return None
+    value = raw.strip()
+    if (
+        not value
+        or len(value) > 2048
+        or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value)
+        or "\\" in value
+    ):
+        return None
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return None
+    host = (parsed.hostname or "").rstrip(".").casefold()
+    if (
+        parsed.scheme != "https"
+        or host not in _ALLOWED_VK_PLAYER_HOSTS
+        or parsed.port not in (None, 443)
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.fragment
+        or parsed.path != "/video_ext.php"
+    ):
+        return None
+    query = parse_qs(parsed.query)
+    if not (query.get("oid") and query["oid"][0].strip() and query.get("id") and query["id"][0].strip()):
+        return None
+    return value
+
+
+def _find_admitted_video_attachment(post: dict[str, Any], video_ref: str) -> dict[str, Any] | None:
+    for att in post.get("attachments") or []:
+        if not isinstance(att, dict) or att.get("type") != "video":
+            continue
+        page = att.get("page")
+        if not isinstance(page, str):
+            continue
+        matched = _VK_VIDEO_PAGE_RE.match(page)
+        if matched and matched.group(1) == video_ref:
+            return att
+    return None
+
+
+async def _resolve_vk_source_access(
+    session, identity: tuple, row, source_id: int
+) -> tuple[Any, Source | None, str | None]:
+    """Resolve active VK access binding and Source row for a task run source."""
+    runs = list(
+        await session.scalars(
+            select(TaskRun)
+            .where(
+                TaskRun.tenant_id == row.tenant_id,
+                TaskRun.task_id == row.id,
+                TaskRun.admitted_inputs_encrypted != "",
+            )
+            .order_by(TaskRun.effective_at.desc(), TaskRun.id.desc())
+        )
+    )
+    binding: tuple[str, Any] | None = None
+    for run in runs:
+        binding = _run_source_binding(run, source_id)
+        if binding is not None:
+            break
+    if binding is None:
+        return None, None, "Не удалось подключиться к VK. Проверьте подключение ВКонтакте в настройках."
+    capability_id, selection = binding
+    resolved = await resolve_task_resource(
+        session,
+        tenant_id=identity[0],
+        actor_id=identity[1],
+        capability_id=capability_id,
+        direction=Direction.READ,
+        selection=selection,
+        canonical_vk=True,
+        allow_expired_vk=False,
+    )
+    if isinstance(resolved, ResolutionIssue) or selection.vk_access is None:
+        return None, None, "Не удалось подключиться к VK. Проверьте подключение ВКонтакте в настройках."
+
+    source = await session.scalar(
+        select(Source)
+        .where(Source.tenant_id == identity[0], Source.id == source_id)
+        .options(selectinload(Source.platform))
+    )
+    if source is None or source.platform is None:
+        raise LookupError("source_unavailable")
+    plat_type = str(get_enum_value(source.platform.platform_type) or "").casefold()
+    if plat_type not in {"vk", "vkontakte"}:
+        return None, None, "Подгрузка доступна только для публикаций ВКонтакте."
+    return selection.vk_access, source, None
+
+
 async def fetch_task_post_engagement(
     task_id: int,
     *,
@@ -1017,73 +1206,20 @@ async def fetch_task_post_engagement(
                 "message": None,
             }
 
-        runs = list(
-            await session.scalars(
-                select(TaskRun)
-                .where(
-                    TaskRun.tenant_id == row.tenant_id,
-                    TaskRun.task_id == row.id,
-                    TaskRun.admitted_inputs_encrypted != "",
-                )
-                .order_by(TaskRun.effective_at.desc(), TaskRun.id.desc())
-            )
-        )
-        binding: tuple[str, Any] | None = None
-        for run in runs:
-            binding = _run_source_binding(run, source_id)
-            if binding is not None:
-                break
-        if binding is None:
+        vk_access, source, unavailable_message = await _resolve_vk_source_access(session, identity, row, source_id)
+        if unavailable_message or vk_access is None or source is None:
             return {
                 "status": "unavailable",
                 "kind": kind,
                 "source": "live",
                 "items": [],
                 "partial": False,
-                "message": "Не удалось подключиться к VK. Проверьте подключение ВКонтакте в настройках.",
-            }
-        capability_id, selection = binding
-        resolved = await resolve_task_resource(
-            session,
-            tenant_id=identity[0],
-            actor_id=identity[1],
-            capability_id=capability_id,
-            direction=Direction.READ,
-            selection=selection,
-            canonical_vk=True,
-            allow_expired_vk=False,
-        )
-        if isinstance(resolved, ResolutionIssue) or selection.vk_access is None:
-            return {
-                "status": "unavailable",
-                "kind": kind,
-                "source": "live",
-                "items": [],
-                "partial": False,
-                "message": "Не удалось подключиться к VK. Проверьте подключение ВКонтакте в настройках.",
-            }
-
-        source = await session.scalar(
-            select(Source)
-            .where(Source.tenant_id == identity[0], Source.id == source_id)
-            .options(selectinload(Source.platform))
-        )
-        if source is None or source.platform is None:
-            raise LookupError("source_unavailable")
-        plat_type = str(get_enum_value(source.platform.platform_type) or "").casefold()
-        if plat_type not in {"vk", "vkontakte"}:
-            return {
-                "status": "unavailable",
-                "kind": kind,
-                "source": "live",
-                "items": [],
-                "partial": False,
-                "message": "Подгрузка доступна только для публикаций ВКонтакте.",
+                "message": unavailable_message,
             }
 
         try:
             with vk_task_access_scope(
-                selection.vk_access,
+                vk_access,
                 tenant_id=identity[0],
                 actor_id=identity[1],
                 canonical_read=True,
@@ -1209,3 +1345,79 @@ async def fetch_task_post_engagement(
                 "partial": False,
                 "message": message,
             }
+
+
+async def resolve_task_post_video_player(
+    task_id: int,
+    *,
+    source_id: int,
+    external_id: str,
+    video: str,
+) -> dict[str, Any]:
+    """Resolve an embeddable VK player URL on demand for an admitted task result video."""
+    from app.services.collection.adapters.vk import VKCollectionAdapter
+    from app.services.collection.pages import CollectionProviderError
+    from app.services.social.factory import get_social_client
+    from app.services.social.vk_client import VKSelectedRequestError
+    from app.services.social.vk_connections import VKConnectionDenied
+    from app.services.social.vk_task_access import vk_task_access_scope
+
+    matched = _VK_VIDEO_REF_RE.match((video or "").strip())
+    if not matched:
+        raise ValueError("invalid_video_ref")
+    owner_id = int(matched.group(1))
+    video_id = int(matched.group(2))
+    video_ref = f"{owner_id}_{video_id}"
+
+    async with async_session_maker() as session, session.begin():
+        identity = await task_service.action_actor(session, ActionType.VIEW)
+        if not _permits(identity, "source", ActionType.VIEW):
+            raise PermissionError("source_view_required")
+        row = await task_service._task(session, task_id, identity)
+        payload = await build_task_results_payload(session, identity, row)
+        admitted_post = _find_admitted_post(payload, source_id=source_id, external_id=external_id)
+        if admitted_post is None:
+            raise LookupError("post_not_in_task_results")
+        attachment = _find_admitted_video_attachment(admitted_post, video_ref)
+        if attachment is None:
+            raise LookupError("video_not_in_post")
+        fallback_page = attachment.get("page")
+
+        vk_access, source, unavailable_message = await _resolve_vk_source_access(session, identity, row, source_id)
+        if unavailable_message or vk_access is None or source is None:
+            return {
+                "status": "unavailable",
+                "page": fallback_page,
+                "message": "Не удалось получить встроенный плеер VK.",
+            }
+
+        try:
+            with vk_task_access_scope(
+                vk_access,
+                tenant_id=identity[0],
+                actor_id=identity[1],
+                canonical_read=True,
+            ):
+                client = get_social_client(source.platform)
+                adapter = VKCollectionAdapter(client)
+                raw_player = await adapter.fetch_video_player(owner_id=owner_id, video_id=video_id)
+                safe_player = _safe_vk_player_url(raw_player)
+                if safe_player:
+                    return {
+                        "status": "ok",
+                        "player": safe_player,
+                        "page": fallback_page,
+                    }
+        except (VKConnectionDenied, VKSelectedRequestError, CollectionProviderError, Exception) as exc:
+            logger.warning(
+                "lazy_vk_video_failed task_id=%s source_id=%s err=%s",
+                task_id,
+                source_id,
+                type(exc).__name__,
+            )
+
+        return {
+            "status": "unavailable",
+            "page": fallback_page,
+            "message": "Не удалось получить встроенный плеер VK.",
+        }

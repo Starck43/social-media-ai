@@ -573,6 +573,26 @@ class VKCollectionAdapter(CollectionProvider):
             warnings=(),
         )
 
+    async def fetch_video_player(self, *, owner_id: int, video_id: int) -> str | None:
+        """Fetch embeddable VK player URL for a single video via `video.get`."""
+        token = await self._ensure_token()
+        params = {
+            "access_token": token,
+            "v": _api_version(self.client),
+            "videos": f"{owner_id}_{video_id}",
+            "count": 1,
+        }
+        try:
+            response = await self.client._fetch_page("video.get", params)
+        except Exception as error:  # noqa: BLE001
+            self._raise_translated(error)
+        data = response.get("response", {}) if isinstance(response, dict) else {}
+        items = data.get("items") or []
+        if not items or not isinstance(items[0], Mapping):
+            return None
+        player = items[0].get("player")
+        return player if isinstance(player, str) and player.strip() else None
+
     async def fetch_profiles(self, ids: Sequence[str]) -> list[Profile]:
         token = await self._ensure_token()
         users = [str(value).lstrip("-") for value in ids if str(value).lstrip("-").isdigit() and int(value) > 0]

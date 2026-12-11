@@ -1,11 +1,24 @@
-<dialog id="results-media-lightbox" class="results-media-lightbox" data-results-lightbox aria-label="Просмотр изображения">
+<dialog id="results-media-lightbox" class="results-media-lightbox" data-results-lightbox aria-label="Просмотр медиа">
     <div class="results-media-lightbox-stage">
-        <button type="button" class="results-lightbox-btn results-lightbox-close" data-lightbox-close aria-label="Закрыть">Закрыть ✕</button>
-        <button type="button" class="results-lightbox-btn results-lightbox-prev" data-lightbox-prev aria-label="Предыдущее изображение">‹</button>
-        <button type="button" class="results-lightbox-btn results-lightbox-next" data-lightbox-next aria-label="Следующее изображение">›</button>
-        <figure class="results-lightbox-figure">
-            <img data-lightbox-img src="" alt="" referrerpolicy="no-referrer" />
-            <figcaption data-lightbox-counter></figcaption>
-        </figure>
+        <header class="results-lightbox-topbar">
+            <span class="results-lightbox-counter" data-lightbox-counter></span>
+            <div class="results-lightbox-topbar-actions">
+                <a class="results-lightbox-ext" data-lightbox-ext href="" target="_blank" rel="noopener noreferrer" hidden>Открыть в источнике ↗</a>
+                <button type="button" class="results-lightbox-btn results-lightbox-close" data-lightbox-close aria-label="Закрыть">Закрыть ✕</button>
+            </div>
+        </header>
+        <div class="results-lightbox-viewport" data-lightbox-viewport>
+            <button type="button" class="results-lightbox-btn results-lightbox-prev" data-lightbox-prev aria-label="Предыдущий слайд">‹</button>
+            <figure class="results-lightbox-figure">
+                <div class="results-lightbox-loading" data-lightbox-loading role="status" hidden>
+                    <span class="task-results-spinner" aria-hidden="true"></span>
+                    <span>Загрузка…</span>
+                </div>
+                <img class="results-lightbox-img" data-lightbox-img src="" alt="" referrerpolicy="no-referrer" hidden />
+                <div class="results-lightbox-video-slot" data-lightbox-video-slot hidden></div>
+            </figure>
+            <button type="button" class="results-lightbox-btn results-lightbox-next" data-lightbox-next aria-label="Следующий слайд">›</button>
+        </div>
+        <div class="results-lightbox-thumbs" data-lightbox-thumbs hidden role="tablist" aria-label="Слайды"></div>
     </div>
 </dialog>

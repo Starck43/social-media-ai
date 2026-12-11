@@ -85,7 +85,9 @@ PROPOSAL_KINDS: tuple[str, ...] = (
     PROPOSAL_DOCUMENT_DRAFT,
 )
 
-REVOKED_CONNECTION_STATUSES = frozenset({"revoked", "disabled", "disconnected", "error", "deleted", "unauthorized"})
+REVOKED_CONNECTION_STATUSES = frozenset(
+    {"revoked", "disabled", "disconnected", "error", "deleted", "unauthorized", "reauth"}
+)
 
 PROMPT_INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"ignore\s+(?:all\s+|previous\s+|prior\s+|above\s+)?instructions", re.IGNORECASE),
@@ -588,19 +590,43 @@ def build_thread_proposals(
         item_id=f"fup-thread-{thread_id}",
         counterparty=counterparty,
         commitment_text=f"Проконтролировать ответ по теме «{safe_subject[:80]}»",
-        source_citation=f"communication_thread:{thread_id}",
+        source_citation=(
+            f"communication_thread:{thread_id}:message:{inbound_message_id}"
+            if _positive_int(inbound_message_id)
+            else f"communication_thread:{thread_id}"
+        ),
         due_at=due_default,
     )
+    imprecise_due = bool(followup_preview.get("requires_date_confirmation"))
+    channel_badge = CHANNEL_BADGES.get(channel, {"label": channel.upper()})
+    followup_fields = {
+        **followup_preview,
+        "source_kind": "message",
+        "source_id": inbound_message_id if _positive_int(inbound_message_id) else None,
+        "thread_id": thread_id,
+        "channel": channel,
+        "channel_label": channel_badge.get("label", channel.upper()),
+        "contact_id": contact_id,
+        "citation_ref": followup_preview["source_citation"],
+        "requires_confirmation": imprecise_due,
+        "proposed_due_date": None if imprecise_due else due_default,
+    }
+    if imprecise_due:
+        followup_fields["due_at"] = ""
     proposals.append(
         TriageProposal(
             proposal_id=f"proposal:followup:{thread_id}",
             kind=PROPOSAL_FOLLOWUP,
-            label="Напоминание (follow-up)",
-            title=f"Напоминание по диалогу с {counterparty}",
-            summary="Поставить напоминание на контроль с учётом тихих часов (21:00–08:00).",
-            fields=followup_preview,
-            target_service="communications.followups.create_followup_item",
-            target_route="/followups",
+            label="Договорённость в задачу",
+            title=f"Договорённость с {counterparty}: {safe_subject[:80]}",
+            summary=(
+                "Неточная формулировка срока — подтвердите конкретную дату перед созданием задачи."
+                if imprecise_due
+                else "Создать задачу со сроком, контактом, ссылкой на переписку и напоминанием (тихие часы 21:00–08:00)."
+            ),
+            fields=followup_fields,
+            target_service="communications.commitments.approve_proposal",
+            target_route=f"/web/communications?tab=inbox&thread_id={thread_id}",
         )
     )
 
@@ -786,13 +812,11 @@ def _is_connection_revoked(connection: Any, thread: Any = None) -> bool:
     )
     if is_active is False:
         return True
-    status = (
-        str((connection.get("status") if isinstance(connection, dict) else getattr(connection, "status", "")) or "")
-        .strip()
-        .lower()
-    )
-    if status in REVOKED_CONNECTION_STATUSES:
-        return True
+    for attr in ("status", "state"):
+        raw = connection.get(attr) if isinstance(connection, dict) else getattr(connection, attr, "")
+        val = str(raw or "").strip().lower()
+        if val in REVOKED_CONNECTION_STATUSES:
+            return True
     revoked_at = (
         connection.get("revoked_at") if isinstance(connection, dict) else getattr(connection, "revoked_at", None)
     )

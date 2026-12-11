@@ -1,5 +1,22 @@
 """Communications services package: delivery outbox, verified routes, unified message ingestion, inbox, and triage."""
 
+from .commitments import (
+    COMMITMENT_CAPABILITY,
+    COMMITMENT_NOTIFICATION_TYPE,
+    CommitmentDateConfirmationRequired,
+    CommitmentDismissedError,
+    CommitmentError,
+    CommitmentPermissionDenied,
+    CommitmentService,
+    CommitmentSourceUnavailable,
+    build_commitment_proposal,
+    commitment_citation_ref,
+    commitment_idempotency_key,
+    commitment_service,
+    commitment_state_from_records,
+    compute_commitment_reminder_schedule,
+    parse_explicit_due,
+)
 from .inbox import (
     CHANNEL_BADGES,
     InboxItemUnavailable,
@@ -57,6 +74,21 @@ from .triage import (
 )
 
 __all__ = [
+    "COMMITMENT_CAPABILITY",
+    "COMMITMENT_NOTIFICATION_TYPE",
+    "CommitmentDateConfirmationRequired",
+    "CommitmentDismissedError",
+    "CommitmentError",
+    "CommitmentPermissionDenied",
+    "CommitmentService",
+    "CommitmentSourceUnavailable",
+    "build_commitment_proposal",
+    "commitment_citation_ref",
+    "commitment_idempotency_key",
+    "commitment_service",
+    "commitment_state_from_records",
+    "compute_commitment_reminder_schedule",
+    "parse_explicit_due",
     "CHANNEL_BADGES",
     "CommunicationIngestError",
     "InboxItemUnavailable",

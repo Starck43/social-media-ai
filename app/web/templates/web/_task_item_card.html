@@ -17,6 +17,11 @@
                 <span class="task-hub-pill task-hub-priority task-hub-priority--{{ item.priority }}">
                     {{ icon('flag') }}<span>{{ item.priority_label }} приоритет</span>
                 </span>
+                {% if item.get('is_commitment') %}
+                <span class="task-hub-pill task-hub-pill--commitment" data-task-commitment-badge>
+                    {{ icon('chat') }}<span>Договорённость</span>
+                </span>
+                {% endif %}
                 {% if item.get('scenario_name') or item.get('has_scenario') %}
                 <span class="task-hub-pill task-hub-pill--scenario">
                     {{ icon('sparkles') }}<span>{{ item.get('scenario_name') or 'Сценарий подключён' }}</span>

@@ -85,6 +85,7 @@ UNSUPPORTED_CAPABILITY_REASONS: dict[str, str] = {
     "comms.email.send.v1": "transport executes only through the persistent outbox (P15-T05)",
     "comms.telegram.bot_send.v1": "transport executes only through the persistent outbox (P15-T05)",
     "comms.max.bot_send.v1": "transport executes only through the persistent outbox (P15-T05)",
+    "commitment.create_task.v1": "commitments approve into canonical tasks through the P22-T15 workflow",
 }
 
 # F3: the only target reference shape this inbox can verify against an owned row.
@@ -122,6 +123,7 @@ CAPABILITY_LABELS_RU: dict[str, str] = {
     "comms.email.send.v1": "Отправка Email-сообщения",
     "comms.telegram.bot_send.v1": "Отправка сообщения Telegram-ботом",
     "comms.max.bot_send.v1": "Отправка сообщения MAX-ботом",
+    "commitment.create_task.v1": "Создание задачи по договорённости",
 }
 
 RISK_LABELS_RU: dict[str, str] = {

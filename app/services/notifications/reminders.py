@@ -24,7 +24,11 @@ from app.models import (
     User,
     WorkspaceRole,
 )
-from app.services.communications.followups import adjust_for_quiet_hours
+from app.services.communications.followups import (
+    DEFAULT_QUIET_END,
+    DEFAULT_QUIET_START,
+    adjust_for_quiet_hours,
+)
 from app.services.notifications.messenger import messenger_service
 from app.services.notifications.preferences import DEFAULTS, validate
 from app.types import ActionType, NotificationType
@@ -67,10 +71,30 @@ class ReminderNotifications:
             return None
         return f"/planner/{task_id}/edit#reminders"
 
-    async def allowed_at(self, session, user_id, timezone, now):
+    async def commitment_destination(self, event, user_id):
+        from app.services.planner.canonical_tasks import task_service
+        from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
+
+        if type(event.related_entity_id) is not int or event.related_entity_id <= 0:
+            return None
+        try:
+            await task_service.get(event.related_entity_id)
+        except (PlannerConflict, PlannerUnavailable, PermissionError):
+            return None
+        return f"/tasks/{event.related_entity_id}"
+
+    async def allowed_at(self, session, user_id, timezone, now, *, default_quiet_hours=False):
         now = _now(now)
         row = await session.get(NotificationPreference, user_id)
-        prefs = DEFAULTS if row is None else validate({key: getattr(row, key) for key in DEFAULTS})
+        if row is None and default_quiet_hours:
+            prefs = {
+                **DEFAULTS,
+                "quiet": True,
+                "start": f"{DEFAULT_QUIET_START:02d}:00",
+                "end": f"{DEFAULT_QUIET_END:02d}:00",
+            }
+        else:
+            prefs = DEFAULTS if row is None else validate({key: getattr(row, key) for key in DEFAULTS})
         if prefs is None:
             return now + timedelta(hours=1), "invalid_preferences"
         if not prefs["tasks"]:
@@ -164,6 +188,8 @@ class ReminderNotifications:
         event = await session.get(Notification, delivery.notification_id)
         if event is not None and event.related_entity_type == "social_morning_brief":
             return await self._brief_rights(session, delivery, event, user, tenant, member, role)
+        if event is not None and event.related_entity_type == "commitment_reminder":
+            return await self._commitment_rights(session, delivery, event, user, tenant, member, role)
         reminder_id = await session.scalar(
             select(PlannerReminder.id).where(
                 PlannerReminder.tenant_id == _scope(),
@@ -196,6 +222,48 @@ class ReminderNotifications:
         ):
             return None
         return task
+
+    async def _commitment_rights(self, session, delivery, event, user, tenant, member, role):
+        """Reauthorize canonical commitment task visibility and open status at dispatch time."""
+        from types import SimpleNamespace
+
+        from app.models.planner import Task, TaskParticipant
+        from app.services.planner.tasks import MANAGERS
+
+        if (
+            user is None
+            or tenant is None
+            or member is None
+            or role is None
+            or event.tenant_id != _scope()
+            or delivery.tenant_id != _scope()
+            or ("plannertask", ActionType.VIEW) not in workspace_grants(role)
+            or type(event.related_entity_id) is not int
+            or event.related_entity_id <= 0
+        ):
+            return None
+        task = await session.scalar(
+            select(Task)
+            .where(
+                Task.tenant_id == _scope(),
+                Task.id == event.related_entity_id,
+                Task.deleted_at.is_(None),
+            )
+            .with_for_update(read=True)
+        )
+        if task is None or task.status in {"done", "cancelled"}:
+            return None
+        if delivery.user_id not in {task.owner_user_id, task.assignee_id} and role not in MANAGERS:
+            participant = await session.scalar(
+                select(TaskParticipant.user_id).where(
+                    TaskParticipant.tenant_id == _scope(),
+                    TaskParticipant.task_id == task.id,
+                    TaskParticipant.user_id == delivery.user_id,
+                )
+            )
+            if participant is None and task.visibility != "workspace":
+                return None
+        return SimpleNamespace(id=task.id, timezone=task.timezone, default_quiet_hours=True)
 
     async def _brief_rights(self, session, delivery, event, user, tenant, member, role):
         """Reauthorize signed brief task and live source access at D18 dispatch."""
@@ -347,12 +415,20 @@ class ReminderNotifications:
                     row.state, row.error_code = "blocked", "recipient_or_task_unavailable"
                     counts["blocked"] += 1
                 else:
-                    next_at, reason = await self.allowed_at(session, row.user_id, task.timezone, now)
+                    if getattr(task, "default_quiet_hours", False):
+                        next_at, reason = await self.allowed_at(
+                            session, row.user_id, task.timezone, now, default_quiet_hours=True
+                        )
+                    else:
+                        next_at, reason = await self.allowed_at(session, row.user_id, task.timezone, now)
                     if next_at is not None:
                         row.next_attempt_at, row.error_code = next_at, reason
                         counts["deferred"] += 1
                     elif row.channel != "telegram":
-                        row.state, row.error_code = "blocked", "channel_not_implemented"
+                        row.state = "blocked"
+                        row.error_code = (
+                            "email_channel_unavailable" if row.channel == "email" else "channel_not_implemented"
+                        )
                         counts["blocked"] += 1
                     else:
                         row.state, row.started_at, row.error_code = "sending", now, None
@@ -375,7 +451,12 @@ class ReminderNotifications:
                     continue
                 attempt_now = _now(supplied_now)
                 if task is not None:
-                    next_at, reason = await self.allowed_at(session, row.user_id, task.timezone, attempt_now)
+                    if getattr(task, "default_quiet_hours", False):
+                        next_at, reason = await self.allowed_at(
+                            session, row.user_id, task.timezone, attempt_now, default_quiet_hours=True
+                        )
+                    else:
+                        next_at, reason = await self.allowed_at(session, row.user_id, task.timezone, attempt_now)
                     if next_at is not None:
                         # No HTTP has occurred yet. A preference change between
                         # claim and send can safely put this attempt back in the

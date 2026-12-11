@@ -240,12 +240,44 @@ async def calendar_view(
                                 }
                             )
                     if cursors[kind] is None:
-                        from app.services.workspace.task_queries import scheduled_in_range
+                        from app.services.workspace.task_queries import canonical_deadlines_in_range, scheduled_in_range
 
+                        calendar_actor = None
+                        try:
+                            calendar_actor = await actor_identity(session, "plannertask")
+                            canonical_deadlines = await canonical_deadlines_in_range(
+                                session,
+                                calendar_actor,
+                                first_day=first_day,
+                                next_day=next_day,
+                                start_utc=start_utc,
+                                end_utc=end_utc,
+                                exclude_task_ids=set(mapped.values()),
+                                limit=PAGE_SIZE,
+                            )
+                        except (PermissionError, PlannerUnavailable, ValueError, AttributeError, TypeError):
+                            canonical_deadlines = []
+                        for deadline in canonical_deadlines:
+                            is_commitment = bool(deadline.get("is_commitment"))
+                            items.append(
+                                {
+                                    "key": f"task:{deadline['task_id']}",
+                                    "title": deadline["title"],
+                                    "kind": "commitment_deadline" if is_commitment else "deadline",
+                                    "kind_label": "Договорённость" if is_commitment else "Срок",
+                                    "canonical_task_id": int(deadline["task_id"]),
+                                    "href": f"/tasks/{deadline['task_id']}",
+                                    **calendar_schedule(deadline["when"], zone),
+                                }
+                            )
                         try:
                             planned = await scheduled_in_range(
                                 session,
-                                await actor_identity(session, "plannertask"),
+                                (
+                                    calendar_actor
+                                    if calendar_actor is not None
+                                    else await actor_identity(session, "plannertask")
+                                ),
                                 start_utc=start_utc,
                                 end_utc=end_utc,
                                 limit=PAGE_SIZE + 1,

@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import case, select
+from sqlalchemy import and_, case, select
 
 from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
@@ -263,6 +263,30 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
         ],
     )
     editable = {row.id for row in rows if await task_service._can_edit(session, row, identity)}
+    commitment_ids: set[int] = set()
+    if ids:
+        from app.models.planner import TaskDecision, TaskDecisionLink
+
+        try:
+            commitment_ids = set(
+                await session.scalars(
+                    select(TaskDecisionLink.task_id)
+                    .join(
+                        TaskDecision,
+                        and_(
+                            TaskDecision.tenant_id == TaskDecisionLink.tenant_id,
+                            TaskDecision.task_id == TaskDecisionLink.task_id,
+                        ),
+                    )
+                    .where(
+                        TaskDecisionLink.tenant_id == identity[0],
+                        TaskDecisionLink.task_id.in_(tuple(ids)),
+                        TaskDecision.outcome == "accepted",
+                    )
+                )
+            )
+        except (AttributeError, TypeError):
+            commitment_ids = set()
     return [
         {
             **item.model_dump(),
@@ -276,6 +300,7 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
             "schedule_label": triggers.get(item.id, {}).get("schedule_label", ""),
             "delegable": item.id in delegable,
             "editable": item.id in editable,
+            "is_commitment": item.id in commitment_ids,
             "has_scenario": scenarios.get(item.id, {}).get("has_scenario", False),
             "scenario_name": scenarios.get(item.id, {}).get("scenario_name", ""),
             "run_revision": scenarios.get(item.id, {}).get("run_revision"),
@@ -284,12 +309,35 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
     ]
 
 
-async def task_list(*, scope="mine", before_id=None, status="open", priority=None):
-    """Actor-scoped page of canonical tasks plus their due/run annotations."""
+async def task_list(
+    *,
+    scope="mine",
+    before_id=None,
+    status="open",
+    priority=None,
+    filters=(),
+    timezone_name=None,
+    now=None,
+):
+    """Actor-scoped page of canonical tasks plus their due/run annotations and intersecting filters."""
+    from app.services.workspace.task_queries import FILTER_LABELS, day_bounds, parse_filters, predicates
+
     _validate_task_query(scope=scope, status=status, priority=priority, before_id=before_id)
+    parsed_filters = parse_filters(filters) if filters else ()
     async with async_session_maker() as session, session.begin():
         identity = await task_service.action_actor(session, ActionType.VIEW)
         query = _apply_task_filters(select(Task), identity, scope=scope, status=status, priority=priority)
+        if parsed_filters:
+            tz = timezone_name
+            if tz is None:
+                from app.models import Tenant
+
+                tz = (await session.scalar(select(Tenant.timezone).where(Tenant.id == identity[0]))) or "UTC"
+            today, start_utc, end_utc = day_bounds(tz, now=now)
+            now_utc = (now or datetime.now(start_utc.tzinfo)).astimezone(start_utc.tzinfo)
+            conditions = predicates(parsed_filters, today=today, start_utc=start_utc, end_utc=end_utc, now=now_utc)
+            if conditions:
+                query = query.where(*conditions)
         if before_id is not None:
             query = query.where(Task.id < before_id)
         rows = list(
@@ -305,6 +353,8 @@ async def task_list(*, scope="mine", before_id=None, status="open", priority=Non
             "scope": scope,
             "status_filter": status,
             "priority_filter": priority or "",
+            "filters": list(parsed_filters),
+            "filter_labels": [FILTER_LABELS[name] for name in parsed_filters],
             "next_before_id": rows[PAGE_SIZE - 1].id if len(rows) > PAGE_SIZE else None,
             "can_team": True,
             "can_manage": can_manage_tasks(),
@@ -581,9 +631,17 @@ async def card(task_id, *, perms=None, boundary="cloud"):
             [plan_values["platform"]] if plan_values.get("platform") else []
         )
         platform_label = ", ".join(PLATFORMS.get(p, p) for p in platforms_list)
+        from app.services.communications.commitments import commitment_service
+
+        try:
+            commitment_info = await commitment_service.resolve_citation(session, row.id, identity=identity)
+        except (AttributeError, TypeError, PermissionError, LookupError, ValueError):
+            commitment_info = {"is_commitment": False}
         summary = {
             **item.model_dump(),
             **_labels(item),
+            "commitment": commitment_info,
+            "is_commitment": bool(commitment_info.get("is_commitment")),
             "href": f"/web/tasks/{item.id}",
             "can_share": task_service._can_share(row, identity),
             "has_scenario": sc_info.get("has_scenario", False),

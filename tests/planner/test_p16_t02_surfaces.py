@@ -78,6 +78,11 @@ async def test_scheduled_handler_runs_due_then_pending_channel_delivery(monkeypa
 
     monkeypatch.setattr(planner_reminders.reminder_service, "dispatch_due", AsyncMock(return_value={"sent": 1}))
     monkeypatch.setattr(
+        planner_reminders,
+        "escalate_commitments",
+        AsyncMock(return_value={"scheduled": 1, "already_escalated": 0}),
+    )
+    monkeypatch.setattr(
         planner_reminders.reminder_notifications,
         "dispatch_pending",
         AsyncMock(return_value={"sent": 1, "blocked": 0, "unknown": 0, "deferred": 0}),
@@ -85,9 +90,11 @@ async def test_scheduled_handler_runs_due_then_pending_channel_delivery(monkeypa
     result = await planner_reminders.handle_planner_reminders({"limit": 7})
     assert result == {
         "reminders": {"sent": 1},
+        "escalations": {"scheduled": 1, "already_escalated": 0},
         "deliveries": {"sent": 1, "blocked": 0, "unknown": 0, "deferred": 0},
     }
     assert planner_reminders.reminder_service.dispatch_due.await_args.kwargs == {"limit": 7}
+    assert planner_reminders.escalate_commitments.await_args.kwargs == {"limit": 7}
     assert planner_reminders.reminder_notifications.dispatch_pending.await_args.kwargs == {"limit": 7}
     with pytest.raises(ValueError):
         await planner_reminders.handle_planner_reminders({"limit": True})

@@ -18,6 +18,14 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user
 from app.core.tenant_context import TenantContextError, current_tenant_id
+from app.services.communications.commitments import (
+    CommitmentDateConfirmationRequired,
+    CommitmentDismissedError,
+    CommitmentError,
+    CommitmentPermissionDenied,
+    CommitmentSourceUnavailable,
+    commitment_service,
+)
 from app.services.communications.inbox import (
     CHANNEL_BADGES,
     InboxItemUnavailable,
@@ -33,6 +41,7 @@ from app.services.communications.triage import (
 )
 from app.services.contacts.reconcile import suggest_contact_merges
 from app.services.knowledge.workspace import snippet_rows
+from app.tasks.cron import resolve_tz
 from app.web.contacts_merge import router as contacts_merge_router
 from app.web.deps import ensure_csrf, perms_can, render
 
@@ -215,3 +224,95 @@ async def update_thread_triage_decision(
     if "application/json" in accept:
         return JSONResponse({"ok": True, "decision": decision}, status_code=200)
     return RedirectResponse(url=f"/communications?tab=inbox&thread_id={thread_id}", status_code=303)
+
+
+@router.post("/communications/threads/{thread_id}/commitments/approve")
+async def approve_thread_commitment(
+    request: Request,
+    thread_id: int = Path(..., gt=0),
+    source_id: int = Form(..., gt=0),
+    title: str = Form("", max_length=240),
+    commitment_text: str = Form("", max_length=500),
+    due_date: str = Form("", max_length=40),
+    due_at: str = Form("", max_length=64),
+    due_text: str = Form("", max_length=160),
+    reminder_channel: str = Form("telegram", max_length=32),
+    priority: str = Form("medium", max_length=16),
+    token: str = Form("", alias="_csrf"),
+):
+    """Approve a commitment proposal into one canonical Task and one reminder (P22-T15)."""
+    if not ensure_csrf(request, token):
+        return JSONResponse({"ok": False, "error": "invalid_csrf"}, status_code=403)
+    if not perms_can(request, "comms.message", "view") or not perms_can(request, "plannertask", "create"):
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+
+    timezone_name = resolve_tz(getattr(request.state, "tenant", None))
+    effective_due_text = (due_at or due_date or due_text or "").strip() or None
+    try:
+        async with async_session_maker() as session, session.begin():
+            result = await commitment_service.approve_proposal(
+                session,
+                source_kind="message",
+                source_id=source_id,
+                thread_id=thread_id,
+                title=title or None,
+                commitment_text=commitment_text or None,
+                due_text=effective_due_text,
+                timezone_name=timezone_name,
+                reminder_channel=reminder_channel,
+                priority=priority,
+            )
+    except CommitmentDateConfirmationRequired as exc:
+        return JSONResponse(
+            {"ok": False, "error": "date_confirmation_required", "detail": str(exc)},
+            status_code=422,
+        )
+    except CommitmentDismissedError:
+        return JSONResponse({"ok": False, "error": "commitment_dismissed"}, status_code=409)
+    except (CommitmentPermissionDenied, PermissionError):
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+    except (CommitmentSourceUnavailable, InboxItemUnavailable):
+        return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+    except (CommitmentError, ValueError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=422)
+
+    accept = request.headers.get("accept", "")
+    if "application/json" in accept:
+        return JSONResponse({"ok": True, "commitment": result}, status_code=200)
+    return RedirectResponse(url=f"/web/tasks/{result['task_id']}", status_code=303)
+
+
+@router.post("/communications/threads/{thread_id}/commitments/reject")
+async def reject_thread_commitment(
+    request: Request,
+    thread_id: int = Path(..., gt=0),
+    source_id: int = Form(..., gt=0),
+    reason: str = Form("", max_length=240),
+    token: str = Form("", alias="_csrf"),
+):
+    """Dismiss a commitment proposal without creating a task or reminder (P22-T15)."""
+    if not ensure_csrf(request, token):
+        return JSONResponse({"ok": False, "error": "invalid_csrf"}, status_code=403)
+    if not perms_can(request, "comms.message", "view"):
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+
+    try:
+        async with async_session_maker() as session, session.begin():
+            result = await commitment_service.reject_proposal(
+                session,
+                source_kind="message",
+                source_id=source_id,
+                thread_id=thread_id,
+                reason=reason or None,
+            )
+    except (CommitmentPermissionDenied, PermissionError):
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+    except (CommitmentSourceUnavailable, InboxItemUnavailable):
+        return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+    except (CommitmentError, ValueError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=422)
+
+    accept = request.headers.get("accept", "")
+    if "application/json" in accept:
+        return JSONResponse({"ok": True, "commitment": result}, status_code=200)
+    return RedirectResponse(url=f"/web/communications?tab=inbox&thread_id={thread_id}", status_code=303)

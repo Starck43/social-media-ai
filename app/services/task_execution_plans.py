@@ -298,6 +298,13 @@ async def _validate_resources(session, identity, plan):
     for binding in plan.bindings:
         resource = await _resolve(session, identity, binding.capability, binding.selection())
         if isinstance(resource, ResolutionIssue):
+            capability = task_capabilities.CAPABILITIES.get(binding.capability)
+            if (
+                resource == ResolutionIssue.REAUTH
+                and capability is not None
+                and capability.kind == ResourceKind.DISK_FOLDER
+            ):
+                raise ExecutionPlanError("reauthorization_required")
             raise ExecutionPlanError(resource.value)
         resolved.append(resource)
     return tuple(resolved)
@@ -308,7 +315,9 @@ def _binding_values(binding):
     return {
         "kind": kind.value,
         "source_id": binding.resource_id if kind == ResourceKind.SOCIAL_SOURCE else None,
-        "connection_id": binding.resource_id if kind == ResourceKind.MAIL_FOLDER else None,
+        "connection_id": (
+            binding.resource_id if kind in {ResourceKind.MAIL_FOLDER, ResourceKind.DISK_FOLDER} else None
+        ),
     }
 
 

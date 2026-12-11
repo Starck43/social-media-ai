@@ -22,7 +22,7 @@ MAX_BINDINGS = 500
 MAX_STEPS = 12
 Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 PositiveID = Annotated[int, Field(gt=0, le=2147483647)]
-Port = Literal["posts", "analysis", "mail", "groups", "messages"]
+Port = Literal["posts", "analysis", "mail", "groups", "messages", "files"]
 
 
 class ExecutionPlanError(ValueError):
@@ -54,7 +54,11 @@ class Binding(Contract):
 
     def selection(self) -> ResourceSelection:
         capability = task_capabilities.CAPABILITIES.get(self.capability)
-        if capability is None or capability.kind not in {ResourceKind.SOCIAL_SOURCE, ResourceKind.MAIL_FOLDER}:
+        if capability is None or capability.kind not in {
+            ResourceKind.SOCIAL_SOURCE,
+            ResourceKind.MAIL_FOLDER,
+            ResourceKind.DISK_FOLDER,
+        }:
             raise ExecutionPlanError("unsupported_capability")
         return ResourceSelection(
             kind=capability.kind,
@@ -109,6 +113,7 @@ OPERATIONS = MappingProxyType(
         "messages.store_groups": Operation(None, "groups"),
         "messages.read_connected": Operation("messages", partial=True),
         "messages.group_by_sender": Operation(None, "messages"),
+        "disk.list_folder": Operation("files", resource_kind=ResourceKind.DISK_FOLDER, partial=True),
     }
 )
 
@@ -229,6 +234,14 @@ class ExecutionPlan(Contract):
                 has_limit = step.max_items is not None or bool((step.parameters or {}).get("max_items"))
                 if not has_limit or len(step.bindings) != 1:
                     raise ExecutionPlanError("invalid_mail_read")
+            elif step.operation == "disk.list_folder":
+                if step.window is not None:
+                    raise ExecutionPlanError("invalid_step_parameters")
+                has_limit = step.max_items is not None or (
+                    isinstance(step.parameters, Mapping) and "max_items" in step.parameters
+                )
+                if not has_limit:
+                    raise ExecutionPlanError("invalid_step_parameters")
             elif step.operation not in {"social.collect", "social.cached", "messages.read_connected"} and (
                 step.max_items is not None or step.window is not None
             ):

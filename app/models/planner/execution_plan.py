@@ -28,7 +28,8 @@ class TaskPlanRevision(Base, TenantScopedMixin):
 # Deleted targets leave an empty FK and a historical encrypted definition.
 # Resolution requires both the original identity and its surviving typed link.
 BINDING_TARGET_CHECK = (
-    "(kind = 'social_source' AND connection_id IS NULL) OR (kind = 'mail_folder' AND source_id IS NULL)"
+    "(kind = 'social_source' AND connection_id IS NULL) "
+    "OR (kind IN ('mail_folder', 'disk_folder') AND source_id IS NULL)"
 )
 
 

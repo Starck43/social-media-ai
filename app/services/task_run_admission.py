@@ -65,6 +65,7 @@ _RESULT_CODES = frozenset(
         "select_resource",
         "resource_unavailable",
         "reauth_required",
+        "reauthorization_required",
         "installation_required",
     }
 )

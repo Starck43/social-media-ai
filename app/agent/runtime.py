@@ -232,15 +232,25 @@ _WORK_TASK_RECEIPTS = {
     "work_task_close": "задача закрыта",
     "work_task_reopen": "задача открыта",
     "work_task_schedule": "расписание обновлено",
+    "work_task_pause": "задача приостановлена",
+    "work_task_cancel_run": "запуск остановлен",
+    "work_task_delete_results": "результаты задачи удалены",
     "work_task_delete": "задача удалена",
     "work_task_decide": "решение сохранено",
     "work_task_run": "запуск запрошен",
 }
-# A confirmed write that leaves a task card worth returning to; a launch or a
-# deletion does not, so neither offers the return.
-TASK_SAVE_TOOLS = frozenset(_WORK_TASK_RECEIPTS) - {"work_task_run", "work_task_delete"}
+# A confirmed write that leaves a task card worth returning to; a launch, cancel,
+# or deletion does not, so neither offers the return.
+TASK_SAVE_TOOLS = frozenset(_WORK_TASK_RECEIPTS) - {
+    "work_task_run",
+    "work_task_delete",
+    "work_task_cancel_run",
+    "work_task_delete_results",
+}
 _WORK_TASK_ACTIONS = {
     "work_task_get": "прочитать задачу",
+    "work_task_plan_get": "прочитать план выполнения",
+    "work_task_read_results": "прочитать результаты задачи",
     "work_task_preview": "проверить план задачи",
     "work_task_create": "создать задачу",
     "work_task_edit": "обновить задачу",
@@ -250,6 +260,9 @@ _WORK_TASK_ACTIONS = {
     "work_task_close": "закрыть задачу",
     "work_task_reopen": "открыть задачу",
     "work_task_schedule": "изменить расписание",
+    "work_task_pause": "приостановить задачу",
+    "work_task_cancel_run": "остановить запуск",
+    "work_task_delete_results": "удалить результаты задачи",
     "work_task_delete": "удалить задачу",
     "work_task_decide": "сохранить решение",
     "work_task_run": "запустить задачу",
@@ -462,6 +475,12 @@ def _human_work_task_edit(args: dict) -> str:
         parts.append(f"приоритет «{changes['priority']}»")
     if changes.get("status"):
         parts.append(f"статус «{changes['status']}»")
+    if changes.get("visibility"):
+        parts.append(f"видимость «{changes['visibility']}»")
+    if changes.get("due_date") or changes.get("due_at"):
+        parts.append("срок")
+    if changes.get("recurrence") is not None:
+        parts.append("повторение")
     detail = ", ".join(parts) if parts else "параметры задачи"
     return f"обновить задачу №{args.get('task_id')} ({detail})"
 
@@ -473,6 +492,9 @@ def _human_confirmation(name: str, args: dict) -> str:
         "work_task_edit": lambda a: _human_work_task_edit(a),
         "work_task_editor_draft": lambda a: f"сохранить черновик настроек задачи №{a.get('task_id')}",
         "work_task_publish": lambda a: f"сохранить план выполнения задачи №{a.get('task_id')}",
+        "work_task_pause": lambda a: f"приостановить задачу №{a.get('task_id')}",
+        "work_task_cancel_run": lambda a: f"остановить запуск №{a.get('run_id')} задачи №{a.get('task_id')}",
+        "work_task_delete_results": lambda a: f"удалить результаты ({a.get('kind')}) задачи №{a.get('task_id')}",
         "source_add": lambda a: (
             f"добавить источник «{a.get('name') or a.get('external_id')}» — "
             f"{_PLATFORM_LABELS.get(str(a.get('platform')).lower(), a.get('platform') or '?')}, "

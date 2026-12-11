@@ -40,6 +40,11 @@ from app.schemas.work_tasks import (
     RunWindowPage,
     ScheduleOutcome,
     ScheduleRequest,
+    TaskPauseRequest,
+    TaskPlanOut,
+    TaskResultsDataOut,
+    TaskResultsDeleteOutcome,
+    TaskResultsDeleteRequest,
     WorkTaskActions,
     WorkTaskCompletion,
     WorkTaskCreate,
@@ -59,6 +64,8 @@ from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 from app.services.task_run_triggers import task_trigger_service
 from app.services.workspace.task_queries import task_page
+from app.services.workspace.task_result_deletion import delete_task_results
+from app.services.workspace.task_results_data import task_results_data
 from app.services.workspace.task_run_window import run_window
 from app.services.workspace.task_surface import canonical_task_actions
 from app.types import ActionType
@@ -185,6 +192,21 @@ async def save_editor_draft(request: EditorDraft, task_id: int = Path(gt=0)):
     return EditorDraftSaved(task_id=task_id, version=request.expected_version, saved=True)
 
 
+@router.get("/{task_id}/plan", response_model=TaskPlanOut)
+async def get_plan(task_id: int = Path(gt=0), revision: int | None = Query(None, gt=0)):
+    return await invoke(execution_plan_service.get_plan(task_id, revision=revision))
+
+
+@router.get("/{task_id}/results", response_model=TaskResultsDataOut)
+async def get_task_results(
+    task_id: int = Path(gt=0),
+    run_id: int | None = Query(None, gt=0),
+    limit: int = Query(20, ge=1, le=50),
+    include_posts: bool = Query(True),
+):
+    return await invoke(task_results_data(task_id, run_id=run_id, limit=limit, include_posts=include_posts))
+
+
 @router.post(
     "/{task_id}/plan/preview",
     response_model=PlanPreview,
@@ -205,6 +227,40 @@ async def publish_plan(request: PlanPublication, task_id: int = Path(gt=0)):
             task_id, request.expected_version, json.dumps(request.plan), require_runnable=True
         )
     )
+
+
+@router.post(
+    "/{task_id}/pause",
+    response_model=CanonicalTaskOut,
+    dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
+)
+async def pause_task(request: TaskPauseRequest, task_id: int = Path(gt=0)):
+    return await invoke(
+        task_service.pause(
+            task_id,
+            request.expected_version,
+            request.comment,
+            pause_schedule=request.pause_schedule,
+        )
+    )
+
+
+@router.post(
+    "/{task_id}/runs/{run_id}/cancel",
+    response_model=RunReceipt,
+    dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
+)
+async def cancel_task_run(task_id: int = Path(gt=0), run_id: int = Path(gt=0)):
+    return await invoke(task_run_service.cancel_run(task_id, run_id))
+
+
+@router.post(
+    "/{task_id}/results/delete",
+    response_model=TaskResultsDeleteOutcome,
+    dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
+)
+async def delete_results(request: TaskResultsDeleteRequest, task_id: int = Path(gt=0)):
+    return await invoke(delete_task_results(task_id, request.kind, item_id=request.item_id))
 
 
 @router.get("/runs/{run_id}/results", response_model=dict)

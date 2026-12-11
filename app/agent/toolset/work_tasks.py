@@ -13,6 +13,7 @@ from typing import Any
 
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_service
+from app.services.planner.contracts import TaskReschedule
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.services.task_run_admission import TaskRunAdmissionError
 
@@ -96,12 +97,82 @@ async def work_task_create(task: dict[str, Any]) -> dict:
 
 
 async def work_task_edit(task_id: int, changes: dict[str, Any]) -> dict:
+    if not isinstance(changes, dict):
+        return _failure("invalid")
+    schedule_keys = {"due_date", "due_at", "timezone", "recurrence"}
+    has_schedule = any(key in changes for key in schedule_keys)
+    update_changes = {k: v for k, v in changes.items() if k not in schedule_keys}
+    has_update = any(key not in {"expected_version", "scope"} for key in update_changes)
+
+    if not has_schedule:
+        try:
+            request = UpdateTask.model_validate(changes)
+        except ValueError:
+            return _failure("invalid")
+        result = await _call(task_service.update(task_id, request))
+        return result if _failed(result) else _dump(result)
+
+    current = None
+    if has_update:
+        try:
+            request = UpdateTask.model_validate(update_changes)
+        except ValueError:
+            return _failure("invalid")
+        current = await _call(task_service.update(task_id, request))
+        if _failed(current):
+            return current
+    else:
+        current = await _call(task_service.get(task_id))
+        if _failed(current):
+            return current
+
+    expected_version = current.version if has_update else changes.get("expected_version")
+    reschedule_payload: dict[str, Any] = {
+        "expected_version": expected_version,
+        "scope": changes.get("scope"),
+        "timezone": (
+            changes["timezone"] if "timezone" in changes and changes["timezone"] is not None else current.timezone
+        ),
+        "recurrence": changes["recurrence"] if "recurrence" in changes else current.recurrence,
+    }
+    if "due_at" in changes or "due_date" in changes:
+        reschedule_payload["due_at"] = changes.get("due_at")
+        reschedule_payload["due_date"] = changes.get("due_date")
+    else:
+        reschedule_payload["due_at"] = current.due_at
+        reschedule_payload["due_date"] = current.due_date
+
     try:
-        request = UpdateTask.model_validate(changes)
+        reschedule_req = TaskReschedule.model_validate(reschedule_payload)
     except ValueError:
         return _failure("invalid")
-    result = await _call(task_service.update(task_id, request))
+    result = await _call(task_service.reschedule(task_id, reschedule_req))
     return result if _failed(result) else _dump(result)
+
+
+async def work_task_plan_get(task_id: int, revision: int | None = None) -> dict:
+    from app.services.task_execution_plans import execution_plan_service
+
+    return await _call(execution_plan_service.get_plan(task_id, revision=revision))
+
+
+async def work_task_read_results(
+    task_id: int, run_id: int | None = None, limit: int = 20, include_posts: bool = True
+) -> dict:
+    from app.services.workspace.task_results_data import task_results_data
+
+    return await _call(task_results_data(task_id, run_id=run_id, limit=limit, include_posts=include_posts))
+
+
+async def work_task_pause(task_id: int, expected_version: int, comment: str, pause_schedule: bool = True) -> dict:
+    result = await _call(task_service.pause(task_id, expected_version, comment, pause_schedule=pause_schedule))
+    return result if _failed(result) else _dump(result)
+
+
+async def work_task_delete_results(task_id: int, kind: str, item_id: int | None = None) -> dict:
+    from app.services.workspace.task_result_deletion import delete_task_results
+
+    return await _call(delete_task_results(task_id, kind, item_id=item_id), conflict="invalid")
 
 
 async def work_task_preview(task_id: int, plan: dict[str, Any]) -> dict:
@@ -199,6 +270,18 @@ async def work_task_delete(task_id: int, scope: str, confirmation: str) -> dict:
     return result if _failed(result) else _dump(result)
 
 
+def _receipt_dict(result) -> dict[str, Any]:
+    return {
+        "run_id": result.run_id,
+        "task_id": result.task_id,
+        "revision": result.revision,
+        "job_id": result.job_id,
+        "status": result.status,
+        "result": result.result,
+        "replayed": result.replayed,
+    }
+
+
 async def work_task_run(task_id: int, request_key: str) -> dict:
     from app.services.task_execution_plans import execution_plan_service
     from app.services.task_run_admission import task_run_service
@@ -214,15 +297,16 @@ async def work_task_run(task_id: int, request_key: str) -> dict:
     result = await _call(admit())
     if _failed(result):
         return result
-    return {
-        "run_id": result.run_id,
-        "task_id": result.task_id,
-        "revision": result.revision,
-        "job_id": result.job_id,
-        "status": result.status,
-        "result": result.result,
-        "replayed": result.replayed,
-    }
+    return _receipt_dict(result)
+
+
+async def work_task_cancel_run(task_id: int, run_id: int) -> dict:
+    from app.services.task_run_admission import task_run_service
+
+    result = await _call(task_run_service.cancel_run(task_id, run_id), conflict="invalid")
+    if _failed(result):
+        return result
+    return _receipt_dict(result)
 
 
 async def work_task_runs(task_id: int, limit: int = 50, before_id: int | None = None) -> dict:
@@ -277,6 +361,23 @@ def register_work_task_tools() -> None:
 
     string = {"type": "string"}
     integer = {"type": "integer", "minimum": 1}
+    execution_plan_schema = {
+        "type": "object",
+        "description": (
+            "План выполнения v1: version=1, bindings ([{name, capability ('vk.posts.read'|'telegram.messages.read'), resource_id}]), "
+            "steps ([{name, operation ('social.collect'|'social.cached'|'social.analyze'|'social.digest'), bindings, inputs, scenario_id, parameters}]), "
+            "trigger ({type: 'once'|'schedule', cron, timezone}), dry_run, pay_with_own_account."
+        ),
+        "properties": {
+            "version": {"type": "integer", "enum": [1]},
+            "steps": {"type": "array", "items": {"type": "object"}},
+            "bindings": {"type": "array", "items": {"type": "object"}},
+            "trigger": {"type": "object"},
+            "dry_run": {"type": "boolean"},
+            "pay_with_own_account": {"type": "boolean"},
+        },
+        "additionalProperties": True,
+    }
     declarations = (
         (
             "work_task_editor_draft",
@@ -340,8 +441,9 @@ def register_work_task_tools() -> None:
         (
             "work_task_edit",
             work_task_edit,
-            "Обновить существующую задачу (changes: expected_version, scope='occurrence', title, description, priority, status). "
-            "Используйте для заполнения понятного названия и описания задачи; устаревшая версия отклоняется.",
+            "Обновить существующую задачу (changes: expected_version, scope='occurrence', title, description, "
+            "priority, status, visibility, category, tags, assignee_id, contact_id, parent_id, due_date, due_at, timezone, recurrence). "
+            "Устаревшая версия отклоняется.",
             WRITE,
             True,
             {
@@ -355,6 +457,16 @@ def register_work_task_tools() -> None:
                         "description": {"type": ["string", "null"]},
                         "priority": {"type": ["string", "null"]},
                         "status": {"type": ["string", "null"], "enum": ["todo", "in_progress", "cancelled", None]},
+                        "visibility": {"type": ["string", "null"], "enum": ["private", "shared", "workspace", None]},
+                        "category": {"type": ["string", "null"]},
+                        "tags": {"type": "array", "items": string},
+                        "assignee_id": {"type": ["integer", "null"], "minimum": 1},
+                        "contact_id": {"type": ["integer", "null"], "minimum": 1},
+                        "parent_id": {"type": ["integer", "null"], "minimum": 1},
+                        "due_date": {"type": ["string", "null"]},
+                        "due_at": {"type": ["string", "null"]},
+                        "timezone": {"type": ["string", "null"]},
+                        "recurrence": {"type": ["string", "null"]},
                     },
                     "required": ["expected_version", "scope"],
                     "additionalProperties": False,
@@ -363,18 +475,41 @@ def register_work_task_tools() -> None:
             ["task_id", "changes"],
         ),
         (
+            "work_task_plan_get",
+            work_task_plan_get,
+            "Прочитать опубликованный план выполнения задачи (источники, шаги, сценарий, окно, триггер) без секретов.",
+            READ,
+            False,
+            {"task_id": integer, "revision": {"type": ["integer", "null"], "minimum": 1}},
+            ["task_id"],
+        ),
+        (
+            "work_task_read_results",
+            work_task_read_results,
+            "Прочитать выводы анализа, темы, тональность, ссылки (post_evidence), собранные посты и дайджесты задачи для собственного анализа.",
+            READ,
+            False,
+            {
+                "task_id": integer,
+                "run_id": {"type": ["integer", "null"], "minimum": 1},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+                "include_posts": {"type": "boolean"},
+            },
+            ["task_id"],
+        ),
+        (
             "work_task_preview",
             work_task_preview,
-            "Проверить план задачи без побочных эффектов: не публикует и не запускает.",
+            "Проверить план задачи (ExecutionPlan v1: version, bindings, steps, trigger) без побочных эффектов: не публикует и не запускает.",
             WRITE,
             False,
-            {"task_id": integer, "plan": {"type": "object"}},
+            {"task_id": integer, "plan": execution_plan_schema},
             ["task_id", "plan"],
         ),
         (
             "work_task_results",
             work_task_results,
-            "Получить разрешённые результаты запуска и состояние источников.",
+            "Получить разрешённые идентификаторы артефактов запуска и покрытие источников; для текстов используйте work_task_read_results.",
             READ,
             False,
             {"run_id": integer},
@@ -383,11 +518,47 @@ def register_work_task_tools() -> None:
         (
             "work_task_publish",
             work_task_publish,
-            "Сохранить версию плана задачи. Оплата со своего аккаунта требует явного подтверждения пользователя.",
+            "Сохранить версию плана задачи (ExecutionPlan v1). Оплата со своего аккаунта требует явного подтверждения пользователя.",
             WRITE,
             True,
-            {"task_id": integer, "expected_version": integer, "plan": {"type": "object"}},
+            {"task_id": integer, "expected_version": integer, "plan": execution_plan_schema},
             ["task_id", "expected_version", "plan"],
+        ),
+        (
+            "work_task_pause",
+            work_task_pause,
+            "Приостановить задачу с комментарием (и опционально выключить её расписание).",
+            WRITE,
+            True,
+            {
+                "task_id": integer,
+                "expected_version": integer,
+                "comment": string,
+                "pause_schedule": {"type": "boolean"},
+            },
+            ["task_id", "expected_version", "comment"],
+        ),
+        (
+            "work_task_cancel_run",
+            work_task_cancel_run,
+            "Остановить (отменить) активный запуск задачи.",
+            WRITE,
+            True,
+            {"task_id": integer, "run_id": integer},
+            ["task_id", "run_id"],
+        ),
+        (
+            "work_task_delete_results",
+            work_task_delete_results,
+            "Удалить результаты задачи (kind='analysis'|'collected'|'all', опционально item_id), сохраняя общие данные других задач.",
+            WRITE,
+            True,
+            {
+                "task_id": integer,
+                "kind": {"type": "string", "enum": ["analysis", "collected", "all"]},
+                "item_id": {"type": ["integer", "null"], "minimum": 1},
+            },
+            ["task_id", "kind"],
         ),
         (
             "work_task_complete",

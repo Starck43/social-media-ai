@@ -61,9 +61,7 @@ def seed_default(
 
         # The CLI runs under `tenant_scope(bypass=True)`, so the manager is not
         # narrowed to one workspace: filter explicitly on the target's id.
-        existing = await AgentScenario.objects.filter(
-            tenant_id=tid, is_default=True, is_active=True
-        )
+        existing = await AgentScenario.objects.filter(tenant_id=tid, is_default=True, is_active=True)
         existing_sc = existing[0] if existing else None
 
         if existing_sc and not force:
@@ -231,3 +229,195 @@ def output_schema(
     except Exception as e:
         rprint(f"[red]Error: {e}[/red]")
         raise typer.Exit(1)
+
+
+def _split_csv(raw: str | None) -> list[str] | None:
+    if raw is None:
+        return None
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+@app.command("show")
+def show_scenario(
+    scenario_id: int = typer.Argument(..., min=1),
+    tenant: str = typer.Option(..., "--tenant", help="Workspace slug or id"),
+    user: int = typer.Option(..., "--user", min=1, help="Active workspace member"),
+):
+    """Read full fields of one scenario as a workspace member."""
+    from app.agent.toolset import scenarios as tool
+    from cli._tenant import run_as_workspace_member
+
+    run_as_workspace_member(tenant, user, lambda: tool.scenario_get(scenario_id))
+
+
+@app.command("templates")
+def list_templates(
+    tenant: str = typer.Option(..., "--tenant", help="Workspace slug or id"),
+    user: int = typer.Option(..., "--user", min=1, help="Active workspace member"),
+):
+    """List built-in scenario templates."""
+    from app.agent.toolset import scenarios as tool
+    from cli._tenant import run_as_workspace_member
+
+    run_as_workspace_member(tenant, user, lambda: tool.scenario_templates())
+
+
+@app.command("create")
+def create_scenario(
+    tenant: str = typer.Option(..., "--tenant", help="Workspace slug or id"),
+    user: int = typer.Option(..., "--user", min=1, help="Active workspace member"),
+    name: str = typer.Option(..., "--name", help="Scenario name"),
+    template_key: str | None = typer.Option(None, "--template-key", help="Optional template key"),
+    description: str | None = typer.Option(None, "--description"),
+    content_types: str | None = typer.Option(None, "--content-types", help="Comma-separated content types"),
+    analysis_types: str | None = typer.Option(None, "--analysis-types", help="Comma-separated analysis types"),
+    prompt: str | None = typer.Option(None, "--prompt", help="Base prompt text"),
+    json_file: str | None = typer.Option(None, "--json-file", help="Optional JSON file with scope/prompts"),
+):
+    """Create a new scenario as a workspace member."""
+    import json
+    from pathlib import Path
+
+    from rich.console import Console
+
+    from app.agent.toolset import scenarios as tool
+    from cli._tenant import run_as_workspace_member
+
+    extra: dict = {}
+    if json_file:
+        try:
+            loaded = json.loads(Path(json_file).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            Console().print_json(json.dumps({"error": "Invalid JSON file", "code": "invalid_arguments"}))
+            raise typer.Exit(2) from None
+        if not isinstance(loaded, dict):
+            Console().print_json(json.dumps({"error": "JSON file must contain an object", "code": "invalid_arguments"}))
+            raise typer.Exit(2)
+        extra = loaded
+
+    run_as_workspace_member(
+        tenant,
+        user,
+        lambda: tool.scenario_create(
+            name=name,
+            template_key=template_key,
+            description=description if description is not None else extra.get("description"),
+            content_types=_split_csv(content_types) if content_types is not None else extra.get("content_types"),
+            analysis_types=_split_csv(analysis_types) if analysis_types is not None else extra.get("analysis_types"),
+            scope=extra.get("scope"),
+            base_prompt=prompt if prompt is not None else extra.get("base_prompt"),
+            summary_prompt=extra.get("summary_prompt"),
+            media_overrides=extra.get("media_overrides"),
+        ),
+    )
+
+
+@app.command("update")
+def update_scenario(
+    scenario_id: int = typer.Argument(..., min=1),
+    tenant: str = typer.Option(..., "--tenant", help="Workspace slug or id"),
+    user: int = typer.Option(..., "--user", min=1, help="Active workspace member"),
+    changes_json: str | None = typer.Option(None, "--changes-json", help="JSON object of changes"),
+    name: str | None = typer.Option(None, "--name"),
+    description: str | None = typer.Option(None, "--description"),
+    prompt: str | None = typer.Option(None, "--prompt"),
+    is_active: bool | None = typer.Option(None, "--active/--inactive"),
+    is_default: bool | None = typer.Option(None, "--default/--no-default"),
+):
+    """Update a scenario partially as a workspace member."""
+    import json
+
+    from rich.console import Console
+
+    from app.agent.toolset import scenarios as tool
+    from cli._tenant import run_as_workspace_member
+
+    changes: dict = {}
+    if changes_json:
+        try:
+            parsed = json.loads(changes_json)
+        except ValueError:
+            parsed = None
+        if not isinstance(parsed, dict):
+            Console().print_json(json.dumps({"error": "changes-json must be an object", "code": "invalid_arguments"}))
+            raise typer.Exit(2)
+        changes.update(parsed)
+    for key, val in (
+        ("name", name),
+        ("description", description),
+        ("base_prompt", prompt),
+        ("is_active", is_active),
+        ("is_default", is_default),
+    ):
+        if val is not None:
+            changes[key] = val
+
+    run_as_workspace_member(tenant, user, lambda: tool.scenario_update(scenario_id, changes))
+
+
+@app.command("clone")
+def clone_scenario(
+    source_id: int = typer.Argument(..., min=1),
+    tenant: str = typer.Option(..., "--tenant", help="Workspace slug or id"),
+    user: int = typer.Option(..., "--user", min=1, help="Active workspace member"),
+    name: str = typer.Option(..., "--name", help="Name for the cloned scenario"),
+    changes_json: str | None = typer.Option(None, "--changes-json", help="Optional JSON object of overrides"),
+):
+    """Clone an existing scenario under a new name."""
+    import json
+
+    from rich.console import Console
+
+    from app.agent.toolset import scenarios as tool
+    from cli._tenant import run_as_workspace_member
+
+    changes = None
+    if changes_json:
+        try:
+            changes = json.loads(changes_json)
+        except ValueError:
+            changes = None
+        if not isinstance(changes, dict):
+            Console().print_json(json.dumps({"error": "changes-json must be an object", "code": "invalid_arguments"}))
+            raise typer.Exit(2)
+
+    run_as_workspace_member(tenant, user, lambda: tool.scenario_clone(source_id, name, changes=changes))
+
+
+@app.command("delete")
+def delete_scenario(
+    scenario_id: int = typer.Argument(..., min=1),
+    tenant: str = typer.Option(..., "--tenant", help="Workspace slug or id"),
+    user: int = typer.Option(..., "--user", min=1, help="Active workspace member"),
+):
+    """Delete a scenario by id."""
+    from app.agent.toolset import scenarios as tool
+    from cli._tenant import run_as_workspace_member
+
+    run_as_workspace_member(tenant, user, lambda: tool.scenario_delete(scenario_id))
+
+
+@app.command("suggest-prompt")
+def suggest_prompt_cmd(
+    description: str = typer.Argument(..., min=1),
+    tenant: str = typer.Option(..., "--tenant", help="Workspace slug or id"),
+    user: int = typer.Option(..., "--user", min=1, help="Active workspace member"),
+):
+    """Generate an analysis prompt from a task description."""
+    from app.agent.toolset import scenarios as tool
+    from cli._tenant import run_as_workspace_member
+
+    run_as_workspace_member(tenant, user, lambda: tool.scenario_suggest_prompt(description))
+
+
+@app.command("validate-prompt")
+def validate_prompt_cmd(
+    prompt: str = typer.Argument(..., min=1),
+    tenant: str = typer.Option(..., "--tenant", help="Workspace slug or id"),
+    user: int = typer.Option(..., "--user", min=1, help="Active workspace member"),
+):
+    """Validate template variables inside a scenario prompt."""
+    from app.agent.toolset import scenarios as tool
+    from cli._tenant import run_as_workspace_member
+
+    run_as_workspace_member(tenant, user, lambda: tool.scenario_validate_prompt(prompt))

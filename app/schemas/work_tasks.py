@@ -306,3 +306,45 @@ class LegacyTarget(BusinessSchema):
     namespace: str = Field(min_length=1, max_length=64)
     legacy_id: StrictInt = Field(gt=0)
     task: CanonicalTaskOut
+
+
+class TaskPlanOut(BusinessSchema):
+    """Published execution plan inspection without encrypted blobs or secrets."""
+
+    task_id: StrictInt = Field(gt=0)
+    revision: StrictInt | None = Field(default=None, gt=0)
+    published_at: str | None = Field(default=None, max_length=64)
+    plan: dict | None = None
+    scenarios: list[dict] = Field(default_factory=list)
+
+
+class TaskResultsDataOut(BusinessSchema):
+    """Bounded, permission-checked readable conclusions, post evidence, collected posts, and digests."""
+
+    task_id: StrictInt = Field(gt=0)
+    title: str = Field(default="", max_length=300)
+    mode: str = Field(min_length=1, max_length=32)
+    scenario_name: str = Field(default="", max_length=200)
+    has_denied_artifacts: bool = False
+    analyses: list[dict] = Field(default_factory=list)
+    collected_posts: list[dict] = Field(default_factory=list)
+    digests: list[dict] = Field(default_factory=list)
+    total_analyses: StrictInt = Field(ge=0)
+    total_posts: StrictInt = Field(ge=0)
+
+
+class TaskPauseRequest(BusinessSchema):
+    expected_version: StrictInt = Field(gt=0)
+    comment: str = Field(min_length=1, max_length=2000)
+    pause_schedule: bool = True
+
+
+class TaskResultsDeleteRequest(BusinessSchema):
+    kind: Literal["analysis", "collected", "all"]
+    item_id: StrictInt | None = Field(default=None, gt=0)
+
+
+class TaskResultsDeleteOutcome(BusinessSchema):
+    removed: StrictInt = Field(ge=0)
+    deleted: StrictInt = Field(ge=0)
+    retained_shared: StrictInt = Field(ge=0)

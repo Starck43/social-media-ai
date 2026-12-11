@@ -8,19 +8,18 @@ confirmation all come from the service behind the command.
 
 from __future__ import annotations
 
-import asyncio
 import json
 
 import typer
 from rich.console import Console
 
-from app.core.tenant_context import tenant_scope
+from cli._tenant import run_as_workspace_member
 
 app = typer.Typer(
     name="worktasks",
     help=(
-        "Canonical work tasks: list, show, create, edit, draft, preview, publish, "
-        "run, close, reopen, schedule, decide"
+        "Canonical work tasks: list, show, create, edit, draft, plan, preview, publish, "
+        "run, cancel-run, pause, close, reopen, schedule, delete, task-results, delete-results, decide"
     ),
 )
 console = Console()
@@ -44,47 +43,7 @@ def _worktasks_scope(
 
 def _run(body):
     """One CLI body as the declared actor inside the declared workspace."""
-    from sqlalchemy import select
-
-    from app.core.access_catalog import workspace_grants
-    from app.core.database import async_session_maker
-    from app.core.permissions import permission_scope
-    from app.models import TenantUser, User, WorkspaceRole
-    from cli._tenant import resolve_tenant_id
-
-    async def _main():
-        tenant_id = await resolve_tenant_id(_SCOPE["tenant"])
-        if tenant_id is None:
-            raise ValueError("work_task_tenant_required")
-        actor = await User.objects.get(id=int(_SCOPE["user"]), is_active=True)
-        if actor is None:
-            raise PermissionError("work_task_actor_required")
-        # Rights come from this member's own role, never from the CLI's operator
-        # grant: the command must behave exactly like that member's session.
-        async with async_session_maker() as session:
-            role = await session.scalar(
-                select(WorkspaceRole.codename)
-                .join(TenantUser, TenantUser.role_id == WorkspaceRole.id)
-                .where(
-                    TenantUser.tenant_id == tenant_id,
-                    TenantUser.user_id == actor.id,
-                    TenantUser.is_active.is_(True),
-                )
-            )
-        if role is None:
-            raise PermissionError("work_task_actor_required")
-        with tenant_scope(tenant_id), permission_scope(actor, member_grants=workspace_grants(role)):
-            return await body()
-
-    try:
-        result = asyncio.run(_main())
-    except PermissionError:
-        console.print_json(json.dumps({"error": "Permission denied", "code": "work_task_denied"}, ensure_ascii=False))
-        raise typer.Exit(EXIT_FAILED) from None
-    console.print_json(json.dumps(result, ensure_ascii=False, default=str))
-    if isinstance(result, dict) and result.get("error"):
-        raise typer.Exit(EXIT_FAILED)
-    return result
+    return run_as_workspace_member(_SCOPE["tenant"], _SCOPE["user"], body, console=console)
 
 
 def _request_key(value: str | None) -> str:
@@ -153,15 +112,95 @@ def edit_cmd(
     description: str | None = typer.Option(None, "--description"),
     priority: str | None = typer.Option(None, "--priority"),
     status: str | None = typer.Option(None, "--status"),
+    visibility: str | None = typer.Option(None, "--visibility", help="private|shared|workspace"),
+    category: str | None = typer.Option(None, "--category"),
+    tags: str | None = typer.Option(None, "--tags", help="Comma-separated tags"),
+    due_date: str | None = typer.Option(None, "--due-date"),
+    due_at: str | None = typer.Option(None, "--due-at", help="ISO 8601 with offset"),
+    timezone: str | None = typer.Option(None, "--timezone"),
+    recurrence: str | None = typer.Option(None, "--recurrence"),
 ):
     """Edit a task; a stale version is refused instead of overwritten."""
     from app.agent.toolset import work_tasks as tool
 
-    changes = {"expected_version": expected_version, "scope": scope}
-    for key, value in (("title", title), ("description", description), ("priority", priority), ("status", status)):
+    changes: dict[str, object] = {"expected_version": expected_version, "scope": scope}
+    for key, value in (
+        ("title", title),
+        ("description", description),
+        ("priority", priority),
+        ("status", status),
+        ("visibility", visibility),
+        ("category", category),
+        ("due_date", due_date),
+        ("due_at", due_at),
+        ("timezone", timezone),
+        ("recurrence", recurrence),
+    ):
         if value is not None:
             changes[key] = value
+    if tags is not None:
+        changes["tags"] = [part.strip() for part in tags.split(",") if part.strip()]
     _run(lambda: tool.work_task_edit(task_id, changes))
+
+
+@app.command("plan")
+def plan_cmd(
+    task_id: int = typer.Argument(..., min=1),
+    revision: int | None = typer.Option(None, "--revision", min=1, help="Plan revision (default: latest)"),
+):
+    """Read the published execution plan without exposing encrypted blobs or secrets."""
+    from app.agent.toolset import work_tasks as tool
+
+    _run(lambda: tool.work_task_plan_get(task_id, revision=revision))
+
+
+@app.command("task-results")
+def task_results_cmd(
+    task_id: int = typer.Argument(..., min=1),
+    run_id: int | None = typer.Option(None, "--run-id", min=1, help="Filter by a specific run"),
+    limit: int = typer.Option(20, "--limit", min=1, max=50),
+    include_posts: bool = typer.Option(True, "--posts/--no-posts", help="Include collected posts"),
+):
+    """Read conclusions, post evidence, collected posts, and digests for a task."""
+    from app.agent.toolset import work_tasks as tool
+
+    _run(lambda: tool.work_task_read_results(task_id, run_id=run_id, limit=limit, include_posts=include_posts))
+
+
+@app.command("pause")
+def pause_cmd(
+    task_id: int = typer.Argument(..., min=1),
+    expected_version: int = typer.Option(..., "--version", min=1),
+    comment: str = typer.Option(..., "--comment", help="Required reason for pausing the task"),
+    pause_schedule: bool = typer.Option(True, "--pause-schedule/--keep-schedule"),
+):
+    """Pause an open task with a comment and optionally disable its schedule."""
+    from app.agent.toolset import work_tasks as tool
+
+    _run(lambda: tool.work_task_pause(task_id, expected_version, comment, pause_schedule=pause_schedule))
+
+
+@app.command("cancel-run")
+def cancel_run_cmd(
+    task_id: int = typer.Argument(..., min=1),
+    run_id: int = typer.Argument(..., min=1),
+):
+    """Cancel an active task run."""
+    from app.agent.toolset import work_tasks as tool
+
+    _run(lambda: tool.work_task_cancel_run(task_id, run_id))
+
+
+@app.command("delete-results")
+def delete_results_cmd(
+    task_id: int = typer.Argument(..., min=1),
+    kind: str = typer.Option(..., "--kind", help="analysis|collected|all"),
+    item_id: int | None = typer.Option(None, "--item-id", min=1, help="Single analysis or collected item id"),
+):
+    """Delete task-owned results while preserving shared workspace data."""
+    from app.agent.toolset import work_tasks as tool
+
+    _run(lambda: tool.work_task_delete_results(task_id, kind, item_id=item_id))
 
 
 @app.command("draft")

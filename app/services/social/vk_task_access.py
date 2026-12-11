@@ -12,7 +12,17 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Iterator, Mapping
 
-from app.services.social.vk_access import VKSelection, parse_vk_selection
+from app.services.social.vk_access import METHOD_MODES, VKSelection, parse_vk_selection
+
+# Methods VK only serves to a personal (L2) token. A task whose collection
+# intent needs any of these cannot run on the service (L1) credential, no
+# matter which source type anchors it.
+USER_ONLY_METHODS = frozenset(method for method, modes in METHOD_MODES.items() if modes == {"user"})
+
+
+def vk_mode_covers(mode: str, methods: frozenset[str]) -> bool:
+    """True when every method in the set is served to this credential mode."""
+    return all(mode in METHOD_MODES[method] for method in methods if method in METHOD_MODES)
 
 
 @dataclass(frozen=True)
@@ -42,14 +52,8 @@ def vk_task_access_scope(
         _selected.reset(token)
 
 
-def plan_required_methods(raw: Mapping[str, Any]) -> frozenset[str]:
-    """Conservative preflight; exact methods are checked again per request."""
-    from app.services.task_plans import parse_task_plan
-
-    plan = parse_task_plan(raw)
-    if "vk" not in plan.platforms:
-        return frozenset()
-    intent = plan.collection
+def intent_required_methods(intent: Any) -> frozenset[str]:
+    """VK methods a normalized collection intent will call, by lane."""
     methods = {"wall.get", "groups.getById", "users.get"}
     if intent.queries:
         methods.add("newsfeed.search")
@@ -67,6 +71,16 @@ def plan_required_methods(raw: Mapping[str, Any]) -> frozenset[str]:
     if intent.city is not None:
         methods.add("database.getCities")
     return frozenset(methods)
+
+
+def plan_required_methods(raw: Mapping[str, Any]) -> frozenset[str]:
+    """Conservative preflight; exact methods are checked again per request."""
+    from app.services.task_plans import parse_task_plan
+
+    plan = parse_task_plan(raw)
+    if "vk" not in plan.platforms:
+        return frozenset()
+    return intent_required_methods(plan.collection)
 
 
 async def preview_vk_access(raw: Mapping[str, Any]) -> dict[str, Any]:

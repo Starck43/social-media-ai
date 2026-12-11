@@ -297,6 +297,9 @@ def test_sandbox_refuses_empty_kinds_when_submitted(monkeypatch):
     assert "population_search_unsupported" in res.text
     assert "data-sandbox-empty" not in res.text
     assert "поддерживается" in task_surface._editor_error(ValueError("population_search_unsupported"))
+    auth_message = task_surface._editor_error(ValueError("population_auth_required"))
+    assert "личный аккаунт VK" in auth_message and "Подключите" in auth_message
+    assert task_surface._editor_error_step(ValueError("population_auth_required"), {}) == "sources"
 
 
 @pytest.mark.asyncio

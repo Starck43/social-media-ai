@@ -85,3 +85,101 @@ def test_invalid_execution_shape_rejected(invalid):
         plan["steps"][2]["on_failure"] = "continue_partial"
     with pytest.raises(ExecutionPlanError, match="invalid_execution_plan"):
         parse_execution_plan(json.dumps(plan))
+
+
+def _vk_collect_plan(*, discovery: bool, mode: str) -> dict:
+    collection = {
+        "candidates": {"confirm": "auto", "limit": 100},
+        "comments": {"max_per_post": 100, "total": 2000},
+        "content_types": ["posts"],
+        "engagement_types": [],
+        "limit": 1000,
+        "queries": ["дизайнер интерьера"],
+        "queries_match": "all",
+        "version": 1,
+    }
+    if discovery:
+        collection["discovery"] = {
+            "city": {"id": 66, "name": "Kirov"},
+            "communities": True,
+            "people": True,
+            "queries": ["дизайнер интерьера"],
+            "queries_match": "all",
+        }
+    else:
+        collection["discovery"] = {
+            "people": False,
+            "communities": False,
+            "queries": [],
+            "queries_match": "any",
+        }
+    pin_selection = {"mode": mode}
+    return {
+        "version": 1,
+        "steps": [
+            {
+                "name": "collect",
+                "operation": "social.collect",
+                "inputs": {},
+                "bindings": ["source_3190"],
+                "parameters": {
+                    "collection": collection,
+                    "window": {"type": "since", "start": "2026-12-01"},
+                },
+            }
+        ],
+        "bindings": [
+            {
+                "name": "source_3190",
+                "capability": "vk.posts.read",
+                "resource_id": 3190,
+                "credential_pin": {"selection": pin_selection, "kind": "vk_credential"},
+            }
+        ],
+    }
+
+
+def test_binding_required_methods_include_personal_search_for_discovery():
+    from app.services.social.vk_task_access import USER_ONLY_METHODS, vk_mode_covers
+    from app.services.task_execution_plans import _binding_vk_required_methods
+
+    plan = parse_execution_plan(json.dumps(_vk_collect_plan(discovery=True, mode="api")))
+    required = _binding_vk_required_methods(plan)["source_3190"]
+    assert {"users.search", "groups.search"} <= required
+    assert required & USER_ONLY_METHODS
+    # The service credential cannot serve a discovery task; the personal one can.
+    assert not vk_mode_covers("api", required)
+    assert vk_mode_covers("user", required)
+
+
+def test_intent_required_methods_come_from_lanes_not_source_type():
+    from app.services.collection.intent import parse_collection_intent
+    from app.services.social.vk_task_access import intent_required_methods, vk_mode_covers
+
+    plain = parse_collection_intent({"collection": {"queries": ["дизайнер интерьера"]}})
+    assert vk_mode_covers("api", intent_required_methods(plain))
+
+    discovery = parse_collection_intent(
+        {
+            "collection": {
+                "discovery": {
+                    "people": True,
+                    "communities": False,
+                    "queries": ["дизайнер интерьера"],
+                }
+            }
+        }
+    )
+    methods = intent_required_methods(discovery)
+    assert "users.search" in methods and "groups.search" not in methods
+    assert not vk_mode_covers("api", methods) and vk_mode_covers("user", methods)
+
+
+def test_binding_required_methods_stay_service_capable_without_discovery():
+    from app.services.social.vk_task_access import USER_ONLY_METHODS, vk_mode_covers
+    from app.services.task_execution_plans import _binding_vk_required_methods
+
+    plan = parse_execution_plan(json.dumps(_vk_collect_plan(discovery=False, mode="api")))
+    required = _binding_vk_required_methods(plan)["source_3190"]
+    assert not (required & USER_ONLY_METHODS)
+    assert vk_mode_covers("api", required)

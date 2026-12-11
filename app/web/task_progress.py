@@ -80,6 +80,8 @@ def _step_error_note(detail: str) -> str:
         return "Ошибка: VK-подключение отозвано"
     if "credential_unavailable" in text:
         return "Ошибка: VK-токен недоступен"
+    if "population_auth_required" in text:
+        return "Ошибка: для поиска людей и сообществ нужен личный аккаунт VK — подключите его и повторите запуск"
     if "vk_access" in text or "vk_selected" in text:
         return "Ошибка: нет доступа к VK"
     if "analysis_unavailable" in text:
@@ -200,7 +202,10 @@ def canonical_run_progress(run, job=None):
                     state="running" if fresh else "unknown",
                 )
             elif first_unfinished and run.status in {"failed", "cancelled", "unknown", "skipped"}:
-                phase.update(note=label, state=run.status)
+                if result.get("code") == "population_auth_required":
+                    phase.update(note=_step_error_note("population_auth_required"), state=run.status)
+                else:
+                    phase.update(note=label, state=run.status)
             elif run.status in {"failed", "cancelled", "unknown", "skipped"}:
                 phase.update(note="Не выполнялся", state="skipped")
             elif run.status == "done":

@@ -13,7 +13,7 @@ from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, sele
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _run(status="failed", steps=None):
+def _run(status="failed", steps=None, code=None):
     from app.core.pii import encrypt_pii
 
     return NS(
@@ -33,7 +33,7 @@ def _run(status="failed", steps=None):
                 }
             )
         ),
-        result={"steps": steps or {}},
+        result={"steps": steps or {}, **({"code": code} if code else {})},
     )
 
 
@@ -64,6 +64,17 @@ def test_expired_and_unknown_causes_are_named_briefly():
     )
     assert _step_error_note("upstream_unavailable") == "Ошибка: нет данных предыдущего этапа"
     assert _step_error_note("mystery_code") == "Ошибка: mystery_code"
+    assert "личный аккаунт VK" in _step_error_note("population_auth_required")
+
+
+def test_admission_refused_for_personal_search_shows_connect_note():
+    from app.web.task_progress import canonical_run_progress
+
+    view = canonical_run_progress(_run(code="population_auth_required"))
+    collect, analyze = view["phases"]
+    assert "личный аккаунт VK" in collect["note"]
+    assert collect["state"] == "failed"
+    assert analyze["note"] == "Не выполнялся"
 
 
 def test_completed_phase_keeps_its_note():
@@ -97,7 +108,10 @@ def test_phase_macro_renders_the_error_text():
     )
     env = Environment(
         loader=ChoiceLoader(
-            [DictLoader({"base.html": "{% block content %}{% endblock %}"}), FileSystemLoader(ROOT / "app/web/templates")],
+            [
+                DictLoader({"base.html": "{% block content %}{% endblock %}"}),
+                FileSystemLoader(ROOT / "app/web/templates"),
+            ],
         ),
         autoescape=select_autoescape(("html",)),
     )
@@ -149,7 +163,10 @@ def test_phase_macro_uses_honest_received_and_covered_labels():
     )
     env = Environment(
         loader=ChoiceLoader(
-            [DictLoader({"base.html": "{% block content %}{% endblock %}"}), FileSystemLoader(ROOT / "app/web/templates")],
+            [
+                DictLoader({"base.html": "{% block content %}{% endblock %}"}),
+                FileSystemLoader(ROOT / "app/web/templates"),
+            ],
         ),
         autoescape=select_autoescape(("html",)),
     )
@@ -216,8 +233,6 @@ def test_bounded_step_error_never_persists_free_text():
     from app.services.social.vk_connections import VKConnectionDenied
     from app.services.task_run_worker import _bounded_step_error
 
-    assert _bounded_step_error(VKConnectionDenied("vk_access_connection_expired")) == (
-        "vk_access_connection_expired"
-    )
+    assert _bounded_step_error(VKConnectionDenied("vk_access_connection_expired")) == ("vk_access_connection_expired")
     assert _bounded_step_error(RuntimeError("db password hunter2 at host")) == "runtime_error"
     assert _bounded_step_error(PermissionError("denied by policy")) == "permission_error"

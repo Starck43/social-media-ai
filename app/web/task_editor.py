@@ -706,6 +706,15 @@ async def social_plan(session, identity, form, *, global_search=False):
         # Search-anchor tasks without concrete wall sources still require at least one phrase.
         raise ValueError("discovery_needs_phrases")
     people, communities = _discovery_flags(selected_types)
+    if discover and (people or communities):
+        # People/community search is personal-token only (users/groups.search);
+        # never silently pin the service credential for a discovery task.
+        for source in sources:
+            if source["platform"] != "vk":
+                continue
+            mode = ((source.get("pin") or {}).get("selection") or {}).get("mode")
+            if mode != "user":
+                raise ValueError("population_auth_required")
     scenario_id = str(form.get("scenario_id", "") or "").strip()
     scenario_defaults = await _scenario_defaults_for_id(session, identity[0], scenario_id)
     content_types, engagement_types = _selected_collection_details(form, scenario_defaults=scenario_defaults)

@@ -40,7 +40,8 @@ from app.services.planner.canonical_tasks import task_service
 from app.services.social.connector_authorizations import AuthorizationUnavailable
 from app.services.social.telegram_grant_access import source_grant_selection
 from app.services.social.vk_connections import VKConnectionDenied, check_canonical_read_access
-from app.services.social.vk_task_access import plan_required_methods
+from app.services.collection.intent import COLLECTION_ERROR_TEXT, CollectionIntentError, parse_collection_intent
+from app.services.social.vk_task_access import intent_required_methods, plan_required_methods, vk_mode_covers
 from app.services.task_parameters import ParameterError, social_read_parameters
 from app.services.task_plans import parse_task_plan
 from app.types import ActionType
@@ -246,6 +247,29 @@ async def _dynamic_sources(session, identity, social):
     return tuple(resources)
 
 
+def _step_vk_required_methods(step) -> frozenset[str]:
+    """VK methods one authored collect step will call, from its collection intent."""
+    parameters = step.parameters or {}
+    try:
+        intent = parse_collection_intent({"collection": parameters.get("collection")})
+    except CollectionIntentError as error:
+        code = str(error)
+        raise ExecutionPlanError(code if code in COLLECTION_ERROR_TEXT else "invalid_execution_plan") from None
+    return intent_required_methods(intent)
+
+
+def _binding_vk_required_methods(plan) -> dict[str, frozenset[str]]:
+    """Required VK methods per binding name, unioned over the steps that use it."""
+    required: dict[str, set[str]] = {}
+    for step in plan.steps:
+        if step.operation not in {"social.collect", "social.cached"}:
+            continue
+        methods = _step_vk_required_methods(step)
+        for name in step.bindings:
+            required.setdefault(name, set()).update(methods)
+    return {name: frozenset(methods) for name, methods in required.items()}
+
+
 async def _validate_resources(session, identity, plan):
     if any(step.operation == "messages.store_groups" for step in plan.steps) and not _permits(
         identity, "unifiedmessage", ActionType.CREATE
@@ -283,18 +307,24 @@ async def _validate_resources(session, identity, plan):
         if "vk" in social.platforms:
             if social.vk_access is None:
                 raise ExecutionPlanError("select_resource")
+            required = plan_required_methods(plan.social_plan)
             try:
                 decision = await check_canonical_read_access(
                     social.vk_access,
                     tenant_id=identity[0],
                     actor_id=identity[1],
-                    required_methods=plan_required_methods(plan.social_plan),
+                    required_methods=required,
                 )
             except VKConnectionDenied:
                 raise ExecutionPlanError("resource_unavailable") from None
             if not decision.allowed:
+                # A plan that needs personal-only methods (people/community
+                # search) must not silently degrade to the service credential.
+                if not vk_mode_covers(social.vk_access.mode, required):
+                    raise ExecutionPlanError("population_auth_required") from None
                 raise ExecutionPlanError("resource_unavailable")
         resolved.extend(await _dynamic_sources(session, identity, social))
+    binding_methods = _binding_vk_required_methods(plan)
     for binding in plan.bindings:
         resource = await _resolve(session, identity, binding.capability, binding.selection())
         if isinstance(resource, ResolutionIssue):
@@ -306,6 +336,12 @@ async def _validate_resources(session, identity, plan):
             ):
                 raise ExecutionPlanError("reauthorization_required")
             raise ExecutionPlanError(resource.value)
+        capability = task_capabilities.CAPABILITIES.get(binding.capability)
+        pin = binding.selection().credential_pin
+        if capability is not None and capability.provider == "vk" and isinstance(pin, VKCredentialPin):
+            required = binding_methods.get(binding.name, frozenset())
+            if required and not vk_mode_covers(pin.selection.mode, required):
+                raise ExecutionPlanError("population_auth_required")
         resolved.append(resource)
     return tuple(resolved)
 

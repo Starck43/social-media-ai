@@ -394,7 +394,7 @@ proposed way, so silence never blocks the card.
 
 ## Scope split
 
-T22 owns the typed parameter model, the progressive field derivation and this note. [P22-T28](../tasks/p22-t28.md)
+T22 owns the typed parameter model, the progressive field derivation and this note. [P22-T28](../archive/tasks/p22-t28.md)
 is the first new source under decision 4a: `disk.list_folder`, the `DISK_FOLDER` kind admission and the
 existing file catalog as its sink. T23 owns the
 generic credential pin and the fail-closed provider dispatch. T24 owns preview/publication and the

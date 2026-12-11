@@ -29,6 +29,12 @@ service key, `user` means a personal OAuth user token.
 | `users.search` | no | yes |
 | `database.getCities` | yes | yes |
 
+For canonical tasks the mode is not chosen per method by hand: the required
+methods are derived from the step's collection intent
+(`intent_required_methods`), and only `users.search`/`groups.search` force the
+personal (`user`) mode. A discovery plan pinned to `api` is refused with
+`population_auth_required` at preview, publish and run admission.
+
 ## Collection methods
 
 Built in `app/services/social/vk_client.py` (`_build_params`) and

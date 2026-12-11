@@ -167,9 +167,15 @@ Use official post search (`newsfeed.search`), community discovery
 staging, analysis and optional digest. Preserve existing Telegram capabilities.
 No additional platform/category implementation or browser collection.
 
-Use existing L1/L2 paths according to actual method permissions. "As me" pins
-personal access. Keep authorization-code/PKCE; login alone does not prove social
-API access. Do not request unrelated audio/market scopes for post research.
+Use existing L1/L2 paths according to actual method permissions. The credential
+pin is derived automatically from the methods the collection intent requires
+(people/community discovery is personal-token-only): a discovery plan pinned to
+the service credential refuses with `population_auth_required` and a
+connect-VK hint at preview/publish/admission instead of running partially.
+Expired personal access tokens are renewed from the stored refresh token at
+access-check and request time, including for scheduled runs. Keep
+authorization-code/PKCE; login alone does not prove social API access. Do not
+request unrelated audio/market scopes for post research.
 New plans cap five queries in each family and 500 explicit source IDs.
 `collection.limit` caps inspected parent posts across the run; comments and
 candidates retain their separate configured caps. An empty provider response

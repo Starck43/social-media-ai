@@ -12,8 +12,12 @@ we read** (one of three collection layers).
 | **L2 user session** | VK user token (sees what the owner's account sees); Telegram MTProto user session (Telethon) | VK available; Telegram queued path default OFF / code-first | closed communities, walls, historical depth |
 | **L3 browser** | headless browser scraping | planned, last resort | everything without an API |
 
-The layer is picked per source (`Source.params["mode"]`), because most sources
-only need L1 while a few need L2.
+For a direct source collection the layer is picked per source
+(`Source.params["mode"]`), because most sources only need L1 while a few need L2.
+For a canonical task the plan revision pins the credential instead: the pin is
+chosen automatically from the methods the step's collection intent will call
+(see [Explicit task connections](#explicit-task-connections-p8-t38)), never from
+the source type and never by the user in the editor.
 
 **A source is a wall or a channel, not a person to follow.** Whose items are
 eligible for analysis is decided by the task's `tracked_users` filter applied
@@ -95,6 +99,10 @@ secret instead directs the user to an administrator, not an ineffective re-login
 These state values change the former `renewable`/`renewal_available` response
 to `renewal_unverified`; external API consumers must handle the new value. The
 metadata-only status does not proactively detect a wrong key or provider refusal.
+A `renewal_unverified` row is therefore still a usable candidate for a canonical
+task pin: the access check renews the expired token from its refresh token
+before deciding, so the catalog state alone never downgrades a personal pin to
+the service credential.
 
 Consumers: the navbar (`TenantUIMiddleware` → `connection_alerts`, rendered only
 when non-empty), `/app/settings?tab=connections` (one card per platform),
@@ -298,8 +306,29 @@ source-analysis and task-execution rights. Ordinary edits retain a pin; per-run
 overrides cannot replace it. Deliberate task edits may select a different
 connection. Source/scenario/plan bindings and product entitlements remain separate.
 
-The web task editor shows the connection selector, local state, numeric account,
-OAuth scopes, expiry, explicit method grants and method/mode matrix. Read-only
+The pin is selected automatically from the methods the plan needs, not from the
+source type: preview, publish and admission compute the required methods from
+each collect step's collection intent (`intent_required_methods` in
+`app/services/social/vk_task_access.py` — discovery of people/communities adds
+`users.search`/`groups.search`, comments add `wall.getComments`, engagement
+adds likes/reposts, and so on). Only `users.search` and `groups.search` are
+personal-token-only in `METHOD_MODES`. When a step needs a personal-only method
+the pin must be a connected personal credential (an expired-but-refreshable
+`renewal_unverified` row counts; renewal happens at the access check); pinning
+the service credential instead refuses with `population_auth_required` and a
+connect-VK hint at save and at run admission, rather than running partially
+with the discovery lanes silently unavailable. When no personal-only method is
+needed the editor prefers the personal pin when one is usable and falls back to
+the service credential otherwise. The bound scope then reloads and renews the
+pinned credential per request — a scheduled run never fails merely because the
+hourly access token aged out, and a failed renewal keeps the honest
+reauthorization verdict instead of selecting another row.
+
+The canonical web task editor shows no L1/L2 selector — it auto-pins as above
+and only links to VK authorization when a personal connection is missing. The
+explicit selector surfaces below remain for legacy/API/CLI/agent plan authoring.
+Those surfaces show local state, numeric account, OAuth scopes, expiry,
+explicit method grants and the method/mode matrix. Read-only
 catalogs share `vk_connections.connection_catalog`:
 
 - API: `GET /api/v1/tasks/vk-connections` in an authenticated workspace.
@@ -335,12 +364,14 @@ VK 6/9/29 responses retain the existing bounded retry/defer behavior. Only
 identity lookups normalize not-found codes to empty. Unknown profile errors such as 1051 cannot
 switch credentials. Existing unselected source `auto` semantics remain as above.
 
-For explicit tasks, an expired row is denied until renewed through the existing
-OAuth path or reauthorized. It is never silently renewed by selecting the newest
-row. Revoking/disabling the selected row stops later requests; a refreshable row
-is shown as requiring renewal, not as an execution permit. Grant metadata must
-be reviewed again after reauthorization replaces it. Catalogs never return
-refresh tokens, device IDs, arbitrary provider metadata or encrypted secrets.
+For explicit tasks, an expired personal row is first renewed from its stored
+refresh token — one bounded attempt in the access check and in token
+resolution, never by selecting the newest row instead. Only when that renewal
+fails (or the refresh is spent/cooling down) is the row denied as requiring
+reauthorization. Revoking/disabling the selected row stops later requests.
+Grant metadata must be reviewed again after reauthorization replaces it.
+Catalogs never return refresh tokens, device IDs, arbitrary provider metadata
+or encrypted secrets.
 
 ### VK search-result categories (P8-T33)
 

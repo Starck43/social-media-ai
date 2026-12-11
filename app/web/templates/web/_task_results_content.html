@@ -151,6 +151,8 @@
                                 {% set posts = c.raw_posts %}
                                 {% set evidence_group_prefix = 'conclusion-' ~ c.id ~ '-' %}
                                 {% set show_source_badge = false %}
+                                {% set posts_list_kind = 'conclusion' %}
+                                {% set posts_ref_id = c.id %}
                                 {% include "web/_post_evidence_list.html" %}
                             {% else %}
                                 <p class="task-results-hint">Публикации для этого вывода не сохранены.</p>
@@ -192,6 +194,8 @@
                             {% set posts = d.raw_posts %}
                             {% set evidence_group_prefix = 'digest-' ~ d.id ~ '-' %}
                             {% set show_source_badge = true %}
+                            {% set posts_list_kind = 'digest' %}
+                            {% set posts_ref_id = d.id %}
                             {% include "web/_post_evidence_list.html" %}
                         </div>
                     </details>
@@ -214,6 +218,8 @@
                     {% set posts = unanalyzed_items %}
                     {% set evidence_group_prefix = 'unanalyzed-' %}
                     {% set show_source_badge = true %}
+                    {% set posts_list_kind = 'unanalyzed' %}
+                    {% set posts_ref_id = none %}
                     {% include "web/_post_evidence_list.html" %}
                 </div>
             </details>
@@ -230,6 +236,8 @@
             {% set posts = collected_items %}
             {% set evidence_group_prefix = 'collected-' %}
             {% set show_source_badge = true %}
+            {% set posts_list_kind = 'collected' %}
+            {% set posts_ref_id = none %}
             {% include "web/_post_evidence_list.html" %}
         </section>
         {% endif %}

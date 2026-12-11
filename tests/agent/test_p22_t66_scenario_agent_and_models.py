@@ -157,7 +157,7 @@ def test_select_models_for_scenario_filters_prioritizes_and_explains_limitations
 
 @pytest.mark.asyncio
 async def test_compose_scenario_prompt_all_types_llm_and_fallback(monkeypatch):
-    # Deterministic prompts vary by task_type and embed options + effort
+    # Deterministic prompts vary by task_type and embed options + effort without {text} boilerplate
     mail_prompt = build_deterministic_prompt(
         name="Триаж почты",
         description="Срочные жалобы клиентов",
@@ -166,8 +166,8 @@ async def test_compose_scenario_prompt_all_types_llm_and_fallback(monkeypatch):
         include_media=False,
         thinking_effort="high",
     )
-    assert "ПИСЬМА И СООБЩЕНИЯ" in mail_prompt
-    assert "{text}" in mail_prompt
+    assert "переписки" in mail_prompt.lower()
+    assert "{text}" not in mail_prompt
     assert "только текстовое" in mail_prompt
     assert "глубокий разбор" in mail_prompt.lower()
 
@@ -179,10 +179,11 @@ async def test_compose_scenario_prompt_all_types_llm_and_fallback(monkeypatch):
         include_media=True,
         thinking_effort="low",
     )
-    assert "{platform}" in social_prompt and "{text}" in social_prompt
+    assert "социальных сетях" in social_prompt.lower()
+    assert "{text}" not in social_prompt
     assert "кратко" in social_prompt.lower()
 
-    # Custom prompt with {text} is preserved verbatim without invoking LLM
+    # Custom prompt (clean text or with variables) is preserved verbatim without invoking LLM
     called = False
 
     async def _boom(*args, **kwargs):
@@ -195,13 +196,13 @@ async def test_compose_scenario_prompt_all_types_llm_and_fallback(monkeypatch):
         name="Свой",
         description=None,
         task_type="general",
-        user_prompt="Свой промпт {text}",
+        user_prompt="Свой промпт без скобок",
         use_llm=True,
     )
-    assert preserved == "Свой промпт {text}"
+    assert preserved == "Свой промпт без скобок"
     assert used_llm is False and called is False
 
-    # LLM path adds {text}/{payload_instruction} if omitted by model and falls back cleanly on error
+    # LLM path synthesizes clean text-only prompt when user_prompt is empty and falls back cleanly on error
     captured: dict = {}
 
     async def _fake_chat(messages, **kwargs):
@@ -214,14 +215,13 @@ async def test_compose_scenario_prompt_all_types_llm_and_fallback(monkeypatch):
         name="Аудит договоров",
         description="Финансовые и юридические риски",
         task_type="documents",
-        user_prompt="Выдели штрафы и сроки",
+        user_prompt="",
         include_media=False,
         thinking_effort="high",
         use_llm=True,
     )
     assert used_llm is True
-    assert "{text}" in composed
-    assert "{payload_instruction}" in composed
+    assert "Проверь входящие договоры" in composed
     assert "Финансовые и юридические риски" in captured["messages"][1]["content"]
 
     async def _fail_chat(*args, **kwargs):
@@ -235,7 +235,7 @@ async def test_compose_scenario_prompt_all_types_llm_and_fallback(monkeypatch):
         user_prompt="",
         use_llm=True,
     )
-    assert used_llm2 is False and "{text}" in fallback
+    assert used_llm2 is False and "Резюме" in fallback
 
 
 @pytest.mark.asyncio

@@ -1,75 +1,249 @@
 {% extends "web/base.html" %}
+{% from "web/_icons.html" import icon %}
 {% block title %}Сценарии{% endblock %}
 {% block page_heading %}Сценарии{% endblock %}
 {% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/task-list.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/scenarios.css') }}">
+<script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
+<script src="{{ static_v('js/scenario-editor.js') }}"></script>
 {% endblock %}
 {% block content %}
-{% set can_create = perms and perms.can('agentscenario', 'create') %}
-<p class="mb-6 text-sm text-slate-600 dark:text-slate-400">
-    Сценарий задаёт методику работы агента: что учитывать в материалах, какую модель и глубину анализа использовать.
-</p>
-{% if can_create %}
+{% set can_create_btn = can_create if can_create is defined else (perms and perms.can('agentscenario', 'create')) %}
+{% set can_task_btn = can_create_task if can_create_task is defined else (perms and perms.can('plannertask', 'create')) %}
+{% set group_icons = {'social': 'mentions', 'mail': 'inbox', 'documents': 'document', 'general': 'sparkles'} %}
+
+{% if can_create_btn %}
 <template x-data="{}" x-teleport="#page-actions">
     <div class="shell-page-actions">
+        {% if is_superuser | default(false) %}
+        <a href="/admin/scenario-template/list" class="ui-button ui-button-quiet">
+            {{ icon('sliders') }}<span>Шаблоны в админке</span>
+        </a>
+        {% endif %}
         <a href="/web/scenarios/new" class="ui-button ui-button-primary">
-            + Создать сценарий
+            {{ icon('plus') }}<span>Создать сценарий</span>
         </a>
     </div>
 </template>
 {% endif %}
 
-{% if has_scenarios %}
-<div class="scenario-groups">
-    {% for group in scenario_groups %}
-    <section class="scenario-group" aria-labelledby="scenario-group-{{ group.key }}">
-        <h2 id="scenario-group-{{ group.key }}" class="scenario-group-heading">
-            <span>{{ group.label }}</span>
-            <span class="ui-count">{{ group.count }}</span>
-            <span class="scenario-group-desc">{{ group.description }}</span>
-        </h2>
-        <div class="scenario-grid">
-            {% for s in group.scenarios %}
-            <article class="scenario-card" data-scenario-group="{{ group.key }}">
-                <header class="scenario-card-header">
-                    <h3>{{ s.name }}</h3>
-                    {% if not s.is_active %}
-                        <span class="ui-badge bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400">неактивен</span>
-                    {% endif %}
-                </header>
-                {% if s.description %}
-                    <p class="scenario-description">{{ s.description }}</p>
-                {% endif %}
-                <div class="scenario-meta-row">
-                    <span>{{ s.media_label }}</span>
-                    <span>· {{ s.thinking_effort_label }}</span>
-                    {% if can_view_tasks and s.task_count %}
-                        <span>· Активных задач: {{ s.task_count }}</span>
-                    {% endif %}
-                </div>
-                {% if s.analysis_types %}
-                    <p class="scenario-tags">{{ s.analysis_types | join(', ') }}</p>
-                {% endif %}
-                <footer class="scenario-card-footer">
-                    <a href="/web/scenarios/{{ s.id }}" class="scenario-open" aria-label="Открыть сценарий «{{ s.name }}»">Открыть</a>
-                    {% if can_view_tasks and s.task_count %}
-                        <a href="/web/tasks?scenario_filter={{ s.id }}" class="scenario-open scenario-open--secondary" aria-label="Задачи по сценарию «{{ s.name }}»">Связанные задачи</a>
-                    {% endif %}
-                </footer>
-            </article>
-            {% endfor %}
+<div class="scenario-hub" x-data="scenarioList()">
+    <p class="scenario-hub-lead">
+        Методики анализа для разных типов задач: используйте базовые шаблоны или создавайте собственные сценарии.
+    </p>
+
+    {% if has_scenarios %}
+    <div class="scenario-hub-toolbar" aria-label="Фильтры сценариев">
+        <div class="ui-segments scenario-hub-segments" role="tablist" aria-label="Источник сценариев">
+            <button type="button" class="ui-segment" role="tab"
+                    :aria-selected="filterScope === 'all'"
+                    :aria-pressed="filterScope === 'all'"
+                    @click="filterScope = 'all'">
+                <span>Все</span>
+                <span class="ui-count">{{ total_count | default(0) }}</span>
+            </button>
+            <button type="button" class="ui-segment" role="tab"
+                    :aria-selected="filterScope === 'mine'"
+                    :aria-pressed="filterScope === 'mine'"
+                    @click="filterScope = 'mine'">
+                <span>Мои сценарии</span>
+                <span class="ui-count">{{ my_count | default(0) }}</span>
+            </button>
+            <button type="button" class="ui-segment" role="tab"
+                    :aria-selected="filterScope === 'templates'"
+                    :aria-pressed="filterScope === 'templates'"
+                    @click="filterScope = 'templates'">
+                <span>Базовые шаблоны</span>
+                <span class="ui-count">{{ templates_count | default(0) }}</span>
+            </button>
         </div>
-    </section>
-    {% endfor %}
-</div>
-{% else %}
-<div class="rounded-lg border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center">
-    <p class="text-sm text-slate-600 dark:text-slate-400">Сценариев пока нет.</p>
-    {% if can_create %}
-    <a href="/web/scenarios/new" class="ui-button ui-button-primary mt-3">
-        Создать сценарий
-    </a>
+
+        <label class="scenario-hub-search">
+            {{ icon('search') }}
+            <input type="search" x-model="searchQuery"
+                   placeholder="Поиск по названию, описанию или направлениям…"
+                   class="scenario-hub-search-input"
+                   aria-label="Поиск сценариев">
+        </label>
+    </div>
+
+    <div class="scenario-groups">
+        {% for group in scenario_groups %}
+        <section class="ui-card scenario-group-panel"
+                 data-scenario-group-panel="{{ group.key }}"
+                 x-show="groupHasVisible('{{ group.key }}')"
+                 aria-labelledby="scenario-group-{{ group.key }}">
+            <header class="scenario-group-panel-head">
+                <h2 id="scenario-group-{{ group.key }}">
+                    {{ icon(group_icons.get(group.key, 'layers')) }}
+                    <span>{{ group.label }}</span>
+                    <span class="ui-count">{{ group.count }}</span>
+                </h2>
+                <span class="scenario-group-desc">{{ group.description }}</span>
+            </header>
+
+            <ul class="scenario-rows" aria-labelledby="scenario-group-{{ group.key }}">
+                {% for s in group.scenarios %}
+                {% set row_key = ('tpl-' ~ s.slug) if s.is_template else ('sc-' ~ s.id) %}
+                {% set search_blob = (s.name ~ ' ' ~ (s.description or '') ~ ' ' ~ (s.analysis_types | join(' ')) ~ ' ' ~ (s.prompt_variable_labels | default([]) | join(' '))) %}
+                <li class="scenario-row{% if s.is_template %} scenario-row--template{% endif %}"
+                    data-scenario-row="{{ row_key }}"
+                    data-scenario-group="{{ group.key }}"
+                    data-is-template="{{ 'true' if s.is_template else 'false' }}"
+                    data-search-text="{{ search_blob | e }}"
+                    :data-expanded="isExpanded('{{ row_key }}') ? 'true' : 'false'"
+                    x-show="matchesRow({{ 'true' if s.is_template else 'false' }}, $el.dataset.searchText)">
+                    <div class="scenario-row-main">
+                        <div class="scenario-row-body">
+                            <div class="task-hub-pills scenario-row-pills">
+                                {% if s.is_template %}
+                                <span class="task-hub-pill scenario-pill--template">
+                                    {{ icon('sparkles') }}<span>Базовый шаблон</span>
+                                </span>
+                                {% elif s.is_active %}
+                                <span class="task-hub-pill task-hub-status--in_progress">
+                                    {{ icon('circle-check') }}<span>Активен</span>
+                                </span>
+                                {% else %}
+                                <span class="task-hub-pill task-hub-status--cancelled">
+                                    {{ icon('clock') }}<span>Неактивен</span>
+                                </span>
+                                {% endif %}
+                                <span class="task-hub-pill">{{ s.media_label }}</span>
+                                <span class="task-hub-pill">{{ s.thinking_effort_label }}</span>
+                                {% if not s.is_template and can_view_tasks and s.task_count %}
+                                <a href="/web/tasks?scenario_filter={{ s.id }}" class="task-hub-pill task-hub-pill--scenario" title="Открыть связанные задачи">
+                                    {{ icon('tasks') }}<span>Задач: {{ s.task_count }}</span>
+                                </a>
+                                {% endif %}
+                            </div>
+
+                            <div class="scenario-row-title-line">
+                                {% if s.is_template %}
+                                <a href="/web/scenarios/new?template={{ s.slug }}" class="scenario-row-title"
+                                   aria-label="Создать сценарий из шаблона «{{ s.name }}»">{{ s.name }}</a>
+                                {% else %}
+                                <a href="/web/scenarios/{{ s.id }}" class="scenario-row-title"
+                                   aria-label="Открыть сценарий «{{ s.name }}»">{{ s.name }}</a>
+                                {% endif %}
+                                {% if s.description %}
+                                <span class="scenario-row-subtitle">{{ s.description }}</span>
+                                {% endif %}
+                            </div>
+                        </div>
+
+                        <div class="scenario-row-actions">
+                            {% if s.is_template %}
+                                {% if can_create_btn %}
+                                <a href="/web/scenarios/new?template={{ s.slug }}" class="ui-button scenario-row-btn">
+                                    {{ icon('plus') }}<span>Из шаблона</span>
+                                </a>
+                                {% endif %}
+                            {% else %}
+                                {% if can_task_btn and s.is_active %}
+                                <a href="/web/tasks/new?scenario_id={{ s.id }}"
+                                   class="ui-button ui-button-primary scenario-row-btn"
+                                   data-unified-task-editor
+                                   data-unified-task-title="Новая задача">
+                                    {{ icon('zap') }}<span>Создать задачу</span>
+                                </a>
+                                {% endif %}
+
+                                <div class="shell-popover work-picker scenario-actions-picker" data-shell-popover data-popover-select>
+                                    <input type="hidden" value="" data-popover-value>
+                                    <button id="sc-act-{{ s.id }}-trigger" type="button" class="ui-button scenario-row-btn"
+                                            data-popover-trigger aria-expanded="false" aria-controls="sc-act-{{ s.id }}-popover"
+                                            aria-haspopup="listbox" aria-label="Действия со сценарием {{ s.name }}">
+                                        {{ icon('sliders') }}<span>Действия</span>
+                                        <span aria-hidden="true" class="shell-select-chevron"></span>
+                                    </button>
+                                    <div id="sc-act-{{ s.id }}-popover" class="shell-popover-panel" hidden role="listbox" aria-label="Команды сценария">
+                                        <a role="option" href="/web/scenarios/{{ s.id }}" aria-selected="false">
+                                            {{ icon('edit') }}<span>Открыть и изменить</span>
+                                        </a>
+                                        {% if can_create_btn %}
+                                        <form method="post" action="/web/scenarios/{{ s.id }}/duplicate" class="scenario-popover-form">
+                                            <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                            <button type="submit" role="option" aria-selected="false">
+                                                {{ icon('copy') }}<span>Дублировать</span>
+                                            </button>
+                                        </form>
+                                        {% endif %}
+                                        {% if can_view_tasks and s.task_count %}
+                                        <a role="option" href="/web/tasks?scenario_filter={{ s.id }}" aria-selected="false">
+                                            {{ icon('tasks') }}<span>Связанные задачи ({{ s.task_count }})</span>
+                                        </a>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                            {% endif %}
+
+                            <button type="button"
+                                    class="ui-button ui-button-quiet task-hub-expand-btn"
+                                    @click="toggleRow('{{ row_key }}')"
+                                    :aria-expanded="isExpanded('{{ row_key }}')"
+                                    aria-controls="scenario-details-{{ row_key }}"
+                                    title="Подробности сценария">
+                                {{ icon('chevron-down', 'task-hub-expand-icon') }}
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="scenario-details-{{ row_key }}"
+                         class="scenario-row-details"
+                         x-show="isExpanded('{{ row_key }}')"
+                         x-cloak>
+                        {% if s.description %}
+                        <p class="scenario-detail-desc">{{ s.description }}</p>
+                        {% endif %}
+                        <div class="scenario-detail-meta">
+                            {% if s.analysis_types %}
+                            <div class="scenario-detail-block">
+                                <span class="scenario-detail-label">{% if s.task_type == 'social' %}Что анализирует{% else %}Фокус анализа{% endif %}</span>
+                                <div class="scenario-detail-chips">
+                                    {% for tag in s.analysis_types %}
+                                    <span class="scenario-detail-chip">{{ tag }}</span>
+                                    {% endfor %}
+                                </div>
+                            </div>
+                            {% endif %}
+                            {% if s.prompt_variable_labels | default([]) %}
+                            <div class="scenario-detail-block">
+                                <span class="scenario-detail-label">Передаваемые данные</span>
+                                <div class="scenario-detail-chips">
+                                    {% for vlabel in s.prompt_variable_labels %}
+                                    <span class="scenario-detail-chip scenario-detail-chip--var">{{ vlabel }}</span>
+                                    {% endfor %}
+                                </div>
+                            </div>
+                            {% endif %}
+                            {% if s.prompt_excerpt %}
+                            <div class="scenario-detail-block">
+                                <span class="scenario-detail-label">Инструкция агента</span>
+                                <p class="scenario-detail-prompt">{{ s.prompt_excerpt }}</p>
+                            </div>
+                            {% endif %}
+                        </div>
+                    </div>
+                </li>
+                {% endfor %}
+            </ul>
+        </section>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="ui-card p-10 text-center">
+        <p class="text-sm text-slate-600 dark:text-slate-400">Сценариев пока нет.</p>
+        {% if can_create_btn %}
+        <a href="/web/scenarios/new" class="ui-button ui-button-primary mt-3">
+            {{ icon('plus') }}<span>Создать сценарий</span>
+        </a>
+        {% endif %}
+    </div>
     {% endif %}
 </div>
-{% endif %}
+
+{% include "web/_task_editor_dialog.html" %}
 {% endblock %}

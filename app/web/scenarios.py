@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from app.models.analysis.agent_scenario import AgentScenario
 from app.services.ai.scenario_schema import ScenarioSchemaError, validate_scenario_values
-from app.types import ScenarioTaskType, ThinkingEffort
+from app.types import PromptVariable, ScenarioTaskType, ThinkingEffort
 
 from .deps import add_flash, ensure_csrf, guard_web, perms_can, render
 
@@ -145,15 +145,43 @@ async def _scenario_usage_map(
 @router.get("")
 @router.get("/")
 async def scenarios_list(request: Request):
-    """List scenarios grouped flatly by task type; active task counts only for permitted viewers."""
+    """List workspace scenarios and global base templates grouped flatly by task type."""
     from app.services.ai.scenario_builder import ScenarioBuilder
+    from app.services.ai.scenario_capabilities import task_type_focus_catalog
+    from app.services.ai.scenario_templates import load_templates
     from app.types import AnalysisType
 
     tenant_id = request.state.tenant_id
+    perms = getattr(request.state, "web_perms", None)
     can_view_tasks = perms_can(request, "plannertask", "view") or perms_can(request, "agenttask", "view")
+    can_create_task = perms_can(request, "plannertask", "create")
+    can_create = perms_can(request, "agentscenario", "create")
+    is_superuser = bool(perms and getattr(perms, "is_superuser_role", False))
+
     rows = await AgentScenario.objects.filter(tenant_id=tenant_id).order_by(AgentScenario.name, AgentScenario.id)
+    templates = await load_templates()
     usage_map = await _scenario_usage_map(request) if can_view_tasks else {}
     analysis_labels = {item.db_value: item.display_name for item in AnalysisType}
+    focus_catalog = task_type_focus_catalog()
+
+    def _var_labels(keys: list[str]) -> list[str]:
+        labels: list[str] = []
+        for k in keys:
+            member = PromptVariable.get_by_value(k)
+            if member is not None:
+                labels.append(member.label)
+        return labels
+
+    def _focus_labels(tt: str, scope: dict[str, Any] | None) -> list[str]:
+        if tt == "social" or not isinstance(scope, dict):
+            return []
+        raw = scope.get("focus_options") or []
+        by_key = {item["value"]: item["label"] for item in focus_catalog.get(tt, [])}
+        return [by_key[k] for k in raw if k in by_key]
+
+    def _excerpt(text: str | None) -> str:
+        clean = " ".join((text or "").split())
+        return clean if len(clean) <= 180 else clean[:177] + "…"
 
     grouped_items: dict[str, list[dict[str, Any]]] = {tt.value: [] for tt in ScenarioTaskType.ordered()}
     for r in rows:
@@ -164,12 +192,16 @@ async def scenarios_list(request: Request):
         media = set(ScenarioBuilder.media_types_for(list(r.content_types or [])))
         include_media = bool(media - {"text"}) if media else False
         active_tasks = usage_map.get(r.id, [])
+        draft = ScenarioBuilder.draft_from_scenario(r)
         grouped_items[task_type].append(
             {
                 "id": r.id,
+                "slug": None,
+                "is_template": False,
                 "name": r.name,
                 "description": r.description or "",
                 "task_type": task_type,
+                "task_type_label": ScenarioTaskType(task_type).label,
                 "thinking_effort": effort,
                 "thinking_effort_label": ThinkingEffort(effort).label,
                 "is_active": r.is_active,
@@ -178,9 +210,40 @@ async def scenarios_list(request: Request):
                 "analysis_types": (
                     [analysis_labels.get(value, value) for value in (r.analysis_types or [])]
                     if task_type == "social"
-                    else []
+                    else _focus_labels(task_type, r.scope)
                 ),
+                "prompt_variable_labels": _var_labels(draft.prompt_variables),
+                "prompt_excerpt": _excerpt(r.base_prompt),
                 "task_count": len(active_tasks) if can_view_tasks else None,
+            }
+        )
+
+    for tpl in templates:
+        tt = ScenarioTaskType.normalize(tpl.get("task_type"))
+        eff = ThinkingEffort.normalize(tpl.get("thinking_effort"))
+        inc_media = bool(tpl.get("include_media", True))
+        grouped_items[tt].append(
+            {
+                "id": None,
+                "slug": tpl["slug"],
+                "is_template": True,
+                "name": tpl["name"],
+                "description": tpl.get("description") or "",
+                "task_type": tt,
+                "task_type_label": ScenarioTaskType(tt).label,
+                "thinking_effort": eff,
+                "thinking_effort_label": ThinkingEffort(eff).label,
+                "is_active": True,
+                "include_media": inc_media,
+                "media_label": "Текст и медиа" if inc_media else "Только текст",
+                "analysis_types": (
+                    [analysis_labels.get(value, value) for value in (tpl.get("analysis_types") or [])]
+                    if tt == "social"
+                    else _focus_labels(tt, tpl.get("scope"))
+                ),
+                "prompt_variable_labels": _var_labels(tpl.get("prompt_variables") or []),
+                "prompt_excerpt": _excerpt(tpl.get("base_prompt")),
+                "task_count": None,
             }
         )
 
@@ -190,6 +253,8 @@ async def scenarios_list(request: Request):
             "label": tt.label,
             "description": tt.description,
             "count": len(grouped_items[tt.value]),
+            "my_count": sum(1 for item in grouped_items[tt.value] if not item["is_template"]),
+            "template_count": sum(1 for item in grouped_items[tt.value] if item["is_template"]),
             "scenarios": grouped_items[tt.value],
         }
         for tt in ScenarioTaskType.ordered()
@@ -200,8 +265,14 @@ async def scenarios_list(request: Request):
         "web/scenarios.html",
         section="scenarios",
         scenario_groups=scenario_groups,
-        has_scenarios=bool(rows),
+        has_scenarios=bool(rows or templates),
+        my_count=len(rows),
+        templates_count=len(templates),
+        total_count=len(rows) + len(templates),
+        can_create=can_create,
+        can_create_task=can_create_task,
         can_view_tasks=can_view_tasks,
+        is_superuser=is_superuser,
     )
 
 
@@ -291,27 +362,46 @@ async def _load_models_for_request(request: Request, *, wired_model_id: int | No
 
 @router.get("/new")
 async def scenario_new(request: Request):
-    """Start the single-page designer for a new scenario (media ON by default)."""
+    """Start the progressive AI-agent creation wizard (optional ?template=<slug> prefill)."""
     denied = guard_web(request, "agentscenario", "create", back="/scenarios")
     if denied is not None:
         return denied
 
     from app.services.ai import scenario_prefs
     from app.services.ai.scenario_builder import ScenarioBuilder, ScenarioDraft
+    from app.services.ai.scenario_templates import expand_template_async
 
+    template_slug = (request.query_params.get("template") or "").strip().lower()
     actor = _request_memory_actor(request)
-    draft = await scenario_prefs.apply_to_draft(
-        ScenarioDraft(
-            name="",
-            task_type=ScenarioTaskType.SOCIAL.value,
-            thinking_effort=ThinkingEffort.MEDIUM.value,
-            is_active=True,
-            content_types=ScenarioBuilder.content_types_for_media(True),
-        ),
-        actor_user_id=actor[0] if actor else None,
-        is_owner=actor[1] if actor else False,
+    initial_template_slug: str | None = None
+    draft: ScenarioDraft | None = None
+
+    if template_slug:
+        try:
+            draft = await expand_template_async(template_slug)
+            initial_template_slug = template_slug
+        except ValueError:
+            add_flash(request, "warning", f"Шаблон «{template_slug}» не найден — открыт пустой черновик")
+
+    if draft is None:
+        draft = await scenario_prefs.apply_to_draft(
+            ScenarioDraft(
+                name="",
+                task_type=ScenarioTaskType.SOCIAL.value,
+                thinking_effort=ThinkingEffort.MEDIUM.value,
+                is_active=True,
+                content_types=ScenarioBuilder.content_types_for_media(True),
+                scope={"prompt_variables": PromptVariable.default_for_task_type(ScenarioTaskType.SOCIAL.value)},
+            ),
+            actor_user_id=actor[0] if actor else None,
+            is_owner=actor[1] if actor else False,
+        )
+    return await _editor_page(
+        request,
+        draft=draft,
+        create=True,
+        initial_template_slug=initial_template_slug,
     )
-    return await _editor_page(request, draft=draft, create=True)
 
 
 @router.get("/{scenario_id}")
@@ -519,6 +609,25 @@ def _draft_from_form(
     else:
         scope = ScenarioBuilder.sanitize_scope(scope_raw, analysis_types)
 
+    if "prompt_variables_present" in form:
+        selected_prompt_vars = PromptVariable.normalize_list(_getlist("prompt_variables"), task_type=task_type)
+        scope["prompt_variables"] = selected_prompt_vars
+    elif "prompt_variables" in scope:
+        scope["prompt_variables"] = PromptVariable.normalize_list(scope.get("prompt_variables"), task_type=task_type)
+    else:
+        scope["prompt_variables"] = PromptVariable.default_for_task_type(task_type)
+
+    if task_type != "social":
+        from app.services.ai.scenario_capabilities import task_type_focus_catalog
+
+        allowed_focus = {item["value"] for item in task_type_focus_catalog().get(task_type, [])}
+        if "focus_options_present" in form:
+            scope["focus_options"] = [v for v in _getlist("focus_options") if v in allowed_focus]
+        elif isinstance(scope_raw.get("focus_options"), list):
+            scope["focus_options"] = [v for v in scope_raw["focus_options"] if v in allowed_focus]
+    else:
+        scope.pop("focus_options", None)
+
     def _opt_prompt(key: str) -> str | None:
         return (form.get(key) or "").strip() or None
 
@@ -596,13 +705,21 @@ async def _remember_preferences(request: Request, scenario) -> None:
         logger.warning("Could not store scenario preferences", exc_info=True)
 
 
-async def _editor_page(request: Request, *, draft, create: bool, scenario_id: int | None = None):
-    """Render the single-page scenario editor with reactive model filtering & collapsible usage sidebar."""
+async def _editor_page(
+    request: Request,
+    *,
+    draft,
+    create: bool,
+    scenario_id: int | None = None,
+    initial_template_slug: str | None = None,
+):
+    """Render progressive creation wizard (`create=True`) or classic tabbed editor (`create=False`)."""
     from app.core.analysis_constants import ANALYSIS_TYPE_DEFAULTS
     from app.services.ai.scenario_builder import ScenarioBuilder
-    from app.services.ai.scenario_capabilities import social_analysis_catalog
+    from app.services.ai.scenario_capabilities import social_analysis_catalog, task_type_focus_catalog
     from app.services.ai.scenario_models import select_models_for_scenario
     from app.services.ai.scenario_prompt_composer import prompt_specs_for_ui
+    from app.services.ai.scenario_templates import load_templates
     from app.types import AnalysisType
 
     perms = getattr(request.state, "web_perms", None)
@@ -639,6 +756,66 @@ async def _editor_page(request: Request, *, draft, create: bool, scenario_id: in
                 "tasks": active_tasks[:10],
             }
 
+    task_types = [
+        {"value": tt.value, "label": tt.label, "description": tt.description} for tt in ScenarioTaskType.ordered()
+    ]
+    thinking_efforts = [{"value": eff.value, "label": eff.label, "hint": eff.hint} for eff in ThinkingEffort.ordered()]
+    social_catalog = social_analysis_catalog()
+    focus_catalog = task_type_focus_catalog()
+    prompt_specs = prompt_specs_for_ui()
+    base_templates = await load_templates() if create else []
+
+    model_options = [
+        (
+            str(m["id"]),
+            m["name"],
+            f"{m['source_label']} · {m['capability_label']}",
+        )
+        for m in model_selection["models"]
+    ]
+    effort_options = [(eff["value"], eff["label"], eff["hint"]) for eff in thinking_efforts]
+    task_type_options = [(tt["value"], tt["label"], tt["description"]) for tt in task_types]
+
+    editor_config = {
+        "create": create,
+        "scenarioId": scenario_id,
+        "initialTemplateSlug": initial_template_slug or "",
+        "taskType": draft.task_type,
+        "includeMedia": draft.include_media,
+        "selectedModelId": str(initial_selected) if initial_selected else "",
+        "thinkingEffort": draft.thinking_effort,
+        "selectedPromptVariables": draft.prompt_variables,
+        "selectedFocusOptions": draft.focus_options,
+        "selectedAnalysisTypes": list(draft.analysis_types or []),
+        "models": visible_models,
+        "initialLimitationNote": model_selection.get("limitation_note") or "",
+        "promptSpecs": prompt_specs,
+        "taskTypeLabels": {tt["value"]: tt["label"] for tt in task_types},
+        "taskTypeDescriptions": {tt["value"]: tt["description"] for tt in task_types},
+        "effortHints": {eff["value"]: eff["hint"] for eff in thinking_efforts},
+        "effortLabels": {eff["value"]: eff["label"] for eff in thinking_efforts},
+        "socialPlatforms": social_catalog["platforms"],
+        "availableVariables": ScenarioBuilder.base_variables(),
+        "analysisDefaults": ANALYSIS_TYPE_DEFAULTS,
+        "allAnalysisTypes": [at.db_value for at in AnalysisType],
+        "templates": [
+            {
+                "slug": tpl["slug"],
+                "name": tpl["name"],
+                "description": tpl["description"],
+                "task_type": tpl["task_type"],
+                "task_type_label": tpl["task_type_label"],
+                "thinking_effort": tpl["thinking_effort"],
+                "include_media": tpl["include_media"],
+                "analysis_types": tpl["analysis_types"],
+                "prompt_variables": tpl["prompt_variables"],
+                "scope": tpl["scope"],
+                "base_prompt": tpl["base_prompt"],
+            }
+            for tpl in base_templates
+        ],
+    }
+
     return render(
         request,
         "web/scenario_wizard.html",
@@ -646,22 +823,22 @@ async def _editor_page(request: Request, *, draft, create: bool, scenario_id: in
         show_preview_step=perms is not None and perms.is_superuser_role,
         create=create,
         scenario_id=scenario_id,
+        initial_template_slug=initial_template_slug,
         usage=usage,
         draft=draft,
         selected_model_id=initial_selected,
-        task_types=[
-            {"value": tt.value, "label": tt.label, "description": tt.description} for tt in ScenarioTaskType.ordered()
-        ],
-        thinking_efforts=[
-            {"value": eff.value, "label": eff.label, "hint": eff.hint} for eff in ThinkingEffort.ordered()
-        ],
-        social_catalog=social_analysis_catalog(),
-        prompt_specs=prompt_specs_for_ui(),
+        task_types=task_types,
+        task_type_options=task_type_options,
+        thinking_efforts=thinking_efforts,
+        effort_options=effort_options,
+        model_options=model_options,
+        social_catalog=social_catalog,
+        focus_catalog=focus_catalog,
+        prompt_specs=prompt_specs,
+        base_templates=base_templates,
         llm_models=visible_models,
         model_selection=model_selection,
-        available_variables=ScenarioBuilder.base_variables(),
-        analysis_defaults=ANALYSIS_TYPE_DEFAULTS,
-        all_analysis_types=[at.db_value for at in AnalysisType],
+        editor_config=editor_config,
         pretty_json=_pretty_json,
     )
 
@@ -704,6 +881,7 @@ async def scenario_create(
         task_type=draft.task_type,
         user_prompt=raw_prompt,
         analysis_types=draft.analysis_types,
+        focus_options=draft.focus_options,
         include_media=draft.include_media,
         thinking_effort=draft.thinking_effort,
         selected_model_id=draft.llm_model_id,
@@ -740,7 +918,7 @@ async def scenario_create(
         add_flash(request, "error", str(e))
         return RedirectResponse(back, status_code=302)
 
-    if not raw_prompt or "{text}" not in raw_prompt:
+    if not raw_prompt:
         add_flash(request, "info", "Промпт для агента сформирован при сохранении")
     add_flash(request, "success", f"Сценарий «{scenario.name}» создан")
     await _remember_preferences(request, scenario)
@@ -788,12 +966,15 @@ async def scenario_save(
         return RedirectResponse(back, status_code=302)
 
     if draft.task_type == "social":
-        draft.scope = ScenarioBuilder.sanitize_scope(
-            {**(scenario.scope or {}), **draft.scope},
-            draft.analysis_types,
-        )
+        merged_scope = {**(scenario.scope or {}), **draft.scope}
+        merged_scope["prompt_variables"] = draft.prompt_variables
+        merged_scope.pop("focus_options", None)
+        draft.scope = ScenarioBuilder.sanitize_scope(merged_scope, draft.analysis_types)
     else:
-        draft.scope = {}
+        draft.scope = {
+            "prompt_variables": draft.prompt_variables,
+            **({"focus_options": draft.focus_options} if draft.focus_options else {}),
+        }
 
     raw_prompt = (draft.base_prompt or "").strip()
     composed_prompt, _used_llm = await compose_scenario_prompt(
@@ -802,6 +983,7 @@ async def scenario_save(
         task_type=draft.task_type,
         user_prompt=raw_prompt,
         analysis_types=draft.analysis_types,
+        focus_options=draft.focus_options,
         include_media=draft.include_media,
         thinking_effort=draft.thinking_effort,
         selected_model_id=draft.llm_model_id,
@@ -846,7 +1028,7 @@ async def scenario_save(
         image_llm_model_id=scenario.image_llm_model_id,
         video_llm_model_id=scenario.video_llm_model_id,
     )
-    if not raw_prompt or "{text}" not in raw_prompt:
+    if not raw_prompt:
         add_flash(request, "info", "Промпт для агента сформирован при сохранении")
     add_flash(request, "success", f"Сценарий «{draft.name}» сохранён")
     await _remember_preferences(request, scenario)

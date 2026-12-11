@@ -130,7 +130,11 @@ def _unknown_variables(draft: Any) -> list[str]:
 def _prompt_warnings(draft: Any) -> list[str]:
     """Warn on missing task payload placeholder or unknown prompt variables."""
     warnings: list[str] = []
-    if draft.base_prompt and "{payload_instruction}" not in draft.base_prompt:
+    selected_vars = set(getattr(draft, "prompt_variables", []) or [])
+    has_payload_var = "payload_instruction" in selected_vars or (
+        bool(draft.base_prompt) and "{payload_instruction}" in draft.base_prompt
+    )
+    if draft.base_prompt and not has_payload_var:
         warnings.append(
             "Промпт не содержит {payload_instruction}; сценарий не получит конкретные цели и условия из задачи."
         )
@@ -368,7 +372,7 @@ async def scenario_match(
     include_media: Optional[bool] = None,
 ) -> dict[str, Any]:
     from app.models import AgentScenario
-    from app.services.ai.scenario_templates import list_templates
+    from app.services.ai.scenario_templates import load_templates
 
     norm_task_type = ScenarioTaskType.normalize(task_type, default="") if task_type else ""
     tokens = {tok[:5] for tok in re.findall(r"[a-zа-яё0-9]{3,}", (goal or "").casefold())}
@@ -411,13 +415,22 @@ async def scenario_match(
     top_matches = scored[:5]
 
     template_candidates = []
-    for tpl in list_templates():
-        if norm_task_type and tpl["task_type"] != norm_task_type:
-            continue
+    for tpl in await load_templates(task_type=norm_task_type or None):
         haystack = f"{tpl['name']} {tpl['description']} {' '.join(tpl['analysis_types'])}".casefold()
         tpl_tokens = {tok[:5] for tok in re.findall(r"[a-zа-яё0-9]{3,}", haystack)}
         t_score = len(tokens & tpl_tokens) + (1 if norm_task_type and tpl["task_type"] == norm_task_type else 0)
-        template_candidates.append({**tpl, "score": t_score})
+        template_candidates.append(
+            {
+                "key": tpl["key"],
+                "name": tpl["name"],
+                "description": tpl["description"],
+                "task_type": tpl["task_type"],
+                "thinking_effort": tpl["thinking_effort"],
+                "include_media": tpl["include_media"],
+                "analysis_types": tpl["analysis_types"],
+                "score": t_score,
+            }
+        )
     template_candidates.sort(key=lambda item: item["score"], reverse=True)
 
     best_score = top_matches[0]["score"] if top_matches else 0
@@ -445,9 +458,25 @@ async def scenario_match(
     required_permission="analysis.scenario.view",
 )
 async def scenario_templates() -> dict[str, Any]:
-    from app.services.ai.scenario_templates import list_templates
+    from app.services.ai.scenario_templates import load_templates
 
-    return {"templates": list_templates()}
+    items = await load_templates()
+    return {
+        "templates": [
+            {
+                "key": t["key"],
+                "name": t["name"],
+                "description": t["description"],
+                "task_type": t["task_type"],
+                "thinking_effort": t["thinking_effort"],
+                "include_media": t["include_media"],
+                "content_types": t["content_types"],
+                "analysis_types": t["analysis_types"],
+                "prompt_variables": t["prompt_variables"],
+            }
+            for t in items
+        ]
+    }
 
 
 @tool(
@@ -619,12 +648,12 @@ async def scenario_create(
 
     try:
         if template_key:
-            from app.services.ai.scenario_templates import expand_template
+            from app.services.ai.scenario_templates import expand_template_async
 
             tpl_overrides = {k: v for k, v in overrides.items() if k not in {"include_media", "llm_model_id"}}
             if include_media is not None:
                 tpl_overrides["content_types"] = ScenarioBuilder.content_types_for_media(bool(include_media))
-            draft = expand_template(template_key, tpl_overrides)
+            draft = await expand_template_async(template_key, tpl_overrides)
             if llm_model_id is not None:
                 draft.text_llm_model_id = llm_model_id
         else:

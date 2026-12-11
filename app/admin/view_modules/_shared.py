@@ -41,6 +41,7 @@ from app.models import (
     Permission,
     Platform,
     PlatformRole,
+    ScenarioTemplate,
     Source,
     Tenant,
     User,

@@ -144,3 +144,78 @@ def social_analysis_catalog() -> dict[str, Any]:
         },
     ]
     return {"platforms": platforms, "groups": groups}
+
+
+_TASK_TYPE_FOCUS_OPTIONS: dict[str, list[dict[str, str]]] = {
+    "mail": [
+        {
+            "value": "urgent_requests",
+            "label": "Срочные запросы",
+            "hint": "Письма, требующие быстрого ответа или эскалации",
+        },
+        {
+            "value": "commitments",
+            "label": "Договорённости и сроки",
+            "hint": "Обещания, дедлайны и ответственные по переписке",
+        },
+        {
+            "value": "unanswered_questions",
+            "label": "Вопросы без ответа",
+            "hint": "Открытые вопросы клиентов и коллег в цепочках писем",
+        },
+        {
+            "value": "sentiment_tone",
+            "label": "Тон и риски эскалации",
+            "hint": "Недовольство, напряжённые диалоги и спорные ситуации",
+        },
+    ],
+    "documents": [
+        {
+            "value": "key_terms",
+            "label": "Ключевые условия",
+            "hint": "Предмет документа, права и ограничения сторон",
+        },
+        {
+            "value": "amounts_dates",
+            "label": "Суммы и сроки",
+            "hint": "Цифры, платежи, этапы и контрольные даты",
+        },
+        {
+            "value": "risks_discrepancies",
+            "label": "Риски и расхождения",
+            "hint": "Противоречия, штрафы и неоднозначные формулировки",
+        },
+        {
+            "value": "obligations",
+            "label": "Обязательства сторон",
+            "hint": "Кто, что и к какому сроку должен выполнить",
+        },
+    ],
+    "general": [
+        {
+            "value": "key_facts",
+            "label": "Главные факты",
+            "hint": "Суть материалов без лишней воды",
+        },
+        {
+            "value": "action_items",
+            "label": "Следующие шаги",
+            "hint": "Конкретные действия и решения по итогам разбора",
+        },
+        {
+            "value": "risks",
+            "label": "Риски и пробелы",
+            "hint": "Слабые места, нехватка данных и открытые вопросы",
+        },
+        {
+            "value": "summary_table",
+            "label": "Структурированная сводка",
+            "hint": "Группировка выводов по темам и категориям",
+        },
+    ],
+}
+
+
+def task_type_focus_catalog() -> dict[str, list[dict[str, str]]]:
+    """Structured focus options for non-social task types (mail, documents, general)."""
+    return {key: [dict(item) for item in items] for key, items in _TASK_TYPE_FOCUS_OPTIONS.items()}

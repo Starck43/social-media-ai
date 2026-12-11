@@ -133,20 +133,24 @@
                     });
                 }
                 panel.querySelectorAll('[data-theme-choice]').forEach(choice => choice.addEventListener('click', () => closePopover(popover, true)));
-                // Popover-select options (model pickers): write the value into the
-                // hidden input, refresh the trigger label, mark aria-selected.
-                panel.querySelectorAll('[data-popover-option]').forEach(option => option.addEventListener('click', () => {
+                // Popover-select options (model pickers, selectors): delegated on `panel`
+                // so dynamically filtered/rebuilt option lists stay interactive without re-init.
+                panel.addEventListener('click', event => {
+                    const option = event.target.closest?.('[data-popover-option]');
+                    if (!option || !panel.contains(option)) return;
                     const value = option.dataset.popoverOption || '';
                     const hidden = popover.querySelector('[data-popover-value]');
                     if (hidden) {
                         hidden.value = value;
                         hidden.dispatchEvent(new Event('input', { bubbles: true }));
+                        hidden.dispatchEvent(new Event('change', { bubbles: true }));
                     }
                     const label = popover.querySelector('[data-popover-label]');
-                    if (label) label.textContent = option.querySelector('span')?.textContent || value;
+                    const optLabel = option.querySelector('[data-popover-option-label]') || option.querySelector('span');
+                    if (label) label.textContent = optLabel?.textContent || value;
                     panel.querySelectorAll('[data-popover-option]').forEach(other => other.setAttribute('aria-selected', String(other === option)));
                     closePopover(popover, true);
-                }));
+                });
             });
         };
         initPopovers();

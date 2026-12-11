@@ -1,15 +1,16 @@
 from .auth import AdminAuthBackend
 from .setup import setup_admin
 from .views import (
+    AgentScenarioAdmin,
     AIAnalyticsAdmin,
     BotActionAdmin,
-    AgentScenarioAdmin,
     LLMModelAdmin,
     LLMProviderAdmin,
     NotificationAdmin,
     PermissionAdmin,
     PlatformAdmin,
     RoleAdmin,
+    ScenarioTemplateAdmin,
     SourceAdmin,
     UserAdmin,
 )

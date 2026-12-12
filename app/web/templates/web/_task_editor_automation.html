@@ -120,7 +120,19 @@
     <div class="task-editor-inline-actions">
         <a class="task-editor-back-link" href="/settings?tab=connections" target="_blank" rel="noopener">Подключить почту или мессенджер ↗</a>
     </div>
-    <p class="task-editor-meta">Сейчас выполнение использует сохранённую переписку. Уточнить критерии важности можно с агентом.</p>
+    {% set current_mail_scenario_id = ('' if values.get('mail_scenario_id') is none else values.get('mail_scenario_id', '')|string) or (current_scenario_id if task_type == 'mail' else '') %}
+    {% set scenario_task_types = automation.get('scenario_task_types') or {} %}
+    <label class="task-editor-label" for="mail-triage-scenario">Сценарий сортировки по важности (необязательно)
+        <select id="mail-triage-scenario" class="ui-control task-editor-input" name="mail_scenario_id" data-mail-scenario-select>
+            <option value="">Только сгруппировать по отправителям (без триажа)</option>
+            {% for id, name in automation.get('scenarios', []) %}
+            {% if scenario_task_types.get(id|string) == 'mail' or current_mail_scenario_id == id|string %}
+            <option value="{{ id }}" {% if current_mail_scenario_id == id|string %}selected{% endif %}>{{ name }}</option>
+            {% endif %}
+            {% endfor %}
+        </select>
+    </label>
+    <p class="task-editor-meta">При выборе сценария задача добавит шаг триажа переписки по важности; без сценария сохранится группировка по отправителям.</p>
     <footer class="task-editor-footer task-editor-footer--split">
         {{ back_step("type") }}
         <button class="ui-button ui-button-primary" type="submit" name="intent" value="publish">Сохранить</button>

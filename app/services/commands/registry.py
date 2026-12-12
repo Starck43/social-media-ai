@@ -183,6 +183,19 @@ def _build_registry() -> dict[str, CapabilitySpec]:
             audit_approve="comms.commitment_approve",
             audit_execute="comms.commitment_commit",
         ),
+        CapabilitySpec(
+            code="triage.create_task.v1",
+            version=1,
+            domain="comms",
+            risk_class="medium",
+            required_resource="plannertask",
+            required_action=ActionType.CREATE,
+            approval_policy="per_item",
+            kill_switch_key="KILL_TRIAGE_CREATE_TASK",
+            audit_create="comms.triage_task_propose",
+            audit_approve="comms.triage_task_approve",
+            audit_execute="comms.triage_task_commit",
+        ),
     )
     return {spec.code: spec for spec in specs}
 

@@ -41,7 +41,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P4-T01](docs/tasks/p4-t01.md) staging operator-recovery evidence — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Deploy-gated retention rollout — **BLOCKED** · product-owner · — · `P1` · `C3`
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
-- [P22-T25](docs/tasks/p22-t25.md) Make triage a plan step, and let a thread become a task — **IN_PROGRESS** · @Starck43 (remote-lane) · `remote-lane-p22-t25` · `P1` · `C4`
 
 ### Priority P2
 
@@ -54,9 +53,8 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P22-T20](docs/tasks/p22-t20.md) Page older chat messages and saved task conversations — **TODO** · unassigned · `codex resume 01a21254-6a51-7bb1-a259-488699b97b91` · `P2` · `C4`
 - [P22-T21](docs/tasks/p22-t21.md) Budget and compact agent conversation context — **TODO** · unassigned · `codex resume 01a21254-6a51-7bb1-a259-488699b97b91` · `P2` · `C4`
 - [P22-T26](docs/tasks/p22-t26.md) Priority rules: sender standing and deadline pressure — **TODO** · unassigned · — · `P2` · `C3`
-- [P22-T42](docs/tasks/p22-t42.md) Task action menu icons and scenario-aware quick action — **IN_PROGRESS** · OpenCode · `opencode resume ses_db50d9555ffecYYrjFbW31rN1q` · `P3` · `C2`
-- [P22-T69](docs/tasks/p22-t69.md) Scenario-driven triage classification: batched, cost-capped, fallback-safe — **TODO** · unassigned · — · `P2` · `C3`
-- [P22-T70](docs/tasks/p22-t70.md) Scenario-to-task controlled sync (Variant A), task methodology sidebar, inline revision editing & revision rollback — **IN_PROGRESS** · agy · [4ed4eb94](conversation://4ed4eb94-50d2-4031-ac2a-8645d48e97b7) · `P2` · `C4`
+- [P22-T69](docs/tasks/p22-t69.md) Scenario-driven triage classification: batched, cost-capped, fallback-safe — **IN_PROGRESS** · @Starck43 (remote-lane) · `remote-lane-p22-t69` · `P2` · `C3`
+- [P22-T70](docs/tasks/p22-t70.md) Scenario-to-task controlled sync (Variant A), task methodology sidebar, inline revision editing & revision rollback — **IN_PROGRESS** · Codex (resume from Antigravity) · [4ed4eb94](conversation://4ed4eb94-50d2-4031-ac2a-8645d48e97b7) · `P2` · `C4`
 
 Registered tooling follow-ups (not phase work; repo-level hygiene):
 

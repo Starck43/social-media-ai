@@ -4,6 +4,8 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
+__source_only__ = True
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -81,3 +83,42 @@ def test_an_active_run_replaces_the_second_launch_control():
     assert 'data-task-run-status-url="/web/tasks/42/runs/9/status"' in html
     assert "data-task-run-form" not in html
     assert "Выполняется" in html
+
+
+def test_available_delegation_without_scenario_opens_task_chat():
+    html = _render_task_card({**_task(has_scenario=False), "delegable": True})
+    assert "Поручить агенту" in html
+    assert 'data-task-menu-command="delegate"' in html
+    assert 'href="/web/chat?conversation=task:41"' in html
+    assert "data-task-chat-open" in html
+    assert "data-task-run-form" not in html
+
+
+def test_paused_task_after_scenario_deletion_does_not_offer_run():
+    html = _render_task_card(
+        {
+            **_task(has_scenario=False),
+            "status": "paused",
+            "scenario_id": None,
+            "delegable": False,
+            "run_revision": 7,
+        }
+    )
+    assert "Выполнить сейчас" not in html
+    assert "data-task-run-form" not in html
+    assert "data-task-run-editor" not in html
+    assert "Поручить агенту" not in html
+    assert 'data-task-quick-cmd="edit"' in html
+
+
+def test_action_menu_is_a_command_menu_and_uses_soft_repeated_cta():
+    html = _render_task_card(_task(has_scenario=True))
+    assert 'role="menu"' in html
+    assert 'role="menuitem"' in html
+    assert 'aria-haspopup="menu"' in html
+    assert "data-popover-select" not in html
+    assert "data-popover-option" not in html
+    assert "aria-selected" not in html
+    assert "ui-button-soft task-hub-run-btn" in html
+    for command in ("close", "postpone", "edit", "cancel"):
+        assert f'data-task-quick-cmd="{command}"' in html

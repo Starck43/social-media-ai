@@ -72,6 +72,13 @@ from .triage import (
     triage_thread,
     triage_thread_record,
 )
+from .triage_tasks import (
+    TRIAGE_TASK_CAPABILITY,
+    TriageTaskError,
+    TriageTaskService,
+    triage_task_idempotency_key,
+    triage_task_service,
+)
 
 __all__ = [
     "COMMITMENT_CAPABILITY",
@@ -138,4 +145,9 @@ __all__ = [
     "sanitize_untrusted_text",
     "triage_thread",
     "triage_thread_record",
+    "TRIAGE_TASK_CAPABILITY",
+    "TriageTaskError",
+    "TriageTaskService",
+    "triage_task_idempotency_key",
+    "triage_task_service",
 ]

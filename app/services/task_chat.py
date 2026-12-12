@@ -281,6 +281,7 @@ class TaskChatService:
         binding = await _binding_for(task_id)
         return _task_scope(action, binding.session_id if binding is not None else None)
 
+    @with_db_session
     async def list_task_conversations(
         self, *, limit: int = 20, before: int | None = None, session: AsyncSession | None = None
     ) -> list[dict]:

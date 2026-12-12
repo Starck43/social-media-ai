@@ -156,6 +156,45 @@ async def work_task_plan_get(task_id: int, revision: int | None = None) -> dict:
     return await _call(execution_plan_service.get_plan(task_id, revision=revision))
 
 
+async def work_task_revisions(task_id: int, limit: int = 20) -> dict:
+    from app.services.task_execution_plans import execution_plan_service
+
+    revisions = await _call(execution_plan_service.list_revisions(task_id, limit=limit))
+    if _failed(revisions):
+        return revisions
+    drift = await _call(execution_plan_service.get_task_scenario_drift(task_id))
+    return {
+        "task_id": task_id,
+        "revisions": revisions,
+        "drift": None if _failed(drift) else drift,
+    }
+
+
+async def work_task_sync_scenario(task_id: int, expected_version: int | None = None) -> dict:
+    from app.services.task_execution_plans import execution_plan_service
+
+    return await _call(
+        execution_plan_service.sync_task_scenario(
+            task_id,
+            expected_version=expected_version,
+            source="agent",
+        )
+    )
+
+
+async def work_task_rollback_revision(task_id: int, target_revision: int, expected_version: int | None = None) -> dict:
+    from app.services.task_execution_plans import execution_plan_service
+
+    return await _call(
+        execution_plan_service.rollback_revision(
+            task_id,
+            target_revision,
+            expected_version=expected_version,
+            source="agent",
+        )
+    )
+
+
 async def work_task_read_results(
     task_id: int, run_id: int | None = None, limit: int = 20, include_posts: bool = True
 ) -> dict:
@@ -482,6 +521,37 @@ def register_work_task_tools() -> None:
             False,
             {"task_id": integer, "revision": {"type": ["integer", "null"], "minimum": 1}},
             ["task_id"],
+        ),
+        (
+            "work_task_revisions",
+            work_task_revisions,
+            "Показать историю версий плана и методики задачи (источник, изменения, расхождение со сценарием).",
+            READ,
+            False,
+            {"task_id": integer, "limit": {"type": "integer", "minimum": 1, "maximum": 50}},
+            ["task_id"],
+        ),
+        (
+            "work_task_sync_scenario",
+            work_task_sync_scenario,
+            "Обновить методику задачи до актуальной версии привязанного сценария (публикует новую ревизию vN+1).",
+            WRITE,
+            True,
+            {"task_id": integer, "expected_version": {"type": ["integer", "null"], "minimum": 1}},
+            ["task_id"],
+        ),
+        (
+            "work_task_rollback_revision",
+            work_task_rollback_revision,
+            "Неразрушающий откат плана и методики задачи к выбранной ревизии vK (создаёт новую ревизию vN+1).",
+            WRITE,
+            True,
+            {
+                "task_id": integer,
+                "target_revision": integer,
+                "expected_version": {"type": ["integer", "null"], "minimum": 1},
+            },
+            ["task_id", "target_revision"],
         ),
         (
             "work_task_read_results",

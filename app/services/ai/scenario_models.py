@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from app.services.ai.model_suitability import is_classifier_like, never_succeeded
@@ -292,3 +293,112 @@ async def load_workspace_scenario_models(
                 entries[wired.id] = _model_dict(wired, source=src, source_label=lbl)
 
     return list(entries.values())
+
+
+async def is_model_eligible_for_user(
+    session,
+    *,
+    model_id: int | None,
+    user_id: int | None,
+    tenant_plan: str | None = None,
+) -> tuple[bool, str | None]:
+    """Check whether a specific LLMModel is active and accessible to the payer user/plan."""
+    if model_id is None:
+        return True, None
+
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
+
+    from app.models.llm.llm_catalog import PERSONAL_CATALOG_KIND, PLATFORM_CATALOG_KIND, LLMCatalog
+    from app.models.llm.llm_model import LLMModel
+    from app.models.llm.plan_model_grant import PlanModelGrant
+
+    model = await session.scalar(
+        select(LLMModel)
+        .where(LLMModel.id == int(model_id))
+        .options(selectinload(LLMModel.provider))
+        .execution_options(populate_existing=True)
+    )
+    provider = getattr(model, "provider", None) if model is not None else None
+    if model is None or not bool(model.is_active) or provider is None or not bool(provider.is_active):
+        return False, "model_unavailable"
+
+    if model.owner_user_id is not None:
+        if not isinstance(user_id, int) or user_id <= 0:
+            return False, "model_not_accessible_to_payer"
+        if model.owner_user_id != user_id or provider.owner_user_id != user_id:
+            return False, "model_not_accessible_to_payer"
+        catalog_id = getattr(model, "catalog_id", None)
+        if catalog_id is not None:
+            catalog = await session.scalar(select(LLMCatalog).where(LLMCatalog.id == catalog_id))
+            if (
+                catalog is None
+                or not bool(catalog.is_active)
+                or catalog.kind != PERSONAL_CATALOG_KIND
+                or catalog.owner_user_id != user_id
+            ):
+                return False, "model_not_accessible_to_payer"
+        return True, None
+
+    if provider.owner_user_id is not None:
+        return False, "model_unavailable"
+
+    plan_key = str(tenant_plan or "").strip().lower() or None
+    if plan_key in {"starter", "pro", "business"}:
+        has_plan_grants = (
+            await session.scalar(
+                select(PlanModelGrant.id)
+                .where(PlanModelGrant.plan == plan_key, PlanModelGrant.is_active.is_(True))
+                .limit(1)
+            )
+            is not None
+        )
+        if has_plan_grants:
+            granted = (
+                await session.scalar(
+                    select(PlanModelGrant.id)
+                    .join(LLMModel, LLMModel.id == PlanModelGrant.llm_model_id)
+                    .join(LLMCatalog, LLMCatalog.id == LLMModel.catalog_id)
+                    .where(
+                        PlanModelGrant.plan == plan_key,
+                        PlanModelGrant.llm_model_id == model.id,
+                        PlanModelGrant.is_active.is_(True),
+                        LLMCatalog.kind == PLATFORM_CATALOG_KIND,
+                        LLMCatalog.owner_user_id.is_(None),
+                        LLMCatalog.is_active.is_(True),
+                    )
+                    .limit(1)
+                )
+                is not None
+            )
+            if not granted:
+                return False, "model_not_in_plan"
+
+    return True, None
+
+
+async def check_scenario_models_eligible(
+    session,
+    *,
+    model_ids: Iterable[int | None],
+    user_id: int | None,
+    tenant_plan: str | None = None,
+) -> tuple[bool, str | None]:
+    """Verify every distinct non-None model ID is eligible for the payer user/plan."""
+    seen: set[int] = set()
+    for raw_id in model_ids:
+        if raw_id is None:
+            continue
+        mid = int(raw_id)
+        if mid in seen:
+            continue
+        seen.add(mid)
+        ok, reason = await is_model_eligible_for_user(
+            session,
+            model_id=mid,
+            user_id=user_id,
+            tenant_plan=tenant_plan,
+        )
+        if not ok:
+            return False, reason
+    return True, None

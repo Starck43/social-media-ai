@@ -890,6 +890,48 @@
                 </section>
 
                 {% if editable %}
+                {% if canonical_sync_tasks | default([]) %}
+                <section class="ui-card sc-sync-panel" data-scenario-sync-panel>
+                    <input type="hidden" name="sync_apply" :value="syncPanelOpen ? '1' : '0'">
+                    <div class="sc-sync-head">
+                        <label class="sc-check-card sc-sync-master" :class="{ 'is-selected': syncPanelOpen }">
+                            <input type="checkbox" x-model="syncPanelOpen" data-sync-master-toggle>
+                            {{ choice_check() }}
+                            <span class="sc-check-card-body">
+                                <span class="sc-check-card-title">Применить изменения к активным задачам ({{ canonical_sync_tasks | length }})</span>
+                                <span class="sc-check-card-desc">Опубликует новую версию плана для выбранных задач. История прошлых запусков сохранится.</span>
+                            </span>
+                        </label>
+                    </div>
+                    <div class="sc-sync-body" x-show="syncPanelOpen" x-cloak>
+                        <div class="sc-sync-toolbar">
+                            <button type="button" class="ui-pill-btn" @click="toggleSyncAll(true)" data-sync-select-all>Выбрать все</button>
+                            <button type="button" class="ui-pill-btn" @click="toggleSyncAll(false)" data-sync-select-none>Снять все</button>
+                        </div>
+                        <div class="sc-sync-list" role="group" aria-label="Активные задачи для обновления">
+                            {% for t in canonical_sync_tasks %}
+                            <label class="sc-sync-item{% if not t.can_edit %} is-disabled{% endif %}">
+                                <input type="checkbox" name="sync_task_ids" value="{{ t.id }}"
+                                       {% if not t.can_edit %}disabled{% endif %}
+                                       data-sync-task-checkbox="{{ t.id }}">
+                                {{ choice_check() }}
+                                <span class="sc-sync-item-main">
+                                    <span class="sc-sync-item-title">#{{ t.id }} · {{ t.name }}</span>
+                                    <span class="sc-sync-item-meta">
+                                        <span>{{ t.status_label }}</span>
+                                        {% if t.revision %}<span>· v{{ t.revision }}</span>{% endif %}
+                                        {% if not t.can_edit %}<span>· нет прав на изменение</span>{% endif %}
+                                    </span>
+                                </span>
+                                {% if t.is_task_override %}
+                                <span class="task-hub-pill">своя версия</span>
+                                {% endif %}
+                            </label>
+                            {% endfor %}
+                        </div>
+                    </div>
+                </section>
+                {% endif %}
                 <div class="scenario-form-footer">
                     <a href="/web/scenarios" class="ui-button ui-button-quiet">Отмена</a>
                     <button type="submit" class="ui-button ui-button-primary">

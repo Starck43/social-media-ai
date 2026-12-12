@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy import or_, select
 
 from app.core.access_catalog import workspace_grants
 from app.core.database import with_db_session
 from app.core.permissions import get_current_user, has_permission, permission_scope
-from app.core.pii import decrypt_pii, encrypt_pii
+from app.core.pii import PIIError, decrypt_pii, encrypt_pii
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.integrations.catalog import task_capabilities
 from app.integrations.catalog.task_capabilities import (
@@ -118,24 +120,250 @@ async def _active_scenarios(session, identity, plan):
     return rows
 
 
-def _pin_methodology(rows):
+def methodology_snapshot_from_scenario(scenario: AgentScenario) -> dict[str, Any]:
+    """Build a JSON-serializable methodology snapshot from an AgentScenario row."""
+    snapshot = {name: getattr(scenario, name) for name in SCENARIO_FIELDS}
+    strategy = scenario.llm_strategy
+    snapshot["llm_strategy"] = getattr(strategy, "value", strategy)
+    try:
+        snapshot["output_schema"] = compile_scenario_output(scenario).schema
+    except ValueError:
+        raise ExecutionPlanError("invalid_scenario_contract") from None
+    return snapshot
+
+
+def methodology_snapshot_from_draft(
+    draft: Any,
+    *,
+    scenario_id: int,
+    scenario_name: str,
+    task_type: str,
+) -> dict[str, Any]:
+    """Build and validate a methodology snapshot from a ScenarioDraft without mutating DB."""
+    from app.services.ai.scenario_builder import ScenarioBuilder
+    from app.services.ai.scenario_schema import ScenarioSchemaError, validate_scenario_values
+    from app.types import ScenarioTaskType
+
+    normalized_tt = ScenarioTaskType.normalize(task_type)
+    transient = ScenarioBuilder.transient_scenario(draft)
+    transient.id = int(scenario_id)
+    transient.name = scenario_name
+    transient.task_type = normalized_tt
+    try:
+        validate_scenario_values(
+            {
+                "output_schema": None,
+                "analysis_types": transient.analysis_types,
+                "scope": transient.scope,
+            }
+        )
+    except ScenarioSchemaError as error:
+        raise ExecutionPlanError(str(error) or "invalid_scenario_contract") from None
+    return methodology_snapshot_from_scenario(transient)
+
+
+def _normalized_comparable_snapshot(snapshot: dict[str, Any] | None) -> dict[str, Any]:
+    """Project a scenario snapshot into a canonical comparable dict for fingerprints & diffs."""
+    from app.services.ai.scenario_builder import ScenarioBuilder
+    from app.types import ScenarioTaskType, ThinkingEffort
+
+    snap = snapshot if isinstance(snapshot, dict) else {}
+    content_types = [str(x) for x in (snap.get("content_types") or ()) if x]
+    include_media = bool(set(ScenarioBuilder.media_types_for(content_types)) - {"text"})
+    effort = ThinkingEffort.normalize(
+        snap.get("thinking_effort") or ThinkingEffort.from_llm_strategy(snap.get("llm_strategy"))
+    )
+    raw_overrides = snap.get("media_overrides") if isinstance(snap.get("media_overrides"), dict) else {}
+    media_overrides = {str(k): str(v).strip() for k, v in raw_overrides.items() if v is not None and str(v).strip()}
+    text_id = snap.get("text_llm_model_id")
+    image_id = snap.get("image_llm_model_id")
+    video_id = snap.get("video_llm_model_id")
+    return {
+        "task_type": ScenarioTaskType.normalize(snap.get("task_type")),
+        "thinking_effort": effort,
+        "include_media": include_media,
+        "analysis_types": sorted(str(x) for x in (snap.get("analysis_types") or ()) if x),
+        "scope": snap.get("scope") if isinstance(snap.get("scope"), dict) else {},
+        "base_prompt": (snap.get("base_prompt") or "").strip(),
+        "media_overrides": media_overrides,
+        "summary_prompt": (snap.get("summary_prompt") or "").strip(),
+        "max_tokens": snap.get("max_tokens"),
+        "model_id": text_id or image_id or video_id,
+        "text_llm_model_id": text_id,
+        "image_llm_model_id": image_id,
+        "video_llm_model_id": video_id,
+        "llm_strategy": getattr(snap.get("llm_strategy"), "value", snap.get("llm_strategy")),
+    }
+
+
+def methodology_fingerprint(snapshot: dict[str, Any] | None) -> str:
+    """Compute a deterministic SHA-256 fingerprint of a scenario methodology snapshot."""
+    normalized = _normalized_comparable_snapshot(snapshot)
+    encoded = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def diff_methodology_snapshots(old_snap: dict[str, Any] | None, new_snap: dict[str, Any] | None) -> list[str]:
+    """Return ordered human-readable Russian diff tags between two methodology snapshots."""
+    old_n = _normalized_comparable_snapshot(old_snap)
+    new_n = _normalized_comparable_snapshot(new_snap)
+    tags: list[str] = []
+    if (
+        old_n["base_prompt"] != new_n["base_prompt"]
+        or old_n["summary_prompt"] != new_n["summary_prompt"]
+        or old_n["media_overrides"] != new_n["media_overrides"]
+    ):
+        tags.append("промпт")
+    if old_n["analysis_types"] != new_n["analysis_types"] or old_n["scope"] != new_n["scope"]:
+        tags.append("направления")
+    if old_n["include_media"] != new_n["include_media"]:
+        tags.append("медиа")
+    if (
+        old_n["model_id"] != new_n["model_id"]
+        or old_n["text_llm_model_id"] != new_n["text_llm_model_id"]
+        or old_n["image_llm_model_id"] != new_n["image_llm_model_id"]
+        or old_n["video_llm_model_id"] != new_n["video_llm_model_id"]
+    ):
+        tags.append("модель")
+    if old_n["thinking_effort"] != new_n["thinking_effort"]:
+        tags.append("глубина")
+    return tags
+
+
+def _primary_scenario_id_from_plan_dict(plan_dict: dict[str, Any] | None) -> int | None:
+    if not isinstance(plan_dict, dict):
+        return None
+    steps = plan_dict.get("steps") or []
+    sids = [step.get("scenario_id") for step in steps if isinstance(step, dict) and step.get("scenario_id") is not None]
+    if not sids:
+        return None
+    try:
+        return int(sids[-1])
+    except (TypeError, ValueError):
+        return None
+
+
+def diff_revisions(prev_def: dict[str, Any] | None, curr_def: dict[str, Any] | None) -> list[str]:
+    """Summarize differences between two stored TaskPlanRevision definitions in Russian tags."""
+    if not isinstance(curr_def, dict):
+        return []
+    if not isinstance(prev_def, dict):
+        return ["начальная версия"]
+    prev_plan = prev_def.get("plan") if isinstance(prev_def.get("plan"), dict) else {}
+    curr_plan = curr_def.get("plan") if isinstance(curr_def.get("plan"), dict) else {}
+    prev_sid = _primary_scenario_id_from_plan_dict(prev_plan)
+    curr_sid = _primary_scenario_id_from_plan_dict(curr_plan)
+
+    tags: list[str] = []
+    if prev_sid != curr_sid:
+        tags.append("сценарий")
+    elif curr_sid is not None:
+        prev_snap = ((prev_def.get("methodology") or {}).get("scenarios") or {}).get(str(curr_sid))
+        curr_snap = ((curr_def.get("methodology") or {}).get("scenarios") or {}).get(str(curr_sid))
+        tags.extend(diff_methodology_snapshots(prev_snap, curr_snap))
+
+    if prev_plan.get("bindings") != curr_plan.get("bindings") or prev_plan.get("social_plan") != curr_plan.get(
+        "social_plan"
+    ):
+        tags.append("источники")
+    if prev_plan.get("trigger") != curr_plan.get("trigger"):
+        tags.append("расписание")
+    prev_params = [
+        (s.get("operation"), s.get("parameters")) for s in (prev_plan.get("steps") or []) if isinstance(s, dict)
+    ]
+    curr_params = [
+        (s.get("operation"), s.get("parameters")) for s in (curr_plan.get("steps") or []) if isinstance(s, dict)
+    ]
+    if prev_params != curr_params and "сценарий" not in tags:
+        tags.append("параметры сбора")
+    return tags
+
+
+def detect_scenario_drift(
+    definition: dict[str, Any] | None,
+    live_scenarios: dict[int, AgentScenario],
+) -> dict[str, Any] | None:
+    """Compare a task's pinned methodology snapshot against the live AgentScenario."""
+    if not isinstance(definition, dict):
+        return None
+    plan_dict = definition.get("plan") if isinstance(definition.get("plan"), dict) else {}
+    scenario_id = _primary_scenario_id_from_plan_dict(plan_dict)
+    if scenario_id is None:
+        return None
+
+    pinned_snap = ((definition.get("methodology") or {}).get("scenarios") or {}).get(str(scenario_id))
+    meta = definition.get("revision_meta") if isinstance(definition.get("revision_meta"), dict) else {}
+    is_task_override = bool(meta.get("is_task_override") or meta.get("source") == "task_override")
+    live = live_scenarios.get(scenario_id)
+
+    if live is None or not bool(getattr(live, "is_active", False)):
+        return {
+            "scenario_id": scenario_id,
+            "scenario_name": str((pinned_snap or {}).get("name") or (live.name if live is not None else "") or ""),
+            "scenario_exists": live is not None,
+            "scenario_is_active": bool(live and getattr(live, "is_active", False)),
+            "is_task_override": is_task_override,
+            "drifted": False,
+            "show_banner": False,
+            "diff_tags": [],
+            "diff_summary": "",
+            "pinned_fingerprint": methodology_fingerprint(pinned_snap),
+            "live_fingerprint": "",
+        }
+
+    live_snap = methodology_snapshot_from_scenario(live)
+    diff_tags = diff_methodology_snapshots(pinned_snap, live_snap)
+    return {
+        "scenario_id": scenario_id,
+        "scenario_name": str(live.name or ""),
+        "scenario_exists": True,
+        "scenario_is_active": True,
+        "is_task_override": is_task_override,
+        "drifted": bool(diff_tags),
+        "show_banner": bool(diff_tags) and not is_task_override,
+        "diff_tags": diff_tags,
+        "diff_summary": ", ".join(diff_tags),
+        "pinned_fingerprint": methodology_fingerprint(pinned_snap),
+        "live_fingerprint": methodology_fingerprint(live_snap),
+    }
+
+
+def _revision_origin_label(meta: dict[str, Any] | None, revision: int) -> str:
+    if not isinstance(meta, dict):
+        return "правка в задаче"
+    source = str(meta.get("source") or "").strip().lower()
+    if source in {"scenario_sync", "scenario_update"}:
+        return "сценарий"
+    if source == "agent":
+        return "агент"
+    if source == "rollback":
+        rb = meta.get("rolled_back_from")
+        return f"откат к v{rb}" if rb else "откат"
+    if source == "scenario_detach":
+        return "сценарий удалён"
+    return "правка в задаче"
+
+
+def _pin_methodology(rows, *, overrides: dict[int, dict[str, Any]] | None = None):
     snapshots = {}
+    override_map = overrides or {}
     for scenario in rows:
-        snapshot = {name: getattr(scenario, name) for name in SCENARIO_FIELDS}
-        strategy = scenario.llm_strategy
-        snapshot["llm_strategy"] = getattr(strategy, "value", strategy)
-        try:
-            snapshot["output_schema"] = compile_scenario_output(scenario).schema
-        except ValueError:
-            raise ExecutionPlanError("invalid_scenario_contract") from None
-        snapshots[str(scenario.id)] = snapshot
+        if scenario.id in override_map:
+            snapshots[str(scenario.id)] = override_map[scenario.id]
+        else:
+            snapshots[str(scenario.id)] = methodology_snapshot_from_scenario(scenario)
     return {"renderer_version": 1, "scenarios": snapshots}
 
 
-def _revision_definition(plan, scenarios):
+def _revision_definition(
+    plan,
+    scenarios,
+    *,
+    methodology_overrides: dict[int, dict[str, Any]] | None = None,
+):
     data = plan.model_dump(mode="json")
     parse_execution_plan(_encode(data))
-    return _encode({"plan": data, "methodology": _pin_methodology(scenarios)})
+    return _encode({"plan": data, "methodology": _pin_methodology(scenarios, overrides=methodology_overrides)})
 
 
 def validate_authored_parameters(plan):
@@ -419,7 +647,15 @@ class ExecutionPlanService:
 
     @with_db_session
     async def publish(
-        self, task_id: int, expected_version: int, raw_json: str, session=None, *, require_runnable: bool = False
+        self,
+        task_id: int,
+        expected_version: int,
+        raw_json: str,
+        session=None,
+        *,
+        require_runnable: bool = False,
+        methodology_overrides: dict[int, dict[str, Any]] | None = None,
+        revision_meta: dict[str, Any] | None = None,
     ) -> PlanReference:
         identity = await task_service._actor(session, ActionType.UPDATE)
         if not _permits(identity, "plannertask", ActionType.UPDATE):
@@ -438,7 +674,9 @@ class ExecutionPlanService:
         await _validate_resources(session, identity, plan)
         previous = await self._revision(session, task)
         revision = 1 if previous is None else previous.revision + 1
-        definition = json.loads(_revision_definition(plan, rows))
+        definition = json.loads(_revision_definition(plan, rows, methodology_overrides=methodology_overrides))
+        if revision_meta is not None:
+            definition["revision_meta"] = revision_meta
         if require_runnable or plan.pay_with_own_account:
             definition["payer_user_id"] = await validate_plan_payer(session, plan, identity[1])
         encrypted = encrypt_pii(_encode(definition))
@@ -612,6 +850,849 @@ class ExecutionPlanService:
             resources,
             payer,
         )
+
+    @staticmethod
+    async def _align_trigger_for_revision(
+        session,
+        task,
+        *,
+        old_revision: int,
+        new_revision: int,
+        plan: ExecutionPlan,
+        principal_id: int | None,
+    ) -> None:
+        from app.models.planner import TaskTrigger
+
+        trigger = await session.scalar(
+            select(TaskTrigger)
+            .where(TaskTrigger.tenant_id == task.tenant_id, TaskTrigger.task_id == task.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if trigger is None:
+            return
+        if plan.trigger.type == "schedule":
+            if trigger.revision == old_revision or trigger.enabled:
+                trigger.revision = new_revision
+                if plan.trigger.cron:
+                    trigger.cron_expression = plan.trigger.cron
+                if plan.trigger.timezone:
+                    trigger.timezone_name = plan.trigger.timezone
+                if principal_id is not None:
+                    trigger.principal_id = principal_id
+        elif trigger.enabled:
+            trigger.enabled = False
+            trigger.next_due_at = None
+            trigger.revision = new_revision
+
+    @with_db_session
+    async def sync_scenario_to_tasks(
+        self,
+        scenario_id: int,
+        task_ids: list[int] | None = None,
+        *,
+        source: str = "scenario_sync",
+        allow_override_reset: bool = True,
+        session=None,
+    ) -> dict[str, Any]:
+        """Publish a new TaskPlanRevision for selected active tasks using this scenario.
+
+        Respects each task's update permission and payer model eligibility. Never
+        silently degrades a model or fails the whole batch when one task is skipped.
+        """
+        from app.models import Tenant
+        from app.models.planner import Task
+        from app.services.ai.scenario_models import check_scenario_models_eligible
+        from app.services.workspace.task_hub import OPEN_STATUSES
+
+        identity = await task_service._actor(session, ActionType.VIEW)
+        if not _permits(identity, "agentscenario", ActionType.VIEW):
+            raise PermissionError("scenario_view_denied")
+
+        scenario = await session.scalar(
+            select(AgentScenario)
+            .where(
+                AgentScenario.tenant_id == identity[0],
+                AgentScenario.id == int(scenario_id),
+                AgentScenario.is_active.is_(True),
+            )
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        if scenario is None:
+            raise ExecutionPlanError("scenario_unavailable")
+
+        new_snapshot = methodology_snapshot_from_scenario(scenario)
+        tenant_plan = await session.scalar(select(Tenant.plan).where(Tenant.id == identity[0]))
+        actor_user = get_current_user()
+        actor_username = str(getattr(actor_user, "username", "") or "")
+
+        stmt = (
+            select(Task)
+            .where(
+                Task.tenant_id == identity[0],
+                Task.status.in_(OPEN_STATUSES),
+                Task.deleted_at.is_(None),
+            )
+            .order_by(Task.id)
+            .with_for_update()
+        )
+        if task_ids is not None:
+            clean_ids = sorted({int(tid) for tid in task_ids if isinstance(tid, int) and tid > 0})
+            if not clean_ids:
+                return {"scenario_id": int(scenario_id), "synced": [], "skipped": [], "unchanged": []}
+            stmt = stmt.where(Task.id.in_(clean_ids))
+
+        tasks = list((await session.scalars(stmt)).all())
+        can_update_tasks = _permits(identity, "plannertask", ActionType.UPDATE)
+
+        synced: list[dict[str, Any]] = []
+        skipped: list[dict[str, Any]] = []
+        unchanged: list[dict[str, Any]] = []
+
+        for task in tasks:
+            title = (task_service.project(task).title or "").strip() or f"Задача #{task.id}"
+            visible = await session.scalar(
+                select(Task.id).where(
+                    Task.id == task.id,
+                    Task.tenant_id == identity[0],
+                    task_service.visibility(identity[1], identity[2]),
+                )
+            )
+            if visible is None or not can_update_tasks or not await task_service._can_edit(session, task, identity):
+                skipped.append(
+                    {
+                        "task_id": task.id,
+                        "title": title,
+                        "reason": "permission_denied",
+                        "reason_label": "Нет прав на изменение задачи",
+                    }
+                )
+                continue
+
+            stored = await self._revision(session, task)
+            if stored is None:
+                continue
+            try:
+                raw_def = json.loads(decrypt_pii(stored.definition_encrypted))
+                plan = parse_execution_plan(_encode(raw_def["plan"]))
+            except (ExecutionPlanError, PIIError, ValueError, KeyError, TypeError):
+                skipped.append(
+                    {
+                        "task_id": task.id,
+                        "title": title,
+                        "reason": "invalid_execution_plan",
+                        "reason_label": "План задачи не может быть обновлён",
+                    }
+                )
+                continue
+
+            if not any(step.scenario_id == int(scenario_id) for step in plan.steps):
+                continue
+
+            payer_id = (
+                raw_def.get("payer_user_id") or stored.scheduled_principal_id or task.owner_user_id or identity[1]
+            )
+            eligible, reason_code = await check_scenario_models_eligible(
+                session,
+                model_ids=(
+                    scenario.text_llm_model_id,
+                    scenario.image_llm_model_id,
+                    scenario.video_llm_model_id,
+                ),
+                user_id=payer_id,
+                tenant_plan=tenant_plan,
+            )
+            if not eligible:
+                skipped.append(
+                    {
+                        "task_id": task.id,
+                        "title": title,
+                        "reason": reason_code or "model_not_accessible_to_payer",
+                        "reason_label": "Новая модель недоступна плательщику задачи",
+                    }
+                )
+                continue
+
+            old_scenarios = (raw_def.get("methodology") or {}).get("scenarios") or {}
+            old_snap = old_scenarios.get(str(scenario.id))
+            old_meta = raw_def.get("revision_meta") if isinstance(raw_def.get("revision_meta"), dict) else {}
+            was_override = bool(old_meta.get("is_task_override") or old_meta.get("source") == "task_override")
+            diff_tags = diff_methodology_snapshots(old_snap, new_snapshot)
+
+            if not diff_tags and not (allow_override_reset and was_override):
+                unchanged.append({"task_id": task.id, "title": title, "revision": int(stored.revision)})
+                continue
+
+            new_scenarios = dict(old_scenarios)
+            new_scenarios[str(scenario.id)] = new_snapshot
+            new_def: dict[str, Any] = {
+                "plan": raw_def["plan"],
+                "methodology": {"renderer_version": 1, "scenarios": new_scenarios},
+                "revision_meta": {
+                    "source": source,
+                    "is_task_override": False,
+                    "actor_user_id": identity[1],
+                    "actor_username": actor_username,
+                    "scenario_id": int(scenario.id),
+                    "diff_tags": diff_tags,
+                },
+            }
+            if raw_def.get("payer_user_id") is not None:
+                new_def["payer_user_id"] = raw_def["payer_user_id"]
+
+            new_revision = int(stored.revision) + 1
+            encrypted = encrypt_pii(_encode(new_def))
+            async with session.begin_nested():
+                session.add(
+                    TaskPlanRevision(
+                        tenant_id=task.tenant_id,
+                        task_id=task.id,
+                        revision=new_revision,
+                        scheduled_principal_id=(
+                            stored.scheduled_principal_id if plan.trigger.type == "schedule" else None
+                        ),
+                        definition_encrypted=encrypted,
+                    )
+                )
+                await session.flush()
+                session.add_all(
+                    TaskPlanBinding(
+                        tenant_id=task.tenant_id,
+                        task_id=task.id,
+                        revision=new_revision,
+                        name=binding.name,
+                        **_binding_values(binding),
+                    )
+                    for binding in plan.bindings
+                )
+                await self._align_trigger_for_revision(
+                    session,
+                    task,
+                    old_revision=int(stored.revision),
+                    new_revision=new_revision,
+                    plan=plan,
+                    principal_id=stored.scheduled_principal_id,
+                )
+                task.version += 1
+                await session.flush()
+
+            synced.append(
+                {
+                    "task_id": task.id,
+                    "title": title,
+                    "revision": new_revision,
+                    "task_version": task.version,
+                    "diff_tags": diff_tags,
+                }
+            )
+
+        return {
+            "scenario_id": int(scenario_id),
+            "synced": synced,
+            "skipped": skipped,
+            "unchanged": unchanged,
+        }
+
+    @with_db_session
+    async def sync_task_scenario(
+        self,
+        task_id: int,
+        *,
+        expected_version: int | None = None,
+        source: str = "scenario_sync",
+        session=None,
+    ) -> dict[str, Any]:
+        """Sync one task's pinned methodology snapshot to the latest active AgentScenario."""
+        identity = await task_service._actor(session, ActionType.UPDATE)
+        if not _permits(identity, "plannertask", ActionType.UPDATE):
+            raise PermissionError("task_update_denied")
+        if not _permits(identity, "agentscenario", ActionType.VIEW):
+            raise PermissionError("scenario_view_denied")
+        task = await task_service._task(session, task_id, identity, lock=True)
+        if not await task_service._can_edit(session, task, identity):
+            raise PermissionError("task_update_denied")
+        if expected_version is not None:
+            task_service._editable(task, expected_version)
+        elif task.status in {"done", "cancelled"}:
+            raise ExecutionPlanError("plan_revision_unavailable")
+
+        stored = await self._revision(session, task)
+        if stored is None:
+            raise ExecutionPlanError("plan_revision_unavailable")
+        raw_def = json.loads(decrypt_pii(stored.definition_encrypted))
+        scenario_id = _primary_scenario_id_from_plan_dict(raw_def.get("plan"))
+        if scenario_id is None:
+            raise ExecutionPlanError("scenario_unavailable")
+
+        batch = await self.sync_scenario_to_tasks(
+            scenario_id,
+            task_ids=[task.id],
+            source=source,
+            allow_override_reset=True,
+            session=session,
+        )
+        if batch["skipped"]:
+            raise ExecutionPlanError(batch["skipped"][0]["reason"])
+        if batch["synced"]:
+            return {"status": "synced", **batch["synced"][0], "scenario_id": scenario_id}
+        return {
+            "status": "unchanged",
+            "task_id": task.id,
+            "revision": int(stored.revision),
+            "task_version": task.version,
+            "scenario_id": scenario_id,
+            "diff_tags": [],
+        }
+
+    @with_db_session
+    async def save_task_methodology(
+        self,
+        task_id: int,
+        *,
+        draft: Any,
+        save_mode: str = "task_override",
+        expected_version: int | None = None,
+        sync_task_ids: list[int] | None = None,
+        session=None,
+    ) -> dict[str, Any]:
+        """Save inline methodology edits as a task-local revision or base scenario update."""
+        from app.models import Tenant
+        from app.services.ai.scenario_builder import ScenarioBuilder
+        from app.services.ai.scenario_models import check_scenario_models_eligible
+        from app.types import ScenarioTaskType
+
+        if save_mode not in {"task_override", "update_scenario"}:
+            raise ExecutionPlanError("invalid_save_mode")
+
+        identity = await task_service._actor(session, ActionType.UPDATE)
+        if not _permits(identity, "plannertask", ActionType.UPDATE):
+            raise PermissionError("task_update_denied")
+        if not _permits(identity, "agentscenario", ActionType.VIEW):
+            raise PermissionError("scenario_view_denied")
+        if save_mode == "update_scenario" and not _permits(identity, "agentscenario", ActionType.UPDATE):
+            raise PermissionError("scenario_update_denied")
+
+        task = await task_service._task(session, task_id, identity, lock=True)
+        if not await task_service._can_edit(session, task, identity):
+            raise PermissionError("task_update_denied")
+        if expected_version is not None:
+            task_service._editable(task, expected_version)
+        elif task.status in {"done", "cancelled"}:
+            raise ExecutionPlanError("plan_revision_unavailable")
+
+        stored = await self._revision(session, task)
+        if stored is None:
+            raise ExecutionPlanError("plan_revision_unavailable")
+
+        raw_def = json.loads(decrypt_pii(stored.definition_encrypted))
+        plan = parse_execution_plan(_encode(raw_def["plan"]))
+        scenario_id = _primary_scenario_id_from_plan_dict(raw_def.get("plan"))
+        if scenario_id is None:
+            raise ExecutionPlanError("scenario_unavailable")
+
+        old_scenarios = (raw_def.get("methodology") or {}).get("scenarios") or {}
+        old_snap = old_scenarios.get(str(scenario_id)) or {}
+        live_scenario = await session.scalar(
+            select(AgentScenario)
+            .where(AgentScenario.tenant_id == task.tenant_id, AgentScenario.id == scenario_id)
+            .with_for_update()
+        )
+        if save_mode == "update_scenario" and (live_scenario is None or not bool(live_scenario.is_active)):
+            raise ExecutionPlanError("scenario_unavailable")
+
+        locked_tt = ScenarioTaskType.normalize(
+            old_snap.get("task_type") or (live_scenario.task_type if live_scenario is not None else "social")
+        )
+        scenario_name = str(
+            old_snap.get("name") or (live_scenario.name if live_scenario is not None else "") or draft.name or ""
+        )
+        payer_id = raw_def.get("payer_user_id") or stored.scheduled_principal_id or task.owner_user_id or identity[1]
+        tenant_plan = await session.scalar(select(Tenant.plan).where(Tenant.id == task.tenant_id))
+
+        eligible, reason_code = await check_scenario_models_eligible(
+            session,
+            model_ids=(draft.text_llm_model_id, draft.image_llm_model_id, draft.video_llm_model_id),
+            user_id=payer_id,
+            tenant_plan=tenant_plan,
+        )
+        if not eligible:
+            raise ExecutionPlanError(reason_code or "model_not_accessible_to_payer")
+
+        new_snapshot = methodology_snapshot_from_draft(
+            draft,
+            scenario_id=scenario_id,
+            scenario_name=scenario_name,
+            task_type=locked_tt,
+        )
+        diff_tags = diff_methodology_snapshots(old_snap, new_snapshot)
+
+        if save_mode == "update_scenario" and live_scenario is not None:
+            preserved_name = live_scenario.name
+            preserved_desc = live_scenario.description
+            preserved_active = live_scenario.is_active
+            preserved_default = live_scenario.is_default
+            preserved_max_tokens = live_scenario.max_tokens
+            draft.task_type = locked_tt
+            ScenarioBuilder.apply_draft(live_scenario, draft)
+            live_scenario.name = preserved_name
+            live_scenario.description = preserved_desc
+            live_scenario.task_type = locked_tt
+            live_scenario.is_active = preserved_active
+            live_scenario.is_default = preserved_default
+            live_scenario.max_tokens = preserved_max_tokens
+            await session.flush()
+
+        actor_user = get_current_user()
+        actor_username = str(getattr(actor_user, "username", "") or "")
+        is_override = save_mode == "task_override"
+        source = "task_override" if is_override else "scenario_update"
+
+        new_scenarios = dict(old_scenarios)
+        new_scenarios[str(scenario_id)] = new_snapshot
+        new_def: dict[str, Any] = {
+            "plan": raw_def["plan"],
+            "methodology": {"renderer_version": 1, "scenarios": new_scenarios},
+            "revision_meta": {
+                "source": source,
+                "is_task_override": is_override,
+                "actor_user_id": identity[1],
+                "actor_username": actor_username,
+                "scenario_id": scenario_id,
+                "diff_tags": diff_tags,
+            },
+        }
+        if raw_def.get("payer_user_id") is not None:
+            new_def["payer_user_id"] = raw_def["payer_user_id"]
+
+        new_revision = int(stored.revision) + 1
+        encrypted = encrypt_pii(_encode(new_def))
+        async with session.begin_nested():
+            session.add(
+                TaskPlanRevision(
+                    tenant_id=task.tenant_id,
+                    task_id=task.id,
+                    revision=new_revision,
+                    scheduled_principal_id=(stored.scheduled_principal_id if plan.trigger.type == "schedule" else None),
+                    definition_encrypted=encrypted,
+                )
+            )
+            await session.flush()
+            session.add_all(
+                TaskPlanBinding(
+                    tenant_id=task.tenant_id,
+                    task_id=task.id,
+                    revision=new_revision,
+                    name=binding.name,
+                    **_binding_values(binding),
+                )
+                for binding in plan.bindings
+            )
+            await self._align_trigger_for_revision(
+                session,
+                task,
+                old_revision=int(stored.revision),
+                new_revision=new_revision,
+                plan=plan,
+                principal_id=stored.scheduled_principal_id,
+            )
+            task.version += 1
+            await session.flush()
+
+        other_sync: dict[str, Any] | None = None
+        if save_mode == "update_scenario" and sync_task_ids:
+            other_ids = [int(tid) for tid in sync_task_ids if isinstance(tid, int) and tid > 0 and tid != task.id]
+            if other_ids:
+                other_sync = await self.sync_scenario_to_tasks(
+                    scenario_id,
+                    task_ids=other_ids,
+                    source="scenario_sync",
+                    session=session,
+                )
+
+        return {
+            "task_id": task.id,
+            "revision": new_revision,
+            "task_version": task.version,
+            "scenario_id": scenario_id,
+            "save_mode": save_mode,
+            "is_task_override": is_override,
+            "diff_tags": diff_tags,
+            "other_sync": other_sync,
+        }
+
+    @with_db_session
+    async def save_override_as_new_scenario(
+        self,
+        task_id: int,
+        *,
+        name: str | None = None,
+        expected_version: int | None = None,
+        session=None,
+    ) -> dict[str, Any]:
+        """Promote a task-local methodology snapshot into a new reusable AgentScenario."""
+        from app.services.ai.scenario import next_copy_name, scenario_service
+        from app.types import ScenarioTaskType, ThinkingEffort
+
+        identity = await task_service._actor(session, ActionType.UPDATE)
+        if not _permits(identity, "plannertask", ActionType.UPDATE):
+            raise PermissionError("task_update_denied")
+        if not _permits(identity, "agentscenario", ActionType.VIEW):
+            raise PermissionError("scenario_view_denied")
+        if not _permits(identity, "agentscenario", ActionType.CREATE):
+            raise PermissionError("scenario_create_denied")
+
+        task = await task_service._task(session, task_id, identity, lock=True)
+        if not await task_service._can_edit(session, task, identity):
+            raise PermissionError("task_update_denied")
+        if expected_version is not None:
+            task_service._editable(task, expected_version)
+        elif task.status in {"done", "cancelled"}:
+            raise ExecutionPlanError("plan_revision_unavailable")
+
+        stored = await self._revision(session, task)
+        if stored is None:
+            raise ExecutionPlanError("plan_revision_unavailable")
+
+        raw_def = json.loads(decrypt_pii(stored.definition_encrypted))
+        plan_dict = dict(raw_def["plan"])
+        old_sid = _primary_scenario_id_from_plan_dict(plan_dict)
+        if old_sid is None:
+            raise ExecutionPlanError("scenario_unavailable")
+
+        old_snap = ((raw_def.get("methodology") or {}).get("scenarios") or {}).get(str(old_sid))
+        if not isinstance(old_snap, dict):
+            raise ExecutionPlanError("scenario_unavailable")
+
+        existing_names = list(
+            (await session.scalars(select(AgentScenario.name).where(AgentScenario.tenant_id == task.tenant_id))).all()
+        )
+        clean_name = (name or "").strip()[:255]
+        if not clean_name:
+            base_name = str(old_snap.get("name") or f"Сценарий задачи #{task.id}")
+            clean_name = next_copy_name(base_name, existing_names)
+
+        new_scenario = await scenario_service.create_scenario(
+            name=clean_name,
+            description=None,
+            task_type=ScenarioTaskType.normalize(old_snap.get("task_type")),
+            thinking_effort=ThinkingEffort.normalize(
+                old_snap.get("thinking_effort") or ThinkingEffort.from_llm_strategy(old_snap.get("llm_strategy"))
+            ),
+            analysis_types=list(old_snap.get("analysis_types") or []),
+            content_types=list(old_snap.get("content_types") or []),
+            scope=dict(old_snap.get("scope") or {}),
+            base_prompt=old_snap.get("base_prompt"),
+            media_overrides=dict(old_snap.get("media_overrides") or {}),
+            summary_prompt=old_snap.get("summary_prompt"),
+            max_tokens=old_snap.get("max_tokens"),
+            output_schema=old_snap.get("output_schema"),
+            is_active=True,
+            is_default=False,
+            llm_strategy=old_snap.get("llm_strategy"),
+            text_llm_model_id=old_snap.get("text_llm_model_id"),
+            image_llm_model_id=old_snap.get("image_llm_model_id"),
+            video_llm_model_id=old_snap.get("video_llm_model_id"),
+            tenant_id=task.tenant_id,
+            session=session,
+        )
+
+        new_steps = []
+        for step in plan_dict.get("steps") or []:
+            if isinstance(step, dict) and step.get("scenario_id") == old_sid:
+                updated_step = dict(step)
+                updated_step["scenario_id"] = new_scenario.id
+                new_steps.append(updated_step)
+            else:
+                new_steps.append(step)
+        plan_dict["steps"] = new_steps
+        if isinstance(plan_dict.get("social_plan"), dict) and plan_dict["social_plan"].get("scenario_id") == old_sid:
+            sp = dict(plan_dict["social_plan"])
+            sp["scenario_id"] = new_scenario.id
+            plan_dict["social_plan"] = sp
+
+        plan = parse_execution_plan(_encode(plan_dict))
+        new_scenarios = dict((raw_def.get("methodology") or {}).get("scenarios") or {})
+        if not any(isinstance(s, dict) and s.get("scenario_id") == old_sid for s in plan_dict.get("steps") or []):
+            new_scenarios.pop(str(old_sid), None)
+        new_scenarios[str(new_scenario.id)] = methodology_snapshot_from_scenario(new_scenario)
+
+        actor_user = get_current_user()
+        actor_username = str(getattr(actor_user, "username", "") or "")
+        new_def: dict[str, Any] = {
+            "plan": plan.model_dump(mode="json"),
+            "methodology": {"renderer_version": 1, "scenarios": new_scenarios},
+            "revision_meta": {
+                "source": "plan_edit",
+                "is_task_override": False,
+                "actor_user_id": identity[1],
+                "actor_username": actor_username,
+                "scenario_id": new_scenario.id,
+                "diff_tags": ["сценарий"],
+            },
+        }
+        if raw_def.get("payer_user_id") is not None:
+            new_def["payer_user_id"] = raw_def["payer_user_id"]
+
+        new_revision = int(stored.revision) + 1
+        encrypted = encrypt_pii(_encode(new_def))
+        async with session.begin_nested():
+            session.add(
+                TaskPlanRevision(
+                    tenant_id=task.tenant_id,
+                    task_id=task.id,
+                    revision=new_revision,
+                    scheduled_principal_id=(stored.scheduled_principal_id if plan.trigger.type == "schedule" else None),
+                    definition_encrypted=encrypted,
+                )
+            )
+            await session.flush()
+            session.add_all(
+                TaskPlanBinding(
+                    tenant_id=task.tenant_id,
+                    task_id=task.id,
+                    revision=new_revision,
+                    name=binding.name,
+                    **_binding_values(binding),
+                )
+                for binding in plan.bindings
+            )
+            await self._align_trigger_for_revision(
+                session,
+                task,
+                old_revision=int(stored.revision),
+                new_revision=new_revision,
+                plan=plan,
+                principal_id=stored.scheduled_principal_id,
+            )
+            task.version += 1
+            await session.flush()
+
+        return {
+            "task_id": task.id,
+            "revision": new_revision,
+            "task_version": task.version,
+            "scenario_id": new_scenario.id,
+            "scenario_name": new_scenario.name,
+        }
+
+    @with_db_session
+    async def list_revisions(self, task_id: int, *, limit: int = 20, session=None) -> list[dict[str, Any]]:
+        """List recent TaskPlanRevisions with origin labels and concise diff tags."""
+        identity = await task_service._actor(session, ActionType.VIEW)
+        task = await task_service._task(session, task_id, identity)
+        bounded_limit = max(1, min(50, int(limit)))
+        rows = list(
+            (
+                await session.scalars(
+                    select(TaskPlanRevision)
+                    .where(TaskPlanRevision.tenant_id == task.tenant_id, TaskPlanRevision.task_id == task.id)
+                    .order_by(TaskPlanRevision.revision.desc())
+                    .limit(bounded_limit + 1)
+                )
+            ).all()
+        )
+        if not rows:
+            return []
+
+        may_view_sc = _permits(identity, "agentscenario", ActionType.VIEW)
+        decoded: list[tuple[TaskPlanRevision, dict[str, Any] | None]] = []
+        for row in rows:
+            try:
+                decoded.append((row, json.loads(decrypt_pii(row.definition_encrypted))))
+            except (PIIError, ValueError, TypeError):
+                decoded.append((row, None))
+
+        items: list[dict[str, Any]] = []
+        for idx, (row, curr_def) in enumerate(decoded[:bounded_limit]):
+            prev_def = decoded[idx + 1][1] if idx + 1 < len(decoded) else None
+            meta = (curr_def.get("revision_meta") if isinstance(curr_def, dict) else None) or {}
+            if not isinstance(meta, dict):
+                meta = {}
+            diff_tags = list(meta.get("diff_tags") or [])
+            if not diff_tags and curr_def is not None:
+                diff_tags = diff_revisions(prev_def, curr_def)
+
+            scenario_name = ""
+            thinking_effort = ""
+            if may_view_sc and isinstance(curr_def, dict):
+                sid = _primary_scenario_id_from_plan_dict(curr_def.get("plan"))
+                if sid is not None:
+                    snap = ((curr_def.get("methodology") or {}).get("scenarios") or {}).get(str(sid)) or {}
+                    scenario_name = str(snap.get("name") or "")
+                    thinking_effort = str(snap.get("thinking_effort") or "")
+            else:
+                diff_tags = [t for t in diff_tags if t not in {"промпт", "направления", "медиа", "модель", "глубина"}]
+
+            created_at = getattr(row, "created_at", None)
+            items.append(
+                {
+                    "revision": int(row.revision),
+                    "created_at": created_at.isoformat() if created_at is not None else None,
+                    "is_current": idx == 0,
+                    "source": str(meta.get("source") or ""),
+                    "origin_label": _revision_origin_label(meta, int(row.revision)),
+                    "actor_username": str(meta.get("actor_username") or ""),
+                    "is_task_override": bool(meta.get("is_task_override") or meta.get("source") == "task_override"),
+                    "rolled_back_from": meta.get("rolled_back_from"),
+                    "diff_tags": diff_tags,
+                    "scenario_name": scenario_name,
+                    "thinking_effort": thinking_effort,
+                }
+            )
+        return items
+
+    @with_db_session
+    async def get_task_scenario_drift(self, task_id: int, *, session=None) -> dict[str, Any] | None:
+        """Inspect whether the task's latest revision drifted from its live AgentScenario."""
+        identity = await task_service._actor(session, ActionType.VIEW)
+        task = await task_service._task(session, task_id, identity)
+        if not _permits(identity, "agentscenario", ActionType.VIEW):
+            return None
+        stored = await self._revision(session, task)
+        if stored is None:
+            return None
+        try:
+            raw_def = json.loads(decrypt_pii(stored.definition_encrypted))
+        except (PIIError, ValueError, TypeError):
+            return None
+        sid = _primary_scenario_id_from_plan_dict(raw_def.get("plan"))
+        if sid is None:
+            return None
+        live = await session.scalar(
+            select(AgentScenario).where(AgentScenario.tenant_id == task.tenant_id, AgentScenario.id == sid)
+        )
+        return detect_scenario_drift(raw_def, {sid: live} if live is not None else {})
+
+    @with_db_session
+    async def rollback_revision(
+        self,
+        task_id: int,
+        target_revision: int,
+        *,
+        expected_version: int | None = None,
+        source: str = "rollback",
+        session=None,
+    ) -> dict[str, Any]:
+        """Append a new TaskPlanRevision (vN+1) restoring target_revision (vK) without mutating history."""
+        from app.models import Tenant
+        from app.services.ai.scenario_models import check_scenario_models_eligible
+
+        if type(target_revision) is not int or target_revision <= 0:
+            raise ExecutionPlanError("invalid_plan_revision")
+
+        identity = await task_service._actor(session, ActionType.UPDATE)
+        if not _permits(identity, "plannertask", ActionType.UPDATE):
+            raise PermissionError("task_update_denied")
+        task = await task_service._task(session, task_id, identity, lock=True)
+        if not await task_service._can_edit(session, task, identity):
+            raise PermissionError("task_update_denied")
+        if expected_version is not None:
+            task_service._editable(task, expected_version)
+        elif task.status in {"done", "cancelled"}:
+            raise ExecutionPlanError("plan_revision_unavailable")
+
+        latest = await self._revision(session, task)
+        target = await self._revision(session, task, target_revision)
+        if latest is None or target is None or int(target.revision) == int(latest.revision):
+            raise ExecutionPlanError("plan_revision_unavailable")
+
+        latest_def = json.loads(decrypt_pii(latest.definition_encrypted))
+        target_def = json.loads(decrypt_pii(target.definition_encrypted))
+        target_plan = parse_execution_plan(_encode(target_def["plan"]))
+
+        await _active_scenarios(session, identity, target_plan)
+        await _validate_resources(session, identity, target_plan)
+
+        payer_id = target_def.get("payer_user_id")
+        if any(OPERATIONS[step.operation].llm for step in target_plan.steps) and not target_plan.dry_run:
+            if target_plan.pay_with_own_account or payer_id is not None:
+                payer_id = await validate_plan_payer(session, target_plan, identity[1])
+            tenant_plan = await session.scalar(select(Tenant.plan).where(Tenant.id == task.tenant_id))
+            scenarios_map = (target_def.get("methodology") or {}).get("scenarios") or {}
+            model_ids: list[int | None] = []
+            for snap in scenarios_map.values():
+                if isinstance(snap, dict):
+                    model_ids.extend(
+                        [
+                            snap.get("text_llm_model_id"),
+                            snap.get("image_llm_model_id"),
+                            snap.get("video_llm_model_id"),
+                        ]
+                    )
+            eligible, reason_code = await check_scenario_models_eligible(
+                session,
+                model_ids=model_ids,
+                user_id=payer_id or identity[1],
+                tenant_plan=tenant_plan,
+            )
+            if not eligible:
+                raise ExecutionPlanError(reason_code or "model_not_accessible_to_payer")
+
+        target_meta = target_def.get("revision_meta") if isinstance(target_def.get("revision_meta"), dict) else {}
+        actor_user = get_current_user()
+        actor_username = str(getattr(actor_user, "username", "") or "")
+        primary_sid = _primary_scenario_id_from_plan_dict(target_def.get("plan"))
+
+        new_def: dict[str, Any] = {
+            "plan": target_def["plan"],
+            "methodology": target_def.get("methodology") or {"renderer_version": 1, "scenarios": {}},
+            "revision_meta": {
+                "source": source,
+                "rolled_back_from": int(target.revision),
+                "is_task_override": bool(
+                    target_meta.get("is_task_override") or target_meta.get("source") == "task_override"
+                ),
+                "actor_user_id": identity[1],
+                "actor_username": actor_username,
+                "scenario_id": primary_sid,
+                "diff_tags": diff_revisions(latest_def, target_def),
+            },
+        }
+        if payer_id is not None:
+            new_def["payer_user_id"] = payer_id
+
+        new_revision = int(latest.revision) + 1
+        principal_id = identity[1] if target_plan.trigger.type == "schedule" else None
+        encrypted = encrypt_pii(_encode(new_def))
+        async with session.begin_nested():
+            session.add(
+                TaskPlanRevision(
+                    tenant_id=task.tenant_id,
+                    task_id=task.id,
+                    revision=new_revision,
+                    scheduled_principal_id=principal_id,
+                    definition_encrypted=encrypted,
+                )
+            )
+            await session.flush()
+            session.add_all(
+                TaskPlanBinding(
+                    tenant_id=task.tenant_id,
+                    task_id=task.id,
+                    revision=new_revision,
+                    name=binding.name,
+                    **_binding_values(binding),
+                )
+                for binding in target_plan.bindings
+            )
+            await self._align_trigger_for_revision(
+                session,
+                task,
+                old_revision=int(latest.revision),
+                new_revision=new_revision,
+                plan=target_plan,
+                principal_id=principal_id,
+            )
+            task.version += 1
+            await session.flush()
+
+        return {
+            "task_id": task.id,
+            "revision": new_revision,
+            "rolled_back_from": int(target.revision),
+            "task_version": task.version,
+        }
 
 
 execution_plan_service = ExecutionPlanService()

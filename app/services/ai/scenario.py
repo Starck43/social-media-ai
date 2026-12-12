@@ -277,6 +277,7 @@ class ScenarioService:
         image_llm_model_id: Optional[int] = None,
         video_llm_model_id: Optional[int] = None,
         tenant_id: Optional[int] = None,
+        session: Any = None,
     ) -> AgentScenario:
         """
         Create a new agent scenario.
@@ -332,6 +333,7 @@ class ScenarioService:
             text_llm_model_id=text_llm_model_id,
             image_llm_model_id=image_llm_model_id,
             video_llm_model_id=video_llm_model_id,
+            **({"session": session} if session is not None else {}),
         )
 
         logger.info(

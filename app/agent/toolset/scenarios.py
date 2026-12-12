@@ -1034,3 +1034,41 @@ async def scenario_delete(id: int) -> dict[str, Any]:
         "tasks_paused": result["total_paused"],
         "tasks_left_without_scenario": result["paused_tasks"] + result["detached_legacy_tasks"],
     }
+
+
+@tool(
+    name="scenario_sync_tasks",
+    description=(
+        "Синхронизировать актуальную версию сценария с выбранными (или всеми) активными каноническими задачами. "
+        "Публикует новую ревизию vN+1 для доступных задач, пропуская задачи без прав или без доступа к модели. "
+        "Требует подтверждения."
+    ),
+    confirm=True,
+    required_permission="planner.task.update",
+    parameters={
+        "type": "object",
+        "properties": {
+            "scenario_id": {"type": "integer", "minimum": 1, "description": "ID сценария"},
+            "task_ids": {
+                "type": ["array", "null"],
+                "items": {"type": "integer", "minimum": 1},
+                "description": "Опциональный список ID задач (если не указан — все активные задачи со сценарием)",
+            },
+        },
+        "required": ["scenario_id"],
+    },
+)
+async def scenario_sync_tasks(scenario_id: int, task_ids: Optional[list[int]] = None) -> dict[str, Any]:
+    from app.services.execution_plan_contracts import ExecutionPlanError
+    from app.services.task_execution_plans import execution_plan_service
+
+    try:
+        return await execution_plan_service.sync_scenario_to_tasks(
+            int(scenario_id),
+            task_ids=task_ids,
+            source="agent",
+        )
+    except PermissionError as err:
+        return {"error": str(err)}
+    except ExecutionPlanError as err:
+        return {"error": str(err)}

@@ -1089,18 +1089,48 @@ async def save_inline_plan_if_changed(session, task_id: int, form) -> bool:
     if stored is None:
         return False
     await save_subscription(session, task.id, form)
-    current_raw = json.dumps(json.loads(decrypt_pii(stored.definition_encrypted))["plan"], sort_keys=True)
+    old_def = json.loads(decrypt_pii(stored.definition_encrypted))
+    current_raw = json.dumps(old_def["plan"], sort_keys=True)
     plan, _ = await (
         mail_plan(session, identity, form) if form.get("task_type") == "mail" else social_plan(session, identity, form)
     )
     new_raw = json.dumps(plan, sort_keys=True)
-    if parse_execution_plan(new_raw) == parse_execution_plan(current_raw):
+    old_parsed = parse_execution_plan(current_raw)
+    new_parsed = parse_execution_plan(new_raw)
+    if new_parsed == old_parsed:
         return False
+
+    old_meta = old_def.get("revision_meta") if isinstance(old_def.get("revision_meta"), dict) else {}
+    old_sids = [step.scenario_id for step in old_parsed.steps if step.scenario_id is not None]
+    new_sids = [step.scenario_id for step in new_parsed.steps if step.scenario_id is not None]
+    actor_user = get_current_user()
+    actor_username = str(getattr(actor_user, "username", "") or "")
+    methodology_overrides = None
+    revision_meta: dict = {
+        "source": "plan_edit",
+        "is_task_override": False,
+        "actor_user_id": identity[1],
+        "actor_username": actor_username,
+    }
+    if old_meta.get("is_task_override") and old_sids and old_sids == new_sids:
+        old_scenarios = (old_def.get("methodology") or {}).get("scenarios") or {}
+        sid = int(old_sids[-1])
+        if str(sid) in old_scenarios:
+            methodology_overrides = {sid: old_scenarios[str(sid)]}
+            revision_meta["is_task_override"] = True
+            revision_meta["source"] = "task_override"
+
     preview = await execution_plan_service.preview(task.id, new_raw, session=session)
     if not preview["runnable"]:
         raise ExecutionPlanError(preview["unavailable_reasons"][0])
     published = await execution_plan_service.publish(
-        task.id, task.version, new_raw, session=session, require_runnable=True
+        task.id,
+        task.version,
+        new_raw,
+        session=session,
+        require_runnable=True,
+        methodology_overrides=methodology_overrides,
+        revision_meta=revision_meta,
     )
     await task_trigger_service.configure(
         task.id,

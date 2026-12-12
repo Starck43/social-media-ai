@@ -1,0 +1,364 @@
+{% from "web/_icons.html" import icon %}
+{% from "web/_pickers.html" import popover_select %}
+{% set mp = methodology_panel %}
+{% set _draft = mp.draft %}
+{% set _vs = mp.visual_scope %}
+{% set _vmeta = mp.visual_scope_meta %}
+{% set _effort_labels = {'low': 'Быстрый', 'medium': 'Сбалансированный', 'high': 'Глубокий'} %}
+{% set _effort_index = {'low': 0, 'medium': 1, 'high': 2}.get(_draft.thinking_effort, 1) %}
+{% set _tox_labels = {'low': 'Чувствительный', 'medium': 'Сбалансированный', 'high': 'Только критичная'} %}
+{% set _tox_index = {'low': 0, 'medium': 1, 'high': 2}.get(_vs.toxicity_level, 1) %}
+
+<aside id="task-methodology-sidebar"
+       class="task-methodology-panel"
+       data-methodology-sidebar
+       aria-labelledby="task-methodology-title">
+    <div class="task-methodology-head">
+        <div class="min-w-0">
+            <div class="task-methodology-title-row">
+                <h2 id="task-methodology-title">Методика</h2>
+                <div class="shell-popover task-rev-switcher" data-shell-popover data-revision-switcher>
+                    <button type="button"
+                            class="ui-pill-btn task-rev-trigger"
+                            data-popover-trigger
+                            aria-expanded="false"
+                            aria-controls="task-rev-menu-{{ task.id }}"
+                            aria-haspopup="menu"
+                            data-revision-trigger>
+                        <span>Версия v{{ mp.current_revision }}</span>
+                        <span aria-hidden="true">▾</span>
+                    </button>
+                    <div id="task-rev-menu-{{ task.id }}"
+                         class="shell-popover-panel task-rev-menu"
+                         hidden
+                         role="menu"
+                         aria-label="История версий методики">
+                        <div class="task-rev-menu-head">История версий</div>
+                        {% for rev in mp.revisions %}
+                        <div class="task-rev-item{% if rev.is_current %} is-current{% endif %}" role="none" data-revision-item="{{ rev.revision }}">
+                            <div class="task-rev-item-top">
+                                <span class="task-rev-num">v{{ rev.revision }}</span>
+                                <span class="task-hub-pill task-rev-origin">{{ rev.origin_label }}</span>
+                                {% if rev.is_current %}
+                                <span class="task-hub-pill task-hub-status--in_progress">активна</span>
+                                {% endif %}
+                            </div>
+                            <div class="task-rev-item-meta">
+                                {% if rev.created_at %}
+                                <span>{{ rev.created_at[:16] | replace('T', ' ') }}</span>
+                                {% endif %}
+                                {% if rev.actor_username %}
+                                <span>· {{ rev.actor_username }}</span>
+                                {% endif %}
+                            </div>
+                            {% if rev.diff_tags %}
+                            <div class="task-rev-tags">
+                                {% for tag in rev.diff_tags %}
+                                <span class="task-rev-tag">{{ tag }}</span>
+                                {% endfor %}
+                            </div>
+                            {% endif %}
+                            {% if editable and not rev.is_current %}
+                            <form method="post"
+                                  action="/web/tasks/{{ task.id }}/revisions/{{ rev.revision }}/rollback{{ _emb_q }}"
+                                  class="task-rev-rollback-form"
+                                  data-confirm="Будет создана новая версия v{{ mp.current_revision + 1 }} с настройками из v{{ rev.revision }}. История прежних версий и запусков сохранится."
+                                  data-confirm-title="Вернуться к версии v{{ rev.revision }}?"
+                                  data-confirm-label="Вернуться к версии v{{ rev.revision }}">
+                                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                <input type="hidden" name="expected_version" value="{{ task.version }}">
+                                <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
+                                <button type="submit"
+                                        role="menuitem"
+                                        class="ui-button ui-button-quiet task-rev-rollback-btn"
+                                        data-rollback-btn="{{ rev.revision }}">
+                                    Вернуться к версии v{{ rev.revision }}
+                                </button>
+                            </form>
+                            {% endif %}
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+            <p class="task-editor-meta task-methodology-sc-link">
+                {% if mp.scenario_exists %}
+                <a href="/web/scenarios/{{ mp.scenario_id }}" class="underline">{{ mp.scenario_name or ('Сценарий #' ~ mp.scenario_id) }}</a>
+                {% else %}
+                <span>{{ mp.scenario_name or ('Сценарий #' ~ mp.scenario_id) }} (удалён)</span>
+                {% endif %}
+            </p>
+        </div>
+        <button type="button"
+                class="ui-button ui-button-quiet task-methodology-close"
+                data-methodology-close
+                aria-label="Свернуть панель методики"
+                title="Свернуть">
+            {{ icon('close') }}
+        </button>
+    </div>
+
+    {% if mp.is_task_override %}
+    <div class="task-methodology-override-box" data-task-override-badge>
+        <div class="task-methodology-override-row">
+            <span class="task-hub-pill task-hub-pill--override">Изменён для задачи</span>
+        </div>
+        {% if editable and mp.can_create_scenario %}
+        <form method="post" action="/web/tasks/{{ task.id }}/methodology/save-as-scenario{{ _emb_q }}" class="task-methodology-save-as-form">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="expected_version" value="{{ task.version }}">
+            <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
+            <button type="submit" class="ui-button ui-button-soft task-methodology-save-as-btn" data-save-as-scenario-btn>
+                {{ icon('plus') }}<span>Сохранить как новый сценарий</span>
+            </button>
+        </form>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    {% if editable %}
+    <form method="post"
+          action="/web/tasks/{{ task.id }}/methodology{{ _emb_q }}"
+          class="task-methodology-form"
+          data-methodology-form>
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="expected_version" value="{{ task.version }}">
+        <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
+        <input type="hidden" name="name" value="{{ mp.scenario_name or ('Методика задачи #' ~ task.id) }}">
+        <input type="hidden" name="is_active" value="on">
+        <input type="hidden" name="include_media_present" value="1">
+        <input type="hidden" name="visual_scope_present" value="1">
+        <input type="hidden" name="prompt_variables_present" value="1">
+        {% for pv in _draft.prompt_variables %}
+        <input type="hidden" name="prompt_variables" value="{{ pv }}">
+        {% endfor %}
+        {% if _draft.task_type != 'social' %}
+        <input type="hidden" name="focus_options_present" value="1">
+        {% endif %}
+
+        <div class="task-methodology-field">
+            <label for="tm-base-prompt" class="task-methodology-label">Промпт анализа</label>
+            <textarea id="tm-base-prompt"
+                      name="base_prompt"
+                      rows="4"
+                      class="ui-control w-full task-methodology-textarea"
+                      placeholder="Опишите, что именно должен выявить агент...">{{ _draft.base_prompt or '' }}</textarea>
+        </div>
+
+        {% if _draft.task_type == 'social' %}
+        <div class="task-methodology-field">
+            <span class="task-methodology-label">Направления анализа</span>
+            <div class="task-methodology-pills" role="group" aria-label="Направления анализа">
+                {% for grp in mp.social_catalog.get('groups', []) %}
+                {% for at in grp.get('items', []) %}
+                <label class="ui-pill-btn task-methodology-pill-check" data-analysis-pill="{{ at.value }}">
+                    <input type="checkbox"
+                           name="analysis_types"
+                           value="{{ at.value }}"
+                           {% if at.value in (_draft.analysis_types or []) %}checked{% endif %}
+                           data-analysis-checkbox="{{ at.value }}">
+                    <span>{{ at.label }}</span>
+                </label>
+                {% endfor %}
+                {% endfor %}
+            </div>
+
+            <div class="task-methodology-scope-opts" data-scope-opts>
+                <div class="task-methodology-subblock" data-scope-block="sentiment" {% if 'sentiment' not in (_draft.analysis_types or []) %}hidden{% endif %}>
+                    <span class="task-methodology-sublabel">Тональность</span>
+                    <div class="task-methodology-pills">
+                        {% for s in _vmeta.sentiment %}
+                        <label class="sc-tone-chip task-methodology-tone">
+                            <input type="checkbox" name="scope_sentiment_categories" value="{{ s.value }}"
+                                   {% if s.value in _vs.sentiment_categories %}checked{% endif %}>
+                            <span class="sc-tone-dot sc-tone-dot--{{ s.tone }}"></span>
+                            <span>{{ s.label }}</span>
+                        </label>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <div class="task-methodology-subblock" data-scope-block="topics" {% if 'topics' not in (_draft.analysis_types or []) %}hidden{% endif %}>
+                    <span class="task-methodology-sublabel">Темы (до {{ _vs.max_topics }})</span>
+                    <input type="hidden" name="scope_max_topics" value="{{ _vs.max_topics }}">
+                    <input type="text"
+                           name="scope_custom_topics"
+                           value="{{ _vs.custom_topics }}"
+                           class="ui-control w-full"
+                           placeholder="Свои темы через запятую">
+                    {% for tp in _vs.topic_presets %}
+                    <input type="hidden" name="scope_topic_presets" value="{{ tp }}">
+                    {% endfor %}
+                </div>
+
+                <div class="task-methodology-subblock" data-scope-block="keywords" {% if 'keywords' not in (_draft.analysis_types or []) %}hidden{% endif %}>
+                    <span class="task-methodology-sublabel">Ключевые слова (до {{ _vs.max_keywords }})</span>
+                    <input type="hidden" name="scope_max_keywords" value="{{ _vs.max_keywords }}">
+                    <input type="text"
+                           name="scope_custom_keywords"
+                           value="{{ _vs.custom_keywords }}"
+                           class="ui-control w-full"
+                           placeholder="Слова через запятую">
+                </div>
+
+                <div class="task-methodology-subblock" data-scope-block="toxicity" {% if 'toxicity' not in (_draft.analysis_types or []) %}hidden{% endif %}>
+                    <div class="task-methodology-slider-head">
+                        <span class="task-methodology-sublabel">Токсичность</span>
+                        <span class="sc-tone-badge" data-tox-badge data-tone="{{ _vs.toxicity_level }}">{{ _tox_labels.get(_vs.toxicity_level, 'Сбалансированный') }}</span>
+                    </div>
+                    <input type="hidden" name="scope_toxicity_level" value="{{ _vs.toxicity_level }}" data-tox-input>
+                    <input type="range" min="0" max="2" step="1" value="{{ _tox_index }}"
+                           class="sc-range-slider sc-range-slider--toxicity"
+                           data-tox-slider
+                           aria-label="Чувствительность к токсичности">
+                </div>
+
+                <div class="task-methodology-subblock" data-scope-block="intent" {% if 'intent' not in (_draft.analysis_types or []) %}hidden{% endif %}>
+                    <span class="task-methodology-sublabel">Намерения</span>
+                    <div class="task-methodology-pills">
+                        {% for item in _vmeta.intents %}
+                        <label class="ui-pill-btn task-methodology-pill-check">
+                            <input type="checkbox" name="scope_intent_categories" value="{{ item.value }}"
+                                   {% if item.value in _vs.intent_categories %}checked{% endif %}>
+                            <span>{{ item.label }}</span>
+                        </label>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <div class="task-methodology-flags">
+                    <label class="task-methodology-flag">
+                        <input type="checkbox" name="scope_event_based" {% if _vs.event_based %}checked{% endif %}>
+                        <span>Искать события и инфоповоды</span>
+                    </label>
+                    <label class="task-methodology-flag">
+                        <input type="checkbox" name="scope_relevance_filter" {% if _vs.relevance_filter %}checked{% endif %}>
+                        <span>Фильтр релевантности</span>
+                    </label>
+                    <input type="hidden" name="scope_min_confidence" value="{{ _vs.min_confidence_pct }}">
+                </div>
+            </div>
+        </div>
+        {% else %}
+        {% set _focus_items = mp.focus_catalog.get(_draft.task_type, []) %}
+        {% if _focus_items %}
+        <div class="task-methodology-field">
+            <span class="task-methodology-label">Фокус анализа</span>
+            <div class="task-methodology-pills" role="group" aria-label="Фокус анализа">
+                {% for item in _focus_items %}
+                <label class="ui-pill-btn task-methodology-pill-check">
+                    <input type="checkbox" name="focus_options" value="{{ item.value }}"
+                           {% if item.value in (_draft.focus_options or []) %}checked{% endif %}>
+                    <span>{{ item.label }}</span>
+                </label>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+        {% endif %}
+
+        <div class="task-methodology-field">
+            <label class="task-methodology-flag">
+                <input type="checkbox" name="include_media" {% if _draft.include_media %}checked{% endif %}>
+                <span>Включать медиафайлы (фото и видео)</span>
+            </label>
+        </div>
+
+        <div class="task-methodology-field">
+            <span class="task-methodology-label">Модель</span>
+            {{ popover_select(
+                'llm_model_id',
+                'task-methodology-model',
+                mp.model_options,
+                mp.selected_model_id,
+                'Автовыбор модели',
+                allow_empty=false,
+                label='Модель анализа'
+            ) }}
+            {% if mp.model_limitation_note %}
+            <p class="task-editor-meta">{{ mp.model_limitation_note }}</p>
+            {% endif %}
+        </div>
+
+        <div class="task-methodology-field" data-effort-control>
+            <div class="task-methodology-slider-head">
+                <label for="tm-effort-slider" class="task-methodology-label">Глубина размышлений</label>
+                <span class="sc-tone-badge" data-effort-badge data-tone="{{ _draft.thinking_effort }}">{{ _effort_labels.get(_draft.thinking_effort, 'Сбалансированный') }}</span>
+            </div>
+            <input type="hidden" name="thinking_effort" value="{{ _draft.thinking_effort }}" data-effort-input>
+            <input id="tm-effort-slider"
+                   type="range"
+                   min="0"
+                   max="2"
+                   step="1"
+                   value="{{ _effort_index }}"
+                   class="sc-range-slider sc-range-slider--effort"
+                   data-effort-slider
+                   aria-label="Глубина размышлений">
+            <div class="sc-slider-stops">
+                <button type="button" class="sc-slider-stop" data-effort-stop="0" data-effort-val="low">Быстрый</button>
+                <button type="button" class="sc-slider-stop" data-effort-stop="1" data-effort-val="medium">Сбалансированный</button>
+                <button type="button" class="sc-slider-stop" data-effort-stop="2" data-effort-val="high">Глубокий</button>
+            </div>
+        </div>
+
+        <div class="task-methodology-field" data-save-mode-group>
+            <span class="task-methodology-label">Куда сохранить изменения</span>
+            <div class="task-methodology-ownership" role="radiogroup" aria-label="Режим сохранения методики">
+                <label class="sc-radio-card sc-radio-card--compact is-selected" data-save-mode-card="task_override">
+                    <input type="radio" name="save_mode" value="task_override" checked data-save-mode-radio>
+                    <span class="sc-choice-circle" aria-hidden="true">{{ icon('check') }}</span>
+                    <span class="sc-radio-card-body">
+                        <span class="sc-radio-card-title">Применить только к этой задаче</span>
+                        <span class="sc-radio-card-desc">Создаст версию v{{ mp.current_revision + 1 }} только для задачи #{{ task.id }}</span>
+                    </span>
+                </label>
+                {% if mp.can_update_scenario %}
+                <label class="sc-radio-card sc-radio-card--compact" data-save-mode-card="update_scenario">
+                    <input type="radio" name="save_mode" value="update_scenario" data-save-mode-radio>
+                    <span class="sc-choice-circle" aria-hidden="true">{{ icon('check') }}</span>
+                    <span class="sc-radio-card-body">
+                        <span class="sc-radio-card-title">Обновить исходный сценарий</span>
+                        <span class="sc-radio-card-desc">Изменит шаблон «{{ mp.scenario_name }}» и обновит эту задачу</span>
+                    </span>
+                </label>
+                {% endif %}
+            </div>
+
+            {% if mp.can_update_scenario and mp.other_linked_tasks %}
+            <div class="task-methodology-other-tasks" data-other-tasks-sync hidden>
+                <span class="task-methodology-sublabel">Также обновить другие задачи ({{ mp.other_linked_tasks | length }}):</span>
+                <div class="task-methodology-other-list">
+                    {% for ot in mp.other_linked_tasks %}
+                    <label class="task-methodology-flag">
+                        <input type="checkbox" name="sync_task_ids" value="{{ ot.id }}">
+                        <span>#{{ ot.id }} · {{ ot.title }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+        </div>
+
+        <div class="task-methodology-footer">
+            <button type="submit" class="ui-button ui-button-soft w-full" data-methodology-save-btn>
+                {{ icon('check') }}<span>Сохранить методику</span>
+            </button>
+        </div>
+    </form>
+    {% else %}
+    <div class="task-methodology-readonly" data-methodology-readonly>
+        <div class="task-methodology-field">
+            <span class="task-methodology-label">Промпт анализа</span>
+            <p class="task-methodology-ro-text">{{ _draft.base_prompt or 'Не задан' }}</p>
+        </div>
+        <div class="task-methodology-field">
+            <span class="task-methodology-label">Глубина и медиа</span>
+            <p class="task-editor-meta">
+                {{ _effort_labels.get(_draft.thinking_effort, 'Сбалансированный') }} ·
+                {{ 'Текст и медиа' if _draft.include_media else 'Только текст' }}
+            </p>
+        </div>
+    </div>
+    {% endif %}
+</aside>

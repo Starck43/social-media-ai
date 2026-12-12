@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Literal
 from uuid import uuid4
@@ -12,7 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from app.core.permissions import get_current_user, has_permission
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.types import ActionType
-from app.web.deps import add_flash, ensure_csrf, render, request_timezone
+from app.web.deps import add_flash, ensure_csrf, perms_can, render, request_timezone
 
 router = APIRouter()
 
@@ -235,6 +236,187 @@ async def legacy_task_link(request, namespace, legacy_id, *, edit=False):
     return RedirectResponse(f"/web/tasks/{task.id}{suffix}", status_code=302)
 
 
+async def _load_methodology_panel(request: Request, task_id: int, data: dict) -> dict | None:
+    """Build pinned methodology sidebar, drift state, and revision history for task detail/edit."""
+    if not perms_can(request, "agentscenario", "view"):
+        return None
+    from sqlalchemy import select
+
+    from app.core.analysis_constants import BUSINESS_TOPIC_PRESETS
+    from app.core.database import async_session_maker
+    from app.core.pii import PIIError, decrypt_pii
+    from app.models import AgentScenario, TaskPlanRevision
+    from app.models.planner import Task
+    from app.services.ai.scenario_builder import ScenarioBuilder
+    from app.services.ai.scenario_capabilities import social_analysis_catalog, task_type_focus_catalog
+    from app.services.ai.scenario_models import select_models_for_scenario
+    from app.services.planner.canonical_tasks import task_service as canonical_tasks
+    from app.services.task_execution_plans import (
+        _primary_scenario_id_from_plan_dict,
+        detect_scenario_drift,
+        execution_plan_service,
+    )
+    from app.services.workspace.task_hub import OPEN_STATUSES, STATUS_LABELS
+    from app.types import ActionType, ScenarioTaskType, ThinkingEffort
+    from app.web.scenarios import (
+        INTENT_PRESETS,
+        SENTIMENT_PRESETS,
+        TOXICITY_LEVELS,
+        _extract_visual_scope,
+        _load_models_for_request,
+    )
+
+    async with async_session_maker() as session:
+        identity = await canonical_tasks.action_actor(session, ActionType.VIEW)
+        task_row = await canonical_tasks._task(session, task_id, identity)
+        stored = await execution_plan_service._revision(session, task_row)
+        if stored is None:
+            return None
+        try:
+            raw_def = json.loads(decrypt_pii(stored.definition_encrypted))
+        except (PIIError, ValueError, TypeError):
+            return None
+
+        scenario_id = _primary_scenario_id_from_plan_dict(raw_def.get("plan"))
+        if scenario_id is None:
+            return None
+        pinned_snap = ((raw_def.get("methodology") or {}).get("scenarios") or {}).get(str(scenario_id))
+        if not isinstance(pinned_snap, dict):
+            return None
+
+        live_scenario = await session.scalar(
+            select(AgentScenario).where(
+                AgentScenario.tenant_id == task_row.tenant_id,
+                AgentScenario.id == scenario_id,
+            )
+        )
+        drift = detect_scenario_drift(raw_def, {scenario_id: live_scenario} if live_scenario is not None else {})
+
+        other_linked_tasks: list[dict] = []
+        can_update_scenario = perms_can(request, "agentscenario", "update")
+        if can_update_scenario and live_scenario is not None and bool(live_scenario.is_active):
+            can_update_tasks = perms_can(request, "plannertask", "update")
+            if can_update_tasks:
+                open_rows = list(
+                    (
+                        await session.scalars(
+                            select(Task)
+                            .where(
+                                Task.tenant_id == identity[0],
+                                canonical_tasks.visibility(identity[1], identity[2]),
+                                Task.status.in_(OPEN_STATUSES),
+                                Task.deleted_at.is_(None),
+                                Task.id != task_id,
+                            )
+                            .order_by(Task.id)
+                        )
+                    ).all()
+                )
+                if open_rows:
+                    other_ids = tuple(r.id for r in open_rows)
+                    other_revs = list(
+                        (
+                            await session.scalars(
+                                select(TaskPlanRevision)
+                                .where(
+                                    TaskPlanRevision.tenant_id == identity[0],
+                                    TaskPlanRevision.task_id.in_(other_ids),
+                                )
+                                .order_by(TaskPlanRevision.task_id, TaskPlanRevision.revision.desc())
+                            )
+                        ).all()
+                    )
+                    latest_other: dict[int, TaskPlanRevision] = {}
+                    for r in other_revs:
+                        if r.task_id not in latest_other:
+                            latest_other[r.task_id] = r
+                    for other_row in open_rows:
+                        rev_row = latest_other.get(other_row.id)
+                        if rev_row is None:
+                            continue
+                        try:
+                            other_def = json.loads(decrypt_pii(rev_row.definition_encrypted))
+                        except (PIIError, ValueError, TypeError):
+                            continue
+                        if _primary_scenario_id_from_plan_dict(other_def.get("plan")) != scenario_id:
+                            continue
+                        if not await canonical_tasks._can_edit(session, other_row, identity):
+                            continue
+                        other_meta = (
+                            other_def.get("revision_meta") if isinstance(other_def.get("revision_meta"), dict) else {}
+                        )
+                        other_linked_tasks.append(
+                            {
+                                "id": other_row.id,
+                                "title": (canonical_tasks.project(other_row).title or "").strip()
+                                or f"Задача #{other_row.id}",
+                                "status_label": STATUS_LABELS.get(other_row.status, other_row.status),
+                                "is_task_override": bool(
+                                    other_meta.get("is_task_override") or other_meta.get("source") == "task_override"
+                                ),
+                            }
+                        )
+
+    transient_sc = AgentScenario(
+        name=str(pinned_snap.get("name") or ""),
+        task_type=ScenarioTaskType.normalize(pinned_snap.get("task_type")),
+        thinking_effort=ThinkingEffort.normalize(
+            pinned_snap.get("thinking_effort") or ThinkingEffort.from_llm_strategy(pinned_snap.get("llm_strategy"))
+        ),
+        content_types=list(pinned_snap.get("content_types") or []),
+        analysis_types=list(pinned_snap.get("analysis_types") or []),
+        scope=dict(pinned_snap.get("scope") or {}),
+        base_prompt=pinned_snap.get("base_prompt"),
+        media_overrides=dict(pinned_snap.get("media_overrides") or {}),
+        summary_prompt=pinned_snap.get("summary_prompt"),
+        max_tokens=pinned_snap.get("max_tokens"),
+        text_llm_model_id=pinned_snap.get("text_llm_model_id"),
+        image_llm_model_id=pinned_snap.get("image_llm_model_id"),
+        video_llm_model_id=pinned_snap.get("video_llm_model_id"),
+        llm_strategy=pinned_snap.get("llm_strategy"),
+    )
+    draft = ScenarioBuilder.draft_from_scenario(transient_sc)
+    all_models = await _load_models_for_request(request, wired_model_id=draft.llm_model_id)
+    model_selection = select_models_for_scenario(
+        all_models,
+        include_media=draft.include_media,
+        selected_model_id=draft.llm_model_id,
+    )
+    model_options = [
+        (str(m["id"]), m["name"], f"{m['source_label']} · {m['capability_label']}") for m in model_selection["models"]
+    ]
+    thinking_efforts = [{"value": eff.value, "label": eff.label, "hint": eff.hint} for eff in ThinkingEffort.ordered()]
+    revisions = await execution_plan_service.list_revisions(task_id, limit=20)
+
+    return {
+        "scenario_id": scenario_id,
+        "scenario_name": str(pinned_snap.get("name") or (live_scenario.name if live_scenario else "") or ""),
+        "scenario_exists": live_scenario is not None,
+        "scenario_is_active": bool(live_scenario and live_scenario.is_active),
+        "current_revision": int(stored.revision),
+        "is_task_override": bool(drift and drift.get("is_task_override")),
+        "drift": drift,
+        "draft": draft,
+        "selected_model_id": draft.llm_model_id,
+        "model_options": model_options,
+        "model_limitation_note": model_selection.get("limitation_note") or "",
+        "thinking_efforts": thinking_efforts,
+        "social_catalog": social_analysis_catalog(),
+        "focus_catalog": task_type_focus_catalog(),
+        "visual_scope": _extract_visual_scope(draft.scope),
+        "visual_scope_meta": {
+            "sentiment": list(SENTIMENT_PRESETS),
+            "businessTopics": list(BUSINESS_TOPIC_PRESETS),
+            "toxicityLevels": list(TOXICITY_LEVELS),
+            "intents": list(INTENT_PRESETS),
+        },
+        "revisions": revisions,
+        "can_update_scenario": can_update_scenario and bool(live_scenario and live_scenario.is_active),
+        "can_create_scenario": perms_can(request, "agentscenario", "create"),
+        "other_linked_tasks": other_linked_tasks,
+    }
+
+
 async def _render_card(request, task_id, *, form=None, error=None, step=None, status=200):
     """Re-read task rights and current version before showing a submitted draft."""
     from app.services.workspace import task_hub as hub
@@ -253,6 +435,7 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
     automation = (
         await editor_options() if is_editable else {"platforms": {}, "source_types": {}, "sources": [], "scenarios": []}
     )
+    methodology_panel = await _load_methodology_panel(request, task_id, data)
     return render(
         request,
         "web/task_hub_detail.html",
@@ -265,6 +448,7 @@ async def _render_card(request, task_id, *, form=None, error=None, step=None, st
         embedded_editor=query_params.get("embedded") == "1",
         setup_saved=query_params.get("setup_saved") == "1",
         automation=automation,
+        methodology_panel=methodology_panel,
         members=(await hub.members() if data["task"].get("can_share") and is_editable else []),
         run_key=uuid4().hex,
         can_manage=hub.can_manage_tasks(),
@@ -1901,6 +2085,243 @@ async def task_hub_quick_action(
     add_flash(request, "success", notice)
     target = return_to if (return_to and return_to.startswith("/web/tasks")) else "/web/tasks"
     return RedirectResponse(target, status_code=303)
+
+
+@router.post("/tasks/{task_id:int}/sync-scenario")
+async def task_hub_sync_scenario(request: Request, task_id: int = Path(gt=0)):
+    """Publish a new TaskPlanRevision syncing this task's methodology to its live AgentScenario."""
+    from app.services.execution_plan_contracts import ExecutionPlanError
+    from app.services.task_execution_plans import execution_plan_service
+
+    form = await request.form()
+    _form_checked(request, form)
+    raw_ver = (form.get("expected_version") or "").strip()
+    expected_version = int(raw_ver) if raw_ver.isdigit() else None
+    embedded = _is_embedded(request, form)
+
+    try:
+        res = await execution_plan_service.sync_task_scenario(
+            task_id,
+            expected_version=expected_version,
+            source="scenario_sync",
+        )
+    except PermissionError:
+        raise HTTPException(403, "Task update denied") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Task unavailable") from None
+    except PlannerConflict:
+        add_flash(request, "warning", "Задача изменилась. Обновите карточку и повторите применение.")
+        return _task_redirect(task_id, embedded=embedded, edit=True)
+    except ExecutionPlanError as err:
+        code = str(err)
+        if code in {"model_not_accessible_to_payer", "model_not_in_plan", "model_unavailable"}:
+            add_flash(request, "error", "Новая модель сценария недоступна плательщику задачи.")
+        else:
+            add_flash(request, "error", "Не удалось применить обновление сценария.")
+        return _task_redirect(task_id, embedded=embedded, edit=True)
+
+    if res.get("status") == "synced":
+        add_flash(request, "success", f"✓ Методика задачи обновлена (версия v{res['revision']}).")
+    else:
+        add_flash(request, "info", "Методика задачи уже совпадает с актуальным сценарием.")
+    return _task_redirect(task_id, embedded=embedded, edit=True, saved=True)
+
+
+@router.post("/tasks/{task_id:int}/methodology")
+async def task_hub_save_methodology(request: Request, task_id: int = Path(gt=0)):
+    """Save inline methodology edits as a task-local revision or base scenario update."""
+    from app.core.database import async_session_maker
+    from app.core.pii import PIIError, decrypt_pii
+    from app.services.ai.scenario import PlanLimitError
+    from app.services.ai.scenario_schema import ScenarioSchemaError
+    from app.services.execution_plan_contracts import ExecutionPlanError
+    from app.services.planner.canonical_tasks import task_service as canonical_tasks
+    from app.services.task_execution_plans import _primary_scenario_id_from_plan_dict, execution_plan_service
+    from app.types import ActionType, ScenarioTaskType
+    from app.web.scenarios import _draft_from_form, _load_models_for_request
+
+    form = await request.form()
+    _form_checked(
+        request,
+        form,
+        repeated=(
+            "analysis_types",
+            "focus_options",
+            "prompt_variables",
+            "scope_sentiment_categories",
+            "scope_topic_presets",
+            "scope_intent_categories",
+            "sync_task_ids",
+        ),
+    )
+    embedded = _is_embedded(request, form)
+    save_mode = (form.get("save_mode") or "task_override").strip()
+    if save_mode not in {"task_override", "update_scenario"}:
+        raise HTTPException(422, "Invalid save_mode")
+    if save_mode == "update_scenario" and not perms_can(request, "agentscenario", "update"):
+        raise HTTPException(403, "Scenario update denied")
+
+    raw_ver = (form.get("expected_version") or "").strip()
+    expected_version = int(raw_ver) if raw_ver.isdigit() else None
+
+    async with async_session_maker() as session:
+        identity = await canonical_tasks.action_actor(session, ActionType.VIEW)
+        task_row = await canonical_tasks._task(session, task_id, identity)
+        stored = await execution_plan_service._revision(session, task_row)
+        if stored is None:
+            raise HTTPException(404, "Task plan unavailable")
+        try:
+            raw_def = json.loads(decrypt_pii(stored.definition_encrypted))
+        except (PIIError, ValueError, TypeError):
+            raise HTTPException(422, "Task plan unreadable") from None
+        sid = _primary_scenario_id_from_plan_dict(raw_def.get("plan"))
+        if sid is None:
+            raise HTTPException(422, "Task has no attached scenario")
+        pinned_snap = ((raw_def.get("methodology") or {}).get("scenarios") or {}).get(str(sid)) or {}
+        locked_tt = ScenarioTaskType.normalize(pinned_snap.get("task_type"))
+        wired_model_id = (
+            pinned_snap.get("text_llm_model_id")
+            or pinned_snap.get("image_llm_model_id")
+            or pinned_snap.get("video_llm_model_id")
+        )
+
+    eligible_models = await _load_models_for_request(request, wired_model_id=wired_model_id)
+    try:
+        draft, model_note = _draft_from_form(
+            form,
+            eligible_models=eligible_models,
+            forced_task_type=locked_tt,
+        )
+    except ValueError as err:
+        add_flash(request, "error", str(err))
+        return _task_redirect(task_id, embedded=embedded, edit=True)
+
+    sync_raw_ids = form.getlist("sync_task_ids") if hasattr(form, "getlist") else []
+    sync_task_ids = [int(str(v).strip()) for v in sync_raw_ids if str(v).strip().isdigit() and int(str(v).strip()) > 0]
+
+    try:
+        res = await execution_plan_service.save_task_methodology(
+            task_id,
+            draft=draft,
+            save_mode=save_mode,
+            expected_version=expected_version,
+            sync_task_ids=sync_task_ids,
+        )
+    except PermissionError:
+        raise HTTPException(403, "Update denied") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Task unavailable") from None
+    except PlannerConflict:
+        add_flash(request, "warning", "Задача изменилась. Обновите карточку и повторите сохранение.")
+        return _task_redirect(task_id, embedded=embedded, edit=True)
+    except (ExecutionPlanError, PlanLimitError, ScenarioSchemaError) as err:
+        code = str(err)
+        if code in {"model_not_accessible_to_payer", "model_not_in_plan", "model_unavailable"}:
+            add_flash(request, "error", "Выбранная модель недоступна плательщику задачи.")
+        else:
+            add_flash(request, "error", f"Не удалось сохранить методику: {code}")
+        return _task_redirect(task_id, embedded=embedded, edit=True)
+
+    if model_note:
+        add_flash(request, "info", model_note)
+    if save_mode == "update_scenario":
+        add_flash(request, "success", f"✓ Исходный сценарий и задача обновлены (версия v{res['revision']}).")
+        other_sync = res.get("other_sync") or {}
+        if other_sync.get("synced"):
+            add_flash(request, "success", f"Синхронизированы другие задачи: {len(other_sync['synced'])}")
+        if other_sync.get("skipped"):
+            add_flash(request, "warning", f"Пропущены другие задачи: {len(other_sync['skipped'])}")
+    else:
+        add_flash(request, "success", f"✓ Методика сохранена только для этой задачи (версия v{res['revision']}).")
+    return _task_redirect(task_id, embedded=embedded, edit=True, saved=True)
+
+
+@router.post("/tasks/{task_id:int}/methodology/save-as-scenario")
+async def task_hub_save_override_as_scenario(request: Request, task_id: int = Path(gt=0)):
+    """Promote a task-local methodology override into a new reusable AgentScenario."""
+    from app.services.ai.scenario import PlanLimitError
+    from app.services.ai.scenario_schema import ScenarioSchemaError
+    from app.services.execution_plan_contracts import ExecutionPlanError
+    from app.services.task_execution_plans import execution_plan_service
+
+    form = await request.form()
+    _form_checked(request, form)
+    embedded = _is_embedded(request, form)
+    raw_ver = (form.get("expected_version") or "").strip()
+    expected_version = int(raw_ver) if raw_ver.isdigit() else None
+    custom_name = (form.get("scenario_name") or "").strip() or None
+
+    try:
+        res = await execution_plan_service.save_override_as_new_scenario(
+            task_id,
+            name=custom_name,
+            expected_version=expected_version,
+        )
+    except PermissionError:
+        raise HTTPException(403, "Scenario creation denied") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Task unavailable") from None
+    except PlannerConflict:
+        add_flash(request, "warning", "Задача изменилась. Обновите карточку и повторите действие.")
+        return _task_redirect(task_id, embedded=embedded, edit=True)
+    except (ExecutionPlanError, PlanLimitError, ScenarioSchemaError) as err:
+        add_flash(request, "error", str(err))
+        return _task_redirect(task_id, embedded=embedded, edit=True)
+
+    add_flash(
+        request,
+        "success",
+        f"✓ Создан новый сценарий «{res['scenario_name']}» и привязан к задаче (версия v{res['revision']}).",
+    )
+    return _task_redirect(task_id, embedded=embedded, edit=True, saved=True)
+
+
+@router.post("/tasks/{task_id:int}/revisions/{target_revision:int}/rollback")
+async def task_hub_rollback_revision(
+    request: Request,
+    task_id: int = Path(gt=0),
+    target_revision: int = Path(gt=0),
+):
+    """Non-destructively roll back a task plan & methodology to target_revision (appends vN+1)."""
+    from app.services.execution_plan_contracts import ExecutionPlanError
+    from app.services.task_execution_plans import execution_plan_service
+
+    form = await request.form()
+    _form_checked(request, form)
+    embedded = _is_embedded(request, form)
+    raw_ver = (form.get("expected_version") or "").strip()
+    expected_version = int(raw_ver) if raw_ver.isdigit() else None
+
+    try:
+        res = await execution_plan_service.rollback_revision(
+            task_id,
+            target_revision,
+            expected_version=expected_version,
+            source="rollback",
+        )
+    except PermissionError:
+        raise HTTPException(403, "Task update denied") from None
+    except PlannerUnavailable:
+        raise HTTPException(404, "Task unavailable") from None
+    except PlannerConflict:
+        add_flash(request, "warning", "Задача изменилась. Обновите карточку и повторите откат.")
+        return _task_redirect(task_id, embedded=embedded, edit=True)
+    except ExecutionPlanError as err:
+        code = str(err)
+        if code in {"scenario_unavailable", "resource_unavailable"}:
+            add_flash(request, "error", "Нельзя откатить версию: привязанный сценарий или источник больше не активен.")
+        elif code in {"model_not_accessible_to_payer", "model_not_in_plan", "model_unavailable"}:
+            add_flash(request, "error", "Нельзя откатить версию: модель из выбранной ревизии больше недоступна.")
+        else:
+            add_flash(request, "error", "Не удалось выполнить откат к выбранной версии.")
+        return _task_redirect(task_id, embedded=embedded, edit=True)
+
+    add_flash(
+        request,
+        "success",
+        f"✓ Опубликована версия v{res['revision']} (откат к v{res['rolled_back_from']}).",
+    )
+    return _task_redirect(task_id, embedded=embedded, edit=True, saved=True)
 
 
 @router.post("/tasks/{task_id}/{operation}/preview")

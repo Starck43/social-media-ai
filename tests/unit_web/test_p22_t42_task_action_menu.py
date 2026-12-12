@@ -95,11 +95,15 @@ def test_available_delegation_without_scenario_opens_task_chat():
 
 
 def test_paused_task_after_scenario_deletion_does_not_offer_run():
-    html = _render_task_card({
-        **_task(has_scenario=False),
-        "status": "paused", "scenario_id": None, "delegable": False,
-        "run_revision": 7,
-    })
+    html = _render_task_card(
+        {
+            **_task(has_scenario=False),
+            "status": "paused",
+            "scenario_id": None,
+            "delegable": False,
+            "run_revision": 7,
+        }
+    )
     assert "Выполнить сейчас" not in html
     assert "data-task-run-form" not in html
     assert "data-task-run-editor" not in html

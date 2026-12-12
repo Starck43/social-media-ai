@@ -1724,11 +1724,18 @@ async def chat_with_fallback(
         previous_model = model
         attempt_messages = messages
         if accounting_purpose == "agent_chat":
-            from app.agent.context import fit_context
+            from app.agent.context import ContextOverflow, fit_context
             from app.services.ai.generation_policy import requested_output_limit
 
             reserve = requested_output_limit(model, requested=kwargs.get("max_tokens"))
-            attempt_messages = fit_context(messages, tools, model, reserve)
+            try:
+                attempt_messages = fit_context(messages, tools, model, reserve)
+            except ContextOverflow as error:
+                # A later eligible model may have a larger window. No dispatch or
+                # accounting attempt was made for this candidate.
+                last_err = error
+                _record_failure(failures, model, "context_overflow")
+                continue
         try:
             client = LLMClientFactory.create(model)
             # Usage is recorded inside client.chat (single recording point).
@@ -1868,6 +1875,7 @@ FAILURE_LABELS = {
     "provider_error": "ошибка провайдера",
     "timeout": "таймаут",
     "tools_unsupported": "не поддерживает инструменты",
+    "context_overflow": "недостаточно места в окне контекста",
     "empty_reply": "пустой ответ",
     "truncated": "ответ обрезан",
     "budget": "не оплачено — дневной лимит",

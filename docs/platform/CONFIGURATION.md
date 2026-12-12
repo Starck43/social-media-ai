@@ -489,8 +489,8 @@ or for provider-side rate limiting.
 | Variable | Default | Description |
 |---|---|---|
 | `AGENT_MODEL` | `None` | Explicit LLMModel name, resolved inside the acting user's personal catalog: the row must be text-capable, active, on an active provider and owned by that user. A foreign or unknown name falls back to auto-resolution in the same catalog, never to another owner's model. Empty = auto-resolve. |
-| `AGENT_HISTORY_LIMIT` | `20` | Number of soft replay boundary aligned to user turns
-AGENT_CONTEXT_LIMIT=131072 # estimated input and output reserve |
+| `AGENT_HISTORY_LIMIT` | `20` | Soft replay boundary in rows, aligned to user turns |
+| `AGENT_CONTEXT_LIMIT` | `131072` | Estimated input plus reserved output. Text uses UTF-8 bytes including JSON overhead, images use the maximum supported vision estimate. A smaller known model window wins. |
 | `AGENT_MAX_ITERATIONS` | `6` | Max tool-call rounds per user message |
 | `AGENT_DAILY_COST_LIMIT` | `5.0` | USD cap for agent + digests combined per UTC day |
 | `AGENT_MAX_TOKENS` | `1024` | Reply size cap for agent chat |

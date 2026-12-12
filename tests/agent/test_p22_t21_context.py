@@ -98,6 +98,20 @@ async def test_fallback_refits_before_client_creation(monkeypatch):
         await llm.chat_with_fallback(messages + [CALL, RESULT], **args)
     assert create.call_count == chat.await_count == journal.await_count == 2
 
+    # A model-local rejection neither dispatches nor journals the small model.
+    monkeypatch.setattr(settings, "AGENT_CONTEXT_LIMIT", 8000)
+    args["preferred_model"] = models[1]
+    chat.side_effect = [{"content": "large"}]
+    failures = []
+    active = [SYSTEM, USER, CALL, RESULT]
+    with catalog_execution_scope(7):
+        response = await llm.chat_with_fallback(active, failures=failures, **args)
+    assert response["content"] == "large"
+    assert failures == [{"model": "2", "provider": "test", "reason": "context_overflow"}]
+    assert create.call_count == chat.await_count == journal.await_count == 3
+    assert create.call_args.args == (models[0],)
+    assert chat.await_args.args[0] == active
+
 
 @pytest.mark.tenancy
 @pytest.mark.asyncio

@@ -1,10 +1,90 @@
+import json
 import logging
-from typing import Optional
+import re
+from collections.abc import Iterable
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from sqlalchemy import select
 
 from app.models import AgentScenario
 from app.types import AgentActionType
 
 logger = logging.getLogger(__name__)
+
+_COPY_SUFFIX_RE = re.compile(r"\s*\(копия(?:\s+\d+)?\)\s*$", re.IGNORECASE)
+
+
+def next_copy_name(source_name: str, existing_names: Iterable[str] = ()) -> str:
+    """Return a unique numbered Russian copy title like 'Название (копия 1)'."""
+    raw = (source_name or "").strip() or "Сценарий"
+    base = _COPY_SUFFIX_RE.sub("", raw).strip() or raw
+    taken = {(name or "").strip().casefold() for name in existing_names if name}
+    idx = 1
+    while True:
+        suffix = f" (копия {idx})"
+        candidate = f"{base[: 255 - len(suffix)].rstrip()}{suffix}"
+        if candidate.casefold() not in taken:
+            return candidate
+        idx += 1
+
+
+def _detach_scenario_from_plan(plan: Any, scenario_id: int) -> tuple[bool, Any | None]:
+    """Strip steps bound to a deleted scenario from a canonical ExecutionPlan.
+
+    Returns `(referenced, detached_plan)`:
+    - `referenced=False` when the plan does not reference `scenario_id`.
+    - `referenced=True, detached_plan=ExecutionPlan` when a valid collect-only /
+      non-LLM revision can be published with `scenario_id` removed.
+    - `referenced=True, detached_plan=None` when removing bound steps leaves no
+      runnable steps (caller still pauses the task and disables its trigger).
+    """
+    from app.services.execution_plan_contracts import ExecutionPlanError, parse_execution_plan
+
+    bound_steps = {step.name for step in plan.steps if step.scenario_id == scenario_id}
+    social_refs = isinstance(plan.social_plan, dict) and plan.social_plan.get("scenario_id") == scenario_id
+    if not bound_steps and not social_refs:
+        return False, None
+
+    dropped = set(bound_steps)
+    changed = True
+    while changed:
+        changed = False
+        for step in plan.steps:
+            if step.name in dropped:
+                continue
+            upstream = {name for names in (step.inputs or {}).values() for name in names}
+            if upstream & dropped:
+                dropped.add(step.name)
+                changed = True
+
+    plan_data = plan.model_dump(mode="json")
+    remaining_steps = [step for step in plan_data.get("steps", []) if step.get("name") not in dropped]
+    if not remaining_steps:
+        return True, None
+
+    social_plan = plan_data.get("social_plan")
+    if isinstance(social_plan, dict) and (social_plan.get("scenario_id") == scenario_id or bound_steps):
+        social_plan = dict(social_plan)
+        social_plan["version"] = 1
+        social_plan.pop("scenario_id", None)
+        social_plan.pop("pipeline", None)
+        social_plan.pop("digest", None)
+        plan_data["social_plan"] = social_plan
+        for step in remaining_steps:
+            if step.get("operation") == "social.cached":
+                step["operation"] = "social.collect"
+
+    used_bindings = {b for step in remaining_steps for b in (step.get("bindings") or ())}
+    plan_data["steps"] = remaining_steps
+    plan_data["bindings"] = [b for b in plan_data.get("bindings", []) if b.get("name") in used_bindings]
+
+    try:
+        detached = parse_execution_plan(json.dumps(plan_data, ensure_ascii=False, separators=(",", ":")))
+    except ExecutionPlanError:
+        logger.warning("Could not build detached execution plan for deleted scenario %s", scenario_id, exc_info=True)
+        return True, None
+    return True, detached
 
 
 class PlanLimitError(Exception):
@@ -264,16 +344,22 @@ class ScenarioService:
         return await AgentScenario.objects.get(id=scenario_id)
 
     async def update_scenario(self, scenario_id: int, **updates) -> Optional[AgentScenario]:
-        """
-        Update a bot scenario.
+        """Update a scenario while enforcing immutable `task_type` after creation."""
+        if "task_type" in updates:
+            from app.types import ScenarioTaskType
 
-        Args:
-                scenario_id: Scenario ID
-                **updates: Fields to update
+            existing = await AgentScenario.objects.get(id=scenario_id)
+            if existing is None:
+                logger.warning(f"Scenario {scenario_id} not found")
+                return None
+            current_tt = ScenarioTaskType.normalize(getattr(existing, "task_type", None))
+            requested_tt = ScenarioTaskType.normalize(updates["task_type"])
+            if requested_tt != current_tt:
+                raise ValueError("Тип задачи нельзя изменить после создания сценария")
+            updates = {k: v for k, v in updates.items() if k != "task_type"}
+            if not updates:
+                return existing
 
-        Returns:
-                Updated AgentScenario object or None if not found
-        """
         scenario = await AgentScenario.objects.update_by_id(scenario_id, **updates)
 
         if scenario:
@@ -283,25 +369,195 @@ class ScenarioService:
 
         return scenario
 
+    async def delete_scenario_safely(
+        self,
+        scenario_id: int,
+        *,
+        tenant_id: int | None = None,
+        actor_user_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Safely delete a scenario while pausing and detaching linked active tasks.
+
+        Historical results (`AIAnalytics`, `CollectedItem`, `TaskRun`, prior
+        `TaskPlanRevision`s) and the tasks themselves are preserved intact.
+        """
+        from app.core.database import async_session_maker
+        from app.core.pii import PIIError, decrypt_pii, encrypt_pii
+        from app.models import AgentTask, TaskPlanRevision
+        from app.models.planner import Task, TaskPlanBinding, TaskTrigger
+        from app.services.execution_plan_contracts import ExecutionPlanError
+        from app.services.task_chat import _latest_definition
+        from app.services.task_execution_plans import _binding_values, _encode
+        from app.services.workspace.task_hub import OPEN_STATUSES
+
+        now = datetime.now(timezone.utc)
+        async with async_session_maker() as session:
+            query = select(AgentScenario).where(AgentScenario.id == int(scenario_id))
+            if tenant_id is not None:
+                query = query.where(AgentScenario.tenant_id == int(tenant_id))
+            scenario = await session.scalar(query.with_for_update())
+            if scenario is None:
+                return {
+                    "deleted": False,
+                    "not_found": True,
+                    "paused_tasks": 0,
+                    "paused_legacy_tasks": 0,
+                    "detached_legacy_tasks": 0,
+                    "total_paused": 0,
+                }
+
+            sc_tenant_id = scenario.tenant_id
+            sc_name = scenario.name
+            pause_comment = f"Сценарий «{sc_name}» удалён — назначьте новый сценарий перед возобновлением"
+
+            paused_canonical = 0
+            open_tasks = list(
+                (
+                    await session.scalars(
+                        select(Task)
+                        .where(
+                            Task.tenant_id == sc_tenant_id,
+                            Task.status.in_(OPEN_STATUSES),
+                            Task.deleted_at.is_(None),
+                        )
+                        .order_by(Task.id)
+                        .with_for_update()
+                    )
+                ).all()
+            )
+            if open_tasks:
+                task_ids = tuple(t.id for t in open_tasks)
+                revisions = list(
+                    (
+                        await session.scalars(
+                            select(TaskPlanRevision)
+                            .where(
+                                TaskPlanRevision.tenant_id == sc_tenant_id,
+                                TaskPlanRevision.task_id.in_(task_ids),
+                            )
+                            .order_by(TaskPlanRevision.task_id, TaskPlanRevision.revision.desc())
+                        )
+                    ).all()
+                )
+                latest_rev: dict[int, TaskPlanRevision] = {}
+                for rev in revisions:
+                    if rev.task_id not in latest_rev:
+                        latest_rev[rev.task_id] = rev
+
+                for task in open_tasks:
+                    stored = latest_rev.get(task.id)
+                    if stored is None:
+                        continue
+                    try:
+                        raw_definition = json.loads(decrypt_pii(stored.definition_encrypted))
+                        plan, raw_methodology = _latest_definition(stored)
+                    except (ExecutionPlanError, PIIError, ValueError, KeyError, TypeError):
+                        continue
+
+                    referenced, detached_plan = _detach_scenario_from_plan(plan, scenario.id)
+                    if not referenced:
+                        continue
+
+                    task.paused_at = now
+                    task.paused_by_user_id = actor_user_id
+                    task.pause_comment_encrypted = pause_comment
+                    if task.status == "in_progress":
+                        task.status = "todo"
+                    task.version += 1
+
+                    trigger = await session.scalar(
+                        select(TaskTrigger)
+                        .where(TaskTrigger.tenant_id == sc_tenant_id, TaskTrigger.task_id == task.id)
+                        .with_for_update()
+                    )
+                    if trigger is not None:
+                        trigger.enabled = False
+                        trigger.next_due_at = None
+
+                    if detached_plan is not None:
+                        new_revision = stored.revision + 1
+                        remaining_ids = {
+                            str(step.scenario_id) for step in detached_plan.steps if step.scenario_id is not None
+                        }
+                        old_scenarios = (
+                            raw_methodology.get("scenarios") or {} if isinstance(raw_methodology, dict) else {}
+                        )
+                        kept_scenarios = {k: v for k, v in old_scenarios.items() if k in remaining_ids}
+                        new_def: dict[str, Any] = {
+                            "plan": detached_plan.model_dump(mode="json"),
+                            "methodology": {"renderer_version": 1, "scenarios": kept_scenarios},
+                        }
+                        if isinstance(raw_definition, dict) and raw_definition.get("payer_user_id") is not None:
+                            new_def["payer_user_id"] = raw_definition["payer_user_id"]
+                        encrypted = encrypt_pii(_encode(new_def))
+                        session.add(
+                            TaskPlanRevision(
+                                tenant_id=sc_tenant_id,
+                                task_id=task.id,
+                                revision=new_revision,
+                                scheduled_principal_id=(
+                                    stored.scheduled_principal_id if detached_plan.trigger.type == "schedule" else None
+                                ),
+                                definition_encrypted=encrypted,
+                            )
+                        )
+                        await session.flush()
+                        session.add_all(
+                            TaskPlanBinding(
+                                tenant_id=sc_tenant_id,
+                                task_id=task.id,
+                                revision=new_revision,
+                                name=binding.name,
+                                **_binding_values(binding),
+                            )
+                            for binding in detached_plan.bindings
+                        )
+                        if trigger is not None:
+                            trigger.revision = new_revision
+                    paused_canonical += 1
+
+            legacy_tasks = list(
+                (
+                    await session.scalars(
+                        select(AgentTask)
+                        .where(AgentTask.tenant_id == sc_tenant_id, AgentTask.agent_scenario_id == scenario.id)
+                        .with_for_update()
+                    )
+                ).all()
+            )
+            paused_legacy = 0
+            for legacy in legacy_tasks:
+                legacy.agent_scenario_id = None
+                if legacy.is_active:
+                    legacy.is_active = False
+                    paused_legacy += 1
+
+            await session.delete(scenario)
+            await session.commit()
+
+        logger.info(
+            "Safely deleted scenario %s (%s): paused %d canonical tasks, paused %d / detached %d legacy tasks",
+            scenario_id,
+            sc_name,
+            paused_canonical,
+            paused_legacy,
+            len(legacy_tasks),
+        )
+        return {
+            "deleted": True,
+            "not_found": False,
+            "id": int(scenario_id),
+            "name": sc_name,
+            "paused_tasks": paused_canonical,
+            "paused_legacy_tasks": paused_legacy,
+            "detached_legacy_tasks": len(legacy_tasks),
+            "total_paused": paused_canonical + paused_legacy,
+        }
+
     async def delete_scenario(self, scenario_id: int) -> bool:
-        """
-        Delete a bot scenario.
-
-        Args:
-                scenario_id: Scenario ID
-
-        Returns:
-                True if deleted, False if not found
-        """
-        scenario = await AgentScenario.objects.get(id=scenario_id)
-
-        if scenario:
-            await AgentScenario.objects.delete(scenario.id)
-            logger.info(f"Deleted bot scenario {scenario_id}")
-            return True
-
-        logger.warning(f"Scenario {scenario_id} not found")
-        return False
+        """Delete a bot scenario safely (pausing and detaching active linked tasks)."""
+        res = await self.delete_scenario_safely(scenario_id)
+        return bool(res.get("deleted"))
 
     async def get_active_scenarios(self) -> list[AgentScenario]:
         """Get all active scenarios."""

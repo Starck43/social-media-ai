@@ -20,20 +20,21 @@
 </span>
 {%- endmacro %}
 
-{% macro analysis_and_focus_block(social_catalog, focus_catalog, draft, editable) -%}
-    {# Social monitoring: «Что анализировать» with VK / Telegram / MAX capability selector #}
+{% macro analysis_and_focus_block(social_catalog, focus_catalog, draft, editable, visual_scope, visual_scope_meta) -%}
+    {# Social monitoring: «Что анализировать» with VK / Telegram / MAX capability selector + visual scope controls #}
     <div class="sc-block" x-show="taskType === 'social'" x-cloak data-social-analysis-section>
+        <input type="hidden" name="visual_scope_present" value="1">
         <div class="sc-block-head">
             <div>
                 <h3 class="sc-block-title">Что анализировать</h3>
                 <p class="scenario-hint mt-0.5" x-text="currentPlatformSummary()"></p>
             </div>
             <div class="scenario-platform-bar" role="group" aria-label="Проверка возможностей соцсетей">
-                <button type="button" class="scenario-platform-btn"
+                <button type="button" class="ui-pill-btn scenario-platform-btn"
                         :aria-pressed="socialPlatformFilter === 'all'"
                         @click="socialPlatformFilter = 'all'">Все сети</button>
                 {% for plat in social_catalog.platforms %}
-                <button type="button" class="scenario-platform-btn"
+                <button type="button" class="ui-pill-btn scenario-platform-btn"
                         :aria-pressed="socialPlatformFilter === '{{ plat.key }}'"
                         @click="socialPlatformFilter = '{{ plat.key }}'">{{ plat.label }}</button>
                 {% endfor %}
@@ -47,14 +48,15 @@
                 {% for item in group['items'] %}
                 <label class="sc-check-card"
                        data-platforms="{{ item.platforms | join(',') }}"
-                       :class="{ 'is-dimmed': isAnalysisDimmed($el.dataset.platforms) }"
+                       :class="{ 'is-dimmed': isAnalysisDimmed($el.dataset.platforms), 'is-checked': isAnalysisSelected('{{ item.value }}') }"
                        title="{{ item.hint }}">
                     <input type="checkbox"
                            class="analysis-cb sr-only"
                            name="analysis_types"
                            value="{{ item.value }}"
                            data-label="{{ item.label }}"
-                           @change="rebuildScope()"
+                           :checked="isAnalysisSelected('{{ item.value }}')"
+                           @change="toggleAnalysisType('{{ item.value }}', $event.target.checked)"
                            {% if draft.analysis_types and item.value in draft.analysis_types %}checked{% endif %}
                            {% if not editable %}disabled{% endif %}>
                     {{ choice_check() }}
@@ -74,6 +76,205 @@
             </div>
         </div>
         {% endfor %}
+
+        {# Contextual visual settings for selected directions (replaces raw JSON scope) #}
+        <div class="sc-visual-scope" data-visual-scope-panel>
+            {# 1. Sentiment color-coded scale/chips #}
+            <div class="sc-scope-card" x-show="isAnalysisSelected('sentiment')" x-cloak data-scope-card="sentiment">
+                <div class="sc-scope-card-head">
+                    <span class="sc-scope-card-title">Тональность: шкала оттенков</span>
+                    <span class="scenario-hint">Отметьте оттенки, которые агент должен различать в отчёте</span>
+                </div>
+                <div class="sc-tone-scale" role="group" aria-label="Оттенки тональности">
+                    {% for item in visual_scope_meta.sentiment %}
+                    <label class="sc-tone-chip sc-tone-chip--{{ item.tone }}"
+                           :class="{ 'is-selected': isSentimentSelected('{{ item.value }}') }">
+                        <input type="checkbox"
+                               class="sr-only"
+                               name="scope_sentiment_categories"
+                               value="{{ item.value }}"
+                               :checked="isSentimentSelected('{{ item.value }}')"
+                               @change="toggleSentiment('{{ item.value }}')"
+                               {% if item.value in visual_scope.sentiment_categories %}checked{% endif %}
+                               {% if not editable %}disabled{% endif %}>
+                        <span class="sc-tone-dot" aria-hidden="true"></span>
+                        <span>{{ item.label }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
+
+            {# 2. Topics presets + custom comma-separated + max_topics #}
+            <div class="sc-scope-card" x-show="isAnalysisSelected('topics')" x-cloak data-scope-card="topics">
+                <div class="sc-scope-card-head">
+                    <span class="sc-scope-card-title">Темы: базовые и свои</span>
+                    <span class="sc-slider-value" x-text="'До ' + visualScope.max_topics + ' тем'"></span>
+                </div>
+                <div class="sc-preset-grid">
+                    {% for topic_name in visual_scope_meta.businessTopics %}
+                    <label class="sc-preset-item" :class="{ 'is-checked': isTopicPresetSelected('{{ topic_name | e }}') }">
+                        <input type="checkbox"
+                               class="sr-only"
+                               name="scope_topic_presets"
+                               value="{{ topic_name | e }}"
+                               :checked="isTopicPresetSelected('{{ topic_name | e }}')"
+                               @change="toggleTopicPreset('{{ topic_name | e }}')"
+                               {% if topic_name in visual_scope.topic_presets %}checked{% endif %}
+                               {% if not editable %}disabled{% endif %}>
+                        {{ choice_check() }}
+                        <span>{{ topic_name }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+                <div class="sc-scope-inline-grid">
+                    <div>
+                        <label for="sc-custom-topics" class="scenario-field-label">Свои темы <span class="scenario-hint font-normal">· через запятую</span></label>
+                        <input id="sc-custom-topics" type="text" name="scope_custom_topics"
+                               x-model="visualScope.custom_topics"
+                               value="{{ visual_scope.custom_topics }}"
+                               placeholder="Например: Возвраты, Новые филиалы, Программа лояльности"
+                               class="ui-control w-full"
+                               {% if not editable %}disabled{% endif %}>
+                    </div>
+                    <div class="sc-mini-slider">
+                        <label for="sc-max-topics" class="scenario-field-label">Максимум тем в сводке</label>
+                        <input id="sc-max-topics" type="range" min="1" max="15" step="1"
+                               name="scope_max_topics"
+                               x-model.number="visualScope.max_topics"
+                               value="{{ visual_scope.max_topics }}"
+                               class="sc-range-slider sc-range-slider--accent"
+                               {% if not editable %}disabled{% endif %}>
+                        <div class="sc-slider-ticks"><span>1</span><span>5</span><span>10</span><span>15</span></div>
+                    </div>
+                </div>
+            </div>
+
+            {# 3. Keywords max_keywords + custom comma-separated #}
+            <div class="sc-scope-card" x-show="isAnalysisSelected('keywords')" x-cloak data-scope-card="keywords">
+                <div class="sc-scope-card-head">
+                    <span class="sc-scope-card-title">Ключевые слова</span>
+                    <span class="sc-slider-value" x-text="'До ' + visualScope.max_keywords + ' слов'"></span>
+                </div>
+                <div class="sc-scope-inline-grid">
+                    <div>
+                        <label for="sc-custom-keywords" class="scenario-field-label">Приоритетные слова <span class="scenario-hint font-normal">· через запятую</span></label>
+                        <input id="sc-custom-keywords" type="text" name="scope_custom_keywords"
+                               x-model="visualScope.custom_keywords"
+                               value="{{ visual_scope.custom_keywords }}"
+                               placeholder="Например: брак, скидка, доставка, тариф"
+                               class="ui-control w-full"
+                               {% if not editable %}disabled{% endif %}>
+                    </div>
+                    <div class="sc-mini-slider">
+                        <label for="sc-max-keywords" class="scenario-field-label">Сколько слов извлекать</label>
+                        <input id="sc-max-keywords" type="range" min="3" max="40" step="1"
+                               name="scope_max_keywords"
+                               x-model.number="visualScope.max_keywords"
+                               value="{{ visual_scope.max_keywords }}"
+                               class="sc-range-slider sc-range-slider--accent"
+                               {% if not editable %}disabled{% endif %}>
+                        <div class="sc-slider-ticks"><span>3</span><span>15</span><span>30</span><span>40</span></div>
+                    </div>
+                </div>
+            </div>
+
+            {# 4. Toxicity 3-stop color-coded slider #}
+            <div class="sc-scope-card" x-show="isAnalysisSelected('toxicity')" x-cloak data-scope-card="toxicity">
+                <div class="sc-scope-card-head">
+                    <span class="sc-scope-card-title">Токсичность: чувствительность</span>
+                    <span class="sc-tone-badge" :data-tone="visualScope.toxicity_level" x-text="currentToxicityLabel()"></span>
+                </div>
+                <input type="hidden" name="scope_toxicity_level" value="{{ visual_scope.toxicity_level }}" :value="visualScope.toxicity_level">
+                <input id="sc-toxicity-slider" type="range" min="0" max="2" step="1"
+                       class="sc-range-slider sc-range-slider--toxicity"
+                       :data-tone="visualScope.toxicity_level"
+                       :value="toxicityLevelIndex()"
+                       @input="setToxicityByIndex($event.target.value)"
+                       aria-label="Чувствительность определения токсичности"
+                       {% if not editable %}disabled{% endif %}>
+                <div class="sc-slider-stops">
+                    {% for lvl in visual_scope_meta.toxicityLevels %}
+                    <button type="button" class="sc-slider-stop"
+                            :class="{ 'is-active': visualScope.toxicity_level === '{{ lvl.value }}' }"
+                            @click="visualScope.toxicity_level = '{{ lvl.value }}'"
+                            {% if not editable %}disabled{% endif %}>{{ lvl.label }}</button>
+                    {% endfor %}
+                </div>
+                <p class="scenario-hint" x-text="currentToxicityHint()"></p>
+            </div>
+
+            {# 5. Intent presets + custom comma-separated #}
+            <div class="sc-scope-card" x-show="isAnalysisSelected('intent')" x-cloak data-scope-card="intent">
+                <div class="sc-scope-card-head">
+                    <span class="sc-scope-card-title">Намерения аудитории</span>
+                    <span class="scenario-hint">Какие типы запросов выделять в публикациях</span>
+                </div>
+                <div class="sc-preset-grid">
+                    {% for item in visual_scope_meta.intents %}
+                    <label class="sc-preset-item" :class="{ 'is-checked': isIntentSelected('{{ item.value }}') }">
+                        <input type="checkbox"
+                               class="sr-only"
+                               name="scope_intent_categories"
+                               value="{{ item.value }}"
+                               :checked="isIntentSelected('{{ item.value }}')"
+                               @change="toggleIntent('{{ item.value }}')"
+                               {% if item.value in visual_scope.intent_categories %}checked{% endif %}
+                               {% if not editable %}disabled{% endif %}>
+                        {{ choice_check() }}
+                        <span>{{ item.label }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+                <div>
+                    <label for="sc-custom-intents" class="scenario-field-label">Другие намерения <span class="scenario-hint font-normal">· через запятую</span></label>
+                    <input id="sc-custom-intents" type="text" name="scope_custom_intents"
+                           x-model="visualScope.custom_intents"
+                           value="{{ visual_scope.custom_intents }}"
+                           placeholder="Например: Партнёрство, Запрос возврата, Сравнение с конкурентом"
+                           class="ui-control w-full"
+                           {% if not editable %}disabled{% endif %}>
+                </div>
+            </div>
+
+            {# 6. Report structure & Noise filtering (always available for social) #}
+            <div class="sc-scope-card sc-scope-card--behavior" data-scope-card="behavior">
+                <div class="sc-behavior-row">
+                    <div>
+                        {{ switch_toggle(
+                            "scope_event_based",
+                            "Разбивать отчёт по дням и событиям",
+                            checked=visual_scope.event_based,
+                            disabled=not editable,
+                            attrs={'x-model': 'visualScope.event_based'}
+                        ) }}
+                        <p class="scenario-hint mt-1">Включите для хронологии и трекинга активности по датам; без опции строится сводка по темам.</p>
+                    </div>
+                    <div>
+                        {{ switch_toggle(
+                            "scope_relevance_filter",
+                            "Отсеивать малозначимые совпадения до сохранения",
+                            checked=visual_scope.relevance_filter,
+                            disabled=not editable,
+                            attrs={'x-model': 'visualScope.relevance_filter'}
+                        ) }}
+                        <p class="scenario-hint mt-1">Убирает шум и слабые упоминания из итоговой выборки; выбранные выше направления выявляют и подсвечивают смыслы.</p>
+                    </div>
+                </div>
+                <div class="sc-confidence-row" x-show="visualScope.relevance_filter" x-cloak>
+                    <div class="sc-scope-card-head">
+                        <label for="sc-min-confidence" class="scenario-field-label mb-0">Минимальная уверенность совпадения</label>
+                        <span class="sc-slider-value" x-text="visualScope.min_confidence_pct + '%'"></span>
+                    </div>
+                    <input id="sc-min-confidence" type="range" min="50" max="90" step="5"
+                           name="scope_min_confidence"
+                           x-model.number="visualScope.min_confidence_pct"
+                           value="{{ visual_scope.min_confidence_pct }}"
+                           class="sc-range-slider sc-range-slider--accent"
+                           {% if not editable %}disabled{% endif %}>
+                    <div class="sc-slider-ticks"><span>50% · мягкий</span><span>70% · оптимум</span><span>90% · строгий</span></div>
+                </div>
+            </div>
+        </div>
     </div>
 
     {# Non-social task types: tailored focus options #}
@@ -108,13 +309,13 @@
     </div>
 {%- endmacro %}
 
-{% macro prompt_and_variables_block(draft, editable, user, tenant, perms, request, show_preview, pretty_json) -%}
+{% macro prompt_and_variables_block(draft, editable, user, tenant, perms, request, show_preview) -%}
     <div class="sc-block">
         <div class="sc-block-head">
             <div>
                 <label for="sc-prompt-text" class="sc-block-title">Промпт для агента <span class="scenario-hint font-normal">· необязательно</span></label>
                 <p class="scenario-hint mt-0.5">
-                    Опишите методику обычным русским текстом — без технических скобок. Входные материалы (<code>{text}</code>) и выбранные ниже данные подставятся автоматически.
+                    Опишите задачу обычным русским языком — запоминать технические переменные не нужно. Текст материалов и выбранные ниже данные подключатся автоматически.
                 </p>
             </div>
             {% if editable and user and tenant and request.query_params.get('embedded') != '1' and (not perms or perms.can_open_chat) %}
@@ -135,12 +336,12 @@
         <p x-show="varWarning" x-cloak class="scenario-warning-note" x-text="varWarning"></p>
     </div>
 
-    {# Расширенные настройки: переменные промпта с вертикальной чертой и круглыми чекбоксами #}
+    {# Расширенные настройки: подключаемые данные с вертикальной чертой и круглыми чекбоксами #}
     <details class="scenario-advanced" data-advanced-settings>
         <summary class="scenario-advanced-summary">
             {{ icon('sliders') }}
-            <span>Расширенные настройки и данные для промпта</span>
-            <span class="ui-count" x-text="selectedPromptVariables.length + ' перем.'"></span>
+            <span>Данные, передаваемые агенту</span>
+            <span class="ui-count" x-text="selectedPromptVariables.length"></span>
             <span class="scenario-advanced-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
         </summary>
 
@@ -148,7 +349,6 @@
             <template x-if="true">
                 <input type="hidden" name="prompt_variables_present" value="1">
             </template>
-            {# Keep selected prompt_variables always submitted even when nested details is closed #}
             <template x-for="vkey in selectedPromptVariables" :key="'hidden-' + vkey">
                 <input type="hidden" name="prompt_variables" :value="vkey">
             </template>
@@ -161,8 +361,8 @@
                 </span>
                 <div class="min-w-0">
                     <span class="sc-var-title" x-text="currentPromptSpec().auto_variable?.label || 'Текст материалов'"></span>
-                    <span class="sc-var-badge">автоматически</span>
-                    <p class="scenario-hint" x-text="currentPromptSpec().auto_variable?.hint || 'Собранный текст всегда включается в итоговый промпт.'"></p>
+                    <span class="sc-var-badge">всегда включено</span>
+                    <p class="scenario-hint" x-text="currentPromptSpec().auto_variable?.hint || 'Собранный текст автоматически передаётся модели при каждом запуске.'"></p>
                 </div>
             </div>
 
@@ -174,7 +374,7 @@
                         aria-controls="sc-prompt-vars-tree"
                         data-prompt-vars-toggle>
                     <span class="sc-var-disclosure-chevron" :class="{ 'is-open': variablesOpen }">{{ icon('chevron-down') }}</span>
-                    <span>Выбрать данные и переменные для передачи агенту</span>
+                    <span>Дополнительные данные контекста</span>
                     <span class="ui-count" x-text="selectedPromptVariables.length"></span>
                 </button>
 
@@ -197,10 +397,7 @@
                                                {% if not editable %}disabled{% endif %}>
                                         {{ choice_check() }}
                                         <span class="sc-var-row-body">
-                                            <span class="sc-var-row-head">
-                                                <span class="sc-var-title" x-text="item.label"></span>
-                                                <code class="sc-var-code" x-text="'{' + item.name + '}'"></code>
-                                            </span>
+                                            <span class="sc-var-title" x-text="item.label"></span>
                                             <span class="sc-var-hint" x-text="item.hint"></span>
                                         </span>
                                     </label>
@@ -209,12 +406,6 @@
                         </div>
                     </template>
                 </div>
-            </div>
-
-            <div x-show="taskType === 'social'" x-cloak class="sc-scope-box">
-                <label for="scope-input" class="scenario-field-label">Дополнительные параметры анализа (JSON)</label>
-                <textarea id="scope-input" name="scope" rows="4" class="ui-control w-full font-mono text-xs">{{ pretty_json(draft.scope) }}</textarea>
-                <p class="scenario-hint mt-1">Обновляются автоматически при выборе направлений «Что анализировать».</p>
             </div>
 
             {% if show_preview and editable %}
@@ -238,7 +429,7 @@
     </details>
 {%- endmacro %}
 
-{% macro model_and_effort_block(draft, editable, model_options, selected_model_id, effort_options) -%}
+{% macro model_and_effort_block(draft, editable, model_options, selected_model_id, thinking_efforts) -%}
     <div class="sc-block">
         <h3 class="sc-block-title">Модель и глубина размышлений</h3>
         <div class="sc-media-toggle-card">
@@ -271,17 +462,34 @@
             </div>
 
             <div class="sc-select-field">
-                <label for="sc-effort-select-trigger" class="scenario-field-label">Глубина размышлений</label>
-                {{ popover_select(
-                    'thinking_effort',
-                    'sc-effort-select',
-                    effort_options,
-                    draft.thinking_effort,
-                    'Сбалансированный',
-                    allow_empty=false,
-                    label='Глубина размышлений',
-                    input_attrs={'x-model': 'thinkingEffort'}
-                ) }}
+                <div class="sc-scope-card-head mb-1.5">
+                    <label for="sc-effort-slider" class="scenario-field-label mb-0">Глубина размышлений</label>
+                    <span class="sc-tone-badge" :data-effort="thinkingEffort" x-text="currentEffortLabel()"></span>
+                </div>
+                <div class="sc-slider-card" data-effort-slider-card>
+                    <input type="hidden" name="thinking_effort" value="{{ draft.thinking_effort }}" :value="thinkingEffort" data-thinking-effort-input>
+                    <input id="sc-effort-slider"
+                           type="range"
+                           min="0"
+                           max="2"
+                           step="1"
+                           class="sc-range-slider sc-range-slider--effort"
+                           :data-effort="thinkingEffort"
+                           :value="thinkingEffortIndex()"
+                           @input="setThinkingEffortByIndex($event.target.value)"
+                           aria-label="Глубина размышлений"
+                           {% if not editable %}disabled{% endif %}>
+                    <div class="sc-slider-stops">
+                        {% for eff in thinking_efforts %}
+                        <button type="button"
+                                class="sc-slider-stop"
+                                :class="{ 'is-active': thinkingEffort === '{{ eff.value }}' }"
+                                @click="thinkingEffort = '{{ eff.value }}'"
+                                data-effort-stop="{{ eff.value }}"
+                                {% if not editable %}disabled{% endif %}>{{ eff.label }}</button>
+                        {% endfor %}
+                    </div>
+                </div>
                 <p class="scenario-hint mt-1.5" x-text="currentEffortHint()"></p>
             </div>
         </div>
@@ -291,12 +499,14 @@
 {% block content %}
 {% set editable = perms and perms.can('agentscenario', 'create' if create else 'update') %}
 {% set can_duplicate = not create and scenario_id and perms and perms.can('agentscenario', 'create') %}
+{% set can_delete_btn = not create and scenario_id and (can_delete if can_delete is defined else (perms and perms.can('agentscenario', 'delete'))) %}
 {% set can_create_task = not create and scenario_id and perms and perms.can('plannertask', 'create') %}
 {% set has_usage = not create and usage and usage.total > 0 %}
 {% set action_url = '/web/scenarios/new' if create else '/web/scenarios/' ~ scenario_id %}
 {% set show_preview = show_preview_step | default(false) %}
 {% set ro = '' if editable else 'pointer-events-none opacity-60' %}
 {% set type_icons = {'social': 'mentions', 'mail': 'inbox', 'documents': 'document', 'general': 'sparkles'} %}
+{% set current_type_obj = (task_types | selectattr('value', 'equalto', draft.task_type) | list | first) %}
 
 <script type="application/json" id="scenario-editor-config">{{ editor_config | tojson }}</script>
 
@@ -318,7 +528,7 @@
         <div class="scenario-header-actions">
             {% if can_create_task and draft.is_active %}
                 <a href="/web/tasks/new?scenario_id={{ scenario_id }}"
-                   class="ui-button ui-button-primary"
+                   class="ui-button ui-button-soft"
                    data-unified-task-editor
                    data-unified-task-title="Новая задача">
                     {{ icon('zap') }}<span>Создать задачу</span>
@@ -327,9 +537,22 @@
                 <span class="scenario-hint">Активируйте сценарий для создания задачи</span>
             {% endif %}
             {% if can_duplicate %}
-                <form method="post" action="/web/scenarios/{{ scenario_id }}/duplicate">
+                <a href="/web/scenarios/new?duplicate_from={{ scenario_id }}"
+                   class="ui-button"
+                   data-duplicate-scenario-link>
+                    {{ icon('copy') }}<span>Дублировать</span>
+                </a>
+            {% endif %}
+            {% if can_delete_btn %}
+                {% set del_confirm = 'Удалить сценарий «' ~ draft.name ~ '»? ' ~ ('Связанные активные задачи (' ~ usage.total ~ ') будут приостановлены, а привязка к сценарию очищена. Задачи и старые результаты сохранятся.' if has_usage else 'Это действие нельзя отменить. Задачи и старые результаты сохранятся.') %}
+                <form method="post" action="/web/scenarios/{{ scenario_id }}/delete"
+                      data-confirm="{{ del_confirm | e }}"
+                      data-confirm-title="Удалить сценарий?"
+                      data-confirm-label="Удалить">
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    <button type="submit" class="ui-button">{{ icon('copy') }}<span>Дублировать</span></button>
+                    <button type="submit" class="ui-button ui-button-danger-quiet" data-delete-scenario-btn>
+                        {{ icon('trash') }}<span>Удалить</span>
+                    </button>
                 </form>
             {% endif %}
             {% if has_usage %}
@@ -366,8 +589,18 @@
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="include_media_present" value="1">
 
+        {% if duplicate_from_name %}
+        <div class="sc-draft-banner" data-duplicate-draft-banner>
+            {{ icon('copy') }}
+            <div>
+                <strong>Черновик копии сценария «{{ duplicate_from_name }}»</strong>
+                <p class="scenario-hint">Параметры предзаполнены. Новый сценарий появится в списке только после нажатия «Создать сценарий».</p>
+            </div>
+        </div>
+        {% endif %}
+
         {# Step 1: Start from Base Template or Scratch (or Agent) #}
-        <section class="ui-card sc-wizard-step" data-wizard-step="start" aria-labelledby="sc-step-start-title">
+        <section class="ui-card sc-wizard-step" x-show="!isDuplicateDraft" data-wizard-step="start" aria-labelledby="sc-step-start-title">
             <div class="sc-step-head">
                 <span class="sc-step-num">1</span>
                 <div>
@@ -537,7 +770,7 @@
                 </div>
             </div>
 
-            {{ analysis_and_focus_block(social_catalog, focus_catalog, draft, editable) }}
+            {{ analysis_and_focus_block(social_catalog, focus_catalog, draft, editable, visual_scope, visual_scope_meta) }}
         </section>
 
         {# Step 4: Prompt, Advanced Typed Variables, Model & Effort #}
@@ -550,13 +783,13 @@
                 <span class="sc-step-num">4</span>
                 <div>
                     <h2 id="sc-step-pm-title" class="sc-step-title">Инструкция, данные и модель</h2>
-                    <p class="scenario-hint">Уточните промпт, подключите нужные данные из соцсетей и выберите модель с глубиной размышлений.</p>
+                    <p class="scenario-hint">Уточните промпт, подключите нужные данные и выберите модель с глубиной размышлений.</p>
                 </div>
             </div>
 
-            {{ prompt_and_variables_block(draft, editable, user, tenant, perms, request, show_preview, pretty_json) }}
+            {{ prompt_and_variables_block(draft, editable, user, tenant, perms, request, show_preview) }}
             <hr class="sc-divider">
-            {{ model_and_effort_block(draft, editable, model_options, selected_model_id, effort_options) }}
+            {{ model_and_effort_block(draft, editable, model_options, selected_model_id, thinking_efforts) }}
         </section>
 
         {% if editable %}
@@ -618,17 +851,12 @@
                                    class="ui-control w-full">
                         </div>
                         <div>
-                            <label for="sc-task-type-select-trigger" class="scenario-field-label">Тип задачи (группа)</label>
-                            {{ popover_select(
-                                'task_type',
-                                'sc-task-type-select',
-                                task_type_options,
-                                draft.task_type,
-                                'Мониторинг соцсетей',
-                                allow_empty=false,
-                                label='Тип задачи',
-                                input_attrs={'x-model': 'taskType', '@input': 'onTaskTypeChanged($event.target.value)'}
-                            ) }}
+                            <span class="scenario-field-label">Тип задачи (группа)</span>
+                            <div class="sc-readonly-type" data-task-type-readonly="{{ draft.task_type }}">
+                                <span class="sc-choice-icon" aria-hidden="true">{{ icon(type_icons.get(draft.task_type, 'layers')) }}</span>
+                                <span class="sc-readonly-type-label">{{ current_type_obj.label if current_type_obj else draft.task_type }}</span>
+                                <span class="sc-readonly-type-lock">зафиксирован</span>
+                            </div>
                         </div>
                     </div>
 
@@ -640,7 +868,7 @@
                     </div>
 
                     <hr class="sc-divider">
-                    {{ analysis_and_focus_block(social_catalog, focus_catalog, draft, editable) }}
+                    {{ analysis_and_focus_block(social_catalog, focus_catalog, draft, editable, visual_scope, visual_scope_meta) }}
                 </section>
 
                 {# TAB 2: Промпт и данные #}
@@ -649,7 +877,7 @@
                          data-scenario-pane="prompt"
                          x-show="activeTab === 'prompt'"
                          x-cloak>
-                    {{ prompt_and_variables_block(draft, editable, user, tenant, perms, request, show_preview, pretty_json) }}
+                    {{ prompt_and_variables_block(draft, editable, user, tenant, perms, request, show_preview) }}
                 </section>
 
                 {# TAB 3: Модель и глубина размышлений #}
@@ -658,7 +886,7 @@
                          data-scenario-pane="model"
                          x-show="activeTab === 'model'"
                          x-cloak>
-                    {{ model_and_effort_block(draft, editable, model_options, selected_model_id, effort_options) }}
+                    {{ model_and_effort_block(draft, editable, model_options, selected_model_id, thinking_efforts) }}
                 </section>
 
                 {% if editable %}

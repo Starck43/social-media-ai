@@ -109,8 +109,6 @@
         const effortLabels = config.effortLabels || {};
         const socialPlatforms = config.socialPlatforms || [];
         const availableVariables = config.availableVariables || {};
-        const analysisDefaults = config.analysisDefaults || {};
-        const allAnalysisTypes = Array.isArray(config.allAnalysisTypes) ? config.allAnalysisTypes : [];
         const templates = Array.isArray(config.templates) ? config.templates : [];
         const storageKey = config.scenarioId ? `scenario.usage.panel.${config.scenarioId}` : "scenario.usage.panel";
 
@@ -124,27 +122,60 @@
         }
 
         const initialTemplateSlug = config.initialTemplateSlug || "";
+        const isDuplicateDraft = Boolean(config.isDuplicateDraft);
         const initialVars = Array.isArray(config.selectedPromptVariables)
             ? config.selectedPromptVariables.slice()
             : [];
         const initialFocus = Array.isArray(config.selectedFocusOptions)
             ? config.selectedFocusOptions.slice()
             : [];
+        const initialAnalysis = Array.isArray(config.selectedAnalysisTypes)
+            ? config.selectedAnalysisTypes.slice()
+            : [];
+        const visualScopeMeta = config.visualScopeMeta || {};
+        const toxicityLevels = Array.isArray(visualScopeMeta.toxicityLevels) ? visualScopeMeta.toxicityLevels : [];
+        const effortOrder = ["low", "medium", "high"];
+        const toxicityOrder = ["low", "medium", "high"];
+
+        const cloneVisualScope = (src) => {
+            const s = src && typeof src === "object" ? src : {};
+            return {
+                sentiment_categories: Array.isArray(s.sentiment_categories)
+                    ? s.sentiment_categories.slice()
+                    : ["negative", "neutral", "positive"],
+                topic_presets: Array.isArray(s.topic_presets) ? s.topic_presets.slice() : [],
+                custom_topics: String(s.custom_topics || ""),
+                max_topics: Number(s.max_topics || 5),
+                max_keywords: Number(s.max_keywords || 15),
+                custom_keywords: String(s.custom_keywords || ""),
+                toxicity_level: String(s.toxicity_level || "medium"),
+                intent_categories: Array.isArray(s.intent_categories)
+                    ? s.intent_categories.slice()
+                    : ["purchase", "question", "complaint", "feedback"],
+                custom_intents: String(s.custom_intents || ""),
+                event_based: Boolean(s.event_based),
+                relevance_filter: Boolean(s.relevance_filter),
+                min_confidence_pct: Number(s.min_confidence_pct || 70),
+            };
+        };
 
         return {
             create: isCreate,
+            isDuplicateDraft,
             activeTab: "main",
-            startMode: initialTemplateSlug ? "template" : "",
+            startMode: initialTemplateSlug ? "template" : isDuplicateDraft ? "scratch" : "",
             selectedTemplateSlug: initialTemplateSlug,
-            taskTypeCollapsed: Boolean(initialTemplateSlug),
-            wizardStage: initialTemplateSlug ? 4 : 1,
+            taskTypeCollapsed: Boolean(initialTemplateSlug || isDuplicateDraft),
+            wizardStage: initialTemplateSlug || isDuplicateDraft ? 4 : 1,
             taskType: config.taskType || "social",
             includeMedia: Boolean(config.includeMedia),
             selectedModelId: config.selectedModelId ? String(config.selectedModelId) : "",
             thinkingEffort: config.thinkingEffort || "medium",
             selectedPromptVariables: initialVars,
             selectedFocusOptions: initialFocus,
-            varsCustomized: !isCreate || Boolean(initialTemplateSlug),
+            selectedAnalysisTypes: initialAnalysis,
+            visualScope: cloneVisualScope(config.visualScope),
+            varsCustomized: !isCreate || Boolean(initialTemplateSlug || isDuplicateDraft),
             variablesOpen: false,
             socialPlatformFilter: "all",
             usagePanelOpen: initialPanelOpen,
@@ -157,16 +188,13 @@
                 this.registerDockProvider();
                 const ta = document.getElementById("sc-prompt-text");
                 if (ta && ta.value) this.validatePrompt(ta);
-                syncPopoverControl(
-                    "sc-effort-select",
-                    this.thinkingEffort,
-                    effortLabels[this.thinkingEffort] || "Сбалансированный"
-                );
-                syncPopoverControl(
-                    "sc-task-type-select",
-                    this.taskType,
-                    taskTypeLabels[this.taskType] || "Мониторинг соцсетей"
-                );
+                if (this.create) {
+                    syncPopoverControl(
+                        "sc-task-type-select",
+                        this.taskType,
+                        taskTypeLabels[this.taskType] || "Мониторинг соцсетей"
+                    );
+                }
             },
 
             setTab(tab) {
@@ -252,24 +280,11 @@
                     this.validatePrompt(promptEl);
                 }
 
-                const analysisSet = new Set(Array.isArray(tpl.analysis_types) ? tpl.analysis_types : []);
-                document.querySelectorAll(".analysis-cb").forEach((cb) => {
-                    cb.checked = analysisSet.has(cb.value);
-                });
-
-                const scopeEl = document.getElementById("scope-input");
-                if (scopeEl) {
-                    const tplScope = Object.assign({}, tpl.scope || {});
-                    delete tplScope.prompt_variables;
-                    delete tplScope.focus_options;
-                    scopeEl.value = JSON.stringify(tplScope, null, 2);
-                }
-                if (this.taskType === "social") {
-                    this.rebuildScope();
-                }
+                const analysisList = Array.isArray(tpl.analysis_types) ? tpl.analysis_types.slice() : [];
+                this.selectedAnalysisTypes = analysisList;
+                this.visualScope = cloneVisualScope(tpl.visual_scope);
 
                 syncPopoverControl("sc-task-type-select", this.taskType, taskTypeLabels[this.taskType] || this.taskType);
-                syncPopoverControl("sc-effort-select", this.thinkingEffort, effortLabels[this.thinkingEffort] || this.thinkingEffort);
                 this.refreshModels(true);
             },
 
@@ -331,6 +346,96 @@
 
             currentEffortHint() {
                 return effortHints[this.thinkingEffort] || "";
+            },
+
+            currentEffortLabel() {
+                return effortLabels[this.thinkingEffort] || this.thinkingEffort;
+            },
+
+            thinkingEffortIndex() {
+                const idx = effortOrder.indexOf(this.thinkingEffort);
+                return idx >= 0 ? idx : 1;
+            },
+
+            setThinkingEffortByIndex(rawIdx) {
+                const idx = Math.max(0, Math.min(2, Number(rawIdx)));
+                this.thinkingEffort = effortOrder[idx] || "medium";
+            },
+
+            isAnalysisSelected(val) {
+                return this.selectedAnalysisTypes.includes(val);
+            },
+
+            toggleAnalysisType(val, checked) {
+                const on = Boolean(checked);
+                if (on && !this.selectedAnalysisTypes.includes(val)) {
+                    this.selectedAnalysisTypes = [...this.selectedAnalysisTypes, val];
+                } else if (!on) {
+                    this.selectedAnalysisTypes = this.selectedAnalysisTypes.filter((v) => v !== val);
+                }
+            },
+
+            isSentimentSelected(val) {
+                return this.visualScope.sentiment_categories.includes(val);
+            },
+
+            toggleSentiment(val) {
+                const cur = this.visualScope.sentiment_categories;
+                if (cur.includes(val)) {
+                    if (cur.length > 1) {
+                        this.visualScope.sentiment_categories = cur.filter((v) => v !== val);
+                    }
+                } else {
+                    this.visualScope.sentiment_categories = [...cur, val];
+                }
+            },
+
+            isTopicPresetSelected(val) {
+                return this.visualScope.topic_presets.includes(val);
+            },
+
+            toggleTopicPreset(val) {
+                const cur = this.visualScope.topic_presets;
+                if (cur.includes(val)) {
+                    this.visualScope.topic_presets = cur.filter((v) => v !== val);
+                } else {
+                    this.visualScope.topic_presets = [...cur, val];
+                }
+            },
+
+            isIntentSelected(val) {
+                return this.visualScope.intent_categories.includes(val);
+            },
+
+            toggleIntent(val) {
+                const cur = this.visualScope.intent_categories;
+                if (cur.includes(val)) {
+                    if (cur.length > 1) {
+                        this.visualScope.intent_categories = cur.filter((v) => v !== val);
+                    }
+                } else {
+                    this.visualScope.intent_categories = [...cur, val];
+                }
+            },
+
+            toxicityLevelIndex() {
+                const idx = toxicityOrder.indexOf(this.visualScope.toxicity_level);
+                return idx >= 0 ? idx : 1;
+            },
+
+            setToxicityByIndex(rawIdx) {
+                const idx = Math.max(0, Math.min(2, Number(rawIdx)));
+                this.visualScope.toxicity_level = toxicityOrder[idx] || "medium";
+            },
+
+            currentToxicityLabel() {
+                const match = toxicityLevels.find((l) => l.value === this.visualScope.toxicity_level);
+                return match ? match.label : "Сбалансированный";
+            },
+
+            currentToxicityHint() {
+                const match = toxicityLevels.find((l) => l.value === this.visualScope.toxicity_level);
+                return match ? match.hint : "";
             },
 
             currentPlatformSummary() {
@@ -467,27 +572,6 @@
                       unique.map((n) => `{${n}}`).join(", ") +
                       " — они не будут подставлены при анализе."
                     : "";
-            },
-
-            rebuildScope() {
-                const ta = document.getElementById("scope-input");
-                if (!ta) return;
-                let scope = {};
-                try {
-                    scope = JSON.parse(ta.value || "{}");
-                } catch (_) {
-                    scope = {};
-                }
-                const selected = Array.from(document.querySelectorAll(".analysis-cb:checked")).map((cb) => cb.value);
-                allAnalysisTypes.forEach((type) => {
-                    if (!selected.includes(type)) delete scope[type];
-                });
-                selected.forEach((type) => {
-                    if (scope[type] === undefined && analysisDefaults[type]) {
-                        scope[type] = JSON.parse(JSON.stringify(analysisDefaults[type]));
-                    }
-                });
-                ta.value = JSON.stringify(scope, null, 2);
             },
 
             collectDraftSnapshot() {

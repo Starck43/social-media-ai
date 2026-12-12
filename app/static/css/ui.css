@@ -70,8 +70,64 @@ html.dark .ui-negative { background: #4c0519; color: #fecdd3; }
     transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
 }
 .ui-button:hover { border-color: var(--ui-accent); background: var(--color-surface-secondary); }
-.ui-button-primary { border-color: var(--ui-accent); background: var(--ui-accent); color: var(--color-slate-950); font-weight: 600; }
-.ui-button-primary:hover { border-color: var(--color-cyan-700); background: var(--color-cyan-700); color: var(--color-slate-950); }
+.ui-button-primary { border-color: var(--ui-accent); background: var(--ui-accent); color: var(--color-surface); font-weight: 600; }
+.ui-button-primary:hover { border-color: var(--color-cyan-700); background: var(--color-cyan-700); color: var(--color-surface); }
+html.dark .ui-button-primary { color: var(--color-slate-950); }
+html.dark .ui-button-primary:hover { color: var(--color-slate-950); }
+.ui-button-soft {
+    border-color: color-mix(in srgb, var(--ui-accent) 34%, var(--color-border));
+    background: color-mix(in srgb, var(--ui-accent-soft) 72%, var(--color-surface));
+    color: var(--ui-accent);
+    font-weight: 600;
+}
+.ui-button-soft:hover {
+    border-color: var(--ui-accent);
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent);
+}
+.ui-button-danger-quiet {
+    border-color: transparent;
+    background: transparent;
+    color: #be123c;
+}
+.ui-button-danger-quiet:hover {
+    border-color: color-mix(in srgb, #e11d48 32%, var(--color-border));
+    background: color-mix(in srgb, #fff1f2 80%, var(--color-surface));
+    color: #9f1239;
+}
+html.dark .ui-button-danger-quiet { color: #fda4af; }
+html.dark .ui-button-danger-quiet:hover {
+    border-color: color-mix(in srgb, #fb7185 38%, var(--color-border));
+    background: color-mix(in srgb, #4c0519 55%, var(--color-surface));
+    color: #fecdd3;
+}
+.ui-shell button.ui-pill-btn,
+.ui-pill-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .35rem;
+    min-height: 28px;
+    padding: .18rem .65rem;
+    border: 1px solid var(--color-border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--color-text-secondary);
+    font-size: .75rem;
+    line-height: 1.3;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+.ui-pill-btn:hover { border-color: var(--color-border-strong); color: var(--color-text); }
+.ui-pill-btn[aria-pressed="true"],
+.ui-pill-btn.is-active {
+    border-color: var(--ui-accent);
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent);
+    font-weight: 600;
+}
 .ui-button-quiet { border-color: transparent; background: transparent; color: var(--color-text-secondary); }
 .ui-button-quiet:hover { border-color: var(--color-border); background: var(--color-surface-secondary); color: var(--color-text); }
 .ui-button-icon { width: 40px; min-width: 40px; padding: .5rem; }

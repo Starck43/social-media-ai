@@ -15,6 +15,7 @@ from app.services.ai.scenario_capabilities import social_analysis_catalog
 from app.services.ai.scenario_models import select_models_for_scenario
 from app.services.ai.scenario_prompt_composer import prompt_specs_for_ui
 from app.types import AnalysisType, ScenarioTaskType, ThinkingEffort
+from app.web.scenarios import INTENT_PRESETS, SENTIMENT_PRESETS, TOXICITY_LEVELS, _extract_visual_scope
 
 __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -166,10 +167,20 @@ def _render_editor(*, create: bool = True, scenario_id: int | None = None, usage
     efforts = [{"value": e.value, "label": e.label, "hint": e.hint} for e in ThinkingEffort.ordered()]
     social_catalog = social_analysis_catalog()
     prompt_specs = prompt_specs_for_ui()
+    from app.core.analysis_constants import BUSINESS_TOPIC_PRESETS
+
+    visual_scope = _extract_visual_scope(draft.scope)
+    visual_scope_meta = {
+        "sentiment": list(SENTIMENT_PRESETS),
+        "businessTopics": list(BUSINESS_TOPIC_PRESETS),
+        "toxicityLevels": list(TOXICITY_LEVELS),
+        "intents": list(INTENT_PRESETS),
+    }
     editor_config = {
         "create": create,
         "scenarioId": scenario_id,
         "initialTemplateSlug": "",
+        "isDuplicateDraft": False,
         "taskType": draft.task_type,
         "includeMedia": draft.include_media,
         "selectedModelId": str(selected_id) if selected_id else "",
@@ -177,6 +188,8 @@ def _render_editor(*, create: bool = True, scenario_id: int | None = None, usage
         "selectedPromptVariables": draft.prompt_variables,
         "selectedFocusOptions": draft.focus_options,
         "selectedAnalysisTypes": list(draft.analysis_types or []),
+        "visualScope": visual_scope,
+        "visualScopeMeta": visual_scope_meta,
         "models": models_list,
         "initialLimitationNote": sel.get("limitation_note") or "",
         "promptSpecs": prompt_specs,
@@ -195,6 +208,7 @@ def _render_editor(*, create: bool = True, scenario_id: int | None = None, usage
         csrf="csrf-token-1",
         create=create,
         scenario_id=scenario_id,
+        can_delete=True,
         usage=usage,
         draft=draft,
         selected_model_id=selected_id,
@@ -210,6 +224,8 @@ def _render_editor(*, create: bool = True, scenario_id: int | None = None, usage
         focus_catalog={},
         prompt_specs=prompt_specs,
         base_templates=[],
+        visual_scope=visual_scope,
+        visual_scope_meta=visual_scope_meta,
         llm_models=models_list,
         model_selection=sel,
         editor_config=editor_config,
@@ -285,7 +301,8 @@ def test_editor_template_contracts_header_buttons_and_clean_controls():
     saved_no_usage = _render_editor(create=False, scenario_id=15, usage=None)
     assert 'href="/web/tasks/new?scenario_id=15"' in saved_no_usage
     assert "data-unified-task-editor" in saved_no_usage
-    assert 'action="/web/scenarios/15/duplicate"' in saved_no_usage
+    assert 'href="/web/scenarios/new?duplicate_from=15"' in saved_no_usage
+    assert 'action="/web/scenarios/15/delete"' in saved_no_usage
     assert 'id="scenario-usage-panel"' not in saved_no_usage
     assert 'aria-controls="scenario-usage-panel"' not in saved_no_usage
     # Header has Создать задачу & Дублировать, NOT Save

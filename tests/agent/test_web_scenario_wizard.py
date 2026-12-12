@@ -66,7 +66,8 @@ async def test_wizard_is_three_steps_below_the_admin_role() -> None:
             assert 'name="thinking_effort"' in page.text
             assert 'name="llm_model_id"' in page.text
             assert 'name="analysis_types"' in page.text
-            assert 'name="scope"' in page.text
+            assert 'name="visual_scope_present"' in page.text
+            assert 'id="scope-input"' not in page.text
             assert 'name="base_prompt"' in page.text
             assert "data-ask-agent-trigger" in page.text
             assert "Создать задачу" not in page.text, "unsaved scenario must not expose task creation button"

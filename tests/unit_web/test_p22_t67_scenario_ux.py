@@ -16,6 +16,7 @@ from app.services.ai.scenario_models import select_models_for_scenario
 from app.services.ai.scenario_prompt_composer import prompt_specs_for_ui
 from app.services.ai.scenario_templates import TEMPLATES, _static_preset_item
 from app.types import AnalysisType, PromptVariable, ScenarioTaskType, ThinkingEffort
+from app.web.scenarios import INTENT_PRESETS, SENTIMENT_PRESETS, TOXICITY_LEVELS, _extract_visual_scope
 
 __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -178,11 +179,21 @@ def _render_editor(
     model_options = [(str(m["id"]), m["name"], f"{m['source_label']} · {m['capability_label']}") for m in sel["models"]]
     effort_options = [(e["value"], e["label"], e["hint"]) for e in efforts]
     task_type_options = [(t["value"], t["label"], t["description"]) for t in task_types]
+    from app.core.analysis_constants import BUSINESS_TOPIC_PRESETS
+
+    visual_scope = _extract_visual_scope(draft.scope)
+    visual_scope_meta = {
+        "sentiment": list(SENTIMENT_PRESETS),
+        "businessTopics": list(BUSINESS_TOPIC_PRESETS),
+        "toxicityLevels": list(TOXICITY_LEVELS),
+        "intents": list(INTENT_PRESETS),
+    }
 
     editor_config = {
         "create": create,
         "scenarioId": scenario_id,
         "initialTemplateSlug": initial_template_slug or "",
+        "isDuplicateDraft": False,
         "taskType": draft.task_type,
         "includeMedia": draft.include_media,
         "selectedModelId": str(selected_id) if selected_id else "",
@@ -190,6 +201,8 @@ def _render_editor(
         "selectedPromptVariables": draft.prompt_variables,
         "selectedFocusOptions": draft.focus_options,
         "selectedAnalysisTypes": list(draft.analysis_types or []),
+        "visualScope": visual_scope,
+        "visualScopeMeta": visual_scope_meta,
         "models": models_list,
         "initialLimitationNote": sel.get("limitation_note") or "",
         "promptSpecs": prompt_specs,
@@ -201,7 +214,7 @@ def _render_editor(
         "availableVariables": ScenarioBuilder.base_variables(),
         "analysisDefaults": {},
         "allAnalysisTypes": [a.db_value for a in AnalysisType],
-        "templates": base_templates,
+        "templates": [{**tpl, "visual_scope": _extract_visual_scope(tpl.get("scope"))} for tpl in base_templates],
     }
     return env.get_template("web/scenario_wizard.html").render(
         perms=_FakePerms(),
@@ -209,6 +222,7 @@ def _render_editor(
         create=create,
         scenario_id=scenario_id,
         initial_template_slug=initial_template_slug,
+        can_delete=True,
         usage=usage,
         draft=draft,
         selected_model_id=selected_id,
@@ -222,6 +236,8 @@ def _render_editor(
         focus_catalog=focus_catalog,
         prompt_specs=prompt_specs,
         base_templates=base_templates,
+        visual_scope=visual_scope,
+        visual_scope_meta=visual_scope_meta,
         llm_models=models_list,
         model_selection=sel,
         editor_config=editor_config,
@@ -303,10 +319,13 @@ def test_editor_html_uses_json_script_config_with_zero_broken_xdata_quotes():
         parsed = json.loads(cfg_match.group(1))
         assert parsed["taskType"] == "social"
         assert "user_activity_summary" in parsed["selectedPromptVariables"]
-        # Ensure custom SelectBox popovers are rendered instead of native <select> for model/effort
+        # Ensure custom SelectBox popover for Model, thinking effort slider, and task_type control (select on create, readonly on edit)
         assert 'id="sc-model-id-trigger"' in html
-        assert 'id="sc-effort-select-trigger"' in html
-        assert 'id="sc-task-type-select-trigger"' in html
+        assert 'id="sc-effort-slider"' in html
+        if create:
+            assert 'id="sc-task-type-select-trigger"' in html
+        else:
+            assert 'data-task-type-readonly="social"' in html
         assert "<select" not in html
 
 
@@ -454,13 +473,10 @@ def test_playwright_edit_mode_sidebar_tabs_selectboxes_and_prompt_vars():
         assert page.locator('input[name="llm_model_id"]').input_value() == "101"
         assert "Text Only Fast" in page.locator("#sc-model-id-trigger").inner_text()
 
-        # AC4: Custom SelectBox for Thinking Effort works via popover_select
-        page.locator("#sc-effort-select-trigger").click()
-        opt_high = page.locator('#sc-effort-select-popover [data-popover-option="high"]')
-        expect(opt_high).to_be_visible()
-        opt_high.click()
-        assert page.locator('input[name="thinking_effort"]').input_value() == "high"
-        assert "Глубокий" in page.locator("#sc-effort-select-trigger").inner_text()
+        # Thinking Effort color-coded range slider works cleanly
+        page.evaluate("window.__ed.setThinkingEffortByIndex(2)")
+        assert page.evaluate("window.__ed.thinkingEffort") == "high"
+        assert page.locator("#sc-effort-slider").count() == 1
 
         # AC3: Vertical-line prompt variables container has left border and typed Russian variables
         page.evaluate("""() => {
@@ -518,6 +534,6 @@ def test_playwright_create_wizard_template_and_task_type_collapse():
         assert "{text}" not in prompt_val, "Template prompt should be clean text without {text} boilerplate"
         assert page.evaluate("window.__ed.thinkingEffort") == "high"
         assert "user_activity_summary" in page.evaluate("window.__ed.selectedPromptVariables")
-        assert "Глубокий" in page.locator("#sc-effort-select-trigger").inner_text()
+        assert page.evaluate("window.__ed.thinkingEffortIndex()") == 2
 
         browser.close()

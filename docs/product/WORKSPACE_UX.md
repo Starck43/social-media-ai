@@ -2,7 +2,9 @@
 
 Target design recorded by P20-T01 ([../audit/p20-t01.md](../audit/p20/p20-t01.md)) at the owner's request
 (2026-11-05). It is **not shipped**: every change lands through its own task and
-acceptance. Current navigation is data in `app/web/nav.py`; current chat behavior
+acceptance. Current navigation is data in `app/web/nav.py`; shared web control styles
+(buttons, compact pills, custom `popover_select` listboxes, circular checkboxes, range
+sliders) are defined in [UI_STYLE_GUIDE](UI_STYLE_GUIDE.md); current chat behavior
 is in [AGENT](../agent/AGENT.md). Russian strings below are proposed UI labels, except
 where owner decisions are recorded below.
 

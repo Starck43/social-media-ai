@@ -1,0 +1,167 @@
+{% extends "sqladmin/base_form.html" %}
+
+{% block extra_css %}
+    {{ super() }}
+    <style>
+        .tpl-section { padding: 20px; margin-bottom: 20px; }
+        .tpl-section-title { font-size: 1.05rem; font-weight: 600; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; }
+        .tpl-section-desc { font-size: 0.85rem; color: var(--tblr-secondary); margin-bottom: 14px; }
+        .tpl-choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+        .tpl-choice-item { position: relative; }
+        .tpl-choice-item input { position: absolute; opacity: 0; width: 0; height: 0; }
+        .tpl-choice-label {
+            display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
+            border: 1.5px solid var(--tblr-border-color); border-radius: 8px; cursor: pointer;
+            transition: border-color 0.15s ease, background-color 0.15s ease; height: 100%;
+        }
+        .tpl-choice-item:hover .tpl-choice-label { border-color: var(--tblr-primary); }
+        .tpl-choice-item input:checked + .tpl-choice-label {
+            border-color: var(--tblr-primary);
+            background: rgba(var(--tblr-primary-rgb), 0.12);
+        }
+        .tpl-choice-title { font-weight: 600; font-size: 0.9rem; display: block; }
+        .tpl-choice-hint { font-size: 0.78rem; color: var(--tblr-secondary); display: block; margin-top: 2px; }
+        .tpl-scope-json {
+            font-family: 'Monaco', 'Menlo', 'Courier New', monospace; font-size: 12.5px;
+            min-height: 150px; width: 100%; padding: 10px; border-radius: 6px;
+            border: 1.5px solid var(--tblr-border-color);
+        }
+    </style>
+{% endblock %}
+
+{% block form_content %}
+    {{ super() }}
+
+    <input type="hidden" name="analysis_types" id="tpl-analysis-types-hidden" value="[]">
+    <input type="hidden" name="prompt_variables" id="tpl-prompt-vars-hidden" value="[]">
+
+    <fieldset class="form-fieldset tpl-section" id="tpl-social-section">
+        <div class="tpl-section-title"><i class="fa fa-chart-bar"></i> Направления анализа (для типа «Мониторинг соцсетей»)</div>
+        <div class="tpl-section-desc">Отметьте направления, которые шаблон включит по умолчанию при создании пользовательского сценария.</div>
+        <div class="tpl-choice-grid">
+            {% for analysis_type in form.analysis_types_enum or [] %}
+            <div class="tpl-choice-item">
+                <input type="checkbox" value="{{ analysis_type.db_value }}" id="tpl_at_{{ analysis_type.db_value }}" class="tpl-at-cb">
+                <label for="tpl_at_{{ analysis_type.db_value }}" class="tpl-choice-label">
+                    <span>{{ analysis_type.emoji }}</span>
+                    <span>
+                        <span class="tpl-choice-title">{{ analysis_type.display_name }}</span>
+                    </span>
+                </label>
+            </div>
+            {% endfor %}
+        </div>
+    </fieldset>
+
+    <fieldset class="form-fieldset tpl-section">
+        <div class="tpl-section-title"><i class="fa fa-database"></i> Данные, передаваемые агенту</div>
+        <div class="tpl-section-desc">Текст материалов передаётся автоматически. Отметьте дополнительные поля контекста для этого шаблона.</div>
+        <div class="tpl-choice-grid">
+            {% for pv in form.prompt_variables_enum or [] %}
+            <div class="tpl-choice-item" data-pv-task-types="{{ pv.task_types | join(',') }}">
+                <input type="checkbox" value="{{ pv.name }}" id="tpl_pv_{{ pv.name }}" class="tpl-pv-cb">
+                <label for="tpl_pv_{{ pv.name }}" class="tpl-choice-label">
+                    <span>
+                        <span class="tpl-choice-title">{{ pv.label }}</span>
+                        <span class="tpl-choice-hint">{{ pv.hint }}</span>
+                    </span>
+                </label>
+            </div>
+            {% endfor %}
+        </div>
+    </fieldset>
+
+    <fieldset class="form-fieldset tpl-section">
+        <div class="tpl-section-title"><i class="fa fa-sliders-h"></i> Дополнительные параметры шаблона (JSON)</div>
+        <div class="tpl-section-desc">Автоматически синхронизируются с выбранными направлениями анализа.</div>
+        <textarea id="tpl-scope-json" name="scope" class="tpl-scope-json" rows="7"></textarea>
+    </fieldset>
+{% endblock %}
+
+{% block scripts %}
+    {{ super() }}
+    <script>
+        (function () {
+            const analysisDefaults = {{ form.analysis_defaults | tojson if form.analysis_defaults else '{}' }};
+            const allAnalysisTypes = {{ form.all_analysis_types | tojson if form.all_analysis_types else '[]' }};
+            const initialAnalysisTypes = {{ (obj.analysis_types if obj and obj.analysis_types else []) | tojson }};
+            const initialPromptVars = {{ (obj.prompt_variables if obj and obj.prompt_variables else []) | tojson }};
+            const initialScope = {{ (obj.scope if obj and obj.scope else {}) | tojson }};
+            const isEdit = {{ 'true' if form_type == 'edit' else 'false' }};
+
+            const hiddenAt = document.getElementById("tpl-analysis-types-hidden");
+            const hiddenPv = document.getElementById("tpl-prompt-vars-hidden");
+            const scopeArea = document.getElementById("tpl-scope-json");
+            const socialSection = document.getElementById("tpl-social-section");
+
+            function currentTaskType() {
+                const sel = document.querySelector('select[name="task_type"]');
+                return sel ? sel.value : "social";
+            }
+
+            function syncHiddenFields(updateScope) {
+                const selectedAt = Array.from(document.querySelectorAll(".tpl-at-cb:checked")).map((cb) => cb.value);
+                const selectedPv = Array.from(document.querySelectorAll(".tpl-pv-cb:checked")).map((cb) => cb.value);
+                hiddenAt.value = JSON.stringify(currentTaskType() === "social" ? selectedAt : []);
+                hiddenPv.value = JSON.stringify(selectedPv);
+
+                if (updateScope && scopeArea) {
+                    let scope = {};
+                    try { scope = JSON.parse(scopeArea.value || "{}"); } catch (_) { scope = {}; }
+                    if (currentTaskType() === "social") {
+                        allAnalysisTypes.forEach((t) => { if (!selectedAt.includes(t)) delete scope[t]; });
+                        selectedAt.forEach((t) => {
+                            if (scope[t] === undefined && analysisDefaults[t]) {
+                                scope[t] = JSON.parse(JSON.stringify(analysisDefaults[t]));
+                            }
+                        });
+                    }
+                    scopeArea.value = JSON.stringify(scope, null, 2);
+                }
+            }
+
+            function syncTaskTypeVisibility() {
+                const tt = currentTaskType();
+                if (socialSection) socialSection.style.display = tt === "social" ? "" : "none";
+                document.querySelectorAll("[data-pv-task-types]").forEach((el) => {
+                    const allowed = (el.dataset.pvTaskTypes || "").split(",");
+                    el.style.display = allowed.includes(tt) ? "" : "none";
+                });
+                syncHiddenFields(false);
+            }
+
+            document.addEventListener("DOMContentLoaded", function () {
+                const atSet = new Set(initialAnalysisTypes || []);
+                document.querySelectorAll(".tpl-at-cb").forEach((cb) => {
+                    cb.checked = atSet.has(cb.value);
+                    cb.addEventListener("change", () => syncHiddenFields(true));
+                });
+
+                const pvSet = new Set(initialPromptVars || []);
+                document.querySelectorAll(".tpl-pv-cb").forEach((cb) => {
+                    cb.checked = pvSet.has(cb.value);
+                    cb.addEventListener("change", () => syncHiddenFields(false));
+                });
+
+                if (scopeArea) {
+                    scopeArea.value = JSON.stringify(initialScope || {}, null, 2);
+                }
+
+                const ttSelect = document.querySelector('select[name="task_type"]');
+                if (ttSelect) {
+                    ttSelect.addEventListener("change", syncTaskTypeVisibility);
+                    if (isEdit) {
+                        ttSelect.disabled = true;
+                        const note = document.createElement("small");
+                        note.className = "form-hint text-muted d-block mt-1";
+                        note.textContent = "Тип задачи фиксируется при создании шаблона и не может быть изменён.";
+                        ttSelect.insertAdjacentElement("afterend", note);
+                    }
+                }
+
+                syncTaskTypeVisibility();
+                syncHiddenFields(false);
+            });
+        })();
+    </script>
+{% endblock %}

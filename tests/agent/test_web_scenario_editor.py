@@ -208,7 +208,7 @@ async def test_saving_the_editor_writes_the_edited_fields() -> None:
             with tenant_scope(tenant_id):
                 row = await AgentScenario.objects.get(id=scenario_id, tenant_id=tenant_id)
             assert row.name == form["name"]
-            assert row.task_type == "mail"
+            assert row.task_type == "social", "task_type is immutable after creation"
             assert row.thinking_effort == "high"
             assert row.base_prompt == f"{PROMPT_SAVED}: {{text}}"
             assert row.max_tokens == 333, "web editor must not overwrite internal max_tokens"

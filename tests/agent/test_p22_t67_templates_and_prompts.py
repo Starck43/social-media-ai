@@ -258,7 +258,7 @@ async def test_global_templates_seeded_and_used_by_web_and_agent(monkeypatch):
             assert 'data-scenario-tab="prompt"' in r_detail.text
             assert 'data-scenario-tab="model"' in r_detail.text
             assert 'id="sc-model-id-trigger"' in r_detail.text
-            assert 'id="sc-effort-select-trigger"' in r_detail.text
+            assert 'id="sc-effort-slider"' in r_detail.text
 
             csrf = CSRF_RE.search(r_detail.text).group(1)
             r_save = await client.post(

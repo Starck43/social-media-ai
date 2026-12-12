@@ -86,6 +86,7 @@ UNSUPPORTED_CAPABILITY_REASONS: dict[str, str] = {
     "comms.telegram.bot_send.v1": "transport executes only through the persistent outbox (P15-T05)",
     "comms.max.bot_send.v1": "transport executes only through the persistent outbox (P15-T05)",
     "commitment.create_task.v1": "commitments approve into canonical tasks through the P22-T15 workflow",
+    "triage.create_task.v1": "triage proposals approve into canonical tasks through the P22-T25 workflow",
 }
 
 # F3: the only target reference shape this inbox can verify against an owned row.
@@ -124,6 +125,7 @@ CAPABILITY_LABELS_RU: dict[str, str] = {
     "comms.telegram.bot_send.v1": "Отправка сообщения Telegram-ботом",
     "comms.max.bot_send.v1": "Отправка сообщения MAX-ботом",
     "commitment.create_task.v1": "Создание задачи по договорённости",
+    "triage.create_task.v1": "Создание задачи из диалога",
 }
 
 RISK_LABELS_RU: dict[str, str] = {

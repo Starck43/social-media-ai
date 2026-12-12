@@ -39,6 +39,10 @@ from app.services.communications.triage import (
     record_user_triage_override,
     triage_thread,
 )
+from app.services.communications.triage_tasks import (
+    TriageTaskError,
+    triage_task_service,
+)
 from app.services.contacts.reconcile import suggest_contact_merges
 from app.services.knowledge.workspace import snippet_rows
 from app.tasks.cron import resolve_tz
@@ -316,3 +320,45 @@ async def reject_thread_commitment(
     if "application/json" in accept:
         return JSONResponse({"ok": True, "commitment": result}, status_code=200)
     return RedirectResponse(url=f"/web/communications?tab=inbox&thread_id={thread_id}", status_code=303)
+
+
+@router.post("/communications/threads/{thread_id}/tasks/approve")
+async def approve_thread_triage_task(
+    request: Request,
+    thread_id: int = Path(..., gt=0),
+    proposal_id: str = Form("", max_length=120),
+    title: str = Form("", max_length=240),
+    priority: str = Form("", max_length=16),
+    due_date: str = Form("", max_length=40),
+    token: str = Form("", alias="_csrf"),
+):
+    """Approve a triage ``proposal:planner_task:{thread_id}`` into one canonical Task (P22-T25)."""
+    if not ensure_csrf(request, token):
+        return JSONResponse({"ok": False, "error": "invalid_csrf"}, status_code=403)
+    if not perms_can(request, "comms.message", "view") or not perms_can(request, "plannertask", "create"):
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+
+    timezone_name = resolve_tz(getattr(request.state, "tenant", None))
+    try:
+        async with async_session_maker() as session, session.begin():
+            result = await triage_task_service.approve_proposal(
+                session,
+                thread_id=thread_id,
+                proposal_id=proposal_id or None,
+                title=title or None,
+                priority=priority or None,
+                due_date=due_date or None,
+                timezone_name=timezone_name,
+            )
+    except PermissionError:
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+    except InboxItemUnavailable:
+        return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+    except (TriageTaskError, ValueError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=422)
+
+    accept = request.headers.get("accept", "")
+    if "application/json" in accept:
+        payload = {k: v for k, v in result.items() if k != "task"}
+        return JSONResponse({"ok": True, "triage_task": payload}, status_code=200)
+    return RedirectResponse(url=f"/web/tasks/{result['task_id']}", status_code=303)

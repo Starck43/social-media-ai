@@ -273,6 +273,34 @@
                 </form>
                 {% endif %}
             </div>
+            {% elif _commitment and _commitment.get('is_triage_task') %}
+            <div class="task-drawer-section" aria-labelledby="task-triage-source-heading" data-task-triage-evidence-panel>
+                <h3 id="task-triage-source-heading" class="task-drawer-section-label">Источник диалога</h3>
+                <dl class="task-editor-facts">
+                    {% if _commitment.get('counterparty') %}
+                    <div>
+                        <dt class="ui-muted text-xs">Контрагент</dt>
+                        <dd data-triage-counterparty>{{ _commitment.counterparty }}</dd>
+                    </div>
+                    {% endif %}
+                    <div>
+                        <dt class="ui-muted text-xs">Канал</dt>
+                        <dd data-triage-channel>{{ _commitment.get('channel_label') or _commitment.get('channel') or 'Переписка' }}</dd>
+                    </div>
+                    <div>
+                        <dt class="ui-muted text-xs">Диалог</dt>
+                        <dd data-triage-citation-status="{{ _commitment.get('citation_status', 'source_unavailable') }}">
+                            {% if _commitment.get('citation_status') == 'available' and _commitment.get('citation_href') %}
+                            <a class="underline" href="{{ _commitment.citation_href }}" data-triage-citation-link>Открыть исходный диалог ({{ _commitment.get('citation_ref', '') }})</a>
+                            {% elif _commitment.get('citation_status') == 'permission_denied' %}
+                            <span role="status" data-triage-permission-refusal>{{ _commitment.get('refusal_reason') or 'Нет прав на просмотр исходного диалога.' }}</span>
+                            {% else %}
+                            <span role="status" data-triage-unavailable>{{ _commitment.get('unavailable_reason') or 'Исходный диалог удалён или канал отключён.' }}</span>
+                            {% endif %}
+                        </dd>
+                    </div>
+                </dl>
+            </div>
             {% endif %}
 
             <div class="task-drawer-section" aria-labelledby="task-decisions-card">

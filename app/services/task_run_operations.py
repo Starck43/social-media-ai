@@ -324,6 +324,7 @@ async def store_groups(session, context, step, inputs, resources):
     )
     snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
     stored = []  # (account-scoped key, contact_id, sent_at, message_id)
+    seen_threads: set[tuple[int, int]] = set()
     outcomes = (run.result or {}).get("steps", {})
     seeds = _upstream_mailboxes(context.plan, step, snapshot)
     completed = {int(saved["id"]) for name, saved in seeds if (outcomes.get(name) or {}).get("status") == "done"}
@@ -383,6 +384,8 @@ async def store_groups(session, context, step, inputs, resources):
                 counterpart = sender if direction == "inbound" else recipient
                 if not counterpart:
                     account["ambiguous"] += 1
+                if result.thread_id is not None:
+                    seen_threads.add((int(connection_id), int(result.thread_id)))
                 stored.append(
                     ((int(connection_id), sender_key), result.contact_id, result.message.sent_at, result.message.id)
                 )
@@ -408,9 +411,13 @@ async def store_groups(session, context, step, inputs, resources):
         {"kind": "message_group", "message_ids": [message_id for _, message_id in sorted(ids)]}
         for ids in groups.values()
     )
-    if len(json.dumps(references).encode()) > MAX_CHECKPOINT_BYTES:
+    thread_refs = [[cid, tid] for cid, tid in sorted(seen_threads)]
+    if (
+        len(json.dumps(references).encode()) > MAX_CHECKPOINT_BYTES
+        or len(json.dumps(thread_refs).encode()) > MAX_CHECKPOINT_BYTES
+    ):
         raise TaskRunStopped("task_checkpoint_limit")
-    return StepOutput([], len(groups), references=references, coverage=tuple(accounts.values()))
+    return StepOutput(thread_refs, len(groups), references=references, coverage=tuple(accounts.values()))
 
 
 async def social_read(session, context, step, inputs, resources):
@@ -443,6 +450,12 @@ async def group_connected_messages(session, context, step, inputs, resources):
     return await group(session, context, step, inputs, resources)
 
 
+async def triage_messages(session, context, step, inputs, resources):
+    from app.services.task_run_correspondence import triage_messages as triage
+
+    return await triage(session, context, step, inputs, resources)
+
+
 async def list_disk_folder(session, context, step, inputs, resources):
     from app.services.task_run_disk import list_disk_folder as read
 
@@ -453,6 +466,7 @@ OPERATIONS = MappingProxyType(
     {
         "messages.read_connected": read_connected,
         "messages.group_by_sender": group_connected_messages,
+        "messages.triage": triage_messages,
         "social.collect": social_read,
         "social.cached": social_read,
         "social.analyze": social_analyze,

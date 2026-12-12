@@ -52,6 +52,29 @@
                             <button type="submit" class="ui-control text-xs">Создать черновик в Outbox (без отправки)</button>
                             <p data-reply-draft-status role="status" aria-live="polite"></p>
                         </form>
+                        {% elif prop.kind == "planner_task" %}
+                        <form method="post" action="/web/communications/threads/{{ selected_thread_triage.thread_id }}/tasks/approve" class="space-y-2" data-triage-task-approve-form>
+                            <input type="hidden" name="_csrf" value="{{ csrf }}">
+                            <input type="hidden" name="proposal_id" value="{{ prop.proposal_id }}">
+                            <input type="text" name="title" value="{{ prop.fields.get('title', prop.title) }}" class="ui-control w-full text-xs" aria-label="Название задачи по диалогу" required>
+                            <div class="flex flex-wrap items-end gap-2">
+                                <div>
+                                    <label class="block ui-muted text-xs mb-1" for="triage-task-priority-{{ selected_thread_triage.thread_id }}">Приоритет</label>
+                                    <select id="triage-task-priority-{{ selected_thread_triage.thread_id }}" name="priority" class="ui-control text-xs">
+                                        {% set _prop_prio = prop.fields.get('priority', 'medium') %}
+                                        <option value="low" {% if _prop_prio == "low" %}selected{% endif %}>Низкий</option>
+                                        <option value="medium" {% if _prop_prio == "medium" %}selected{% endif %}>Средний</option>
+                                        <option value="high" {% if _prop_prio == "high" %}selected{% endif %}>Высокий</option>
+                                        <option value="critical" {% if _prop_prio == "critical" %}selected{% endif %}>Критический</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="block ui-muted text-xs mb-1" for="triage-task-due-{{ selected_thread_triage.thread_id }}">Срок (необязательно)</label>
+                                    <input id="triage-task-due-{{ selected_thread_triage.thread_id }}" type="date" name="due_date" value="{{ prop.fields.get('due_date') or '' }}" class="ui-control text-xs">
+                                </div>
+                                <button type="submit" class="ui-control text-xs" data-triage-task-create-btn>Создать задачу</button>
+                            </div>
+                        </form>
                         {% elif prop.kind == "followup" and prop.fields.get("source_id") %}
                         <div class="space-y-2" data-commitment-proposal>
                             <div class="flex flex-wrap gap-2 text-xs ui-muted">

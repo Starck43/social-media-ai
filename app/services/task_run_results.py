@@ -49,7 +49,9 @@ async def visible_artifacts(session, run, identity):
     result = []
     for references in (run.result or {}).get("artifacts", {}).values():
         for ref in references:
-            if ref["kind"] == "message_group" or not set(ref["source_ids"]).issubset(allowed):
+            if ref["kind"] in {"message_group", "triage_summary", "triage_thread"} or not set(
+                ref.get("source_ids") or ()
+            ).issubset(allowed):
                 continue
             kind = ref["kind"]
             if kind == "digest":

@@ -1399,7 +1399,9 @@ class CommitmentService:
         row = await task_service._task(session, task_id, identity)
         command = await self._command_for_task(session, tenant_id=tenant_id, task_id=row.id)
         if command is None:
-            return {"is_commitment": False}
+            from app.services.communications.triage_tasks import triage_task_service
+
+            return await triage_task_service.resolve_evidence(session, row.id, identity=identity)
 
         payload = command.payload if isinstance(command.payload, dict) else {}
         summary = command.outcome_summary if isinstance(command.outcome_summary, dict) else {}

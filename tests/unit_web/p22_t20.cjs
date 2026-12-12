@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+global.document = {querySelector: () => null};
 global.window = {location:{search:''}};
 window.parent = window;
 const chat = new Function(fs.readFileSync('app/static/js/chat.js','utf8')+';return chatApp()')();

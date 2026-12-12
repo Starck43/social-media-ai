@@ -1535,7 +1535,12 @@ async def _render_create(
         scenario_task_type = (options.get("scenario_task_types") or {}).get(str(scenario_id), "social")
         values.update(
             scenario_id=scenario_id,
-            task_type="mail" if scenario_task_type == "mail" else "social",
+            task_type=(
+                "web"
+                if scenario_task_type in {"documents", "general"}
+                else "mail" if scenario_task_type == "mail" else "social"
+            ),
+            web_scenario_id=str(scenario_id) if scenario_task_type in {"documents", "general"} else "",
         )
         prefilled_scenario_id = scenario_id
     if form is None and task is None and not context:
@@ -1691,7 +1696,7 @@ async def task_quick_create_post(
             boundary=boundary,
             thread_id=thread_id,
         )
-        if intent in {"preview", "publish"} and form.get("task_type") in {"social", "mail"}:
+        if intent in {"preview", "publish"} and form.get("task_type") in {"social", "mail", "web"}:
             async with async_session_maker() as session, session.begin():
                 task = await hub.create_task(**creation, session=session)
                 if collaborator_ids:
@@ -1762,6 +1767,8 @@ async def task_quick_create_post(
 def _editor_error_step(error, form) -> str:
     """Return the most relevant automation wizard step to re-open on validation error."""
     code = str(error)
+    if form and form.get("task_type") == "web":
+        return "web"
     if code == "mail_connection_required" or (form and form.get("task_type") == "mail"):
         return "mail"
     if code in {

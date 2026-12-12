@@ -16,8 +16,11 @@
         const draftBar = form.closest(".task-editor")?.querySelector("[data-draft-bar]");
         const draftEndpoint = form.dataset.draftEndpoint || "";
         const draftStorageKey = `task-wizard-draft:${form.dataset.taskId || "new"}`;
-        const WIZARD_STEPS = new Set(["type", "mail", "platform", "sources", "period", "scenario", "schedule"]);
+        const WIZARD_STEPS = new Set(["type", "web", "mail", "platform", "sources", "period", "scenario", "schedule"]);
         const DRAFT_FIELDS = [
+            "web_mode", "web_query", "web_urls", "web_max_results", "web_fetch_top_n",
+            "web_max_bytes", "web_timeout_seconds", "web_save_evidence",
+            "web_data_boundary", "web_scenario_id", "web_target_brands", "web_target_competitors", "web_target_hashtags", "web_target_influencer_names", "web_target_keywords_list", "web_target_topic_list", "web_result_hint",
             "task_type", "platform", "platforms", "source_ids", "source_types", "usernames",
             "queries", "queries_match", "city", "city_id",
             "window_type", "start_date", "end_date",
@@ -168,6 +171,10 @@
             if (type === "manual") {
                 return [{ id: "type", label: "Тип задачи" }];
             }
+            if (type === "web") {
+                return [{id: "type", label: "Тип задачи"}, {id: "web", label: "Веб-исследование"},
+                    {id: "schedule", label: "Расписание"}];
+            }
             if (type === "mail") {
                 return [
                     { id: "type", label: "Тип задачи" },
@@ -317,7 +324,7 @@
                 if (endInput) endInput.disabled = windowType !== "fixed";
             }
             const save = form.querySelector("[data-task-save]");
-            if (save) save.value = ["social", "mail"].includes(value("task_type")) ? "publish" : "save";
+            if (save) save.value = ["social", "mail", "web"].includes(value("task_type")) ? "publish" : "save";
             const schedule = form.querySelector("[data-schedule-fields]");
             if (!schedule) return;
             const legacyTime = schedule.querySelector("[data-schedule-time]");
@@ -336,6 +343,13 @@
                 socialOnlyOpt.hidden = !isSocialTask;
                 socialOnlyOpt.disabled = !isSocialTask;
             }
+            const isWeb = value("task_type") === "web";
+            for (const box of form.querySelectorAll("[data-digest-field], [data-digest-note]")) box.hidden = isWeb;
+            const digestInput = field("digest_period");
+            if (digestInput && isWeb) digestInput.value = "no";
+            const webMode = value("web_mode") || "query";
+            for (const box of form.querySelectorAll("[data-web-query]")) box.hidden = webMode === "urls";
+            for (const box of form.querySelectorAll("[data-web-urls]")) box.hidden = webMode === "query";
             const scenario = Boolean(value("scenario_id"));
             const noScenarioNote = form.querySelector("[data-no-scenario-note]");
             if (noScenarioNote) noScenarioNote.hidden = scenario;
@@ -360,6 +374,7 @@
             }
             if (assignee?.value) details.push(assignee.selectedOptions[0].label);
             if (value("task_type") === "social" && selectedPlatforms().length) details.push("Мониторинг соцсетей");
+            if (value("task_type") === "web") details.push("Веб-исследование");
             if (value("task_type") === "mail") details.push("Почта и переписка");
             summary.textContent = details.join(" · ");
             summary.hidden = !details.length;
@@ -463,7 +478,7 @@
             if (button.hasAttribute("data-task-next") && !validateSelection()) return;
             let target = button.dataset.taskGo;
             if (active === "type" && button.hasAttribute("data-task-next")) {
-                target = {manual: "main", mail: "mail", social: "platform"}[value("task_type")] || "main";
+                target = {manual: "main", mail: "mail", web: "web", social: "platform"}[value("task_type")] || "main";
             }
             if (active === "type" && target === "main" && !form.querySelector("#create-title") && form.dataset.taskReturnCard) {
                 window.location.assign(form.dataset.taskReturnCard);
@@ -471,6 +486,9 @@
             }
             if (active === "schedule" && value("task_type") === "mail" && !button.hasAttribute("data-task-next")) {
                 target = "mail";
+            }
+            if (active === "schedule" && value("task_type") === "web" && !button.hasAttribute("data-task-next")) {
+                target = "web";
             }
             if (active === "review" && !button.hasAttribute("data-task-next") && button.classList.contains("task-editor-back")) {
                 target = value("task_type") === "mail" ? "mail" : "schedule";

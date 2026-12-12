@@ -28,7 +28,7 @@ async def _resolve(session, identity, capability, selection):
 
 
 async def visible_artifacts(session, run, identity):
-    if not _permits(identity, "source", ActionType.VIEW):
+    if run.tenant_id != identity[0] or not _permits(identity, "source", ActionType.VIEW):
         return []
     plan = parse_execution_plan(json.dumps(json.loads(decrypt_pii(run.admitted_inputs_encrypted))["plan"]))
     allowed = set()
@@ -49,6 +49,11 @@ async def visible_artifacts(session, run, identity):
     result = []
     for references in (run.result or {}).get("artifacts", {}).values():
         for ref in references:
+            if ref["kind"] in {"web_search", "web_coverage", "web_analysis"}:
+                if ref["kind"] == "web_analysis" and not _permits(identity, "aianalytics", ActionType.VIEW):
+                    continue
+                result.append(dict(ref))
+                continue
             if ref["kind"] in {"message_group", "triage_summary", "triage_thread"} or not set(
                 ref.get("source_ids") or ()
             ).issubset(allowed):

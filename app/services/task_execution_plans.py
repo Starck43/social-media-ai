@@ -45,7 +45,12 @@ from app.services.social.connector_authorizations import AuthorizationUnavailabl
 from app.services.social.telegram_grant_access import source_grant_selection
 from app.services.social.vk_connections import VKConnectionDenied, check_canonical_read_access
 from app.services.social.vk_task_access import intent_required_methods, plan_required_methods, vk_mode_covers
-from app.services.task_parameters import ParameterError, plan_requires_paid_model, social_read_parameters
+from app.services.task_parameters import (
+    ParameterError,
+    parse_step_parameters,
+    plan_requires_paid_model,
+    social_read_parameters,
+)
 from app.services.task_plans import parse_task_plan
 from app.types import ActionType
 
@@ -101,7 +106,7 @@ def _encode(data):
     return encoded
 
 
-async def _active_scenarios(session, identity, plan):
+async def _active_scenarios(session, identity, plan, *, validate_types=False):
     ids = {step.scenario_id for step in plan.steps if step.scenario_id is not None}
     if not ids:
         return ()
@@ -117,6 +122,12 @@ async def _active_scenarios(session, identity, plan):
         )
     )
     if len(rows) != len(ids):
+        raise ExecutionPlanError("scenario_unavailable")
+    by_id = {row.id: row for row in rows}
+    if validate_types and any(
+        step.operation == "web.analyze" and by_id[step.scenario_id].task_type not in {"documents", "general"}
+        for step in plan.steps
+    ):
         raise ExecutionPlanError("scenario_unavailable")
     return rows
 
@@ -521,6 +532,18 @@ async def _validate_resources(session, identity, plan):
             if not _permits(identity, "unifiedmessage", ActionType.VIEW):
                 raise ExecutionPlanError("resource_unavailable")
             await account_scope(session, identity[0], identity[1], step)
+    if any(step.operation.startswith("web.") for step in plan.steps):
+        if not _permits(identity, "source", ActionType.VIEW):
+            raise ExecutionPlanError("resource_unavailable")
+        if any(step.operation == "web.analyze" for step in plan.steps) and not _permits(
+            identity, "source", ActionType.ANALYZE
+        ):
+            raise ExecutionPlanError("source_analysis_denied")
+        if any(
+            step.operation == "web.fetch" and parse_step_parameters(step.operation, step.parameters).save_evidence
+            for step in plan.steps
+        ) and not _permits(identity, "source", ActionType.CREATE):
+            raise ExecutionPlanError("resource_unavailable")
     resolved = []
     if any(step.operation.startswith("social.") for step in plan.steps):
         if not _permits(identity, "source", ActionType.VIEW):
@@ -616,7 +639,7 @@ class ExecutionPlanService:
             raise PermissionError("task_update_denied")
         plan = parse_execution_plan(raw_json)
         validate_authored_parameters(plan)
-        rows = await _active_scenarios(session, identity, plan)
+        rows = await _active_scenarios(session, identity, plan, validate_types=True)
         await _validate_resources(session, identity, plan)
         _revision_definition(plan, rows)
         from app.services.task_run_operations import OPERATIONS as runtime_operations
@@ -675,7 +698,7 @@ class ExecutionPlanService:
 
             validate_authored_parameters(plan)
             validate_runtime_plan(plan)
-        rows = await _active_scenarios(session, identity, plan)
+        rows = await _active_scenarios(session, identity, plan, validate_types=True)
         await _validate_resources(session, identity, plan)
         previous = await self._revision(session, task)
         revision = 1 if previous is None else previous.revision + 1

@@ -462,8 +462,29 @@ async def list_disk_folder(session, context, step, inputs, resources):
     return await read(session, context, step, inputs, resources)
 
 
+async def web_search(session, context, step, inputs, resources):
+    from app.services.task_run_web import search_pages
+
+    return await search_pages(session, context, step, inputs, resources)
+
+
+async def web_fetch(session, context, step, inputs, resources):
+    from app.services.task_run_web import fetch_pages
+
+    return await fetch_pages(session, context, step, inputs, resources)
+
+
+async def web_analyze(session, context, step, inputs, resources):
+    from app.services.task_run_web import analyze_pages
+
+    return await analyze_pages(session, context, step, inputs, resources)
+
+
 OPERATIONS = MappingProxyType(
     {
+        "web.search": web_search,
+        "web.fetch": web_fetch,
+        "web.analyze": web_analyze,
         "messages.read_connected": read_connected,
         "messages.group_by_sender": group_connected_messages,
         "messages.triage": triage_messages,

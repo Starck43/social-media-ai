@@ -221,10 +221,10 @@ async def _authorize_step(session, run, plan, step, outputs):
         if task.status in {"done", "cancelled"}:
             raise TaskRunStopped("task_authorization_lost")
         await _active_scenarios(session, identity, plan)
-        if step.operation.startswith("social.") and not _permits(identity, "source", ActionType.VIEW):
+        if step.operation.startswith(("social.", "web.")) and not _permits(identity, "source", ActionType.VIEW):
             raise TaskRunStopped("task_authorization_lost")
         if (
-            step.operation.startswith("social.")
+            step.operation.startswith(("social.", "web."))
             and OPERATIONS[step.operation].llm
             and not _permits(identity, "source", ActionType.ANALYZE)
         ):
@@ -267,7 +267,9 @@ async def _perform_step(session, run, plan, methodology, step, outputs):
     try:
         # Authorization holds planner and connection row locks. Release them before
         # quota admission, provider billing or catalog refresh opens its own transaction.
-        if (step.operation.startswith("social.") or step.operation == "disk.list_folder") and not plan.dry_run:
+        if (
+            step.operation.startswith(("social.", "web.")) or step.operation == "disk.list_folder"
+        ) and not plan.dry_run:
             async with async_session_maker() as authorization, authorization.begin():
                 user, identity, payer, resources, required = await _authorize_step(
                     authorization, run, plan, step, outputs

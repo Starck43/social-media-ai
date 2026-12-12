@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from types import MappingProxyType
 from typing import Annotated, Any, Literal, Mapping
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, field_validator, model_validator
 
@@ -27,6 +28,14 @@ from app.services.collection.intent import (
     CollectionIntentError,
     collection_block,
     parse_collection_intent,
+)
+from app.services.web_research_bounds import (
+    DEFAULT_MAX_BYTES,
+    DEFAULT_TIMEOUT_SECONDS,
+    MAX_ALLOWED_BYTES,
+    MAX_FETCHES_PER_RUN,
+    MAX_SEARCH_RESULTS,
+    MAX_TIMEOUT_SECONDS,
 )
 
 MAX_PARAMETER_ITEMS = 50
@@ -272,6 +281,92 @@ class DigestParameters(ParameterBlock):
     window: ReadWindow | None = None
 
 
+# Web research bounds mirror ``WebSearchRequest``/``WebFetchRequest`` and the
+# existing ``WebResearchBudget`` caps, so a revision can never declare more work
+# than the runtime budget admits.
+MAX_WEB_RESULTS = MAX_SEARCH_RESULTS
+MAX_WEB_URLS = 5
+MAX_WEB_FETCHES_PER_RUN = MAX_FETCHES_PER_RUN
+MAX_WEB_QUERY = 400
+MIN_WEB_URL = 8
+MAX_WEB_URL = 2000
+
+
+def _clean_web_query(value: str) -> str:
+    cleaned = (value or "").strip()
+    if not cleaned or len(cleaned) > MAX_WEB_QUERY or any(ord(char) < 32 for char in cleaned):
+        raise ValueError("invalid_query")
+    return cleaned
+
+
+def _clean_web_urls(urls: list[str]) -> list[str]:
+    """Validate URL syntax without DNS; the service rechecks public access at each run."""
+    result: list[str] = []
+    for raw in urls or []:
+        if not isinstance(raw, str):
+            raise ValueError("invalid_url")
+        trimmed = raw.strip()
+        if not trimmed:
+            continue
+        if not MIN_WEB_URL <= len(trimmed) <= MAX_WEB_URL or any(ord(char) < 33 for char in trimmed):
+            raise ValueError("invalid_url")
+        parts = urlsplit(trimmed)
+        if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password:
+            raise ValueError("invalid_url")
+        _ = parts.port  # Access validates a malformed or out-of-range explicit port.
+        if trimmed not in result:
+            result.append(trimmed)
+    if len(result) > MAX_WEB_URLS:
+        raise ValueError("invalid_url")
+    return result
+
+
+class WebSearchParameters(ParameterBlock):
+    """Discovery bounds for ``web.search``: a query and how many hits it may return.
+
+    ``fetch_top_n`` is a planning bound for the downstream ``web.fetch`` step, not
+    a permission for this step to read a page: canonical search never fetches.
+    """
+
+    query: str = Field(min_length=1, max_length=MAX_WEB_QUERY)
+    max_results: Annotated[int, Field(ge=1, le=MAX_WEB_RESULTS)] = 3
+    fetch_top_n: Annotated[int, Field(ge=0, le=MAX_WEB_RESULTS)] = 2
+
+    @field_validator("query")
+    @classmethod
+    def check_query(cls, value: str) -> str:
+        return _clean_web_query(value)
+
+    @model_validator(mode="after")
+    def check_fetch_bound(self):
+        # More candidates than hits can never be satisfied; refuse it at authoring.
+        if self.fetch_top_n > self.max_results:
+            raise ValueError("invalid_step_parameters")
+        return self
+
+
+class WebFetchParameters(ParameterBlock):
+    """Reading bounds for ``web.fetch``: explicit URLs plus byte/timeout caps.
+
+    ``fetch_mode`` stays ``http_plain``: the canonical plan never activates the
+    browser path (P20-T05).
+    """
+
+    urls: Annotated[list[str], Field(max_length=MAX_WEB_URLS)] = Field(default_factory=list)
+    max_bytes: Annotated[int, Field(ge=1024, le=MAX_ALLOWED_BYTES)] = DEFAULT_MAX_BYTES
+    timeout_seconds: Annotated[float, Field(ge=1.0, le=MAX_TIMEOUT_SECONDS, allow_inf_nan=False)] = (
+        DEFAULT_TIMEOUT_SECONDS
+    )
+    save_evidence: bool = False
+    data_boundary: Literal["local_only", "company", "cloud"] = "cloud"
+    fetch_mode: Literal["http_plain"] = "http_plain"
+
+    @field_validator("urls")
+    @classmethod
+    def check_urls(cls, urls: list[str]) -> list[str]:
+        return _clean_web_urls(urls)
+
+
 PARAMETER_MODELS = MappingProxyType(
     {
         "social.collect": SocialReadParameters,
@@ -285,6 +380,9 @@ PARAMETER_MODELS = MappingProxyType(
         "messages.group_by_sender": MailGroupParameters,
         "messages.triage": TriageParameters,
         "disk.list_folder": DiskReadParameters,
+        "web.search": WebSearchParameters,
+        "web.fetch": WebFetchParameters,
+        "web.analyze": AnalysisParameters,
     }
 )
 
@@ -302,6 +400,16 @@ _FIELDS = MappingProxyType(
         "messages.store_groups": ("destination",),
         "messages.triage": ("scenario",),
         "disk.list_folder": ("folder_path", "max_items"),
+        "web.search": ("web_mode", "web_query", "web_max_results", "web_fetch_top_n"),
+        "web.fetch": (
+            "web_mode",
+            "web_urls",
+            "web_max_bytes",
+            "web_timeout_seconds",
+            "web_save_evidence",
+            "web_data_boundary",
+        ),
+        "web.analyze": ("web_scenario_id", "web_targets"),
     }
 )
 
@@ -384,6 +492,7 @@ def preserve_editor_draft(
     for selector, dependents in (
         ("platform", ("source", "location")),
         ("scenario", ("targets",)),
+        ("web_scenario_id", ("web_targets",)),
     ):
         if selector in changes and draft.get(selector) != previous.get(selector):
             for dependent in dependents:

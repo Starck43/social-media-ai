@@ -602,6 +602,7 @@ async def test_visible_triage_results_and_visible_artifacts_filter_by_live_right
     plan_payload = _connected_triage_plan(include_triage=True, scenario_id=11)
     snapshot = {"plan": plan_payload, "correspondence_accounts": {"read": [{"id": 10, "pin": "a" * 64}]}}
     run = SimpleNamespace(
+        tenant_id=1,
         admitted_inputs_encrypted=encrypt_pii(json.dumps(snapshot)),
         result={
             "artifacts": {

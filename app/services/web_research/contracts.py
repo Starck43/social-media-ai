@@ -8,6 +8,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.services.web_research_bounds import (
+    DEFAULT_MAX_BYTES,
+    DEFAULT_TIMEOUT_SECONDS,
+    MAX_ALLOWED_BYTES,
+    MAX_FETCHES_PER_RUN,
+    MAX_SEARCHES_PER_RUN,
+    MAX_TIMEOUT_SECONDS,
+)
+
 SearchProviderKind = Literal["yandex_search_api", "chromium_headless", "stub"]
 FetchModeKind = Literal["http_plain", "chromium_read_only"]
 ResearchPresetKind = Literal["general_search", "site_brief", "fact_check", "task_delegation"]
@@ -23,10 +32,6 @@ ALLOWED_CONTENT_TYPES: frozenset[str] = frozenset(
     }
 )
 
-DEFAULT_MAX_BYTES = 512_000
-MAX_ALLOWED_BYTES = 2_000_000
-DEFAULT_TIMEOUT_SECONDS = 10.0
-MAX_TIMEOUT_SECONDS = 20.0
 DEFAULT_MAX_REDIRECTS = 3
 
 RESEARCH_PRESETS: dict[ResearchPresetKind, dict[str, str]] = {
@@ -180,8 +185,8 @@ class WebResearchBudget:
     daily_quota: int = 60
     burst_limit: int = 10
     rate_per_minute: float = 10.0
-    max_searches_per_run: int = 3
-    max_fetches_per_run: int = 5
+    max_searches_per_run: int = MAX_SEARCHES_PER_RUN
+    max_fetches_per_run: int = MAX_FETCHES_PER_RUN
 
 
 @dataclass

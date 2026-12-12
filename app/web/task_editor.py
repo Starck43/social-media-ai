@@ -802,6 +802,82 @@ async def social_plan(session, identity, form, *, global_search=False):
     }, sources
 
 
+async def web_plan(session, identity, form):
+    """Build the web operation branch; methodology remains scenario-owned."""
+    mode = str(form.get("web_mode", "query"))
+    if mode not in {"query", "urls", "both"}:
+        raise ValueError("invalid_step_parameters")
+    scenario_id = str(form.get("web_scenario_id", "") or "").strip()
+    if not scenario_id.isdigit() or int(scenario_id) <= 0:
+        raise ValueError("invalid_scenario")
+    scenario = await session.scalar(
+        select(AgentScenario).where(
+            AgentScenario.id == int(scenario_id),
+            AgentScenario.tenant_id == identity[0],
+            AgentScenario.is_active.is_(True),
+        )
+    )
+    if scenario is None or scenario.task_type not in {"documents", "general"}:
+        raise ValueError("invalid_scenario")
+    steps = []
+    if mode != "urls":
+        parameters = {
+            "query": str(form.get("web_query", "") or ""),
+            "max_results": int(form.get("web_max_results", "3")),
+            "fetch_top_n": int(form.get("web_fetch_top_n", "2")),
+        }
+        parse_step_parameters("web.search", parameters)
+        steps.append({"name": "search", "operation": "web.search", "parameters": parameters})
+    fetch_parameters = {
+        "urls": (
+            [line.strip() for line in str(form.get("web_urls", "") or "").splitlines() if line.strip()]
+            if mode != "query"
+            else []
+        ),
+        "max_bytes": int(form.get("web_max_bytes", "512000")),
+        "timeout_seconds": float(form.get("web_timeout_seconds", "10")),
+        "save_evidence": form.get("web_save_evidence") == "yes",
+        "data_boundary": str(form.get("web_data_boundary", "cloud")),
+        "fetch_mode": "http_plain",
+    }
+    if mode != "query" and not fetch_parameters["urls"]:
+        raise ValueError("invalid_step_parameters")
+    parse_step_parameters("web.fetch", fetch_parameters)
+    fetch = {"name": "fetch", "operation": "web.fetch", "parameters": fetch_parameters}
+    if mode != "urls":
+        fetch["inputs"] = {"pages": ["search"]}
+    steps.append(fetch)
+    from app.services.ai.param_registry import ALL_PAYLOAD_PARAMS
+
+    targets = {
+        key: [line.strip() for line in str(form.get(f"web_target_{key}", "") or "").splitlines() if line.strip()]
+        for key in sorted(ALL_PAYLOAD_PARAMS)
+        if form.get(f"web_target_{key}")
+    }
+    analysis = {"targets": targets, "result_hint": str(form.get("web_result_hint", "") or "") or None}
+    parse_step_parameters("web.analyze", analysis)
+    steps.append(
+        {
+            "name": "analyze",
+            "operation": "web.analyze",
+            "inputs": {"pages": ["fetch"]},
+            "scenario_id": int(scenario_id),
+            "parameters": analysis,
+        }
+    )
+    plan = {"steps": steps, "trigger": editor_trigger(form), "pay_with_own_account": True}
+    parse_execution_plan(json.dumps(plan))
+    return plan, []
+
+
+async def editor_plan(session, identity, form):
+    if form.get("task_type") == "web":
+        return await web_plan(session, identity, form)
+    if form.get("task_type") == "mail":
+        return await mail_plan(session, identity, form)
+    return await social_plan(session, identity, form)
+
+
 def _serializer():
     return URLSafeTimedSerializer(settings.SECRET_KEY, salt="task-editor-plan-v1")
 
@@ -812,9 +888,7 @@ def _claims(identity, task, raw):
 
 async def prepare_plan(session, task, form, *, confirmation=None, direct_publish=False):
     identity = await task_service.action_actor(session, ActionType.UPDATE)
-    plan, sources = await (
-        mail_plan(session, identity, form) if form.get("task_type") == "mail" else social_plan(session, identity, form)
-    )
+    plan, sources = await editor_plan(session, identity, form)
     raw = json.dumps(plan, sort_keys=True)
     claims = [*_claims(identity, task, raw), form.get("digest_period", "no")]
     if direct_publish or confirmation is not None:
@@ -849,14 +923,20 @@ async def prepare_plan(session, task, form, *, confirmation=None, direct_publish
         schedule_label = cron_to_human(trigger.get("cron"))
     else:
         schedule_label = "Разово"
+    web_search = next((step for step in plan["steps"] if step["operation"] == "web.search"), None)
+    web_fetch = next((step for step in plan["steps"] if step["operation"] == "web.fetch"), None)
     return {
         "confirmation": _serializer().dumps(claims),
-        "sources": [source["name"] for source in sources],
+        "sources": web_fetch["parameters"]["urls"] if web_fetch else [source["name"] for source in sources],
         "scheduled": preview["scheduled"],
-        "queries": plan["steps"][0]
-        .get("parameters", {})
-        .get("collection", (plan.get("social_plan") or {}).get("collection", {}))
-        .get("queries", []),
+        "queries": (
+            [web_search["parameters"]["query"]]
+            if web_search
+            else plan["steps"][0]
+            .get("parameters", {})
+            .get("collection", (plan.get("social_plan") or {}).get("collection", {}))
+            .get("queries", [])
+        ),
         "window": plan["steps"][0].get("parameters", {}).get("window") or (plan.get("social_plan") or {}).get("window"),
         "schedule_label": schedule_label,
         "discovery": plan["steps"][0]
@@ -867,7 +947,7 @@ async def prepare_plan(session, task, form, *, confirmation=None, direct_publish
             (source.get("pin") or {}).get("selection", {}).get("mode") == "user" for source in sources
         ),
         "timezone": trigger.get("timezone"),
-        "analyze": any(step["operation"] == "social.analyze" for step in plan["steps"]),
+        "analyze": any(step["operation"] in {"social.analyze", "web.analyze"} for step in plan["steps"]),
         "digest": form.get("digest_period", "no") != "no",
     }
 
@@ -887,6 +967,45 @@ def _decode_editor_plan(stored) -> dict:
         "schedule_timezone": plan.trigger.timezone or "",
         "cron_expr": (plan.trigger.cron or "@once") if plan.trigger.type == "schedule" else "@once",
     }
+    if any(step.operation.startswith("web.") for step in steps):
+        operations = [step.operation for step in steps]
+        if operations not in (["web.search", "web.fetch", "web.analyze"], ["web.fetch", "web.analyze"]):
+            raise ValueError("unsupported_editor_plan")
+        search = steps[0] if operations[0] == "web.search" else None
+        fetch, analyze = steps[-2:]
+        if (
+            plan.bindings
+            or plan.social_plan is not None
+            or plan.legacy_effects is not None
+            or plan.dry_run
+            or fetch.name != "fetch"
+            or analyze.name != "analyze"
+            or (search is not None and search.name != "search")
+            or dict(fetch.inputs) != ({"pages": ("search",)} if search else {})
+            or dict(analyze.inputs) != {"pages": ("fetch",)}
+            or any(step.on_failure != "stop" or step.bindings for step in steps)
+        ):
+            raise ValueError("unsupported_editor_plan")
+        fetch_parameters = parse_step_parameters("web.fetch", fetch.parameters)
+        analysis = parse_step_parameters("web.analyze", analyze.parameters)
+        search_parameters = parse_step_parameters("web.search", search.parameters) if search else None
+        return {
+            "task_type": "web",
+            "web_mode": "both" if search and fetch_parameters.urls else "query" if search else "urls",
+            "web_query": search_parameters.query if search else "",
+            "web_urls": "\n".join(fetch_parameters.urls),
+            "web_max_results": str(search_parameters.max_results) if search else "3",
+            "web_fetch_top_n": str(search_parameters.fetch_top_n) if search else "2",
+            "web_max_bytes": str(fetch_parameters.max_bytes),
+            "web_timeout_seconds": str(fetch_parameters.timeout_seconds),
+            "web_save_evidence": "yes" if fetch_parameters.save_evidence else "",
+            "web_data_boundary": fetch_parameters.data_boundary,
+            "web_scenario_id": str(analyze.scenario_id),
+            "scenario_id": analyze.scenario_id,
+            **{f"web_target_{key}": "\n".join(items) for key, items in analysis.targets.items()},
+            "web_result_hint": analysis.result_hint or "",
+            **schedule_values,
+        }
     if [step.operation for step in steps] in (
         ["messages.read_connected", "messages.group_by_sender"],
         ["messages.read_connected", "messages.group_by_sender", "messages.triage"],
@@ -1119,9 +1238,7 @@ async def save_inline_plan_if_changed(session, task_id: int, form) -> bool:
     await save_subscription(session, task.id, form)
     old_def = json.loads(decrypt_pii(stored.definition_encrypted))
     current_raw = json.dumps(old_def["plan"], sort_keys=True)
-    plan, _ = await (
-        mail_plan(session, identity, form) if form.get("task_type") == "mail" else social_plan(session, identity, form)
-    )
+    plan, _ = await editor_plan(session, identity, form)
     new_raw = json.dumps(plan, sort_keys=True)
     old_parsed = parse_execution_plan(current_raw)
     new_parsed = parse_execution_plan(new_raw)

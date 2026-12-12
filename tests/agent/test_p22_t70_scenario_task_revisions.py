@@ -592,7 +592,8 @@ async def test_variant_a_sync_drift_override_and_non_destructive_rollback(monkey
 
             async with await _client() as mc:
                 await _login(mc, member.username)
-                mp = await mc.get("/scenarios")
+                # Analysts can read their own task, but cannot open the scenario catalog.
+                mp = await mc.get(f"/web/tasks/{t2.id}")
                 assert mp.status_code == 200
                 m_csrf = CSRF_RE.search(mp.text).group(1)
                 denied = await mc.post(

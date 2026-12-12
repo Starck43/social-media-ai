@@ -772,6 +772,7 @@ def test_inbox_triage_and_task_detail_templates_render_with_strict_undefined():
     assert "data-triage-task-approve-form" in inbox_html
     assert 'value="proposal:planner_task:77"' in inbox_html
     assert "Создать задачу" in inbox_html
+    assert 'class="ui-button ui-button-soft text-xs" data-triage-task-create-btn' in inbox_html
 
     # Verify task_hub_detail.html renders triage evidence panel cleanly without commitment snooze controls.
     detail_src = (

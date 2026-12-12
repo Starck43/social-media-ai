@@ -72,7 +72,7 @@
                                     <label class="block ui-muted text-xs mb-1" for="triage-task-due-{{ selected_thread_triage.thread_id }}">Срок (необязательно)</label>
                                     <input id="triage-task-due-{{ selected_thread_triage.thread_id }}" type="date" name="due_date" value="{{ prop.fields.get('due_date') or '' }}" class="ui-control text-xs">
                                 </div>
-                                <button type="submit" class="ui-control text-xs" data-triage-task-create-btn>Создать задачу</button>
+                                <button type="submit" class="ui-button ui-button-soft text-xs" data-triage-task-create-btn>Создать задачу</button>
                             </div>
                         </form>
                         {% elif prop.kind == "followup" and prop.fields.get("source_id") %}

@@ -29,7 +29,7 @@
                         <label for="triage-override-reason" class="block ui-muted mb-1">Причина</label>
                         <input id="triage-override-reason" type="text" name="reason" value="" placeholder="Комментарий к решению..." class="ui-control w-full text-xs">
                     </div>
-                    <button type="submit" class="ui-control text-xs">Сохранить решение</button>
+                    <button type="submit" class="ui-button ui-button-soft text-xs">Сохранить решение</button>
                 </form>
 
                 {% if selected_thread_triage.proposals %}
@@ -49,7 +49,7 @@
                             <input type="hidden" name="inbound_message_id" value="{{ prop.fields.inbound_message_id }}">
                             <input type="text" name="subject" value="{{ prop.fields.subject }}" class="ui-control w-full text-xs" aria-label="Тема черновика ответа">
                             <textarea name="body" rows="3" class="ui-control w-full text-xs" aria-label="Текст черновика ответа">{{ prop.fields.body }}</textarea>
-                            <button type="submit" class="ui-control text-xs">Создать черновик в Outbox (без отправки)</button>
+                            <button type="submit" class="ui-button ui-button-soft text-xs">Создать черновик в Outbox (без отправки)</button>
                             <p data-reply-draft-status role="status" aria-live="polite"></p>
                         </form>
                         {% elif prop.kind == "planner_task" %}
@@ -109,14 +109,14 @@
                                             <option value="email">Email</option>
                                         </select>
                                     </div>
-                                    <button type="submit" class="ui-control text-xs" data-commitment-create-btn>Создать задачу</button>
+                                    <button type="submit" class="ui-button ui-button-soft text-xs" data-commitment-create-btn>Создать задачу</button>
                                 </div>
                             </form>
                             <form method="post" action="/web/communications/threads/{{ selected_thread_triage.thread_id }}/commitments/reject" class="flex flex-wrap items-center gap-2" data-commitment-reject-form>
                                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                                 <input type="hidden" name="source_id" value="{{ prop.fields.source_id }}">
                                 <input type="text" name="reason" value="" placeholder="Причина отклонения (необязательно)" class="ui-control text-xs flex-1 min-w-[140px]" aria-label="Причина отклонения договорённости">
-                                <button type="submit" class="ui-control text-xs" data-commitment-reject-btn>Отклонить</button>
+                                <button type="submit" class="ui-button ui-button-danger-quiet text-xs" data-commitment-reject-btn>Отклонить</button>
                             </form>
                         </div>
                         {% endif %}

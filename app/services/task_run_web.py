@@ -275,6 +275,7 @@ async def analyze_pages(session, context, step, inputs, resources):
             parameters,
             context_window=context_window,
             max_tokens=max_tokens,
+            queries=queries,
         )
         text_truncated = text_truncated or prompt_truncated
         response = await chat_with_fallback(

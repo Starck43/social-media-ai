@@ -15,7 +15,7 @@ def _call_id(call: dict[str, Any], row_id: int, idx: int) -> str:
     return call.get("id") or f"call_{row_id}_{idx}"
 
 
-async def load_history(session: AgentSession) -> list[dict[str, Any]]:
+async def load_history(session: AgentSession, *, rows=None) -> list[dict[str, Any]]:
     """Replay recent turns with tool results paired to their adjacent batch.
 
     Only the contiguous tool rows immediately following an assistant call batch
@@ -24,7 +24,8 @@ async def load_history(session: AgentSession) -> list[dict[str, Any]]:
     Unmatched calls/results are omitted without inventing results, expanding the
     history window, changing stored rows or reordering ordinary conversation.
     """
-    rows = await agent_messages.recent(session.id, settings.AGENT_HISTORY_LIMIT)
+    if rows is None:
+        rows = await agent_messages.recent(session.id, settings.AGENT_HISTORY_LIMIT)
     messages: list[dict[str, Any]] = []
     index = 0
     while index < len(rows):

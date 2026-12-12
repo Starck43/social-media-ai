@@ -1114,8 +1114,10 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
     else:
         transcript_user_text = text
 
-    await session.append("user", transcript_user_text)
-    messages = await _build_messages(session, identity, turn_attachments=inbound_attachments, raw_user_text=text)
+    current = await session.append("user", transcript_user_text)
+    messages = await _build_messages(
+        session, identity, turn_attachments=inbound_attachments, raw_user_text=text, through_id=getattr(current, "id", None)
+    )
     reply_out = await _run_tool_loop(session, messages, tool_specs_for(identity), limit, identity)
     if inbound_attachments:
         from app.services.chat_attachments import attachment_store
@@ -1359,6 +1361,10 @@ def _llm_error_reply(exc: BaseException, *, locale: str | None = None) -> str:
     two need different reactions, so they are named rather than both called
     "ошибка".
     """
+    from app.agent.context import ContextOverflow
+
+    if isinstance(exc, ContextOverflow):
+        return "Запрос и резерв ответа превышают окно контекста модели. Сократите запрос или вложения либо выберите модель с большим окном."
     status = getattr(getattr(exc, "response", None), "status_code", None)
     if status is None:
         message = PresentationMessage(MessageId.LLM_REQUEST_FAILED)
@@ -1428,9 +1434,10 @@ async def _build_messages(
     *,
     turn_attachments: list[dict[str, Any]] | None = None,
     raw_user_text: str | None = None,
+    through_id: int | None = None,
 ) -> list[dict]:
     """System prompt (+ style and learned memory) and session history."""
-    history = await session.history()
+    history = await session.history(through_id=through_id) if through_id is not None else await session.history()
     if turn_attachments and history:
         from app.services.chat_attachments import build_turn_user_message_content
 

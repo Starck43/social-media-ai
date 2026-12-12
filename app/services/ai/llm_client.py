@@ -1722,12 +1722,19 @@ async def chat_with_fallback(
         if previous_model is not None and funding_check is not None and fallback_rule is not None:
             fallback_rule(previous_model, model, funding_check)
         previous_model = model
+        attempt_messages = messages
+        if accounting_purpose == "agent_chat":
+            from app.agent.context import fit_context
+            from app.services.ai.generation_policy import requested_output_limit
+
+            reserve = requested_output_limit(model, requested=kwargs.get("max_tokens"))
+            attempt_messages = fit_context(messages, tools, model, reserve)
         try:
             client = LLMClientFactory.create(model)
             # Usage is recorded inside client.chat (single recording point).
             # Each try, failed or not, is journaled as its own attempt.
             try:
-                response = await client.chat(messages, tools=tools, **kwargs)
+                response = await client.chat(attempt_messages, tools=tools, **kwargs)
             except Exception as error:
                 from app.services.billing.errors import raise_personal_billing_block
 

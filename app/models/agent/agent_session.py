@@ -123,8 +123,16 @@ class AgentSession(Base, TenantScopedMixin, TimestampMixin):
 
         await agent_sessions.touch(self.id)
 
-    async def history(self) -> list[dict[str, Any]]:
+    async def history(self, *, through_id: int | None = None) -> list[dict[str, Any]]:
         """Recent turns of the conversation as OpenAI-style messages."""
         from app.agent.session import load_history
 
-        return await load_history(self)
+        from app.agent.context import summary
+        from ..managers.agent_message_manager import agent_messages
+
+        older, rows = await agent_messages.context_snapshot(self.id, settings.AGENT_HISTORY_LIMIT, through_id)
+        messages = await load_history(self, rows=rows)
+        if older:
+            checkpoint = f"through #{older[-1].id}"
+            messages.insert(0, summary(checkpoint, [f"{r.role}: {r.content}" for r in older]))
+        return messages

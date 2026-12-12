@@ -338,7 +338,8 @@ class Settings(BaseSettings):
 
     # --- Agent ---
     AGENT_MODEL: str | None = None  # explicit LLMModel name; auto-resolved when empty
-    AGENT_HISTORY_LIMIT: int = 20  # messages kept in agent context per session
+    AGENT_HISTORY_LIMIT: int = 20  # soft replay boundary, aligned to user turns
+    AGENT_CONTEXT_LIMIT: int = 131072  # total estimated input plus output reserve
     AGENT_MAX_ITERATIONS: int = 6  # max tool-call rounds per user message
     AGENT_DAILY_COST_LIMIT: float = 5.0  # USD cap across agent + digests per day
     AGENT_MAX_TOKENS: int = 2048  # reply size cap for chat (analysis uses LLM_DEFAULT_MAX_TOKENS)

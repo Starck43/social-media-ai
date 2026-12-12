@@ -3,6 +3,11 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Optional
 
+from sqlalchemy import func, literal, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import with_db_session
+
 from .base_manager import BaseManager
 
 if TYPE_CHECKING:
@@ -45,6 +50,37 @@ class AgentMessageManager(BaseManager["AgentMessage"]):
         assert model is not None
         rows = await self.filter(session_id=session_id).order_by(model.id.desc()).limit(limit)
         return list(reversed(list(rows)))
+
+    @with_db_session
+    async def context_snapshot(self, session_id: int, limit: int, through_id: int | None, *, session: AsyncSession):
+        """One MVCC snapshot for the checkpoint, excerpts and disjoint full-turn suffix."""
+        m = self.model
+        scope = [m.session_id == session_id, *self._tenant_criterion()]
+        if through_id is not None:
+            scope.append(m.id <= through_id)
+        recent = select(m.id, m.role).where(*scope).order_by(m.id.desc()).limit(max(limit, 1)).subquery()
+        # A long active tool round may extend beyond the soft row window.
+        start = select(
+            func.coalesce(
+                select(func.min(recent.c.id)).where(recent.c.role == "user").scalar_subquery(),
+                select(func.max(m.id)).where(*scope, m.role == "user").scalar_subquery(),
+                0,
+            ).label("id")
+        ).cte("turn_start")
+        older = (
+            select(m.id, m.role, func.substr(m.content, 1, 160).label("content"), literal(True).label("excerpt"))
+            .where(*scope, m.id < start.c.id, m.role.in_(("user", "assistant")), m.content != "")
+            .order_by(m.id.desc())
+            .limit(8)
+        ).subquery()
+        suffix = select(m.id, m.role, m.content, m.tool_calls, m.tool_name).where(*scope, m.id >= start.c.id)
+        statement = (
+            suffix.add_columns(literal(False).label("excerpt"))
+            .union_all(select(older.c.id, older.c.role, older.c.content, literal(None), literal(None), older.c.excerpt))
+            .order_by("id")
+        )
+        rows = (await session.execute(statement)).all()
+        return [r for r in rows if r.excerpt], [r for r in rows if not r.excerpt]
 
     async def clear(self, session_id: int) -> int:
         """Drop the transcript of a conversation (keeps the session row)."""

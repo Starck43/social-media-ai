@@ -21,6 +21,7 @@ EXPECTED_CATEGORIES = {
     "Система": ["Реестр таблиц"],
     "Пользователи и доступ": [
         "Личные подключения",
+        "Настройка подключений",
         "Пользователи",
         "Роли",
         "Разрешения",
@@ -29,7 +30,7 @@ EXPECTED_CATEGORIES = {
     ],
     "Источники и сбор": ["Каталог файлов", "Материалы и версии", "Платформы", "Источники", "Собранный контент"],
     "ИИ и аналитика": ["Сценарии", "ИИ-аналитика", "Провайдеры ИИ", "Модели ИИ"],
-    "Задачи и операции": ["Задачи", "Действия ботов", "Очередь выполнения", "Уведомления"],
+    "Задачи и операции": ["Операции с задачами", "Задачи", "Действия ботов", "Очередь выполнения", "Уведомления"],
 }
 
 
@@ -45,7 +46,7 @@ def _build_console():
 
 def test_all_console_views_are_grouped_into_domain_categories():
     admin = _build_console()
-    assert len(admin._views) == 20
+    assert len(admin._views) == 22
     for view in admin._views:
         assert getattr(view, "category", None), f"{type(view).__name__} is missing category"
         assert getattr(view, "category_icon", None), f"{type(view).__name__} is missing category_icon"

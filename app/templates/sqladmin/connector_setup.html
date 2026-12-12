@@ -1,0 +1,52 @@
+{% extends "sqladmin/layout.html" %}
+
+{% block content %}
+<div class="col-12">
+    <p class="text-secondary">Только статусы: значения ключей и токенов не показываются. Изменение секретов — в .env и в подключениях приложения.</p>
+    {% for service in services %}
+    <div class="card mb-3">
+        <div class="card-header"><h2 class="card-title">{{ service.label }}</h2></div>
+        <div class="card-body">
+            <p><b>Установка:</b>
+                {% for item in service.deployment %}{{ item.key }}: {{ 'задан' if item.status == 'configured' else 'не задан' }}{% if not loop.last %}; {% endif %}{% else %}ключи развёртывания не требуются{% endfor %}
+                {% if service.platform %} · платформа: {{ {'active': 'активна', 'inactive': 'выключена', 'missing': 'нет записи'}[service.platform] }}{% endif %}
+            </p>
+            {% if service.missing %}<p class="text-danger">Не хватает: {{ service.missing | join(', ') }}</p>{% endif %}
+            <p><b>Активация:</b> {{ service.activation }}</p>
+            <table class="table table-vcenter card-table">
+                <thead><tr><th>Поле</th><th>Владелец</th><th>Секрет</th><th>Ротация</th></tr></thead>
+                <tbody>
+                {% for f in service.fields %}
+                <tr><td>{{ f.field }}</td><td>{{ f.owner }}</td><td>{{ 'да' if f.secret else 'нет' }}</td><td>{{ f.rotation }}</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+            <table class="table table-vcenter card-table">
+                <thead><tr><th>Операция</th><th>Способ</th><th>Направление</th><th>Ресурс</th></tr></thead>
+                <tbody>
+                {% for m in service.methods %}
+                <tr><td>{{ m.capability }}</td><td>{{ m.method }}</td><td>{{ m.direction }}</td><td>{{ m.kind }}</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% endfor %}
+    <div class="card">
+        <div class="card-header"><h2 class="card-title">Диагностика ваших аккаунтов</h2></div>
+        <div class="table-responsive">
+            <table class="table table-vcenter card-table">
+                <thead><tr><th>Тип</th><th>ID</th><th>Название</th><th>Слой</th><th>Что делать</th><th>Кто меняет</th></tr></thead>
+                <tbody>
+                {% for row in diagnostics %}
+                <tr><td>{{ row.kind }}</td><td>{{ row.id }}</td><td>{{ row.label }}</td><td>{{ row.layer_label }}</td><td>{{ row.remedy }}</td><td>{{ row.mutable_by }}</td></tr>
+                {% else %}
+                <tr><td colspan="6">Аккаунтов нет.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if not workspace_available %}<div class="card-body">Рабочее пространство не выбрано: привязки не проверялись.</div>{% endif %}
+    </div>
+</div>
+{% endblock %}

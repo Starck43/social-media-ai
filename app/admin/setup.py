@@ -13,6 +13,7 @@ from app.templates.filters import register_template_filters
 
 from .auth import AdminAuthBackend
 from .connector_registry import ConnectorRegistryAdmin
+from .connector_setup import ConnectorSetupAdmin
 from .file_catalog import FileCatalogAdmin
 from .inlines import related_inlines
 from .knowledge_registry import KnowledgeRegistryAdmin
@@ -38,6 +39,7 @@ from .views import (
     UserAdmin,
     UserCredentialAdmin,
 )
+from .work_task_ops import WorkTaskOpsAdmin
 
 # Get the project root directory
 PROJECT_ROOT = Path(__file__).parent.parent.parent
@@ -146,6 +148,8 @@ def setup_admin(app):
     # surface is not buried under the model pages it summarises.
     admin.add_view(TableRegistryAdmin)
     admin.add_view(ConnectorRegistryAdmin)
+    admin.add_view(ConnectorSetupAdmin)
+    admin.add_view(WorkTaskOpsAdmin)
     admin.add_view(FileCatalogAdmin)
     admin.add_view(KnowledgeRegistryAdmin)
     for view_class in view_configs:

@@ -20,3 +20,20 @@ global.fetch = async () => ({ok:true,json:async()=>({messages:[msg(1),msg(2)],ol
     assert.deepEqual(chat.messages,[msg(1),msg(2)]);
     assert.equal(el.scrollTop,75);
 })();
+
+const storage = new Map();
+global.localStorage = {getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value)};
+let opens = 0, picks = 0;
+function clickClip(key) {
+    window.__chatAttachmentKey = key;
+    const instance = new Function(fs.readFileSync('app/static/js/chat.js','utf8')+';return chatApp()')();
+    instance.attachmentPolicy = {enabled: true};
+    instance.$refs = {attachmentInfo: {showModal: () => opens++}, attachmentInput: {click: () => picks++}};
+    instance.handleAttachClick();
+}
+clickClip('chat:attachment-info:1:1');
+assert.deepEqual([opens, picks], [1, 0]);
+clickClip('chat:attachment-info:1:1');
+assert.deepEqual([opens, picks], [1, 1]);
+clickClip('chat:attachment-info:1:2');
+assert.deepEqual([opens, picks], [2, 1]);

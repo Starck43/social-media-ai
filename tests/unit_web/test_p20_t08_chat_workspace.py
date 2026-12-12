@@ -289,7 +289,11 @@ def test_chat_model_picker_lists_models_with_capability_badges():
     for cap in ("text", "image", "video", "audio"):
         assert f"chat-model-cap--{cap}" in rendered
     assert "Автовыбор" in rendered
-    assert "Выбор действует для всего пространства." in rendered
+    assert "Выбор действует для всего пространства." not in rendered
+    assert "chat-model-footer" not in rendered
+    assert 'form="chat-model-form"' in rendered and "$el.form.requestSubmit()" in rendered
+    assert 'aria-label="Фото"' in rendered and "<span>Фото</span>" not in rendered
+    assert "chat:attachment-info:1:1" in rendered
 
 
 def test_chat_model_picker_is_read_only_without_manage_permission():

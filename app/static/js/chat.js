@@ -618,15 +618,24 @@ function chatApp() {
                     this.connectorSearchPending = false;
                 }
             },
+            attachmentInfoSeen: false,
             handleAttachClick() {
-                if (!this.attachmentEnabled()) {
-                    this.$refs.attachmentInfo?.showModal();
+                const key = window.__chatAttachmentKey;
+                if (key && !this.attachmentInfoSeen) {
+                    try {
+                        this.attachmentInfoSeen = localStorage.getItem(key) === '1';
+                    } catch { /* Storage may be disabled in private browsing. */ }
+                }
+                if (!this.attachmentInfoSeen) {
+                    this.$refs.attachmentInfo.showModal();
+                    this.attachmentInfoSeen = true;
+                    if (key) {
+                        try { localStorage.setItem(key, '1'); } catch { /* Keep the page flag. */ }
+                    }
                     return;
                 }
-                this.$refs.attachmentInput?.click();
-            },
-            openAttachmentLimits() {
-                this.$refs.attachmentInfo?.showModal();
+                if (this.attachmentEnabled()) this.$refs.attachmentInput.click();
+                else this.notice = 'Прикрепление файлов пока недоступно.';
             },
             chooseFileFromDialog() {
                 this.$refs.attachmentInfo?.close();

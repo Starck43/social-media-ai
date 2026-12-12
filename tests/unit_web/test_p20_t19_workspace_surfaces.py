@@ -65,7 +65,8 @@ def test_chat_composer_alignment_and_reactive_upload():
     assert above_bar.index("data-chat-quick-actions") < above_bar.index('id="chat-message-input"')
     assert 'x-show="isGeneralChat()"' in above_bar
     assert "{% if not is_embedded %}" in above_bar
-    assert "openAttachmentLimits()" in action_bar
+    assert "chat-attachment-limits" not in action_bar
+    assert "openAttachmentLimits()" not in action_bar
     assert "handleAttachClick()" in action_bar
     assert "stopGeneration() : sendMessage()" in action_bar
 

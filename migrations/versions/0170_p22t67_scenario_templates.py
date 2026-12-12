@@ -1,6 +1,6 @@
 """Add global scenario_templates table and seed base templates per task type.
 
-Revision ID: p22t67_scenario_templates
+Revision ID: 0170
 Revises: 0169
 Create Date: 2026-12-12
 """
@@ -12,7 +12,7 @@ from alembic import op
 
 from app.core.config import settings
 
-revision: str = "p22t67_scenario_templates"
+revision: str = "0170"
 down_revision: Union[str, Sequence[str], None] = "0169"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

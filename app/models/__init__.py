@@ -11,6 +11,7 @@ from .agent import AgentFeedback, AgentMemory, AgentMessage, AgentSession, TaskC
 from .analysis.agent_scenario import AgentScenario
 from .analysis.ai_analytics import AIAnalytics
 from .analysis.analyzed_content_receipt import AnalyzedContentReceipt
+from .analysis.scenario_template import ScenarioTemplate
 from .audit import ActionAuditEvent, WorkspaceOffboardingEvent
 from .billing import (
     PersonalBillingAccount,
@@ -205,6 +206,7 @@ __all__ = [
     "Platform",
     "Source",
     "AgentScenario",
+    "ScenarioTemplate",
     "BotAction",
     "AgentAction",
     "BusinessCommand",

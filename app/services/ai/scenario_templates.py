@@ -1,35 +1,31 @@
 """
-Scenario presets — ready-made analysis lenses the chat agent can offer.
+Scenario templates — global base presets managed by superusers in `/admin` with in-code defaults.
 
-A preset is a *starting point*, not a saved scenario: it carries the same
-fields a scenario stores (what to collect, which metrics, how to prompt), so
-`scenario_create` from a preset is a plain insert of expanded fields and the
-rest of the pipeline cannot tell the difference. Every preset is expanded
-through the same `ScenarioBuilder` the web wizard uses, which is what keeps a
-chat-created scenario and a wizard-created one identical.
-
-Presets are keyed by a stable slug (`brand_monitoring`) because that is what
-the model puts into `scenario_create(template_key=...)`; the Russian `name` is
-what a person reads in the chat.
-
-See `docs/agent/AI_PIPELINE_AND_PROMPTS.md#scenario-creation`.
+Active rows from `scenario_templates` are shared read-only across all workspaces so every
+user can create a personal/workspace `AgentScenario` from a template or start from scratch.
+When the DB table is unavailable (e.g., source-only unit tests) or empty, callers transparently
+fall back to the in-code `TEMPLATES` catalog so web UI and chat agent stay identical.
 """
 
 from __future__ import annotations
 
+import logging
+from copy import deepcopy
 from typing import Any, Optional
 
-from app.types import AnalysisType
+from app.types import AnalysisType, PromptVariable, ScenarioTaskType, ThinkingEffort
 
-# Fields a preset may carry. Anything outside this set is rejected, so a typo in
-# a preset fails loudly here instead of writing a column the wizard never reads.
+logger = logging.getLogger(__name__)
+
 PRESET_FIELDS: tuple[str, ...] = (
     "name",
     "description",
     "task_type",
     "thinking_effort",
+    "include_media",
     "content_types",
     "analysis_types",
+    "prompt_variables",
     "scope",
     "base_prompt",
     "media_overrides",
@@ -39,163 +35,348 @@ PRESET_FIELDS: tuple[str, ...] = (
 TEMPLATES: dict[str, dict[str, Any]] = {
     "brand_monitoring": {
         "name": "Мониторинг бренда",
-        "description": "Упоминания бренда, их тональность и ключевые слова вокруг них.",
+        "description": "Упоминания бренда, их тональность, контекст и ключевые слова вокруг них.",
         "task_type": "social",
         "thinking_effort": "medium",
-        "content_types": ["text"],
+        "include_media": True,
+        "content_types": ["text", "image", "video"],
         "analysis_types": ["brand_mentions", "sentiment", "keywords"],
+        "prompt_variables": ["platform", "source_name", "date_range", "total_posts", "brands", "payload_instruction"],
         "scope": {"keywords": {"max_keywords": 10}, "relevance_filter": True, "min_confidence": 0.6},
         "base_prompt": (
-            "Ты — бренд-аналитик. Найди упоминания бренда в контенте, "
-            "определи тональность каждого упоминания и выдели ключевые слова, "
-            "с которыми бренд чаще всего появляется. Период анализа: {date_range}."
+            "Ты — бренд-аналитик. Найди все упоминания бренда в публикациях и комментариях, "
+            "определи тональность каждого упоминания (позитивная, негативная, нейтральная, вопрос) "
+            "и выдели ключевые слова и темы, рядом с которыми бренд появляется чаще всего."
         ),
+        "sort_order": 10,
     },
     "competitor_watch": {
         "name": "Мониторинг конкурентов",
-        "description": "Активность конкурентов и реакция аудитории на неё, по дням.",
+        "description": "Активность конкурентов, их новые предложения, кампании и реакция аудитории.",
         "task_type": "social",
         "thinking_effort": "medium",
-        "content_types": ["text"],
+        "include_media": True,
+        "content_types": ["text", "image", "video"],
         "analysis_types": ["competitor", "sentiment", "trends"],
+        "prompt_variables": [
+            "platform",
+            "source_name",
+            "date_range",
+            "total_posts",
+            "total_reactions",
+            "competitors",
+            "payload_instruction",
+        ],
         "scope": {},
         "base_prompt": (
-            "Ты — аналитик конкурентной разведки. Сравни активность конкурентов "
-            "из списка в параметрах анализа: их новые продукты, кампании и реакцию "
-            "аудитории. Период анализа: {date_range}. Покажи, кто из конкурентов "
-            "активнее и почему."
+            "Ты — аналитик конкурентной разведки. Сравни активность конкурентов: "
+            "их новые продукты, акции, инфоповоды и реакцию аудитории. "
+            "Покажи, кто из конкурентов активнее, какие форматы вызывают наибольший отклик и почему."
         ),
+        "sort_order": 20,
     },
     "customer_support": {
-        "name": "Контроль поддержки",
-        "description": "Обращения и жалобы клиентов: тональность и темы проблем.",
+        "name": "Контроль поддержки и обращений",
+        "description": "Обращения, жалобы и вопросы клиентов: тональность, срочность и темы проблем.",
         "task_type": "social",
         "thinking_effort": "medium",
-        "content_types": ["text"],
+        "include_media": True,
+        "content_types": ["text", "image", "video"],
         "analysis_types": ["sentiment", "keywords", "intent"],
+        "prompt_variables": ["platform", "source_name", "date_range", "total_comments", "payload_instruction"],
         "scope": {"relevance_filter": True, "min_confidence": 0.6},
         "base_prompt": (
-            "Ты — аналитик службы поддержки. Собери обращения и жалобы клиентов, "
-            "определи их тональность и тему обращения, отдели реальные проблемы "
-            "от обычных обсуждений. Период анализа: {date_range}."
+            "Ты — аналитик службы поддержки. Собери обращения, жалобы и вопросы клиентов, "
+            "определи их тональность и главную причину обращения. Отдели реальные проблемы, "
+            "требующие ответа команды, от обычных обсуждений."
         ),
+        "sort_order": 30,
     },
     "trend_spotter": {
-        "name": "Поиск трендов",
-        "description": "Что обсуждают и какие темы набирают обороты, по дням.",
+        "name": "Поиск трендов и вирусных тем",
+        "description": "Новые темы, набирающие обороты, и публикации с высокой вовлечённостью.",
         "task_type": "social",
         "thinking_effort": "medium",
-        "content_types": ["text"],
-        "analysis_types": ["trends", "keywords", "topics"],
+        "include_media": True,
+        "content_types": ["text", "image", "video"],
+        "analysis_types": ["trends", "keywords", "topics", "viral_detection"],
+        "prompt_variables": [
+            "platform",
+            "source_name",
+            "date_range",
+            "total_posts",
+            "total_reactions",
+            "avg_reactions",
+            "payload_instruction",
+        ],
         "scope": {},
         "base_prompt": (
-            "Ты — тренд-аналитик. Определи, какие темы набирают обороты в "
-            "контенте за период {date_range}, и опиши их рост. Отдельно отметь "
-            "темы, которые только появились."
+            "Ты — тренд-аналитик. Определи, какие темы набирают обороты в публикациях, "
+            "и выдели публикации с необычно высоким откликом аудитории. "
+            "Отдельно отметь новые темы, которые только появились в обсуждениях."
         ),
+        "sort_order": 40,
     },
     "toxicity_guard": {
-        "name": "Контроль токсичности",
-        "description": "Резкий и оскорбительный контент в комментариях и постах.",
+        "name": "Контроль токсичности и рисков",
+        "description": "Резкий, оскорбительный и конфликтный контент в постах и комментариях.",
         "task_type": "social",
-        "thinking_effort": "medium",
+        "thinking_effort": "low",
+        "include_media": False,
         "content_types": ["text"],
         "analysis_types": ["toxicity", "sentiment"],
+        "prompt_variables": ["platform", "source_name", "date_range", "total_comments", "trigger_condition"],
         "scope": {},
         "base_prompt": (
-            "Ты — модератор контента. Найди резкие, оскорбительные и "
-            "провокационные высказывания, оцени их токсичность и объясни, "
-            "почему сообщение попало в этот список. Период анализа: {date_range}."
+            "Ты — модератор контента и специалист по репутационным рискам. "
+            "Найди резкие, оскорбительные и провокационные высказывания, оцени уровень токсичности "
+            "и кратко объясни, почему каждое сообщение требует внимания."
         ),
+        "sort_order": 50,
+    },
+    "user_activity_tracker": {
+        "name": "Отслеживание активности и мероприятий",
+        "description": "Хронология публикаций, комментариев, лайков и участия авторов в событиях по дням.",
+        "task_type": "social",
+        "thinking_effort": "high",
+        "include_media": True,
+        "content_types": ["text", "image", "video"],
+        "analysis_types": ["topics", "sentiment", "engagement", "influencer"],
+        "prompt_variables": [
+            "platform",
+            "source_name",
+            "source_type",
+            "date_range",
+            "total_posts",
+            "user_activity_summary",
+            "liked_posts_count",
+            "comments_to_others_count",
+            "payload_instruction",
+        ],
+        "scope": {},
+        "base_prompt": (
+            "Проанализируй активность авторов и сообществ по дням. "
+            "Для каждого значимого события зафиксируй тип действия (пост, комментарий, реакция), "
+            "контекст, упомянутых людей, бренды или мероприятия и краткий итог."
+        ),
+        "sort_order": 60,
     },
     "mail_urgent_triage": {
         "name": "Срочные письма и договорённости",
-        "description": "Выделение срочных обращений, обязательств и вопросов без ответа в переписке.",
+        "description": "Выделение срочных обращений, обязательств, сроков и вопросов без ответа в переписке.",
         "task_type": "mail",
         "thinking_effort": "medium",
+        "include_media": False,
         "content_types": ["text"],
         "analysis_types": [],
-        "scope": {},
+        "prompt_variables": ["source_name", "date_range", "payload_instruction"],
+        "scope": {"focus_options": ["urgent_requests", "commitments", "unanswered_questions"]},
         "base_prompt": (
-            "Ты — ассистент по разбору деловой переписки. Проанализируй письма из {source_name} за период {date_range}: "
-            "выдели срочные запросы, конкретные договорённости, сроки и вопросы, ожидающие ответа.\n{payload_instruction}\n\n"
-            "ПИСЬМА:\n{text}"
+            "Ты — ассистент по разбору деловой переписки. Проанализируй письма и сообщения: "
+            "выдели срочные запросы, конкретные договорённости, сроки исполнения и вопросы, ожидающие ответа."
         ),
+        "sort_order": 110,
     },
     "document_review": {
         "name": "Проверка документов и рисков",
-        "description": "Ключевые условия, суммы, сроки и потенциальные риски в загруженных документах.",
+        "description": "Ключевые условия, суммы, сроки, обязательства сторон и спорные моменты в документах.",
         "task_type": "documents",
         "thinking_effort": "high",
+        "include_media": True,
         "content_types": ["text", "image"],
         "analysis_types": [],
-        "scope": {},
+        "prompt_variables": ["source_name", "date_range", "payload_instruction"],
+        "scope": {"focus_options": ["key_terms", "amounts_dates", "risks_discrepancies"]},
         "base_prompt": (
-            "Ты — эксперт по проверке рабочих документов. Изучи содержимое материалов из {source_name}: "
-            "зафиксируй основные условия, суммы, даты, обязательства сторон и спорные моменты.\n{payload_instruction}\n\n"
-            "ДОКУМЕНТЫ:\n{text}"
+            "Ты — эксперт по проверке рабочих документов. Изучи содержимое материалов: "
+            "зафиксируй основные условия, суммы, даты, обязательства сторон, расхождения и потенциальные риски."
         ),
+        "sort_order": 210,
     },
     "general_summary": {
         "name": "Краткая сводка материалов",
-        "description": "Универсальный разбор произвольных данных с выделением сути и следующих шагов.",
+        "description": "Универсальный разбор произвольных данных с выделением сути, фактов и следующих шагов.",
         "task_type": "general",
         "thinking_effort": "medium",
-        "content_types": ["text"],
+        "include_media": True,
+        "content_types": ["text", "image", "video"],
         "analysis_types": [],
-        "scope": {},
+        "prompt_variables": ["source_name", "date_range", "payload_instruction"],
+        "scope": {"focus_options": ["key_facts", "action_items"]},
         "base_prompt": (
-            "Ты — универсальный аналитик. Систематизируй материалы из {source_name} за период {date_range}, "
-            "выдели главные факты, выводы и возможные следующие шаги.\n{payload_instruction}\n\n"
-            "МАТЕРИАЛЫ:\n{text}"
+            "Ты — универсальный аналитик. Систематизируй предоставленные материалы, "
+            "выдели главные факты, ключевые выводы и рекомендуемые следующие шаги."
         ),
+        "sort_order": 310,
     },
 }
 
 
+def _row_to_preset(row: Any) -> dict[str, Any]:
+    task_type = ScenarioTaskType.normalize(getattr(row, "task_type", None))
+    effort = ThinkingEffort.normalize(getattr(row, "thinking_effort", None))
+    include_media = bool(getattr(row, "include_media", True))
+    content_types = list(
+        getattr(row, "content_types", None) or (["text", "image", "video"] if include_media else ["text"])
+    )
+    prompt_vars = PromptVariable.normalize_list(
+        getattr(row, "prompt_variables", None)
+        or (getattr(row, "scope", None) or {}).get("prompt_variables")
+        or PromptVariable.default_for_task_type(task_type),
+        task_type=task_type,
+    )
+    return {
+        "id": getattr(row, "id", None),
+        "key": str(getattr(row, "slug", "")),
+        "slug": str(getattr(row, "slug", "")),
+        "name": getattr(row, "name", "") or "",
+        "description": getattr(row, "description", None) or "",
+        "task_type": task_type,
+        "task_type_label": ScenarioTaskType(task_type).label,
+        "thinking_effort": effort,
+        "thinking_effort_label": ThinkingEffort(effort).label,
+        "include_media": include_media,
+        "media_label": "Текст и медиа" if include_media else "Только текст",
+        "content_types": content_types,
+        "analysis_types": list(getattr(row, "analysis_types", None) or []),
+        "prompt_variables": prompt_vars,
+        "scope": deepcopy(getattr(row, "scope", None) or {}),
+        "base_prompt": getattr(row, "base_prompt", None) or "",
+        "sort_order": int(getattr(row, "sort_order", 100) or 100),
+        "source": "db",
+    }
+
+
+def _static_preset_item(key: str, preset: dict[str, Any]) -> dict[str, Any]:
+    task_type = ScenarioTaskType.normalize(preset.get("task_type"))
+    effort = ThinkingEffort.normalize(preset.get("thinking_effort"))
+    include_media = bool(preset.get("include_media", bool(set(preset.get("content_types") or []) - {"text"})))
+    prompt_vars = PromptVariable.normalize_list(
+        preset.get("prompt_variables") or PromptVariable.default_for_task_type(task_type),
+        task_type=task_type,
+    )
+    return {
+        "id": None,
+        "key": key,
+        "slug": key,
+        "name": preset["name"],
+        "description": preset.get("description") or "",
+        "task_type": task_type,
+        "task_type_label": ScenarioTaskType(task_type).label,
+        "thinking_effort": effort,
+        "thinking_effort_label": ThinkingEffort(effort).label,
+        "include_media": include_media,
+        "media_label": "Текст и медиа" if include_media else "Только текст",
+        "content_types": list(
+            preset.get("content_types") or (["text", "image", "video"] if include_media else ["text"])
+        ),
+        "analysis_types": list(preset.get("analysis_types") or []),
+        "prompt_variables": prompt_vars,
+        "scope": deepcopy(preset.get("scope") or {}),
+        "base_prompt": preset.get("base_prompt") or "",
+        "sort_order": int(preset.get("sort_order", 100)),
+        "source": "builtin",
+    }
+
+
 def template_keys() -> list[str]:
-    """Preset slugs, in declaration order."""
+    """Built-in preset slugs, in declaration order."""
     return list(TEMPLATES)
 
 
 def get_template(key: str) -> Optional[dict[str, Any]]:
-    """One preset by slug, or None — callers turn that into their own error."""
-    preset = TEMPLATES.get((key or "").strip().lower())
-    return dict(preset) if preset else None
+    """One built-in preset by slug, or None."""
+    norm = (key or "").strip().lower()
+    preset = TEMPLATES.get(norm)
+    return _static_preset_item(norm, preset) if preset else None
 
 
-def list_templates() -> list[dict[str, Any]]:
-    """Presets as the chat sees them: slug, name, description and what they ask for.
+def list_templates(*, task_type: str | None = None) -> list[dict[str, Any]]:
+    """Sync in-code template summaries (used by sync callers and fallback)."""
+    tt_filter = ScenarioTaskType.normalize(task_type, default="") if task_type else ""
+    items = []
+    for key, preset in TEMPLATES.items():
+        item = _static_preset_item(key, preset)
+        if tt_filter and item["task_type"] != tt_filter:
+            continue
+        items.append(
+            {
+                "key": item["key"],
+                "name": item["name"],
+                "description": item["description"],
+                "task_type": item["task_type"],
+                "thinking_effort": item["thinking_effort"],
+                "include_media": item["include_media"],
+                "content_types": item["content_types"],
+                "analysis_types": item["analysis_types"],
+                "prompt_variables": item["prompt_variables"],
+            }
+        )
+    return items
 
-    The `base_prompt` is deliberately left out — the tool result goes to the
-    model, and five full prompts would crowd out the conversation it has to
-    reason about.
-    """
+
+async def load_templates(*, task_type: str | None = None, include_inactive: bool = False) -> list[dict[str, Any]]:
+    """Load active global templates from DB (`scenario_templates`), falling back to in-code defaults."""
+    from sqlalchemy import select
+
+    from app.core.database import async_session_maker
+    from app.models import ScenarioTemplate
+
+    tt_filter = ScenarioTaskType.normalize(task_type, default="") if task_type else ""
+    try:
+        async with async_session_maker() as session:
+            stmt = select(ScenarioTemplate)
+            if not include_inactive:
+                stmt = stmt.where(ScenarioTemplate.is_active.is_(True))
+            if tt_filter:
+                stmt = stmt.where(ScenarioTemplate.task_type == tt_filter)
+            stmt = stmt.order_by(ScenarioTemplate.sort_order, ScenarioTemplate.id)
+            rows = list((await session.scalars(stmt)).all())
+            if rows:
+                return [_row_to_preset(r) for r in rows]
+    except Exception:
+        logger.debug("ScenarioTemplate DB lookup unavailable; using built-in templates", exc_info=True)
+
     return [
-        {
-            "key": key,
-            "name": preset["name"],
-            "description": preset["description"],
-            "task_type": preset.get("task_type", "social"),
-            "thinking_effort": preset.get("thinking_effort", "medium"),
-            "content_types": list(preset["content_types"]),
-            "analysis_types": list(preset["analysis_types"]),
-        }
+        _static_preset_item(key, preset)
         for key, preset in TEMPLATES.items()
+        if not tt_filter or ScenarioTaskType.normalize(preset.get("task_type")) == tt_filter
     ]
 
 
-def _allowed(enum_cls: Any) -> str:
-    """The db_values of an enum, as a comma-separated string for an error.
+async def get_template_async(key: str) -> Optional[dict[str, Any]]:
+    """Load one active global template by slug from DB, with built-in fallback."""
+    from sqlalchemy import select
 
-    `all_db_values()` is the shared helper the analysis/content enums expose.
-    """
+    from app.core.database import async_session_maker
+    from app.models import ScenarioTemplate
+
+    slug = (key or "").strip().lower()
+    if not slug:
+        return None
+    try:
+        async with async_session_maker() as session:
+            row = (
+                await session.scalars(
+                    select(ScenarioTemplate).where(
+                        ScenarioTemplate.slug == slug,
+                        ScenarioTemplate.is_active.is_(True),
+                    )
+                )
+            ).first()
+            if row is not None:
+                return _row_to_preset(row)
+    except Exception:
+        logger.debug("ScenarioTemplate DB get unavailable; falling back to built-in", exc_info=True)
+    return get_template(slug)
+
+
+def _allowed(enum_cls: Any) -> str:
     values = getattr(enum_cls, "all_db_values", None)
     return ", ".join(values() if callable(values) else [m.db_value for m in enum_cls])
 
 
 def _enum_values(values: Any, enum_cls: Any, label: str) -> list[str]:
-    """Validate a list of enum db_values, returning them unchanged when valid."""
     if not values:
         return []
     if not isinstance(values, (list, tuple)):
@@ -207,7 +388,6 @@ def _enum_values(values: Any, enum_cls: Any, label: str) -> list[str]:
 
 
 def _enum_value(value: Any, enum_cls: Any, label: str) -> Optional[str]:
-    """Validate a single enum db_value, or None when absent."""
     if value in (None, ""):
         return None
     if enum_cls.get_by_value(value) is None:
@@ -215,77 +395,86 @@ def _enum_value(value: Any, enum_cls: Any, label: str) -> Optional[str]:
     return value
 
 
-def expand_template(key: str, overrides: Optional[dict[str, Any]] = None) -> "ScenarioDraft":
-    """A ready-to-save `ScenarioDraft` from a preset plus the caller's changes.
-
-    Overrides win over the preset field by field; `scope` is merged per analysis
-    type rather than replaced, so narrowing one analysis type's parameters does
-    not drop the parameters the preset chose for the others. Enum values are
-    validated against the production enums, so a bad value from the model is an
-    error it can correct — not a row that fails at analysis time.
-    """
+def _expand_preset_dict(preset: dict[str, Any], overrides: Optional[dict[str, Any]] = None) -> "ScenarioDraft":
     from app.services.ai.scenario_builder import ScenarioBuilder, ScenarioDraft
-    from app.types import ScenarioTaskType, ThinkingEffort
-
-    preset = get_template(key)
-    if preset is None:
-        raise ValueError(f"Неизвестный шаблон: {key}. Доступные: {', '.join(template_keys())}")
 
     overrides = overrides or {}
     unknown = sorted(set(overrides) - set(PRESET_FIELDS))
     if unknown:
         raise ValueError(f"Неизвестные поля сценария: {', '.join(unknown)}")
 
-    content_types = (
-        ScenarioBuilder.normalize_media_types(overrides["content_types"])
-        if overrides.get("content_types") is not None
-        else []
+    task_type = ScenarioTaskType.normalize(overrides.get("task_type") or preset.get("task_type"))
+    thinking_effort = ThinkingEffort.normalize(overrides.get("thinking_effort") or preset.get("thinking_effort"))
+
+    if overrides.get("include_media") is not None:
+        content_types = ScenarioBuilder.content_types_for_media(bool(overrides["include_media"]))
+    elif overrides.get("content_types") is not None:
+        content_types = ScenarioBuilder.normalize_media_types(overrides["content_types"])
+    else:
+        content_types = list(preset.get("content_types") or ["text", "image", "video"])
+
+    analysis_types = (
+        _enum_values(overrides.get("analysis_types"), AnalysisType, "тип анализа")
+        if overrides.get("analysis_types") is not None
+        else list(preset.get("analysis_types") or [])
     )
-    analysis_types = _enum_values(overrides.get("analysis_types"), AnalysisType, "тип анализа")
+    if task_type != "social":
+        analysis_types = []
 
     merged: dict[str, Any] = {
         "name": preset["name"],
-        "description": preset["description"],
-        "task_type": preset.get("task_type", "social"),
-        "thinking_effort": preset.get("thinking_effort", "medium"),
-        "content_types": content_types or list(preset["content_types"]),
-        "analysis_types": analysis_types or list(preset["analysis_types"]),
-        "base_prompt": preset["base_prompt"],
+        "description": preset.get("description") or "",
+        "task_type": task_type,
+        "thinking_effort": thinking_effort,
+        "content_types": content_types,
+        "analysis_types": analysis_types,
+        "base_prompt": preset.get("base_prompt"),
         "summary_prompt": preset.get("summary_prompt"),
         "media_overrides": dict(preset.get("media_overrides") or {}),
-        "scope": {},
     }
 
-    # The defaults cover the analysis types the preset leaves to them; the
-    # preset's own parameters then refine the ones it names.
     scope = ScenarioBuilder.build_scope_template(merged["analysis_types"])
     for analysis_type in merged["analysis_types"]:
         preset_config = (preset.get("scope") or {}).get(analysis_type)
         if preset_config:
             scope[analysis_type] = {**scope.get(analysis_type, {}), **preset_config}
+    for k, v in (preset.get("scope") or {}).items():
+        if k not in merged["analysis_types"]:
+            scope[k] = deepcopy(v)
 
-    # Scenario-level (top-level) scope keys — relevance_filter, min_confidence —
-    # are not tied to one analysis type; carry them through alongside the
-    # per-type configs.
-    for key, value in (preset.get("scope") or {}).items():
-        if key not in merged["analysis_types"]:
-            scope[key] = value
+    prompt_vars = PromptVariable.normalize_list(
+        (
+            overrides.get("prompt_variables")
+            if overrides.get("prompt_variables") is not None
+            else (
+                preset.get("prompt_variables")
+                or scope.get("prompt_variables")
+                or PromptVariable.default_for_task_type(task_type)
+            )
+        ),
+        task_type=task_type,
+    )
+    scope["prompt_variables"] = prompt_vars
 
     for field, value in overrides.items():
+        if field in ("include_media", "content_types", "analysis_types", "prompt_variables"):
+            continue
         if field == "scope":
             for analysis_type, config in (value or {}).items():
-                scope[analysis_type] = {**scope.get(analysis_type, {}), **config}
-        elif field == "content_types":
-            merged["content_types"] = content_types or list(preset["content_types"])
+                if isinstance(config, dict) and isinstance(scope.get(analysis_type), dict):
+                    scope[analysis_type] = {**scope.get(analysis_type, {}), **config}
+                else:
+                    scope[analysis_type] = config
         elif field == "media_overrides":
             merged["media_overrides"] = {**merged["media_overrides"], **(value or {})}
         elif value is not None:
             merged[field] = value
 
+    include_media = bool(set(ScenarioBuilder.media_types_for(merged["content_types"])) - {"text"})
     return ScenarioDraft(
         name=(merged["name"] or preset["name"]).strip()[:255],
-        task_type=ScenarioTaskType.normalize(merged.get("task_type")),
-        thinking_effort=ThinkingEffort.normalize(merged.get("thinking_effort")),
+        task_type=task_type,
+        thinking_effort=thinking_effort,
         is_active=True,
         content_types=merged["content_types"],
         analysis_types=merged["analysis_types"],
@@ -294,4 +483,22 @@ def expand_template(key: str, overrides: Optional[dict[str, Any]] = None) -> "Sc
         media_overrides=merged["media_overrides"],
         summary_prompt=merged["summary_prompt"],
         description=merged["description"],
+        llm_strategy=ThinkingEffort(thinking_effort).to_llm_strategy(include_media),
     )
+
+
+def expand_template(key: str, overrides: Optional[dict[str, Any]] = None) -> "ScenarioDraft":
+    """Build a `ScenarioDraft` from an in-code preset plus overrides."""
+    preset = get_template(key)
+    if preset is None:
+        raise ValueError(f"Неизвестный шаблон: {key}. Доступные: {', '.join(template_keys())}")
+    return _expand_preset_dict(preset, overrides)
+
+
+async def expand_template_async(key: str, overrides: Optional[dict[str, Any]] = None) -> "ScenarioDraft":
+    """Build a `ScenarioDraft` from a live DB `ScenarioTemplate` (or fallback preset) plus overrides."""
+    preset = await get_template_async(key)
+    if preset is None:
+        available = [t["key"] for t in await load_templates()]
+        raise ValueError(f"Неизвестный шаблон: {key}. Доступные: {', '.join(available)}")
+    return _expand_preset_dict(preset, overrides)

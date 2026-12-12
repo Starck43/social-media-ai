@@ -1,15 +1,293 @@
 {% extends "web/base.html" %}
 {% from "web/_macros.html" import switch_toggle, icon %}
+{% from "web/_pickers.html" import popover_select %}
 {% block title %}{% if create %}Новый сценарий{% else %}{{ draft.name }} | Сценарии{% endif %}{% endblock %}
 {% block page_heading %}{% if create %}Новый сценарий{% else %}{{ draft.name }}{% endif %}{% endblock %}
 {% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/scenarios.css') }}">
 {% if not create and scenario_id %}
-<link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 {% endif %}
 <script src="{{ static_v('js/scenario-editor.js') }}"></script>
 {% endblock %}
+
+{% macro choice_check() -%}
+<span class="sc-choice-circle" aria-hidden="true">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3.5 8.5 6.5 11.5 12.5 4.5"/>
+    </svg>
+</span>
+{%- endmacro %}
+
+{% macro analysis_and_focus_block(social_catalog, focus_catalog, draft, editable) -%}
+    {# Social monitoring: «Что анализировать» with VK / Telegram / MAX capability selector #}
+    <div class="sc-block" x-show="taskType === 'social'" x-cloak data-social-analysis-section>
+        <div class="sc-block-head">
+            <div>
+                <h3 class="sc-block-title">Что анализировать</h3>
+                <p class="scenario-hint mt-0.5" x-text="currentPlatformSummary()"></p>
+            </div>
+            <div class="scenario-platform-bar" role="group" aria-label="Проверка возможностей соцсетей">
+                <button type="button" class="scenario-platform-btn"
+                        :aria-pressed="socialPlatformFilter === 'all'"
+                        @click="socialPlatformFilter = 'all'">Все сети</button>
+                {% for plat in social_catalog.platforms %}
+                <button type="button" class="scenario-platform-btn"
+                        :aria-pressed="socialPlatformFilter === '{{ plat.key }}'"
+                        @click="socialPlatformFilter = '{{ plat.key }}'">{{ plat.label }}</button>
+                {% endfor %}
+            </div>
+        </div>
+
+        {% for group in social_catalog.groups %}
+        <div class="scenario-chip-group">
+            <span class="scenario-chip-group-label">{{ group.label }} · {{ group.note }}</span>
+            <div class="sc-option-grid">
+                {% for item in group['items'] %}
+                <label class="sc-check-card"
+                       data-platforms="{{ item.platforms | join(',') }}"
+                       :class="{ 'is-dimmed': isAnalysisDimmed($el.dataset.platforms) }"
+                       title="{{ item.hint }}">
+                    <input type="checkbox"
+                           class="analysis-cb sr-only"
+                           name="analysis_types"
+                           value="{{ item.value }}"
+                           data-label="{{ item.label }}"
+                           @change="rebuildScope()"
+                           {% if draft.analysis_types and item.value in draft.analysis_types %}checked{% endif %}
+                           {% if not editable %}disabled{% endif %}>
+                    {{ choice_check() }}
+                    <span class="sc-check-card-body">
+                        <span class="sc-check-card-title">
+                            <span>{{ item.label }}</span>
+                            {% if item.vk_only %}
+                            <span class="scenario-chip-tag">VK</span>
+                            {% endif %}
+                        </span>
+                        {% if item.hint %}
+                        <span class="sc-check-card-hint">{{ item.hint }}</span>
+                        {% endif %}
+                    </span>
+                </label>
+                {% endfor %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+
+    {# Non-social task types: tailored focus options #}
+    <div class="sc-block" x-show="taskType !== 'social'" x-cloak data-focus-options-section>
+        <template x-if="true">
+            <input type="hidden" name="focus_options_present" value="1">
+        </template>
+        <div class="sc-block-head">
+            <div>
+                <h3 class="sc-block-title">Фокус анализа</h3>
+                <p class="scenario-hint mt-0.5">Отметьте ключевые аспекты, на которые агент должен обратить внимание.</p>
+            </div>
+        </div>
+        <div class="sc-option-grid">
+            <template x-for="opt in currentFocusOptions()" :key="opt.value">
+                <label class="sc-check-card" :class="{ 'is-checked': isFocusSelected(opt.value) }">
+                    <input type="checkbox"
+                           class="sr-only"
+                           name="focus_options"
+                           :value="opt.value"
+                           :checked="isFocusSelected(opt.value)"
+                           @change="toggleFocus(opt.value)"
+                           {% if not editable %}disabled{% endif %}>
+                    {{ choice_check() }}
+                    <span class="sc-check-card-body">
+                        <span class="sc-check-card-title" x-text="opt.label"></span>
+                        <span class="sc-check-card-hint" x-text="opt.hint"></span>
+                    </span>
+                </label>
+            </template>
+        </div>
+    </div>
+{%- endmacro %}
+
+{% macro prompt_and_variables_block(draft, editable, user, tenant, perms, request, show_preview, pretty_json) -%}
+    <div class="sc-block">
+        <div class="sc-block-head">
+            <div>
+                <label for="sc-prompt-text" class="sc-block-title">Промпт для агента <span class="scenario-hint font-normal">· необязательно</span></label>
+                <p class="scenario-hint mt-0.5">
+                    Опишите методику обычным русским текстом — без технических скобок. Входные материалы (<code>{text}</code>) и выбранные ниже данные подставятся автоматически.
+                </p>
+            </div>
+            {% if editable and user and tenant and request.query_params.get('embedded') != '1' and (not perms or perms.can_open_chat) %}
+            <button type="button"
+                    class="ui-button ui-button-quiet"
+                    data-ask-agent-trigger>
+                {{ icon('sparkles') }}<span>Настроить с агентом</span>
+            </button>
+            {% endif %}
+        </div>
+        <textarea id="sc-prompt-text" name="base_prompt" rows="6"
+                  @input="validatePrompt($el)"
+                  :placeholder="currentPromptSpec().placeholder"
+                  class="ui-control w-full sc-prompt-textarea">{{ draft.base_prompt or '' }}</textarea>
+        <p class="scenario-hint">
+            Если оставить поле пустым, при сохранении агент сам сформирует чистую текстовую инструкцию по названию, описанию и выбранным параметрам.
+        </p>
+        <p x-show="varWarning" x-cloak class="scenario-warning-note" x-text="varWarning"></p>
+    </div>
+
+    {# Расширенные настройки: переменные промпта с вертикальной чертой и круглыми чекбоксами #}
+    <details class="scenario-advanced" data-advanced-settings>
+        <summary class="scenario-advanced-summary">
+            {{ icon('sliders') }}
+            <span>Расширенные настройки и данные для промпта</span>
+            <span class="ui-count" x-text="selectedPromptVariables.length + ' перем.'"></span>
+            <span class="scenario-advanced-chevron" aria-hidden="true">{{ icon('chevron-down') }}</span>
+        </summary>
+
+        <div class="sc-advanced-body">
+            <template x-if="true">
+                <input type="hidden" name="prompt_variables_present" value="1">
+            </template>
+            {# Keep selected prompt_variables always submitted even when nested details is closed #}
+            <template x-for="vkey in selectedPromptVariables" :key="'hidden-' + vkey">
+                <input type="hidden" name="prompt_variables" :value="vkey">
+            </template>
+
+            <div class="sc-var-auto-note">
+                <span class="sc-choice-circle is-locked" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M3.5 8.5 6.5 11.5 12.5 4.5"/>
+                    </svg>
+                </span>
+                <div class="min-w-0">
+                    <span class="sc-var-title" x-text="currentPromptSpec().auto_variable?.label || 'Текст материалов'"></span>
+                    <span class="sc-var-badge">автоматически</span>
+                    <p class="scenario-hint" x-text="currentPromptSpec().auto_variable?.hint || 'Собранный текст всегда включается в итоговый промпт.'"></p>
+                </div>
+            </div>
+
+            <div class="sc-var-disclosure">
+                <button type="button"
+                        class="sc-var-disclosure-toggle"
+                        @click="variablesOpen = !variablesOpen"
+                        :aria-expanded="variablesOpen"
+                        aria-controls="sc-prompt-vars-tree"
+                        data-prompt-vars-toggle>
+                    <span class="sc-var-disclosure-chevron" :class="{ 'is-open': variablesOpen }">{{ icon('chevron-down') }}</span>
+                    <span>Выбрать данные и переменные для передачи агенту</span>
+                    <span class="ui-count" x-text="selectedPromptVariables.length"></span>
+                </button>
+
+                <div id="sc-prompt-vars-tree"
+                     class="sc-var-tree"
+                     x-show="variablesOpen"
+                     x-cloak
+                     data-prompt-vars-tree>
+                    <template x-for="grp in currentPromptVarGroups()" :key="grp.group">
+                        <div class="sc-var-group">
+                            <span class="sc-var-group-label" x-text="grp.label"></span>
+                            <div class="sc-var-list">
+                                <template x-for="item in grp.items" :key="item.name">
+                                    <label class="sc-var-row" :class="{ 'is-checked': isPromptVarSelected(item.name) }" :title="item.hint">
+                                        <input type="checkbox"
+                                               class="sr-only"
+                                               :value="item.name"
+                                               :checked="isPromptVarSelected(item.name)"
+                                               @change="togglePromptVar(item.name)"
+                                               {% if not editable %}disabled{% endif %}>
+                                        {{ choice_check() }}
+                                        <span class="sc-var-row-body">
+                                            <span class="sc-var-row-head">
+                                                <span class="sc-var-title" x-text="item.label"></span>
+                                                <code class="sc-var-code" x-text="'{' + item.name + '}'"></code>
+                                            </span>
+                                            <span class="sc-var-hint" x-text="item.hint"></span>
+                                        </span>
+                                    </label>
+                                </template>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <div x-show="taskType === 'social'" x-cloak class="sc-scope-box">
+                <label for="scope-input" class="scenario-field-label">Дополнительные параметры анализа (JSON)</label>
+                <textarea id="scope-input" name="scope" rows="4" class="ui-control w-full font-mono text-xs">{{ pretty_json(draft.scope) }}</textarea>
+                <p class="scenario-hint mt-1">Обновляются автоматически при выборе направлений «Что анализировать».</p>
+            </div>
+
+            {% if show_preview and editable %}
+            <div>
+                <div class="flex items-center gap-3">
+                    <button type="button" id="preview-btn"
+                            hx-post="/web/scenarios/preview"
+                            hx-include="#scenario-form"
+                            hx-target="#preview-panel"
+                            hx-swap="innerHTML"
+                            hx-indicator="#preview-loading"
+                            class="ui-button">
+                        Предпросмотр итогового промпта
+                    </button>
+                    <span id="preview-loading" class="htmx-indicator scenario-hint">Собираю…</span>
+                </div>
+                <div id="preview-panel" class="mt-3"></div>
+            </div>
+            {% endif %}
+        </div>
+    </details>
+{%- endmacro %}
+
+{% macro model_and_effort_block(draft, editable, model_options, selected_model_id, effort_options) -%}
+    <div class="sc-block">
+        <h3 class="sc-block-title">Модель и глубина размышлений</h3>
+        <div class="sc-media-toggle-card">
+            {{ switch_toggle(
+                "include_media",
+                "Включать медиафайлы для анализа",
+                checked=draft.include_media,
+                disabled=not editable,
+                attrs={'x-model': 'includeMedia', '@change': 'refreshModels(true)'}
+            ) }}
+            <p class="scenario-hint mt-1.5">
+                Анализ изображений и видео расходует больше токенов. Без этой опции выполняется только анализ текста.
+            </p>
+        </div>
+
+        <div class="sc-select-grid">
+            <div class="sc-select-field">
+                <label for="sc-model-id-trigger" class="scenario-field-label">Модель</label>
+                {{ popover_select(
+                    'llm_model_id',
+                    'sc-model-id',
+                    model_options,
+                    selected_model_id or '',
+                    'Автовыбор (лучшая подходящая)',
+                    allow_empty=true,
+                    label='Модель',
+                    input_attrs={'x-model': 'selectedModelId', '@input': 'refreshModels(false)'}
+                ) }}
+                <p x-show="modelLimitationNote" x-cloak class="scenario-warning-note mt-2" x-text="modelLimitationNote"></p>
+            </div>
+
+            <div class="sc-select-field">
+                <label for="sc-effort-select-trigger" class="scenario-field-label">Глубина размышлений</label>
+                {{ popover_select(
+                    'thinking_effort',
+                    'sc-effort-select',
+                    effort_options,
+                    draft.thinking_effort,
+                    'Сбалансированный',
+                    allow_empty=false,
+                    label='Глубина размышлений',
+                    input_attrs={'x-model': 'thinkingEffort'}
+                ) }}
+                <p class="scenario-hint mt-1.5" x-text="currentEffortHint()"></p>
+            </div>
+        </div>
+    </div>
+{%- endmacro %}
+
 {% block content %}
 {% set editable = perms and perms.can('agentscenario', 'create' if create else 'update') %}
 {% set can_duplicate = not create and scenario_id and perms and perms.can('agentscenario', 'create') %}
@@ -18,11 +296,9 @@
 {% set action_url = '/web/scenarios/new' if create else '/web/scenarios/' ~ scenario_id %}
 {% set show_preview = show_preview_step | default(false) %}
 {% set ro = '' if editable else 'pointer-events-none opacity-60' %}
+{% set type_icons = {'social': 'mentions', 'mail': 'inbox', 'documents': 'document', 'general': 'sparkles'} %}
 
-{% set task_type_labels = {} %}
-{% for tt in task_types %}{% do task_type_labels.update({tt.value: tt.label}) %}{% endfor %}
-{% set effort_hints = {} %}
-{% for eff in thinking_efforts %}{% do effort_hints.update({eff.value: eff.hint}) %}{% endfor %}
+<script type="application/json" id="scenario-editor-config">{{ editor_config | tojson }}</script>
 
 {% if not create and scenario_id %}
 <script type="application/json" data-dock-context-data>
@@ -35,23 +311,7 @@
 </script>
 {% endif %}
 
-<div class="scenario-page"
-     x-data="scenarioEditor({
-        scenarioId: {{ scenario_id | tojson }},
-        taskType: {{ draft.task_type | tojson }},
-        includeMedia: {{ draft.include_media | tojson }},
-        selectedModelId: {{ (selected_model_id | string if selected_model_id else '') | tojson }},
-        thinkingEffort: {{ draft.thinking_effort | tojson }},
-        models: {{ llm_models | tojson }},
-        initialLimitationNote: {{ (model_selection.limitation_note or '') | tojson }},
-        promptSpecs: {{ prompt_specs | tojson }},
-        taskTypeLabels: {{ task_type_labels | tojson }},
-        effortHints: {{ effort_hints | tojson }},
-        socialPlatforms: {{ social_catalog.platforms | tojson }},
-        availableVariables: {{ available_variables | tojson }},
-        analysisDefaults: {{ analysis_defaults | tojson }},
-        allAnalysisTypes: {{ all_analysis_types | tojson }}
-     })">
+<div class="scenario-page{% if create %} scenario-page--create{% else %} scenario-page--edit{% endif %}" x-data="scenarioEditor()">
 
     {% if not create and scenario_id %}
     <template x-teleport="#page-actions">
@@ -60,7 +320,9 @@
                 <a href="/web/tasks/new?scenario_id={{ scenario_id }}"
                    class="ui-button ui-button-primary"
                    data-unified-task-editor
-                   data-unified-task-title="Новая задача">Создать задачу</a>
+                   data-unified-task-title="Новая задача">
+                    {{ icon('zap') }}<span>Создать задачу</span>
+                </a>
             {% elif can_create_task %}
                 <span class="scenario-hint">Активируйте сценарий для создания задачи</span>
             {% endif %}
@@ -75,6 +337,7 @@
                         class="ui-button ui-button-quiet ui-button-icon"
                         x-ref="panelToggle"
                         @click="toggleUsagePanel()"
+                        data-usage-panel-toggle
                         aria-controls="scenario-usage-panel"
                         :aria-expanded="usagePanelOpen"
                         :aria-label="usagePanelOpen ? 'Свернуть использование сценария' : 'Развернуть использование сценария'"
@@ -86,8 +349,8 @@
     </template>
     {% endif %}
 
-    <div class="mb-5 flex flex-wrap items-center justify-between gap-2">
-        <a href="/web/scenarios" class="text-sm text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100">← Все сценарии</a>
+    <div class="scenario-top-bar">
+        <a href="/web/scenarios" class="scenario-back-link">{{ icon('arrow-left') }}<span>Все сценарии</span></a>
         {% if not editable %}
             <span class="scenario-hint">
                 {% if create %}Нет прав на создание сценариев.{% else %}Режим просмотра: изменение доступно администраторам и редакторам.{% endif %}
@@ -95,207 +358,314 @@
         {% endif %}
     </div>
 
-    <div class="scenario-workspace-grid">
-        <div class="scenario-editor-main">
-            <form id="scenario-form" method="post" action="{{ action_url }}" class="scenario-form">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <input type="hidden" name="include_media_present" value="1">
+    {% if create %}
+    {# ════════════════════════════════════════════════════════════════════════
+       CREATE MODE — Modern Progressive AI-Agent Flow (Notion / Slack / Coder)
+       ════════════════════════════════════════════════════════════════════════ #}
+    <form id="scenario-form" method="post" action="{{ action_url }}" class="sc-wizard-flow {{ ro }}">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="include_media_present" value="1">
 
-                {# ── 1. Основное и группа по типу задачи ──────────────────── #}
-                <section class="scenario-section {{ ro }}" aria-labelledby="sc-sec-main">
-                    <div class="scenario-section-head">
-                        <h2 id="sc-sec-main" class="scenario-section-title">Основное</h2>
-                        {{ switch_toggle("is_active", "Активен", checked=draft.is_active, disabled=not editable) }}
-                    </div>
+        {# Step 1: Start from Base Template or Scratch (or Agent) #}
+        <section class="ui-card sc-wizard-step" data-wizard-step="start" aria-labelledby="sc-step-start-title">
+            <div class="sc-step-head">
+                <span class="sc-step-num">1</span>
+                <div>
+                    <h2 id="sc-step-start-title" class="sc-step-title">Как создать сценарий?</h2>
+                    <p class="scenario-hint">Выберите готовый базовый шаблон, соберите сценарий с нуля или настройте его вместе с агентом.</p>
+                </div>
+            </div>
 
-                    <div>
-                        <span class="scenario-field-label">Группа (тип задачи)</span>
-                        <div class="scenario-group-picker" role="radiogroup" aria-label="Тип задачи сценария">
-                            {% for tt in task_types %}
-                                <label class="scenario-group-option">
-                                    <input type="radio" name="task_type" value="{{ tt.value }}"
-                                           x-model="taskType"
-                                           {% if draft.task_type == tt.value %}checked{% endif %}>
-                                    <span class="scenario-group-option-title">{{ tt.label }}</span>
-                                </label>
+            <div class="sc-radio-stack" role="radiogroup" aria-label="Способ создания сценария">
+                <button type="button" role="radio"
+                        class="sc-radio-card"
+                        :class="{ 'is-selected': startMode === 'template' }"
+                        :aria-checked="startMode === 'template'"
+                        @click="chooseStartMode('template')"
+                        data-start-mode="template">
+                    {{ choice_check() }}
+                    <span class="sc-radio-card-body">
+                        <span class="sc-radio-card-title">Из базового шаблона</span>
+                        <span class="sc-radio-card-desc">Готовые методики под мониторинг соцсетей, почту, документы и общие задачи — можно адаптировать под себя.</span>
+                    </span>
+                </button>
+
+                <button type="button" role="radio"
+                        class="sc-radio-card"
+                        :class="{ 'is-selected': startMode === 'scratch' }"
+                        :aria-checked="startMode === 'scratch'"
+                        @click="chooseStartMode('scratch')"
+                        data-start-mode="scratch">
+                    {{ choice_check() }}
+                    <span class="sc-radio-card-body">
+                        <span class="sc-radio-card-title">Создать с нуля</span>
+                        <span class="sc-radio-card-desc">Пошагово выбрать тип задачи, направления анализа, данные и модель.</span>
+                    </span>
+                </button>
+
+                {% if user and tenant and request.query_params.get('embedded') != '1' and (not perms or perms.can_open_chat) %}
+                <button type="button" role="radio"
+                        class="sc-radio-card sc-radio-card--agent"
+                        aria-checked="false"
+                        @click="chooseStartMode('agent')"
+                        data-start-mode="agent">
+                    <span class="sc-choice-icon" aria-hidden="true">{{ icon('sparkles') }}</span>
+                    <span class="sc-radio-card-body">
+                        <span class="sc-radio-card-title">Собрать вместе с агентом</span>
+                        <span class="sc-radio-card-desc">Опишите цель в чате — агент подберёт тип задачи, параметры, модель и промпт.</span>
+                    </span>
+                </button>
+                {% endif %}
+            </div>
+
+            {# Template catalog (shown when "Из базового шаблона" is active) #}
+            <div class="sc-template-picker" x-show="startMode === 'template'" x-cloak data-template-picker>
+                {% for tt in task_types %}
+                    {% set group_tpls = base_templates | selectattr('task_type', 'equalto', tt.value) | list %}
+                    {% if group_tpls %}
+                    <div class="sc-template-group">
+                        <span class="sc-template-group-label">{{ icon(type_icons.get(tt.value, 'layers')) }}<span>{{ tt.label }}</span></span>
+                        <div class="sc-template-grid" role="radiogroup" aria-label="Шаблоны для {{ tt.label }}">
+                            {% for tpl in group_tpls %}
+                            <button type="button" role="radio"
+                                    class="sc-radio-card sc-radio-card--compact"
+                                    :class="{ 'is-selected': selectedTemplateSlug === '{{ tpl.slug }}' }"
+                                    :aria-checked="selectedTemplateSlug === '{{ tpl.slug }}'"
+                                    @click="applyTemplate('{{ tpl.slug }}')"
+                                    data-template-option="{{ tpl.slug }}">
+                                {{ choice_check() }}
+                                <span class="sc-radio-card-body">
+                                    <span class="sc-radio-card-title">{{ tpl.name }}</span>
+                                    {% if tpl.description %}
+                                    <span class="sc-radio-card-desc">{{ tpl.description }}</span>
+                                    {% endif %}
+                                </span>
+                            </button>
                             {% endfor %}
                         </div>
                     </div>
+                    {% endif %}
+                {% endfor %}
+            </div>
+        </section>
 
+        {# Step 2: Task Type — Vertical circular radio list -> collapses into compact chevron SelectBox #}
+        <section class="ui-card sc-wizard-step"
+                 x-show="wizardStage >= 2"
+                 x-cloak
+                 data-wizard-step="task-type"
+                 aria-labelledby="sc-step-type-title">
+            {# Collapsed compact summary with custom SelectBox (chevron-arrow) #}
+            <div class="sc-collapsed-step" x-show="taskTypeCollapsed" data-task-type-collapsed>
+                <div class="sc-collapsed-step-meta">
+                    <span class="sc-step-num sc-step-num--done">{{ icon('check') }}</span>
                     <div>
-                        <label for="sc-name" class="scenario-field-label">Название</label>
-                        <input id="sc-name" name="name" required maxlength="255" value="{{ draft.name }}"
-                               placeholder="Например: Мониторинг отзывов о продукте"
-                               class="ui-control w-full">
+                        <span class="sc-collapsed-label">Тип задачи</span>
+                        <p class="scenario-hint" x-text="currentTaskTypeDescription()"></p>
+                    </div>
+                </div>
+                <div class="sc-collapsed-picker">
+                    {{ popover_select(
+                        'task_type',
+                        'sc-task-type-select',
+                        task_type_options,
+                        draft.task_type,
+                        'Мониторинг соцсетей',
+                        allow_empty=false,
+                        label='Тип задачи',
+                        input_attrs={'x-model': 'taskType', '@input': 'onTaskTypeChanged($event.target.value)'}
+                    ) }}
+                </div>
+            </div>
+
+            {# Expanded vertical circular radio list #}
+            <div x-show="!taskTypeCollapsed" data-task-type-expanded>
+                <div class="sc-step-head">
+                    <span class="sc-step-num">2</span>
+                    <div>
+                        <h2 id="sc-step-type-title" class="sc-step-title">Для какого типа задач этот сценарий?</h2>
+                        <p class="scenario-hint">От выбора зависят группа в списке, направления анализа и доступные данные для промпта.</p>
+                    </div>
+                </div>
+                <div class="sc-radio-stack" role="radiogroup" aria-label="Тип задачи сценария">
+                    {% for tt in task_types %}
+                    <button type="button" role="radio"
+                            class="sc-radio-card"
+                            :class="{ 'is-selected': taskType === '{{ tt.value }}' }"
+                            :aria-checked="taskType === '{{ tt.value }}'"
+                            @click="chooseTaskType('{{ tt.value }}')"
+                            data-task-type-radio="{{ tt.value }}">
+                        {{ choice_check() }}
+                        <span class="sc-choice-icon" aria-hidden="true">{{ icon(type_icons.get(tt.value, 'layers')) }}</span>
+                        <span class="sc-radio-card-body">
+                            <span class="sc-radio-card-title">{{ tt.label }}</span>
+                            <span class="sc-radio-card-desc">{{ tt.description }}</span>
+                        </span>
+                    </button>
+                    {% endfor %}
+                </div>
+            </div>
+        </section>
+
+        {# Step 3: Name, Description & «Что анализировать» #}
+        <section class="ui-card sc-wizard-step"
+                 x-show="wizardStage >= 3"
+                 x-cloak
+                 data-wizard-step="details"
+                 aria-labelledby="sc-step-details-title">
+            <div class="sc-step-head">
+                <span class="sc-step-num">3</span>
+                <div class="flex-1 min-w-0">
+                    <h2 id="sc-step-details-title" class="sc-step-title">Основное</h2>
+                    <p class="scenario-hint">Название, краткое описание и что именно должен отслеживать агент.</p>
+                </div>
+                {{ switch_toggle("is_active", "Активен", checked=draft.is_active, disabled=not editable) }}
+            </div>
+
+            <div class="sc-fields-stack">
+                <div>
+                    <label for="sc-name" class="scenario-field-label">Название *</label>
+                    <input id="sc-name" name="name" required maxlength="255" value="{{ draft.name }}"
+                           placeholder="Например: Мониторинг отзывов и активности в VK"
+                           class="ui-control w-full">
+                </div>
+                <div>
+                    <label for="sc-desc" class="scenario-field-label">Описание <span class="scenario-hint font-normal">· необязательно</span></label>
+                    <textarea id="sc-desc" name="description" rows="2"
+                              placeholder="Показывается при выборе сценария в мастере настройки задачи и помогает агенту собрать промпт."
+                              class="ui-control w-full">{{ draft.description or '' }}</textarea>
+                </div>
+            </div>
+
+            {{ analysis_and_focus_block(social_catalog, focus_catalog, draft, editable) }}
+        </section>
+
+        {# Step 4: Prompt, Advanced Typed Variables, Model & Effort #}
+        <section class="ui-card sc-wizard-step"
+                 x-show="wizardStage >= 4"
+                 x-cloak
+                 data-wizard-step="prompt-model"
+                 aria-labelledby="sc-step-pm-title">
+            <div class="sc-step-head">
+                <span class="sc-step-num">4</span>
+                <div>
+                    <h2 id="sc-step-pm-title" class="sc-step-title">Инструкция, данные и модель</h2>
+                    <p class="scenario-hint">Уточните промпт, подключите нужные данные из соцсетей и выберите модель с глубиной размышлений.</p>
+                </div>
+            </div>
+
+            {{ prompt_and_variables_block(draft, editable, user, tenant, perms, request, show_preview, pretty_json) }}
+            <hr class="sc-divider">
+            {{ model_and_effort_block(draft, editable, model_options, selected_model_id, effort_options) }}
+        </section>
+
+        {% if editable %}
+        <div class="scenario-form-footer" x-show="wizardStage >= 3" x-cloak>
+            <a href="/web/scenarios" class="ui-button ui-button-quiet">Отмена</a>
+            <button type="submit" class="ui-button ui-button-primary">
+                {{ icon('check') }}<span>Создать сценарий</span>
+            </button>
+        </div>
+        {% endif %}
+    </form>
+
+    {% else %}
+    {# ════════════════════════════════════════════════════════════════════════
+       EDIT MODE — Classic Task-Card Style with Tabs + Compact Right Sidebar
+       ════════════════════════════════════════════════════════════════════════ #}
+    <div class="scenario-workspace-grid{% if has_usage %} has-open-sidebar{% endif %}" :class="{ 'has-open-sidebar': usagePanelOpen && {{ 'true' if has_usage else 'false' }} }">
+        <div class="scenario-editor-main">
+            <form id="scenario-form" method="post" action="{{ action_url }}" class="scenario-card-shell">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="include_media_present" value="1">
+
+                <div class="scenario-tabs-bar">
+                    <div class="task-drawer-tabs" role="tablist" aria-label="Разделы сценария">
+                        <button type="button" role="tab" class="task-drawer-tab"
+                                data-scenario-tab="main"
+                                :aria-selected="activeTab === 'main'"
+                                @click="setTab('main')">
+                            {{ icon('sliders') }}<span>Основное</span>
+                        </button>
+                        <button type="button" role="tab" class="task-drawer-tab"
+                                data-scenario-tab="prompt"
+                                :aria-selected="activeTab === 'prompt'"
+                                @click="setTab('prompt')">
+                            {{ icon('document') }}<span>Промпт и данные</span>
+                        </button>
+                        <button type="button" role="tab" class="task-drawer-tab"
+                                data-scenario-tab="model"
+                                :aria-selected="activeTab === 'model'"
+                                @click="setTab('model')">
+                            {{ icon('sparkles') }}<span>Модель</span>
+                        </button>
+                    </div>
+                    <div class="{{ ro }}">
+                        {{ switch_toggle("is_active", "Активен", checked=draft.is_active, disabled=not editable) }}
+                    </div>
+                </div>
+
+                {# TAB 1: Основное + Что анализировать #}
+                <section class="ui-card sc-tab-pane {{ ro }}"
+                         role="tabpanel"
+                         data-scenario-pane="main"
+                         x-show="activeTab === 'main'">
+                    <div class="sc-edit-top-grid">
+                        <div>
+                            <label for="sc-name" class="scenario-field-label">Название *</label>
+                            <input id="sc-name" name="name" required maxlength="255" value="{{ draft.name }}"
+                                   placeholder="Например: Мониторинг отзывов о продукте"
+                                   class="ui-control w-full">
+                        </div>
+                        <div>
+                            <label for="sc-task-type-select-trigger" class="scenario-field-label">Тип задачи (группа)</label>
+                            {{ popover_select(
+                                'task_type',
+                                'sc-task-type-select',
+                                task_type_options,
+                                draft.task_type,
+                                'Мониторинг соцсетей',
+                                allow_empty=false,
+                                label='Тип задачи',
+                                input_attrs={'x-model': 'taskType', '@input': 'onTaskTypeChanged($event.target.value)'}
+                            ) }}
+                        </div>
                     </div>
 
                     <div>
                         <label for="sc-desc" class="scenario-field-label">Описание <span class="scenario-hint font-normal">· необязательно</span></label>
                         <textarea id="sc-desc" name="description" rows="2"
-                                  placeholder="Кратко: для каких задач подходит. Помогает при выборе в мастере настройки задач и агенту при составлении промпта."
+                                  placeholder="Кратко: для каких задач подходит. Помогает при выборе в мастере настройки задач и агенту."
                                   class="ui-control w-full">{{ draft.description or '' }}</textarea>
                     </div>
+
+                    <hr class="sc-divider">
+                    {{ analysis_and_focus_block(social_catalog, focus_catalog, draft, editable) }}
                 </section>
 
-                {# ── 2. Что анализировать (только для мониторинга соцсетей) ─ #}
-                <section class="scenario-section {{ ro }}" x-show="taskType === 'social'" x-cloak aria-labelledby="sc-sec-analysis">
-                    <div class="scenario-section-head">
-                        <h2 id="sc-sec-analysis" class="scenario-section-title">Что анализировать</h2>
-                        <div class="scenario-platform-bar" role="group" aria-label="Проверка возможностей соцсетей">
-                            <button type="button" class="scenario-platform-btn"
-                                    :aria-pressed="socialPlatformFilter === 'all'"
-                                    @click="socialPlatformFilter = 'all'">Все сети</button>
-                            {% for plat in social_catalog.platforms %}
-                                <button type="button" class="scenario-platform-btn"
-                                        :aria-pressed="socialPlatformFilter === '{{ plat.key }}'"
-                                        @click="socialPlatformFilter = '{{ plat.key }}'">{{ plat.label }}</button>
-                            {% endfor %}
-                        </div>
-                    </div>
-                    <p class="scenario-hint" x-text="currentPlatformSummary()"></p>
-
-                    {% for group in social_catalog.groups %}
-                        <div class="scenario-chip-group">
-                            <span class="scenario-chip-group-label">{{ group.label }} · {{ group.note }}</span>
-                            <div class="scenario-chip-list">
-                                {% for item in group['items'] %}
-                                    <label class="scenario-option-chip"
-                                           :class="{ 'is-dimmed': isAnalysisDimmed({{ item.platforms | tojson }}) }"
-                                           title="{{ item.hint }}">
-                                        <input type="checkbox"
-                                               class="analysis-cb"
-                                               name="analysis_types"
-                                               value="{{ item.value }}"
-                                               data-label="{{ item.label }}"
-                                               @change="rebuildScope()"
-                                               {% if draft.analysis_types and item.value in draft.analysis_types %}checked{% endif %}>
-                                        <span>{{ item.label }}</span>
-                                        {% if item.vk_only %}
-                                            <span class="scenario-chip-tag">VK</span>
-                                        {% endif %}
-                                    </label>
-                                {% endfor %}
-                            </div>
-                        </div>
-                    {% endfor %}
+                {# TAB 2: Промпт и данные #}
+                <section class="ui-card sc-tab-pane {{ ro }}"
+                         role="tabpanel"
+                         data-scenario-pane="prompt"
+                         x-show="activeTab === 'prompt'"
+                         x-cloak>
+                    {{ prompt_and_variables_block(draft, editable, user, tenant, perms, request, show_preview, pretty_json) }}
                 </section>
 
-                {# ── 3. Промпт для агента ─────────────────────────────────── #}
-                <section class="scenario-section {{ ro }}" aria-labelledby="sc-sec-prompt">
-                    <div class="scenario-section-head">
-                        <label for="sc-prompt-text" id="sc-sec-prompt" class="scenario-section-title">Промпт для агента <span class="scenario-hint font-normal">· необязательно</span></label>
-                        {% if editable and user and tenant and request.query_params.get('embedded') != '1' and (not perms or perms.can_open_chat) %}
-                        <button type="button"
-                                class="ui-button ui-button-quiet"
-                                data-ask-agent-trigger>
-                            {{ icon('sparkles') }}<span>Настроить с агентом</span>
-                        </button>
-                        {% endif %}
-                    </div>
-                    <textarea id="sc-prompt-text" name="base_prompt" rows="5"
-                              @input="validatePrompt($el)"
-                              :placeholder="currentPromptSpec().placeholder"
-                              class="ui-control w-full font-mono text-xs">{{ draft.base_prompt or '' }}</textarea>
-                    <p class="scenario-hint">
-                        Если оставить поле пустым или описать задачу своими словами без переменных, при сохранении итоговый промпт соберётся автоматически под выбранный тип задачи с помощью выбранной модели.
-                    </p>
-                    <p x-show="varWarning" x-cloak class="scenario-warning-note" x-text="varWarning"></p>
+                {# TAB 3: Модель и глубина размышлений #}
+                <section class="ui-card sc-tab-pane {{ ro }}"
+                         role="tabpanel"
+                         data-scenario-pane="model"
+                         x-show="activeTab === 'model'"
+                         x-cloak>
+                    {{ model_and_effort_block(draft, editable, model_options, selected_model_id, effort_options) }}
                 </section>
-
-                {# ── 4. Модель и глубина размышлений ──────────────────────── #}
-                <section class="scenario-section {{ ro }}" aria-labelledby="sc-sec-model">
-                    <h2 id="sc-sec-model" class="scenario-section-title">Модель и глубина размышлений</h2>
-
-                    <div>
-                        {{ switch_toggle(
-                            "include_media",
-                            "Включать медиафайлы для анализа",
-                            checked=draft.include_media,
-                            disabled=not editable,
-                            attrs={'x-model': 'includeMedia', '@change': 'refreshModels(true)'}
-                        ) }}
-                        <p class="scenario-hint mt-1.5">
-                            Анализ изображений и видео расходует больше токенов. Без этой опции выполняется только анализ текста.
-                        </p>
-                    </div>
-
-                    <div>
-                        <label for="sc-model-id" class="scenario-field-label">Модель</label>
-                        <select id="sc-model-id" name="llm_model_id" x-model="selectedModelId" @change="refreshModels(false)" class="ui-control w-full">
-                            <option value="">Автовыбор (лучшая подходящая)</option>
-                            {% for m in model_selection.models %}
-                                <option value="{{ m.id }}" {% if selected_model_id == m.id %}selected{% endif %}>
-                                    {{ m.name }} · {{ m.source_label }} · {{ m.capability_label }}
-                                </option>
-                            {% endfor %}
-                        </select>
-                        <p x-show="modelLimitationNote" x-cloak class="scenario-warning-note mt-2" x-text="modelLimitationNote"></p>
-                    </div>
-
-                    <div>
-                        <span class="scenario-field-label">Глубина размышлений</span>
-                        <div class="ui-segments scenario-effort-segments" role="radiogroup" aria-label="Глубина размышлений">
-                            {% for eff in thinking_efforts %}
-                                <label class="scenario-effort-option">
-                                    <input type="radio" name="thinking_effort" value="{{ eff.value }}"
-                                           x-model="thinkingEffort"
-                                           {% if draft.thinking_effort == eff.value %}checked{% endif %}>
-                                    <span>{{ eff.label }}</span>
-                                </label>
-                            {% endfor %}
-                        </div>
-                        <p class="scenario-hint mt-1.5" x-text="currentEffortHint()"></p>
-                    </div>
-                </section>
-
-                {# ── 5. Расширенные настройки ─────────────────────────────── #}
-                <details class="scenario-advanced {{ ro }}">
-                    <summary>Расширенные настройки</summary>
-                    <div class="mt-4 space-y-5">
-                        <div>
-                            <span class="scenario-field-label">Переменные промпта</span>
-                            <p class="scenario-hint mb-2">Нажмите на переменную, чтобы вставить её в «Промпт для агента» в позицию курсора.</p>
-                            <div class="scenario-var-chips">
-                                <template x-for="item in currentPromptSpec().variables" :key="item.name">
-                                    <button type="button" class="scenario-var-chip" @click="insertVariable(item.name)" :title="item.hint">
-                                        <code x-text="'{' + item.name + '}'"></code>
-                                        <span x-text="item.label"></span>
-                                    </button>
-                                </template>
-                            </div>
-                        </div>
-
-                        <div x-show="taskType === 'social'" x-cloak>
-                            <label for="scope-input" class="scenario-field-label">Дополнительные параметры анализа (JSON)</label>
-                            <textarea id="scope-input" name="scope" rows="5" class="ui-control w-full font-mono text-xs">{{ pretty_json(draft.scope) }}</textarea>
-                            <p class="scenario-hint mt-1">Обновляются автоматически при выборе направлений анализа.</p>
-                        </div>
-
-                        {% if show_preview and editable %}
-                        <div>
-                            <div class="flex items-center gap-3">
-                                <button type="button" id="preview-btn"
-                                        hx-post="/web/scenarios/preview"
-                                        hx-include="#scenario-form"
-                                        hx-target="#preview-panel"
-                                        hx-swap="innerHTML"
-                                        hx-indicator="#preview-loading"
-                                        class="ui-button">
-                                    Предпросмотр итогового промпта
-                                </button>
-                                <span id="preview-loading" class="htmx-indicator scenario-hint">Собираю…</span>
-                            </div>
-                            <div id="preview-panel" class="mt-3"></div>
-                        </div>
-                        {% endif %}
-                    </div>
-                </details>
 
                 {% if editable %}
                 <div class="scenario-form-footer">
                     <a href="/web/scenarios" class="ui-button ui-button-quiet">Отмена</a>
                     <button type="submit" class="ui-button ui-button-primary">
-                        {% if create %}Создать сценарий{% else %}Сохранить{% endif %}
+                        {{ icon('check') }}<span>Сохранить</span>
                     </button>
                 </div>
                 {% endif %}
@@ -308,7 +678,6 @@
                tabindex="-1"
                x-ref="usagePanel"
                x-show="usagePanelOpen"
-               x-cloak
                x-transition:enter="scenario-panel-transition"
                x-transition:enter-start="scenario-panel-enter-start"
                x-transition:enter-end="scenario-panel-enter-end"
@@ -319,16 +688,23 @@
                aria-labelledby="scenario-usage-title"
                @keydown.escape.stop="if (usagePanelOpen) toggleUsagePanel()">
             <div class="scenario-usage-heading">
-                <div>
+                <div class="min-w-0">
                     <h2 id="scenario-usage-title">Использование сценария</h2>
                     <p class="scenario-hint mt-0.5">Активных задач: {{ usage.total }}</p>
                 </div>
+                <button type="button"
+                        class="ui-button ui-button-quiet scenario-usage-close"
+                        @click="toggleUsagePanel()"
+                        aria-label="Свернуть панель использования"
+                        title="Свернуть">
+                    {{ icon('close') }}
+                </button>
             </div>
             <ul class="scenario-usage-list">
                 {% for task in usage.tasks %}
                 <li>
                     <a href="{{ task.href }}">
-                        <span class="truncate">{{ task.name }}</span>
+                        <span class="scenario-usage-task-name">{{ task.name }}</span>
                         {% if task.status_label %}
                         <span class="scenario-usage-status">{{ task.status_label }}</span>
                         {% endif %}
@@ -342,6 +718,7 @@
         </aside>
         {% endif %}
     </div>
+    {% endif %}
 </div>
 
 {% if not create and scenario_id %}

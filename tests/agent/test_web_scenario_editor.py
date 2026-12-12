@@ -258,7 +258,7 @@ async def test_model_popover_saves_numeric_id_and_never_posts_none() -> None:
         scenario_id = await _scenario(tenant_id, _name("model-pick"))
         try:
             page = await client.get(f"/scenarios/{scenario_id}")
-            assert f'value="{qwen.id}"' in page.text, "options carry the numeric model id"
+            assert f'data-popover-option="{qwen.id}"' in page.text, "popover options carry the numeric model id"
             assert 'value="None"' not in page.text, "an unset model must not render the literal None"
 
             form = await _editor_payload(page.text)

@@ -1,99 +1,329 @@
-/* Scenarios list (flat task-type grouping) & minimalist single-page designer. */
+/* Scenarios hub (task-list aesthetic), progressive creation wizard & tabbed editor with compact right sidebar. */
 
-.scenario-groups {
-    display: flex;
-    flex-direction: column;
-    gap: 2rem;
+/* ── Shared page shell & top bar ──────────────────────────────────────────── */
+
+body[data-shell-section="scenarios"] .shell-content {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 78rem;
+    margin-inline: auto;
 }
 
-.scenario-group {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-}
-
-.scenario-group-heading {
-    display: flex;
-    align-items: baseline;
-    gap: 0.5rem;
-    padding-bottom: 0.5rem;
-    border-bottom: 1px solid var(--color-border);
-    font-size: 0.9375rem;
-    font-weight: 600;
-    color: var(--color-text);
-}
-
-.scenario-group-desc {
-    margin-left: auto;
-    font-size: 0.75rem;
-    font-weight: 400;
-    color: var(--color-text-secondary);
-}
-
-.scenario-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.875rem;
-}
-
-.scenario-card {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    padding: 1rem 1.125rem;
-    border: 1px solid var(--color-border);
-    border-radius: var(--cn-radius);
-    background: var(--color-surface);
-    overflow-wrap: anywhere;
-    transition: border-color 150ms ease;
-}
-
-.scenario-card:hover {
-    border-color: var(--color-border-strong);
-}
-
-.scenario-card-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 0.625rem;
-}
-
-.scenario-card-header h3 {
-    font-size: 0.9375rem;
-    font-weight: 600;
-    color: var(--color-text);
-}
-
-.scenario-description {
-    margin-top: 0.375rem;
-    font-size: 0.8125rem;
-    color: var(--color-text-secondary);
-}
-
-.scenario-meta-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.375rem 0.75rem;
-    margin-top: 0.75rem;
-    font-size: 0.75rem;
-    color: var(--color-text-secondary);
-}
-
-.scenario-tags {
-    margin-top: 0.5rem;
-    font-size: 0.75rem;
-    color: var(--color-text);
-}
-
-.scenario-card-footer {
+.scenario-top-bar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.625rem;
-    margin-top: auto;
-    padding-top: 0.75rem;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+}
+
+.scenario-back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--color-text-secondary);
+    text-decoration: none;
+}
+
+.scenario-back-link:hover {
+    color: var(--ui-accent);
+}
+
+.scenario-back-link .ui-icon {
+    width: 0.95rem;
+    height: 0.95rem;
+}
+
+/* ── Scenarios List (task-hub visual language) ────────────────────────────── */
+
+.scenario-hub {
+    display: grid;
+    gap: 1rem;
+    min-width: 0;
+}
+
+.scenario-hub-lead {
+    margin: 0;
+    font-size: 0.875rem;
+    color: var(--color-text-secondary);
+}
+
+.scenario-hub-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    padding: 0.65rem 0.9rem;
+    border: 1px solid var(--color-border);
+    border-radius: 0.875rem;
+    background: var(--color-surface);
+}
+
+.scenario-hub-segments {
+    padding: 0.2rem;
+}
+
+.scenario-hub-segments .ui-segment {
+    min-height: 34px;
+    padding: 0.3rem 0.65rem;
+    font-size: 0.8125rem;
+}
+
+.scenario-hub-search {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex: 1 1 16rem;
+    max-width: 24rem;
+    min-height: 36px;
+    padding: 0.25rem 0.7rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--cn-radius-sm);
+    background: var(--color-bg);
+    color: var(--color-text-secondary);
+    transition: border-color 140ms ease;
+}
+
+.scenario-hub-search:focus-within {
+    border-color: var(--ui-accent);
+}
+
+.scenario-hub-search .ui-icon {
+    width: 0.95rem;
+    height: 0.95rem;
+    flex-shrink: 0;
+}
+
+.scenario-hub-search-input {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: var(--color-text);
+    font-size: 0.8125rem;
+    outline: none;
+}
+
+.scenario-groups {
+    display: grid;
+    gap: 1.15rem;
+}
+
+.scenario-group-panel {
+    padding: 0;
+    border-radius: 1rem;
+    background: var(--color-surface);
+}
+
+.scenario-group-panel-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem 1rem;
+    padding: 0.9rem 1.15rem 0.6rem;
+}
+
+.scenario-group-panel-head h2 {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.9375rem;
+    font-weight: 650;
+    color: var(--color-text);
+}
+
+.scenario-group-panel-head h2 .ui-icon {
+    width: 1.05rem;
+    height: 1.05rem;
+    color: var(--ui-accent);
+}
+
+.scenario-group-desc {
+    font-size: 0.75rem;
+    color: var(--color-text-secondary);
+}
+
+.scenario-rows {
+    display: grid;
+    gap: 0.55rem;
+    padding: 0.2rem 0.9rem 0.9rem;
+    margin: 0;
+    list-style: none;
+}
+
+.scenario-row {
+    display: grid;
+    gap: 0.65rem;
+    padding: 0.8rem 1rem;
+    border: 1px solid var(--color-border);
+    border-radius: 0.75rem;
+    background: var(--color-surface);
+    transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.scenario-row:hover,
+.scenario-row:focus-within {
+    border-color: color-mix(in srgb, var(--ui-accent) 42%, var(--color-border));
+    background: color-mix(in srgb, var(--color-surface-secondary) 45%, var(--color-surface));
+}
+
+.scenario-row[data-expanded="true"] {
+    border-color: color-mix(in srgb, var(--ui-accent) 52%, var(--color-border));
+}
+
+.scenario-row--template {
+    border-style: dashed;
+}
+
+.scenario-row-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem 1rem;
+}
+
+.scenario-row-body {
+    flex: 1 1 20rem;
+    min-width: 0;
+    display: grid;
+    gap: 0.35rem;
+}
+
+.scenario-row-pills {
+    gap: 0.35rem;
+}
+
+.scenario-pill--template {
+    color: var(--ui-accent);
+    background: color-mix(in srgb, var(--ui-accent) 12%, var(--color-surface));
+    border: 1px solid color-mix(in srgb, var(--ui-accent) 32%, transparent);
+}
+
+.scenario-row-title-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.65rem;
+    min-width: 0;
+}
+
+.scenario-row-title {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--color-text);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+
+.scenario-row-title:hover {
+    color: var(--ui-accent);
+    text-decoration: underline;
+    text-underline-offset: 0.16em;
+}
+
+.scenario-row-subtitle {
+    font-size: 0.8125rem;
+    color: var(--color-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 36rem;
+}
+
+.scenario-row-actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    flex-shrink: 0;
+}
+
+.scenario-row-btn {
+    min-height: 34px;
+    padding: 0.35rem 0.7rem;
+    font-size: 0.8125rem;
+}
+
+.scenario-row-btn .ui-icon {
+    width: 0.9rem;
+    height: 0.9rem;
+}
+
+.scenario-popover-form {
+    margin: 0;
+}
+
+.scenario-popover-form button {
+    width: 100%;
+}
+
+.scenario-row-details {
+    padding-top: 0.65rem;
     border-top: 1px solid var(--color-border);
+    display: grid;
+    gap: 0.65rem;
+}
+
+.scenario-detail-desc {
+    margin: 0;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: var(--color-text);
+}
+
+.scenario-detail-meta {
+    display: grid;
+    gap: 0.6rem;
+}
+
+.scenario-detail-block {
+    display: grid;
+    gap: 0.3rem;
+}
+
+.scenario-detail-label {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-text-secondary);
+}
+
+.scenario-detail-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+}
+
+.scenario-detail-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    background: var(--color-surface-secondary);
+    color: var(--color-text);
+}
+
+.scenario-detail-chip--var {
+    color: var(--ui-accent);
+    background: color-mix(in srgb, var(--ui-accent) 10%, var(--color-surface));
+}
+
+.scenario-detail-prompt {
+    margin: 0;
+    padding: 0.55rem 0.75rem;
+    border-left: 2px solid var(--color-border-strong);
+    background: color-mix(in srgb, var(--color-surface-secondary) 55%, transparent);
+    border-radius: 0 var(--cn-radius-sm) var(--cn-radius-sm) 0;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: var(--color-text-secondary);
 }
 
 .scenario-open {
@@ -109,15 +339,15 @@
     text-decoration: underline;
 }
 
-.scenario-open--secondary {
-    color: var(--color-text-secondary);
-    font-weight: 500;
-}
-
-/* ── Single-page editor & collapsible right sidebar (mirrors /web/chat) ──── */
+/* ── Shared Typography, Dividers & Circular Check/Radio Indicator ─────────── */
 
 .scenario-page {
-    max-width: 78rem;
+    min-width: 0;
+}
+
+.scenario-page--create {
+    max-width: 56rem;
+    margin-inline: auto;
 }
 
 .scenario-header-actions {
@@ -132,56 +362,8 @@
     margin: 0;
 }
 
-.scenario-workspace-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    align-items: start;
-    gap: 1.5rem;
-    position: relative;
-}
-
-.scenario-editor-main {
-    grid-column: 1;
-    grid-row: 1;
-    min-width: 0;
-    max-width: 54rem;
-    width: 100%;
-}
-
-.scenario-form {
-    display: flex;
-    flex-direction: column;
-    gap: 1.5rem;
-}
-
-.scenario-section {
-    display: flex;
-    flex-direction: column;
-    gap: 0.875rem;
-    padding-top: 1.25rem;
-    border-top: 1px solid var(--color-border);
-}
-
-.scenario-section:first-of-type {
-    padding-top: 0;
-    border-top: 0;
-}
-
-.scenario-section-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-}
-
-.scenario-section-title {
-    font-size: 0.9375rem;
-    font-weight: 600;
-    color: var(--color-text);
-}
-
 .scenario-hint {
+    margin: 0;
     font-size: 0.75rem;
     line-height: 1.45;
     color: var(--color-text-secondary);
@@ -189,76 +371,306 @@
 
 .scenario-field-label {
     display: block;
-    margin-bottom: 0.375rem;
-    font-size: 0.8125rem;
-    font-weight: 500;
-    color: var(--color-text);
-}
-
-.scenario-group-picker {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.375rem;
-}
-
-.scenario-group-option {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: 0.125rem;
-    padding: 0.5rem 0.625rem;
-    border: 1px solid var(--color-border);
-    border-radius: var(--cn-radius-sm);
-    background: var(--color-surface);
-    cursor: pointer;
-    transition: border-color 140ms ease, background-color 140ms ease;
-}
-
-.scenario-group-option:hover {
-    border-color: var(--color-border-strong);
-}
-
-.scenario-group-option:has(input:checked) {
-    border-color: var(--ui-accent);
-    background: var(--ui-accent-soft);
-}
-
-.scenario-group-option input {
-    position: absolute;
-    opacity: 0;
-    pointer-events: none;
-}
-
-.scenario-group-option-title {
+    margin-bottom: 0.35rem;
     font-size: 0.8125rem;
     font-weight: 600;
     color: var(--color-text);
 }
 
-.scenario-group-option:has(input:checked) .scenario-group-option-title {
+.sc-divider {
+    border: 0;
+    border-top: 1px solid var(--color-border);
+    margin: 0.25rem 0;
+}
+
+.sc-block {
+    display: grid;
+    gap: 0.85rem;
+}
+
+.sc-block-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem 0.75rem;
+}
+
+.sc-block-title {
+    display: block;
+    margin: 0;
+    font-size: 0.9375rem;
+    font-weight: 650;
+    color: var(--color-text);
+}
+
+.sc-fields-stack {
+    display: grid;
+    gap: 0.85rem;
+}
+
+/* Circular radio / checkbox badge with active checkmark ✓ */
+.sc-choice-circle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    flex-shrink: 0;
+    margin-top: 0.1rem;
+    border-radius: 999px;
+    border: 1.5px solid var(--color-border-strong);
+    background: var(--color-surface);
+    color: transparent;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+.sc-choice-circle svg {
+    width: 0.78rem;
+    height: 0.78rem;
+}
+
+.sc-choice-circle.is-locked,
+.sc-radio-card.is-selected .sc-choice-circle,
+.sc-check-card:has(input:checked) .sc-choice-circle,
+.sc-check-card.is-checked .sc-choice-circle,
+.sc-var-row:has(input:checked) .sc-choice-circle,
+.sc-var-row.is-checked .sc-choice-circle {
+    border-color: var(--ui-accent);
+    background: var(--ui-accent);
+    color: var(--color-slate-950);
+}
+
+html:not(.dark) .sc-choice-circle.is-locked,
+html:not(.dark) .sc-radio-card.is-selected .sc-choice-circle,
+html:not(.dark) .sc-check-card:has(input:checked) .sc-choice-circle,
+html:not(.dark) .sc-check-card.is-checked .sc-choice-circle,
+html:not(.dark) .sc-var-row:has(input:checked) .sc-choice-circle,
+html:not(.dark) .sc-var-row.is-checked .sc-choice-circle {
+    color: #ffffff;
+}
+
+.sc-choice-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    flex-shrink: 0;
+    border-radius: 0.5rem;
+    background: color-mix(in srgb, var(--ui-accent) 12%, var(--color-surface-secondary));
     color: var(--ui-accent);
 }
 
-/* Platform capability bar for social analysis */
+.sc-choice-icon .ui-icon {
+    width: 1rem;
+    height: 1rem;
+}
+
+/* ── Create Mode: Progressive AI-Agent Wizard (Notion / Slack / Coder) ────── */
+
+.sc-wizard-flow {
+    display: grid;
+    gap: 1rem;
+}
+
+.sc-wizard-step {
+    display: grid;
+    gap: 1rem;
+    padding: 1.25rem;
+    border-radius: 1rem;
+    background: var(--color-surface);
+}
+
+.sc-step-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+}
+
+.sc-step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.65rem;
+    height: 1.65rem;
+    flex-shrink: 0;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--ui-accent) 35%, var(--color-border));
+    background: color-mix(in srgb, var(--ui-accent) 10%, var(--color-surface));
+    color: var(--ui-accent);
+    font-family: var(--cn-mono);
+    font-size: 0.75rem;
+    font-weight: 700;
+}
+
+.sc-step-num--done {
+    background: var(--ui-accent);
+    border-color: var(--ui-accent);
+    color: var(--color-slate-950);
+}
+
+html:not(.dark) .sc-step-num--done {
+    color: #ffffff;
+}
+
+.sc-step-num--done .ui-icon {
+    width: 0.9rem;
+    height: 0.9rem;
+}
+
+.sc-step-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 650;
+    color: var(--color-text);
+}
+
+.sc-radio-stack {
+    display: grid;
+    gap: 0.5rem;
+}
+
+.sc-radio-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.8rem 0.95rem;
+    border: 1px solid var(--color-border);
+    border-radius: 0.75rem;
+    background: var(--color-surface);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.sc-radio-card:hover {
+    border-color: color-mix(in srgb, var(--ui-accent) 45%, var(--color-border));
+    background: color-mix(in srgb, var(--color-surface-secondary) 45%, var(--color-surface));
+}
+
+.sc-radio-card.is-selected {
+    border-color: var(--ui-accent);
+    background: color-mix(in srgb, var(--ui-accent-soft) 55%, var(--color-surface));
+}
+
+.sc-radio-card--compact {
+    padding: 0.65rem 0.8rem;
+}
+
+.sc-radio-card-body {
+    display: grid;
+    gap: 0.15rem;
+    min-width: 0;
+}
+
+.sc-radio-card-title {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--color-text);
+}
+
+.sc-radio-card.is-selected .sc-radio-card-title {
+    color: var(--ui-accent);
+}
+
+.sc-radio-card-desc {
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: var(--color-text-secondary);
+}
+
+/* Template picker inside Step 1 */
+.sc-template-picker {
+    display: grid;
+    gap: 0.85rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--color-border);
+}
+
+.sc-template-group {
+    display: grid;
+    gap: 0.45rem;
+}
+
+.sc-template-group-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.75rem;
+    font-weight: 650;
+    color: var(--color-text-secondary);
+}
+
+.sc-template-group-label .ui-icon {
+    width: 0.9rem;
+    height: 0.9rem;
+    color: var(--ui-accent);
+}
+
+.sc-template-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+}
+
+/* Collapsed Step 2 summary bar with custom SelectBox */
+.sc-collapsed-step {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+}
+
+.sc-collapsed-step-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    min-width: 0;
+}
+
+.sc-collapsed-label {
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--color-text-secondary);
+}
+
+.sc-collapsed-picker {
+    min-width: 16rem;
+    flex: 0 1 20rem;
+}
+
+/* ── «Что анализировать» & Focus Cards ────────────────────────────────────── */
+
 .scenario-platform-bar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.375rem;
+    gap: 0.35rem;
 }
 
 .scenario-platform-btn {
     display: inline-flex;
     align-items: center;
-    gap: 0.375rem;
-    min-height: 32px;
-    padding: 0.25rem 0.625rem;
+    min-height: 30px;
+    padding: 0.2rem 0.65rem;
     border: 1px solid var(--color-border);
     border-radius: 999px;
     font-size: 0.75rem;
     color: var(--color-text-secondary);
     background: transparent;
+    cursor: pointer;
     transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.scenario-platform-btn:hover {
+    border-color: var(--color-border-strong);
+    color: var(--color-text);
 }
 
 .scenario-platform-btn[aria-pressed="true"] {
@@ -269,9 +681,8 @@
 }
 
 .scenario-chip-group {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
+    display: grid;
+    gap: 0.45rem;
 }
 
 .scenario-chip-group-label {
@@ -280,143 +691,348 @@
     color: var(--color-text-secondary);
 }
 
-.scenario-chip-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.375rem;
+.sc-option-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
 }
 
-.scenario-option-chip {
+.sc-check-card {
     position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.375rem;
-    min-height: 34px;
-    padding: 0.3rem 0.65rem;
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+    padding: 0.6rem 0.75rem;
     border: 1px solid var(--color-border);
-    border-radius: var(--cn-radius-sm);
-    font-size: 0.8125rem;
-    color: var(--color-text);
+    border-radius: 0.7rem;
     background: var(--color-surface);
     cursor: pointer;
     transition: border-color 140ms ease, background-color 140ms ease, opacity 140ms ease;
 }
 
-.scenario-option-chip:hover {
-    border-color: var(--color-border-strong);
+.sc-check-card:hover {
+    border-color: color-mix(in srgb, var(--ui-accent) 45%, var(--color-border));
 }
 
-.scenario-option-chip:has(input:checked) {
+.sc-check-card:has(input:checked),
+.sc-check-card.is-checked {
     border-color: var(--ui-accent);
-    background: var(--ui-accent-soft);
+    background: color-mix(in srgb, var(--ui-accent-soft) 55%, var(--color-surface));
+}
+
+.sc-check-card.is-dimmed {
+    opacity: 0.42;
+}
+
+.sc-check-card-body {
+    display: grid;
+    gap: 0.1rem;
+    min-width: 0;
+}
+
+.sc-check-card-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--color-text);
+}
+
+.sc-check-card:has(input:checked) .sc-check-card-title,
+.sc-check-card.is-checked .sc-check-card-title {
     color: var(--ui-accent);
-    font-weight: 500;
 }
 
-.scenario-option-chip.is-dimmed {
-    opacity: 0.45;
-}
-
-.scenario-option-chip input {
-    position: absolute;
-    opacity: 0;
-    pointer-events: none;
+.sc-check-card-hint {
+    font-size: 0.72rem;
+    line-height: 1.35;
+    color: var(--color-text-secondary);
 }
 
 .scenario-chip-tag {
+    padding: 0.05rem 0.35rem;
+    border-radius: 0.3rem;
+    background: var(--color-surface-secondary);
+    font-size: 0.65rem;
+    font-weight: 600;
+    color: var(--color-text-secondary);
+}
+
+/* ── Prompt Textarea & Advanced Settings Vertical-Line Variable Tree ──────── */
+
+.sc-prompt-textarea {
+    font-family: inherit;
+    font-size: 0.875rem;
+    line-height: 1.55;
+    resize: vertical;
+}
+
+.scenario-advanced {
+    border: 1px solid var(--color-border);
+    border-radius: 0.85rem;
+    background: color-mix(in srgb, var(--color-surface-secondary) 30%, var(--color-surface));
+    padding: 0.75rem 0.95rem;
+}
+
+.scenario-advanced-summary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+    list-style: none;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--color-text);
+}
+
+.scenario-advanced-summary::-webkit-details-marker {
+    display: none;
+}
+
+.scenario-advanced-summary .ui-icon {
+    width: 0.95rem;
+    height: 0.95rem;
+    color: var(--ui-accent);
+}
+
+.scenario-advanced-chevron {
+    margin-left: auto;
+    display: inline-flex;
+    transition: transform 160ms ease;
+}
+
+.scenario-advanced[open] .scenario-advanced-chevron {
+    transform: rotate(180deg);
+}
+
+.sc-advanced-body {
+    display: grid;
+    gap: 1rem;
+    margin-top: 0.9rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--color-border);
+}
+
+.sc-var-auto-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+    padding: 0.6rem 0.75rem;
+    border-radius: 0.65rem;
+    border: 1px dashed color-mix(in srgb, var(--ui-accent) 35%, var(--color-border));
+    background: color-mix(in srgb, var(--ui-accent-soft) 35%, var(--color-surface));
+}
+
+.sc-var-badge {
+    display: inline-block;
+    margin-left: 0.35rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ui-accent) 16%, var(--color-surface));
+    color: var(--ui-accent);
+    font-size: 0.6875rem;
+    font-weight: 600;
+}
+
+.sc-var-disclosure {
+    display: grid;
+    gap: 0.6rem;
+}
+
+.sc-var-disclosure-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    width: fit-content;
+    padding: 0.3rem 0.5rem;
+    min-height: 34px;
+    border: 1px solid var(--color-border);
+    border-radius: 0.55rem;
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 140ms ease, color 140ms ease;
+}
+
+.sc-var-disclosure-toggle:hover {
+    border-color: var(--ui-accent);
+    color: var(--ui-accent);
+}
+
+.sc-var-disclosure-chevron {
+    display: inline-flex;
+    transition: transform 160ms ease;
+}
+
+.sc-var-disclosure-chevron.is-open {
+    transform: rotate(180deg);
+}
+
+/* Vertical line + circular checkboxes with Russian titles */
+.sc-var-tree {
+    display: grid;
+    gap: 0.9rem;
+    margin-left: 0.55rem;
+    padding-left: 1rem;
+    border-left: 2px solid color-mix(in srgb, var(--ui-accent) 45%, var(--color-border));
+}
+
+.sc-var-group {
+    display: grid;
+    gap: 0.4rem;
+}
+
+.sc-var-group-label {
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--color-text-secondary);
+}
+
+.sc-var-list {
+    display: grid;
+    gap: 0.35rem;
+}
+
+.sc-var-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    padding: 0.45rem 0.65rem;
+    border-radius: 0.6rem;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: background-color 130ms ease, border-color 130ms ease;
+}
+
+.sc-var-row:hover {
+    background: var(--color-surface);
+    border-color: var(--color-border);
+}
+
+.sc-var-row.is-checked {
+    background: color-mix(in srgb, var(--ui-accent-soft) 45%, var(--color-surface));
+    border-color: color-mix(in srgb, var(--ui-accent) 32%, var(--color-border));
+}
+
+.sc-var-row-body {
+    display: grid;
+    gap: 0.1rem;
+    min-width: 0;
+}
+
+.sc-var-row-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem 0.5rem;
+}
+
+.sc-var-title {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--color-text);
+}
+
+.sc-var-code {
+    font-family: var(--cn-mono);
     font-size: 0.6875rem;
     color: var(--color-text-secondary);
 }
 
-.scenario-effort-segments {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.scenario-effort-option {
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 36px;
-    padding: 0.375rem 0.625rem;
-    border: 1px solid transparent;
-    border-radius: var(--cn-radius-sm);
-    font-size: 0.8125rem;
+.sc-var-hint {
+    font-size: 0.72rem;
+    line-height: 1.35;
     color: var(--color-text-secondary);
-    cursor: pointer;
-    text-align: center;
 }
 
-.scenario-effort-option input {
-    position: absolute;
-    opacity: 0;
-    pointer-events: none;
+.sc-scope-box {
+    display: grid;
+    gap: 0.25rem;
 }
 
-.scenario-effort-option:has(input:checked) {
-    color: var(--ui-accent);
-    background: var(--color-surface);
-    border-color: var(--color-border-strong);
-    font-weight: 600;
+/* ── Model & Thinking Effort Custom SelectBoxes ───────────────────────────── */
+
+.sc-media-toggle-card {
+    padding: 0.8rem 0.95rem;
+    border: 1px solid var(--color-border);
+    border-radius: 0.75rem;
+    background: color-mix(in srgb, var(--color-surface-secondary) 35%, var(--color-surface));
+}
+
+.sc-select-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.85rem;
+    align-items: start;
+}
+
+.sc-select-field {
+    min-width: 0;
 }
 
 .scenario-warning-note {
+    margin: 0;
     font-size: 0.75rem;
     line-height: 1.45;
     color: #92400e;
-    padding-left: 0.625rem;
+    padding: 0.45rem 0.65rem;
     border-left: 2px solid #f59e0b;
+    background: color-mix(in srgb, #f59e0b 8%, transparent);
+    border-radius: 0 0.4rem 0.4rem 0;
 }
 
 html.dark .scenario-warning-note {
     color: #fde68a;
 }
 
-.scenario-advanced {
-    border-top: 1px solid var(--color-border);
-    padding-top: 1rem;
+/* ── Edit Mode: Classic Task-Card Tabs & Compact Right Usage Sidebar ──────── */
+
+.scenario-workspace-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 1.25rem;
+    position: relative;
 }
 
-.scenario-advanced > summary {
-    cursor: pointer;
-    font-size: 0.8125rem;
-    font-weight: 500;
-    color: var(--color-text-secondary);
+.scenario-editor-main {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+    width: 100%;
 }
 
-.scenario-advanced > summary:hover {
-    color: var(--color-text);
+.scenario-card-shell {
+    display: grid;
+    gap: 1rem;
 }
 
-.scenario-var-chips {
+.scenario-tabs-bar {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.375rem;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
 }
 
-.scenario-var-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.375rem;
-    min-height: 32px;
-    padding: 0.25rem 0.55rem;
-    border: 1px solid var(--color-border);
-    border-radius: var(--cn-radius-sm);
-    font-size: 0.75rem;
-    color: var(--color-text);
+.sc-tab-pane {
+    display: grid;
+    gap: 1.15rem;
+    padding: 1.25rem;
+    border-radius: 1rem;
     background: var(--color-surface);
 }
 
-.scenario-var-chip:hover {
-    border-color: var(--ui-accent);
-    color: var(--ui-accent);
-}
-
-.scenario-var-chip code {
-    font-family: var(--cn-mono);
-    font-size: 0.6875rem;
-    color: var(--ui-accent);
+.sc-edit-top-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+    gap: 0.85rem;
+    align-items: end;
 }
 
 .scenario-form-footer {
@@ -424,17 +1040,15 @@ html.dark .scenario-warning-note {
     align-items: center;
     justify-content: flex-end;
     gap: 0.75rem;
-    padding-top: 1rem;
+    padding-top: 0.75rem;
     border-top: 1px solid var(--color-border);
 }
 
-/* Right collapsible usage sidebar — matches /web/chat animation */
+/* Compact Right Usage Sidebar with crisp vertical divider */
 .scenario-usage-panel {
     min-width: 0;
-    padding: 1rem;
-    border: 1px solid var(--color-border);
-    border-radius: var(--cn-radius);
-    background: var(--color-surface);
+    padding: 0.35rem 0 0.35rem 1.15rem;
+    border-left: 1px solid var(--color-border);
     color: var(--color-text);
     font-size: 0.8125rem;
     overflow-wrap: anywhere;
@@ -445,41 +1059,65 @@ html.dark .scenario-warning-note {
     align-items: flex-start;
     justify-content: space-between;
     gap: 0.5rem;
+    padding-bottom: 0.6rem;
+    border-bottom: 1px solid var(--color-border);
 }
 
 .scenario-usage-heading h2 {
-    font-size: 0.9375rem;
-    font-weight: 600;
+    margin: 0;
+    font-size: 0.875rem;
+    font-weight: 650;
+    color: var(--color-text);
+}
+
+.scenario-usage-close {
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    min-height: 28px !important;
+    padding: 0.25rem;
+}
+
+.scenario-usage-close .ui-icon {
+    width: 0.9rem;
+    height: 0.9rem;
 }
 
 .scenario-usage-list {
-    margin-top: 0.75rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
+    margin: 0.65rem 0 0;
+    display: grid;
+    gap: 0.3rem;
     list-style: none;
     padding: 0;
 }
 
 .scenario-usage-list a {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    padding: 0.45rem 0.5rem;
-    border-radius: var(--cn-radius-sm);
+    flex-direction: column;
+    gap: 0.15rem;
+    padding: 0.5rem 0.6rem;
+    border: 1px solid var(--color-border);
+    border-radius: 0.6rem;
+    background: var(--color-surface);
     color: var(--color-text);
     text-decoration: none;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
 
 .scenario-usage-list a:hover {
-    background: var(--ui-accent-soft);
+    border-color: var(--ui-accent);
+    background: color-mix(in srgb, var(--ui-accent-soft) 50%, var(--color-surface));
     color: var(--ui-accent);
 }
 
+.scenario-usage-task-name {
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.35;
+}
+
 .scenario-usage-status {
-    flex-shrink: 0;
-    font-size: 0.75rem;
+    font-size: 0.7rem;
     color: var(--color-text-secondary);
 }
 
@@ -491,7 +1129,7 @@ html.dark .scenario-warning-note {
 .scenario-panel-enter-start,
 .scenario-panel-leave-end {
     opacity: 0;
-    transform: translateX(12px);
+    transform: translateX(10px);
 }
 
 .scenario-panel-enter-end,
@@ -500,25 +1138,29 @@ html.dark .scenario-warning-note {
     transform: translateX(0);
 }
 
-@media (min-width: 1100px) {
-    .scenario-workspace-grid {
-        grid-auto-columns: 20rem;
+@media (min-width: 1080px) {
+    .scenario-workspace-grid.has-open-sidebar {
+        grid-template-columns: minmax(0, 1fr) 16.5rem;
     }
 
     .scenario-usage-panel {
         grid-column: 2;
         grid-row: 1;
         position: sticky;
-        top: 0;
+        top: 0.5rem;
         max-height: calc(100dvh - 140px);
         overflow-y: auto;
     }
 }
 
-@media (max-width: 1099px) {
+@media (max-width: 1079px) {
     .scenario-usage-panel {
         grid-column: 1;
         grid-row: 1;
+        padding: 0.85rem 1rem;
+        border: 1px solid var(--color-border);
+        border-radius: 0.85rem;
+        background: var(--color-surface);
     }
 
     .scenario-editor-main {
@@ -527,15 +1169,15 @@ html.dark .scenario-warning-note {
 }
 
 @media (max-width: 767px) {
-    .scenario-grid {
+    .sc-option-grid,
+    .sc-template-grid,
+    .sc-select-grid,
+    .sc-edit-top-grid {
         grid-template-columns: minmax(0, 1fr);
     }
 
-    .scenario-group-picker {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .scenario-group-desc {
+    .scenario-group-desc,
+    .scenario-row-subtitle {
         display: none;
     }
 }

@@ -9,12 +9,14 @@ if TYPE_CHECKING:
     from .agent_scenario import AgentScenario
     from .ai_analytics import AIAnalytics
     from .analyzed_content_receipt import AnalyzedContentReceipt
+    from .scenario_template import ScenarioTemplate
 
-__all__ = ["AgentScenario", "AnalyzedContentReceipt", "AIAnalytics"]
+__all__ = ["AgentScenario", "AnalyzedContentReceipt", "AIAnalytics", "ScenarioTemplate"]
 _MODULES = {
     "AgentScenario": "agent_scenario",
     "AnalyzedContentReceipt": "analyzed_content_receipt",
     "AIAnalytics": "ai_analytics",
+    "ScenarioTemplate": "scenario_template",
 }
 
 

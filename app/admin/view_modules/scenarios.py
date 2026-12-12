@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from app.types import ScenarioTaskType, ThinkingEffort
+
 from ._shared import (
     ActionType,
     AgentScenario,
@@ -12,6 +14,7 @@ from ._shared import (
     MediaType,
     RedirectResponse,
     Request,
+    ScenarioTemplate,
     SelectField,
     action,
     expose,
@@ -423,6 +426,76 @@ class AgentScenarioAdmin(BaseAdmin, model=AgentScenario):
                     logger.info(f"Scenario {pk} status changed to {new_status}")
             except Exception as e:
                 logger.error(f"Error toggling scenario {pk}: {e}")
+
+
+class ScenarioTemplateAdmin(BaseAdmin, model=ScenarioTemplate):
+    """Superuser-only management of global base scenario templates shared across all workspaces."""
+
+    name = "Шаблон сценария"
+    name_plural = "Шаблоны сценариев"
+    icon = "fa fa-layer-group"
+    category = "ИИ и аналитика"
+    category_icon = "fa fa-robot"
+
+    column_list = ["id", "slug", "name", "task_type", "thinking_effort", "include_media", "is_active", "sort_order"]
+    column_searchable_list = ["slug", "name", "description"]
+    column_sortable_list = ["id", "slug", "name", "task_type", "is_active", "sort_order"]
+    column_default_sort = [("sort_order", False), ("id", False)]
+    column_labels = dict(
+        {
+            "id": "ID",
+            "slug": "Код (slug)",
+            "name": "Название шаблона",
+            "description": "Описание",
+            "task_type": "Тип задачи",
+            "thinking_effort": "Глубина размышлений",
+            "include_media": "Включать медиафайлы",
+            "content_types": "Типы медиа (JSON)",
+            "analysis_types": "Что анализировать (JSON)",
+            "prompt_variables": "Переменные промпта (JSON)",
+            "scope": "Дополнительные параметры (JSON)",
+            "base_prompt": "Текст инструкции агента",
+            "is_active": "Активен",
+            "sort_order": "Порядок сортировки",
+        },
+        **BaseAdmin.column_labels,
+    )
+    form_overrides = {
+        "task_type": SelectField,
+        "thinking_effort": SelectField,
+        **BaseAdmin.form_overrides,
+    }
+    form_args = {
+        "task_type": {
+            "label": "Тип задачи",
+            "choices": ScenarioTaskType.choices(),
+            "coerce": str,
+            "validators": [validators.AnyOf(list(ScenarioTaskType.values()))],
+        },
+        "thinking_effort": {
+            "label": "Глубина размышлений",
+            "choices": ThinkingEffort.choices(),
+            "coerce": str,
+            "validators": [validators.AnyOf(list(ThinkingEffort.values()))],
+        },
+        "base_prompt": {
+            "label": "Текст инструкции агента",
+            "description": (
+                "Чистый текст задачи для агента без служебных переменных: {text} и выбранные "
+                "переменные из prompt_variables подставляются автоматически при выполнении."
+            ),
+        },
+    }
+
+    def _actor_is_superuser(self, request: Request) -> bool:
+        user = getattr(request.state, "admin_user", None)
+        return bool(user is not None and getattr(user, "is_superuser", False))
+
+    def is_accessible(self, request: Request) -> bool:
+        return self._actor_is_superuser(request)
+
+    def is_visible(self, request: Request) -> bool:
+        return self._actor_is_superuser(request)
 
 
 __all__ = [name for name in globals() if not name.startswith("__")]

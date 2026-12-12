@@ -71,6 +71,28 @@ class ScenarioDraft:
         return self.text_llm_model_id or self.image_llm_model_id or self.video_llm_model_id
 
     @property
+    def prompt_variables(self) -> list[str]:
+        """Selected typed `PromptVariable` keys (from scope, inline legacy prompt, or task-type defaults)."""
+        from app.types import PromptVariable
+
+        scope = self.scope or {}
+        if isinstance(scope, dict) and "prompt_variables" in scope:
+            return PromptVariable.normalize_list(scope.get("prompt_variables"), task_type=self.task_type)
+        detected = PromptVariable.extract_from_prompt(self.base_prompt, task_type=self.task_type)
+        if detected:
+            return detected
+        return PromptVariable.default_for_task_type(self.task_type)
+
+    @property
+    def focus_options(self) -> list[str]:
+        """Selected non-social focus option keys stored in scope."""
+        scope = self.scope or {}
+        raw = scope.get("focus_options") if isinstance(scope, dict) else None
+        if not isinstance(raw, list):
+            return []
+        return [str(item) for item in raw if item]
+
+    @property
     def media_type(self) -> MediaType:
         """The primary media type, derived from the supported media when set.
 

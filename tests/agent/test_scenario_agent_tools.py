@@ -231,12 +231,30 @@ async def test_create_from_fields_generates_scope_and_rejects_bad_input() -> Non
     assert mail_auto["status"] == "created"
     mail_stored = await AgentScenario.objects.get(id=mail_auto["scenario"]["id"])
     assert mail_stored.task_type == "mail"
-    assert "{text}" in (mail_stored.base_prompt or "")
+    assert "Разбор срочных писем" in (mail_stored.base_prompt or "")
+    assert "{text}" not in (mail_stored.base_prompt or "")
+    from app.services.ai.prompts import PromptBuilder
+    from app.types import MediaType
+
+    runtime_mail = PromptBuilder.get_prompt(
+        MediaType.TEXT,
+        scenario=mail_stored,
+        text="Срочное письмо клиента",
+        platform_name="",
+        source_type="mail",
+        stats={},
+    )
+    assert "Срочное письмо клиента" in runtime_mail
 
     no_prompt_auto = await tools.scenario_create(name=_name("no-prompt"), analysis_types=["sentiment"])
     assert no_prompt_auto["status"] == "created"
     auto_stored = await AgentScenario.objects.get(id=no_prompt_auto["scenario"]["id"])
-    assert "{text}" in (auto_stored.base_prompt or "")
+    assert (auto_stored.base_prompt or "").strip() != ""
+    assert "{text}" not in (auto_stored.base_prompt or "")
+    runtime_social = PromptBuilder.get_prompt(
+        MediaType.TEXT, scenario=auto_stored, text="Пост клиента VK", platform_name="VK", source_type="group", stats={}
+    )
+    assert "Пост клиента VK" in runtime_social
 
     bad_enum = await tools.scenario_create(name=_name("bad"), analysis_types=["vibes"])
     assert "Неизвестный тип анализа" in bad_enum["error"]

@@ -82,11 +82,13 @@ class PromptBuilder:
 
         # Use custom prompt if available
         if custom_prompt:
+            # Auto-inject selected prompt_variables (from scope) and {text} when absent
+            expanded_prompt = PromptBuilder._with_prompt_variables(custom_prompt, media_type, scenario)
             # Prepare variables based on media type (includes scope, task_payload, trigger_config)
             variables = PromptBuilder._prepare_variables(
                 media_type, scenario=scenario, task_payload=task_payload, **context
             )
-            prompt = PromptSubstitution.substitute(custom_prompt, variables)
+            prompt = PromptSubstitution.substitute(expanded_prompt, variables)
 
             # Auto-append JSON instruction if not present (with scenario for dynamic schema)
             prompt = PromptBuilder._ensure_json_instruction(prompt, media_type, scenario)
@@ -96,6 +98,41 @@ class PromptBuilder:
         # Fallback to default prompts (already have JSON instructions)
         prompt = PromptBuilder._with_thinking_effort(PromptBuilder._get_default_prompt(media_type, **context), scenario)
         return PromptBuilder._with_task_goal(prompt, task_payload)
+
+    @staticmethod
+    def _with_prompt_variables(prompt: str, media_type: MediaType, scenario: Optional["AgentScenario"]) -> str:
+        """Append selected typed `PromptVariable` placeholders and auto `{text}` when omitted."""
+        from app.services.ai.scenario_prompt_composer import TASK_TYPE_PROMPT_SPECS
+        from app.types import PromptVariable, ScenarioTaskType
+        from app.utils.enum_helpers import get_enum_value
+
+        result = prompt.rstrip()
+        task_type = ScenarioTaskType.normalize(getattr(scenario, "task_type", None)) if scenario else "social"
+        scope = getattr(scenario, "scope", None) or {}
+        selected_keys = PromptVariable.normalize_list(
+            scope.get("prompt_variables") if isinstance(scope, dict) else None,
+            task_type=task_type,
+        )
+
+        # Detect variables already embedded directly in the user's prompt so we never duplicate them.
+        existing_vars = {m.split(".")[0] for m in re.findall(r"\{([^}]+)\}", result)}
+        context_lines: list[str] = []
+        for key in selected_keys:
+            if key in existing_vars:
+                continue
+            member = PromptVariable.get_by_value(key)
+            if member is not None:
+                context_lines.append(member.prompt_line)
+
+        if context_lines:
+            result = result + "\n\nКОНТЕКСТ ДЛЯ АНАЛИЗА:\n" + "\n".join(context_lines)
+
+        media_value = get_enum_value(media_type)
+        if media_value == "text" and "text" not in existing_vars and "{text}" not in result:
+            spec = TASK_TYPE_PROMPT_SPECS.get(task_type, TASK_TYPE_PROMPT_SPECS["general"])
+            result = result + f"\n\n{spec['input_label']}:\n{{text}}"
+
+        return result
 
     @staticmethod
     def _with_thinking_effort(prompt: str, scenario: Optional["AgentScenario"]) -> str:

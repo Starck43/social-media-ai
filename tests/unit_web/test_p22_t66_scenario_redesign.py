@@ -160,6 +160,36 @@ def _render_editor(*, create: bool = True, scenario_id: int | None = None, usage
         selected_model_id=draft.llm_model_id,
     )
     selected_id = draft.llm_model_id or (sel["recommended_model_id"] if create else None)
+    task_types = [
+        {"value": t.value, "label": t.label, "description": t.description} for t in ScenarioTaskType.ordered()
+    ]
+    efforts = [{"value": e.value, "label": e.label, "hint": e.hint} for e in ThinkingEffort.ordered()]
+    social_catalog = social_analysis_catalog()
+    prompt_specs = prompt_specs_for_ui()
+    editor_config = {
+        "create": create,
+        "scenarioId": scenario_id,
+        "initialTemplateSlug": "",
+        "taskType": draft.task_type,
+        "includeMedia": draft.include_media,
+        "selectedModelId": str(selected_id) if selected_id else "",
+        "thinkingEffort": draft.thinking_effort,
+        "selectedPromptVariables": draft.prompt_variables,
+        "selectedFocusOptions": draft.focus_options,
+        "selectedAnalysisTypes": list(draft.analysis_types or []),
+        "models": models_list,
+        "initialLimitationNote": sel.get("limitation_note") or "",
+        "promptSpecs": prompt_specs,
+        "taskTypeLabels": {t["value"]: t["label"] for t in task_types},
+        "taskTypeDescriptions": {t["value"]: t["description"] for t in task_types},
+        "effortHints": {e["value"]: e["hint"] for e in efforts},
+        "effortLabels": {e["value"]: e["label"] for e in efforts},
+        "socialPlatforms": social_catalog["platforms"],
+        "availableVariables": ScenarioBuilder.base_variables(),
+        "analysisDefaults": {},
+        "allAnalysisTypes": [a.db_value for a in AnalysisType],
+        "templates": [],
+    }
     html = env.get_template("web/scenario_wizard.html").render(
         perms=_FakePerms(),
         csrf="csrf-token-1",
@@ -169,17 +199,20 @@ def _render_editor(*, create: bool = True, scenario_id: int | None = None, usage
         draft=draft,
         selected_model_id=selected_id,
         show_preview_step=False,
-        task_types=[
-            {"value": t.value, "label": t.label, "description": t.description} for t in ScenarioTaskType.ordered()
+        task_types=task_types,
+        task_type_options=[(t["value"], t["label"], t["description"]) for t in task_types],
+        thinking_efforts=efforts,
+        effort_options=[(e["value"], e["label"], e["hint"]) for e in efforts],
+        model_options=[
+            (str(m["id"]), m["name"], f"{m['source_label']} · {m['capability_label']}") for m in sel["models"]
         ],
-        thinking_efforts=[{"value": e.value, "label": e.label, "hint": e.hint} for e in ThinkingEffort.ordered()],
-        social_catalog=social_analysis_catalog(),
-        prompt_specs=prompt_specs_for_ui(),
+        social_catalog=social_catalog,
+        focus_catalog={},
+        prompt_specs=prompt_specs,
+        base_templates=[],
         llm_models=models_list,
         model_selection=sel,
-        available_variables=ScenarioBuilder.base_variables(),
-        analysis_defaults={},
-        all_analysis_types=[a.db_value for a in AnalysisType],
+        editor_config=editor_config,
         pretty_json=lambda v: json.dumps(v or {}, ensure_ascii=False, indent=2),
     )
     return html
@@ -323,12 +356,11 @@ def test_playwright_scenario_editor_reactivity_dock_handoff_and_task_prefill():
         },
         models=_sample_models(),
     )
-    cfg_match = re.search(r'x-data="scenarioEditor\((.*?)\)\s*">', saved_html, re.S)
+    cfg_match = re.search(
+        r'<script type="application/json" id="scenario-editor-config">(.*?)</script>', saved_html, re.S
+    )
     assert cfg_match is not None
-    # Unescape HTML entities to extract exact JS literal config expression
-    import html as html_lib
-
-    config_expr = html_lib.unescape(cfg_match.group(1))
+    config_expr = cfg_match.group(1)
     css = "\n".join(
         (ROOT / "app/static/css" / f).read_text() for f in ("theme.css", "ui.css", "shell.css", "scenarios.css")
     )
@@ -442,16 +474,18 @@ def test_playwright_scenario_editor_reactivity_dock_handoff_and_task_prefill():
                 "window.__ed.includeMedia = false; window.__ed.selectedModelId = '101'; window.__ed.refreshModels(false);"
             )
             assert page.evaluate("window.__ed.modelLimitationNote") == ""
-            option_ids = page.evaluate("Array.from(document.querySelectorAll('#sc-model-id option')).map(o => o.value)")
+            option_ids = page.evaluate(
+                "Array.from(document.querySelectorAll('#sc-model-id-popover [data-popover-option]')).map(o => o.dataset.popoverOption)"
+            )
             assert "101" in option_ids
             # Turning includeMedia ON substitutes Text Only Fast -> Gemini Full (303)
             page.evaluate("window.__ed.includeMedia = true; window.__ed.refreshModels(true);")
             assert page.evaluate("window.__ed.selectedModelId") == "303"
             assert "заменена на" in page.evaluate("window.__ed.modelLimitationNote")
 
-            # 3. Variable chip insertion into textarea
-            page.evaluate("window.__ed.insertVariable('platform');")
-            assert "{platform}" in page.locator("#sc-prompt-text").input_value()
+            # 3. Typed PromptVariable toggle adds variable cleanly
+            page.evaluate("window.__ed.togglePromptVar('total_comments');")
+            assert "total_comments" in page.evaluate("window.__ed.selectedPromptVariables")
 
             # 4. Usage panel state persists across sessionStorage toggle
             assert page.evaluate("window.__ed.usagePanelOpen") is True

@@ -246,8 +246,15 @@ async def test_wizard_create_composes_prompt_when_omitted_even_without_llm() -> 
             assert row.task_type == "documents"
             assert row.thinking_effort == "high"
             assert row.content_types == ["text"]
-            assert "{text}" in (row.base_prompt or "")
             assert "contract-review" in (row.base_prompt or "")
+            assert "{text}" not in (row.base_prompt or "")
+            from app.services.ai.prompts import PromptBuilder
+            from app.types import MediaType
+
+            runtime_prompt = PromptBuilder.get_prompt(
+                MediaType.TEXT, scenario=row, text="Текст договора №7", platform_name="", source_type="doc", stats={}
+            )
+            assert "Текст договора №7" in runtime_prompt
             assert row.is_default is False
             assert row.max_tokens is None
         finally:

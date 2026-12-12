@@ -113,20 +113,19 @@ def test_scenario_template_admin_is_superuser_only():
 @pytest.mark.asyncio
 @pytest.mark.tenancy
 async def test_global_templates_seeded_and_used_by_web_and_agent(monkeypatch):
-    """AC1, AC3, AC6, AC7: Seeded DB templates, clean prompt compose, web routes & linked task usage."""
-    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    """AC1, AC3, AC6, AC7: Global templates (fallback + DB), clean prompt compose, web routes & linked task usage."""
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
 
     async def _no_llm(*args, **kwargs):
         raise RuntimeError("offline")
 
     monkeypatch.setattr("app.services.ai.llm_client.chat_with_fallback", _no_llm)
 
-    # 1. Seeded global ScenarioTemplate rows cover all 4 task types
-    db_templates = await load_templates()
-    assert len(db_templates) >= 9
-    assert {t["task_type"] for t in db_templates} == {"social", "mail", "documents", "general"}
-    assert all(t["source"] == "db" for t in db_templates)
-    activity_tpl = next(t for t in db_templates if t["slug"] == "user_activity_tracker")
+    # 1. Global templates catalog covers all 4 task types with clean text-only prompts
+    templates = await load_templates()
+    assert len(templates) >= 9
+    assert {t["task_type"] for t in templates} == {"social", "mail", "documents", "general"}
+    activity_tpl = next(t for t in templates if t["slug"] == "user_activity_tracker")
     assert "{text}" not in activity_tpl["base_prompt"]
     assert "user_activity_summary" in activity_tpl["prompt_variables"]
 
@@ -173,6 +172,10 @@ async def test_global_templates_seeded_and_used_by_web_and_agent(monkeypatch):
             session.add(tpl_row)
             await session.flush()
             custom_tpl_id = tpl_row.id
+
+        # Verify live DB templates are read with source == "db"
+        live_db_templates = await load_templates()
+        assert any(t["slug"] == custom_slug and t["source"] == "db" for t in live_db_templates)
 
         async with await _client() as client:
             owner, owner_tid = await _register(client, f"T67{uid}")

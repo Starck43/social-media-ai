@@ -503,6 +503,14 @@
             return;
         }
 
+        const menuCommand = event.target.closest("[data-task-menu-command]");
+        if (menuCommand) {
+            const popover = menuCommand.closest("[data-shell-popover]");
+            if (popover) {
+                popover.querySelector(".shell-popover-panel").hidden = true;
+                popover.querySelector("[data-popover-trigger]").setAttribute("aria-expanded", "false");
+            }
+        }
         const quickOption = event.target.closest("[data-task-quick-cmd]");
         if (quickOption) {
             const cmd = quickOption.getAttribute("data-task-quick-cmd");

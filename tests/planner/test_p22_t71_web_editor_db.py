@@ -12,8 +12,7 @@ from app.core.database import async_session_maker
 from app.core.pii import encrypt_pii
 from app.models import AgentScenario, PersonalBillingAccount
 from app.services.execution_plan_contracts import parse_execution_plan
-from app.services.planner.canonical_tasks import task_service
-from app.services.planner.tasks import CreateTask
+from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_editor_drafts import clean_fields
 from app.services.task_execution_plans import execution_plan_service
 from app.types import ActionType
@@ -263,7 +262,9 @@ async def test_canonical_web_worker_partial_citations_pinning_and_visibility(
             task.id, expected_revision=published.revision, request_key="web-run"
         )
     async with async_session_maker() as session, session.begin():
-        (await session.get(AgentScenario, web_scenario)).base_prompt = "Later instructions must never reach old runs"
+        changed = await session.get(AgentScenario, web_scenario)
+        changed.base_prompt = "Later instructions must never reach old runs"
+        changed.task_type = "mail"
     job = await JobManager.claim_job(receipt.job_id)
     assert job is not None
     outcome = await _execute_claimed(job)

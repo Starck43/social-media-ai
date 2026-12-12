@@ -106,7 +106,7 @@ def _encode(data):
     return encoded
 
 
-async def _active_scenarios(session, identity, plan):
+async def _active_scenarios(session, identity, plan, *, validate_types=False):
     ids = {step.scenario_id for step in plan.steps if step.scenario_id is not None}
     if not ids:
         return ()
@@ -124,7 +124,7 @@ async def _active_scenarios(session, identity, plan):
     if len(rows) != len(ids):
         raise ExecutionPlanError("scenario_unavailable")
     by_id = {row.id: row for row in rows}
-    if any(
+    if validate_types and any(
         step.operation == "web.analyze" and by_id[step.scenario_id].task_type not in {"documents", "general"}
         for step in plan.steps
     ):
@@ -639,7 +639,7 @@ class ExecutionPlanService:
             raise PermissionError("task_update_denied")
         plan = parse_execution_plan(raw_json)
         validate_authored_parameters(plan)
-        rows = await _active_scenarios(session, identity, plan)
+        rows = await _active_scenarios(session, identity, plan, validate_types=True)
         await _validate_resources(session, identity, plan)
         _revision_definition(plan, rows)
         from app.services.task_run_operations import OPERATIONS as runtime_operations
@@ -698,7 +698,7 @@ class ExecutionPlanService:
 
             validate_authored_parameters(plan)
             validate_runtime_plan(plan)
-        rows = await _active_scenarios(session, identity, plan)
+        rows = await _active_scenarios(session, identity, plan, validate_types=True)
         await _validate_resources(session, identity, plan)
         previous = await self._revision(session, task)
         revision = 1 if previous is None else previous.revision + 1

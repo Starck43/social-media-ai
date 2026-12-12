@@ -97,6 +97,7 @@ def main():
                     code = 1
             finally:
                 cur.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
+                lock.commit()  # A connection context starts a transaction even in autocommit mode.
                 leftovers = diff(before, snapshot(schema))
                 print(f"CLEANUP_DIFF={leftovers}", flush=True)
                 if leftovers:

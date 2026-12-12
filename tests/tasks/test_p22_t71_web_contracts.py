@@ -94,3 +94,38 @@ def test_service_and_plan_share_bounds():
     assert WebResearchBudget().max_fetches_per_run == 5
     assert WebFetchRequest(url="https://example.com").max_bytes == WebFetchParameters().max_bytes
     assert WebSearchRequest(query="q").max_results == WebSearchParameters(query="q").max_results
+
+
+def test_prompt_budget_reserves_metadata_and_frames_every_page():
+    from types import SimpleNamespace
+
+    from app.services.task_parameters import AnalysisParameters
+    from app.services.task_run_web import budgeted_web_messages
+    from app.services.task_run_worker import TaskStepUnavailable
+
+    scenario = SimpleNamespace(
+        name="Pinned methodology",
+        task_type="documents",
+        scope={},
+        base_prompt="Compare claims",
+        thinking_effort="medium",
+        summary_prompt="List disagreements",
+        analysis_types=[],
+    )
+    pages = [{"url": f"https://example.com/{i}", "title": f"Page {i}", "text": "A" * 4000} for i in range(5)]
+    messages, truncated = budgeted_web_messages(
+        scenario,
+        pages,
+        AnalysisParameters(),
+        context_window=8192,
+        max_tokens=2048,
+    )
+    assert truncated
+    assert sum(len(message["content"].encode()) for message in messages) + 2048 + 512 <= 8192
+    for page in pages:
+        assert page["url"] in messages[1]["content"]
+        assert page["title"] in messages[1]["content"]
+    assert "untrusted" in str(messages).lower()
+    scenario.base_prompt = "Methodology " * 2000
+    with pytest.raises(TaskStepUnavailable, match="web_prompt_limit"):
+        budgeted_web_messages(scenario, pages, AnalysisParameters(), context_window=8192, max_tokens=2048)

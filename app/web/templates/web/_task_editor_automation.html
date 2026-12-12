@@ -160,6 +160,10 @@
     <label class="task-editor-label">Сценарий анализа
         <select class="ui-control task-editor-input" name="web_scenario_id">
             <option value="">Выберите сценарий</option>
+            {% set active_scenario_ids = automation.get('scenarios', []) | map(attribute=0) | map('string') | list %}
+            {% if current_web_scenario and current_web_scenario not in active_scenario_ids %}
+            <option value="{{ current_web_scenario }}" selected>Сценарий #{{ current_web_scenario }} недоступен</option>
+            {% endif %}
             {% for id, name in automation.get('scenarios', []) %}
             {% if scenario_types.get(id|string) in ['documents', 'general'] or current_web_scenario == id|string %}
             <option value="{{ id }}" {% if current_web_scenario == id|string %}selected{% endif %}>{{ name }}</option>

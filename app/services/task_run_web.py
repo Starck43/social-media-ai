@@ -32,19 +32,27 @@ async def search_pages(session, context, step, inputs, resources):
     parameters = parse_step_parameters(step.operation, step.parameters)
     # O-5 is still closed. No URL reading or evidence persistence in discovery,
     # even if a future installation enables a provider in the shared service.
-    result = await web_research_service.research(
-        {
-            "query": parameters.query,
-            "max_results": parameters.max_results,
-            "fetch_top_n": 0,
-            "provider": "stub",
-            "save_evidence": False,
-        },
-        tenant_id=context.tenant_id,
-        require_durable=True,
-    )
+    try:
+        result = await web_research_service.research(
+            {
+                "query": parameters.query,
+                "max_results": parameters.max_results,
+                "fetch_top_n": 0,
+                "provider": "stub",
+                "save_evidence": False,
+            },
+            tenant_id=context.tenant_id,
+            require_durable=True,
+        )
+    except WebResearchRefusal as error:
+        from app.services.task_run_worker import TaskStepUnavailable
+
+        if error.code == "permission_denied":
+            raise PermissionError("resource_unavailable") from None
+        raise TaskStepUnavailable(error.code) from None
     envelope = {
         "kind": "web_search",
+        "query": parameters.query,
         "is_stub": result.is_stub,
         "hits": [hit.model_dump(mode="json") for hit in result.search_hits],
         "fetch_top_n": parameters.fetch_top_n,
@@ -63,10 +71,12 @@ async def fetch_pages(session, context, step, inputs, resources):
     parameters = parse_step_parameters(step.operation, step.parameters)
     urls = list(parameters.urls)
     refusals = []
+    queries = []
     is_stub = False
     for entry in _upstream(inputs):
         if entry.get("kind") != "web_search":
             raise ValueError("invalid_web_input")
+        queries.append(entry["query"])
         if entry.get("is_stub"):
             is_stub = True
             if parameters.save_evidence:
@@ -107,10 +117,12 @@ async def fetch_pages(session, context, step, inputs, resources):
                 "fetched_at": snapshot.fetched_at.isoformat(),
                 "saved_snippet_id": snapshot.saved_snippet_id,
                 "text": _bytes(snapshot.untrusted_body, MAX_PAGE_TEXT_BYTES),
+                "text_truncated": len(snapshot.untrusted_body.encode()) > MAX_PAGE_TEXT_BYTES,
             }
         )
     report = {
         "kind": "web_pages",
+        "queries": queries,
         "pages": pages,
         "refusals": refusals,
         "is_stub": is_stub,
@@ -122,6 +134,7 @@ async def fetch_pages(session, context, step, inputs, resources):
         "requested": len(urls),
         "fetched": len(pages),
         "refused": len(refusals),
+        "text_truncated": any(page.get("text_truncated", False) for page in pages),
         "refusals": refusals,
         "is_stub": is_stub,
         "stub_warning": STUB_SEARCH_MARKER if is_stub else "",
@@ -142,7 +155,7 @@ async def fetch_pages(session, context, step, inputs, resources):
     )
 
 
-def build_web_messages(scenario, pages, parameters, *, text_budget=MAX_ANALYSIS_TEXT_BYTES):
+def build_web_messages(scenario, pages, parameters, *, text_budget=MAX_ANALYSIS_TEXT_BYTES, queries=()):
     """Use the shared typed-variable expansion without its media JSON response contract."""
     from app.services.ai.prompt_variables import PromptSubstitution
     from app.services.ai.prompts import PromptBuilder
@@ -153,18 +166,27 @@ def build_web_messages(scenario, pages, parameters, *, text_budget=MAX_ANALYSIS_
     if task_type not in {"documents", "general"}:
         raise ValueError("scenario_unavailable")
     material = json.dumps(
-        [{"url": p["url"], "title": p["title"], "text": p["text"]} for p in pages],
+        [
+            {"url": p["url"], "title": p["title"], "text": _bytes(p["text"], text_budget // max(1, len(pages)))}
+            for p in pages
+        ],
         ensure_ascii=False,
     )
     variables = PromptBuilder._prepare_variables(
         MediaType.TEXT,
         scenario=scenario,
         task_payload=parameters.targets,
-        text=_bytes(material, text_budget),
+        text=material,
         platform_name="Web",
         source_type="public_pages",
         source_name="Public web pages",
     )
+    if queries:
+        variables["payload_instruction"] = (
+            (variables.get("payload_instruction") or "")
+            + "\nResearch queries: "
+            + json.dumps(queries, ensure_ascii=False)
+        )
     template = PromptBuilder._with_prompt_variables(scenario.base_prompt or "", MediaType.TEXT, scenario)
     if "{payload_instruction}" not in template:
         template += "\n{payload_instruction}"
@@ -191,6 +213,28 @@ def build_web_messages(scenario, pages, parameters, *, text_budget=MAX_ANALYSIS_
     return [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
 
 
+def budgeted_web_messages(scenario, pages, parameters, *, context_window, max_tokens, queries=()):
+    """Reserve methodology, targets and every citation before assigning page text."""
+    from app.services.task_run_worker import TaskStepUnavailable
+
+    blank_pages = [{**page, "text": ""} for page in pages]
+    overhead = sum(
+        len(message["content"].encode())
+        for message in build_web_messages(scenario, blank_pages, parameters, queries=queries)
+    )
+    available = min(MAX_ANALYSIS_TEXT_BYTES, context_window - max_tokens - overhead - 512)
+    if available < 256:
+        raise TaskStepUnavailable("web_prompt_limit")
+    # JSON escaping can increase the size; leave headroom and verify the actual
+    # expanded messages, including repeated variables and the full source index.
+    text_budget = available // 2
+    messages = build_web_messages(scenario, pages, parameters, text_budget=text_budget, queries=queries)
+    if sum(len(message["content"].encode()) for message in messages) + max_tokens + 512 > context_window:
+        raise TaskStepUnavailable("web_prompt_limit")
+    truncated = any(len(page["text"].encode()) > text_budget // max(1, len(pages)) for page in pages)
+    return messages, truncated
+
+
 async def analyze_pages(session, context, step, inputs, resources):
     from app.models import LLMModel
     from app.services.ai.llm_client import chat_with_fallback
@@ -200,12 +244,13 @@ async def analyze_pages(session, context, step, inputs, resources):
     _actor(context)
     parameters = parse_step_parameters(step.operation, step.parameters)
     scenario = pinned_scenario(context, step)
-    pages, refusals = [], []
+    pages, refusals, queries = [], [], []
     is_stub = False
     for entry in _upstream(inputs):
         if entry.get("kind") != "web_pages":
             raise ValueError("invalid_web_input")
         pages.extend(entry["pages"])
+        queries.extend(entry["queries"])
         refusals.extend(entry["refusals"])
         is_stub = is_stub or entry["is_stub"]
     if len(pages) > MAX_FETCHES_PER_RUN:
@@ -214,6 +259,7 @@ async def analyze_pages(session, context, step, inputs, resources):
         {key: page[key] for key in ("url", "title", "content_hash", "fetched_at", "saved_snippet_id")} for page in pages
     ]
     summary = "No fetched public pages are available for analysis."
+    text_truncated = any(page.get("text_truncated", False) for page in pages)
     if pages:
         preferred_model = None
         if scenario.text_llm_model_id:
@@ -223,13 +269,14 @@ async def analyze_pages(session, context, step, inputs, resources):
                 raise TaskStepUnavailable("scenario_model_unavailable")
         context_window = getattr(preferred_model, "context_window_tokens", None) or 8192
         max_tokens = min(scenario.max_tokens or 2048, 4096)
-        messages = build_web_messages(scenario, pages, parameters)
-        # Conservative UTF-8 byte budget avoids treating characters as tokens.
-        overhead = sum(len(message["content"].encode()) for message in build_web_messages(scenario, [], parameters))
-        available = min(MAX_ANALYSIS_TEXT_BYTES, context_window - max_tokens - overhead - 512)
-        if available < 256:
-            raise TaskStepUnavailable("web_prompt_limit")
-        messages = build_web_messages(scenario, pages, parameters, text_budget=available)
+        messages, prompt_truncated = budgeted_web_messages(
+            scenario,
+            pages,
+            parameters,
+            context_window=context_window,
+            max_tokens=max_tokens,
+        )
+        text_truncated = text_truncated or prompt_truncated
         response = await chat_with_fallback(
             messages,
             preferred_model=preferred_model,
@@ -247,6 +294,7 @@ async def analyze_pages(session, context, step, inputs, resources):
         "citations": citations,
         "fetched": len(pages),
         "refused": len(refusals),
+        "text_truncated": text_truncated,
         "refusals": refusals,
         "is_stub": is_stub,
         "stub_warning": STUB_SEARCH_MARKER if is_stub else "",

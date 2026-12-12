@@ -1,0 +1,96 @@
+"""Pure plan validation: exact graph, pre-publication bounds and HTTP-only input."""
+
+import copy
+import json
+
+import pytest
+
+from app.services.execution_plan_contracts import ExecutionPlanError, parse_execution_plan
+from app.services.task_parameters import ParameterError, parse_step_parameters
+
+__source_only__ = True
+
+
+def web_plan():
+    return {
+        "steps": [
+            {"name": "search", "operation": "web.search", "parameters": {"query": "public evidence", "fetch_top_n": 1}},
+            {
+                "name": "fetch",
+                "operation": "web.fetch",
+                "inputs": {"pages": ["search"]},
+                "parameters": {"urls": ["https://example.com/a"]},
+            },
+            {"name": "analyze", "operation": "web.analyze", "inputs": {"pages": ["fetch"]}, "scenario_id": 1},
+        ],
+        "pay_with_own_account": True,
+    }
+
+
+def test_only_declared_web_graph_validates():
+    plan = web_plan()
+    assert len(parse_execution_plan(json.dumps(plan)).steps) == 3
+    explicit = copy.deepcopy(plan)
+    explicit["steps"].pop(0)
+    explicit["steps"][0].pop("inputs")
+    assert parse_execution_plan(json.dumps(explicit)).steps[0].operation == "web.fetch"
+    variants = []
+    for index in (0, 1):
+        wrong = copy.deepcopy(plan)
+        wrong["steps"][index]["scenario_id"] = 1
+        variants.append(wrong)
+    wrong = copy.deepcopy(plan)
+    wrong["steps"][2].pop("scenario_id")
+    variants.append(wrong)
+    wrong = copy.deepcopy(plan)
+    wrong["steps"][2]["inputs"] = {"pages": ["search"]}
+    variants.append(wrong)
+    wrong = copy.deepcopy(plan)
+    wrong["steps"][1]["inputs"] = {"posts": ["search"]}
+    variants.append(wrong)
+    wrong = copy.deepcopy(explicit)
+    wrong["steps"][0]["parameters"]["urls"] = []
+    variants.append(wrong)
+    for wrong in variants:
+        with pytest.raises(ExecutionPlanError):
+            parse_execution_plan(json.dumps(wrong))
+
+
+@pytest.mark.parametrize(
+    ("operation", "parameters"),
+    [
+        ("web.search", {"query": "  "}),
+        ("web.search", {"query": "q", "max_results": 6}),
+        ("web.search", {"query": "q", "fetch_top_n": 6}),
+        ("web.fetch", {"urls": ["https://example.com/" + str(i) for i in range(6)]}),
+        ("web.fetch", {"max_bytes": 2000001}),
+        ("web.fetch", {"max_bytes": 1023}),
+        ("web.fetch", {"timeout_seconds": 21.0}),
+        ("web.fetch", {"timeout_seconds": float("nan")}),
+        ("web.fetch", {"fetch_mode": "chromium_read_only"}),
+        ("web.fetch", {"urls": ["https://u:secret@example.com"]}),
+        ("web.fetch", {"urls": ["https://example.com:999999"]}),
+        ("web.fetch", {"provider": "yandex_search_api"}),
+    ],
+)
+def test_web_parameter_bounds(operation, parameters):
+    with pytest.raises(ParameterError):
+        parse_step_parameters(operation, parameters)
+
+
+def test_plan_caps_fetches_across_steps_before_execution():
+    plan = web_plan()
+    plan["steps"][0]["parameters"].update(max_results=5, fetch_top_n=5)
+    with pytest.raises(ExecutionPlanError, match="invalid_execution_plan"):
+        parse_execution_plan(json.dumps(plan))
+    plan["steps"][0]["parameters"].update(fetch_top_n=4)
+    assert parse_execution_plan(json.dumps(plan))
+
+
+def test_service_and_plan_share_bounds():
+    from app.services.task_parameters import WebFetchParameters, WebSearchParameters
+    from app.services.web_research.contracts import WebFetchRequest, WebResearchBudget, WebSearchRequest
+
+    assert WebResearchBudget().max_fetches_per_run == 5
+    assert WebFetchRequest(url="https://example.com").max_bytes == WebFetchParameters().max_bytes
+    assert WebSearchRequest(query="q").max_results == WebSearchParameters(query="q").max_results

@@ -100,10 +100,88 @@
                 <span class="task-editor-choice-desc">Группировка сохранённых писем и сообщений из подключённых каналов по отправителям.</span>
             </span>
         </label>
+        <label class="task-editor-choice task-editor-choice-card">
+            <input type="radio" name="task_type" value="web" {% if task_type == "web" %}checked{% endif %}>
+            <span class="task-editor-choice-body">
+                <span class="task-editor-choice-title">Веб-исследование</span>
+                <span class="task-editor-choice-desc">Чтение публичных страниц и анализ по выбранному сценарию с источниками.</span>
+            </span>
+        </label>
     </div>
     <footer class="task-editor-footer task-editor-footer--split">
         {% if human_fields %}{{ back_step("main") }}{% else %}<span></span>{% endif %}
         {{ next_step("platform") }}
+    </footer>
+</section>
+
+<section data-task-step="web" class="task-editor-step">
+    {{ step_header("Что исследовать в интернете?", "Задача читает заданные публичные страницы и анализирует их по сценарию.") }}
+    <p class="task-editor-meta">Поиск работает в тестовом режиме. Тестовые результаты отмечаются и не используются как источники. Для исследования укажите ссылки.</p>
+    <label class="task-editor-label">Способ сбора
+        <select class="ui-control task-editor-input" name="web_mode">
+            {% for mode, label in [('query', 'Поисковый запрос'), ('urls', 'Ссылки на страницы'), ('both', 'Запрос и ссылки')] %}
+            <option value="{{ mode }}" {% if values.get('web_mode', 'query') == mode %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <div data-web-query>
+        <label class="task-editor-label">Поисковый запрос
+            <input class="ui-control task-editor-input" name="web_query" maxlength="400" value="{{ values.get('web_query', '') }}">
+        </label>
+        <label class="task-editor-label">Результатов поиска (1–5)
+            <input class="ui-control task-editor-input" type="number" name="web_max_results" min="1" max="5" value="{{ values.get('web_max_results', '3') }}">
+        </label>
+        <label class="task-editor-label">Страниц из поиска (0–5)
+            <input class="ui-control task-editor-input" type="number" name="web_fetch_top_n" min="0" max="5" value="{{ values.get('web_fetch_top_n', '2') }}">
+        </label>
+    </div>
+    <label class="task-editor-label" data-web-urls>Ссылки (до 5, по одной на строку)
+        <textarea class="ui-control task-editor-input" name="web_urls" rows="4">{{ values.get('web_urls', '') }}</textarea>
+    </label>
+    <details class="task-editor-description-field">
+        <summary>Ограничения чтения</summary>
+        <label class="task-editor-label">Максимальный размер страницы, байт
+            <input class="ui-control task-editor-input" type="number" name="web_max_bytes" min="1024" max="2000000" value="{{ values.get('web_max_bytes', '512000') }}">
+        </label>
+        <label class="task-editor-label">Время ожидания страницы, секунд
+            <input class="ui-control task-editor-input" type="number" name="web_timeout_seconds" min="1" max="20" step="0.1" value="{{ values.get('web_timeout_seconds', '10') }}">
+        </label>
+    </details>
+    <label class="task-editor-choice"><input type="checkbox" name="web_save_evidence" value="yes" {% if values.get('web_save_evidence') %}checked{% endif %}> Сохранять страницы в базе знаний</label>
+    <label class="task-editor-label">Граница данных
+        <select class="ui-control task-editor-input" name="web_data_boundary">
+            {% for key, label in [('local_only', 'Только локально'), ('company', 'Внутри компании'), ('cloud', 'Облачная обработка')] %}
+            <option value="{{ key }}" {% if values.get('web_data_boundary', 'cloud') == key %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    {% set current_web_scenario = values.get('web_scenario_id', values.get('scenario_id', ''))|string %}
+    {% set scenario_types = automation.get('scenario_task_types') or {} %}
+    <label class="task-editor-label">Сценарий анализа
+        <select class="ui-control task-editor-input" name="web_scenario_id">
+            <option value="">Выберите сценарий</option>
+            {% for id, name in automation.get('scenarios', []) %}
+            {% if scenario_types.get(id|string) in ['documents', 'general'] or current_web_scenario == id|string %}
+            <option value="{{ id }}" {% if current_web_scenario == id|string %}selected{% endif %}>{{ name }}</option>
+            {% endif %}
+            {% endfor %}
+        </select>
+    </label>
+    <p class="task-editor-meta">Анализ использует вашу модель и её лимиты. Сохранение задачи не запускает анализ.</p>
+    <details class="task-editor-description-field">
+        <summary>Объекты и ожидаемый результат</summary>
+        {% for key, label in [('brands', 'Бренды'), ('competitors', 'Конкуренты'), ('hashtags', 'Хэштеги'), ('influencer_names', 'Авторы'), ('keywords_list', 'Ключевые слова'), ('topic_list', 'Темы')] %}
+        <label class="task-editor-label">{{ label }} (по одному на строку)
+            <textarea class="ui-control task-editor-input" name="web_target_{{ key }}" rows="2">{{ values.get('web_target_' ~ key, '') }}</textarea>
+        </label>
+        {% endfor %}
+        <label class="task-editor-label">Ожидаемый результат
+            <textarea class="ui-control task-editor-input" name="web_result_hint" maxlength="1000" rows="2">{{ values.get('web_result_hint', '') }}</textarea>
+        </label>
+    </details>
+    <footer class="task-editor-footer task-editor-footer--split">
+        {{ back_step("type") }}
+        {{ next_step("schedule") }}
     </footer>
 </section>
 
@@ -381,7 +459,7 @@
     <div class="task-editor-schedule-wrap" data-schedule-fields>
         {{ legacy_schedule_block(initial_schedule_cron, values.get('schedule_timezone') or timezone_name, show_timezone=true) }}
     </div>
-    <label class="task-editor-label" data-digest-field>Рассылка
+    <label class="task-editor-label" data-digest-field {% if task_type == "web" %}hidden{% endif %}>Рассылка
         <select class="ui-control task-editor-input" name="digest_period" {% if not automation.can_digest %}disabled{% endif %}>
             {% for period, label in [('no', 'Без рассылки'), ('day', 'Каждый день'), ('week', 'Каждую неделю'), ('month', 'Каждый месяц')] %}
             <option value="{{ period }}" {% if values.get('digest_period', 'no') == period %}selected{% endif %}>{{ label }}</option>
@@ -390,7 +468,7 @@
     </label>
     <p class="task-editor-meta" data-digest-note>{% if automation.can_digest %}Новые накопленные анализы задачи будут отправлены в каналы рассылки по отдельному расписанию. Сценарий необязателен. Сводка может потребовать дополнительный вызов модели.{% else %}Для включения рассылки требуется право digestrun.create.{% endif %}</p>
     <footer class="task-editor-footer task-editor-footer--split">
-        {{ back_step("mail" if task_type == "mail" else "scenario") }}
+        {{ back_step("web" if task_type == "web" else "mail" if task_type == "mail" else "scenario") }}
         <button class="ui-button ui-button-primary" type="submit" name="intent" value="publish">Сохранить</button>
     </footer>
 </section>

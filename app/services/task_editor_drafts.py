@@ -35,6 +35,8 @@ FIELDS = frozenset("""
     search_everywhere source_types task_type platform platforms source_ids queries queries_match city city_id
     window_type rolling_days start_date end_date scenario_name scenario_prompt scenario_id
     collection_details_present collection_content_types collection_engagement_types
+    web_mode web_query web_urls web_max_results web_fetch_top_n web_max_bytes
+    web_timeout_seconds web_save_evidence web_data_boundary web_scenario_id web_target_brands web_target_competitors web_target_hashtags web_target_influencer_names web_target_keywords_list web_target_topic_list web_result_hint
     schedule_type schedule_time schedule_cron cron_expr schedule_timezone digest_period usernames last_error
     """.split())
 

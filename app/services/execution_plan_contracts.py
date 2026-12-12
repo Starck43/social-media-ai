@@ -22,7 +22,7 @@ MAX_BINDINGS = 500
 MAX_STEPS = 12
 Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 PositiveID = Annotated[int, Field(gt=0, le=2147483647)]
-Port = Literal["posts", "analysis", "mail", "groups", "messages", "threads", "files"]
+Port = Literal["posts", "analysis", "mail", "groups", "messages", "threads", "files", "pages"]
 
 
 class ExecutionPlanError(ValueError):
@@ -104,6 +104,9 @@ class Operation:
 
 OPERATIONS = MappingProxyType(
     {
+        "web.search": Operation("pages", partial=True),
+        "web.fetch": Operation("pages", "pages", partial=True),
+        "web.analyze": Operation("analysis", "pages", llm=True),
         "social.collect": Operation("posts", resource_kind=ResourceKind.SOCIAL_SOURCE, partial=True),
         "social.cached": Operation("posts", resource_kind=ResourceKind.SOCIAL_SOURCE, partial=True),
         "social.analyze": Operation("analysis", "posts", llm=True),
@@ -206,7 +209,13 @@ class ExecutionPlan(Contract):
                 or (social.trigger.timezone is not None and self.trigger.timezone != social.trigger.timezone)
             ):
                 raise ExecutionPlanError("invalid_social_trigger")
+        from app.services.web_research_bounds import MAX_FETCHES_PER_RUN, MAX_SEARCHES_PER_RUN
+
         producers = {}
+        producer_steps = {}
+        web_fetch_bound = 0
+        if sum(step.operation == "web.search" for step in self.steps) > MAX_SEARCHES_PER_RUN:
+            raise ExecutionPlanError("invalid_web_budget")
         used = set()
         for step in self.steps:
             operation = OPERATIONS.get(step.operation)
@@ -217,12 +226,34 @@ class ExecutionPlan(Contract):
             if step.on_failure == "continue_partial" and not operation.partial:
                 raise ExecutionPlanError("invalid_failure_policy")
             expected = {operation.input_port} if operation.input_port else set()
+            if step.operation == "web.fetch" and not step.inputs:
+                expected = set()
             if step.inputs.keys() != expected:
                 raise ExecutionPlanError("invalid_step_ports")
             for port, upstream in step.inputs.items():
                 if not upstream or len(upstream) > MAX_STEPS or len(set(upstream)) != len(upstream):
                     raise ExecutionPlanError("invalid_step_ports")
                 if any(producers.get(name) != port for name in upstream):
+                    raise ExecutionPlanError("invalid_step_ports")
+            if step.operation.startswith("web."):
+                try:
+                    parameters = parse_step_parameters(step.operation, step.parameters)
+                except ParameterError as error:
+                    raise ExecutionPlanError(error.code) from None
+                if step.operation == "web.fetch":
+                    if not step.inputs and not parameters.urls:
+                        raise ExecutionPlanError("invalid_step_ports")
+                    upstream_steps = [producer_steps[name] for name in step.inputs.get("pages", ())]
+                    if any(up.operation != "web.search" for up in upstream_steps):
+                        raise ExecutionPlanError("invalid_step_ports")
+                    web_fetch_bound += len(parameters.urls) + sum(
+                        parse_step_parameters(up.operation, up.parameters).fetch_top_n for up in upstream_steps
+                    )
+                    if web_fetch_bound > MAX_FETCHES_PER_RUN:
+                        raise ExecutionPlanError("invalid_web_budget")
+                if step.operation == "web.analyze" and any(
+                    producer_steps[name].operation != "web.fetch" for name in step.inputs["pages"]
+                ):
                     raise ExecutionPlanError("invalid_step_ports")
             if step.operation == "messages.read_connected":
                 if (step.account_scope == "selected") != bool(step.connection_ids):
@@ -275,6 +306,7 @@ class ExecutionPlan(Contract):
                     raise ExecutionPlanError("invalid_resource_direction")
                 used.add(name)
             producers[step.name] = operation.output
+            producer_steps[step.name] = step
         if used != bindings.keys():
             raise ExecutionPlanError("unused_binding")
         if social is None and self.legacy_effects is not None:

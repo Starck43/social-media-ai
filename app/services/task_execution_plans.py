@@ -45,7 +45,12 @@ from app.services.social.connector_authorizations import AuthorizationUnavailabl
 from app.services.social.telegram_grant_access import source_grant_selection
 from app.services.social.vk_connections import VKConnectionDenied, check_canonical_read_access
 from app.services.social.vk_task_access import intent_required_methods, plan_required_methods, vk_mode_covers
-from app.services.task_parameters import ParameterError, plan_requires_paid_model, social_read_parameters
+from app.services.task_parameters import (
+    ParameterError,
+    parse_step_parameters,
+    plan_requires_paid_model,
+    social_read_parameters,
+)
 from app.services.task_plans import parse_task_plan
 from app.types import ActionType
 
@@ -117,6 +122,12 @@ async def _active_scenarios(session, identity, plan):
         )
     )
     if len(rows) != len(ids):
+        raise ExecutionPlanError("scenario_unavailable")
+    by_id = {row.id: row for row in rows}
+    if any(
+        step.operation == "web.analyze" and by_id[step.scenario_id].task_type not in {"documents", "general"}
+        for step in plan.steps
+    ):
         raise ExecutionPlanError("scenario_unavailable")
     return rows
 
@@ -521,6 +532,18 @@ async def _validate_resources(session, identity, plan):
             if not _permits(identity, "unifiedmessage", ActionType.VIEW):
                 raise ExecutionPlanError("resource_unavailable")
             await account_scope(session, identity[0], identity[1], step)
+    if any(step.operation.startswith("web.") for step in plan.steps):
+        if not _permits(identity, "source", ActionType.VIEW):
+            raise ExecutionPlanError("resource_unavailable")
+        if any(step.operation == "web.analyze" for step in plan.steps) and not _permits(
+            identity, "source", ActionType.ANALYZE
+        ):
+            raise ExecutionPlanError("source_analysis_denied")
+        if any(
+            step.operation == "web.fetch" and parse_step_parameters(step.operation, step.parameters).save_evidence
+            for step in plan.steps
+        ) and not _permits(identity, "source", ActionType.CREATE):
+            raise ExecutionPlanError("resource_unavailable")
     resolved = []
     if any(step.operation.startswith("social.") for step in plan.steps):
         if not _permits(identity, "source", ActionType.VIEW):

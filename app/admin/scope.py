@@ -205,7 +205,7 @@ class AdminScopeMiddleware:
         """
         # This page reads only the actor's own accounts. Its optional workspace
         # section rechecks active membership through the connection managers.
-        if path.rstrip("/") == "/admin/personal-connectors":
+        if path.rstrip("/") in {"/admin/personal-connectors", "/admin/connector-setup"}:
             return False
         parts = path.split("/")
         if len(parts) < 3 or not parts[2]:

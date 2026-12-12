@@ -1,0 +1,37 @@
+{% extends "sqladmin/layout.html" %}
+
+{% block content %}
+<div class="col-12">
+    <form method="get" class="mb-3 d-flex gap-2">
+        <input class="form-control w-auto" type="number" min="1" name="task_id" value="{{ task_id }}" placeholder="ID задачи">
+        <button class="btn btn-primary" type="submit">Показать</button>
+    </form>
+    {% if detail %}
+    <div class="card mb-3">
+        <div class="card-header"><h2 class="card-title">#{{ detail.id }} · {{ detail.title }}</h2></div>
+        <div class="card-body">
+            <p>Статус: {{ detail.status }} · версия {{ detail.version }} ·
+                закреплённая версия плана: {{ detail.pinned_revision if detail.pinned_revision else 'нет опубликованного плана' }}</p>
+            <a class="btn" href="{{ detail.web_href }}">Открыть в приложении (правка, решения, удаление с подтверждением)</a>
+            {% if detail.pinned_revision %}
+            <a class="btn btn-primary" href="{{ run_url }}?pks={{ detail.id }}">Запустить</a>
+            {% endif %}
+        </div>
+    </div>
+    <div class="card mb-3">
+        <div class="card-header"><h3 class="card-title">Запуски</h3></div>
+        <table class="table card-table"><thead><tr><th>ID</th><th>Версия плана</th><th>Статус</th><th>Повтор</th></tr></thead><tbody>
+        {% for r in detail.runs %}<tr><td>{{ r.run_id }}</td><td>{{ r.revision }}</td><td>{{ r.status }}</td><td>{{ 'да' if r.replayed else 'нет' }}</td></tr>
+        {% else %}<tr><td colspan="4">Запусков нет.</td></tr>{% endfor %}
+        </tbody></table>
+    </div>
+    <div class="card">
+        <div class="card-header"><h3 class="card-title">Ожидающие решения</h3></div>
+        <table class="table card-table"><thead><tr><th>Ссылка</th><th>Источник</th><th>Название</th></tr></thead><tbody>
+        {% for p in detail.pending %}<tr><td>{{ p.reference }}</td><td>{{ p.source }}</td><td>{{ p.label }}</td></tr>
+        {% else %}<tr><td colspan="3">Нет.</td></tr>{% endfor %}
+        </tbody></table>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

@@ -158,6 +158,22 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
     category = "Задачи и операции"
     category_icon = "fa fa-cogs"
 
+    # Legacy AgentTask CRUD bypasses canonical task plans, preview, permissions
+    # and confirmed deletion. Keep read-only list/details and explicit run_now
+    # until T12 cutover; block generic create/edit/delete routes and callers.
+    can_create = False
+    can_edit = False
+    can_delete = False
+
+    async def insert_model(self, request: Request, data: dict) -> Any:
+        raise HTTPException(status_code=403, detail="admin_legacy_task_write_disabled")
+
+    async def update_model(self, request: Request, pk: str, data: dict) -> Any:
+        raise HTTPException(status_code=403, detail="admin_legacy_task_write_disabled")
+
+    async def delete_model(self, request: Request, pk: Any) -> None:
+        raise HTTPException(status_code=403, detail="admin_legacy_task_write_disabled")
+
     # Запуск задачи ставит job в очередь — это изменение, а не просмотр.
     action_permissions = {"run-now": ActionType.UPDATE}
 

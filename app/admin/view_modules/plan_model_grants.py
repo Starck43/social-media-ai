@@ -18,6 +18,7 @@ class PlanModelGrantAdmin(BaseAdmin, model=PlanModelGrant):
     name = "Модель тарифа"
     name_plural = "Модели тарифов (не активированы)"
     category = "ИИ и аналитика"
+    category_icon = "fa fa-robot"
     icon = "fa fa-list-check"
     can_delete = False
     can_export = False

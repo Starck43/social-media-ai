@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.types import ScenarioTaskType, ThinkingEffort
+from app.types import PromptVariable, ScenarioTaskType, ThinkingEffort
 
 from ._shared import (
     ActionType,
@@ -39,13 +39,15 @@ class AgentScenarioAdmin(BaseAdmin, model=AgentScenario):
         "toggle-active": ActionType.UPDATE,
     }
     inline_columns = ["id", "name", "is_active"]
-    column_list = ["id", "name", "description", "is_active", "max_tokens"]
+    column_list = ["id", "name", "task_type", "thinking_effort", "description", "is_active"]
     column_searchable_list = ["name", "description"]
-    column_sortable_list = ["name", "is_active", "max_tokens"]
+    column_sortable_list = ["name", "task_type", "is_active"]
     column_labels = dict(
         {
             "id": "ID",
             "name": "Название",
+            "task_type": "Тип задачи",
+            "thinking_effort": "Глубина размышлений",
             "description": "Описание сценария",
             # Prompt fields
             "base_prompt": "Базовый промпт анализа",
@@ -75,8 +77,26 @@ class AgentScenarioAdmin(BaseAdmin, model=AgentScenario):
         "analysis_types",
         "scope",
     ]
-    form_overrides = {"llm_strategy": SelectField, **BaseAdmin.form_overrides}
+    form_overrides = {
+        "task_type": SelectField,
+        "thinking_effort": SelectField,
+        "llm_strategy": SelectField,
+        **BaseAdmin.form_overrides,
+    }
     form_args = {
+        "task_type": {
+            "label": "Тип задачи",
+            "description": "Выбирается один раз при создании сценария и не может быть изменён позже",
+            "choices": ScenarioTaskType.choices(),
+            "coerce": str,
+            "validators": [validators.AnyOf(list(ScenarioTaskType.values()))],
+        },
+        "thinking_effort": {
+            "label": "Глубина размышлений",
+            "choices": ThinkingEffort.choices(),
+            "coerce": str,
+            "validators": [validators.AnyOf(list(ThinkingEffort.values()))],
+        },
         "llm_strategy": {
             "label": "Стратегия выбора модели",
             "description": (
@@ -183,10 +203,10 @@ class AgentScenarioAdmin(BaseAdmin, model=AgentScenario):
     edit_template = "sqladmin/agent_scenario_edit.html"
 
     async def scaffold_form(self, rules=None):
-        """Provide enum types and presets to template."""
+        """Provide enum types and global base templates to the admin form."""
         from app.core.analysis_constants import ANALYSIS_TYPE_DEFAULTS
-        from app.core.scenario_presets import get_all_presets
         from app.core.trigger_hints import SCOPE_HINTS
+        from app.services.ai.scenario_templates import load_templates
 
         form = await super().scaffold_form(rules)
 
@@ -194,11 +214,22 @@ class AgentScenarioAdmin(BaseAdmin, model=AgentScenario):
         form.analysis_types_enum = list(AnalysisType)
         form.scope_hints = SCOPE_HINTS
 
-        # Convert list of presets to dict with keys (for template iteration)
-        presets_list = get_all_presets()
-        form.presets = {f"preset_{i}": preset for i, preset in enumerate(presets_list)}
+        templates = await load_templates(include_inactive=False)
+        form.presets = {
+            tpl["slug"]: {
+                "icon": "✨",
+                "name": tpl["name"],
+                "description": tpl.get("description") or "",
+                "task_type": tpl.get("task_type") or "social",
+                "thinking_effort": tpl.get("thinking_effort") or "medium",
+                "content_types": tpl.get("content_types") or ["text"],
+                "analysis_types": tpl.get("analysis_types") or [],
+                "scope": tpl.get("scope") or {},
+                "base_prompt": tpl.get("base_prompt") or "",
+            }
+            for tpl in templates
+        }
 
-        # Provide analysis defaults and all types for JavaScript
         form.analysis_defaults = ANALYSIS_TYPE_DEFAULTS
         form.all_analysis_types = [at.db_value for at in AnalysisType]
 
@@ -253,8 +284,9 @@ class AgentScenarioAdmin(BaseAdmin, model=AgentScenario):
         return await super().insert_model(request, data)
 
     async def update_model(self, request: Request, pk: Any, data: dict) -> Any:
-        """Parse JSON fields before updating scenario."""
+        """Parse JSON fields and enforce immutable `task_type` on existing scenarios."""
         await self._prepare_form_data(request, data)
+        data.pop("task_type", None)
         return await super().update_model(request, pk, data)
 
     @action(
@@ -460,6 +492,12 @@ class ScenarioTemplateAdmin(BaseAdmin, model=ScenarioTemplate):
         },
         **BaseAdmin.column_labels,
     )
+    form_excluded_columns = BaseAdmin.form_excluded_columns + [
+        "content_types",
+        "analysis_types",
+        "prompt_variables",
+        "scope",
+    ]
     form_overrides = {
         "task_type": SelectField,
         "thinking_effort": SelectField,
@@ -468,6 +506,7 @@ class ScenarioTemplateAdmin(BaseAdmin, model=ScenarioTemplate):
     form_args = {
         "task_type": {
             "label": "Тип задачи",
+            "description": "Выбирается один раз при создании шаблона и фиксируется после сохранения",
             "choices": ScenarioTaskType.choices(),
             "coerce": str,
             "validators": [validators.AnyOf(list(ScenarioTaskType.values()))],
@@ -481,11 +520,79 @@ class ScenarioTemplateAdmin(BaseAdmin, model=ScenarioTemplate):
         "base_prompt": {
             "label": "Текст инструкции агента",
             "description": (
-                "Чистый текст задачи для агента без служебных переменных: {text} и выбранные "
-                "переменные из prompt_variables подставляются автоматически при выполнении."
+                "Чистый текст задачи для агента без служебных переменных в фигурных скобках — "
+                "текст материалов и отмеченные ниже данные подставятся автоматически."
             ),
         },
     }
+    form_widget_args = {
+        "description": {"rows": 2},
+        "base_prompt": {"rows": 7},
+    }
+
+    create_template = "sqladmin/scenario_template_create.html"
+    edit_template = "sqladmin/scenario_template_edit.html"
+
+    async def scaffold_form(self, rules=None):
+        """Provide enum catalogs and defaults for the custom template builder form."""
+        from app.core.analysis_constants import ANALYSIS_TYPE_DEFAULTS
+
+        form = await super().scaffold_form(rules)
+        form.analysis_types_enum = list(AnalysisType)
+        form.prompt_variables_enum = [
+            {
+                "name": item.value,
+                "label": item.label,
+                "hint": item.hint,
+                "group": item.group_label,
+                "task_types": list(item.task_types),
+            }
+            for item in PromptVariable.ordered(include_auto=False)
+        ]
+        form.analysis_defaults = ANALYSIS_TYPE_DEFAULTS
+        form.all_analysis_types = [at.db_value for at in AnalysisType]
+        return form
+
+    async def _prepare_template_data(self, request: Request, data: dict) -> None:
+        from app.services.ai.scenario_builder import ScenarioBuilder
+
+        form_data = await request.form()
+        include_media = bool(data.get("include_media"))
+        data["content_types"] = ScenarioBuilder.content_types_for_media(include_media)
+
+        for key in ("analysis_types", "prompt_variables"):
+            raw = form_data.get(key)
+            if isinstance(raw, str):
+                try:
+                    parsed = json.loads(raw) if raw.strip() else []
+                except (json.JSONDecodeError, TypeError):
+                    parsed = []
+                data[key] = parsed if isinstance(parsed, list) else []
+
+        raw_scope = form_data.get("scope")
+        if isinstance(raw_scope, str):
+            try:
+                parsed_scope = json.loads(raw_scope) if raw_scope.strip() else {}
+            except (json.JSONDecodeError, TypeError):
+                parsed_scope = {}
+            data["scope"] = parsed_scope if isinstance(parsed_scope, dict) else {}
+
+        task_type = ScenarioTaskType.normalize(data.get("task_type"))
+        if task_type != "social":
+            data["analysis_types"] = []
+
+    async def insert_model(self, request: Request, data: dict) -> Any:
+        await self._prepare_template_data(request, data)
+        return await super().insert_model(request, data)
+
+    async def update_model(self, request: Request, pk: Any, data: dict) -> Any:
+        """Enforce immutable `task_type` on existing global scenario templates."""
+        existing = await ScenarioTemplate.objects.get(id=int(pk))
+        if existing is not None:
+            data["task_type"] = existing.task_type
+        await self._prepare_template_data(request, data)
+        data.pop("task_type", None)
+        return await super().update_model(request, pk, data)
 
     def _actor_is_superuser(self, request: Request) -> bool:
         user = getattr(request.state, "admin_user", None)

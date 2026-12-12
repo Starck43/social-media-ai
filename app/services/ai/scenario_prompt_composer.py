@@ -3,11 +3,54 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from app.types import AnalysisType, PromptVariable, ScenarioTaskType, ThinkingEffort
 
 logger = logging.getLogger(__name__)
+
+
+def clean_legacy_prompt(prompt: str | None, *, task_type: str = "social") -> tuple[str | None, list[str]]:
+    """Extract inline `{var}` placeholders into `PromptVariable` keys and strip technical boilerplate.
+
+    Leaves clean human-readable Russian instructions without `{text}`, `{content}`, or `{var}` clutter.
+    """
+    if not prompt or not prompt.strip():
+        return None, []
+
+    extracted = PromptVariable.extract_from_prompt(prompt, task_type=task_type)
+    text = prompt.replace("\r\n", "\n").replace("\r", "\n")
+
+    # Remove mechanical data-header + placeholder blocks (e.g. "КОНТЕНТ:\n{text}", "ВХОДНЫЕ ДАННЫЕ:\n{text}")
+    text = re.sub(
+        r"(?im)^[ \t]*(?:КОНТЕНТ|ВХОДНЫЕ ДАННЫЕ|МАТЕРИАЛЫ[^\n]*|ТЕКСТ(?:Ы ПОСТОВ)?|ПИСЬМА[^\n]*|ДОКУМЕНТЫ[^\n]*)"
+        r"(?:\s*\([^)]*\))?[ \t]*:?[ \t]*\n?[ \t]*\{(?:text|content)\}[ \t]*\.?[ \t]*$",
+        "",
+        text,
+    )
+    # Remove inline trailing sentences solely referencing {text} or {total_comments}
+    text = re.sub(r"\s*Тексты постов:\s*\{text\}\.?", "", text, flags=re.I)
+    text = re.sub(r"\s*Количество комментариев\s*\{total_comments\}\.?", "", text, flags=re.I)
+    # Smoothly clean inline prepositional phrases around placeholders
+    text = re.sub(r"\s+в контенте из \{platform\}", " в публикациях", text, flags=re.I)
+    text = re.sub(r"\s+контент из \{platform\}", " публикации", text, flags=re.I)
+    text = re.sub(r"\s+из \{platform\}", "", text, flags=re.I)
+    text = re.sub(r"\s+из источник[а]?\s*\{source_name\}", "", text, flags=re.I)
+    text = re.sub(r"\s+за период\s*\{date_range\}", "", text, flags=re.I)
+    text = re.sub(r"Проанализируй текст\s+\{text\}", "Проанализируй публикации", text, flags=re.I)
+    # Strip any remaining known `{var}` or `{content}` tokens
+    text = re.sub(
+        r"\{(?:text|content|platform|source_name|source_type|date_range|total_posts|total_comments|total_reactions|payload_instruction)\}",
+        "",
+        text,
+    )
+    # Normalize punctuation/spacing artifacts left by placeholder removal
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r"[ \t]+([.,:;!?])", r"\1", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    cleaned = text.strip()
+    return (cleaned or None), extracted
 
 
 TASK_TYPE_PROMPT_SPECS: dict[str, dict[str, Any]] = {

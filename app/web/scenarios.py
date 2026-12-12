@@ -19,6 +19,146 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/scenarios")
 
+SENTIMENT_PRESETS: tuple[dict[str, str], ...] = (
+    {"value": "negative", "label": "Негативный", "tone": "negative"},
+    {"value": "neutral", "label": "Нейтральный", "tone": "neutral"},
+    {"value": "positive", "label": "Позитивный", "tone": "positive"},
+    {"value": "mixed", "label": "Смешанный", "tone": "mixed"},
+)
+
+TOXICITY_LEVELS: tuple[dict[str, Any], ...] = (
+    {
+        "value": "low",
+        "threshold": 0.35,
+        "label": "Чувствительный",
+        "hint": "Ловит мягкий негатив, колкости и сарказм",
+        "tone": "low",
+    },
+    {
+        "value": "medium",
+        "threshold": 0.65,
+        "label": "Сбалансированный",
+        "hint": "Фиксирует явную грубость и оскорбления",
+        "tone": "medium",
+    },
+    {
+        "value": "high",
+        "threshold": 0.85,
+        "label": "Только критичная",
+        "hint": "Реагирует на прямую агрессию и спам",
+        "tone": "high",
+    },
+)
+
+INTENT_PRESETS: tuple[dict[str, str], ...] = (
+    {"value": "purchase", "label": "Покупка"},
+    {"value": "question", "label": "Вопрос"},
+    {"value": "complaint", "label": "Жалоба"},
+    {"value": "feedback", "label": "Отзыв"},
+    {"value": "recommendation", "label": "Рекомендация"},
+)
+
+_TOXICITY_THRESHOLD_BY_LEVEL: dict[str, float] = {item["value"]: float(item["threshold"]) for item in TOXICITY_LEVELS}
+
+
+def _parse_csv_items(raw: str | None, *, limit: int = 20) -> list[str]:
+    """Split comma/semicolon/newline-separated custom user labels into a clean unique list."""
+    import re
+
+    if not raw:
+        return []
+    seen: set[str] = set()
+    items: list[str] = []
+    for part in re.split(r"[,;\n]+", str(raw)):
+        cleaned = " ".join(part.strip().split())[:80]
+        if not cleaned:
+            continue
+        key = cleaned.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append(cleaned)
+        if len(items) >= limit:
+            break
+    return items
+
+
+def _clamp_int(raw: Any, default: int, *, low: int, high: int) -> int:
+    try:
+        val = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, val))
+
+
+def _extract_visual_scope(scope: dict[str, Any] | None) -> dict[str, Any]:
+    """Project `AgentScenario.scope` into visual UI controls (no raw JSON exposed)."""
+    from app.core.analysis_constants import BUSINESS_TOPIC_PRESETS
+
+    data = scope if isinstance(scope, dict) else {}
+
+    sent_cfg = data.get("sentiment") if isinstance(data.get("sentiment"), dict) else {}
+    raw_sent = [str(v) for v in (sent_cfg.get("categories") or []) if v]
+    valid_sent = {item["value"] for item in SENTIMENT_PRESETS}
+    sentiment_categories = [v for v in raw_sent if v in valid_sent] or ["negative", "neutral", "positive"]
+
+    topics_cfg = data.get("topics") if isinstance(data.get("topics"), dict) else {}
+    preset_set = set(BUSINESS_TOPIC_PRESETS)
+    topic_presets = [str(v) for v in (topics_cfg.get("preset_topics") or []) if str(v) in preset_set]
+    custom_topics_list = [str(v) for v in (topics_cfg.get("custom_topics") or []) if v]
+    max_topics = _clamp_int(topics_cfg.get("max_topics"), 5, low=1, high=15)
+
+    kw_cfg = data.get("keywords") if isinstance(data.get("keywords"), dict) else {}
+    max_keywords = _clamp_int(kw_cfg.get("max_keywords"), 15, low=3, high=40)
+    custom_keywords_list = [str(v) for v in (kw_cfg.get("custom_keywords") or []) if v]
+
+    tox_cfg = data.get("toxicity") if isinstance(data.get("toxicity"), dict) else {}
+    tox_level = str(tox_cfg.get("level") or "").strip().lower()
+    if tox_level not in _TOXICITY_THRESHOLD_BY_LEVEL:
+        try:
+            thr = float(tox_cfg.get("threshold", 0.65))
+        except (TypeError, ValueError):
+            thr = 0.65
+        tox_level = "low" if thr <= 0.45 else ("medium" if thr <= 0.75 else "high")
+
+    intent_cfg = data.get("intent") if isinstance(data.get("intent"), dict) else {}
+    valid_intents = {item["value"] for item in INTENT_PRESETS}
+    raw_intents = [str(v) for v in (intent_cfg.get("intent_types") or intent_cfg.get("categories") or []) if v]
+    intent_categories = [v for v in raw_intents if v in valid_intents] or [
+        "purchase",
+        "question",
+        "complaint",
+        "feedback",
+    ]
+    custom_intents_list = [str(v) for v in (intent_cfg.get("custom_intents") or []) if v]
+
+    event_based = bool(data.get("event_based", False))
+    relevance_filter = bool(data.get("relevance_filter", False))
+    try:
+        conf_pct = round(float(data.get("min_confidence", 0.7)) * 100)
+    except (TypeError, ValueError):
+        conf_pct = 70
+    min_confidence_pct = max(50, min(90, int(round(conf_pct / 5) * 5)))
+
+    comp_cfg = data.get("competitor") if isinstance(data.get("competitor"), dict) else {}
+    remembered_brands = [str(b) for b in (comp_cfg.get("brand_names") or comp_cfg.get("competitor_list") or []) if b]
+
+    return {
+        "sentiment_categories": sentiment_categories,
+        "topic_presets": topic_presets,
+        "custom_topics": ", ".join(custom_topics_list),
+        "max_topics": max_topics,
+        "max_keywords": max_keywords,
+        "custom_keywords": ", ".join(custom_keywords_list),
+        "toxicity_level": tox_level,
+        "intent_categories": intent_categories,
+        "custom_intents": ", ".join(custom_intents_list),
+        "event_based": event_based,
+        "relevance_filter": relevance_filter,
+        "min_confidence_pct": min_confidence_pct,
+        "remembered_brands": ", ".join(remembered_brands),
+    }
+
 
 async def _scenario_usage_map(
     request: Request, *, only_scenario_id: int | None = None
@@ -156,6 +296,8 @@ async def scenarios_list(request: Request):
     can_view_tasks = perms_can(request, "plannertask", "view") or perms_can(request, "agenttask", "view")
     can_create_task = perms_can(request, "plannertask", "create")
     can_create = perms_can(request, "agentscenario", "create")
+    can_update = perms_can(request, "agentscenario", "update")
+    can_delete = perms_can(request, "agentscenario", "delete")
     is_superuser = bool(perms and getattr(perms, "is_superuser_role", False))
 
     rows = await AgentScenario.objects.filter(tenant_id=tenant_id).order_by(AgentScenario.name, AgentScenario.id)
@@ -270,6 +412,8 @@ async def scenarios_list(request: Request):
         templates_count=len(templates),
         total_count=len(rows) + len(templates),
         can_create=can_create,
+        can_update=can_update,
+        can_delete=can_delete,
         can_create_task=can_create_task,
         can_view_tasks=can_view_tasks,
         is_superuser=is_superuser,
@@ -362,21 +506,35 @@ async def _load_models_for_request(request: Request, *, wired_model_id: int | No
 
 @router.get("/new")
 async def scenario_new(request: Request):
-    """Start the progressive AI-agent creation wizard (optional ?template=<slug> prefill)."""
+    """Start the progressive creation wizard (optional ?template=<slug> or ?duplicate_from=<id> prefill)."""
     denied = guard_web(request, "agentscenario", "create", back="/scenarios")
     if denied is not None:
         return denied
 
     from app.services.ai import scenario_prefs
+    from app.services.ai.scenario import next_copy_name
     from app.services.ai.scenario_builder import ScenarioBuilder, ScenarioDraft
     from app.services.ai.scenario_templates import expand_template_async
 
+    duplicate_raw = (request.query_params.get("duplicate_from") or "").strip()
     template_slug = (request.query_params.get("template") or "").strip().lower()
     actor = _request_memory_actor(request)
     initial_template_slug: str | None = None
+    duplicate_from_name: str | None = None
     draft: ScenarioDraft | None = None
 
-    if template_slug:
+    if duplicate_raw.isdigit():
+        source = await _own_scenario(request, int(duplicate_raw))
+        if source is not None:
+            existing_rows = await AgentScenario.objects.filter(tenant_id=request.state.tenant_id)
+            draft = ScenarioBuilder.draft_from_scenario(source)
+            draft.name = next_copy_name(source.name, (row.name for row in existing_rows))
+            draft.is_active = True
+            draft.is_default = False
+            duplicate_from_name = source.name
+        else:
+            add_flash(request, "warning", "Исходный сценарий для дублирования не найден — открыт пустой черновик")
+    elif template_slug:
         try:
             draft = await expand_template_async(template_slug)
             initial_template_slug = template_slug
@@ -401,6 +559,7 @@ async def scenario_new(request: Request):
         draft=draft,
         create=True,
         initial_template_slug=initial_template_slug,
+        duplicate_from_name=duplicate_from_name,
     )
 
 
@@ -424,11 +583,7 @@ async def scenario_duplicate(
     scenario_id: int,
     token: str = Form("", alias="_csrf"),
 ):
-    """Duplicate a saved scenario in the current workspace and open the copy."""
-    from copy import deepcopy
-
-    from app.services.ai.scenario import PlanLimitError, scenario_service
-
+    """Redirect to an unsaved duplicate draft without creating a DB row until the user saves."""
     back = f"/scenarios/{scenario_id}"
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
@@ -443,35 +598,82 @@ async def scenario_duplicate(
         add_flash(request, "error", "Сценарий не найден")
         return RedirectResponse("/scenarios", status_code=302)
 
-    copy_name = f"{(source.name or 'Сценарий')[:245]} (копия)"
-    try:
-        clone = await scenario_service.create_scenario(
-            name=copy_name,
-            description=source.description,
-            task_type=getattr(source, "task_type", None) or ScenarioTaskType.SOCIAL.value,
-            thinking_effort=getattr(source, "thinking_effort", None) or ThinkingEffort.MEDIUM.value,
-            tenant_id=request.state.tenant_id,
-            analysis_types=list(source.analysis_types or []),
-            content_types=list(source.content_types or []),
-            scope=deepcopy(source.scope or {}),
-            base_prompt=source.base_prompt,
-            media_overrides=deepcopy(source.media_overrides or {}),
-            summary_prompt=source.summary_prompt,
-            is_active=True,
-            is_default=False,
-            max_tokens=source.max_tokens,
-            output_schema=deepcopy(source.output_schema),
-            llm_strategy=source.llm_strategy,
-            text_llm_model_id=source.text_llm_model_id,
-            image_llm_model_id=source.image_llm_model_id,
-            video_llm_model_id=source.video_llm_model_id,
-        )
-    except (PlanLimitError, ScenarioSchemaError) as exc:
-        add_flash(request, "error", str(exc))
+    return RedirectResponse(f"/scenarios/new?duplicate_from={source.id}", status_code=302)
+
+
+@router.post("/{scenario_id}/toggle-active")
+async def scenario_toggle_active(
+    request: Request,
+    scenario_id: int,
+    token: str = Form("", alias="_csrf"),
+):
+    """Toggle `is_active` for one workspace scenario directly from the list actions menu."""
+    from app.services.ai.scenario import scenario_service
+
+    if not ensure_csrf(request, token):
+        add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
+        return RedirectResponse("/scenarios", status_code=302)
+
+    denied = guard_web(request, "agentscenario", "update", back="/scenarios")
+    if denied is not None:
+        return denied
+
+    scenario = await _own_scenario(request, scenario_id)
+    if scenario is None:
+        add_flash(request, "error", "Сценарий не найден")
+        return RedirectResponse("/scenarios", status_code=302)
+
+    next_state = not bool(scenario.is_active)
+    await scenario_service.toggle_scenario_status(scenario.id, next_state)
+    state_word = "активирован" if next_state else "деактивирован"
+    add_flash(request, "success", f"Сценарий «{scenario.name}» {state_word}")
+    return RedirectResponse("/scenarios", status_code=302)
+
+
+@router.post("/{scenario_id}/delete")
+async def scenario_delete(
+    request: Request,
+    scenario_id: int,
+    token: str = Form("", alias="_csrf"),
+):
+    """Safely delete a scenario, pausing and detaching linked active tasks while preserving history."""
+    from app.services.ai.scenario import scenario_service
+
+    back = f"/scenarios/{scenario_id}"
+    if not ensure_csrf(request, token):
+        add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
         return RedirectResponse(back, status_code=302)
 
-    add_flash(request, "success", f"Создана копия сценария «{clone.name}»")
-    return RedirectResponse(f"/scenarios/{clone.id}", status_code=302)
+    denied = guard_web(request, "agentscenario", "delete", back=back)
+    if denied is not None:
+        return denied
+
+    scenario = await _own_scenario(request, scenario_id)
+    if scenario is None:
+        add_flash(request, "error", "Сценарий не найден")
+        return RedirectResponse("/scenarios", status_code=302)
+
+    user = getattr(request.state, "web_user", None)
+    actor_user_id = getattr(user, "id", None) if user is not None else None
+    result = await scenario_service.delete_scenario_safely(
+        scenario.id,
+        tenant_id=request.state.tenant_id,
+        actor_user_id=actor_user_id if isinstance(actor_user_id, int) else None,
+    )
+    if not result.get("deleted"):
+        add_flash(request, "error", "Не удалось удалить сценарий")
+        return RedirectResponse("/scenarios", status_code=302)
+
+    total_paused = int(result.get("total_paused") or 0)
+    if total_paused > 0:
+        add_flash(
+            request,
+            "success",
+            f"Сценарий «{result['name']}» удалён. Приостановлено связанных задач: {total_paused} — задачи и старые результаты сохранены.",
+        )
+    else:
+        add_flash(request, "success", f"Сценарий «{result['name']}» удалён")
+    return RedirectResponse("/scenarios", status_code=302)
 
 
 @router.get("/{scenario_id}/preview")
@@ -528,8 +730,10 @@ def _draft_from_form(
     form,
     *,
     eligible_models: list[dict[str, Any]] | None = None,
+    forced_task_type: str | None = None,
 ) -> tuple["ScenarioDraft", str | None]:
     """Build a ScenarioDraft from the posted form and resolve single-model media capabilities."""
+    from app.core.analysis_constants import BUSINESS_TOPIC_PRESETS
     from app.services.ai.scenario_builder import ScenarioBuilder, ScenarioDraft
     from app.services.ai.scenario_models import resolve_single_model_ids, select_models_for_scenario
     from app.types import AnalysisType
@@ -537,10 +741,13 @@ def _draft_from_form(
     def _getlist(key: str) -> list[str]:
         return form.getlist(key) if hasattr(form, "getlist") else (form.get(key) or [])
 
-    raw_task_type = (form.get("task_type") or "").strip().lower()
-    if raw_task_type and raw_task_type not in ScenarioTaskType.values():
-        raise ValueError("Неизвестный тип задачи сценария")
-    task_type = ScenarioTaskType.normalize(raw_task_type)
+    if forced_task_type is not None:
+        task_type = ScenarioTaskType.normalize(forced_task_type)
+    else:
+        raw_task_type = (form.get("task_type") or "").strip().lower()
+        if raw_task_type and raw_task_type not in ScenarioTaskType.values():
+            raise ValueError("Неизвестный тип задачи сценария")
+        task_type = ScenarioTaskType.normalize(raw_task_type)
 
     if "include_media_present" in form:
         include_media = form.get("include_media") == "on"
@@ -604,6 +811,49 @@ def _draft_from_form(
 
     if task_type != "social":
         scope = {}
+    elif "visual_scope_present" in form:
+        scope = ScenarioBuilder.build_scope_template(analysis_types)
+        if "sentiment" in analysis_types:
+            valid_sent = {item["value"] for item in SENTIMENT_PRESETS}
+            chosen_sent = [v for v in _getlist("scope_sentiment_categories") if v in valid_sent]
+            scope.setdefault("sentiment", {})["categories"] = chosen_sent or ["negative", "neutral", "positive"]
+        if "topics" in analysis_types:
+            valid_topics = set(BUSINESS_TOPIC_PRESETS)
+            chosen_topics = [v for v in _getlist("scope_topic_presets") if v in valid_topics]
+            custom_topics = _parse_csv_items(form.get("scope_custom_topics"))
+            topics_cfg = scope.setdefault("topics", {})
+            topics_cfg["max_topics"] = _clamp_int(form.get("scope_max_topics"), 5, low=1, high=15)
+            if chosen_topics:
+                topics_cfg["preset_topics"] = chosen_topics
+            if custom_topics:
+                topics_cfg["custom_topics"] = custom_topics
+        if "keywords" in analysis_types:
+            kw_cfg = scope.setdefault("keywords", {})
+            kw_cfg["max_keywords"] = _clamp_int(form.get("scope_max_keywords"), 15, low=3, high=40)
+            custom_kw = _parse_csv_items(form.get("scope_custom_keywords"))
+            if custom_kw:
+                kw_cfg["custom_keywords"] = custom_kw
+        if "toxicity" in analysis_types:
+            level = (form.get("scope_toxicity_level") or "medium").strip().lower()
+            if level not in _TOXICITY_THRESHOLD_BY_LEVEL:
+                level = "medium"
+            tox_cfg = scope.setdefault("toxicity", {})
+            tox_cfg["level"] = level
+            tox_cfg["threshold"] = _TOXICITY_THRESHOLD_BY_LEVEL[level]
+        if "intent" in analysis_types:
+            valid_intents = {item["value"] for item in INTENT_PRESETS}
+            chosen_intents = [v for v in _getlist("scope_intent_categories") if v in valid_intents]
+            custom_intents = _parse_csv_items(form.get("scope_custom_intents"))
+            intent_cfg = scope.setdefault("intent", {})
+            intent_cfg["intent_types"] = chosen_intents or ["purchase", "question", "complaint", "feedback"]
+            if custom_intents:
+                intent_cfg["custom_intents"] = custom_intents
+        scope["event_based"] = form.get("scope_event_based") == "on"
+        relevance_on = form.get("scope_relevance_filter") == "on"
+        scope["relevance_filter"] = relevance_on
+        if relevance_on:
+            pct = _clamp_int(form.get("scope_min_confidence"), 70, low=50, high=90)
+            scope["min_confidence"] = round(pct / 100.0, 2)
     elif not scope_raw:
         scope = ScenarioBuilder.build_scope_template(analysis_types)
     else:
@@ -712,9 +962,10 @@ async def _editor_page(
     create: bool,
     scenario_id: int | None = None,
     initial_template_slug: str | None = None,
+    duplicate_from_name: str | None = None,
 ):
     """Render progressive creation wizard (`create=True`) or classic tabbed editor (`create=False`)."""
-    from app.core.analysis_constants import ANALYSIS_TYPE_DEFAULTS
+    from app.core.analysis_constants import ANALYSIS_TYPE_DEFAULTS, BUSINESS_TOPIC_PRESETS
     from app.services.ai.scenario_builder import ScenarioBuilder
     from app.services.ai.scenario_capabilities import social_analysis_catalog, task_type_focus_catalog
     from app.services.ai.scenario_models import select_models_for_scenario
@@ -775,11 +1026,20 @@ async def _editor_page(
     ]
     effort_options = [(eff["value"], eff["label"], eff["hint"]) for eff in thinking_efforts]
     task_type_options = [(tt["value"], tt["label"], tt["description"]) for tt in task_types]
+    visual_scope = _extract_visual_scope(draft.scope)
+    visual_scope_meta = {
+        "sentiment": list(SENTIMENT_PRESETS),
+        "businessTopics": list(BUSINESS_TOPIC_PRESETS),
+        "toxicityLevels": list(TOXICITY_LEVELS),
+        "intents": list(INTENT_PRESETS),
+    }
 
     editor_config = {
         "create": create,
         "scenarioId": scenario_id,
         "initialTemplateSlug": initial_template_slug or "",
+        "isDuplicateDraft": bool(duplicate_from_name),
+        "duplicateFromName": duplicate_from_name or "",
         "taskType": draft.task_type,
         "includeMedia": draft.include_media,
         "selectedModelId": str(initial_selected) if initial_selected else "",
@@ -787,6 +1047,8 @@ async def _editor_page(
         "selectedPromptVariables": draft.prompt_variables,
         "selectedFocusOptions": draft.focus_options,
         "selectedAnalysisTypes": list(draft.analysis_types or []),
+        "visualScope": visual_scope,
+        "visualScopeMeta": visual_scope_meta,
         "models": visible_models,
         "initialLimitationNote": model_selection.get("limitation_note") or "",
         "promptSpecs": prompt_specs,
@@ -810,6 +1072,7 @@ async def _editor_page(
                 "analysis_types": tpl["analysis_types"],
                 "prompt_variables": tpl["prompt_variables"],
                 "scope": tpl["scope"],
+                "visual_scope": _extract_visual_scope(tpl.get("scope")),
                 "base_prompt": tpl["base_prompt"],
             }
             for tpl in base_templates
@@ -824,6 +1087,8 @@ async def _editor_page(
         create=create,
         scenario_id=scenario_id,
         initial_template_slug=initial_template_slug,
+        duplicate_from_name=duplicate_from_name,
+        can_delete=perms_can(request, "agentscenario", "delete"),
         usage=usage,
         draft=draft,
         selected_model_id=initial_selected,
@@ -836,6 +1101,8 @@ async def _editor_page(
         focus_catalog=focus_catalog,
         prompt_specs=prompt_specs,
         base_templates=base_templates,
+        visual_scope=visual_scope,
+        visual_scope_meta=visual_scope_meta,
         llm_models=visible_models,
         model_selection=model_selection,
         editor_config=editor_config,
@@ -955,8 +1222,13 @@ async def scenario_save(
         request,
         wired_model_id=scenario.text_llm_model_id or scenario.image_llm_model_id or scenario.video_llm_model_id,
     )
+    locked_task_type = ScenarioTaskType.normalize(getattr(scenario, "task_type", None))
     try:
-        draft, model_note = _draft_from_form(form, eligible_models=eligible_models)
+        draft, model_note = _draft_from_form(
+            form,
+            eligible_models=eligible_models,
+            forced_task_type=locked_task_type,
+        )
     except ValueError as e:
         add_flash(request, "error", str(e))
         return RedirectResponse(back, status_code=302)
@@ -966,7 +1238,27 @@ async def scenario_save(
         return RedirectResponse(back, status_code=302)
 
     if draft.task_type == "social":
-        merged_scope = {**(scenario.scope or {}), **draft.scope}
+        if "visual_scope_present" in form:
+            preserved_non_analysis = {
+                k: v
+                for k, v in (scenario.scope or {}).items()
+                if k
+                not in {
+                    "sentiment",
+                    "topics",
+                    "keywords",
+                    "toxicity",
+                    "intent",
+                    "event_based",
+                    "relevance_filter",
+                    "min_confidence",
+                    "prompt_variables",
+                    "focus_options",
+                }
+            }
+            merged_scope = {**preserved_non_analysis, **draft.scope}
+        else:
+            merged_scope = {**(scenario.scope or {}), **draft.scope}
         merged_scope["prompt_variables"] = draft.prompt_variables
         merged_scope.pop("focus_options", None)
         draft.scope = ScenarioBuilder.sanitize_scope(merged_scope, draft.analysis_types)

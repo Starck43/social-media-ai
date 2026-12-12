@@ -11,6 +11,8 @@
 {% endblock %}
 {% block content %}
 {% set can_create_btn = can_create if can_create is defined else (perms and perms.can('agentscenario', 'create')) %}
+{% set can_update_btn = can_update if can_update is defined else (perms and perms.can('agentscenario', 'update')) %}
+{% set can_delete_btn = can_delete if can_delete is defined else (perms and perms.can('agentscenario', 'delete')) %}
 {% set can_task_btn = can_create_task if can_create_task is defined else (perms and perms.can('plannertask', 'create')) %}
 {% set group_icons = {'social': 'mentions', 'mail': 'inbox', 'documents': 'document', 'general': 'sparkles'} %}
 
@@ -129,7 +131,7 @@
                                    aria-label="Открыть сценарий «{{ s.name }}»">{{ s.name }}</a>
                                 {% endif %}
                                 {% if s.description %}
-                                <span class="scenario-row-subtitle">{{ s.description }}</span>
+                                <p class="scenario-row-subtitle">{{ s.description }}</p>
                                 {% endif %}
                             </div>
                         </div>
@@ -137,44 +139,65 @@
                         <div class="scenario-row-actions">
                             {% if s.is_template %}
                                 {% if can_create_btn %}
-                                <a href="/web/scenarios/new?template={{ s.slug }}" class="ui-button scenario-row-btn">
+                                <a href="/web/scenarios/new?template={{ s.slug }}" class="ui-button ui-button-soft scenario-row-btn">
                                     {{ icon('plus') }}<span>Из шаблона</span>
                                 </a>
                                 {% endif %}
                             {% else %}
                                 {% if can_task_btn and s.is_active %}
                                 <a href="/web/tasks/new?scenario_id={{ s.id }}"
-                                   class="ui-button ui-button-primary scenario-row-btn"
+                                   class="ui-button ui-button-soft scenario-row-btn"
                                    data-unified-task-editor
                                    data-unified-task-title="Новая задача">
                                     {{ icon('zap') }}<span>Создать задачу</span>
                                 </a>
                                 {% endif %}
 
-                                <div class="shell-popover work-picker scenario-actions-picker" data-shell-popover data-popover-select>
-                                    <input type="hidden" value="" data-popover-value>
+                                <div class="shell-popover scenario-actions-picker" data-shell-popover>
                                     <button id="sc-act-{{ s.id }}-trigger" type="button" class="ui-button scenario-row-btn"
                                             data-popover-trigger aria-expanded="false" aria-controls="sc-act-{{ s.id }}-popover"
-                                            aria-haspopup="listbox" aria-label="Действия со сценарием {{ s.name }}">
+                                            aria-haspopup="menu" aria-label="Действия со сценарием {{ s.name }}">
                                         {{ icon('sliders') }}<span>Действия</span>
                                         <span aria-hidden="true" class="shell-select-chevron"></span>
                                     </button>
-                                    <div id="sc-act-{{ s.id }}-popover" class="shell-popover-panel" hidden role="listbox" aria-label="Команды сценария">
-                                        <a role="option" href="/web/scenarios/{{ s.id }}" aria-selected="false">
-                                            {{ icon('edit') }}<span>Открыть и изменить</span>
+                                    <div id="sc-act-{{ s.id }}-popover" class="shell-popover-panel scenario-actions-menu" hidden role="menu" aria-label="Команды сценария">
+                                        <a role="menuitem" class="scenario-actions-item" href="/web/scenarios/{{ s.id }}">
+                                            {{ icon('edit') }}<span>Изменить</span>
                                         </a>
-                                        {% if can_create_btn %}
-                                        <form method="post" action="/web/scenarios/{{ s.id }}/duplicate" class="scenario-popover-form">
+                                        {% if can_update_btn %}
+                                        <form method="post" action="/web/scenarios/{{ s.id }}/toggle-active" class="scenario-popover-form">
                                             <input type="hidden" name="_csrf" value="{{ csrf }}">
-                                            <button type="submit" role="option" aria-selected="false">
-                                                {{ icon('copy') }}<span>Дублировать</span>
+                                            <button type="submit" role="menuitem" class="scenario-actions-item">
+                                                {% if s.is_active %}
+                                                {{ icon('clock') }}<span>Деактивировать</span>
+                                                {% else %}
+                                                {{ icon('circle-check') }}<span>Активировать</span>
+                                                {% endif %}
                                             </button>
                                         </form>
                                         {% endif %}
+                                        {% if can_create_btn %}
+                                        <a role="menuitem" class="scenario-actions-item" href="/web/scenarios/new?duplicate_from={{ s.id }}">
+                                            {{ icon('copy') }}<span>Дублировать</span>
+                                        </a>
+                                        {% endif %}
                                         {% if can_view_tasks and s.task_count %}
-                                        <a role="option" href="/web/tasks?scenario_filter={{ s.id }}" aria-selected="false">
+                                        <a role="menuitem" class="scenario-actions-item" href="/web/tasks?scenario_filter={{ s.id }}">
                                             {{ icon('tasks') }}<span>Связанные задачи ({{ s.task_count }})</span>
                                         </a>
+                                        {% endif %}
+                                        {% if can_delete_btn %}
+                                        <hr class="scenario-actions-sep">
+                                        {% set del_msg = 'Удалить сценарий «' ~ s.name ~ '»? ' ~ ('Связанные активные задачи (' ~ s.task_count ~ ') будут приостановлены, а привязка к сценарию очищена. Задачи и старые результаты сохранятся.' if s.task_count else 'Это действие нельзя отменить. Старые результаты анализа сохранятся.') %}
+                                        <form method="post" action="/web/scenarios/{{ s.id }}/delete" class="scenario-popover-form"
+                                              data-confirm="{{ del_msg | e }}"
+                                              data-confirm-title="Удалить сценарий?"
+                                              data-confirm-label="Удалить">
+                                            <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                            <button type="submit" role="menuitem" class="scenario-actions-item scenario-actions-item--danger">
+                                                {{ icon('trash') }}<span>Удалить</span>
+                                            </button>
+                                        </form>
                                         {% endif %}
                                     </div>
                                 </div>
@@ -195,9 +218,6 @@
                          class="scenario-row-details"
                          x-show="isExpanded('{{ row_key }}')"
                          x-cloak>
-                        {% if s.description %}
-                        <p class="scenario-detail-desc">{{ s.description }}</p>
-                        {% endif %}
                         <div class="scenario-detail-meta">
                             {% if s.analysis_types %}
                             <div class="scenario-detail-block">

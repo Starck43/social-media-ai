@@ -767,6 +767,17 @@ async def scenario_update(id: int, changes: dict[str, Any]) -> dict[str, Any]:
     except ValueError as e:
         return {"error": str(e)}
 
+    if "task_type" in checked:
+        current_tt = ScenarioTaskType.normalize(getattr(scenario, "task_type", None))
+        if checked["task_type"] != current_tt:
+            return {
+                "error": (
+                    "Тип задачи нельзя изменить после создания сценария. "
+                    "Чтобы сменить тип задачи, создайте новый сценарий или дубликат."
+                )
+            }
+        checked.pop("task_type", None)
+
     draft = ScenarioBuilder.draft_from_scenario(scenario)
     if "scope" in checked:
         merged = {**(scenario.scope or {})}
@@ -790,7 +801,12 @@ async def scenario_update(id: int, changes: dict[str, Any]) -> dict[str, Any]:
 
     if draft.task_type != "social":
         draft.analysis_types = []
-        draft.scope = {}
+        preserved = {}
+        if isinstance(draft.scope, dict):
+            for key in ("prompt_variables", "focus_options"):
+                if key in draft.scope:
+                    preserved[key] = draft.scope[key]
+        draft.scope = preserved
     else:
         draft.scope = ScenarioBuilder.sanitize_scope(draft.scope or {}, draft.analysis_types or [])
 
@@ -905,7 +921,12 @@ async def scenario_clone(source_id: int, new_name: str, changes: Optional[dict[s
     draft.is_default = False
     if draft.task_type != "social":
         draft.analysis_types = []
-        draft.scope = {}
+        preserved = {}
+        if isinstance(draft.scope, dict):
+            for key in ("prompt_variables", "focus_options"):
+                if key in draft.scope:
+                    preserved[key] = draft.scope[key]
+        draft.scope = preserved
     else:
         draft.scope = ScenarioBuilder.sanitize_scope(draft.scope or {}, draft.analysis_types or [])
 
@@ -976,8 +997,8 @@ async def scenario_clone(source_id: int, new_name: str, changes: Optional[dict[s
 @tool(
     name="scenario_delete",
     description=(
-        "Удалить сценарий по id. Задачи, которые его использовали, продолжат работать без сценария "
-        "(связь обнуляется) — предупреди владельца, если сценарий был привязан к задачам. "
+        "Удалить сценарий по id. Активные связанные задачи будут приостановлены, а привязка к сценарию "
+        "очищена (история и результаты сохраняются) — предупреди владельца, если сценарий используется. "
         "Требует подтверждения."
     ),
     confirm=True,
@@ -989,19 +1010,27 @@ async def scenario_clone(source_id: int, new_name: str, changes: Optional[dict[s
     },
 )
 async def scenario_delete(id: int) -> dict[str, Any]:
-    from app.models import AgentScenario, AgentTask
+    from app.core.permissions import get_current_user
+    from app.models import AgentScenario
+    from app.services.ai.scenario import scenario_service
 
     scenario = await AgentScenario.objects.get(id=int(id))
     if scenario is None:
         return {"error": f"Сценарий {id} не найден"}
 
-    affected = await AgentTask.objects.filter(agent_scenario_id=scenario.id).count()
-    deleted = await AgentScenario.objects.delete(id=scenario.id)
-    if not deleted:
+    actor = get_current_user()
+    actor_id = getattr(actor, "id", None) if actor is not None else None
+    result = await scenario_service.delete_scenario_safely(
+        scenario.id,
+        tenant_id=scenario.tenant_id,
+        actor_user_id=actor_id if isinstance(actor_id, int) else None,
+    )
+    if not result.get("deleted"):
         return {"error": f"Не удалось удалить сценарий {id}"}
     return {
         "status": "deleted",
         "id": scenario.id,
         "name": scenario.name,
-        "tasks_left_without_scenario": affected,
+        "tasks_paused": result["total_paused"],
+        "tasks_left_without_scenario": result["paused_tasks"] + result["detached_legacy_tasks"],
     }

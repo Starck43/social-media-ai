@@ -338,32 +338,33 @@ async def test_agent_tools_models_match_create_update_clone_and_prompts():
                 match = await tools.scenario_match(goal="разбор срочных писем", task_type="mail")
                 assert any(m["id"] == mail_id for m in match["matches"])
 
-                # scenario_update allows new fields and blocks removed fields
+                # scenario_update allows new fields, blocks removed fields, and locks task_type after creation
                 blocked = await tools.scenario_update(mail_id, {"max_tokens": 500})
                 assert "max_tokens" in blocked["error"]
+                immutable = await tools.scenario_update(mail_id, {"task_type": "documents"})
+                assert "нельзя изменить" in immutable["error"].lower()
                 upd = await tools.scenario_update(
                     mail_id,
                     {
-                        "task_type": "documents",
                         "thinking_effort": "low",
                         "include_media": True,
                         "llm_model_id": text_m.id,
                     },
                 )
                 assert upd["status"] == "updated"
-                assert upd["scenario"]["task_type"] == "documents"
+                assert upd["scenario"]["task_type"] == "mail"
                 assert upd["scenario"]["thinking_effort"] == "low"
                 assert upd["scenario"]["llm_model_id"] == vision_m.id  # substituted for media
 
-                # scenario_clone preserves task_type and thinking_effort
-                cloned = await tools.scenario_clone(mail_id, _name("cloned-doc"), {})
+                # scenario_clone allows overriding task_type on the NEW copy while keeping original intact
+                cloned = await tools.scenario_clone(mail_id, _name("cloned-doc"), {"task_type": "documents"})
                 assert cloned["status"] == "cloned"
                 created_ids.append(cloned["scenario"]["id"])
                 assert cloned["scenario"]["task_type"] == "documents"
                 assert cloned["scenario"]["thinking_effort"] == "low"
 
                 listed = await tools.scenario_list(task_type="documents")
-                assert any(s["id"] == mail_id for s in listed)
+                assert any(s["id"] == cloned["scenario"]["id"] for s in listed)
     finally:
         with operator_permission_scope(), tenant_scope(bypass=True):
             for sid in created_ids:
@@ -493,14 +494,37 @@ async def test_web_flat_grouping_usage_panel_duplicate_and_task_prefill(monkeypa
             detail_closed = await client.get(f"/scenarios/{sc_social_id}")
             assert 'id="scenario-usage-panel"' not in detail_closed.text
 
-            # 4. Duplicate saved scenario creates a copy in same workspace
+            # 4. Duplicate saved scenario opens unsaved draft (no DB row until submitted)
             csrf = CSRF_RE.search(detail_closed.text).group(1)
             dup_resp = await client.post(f"/scenarios/{sc_mail_id}/duplicate", data={"_csrf": csrf})
             assert dup_resp.status_code == 200
-            assert "копия" in dup_resp.text.lower()
+            assert f"{sc_mail.name} (копия 1)" in dup_resp.text
+            assert "data-duplicate-draft-banner" in dup_resp.text
+            with tenant_scope(owner_tid), permission_scope(owner, member_grants=workspace_grants("owner")):
+                assert (
+                    await AgentScenario.objects.filter(tenant_id=owner_tid, name=f"{sc_mail.name} (копия 1)").first()
+                    is None
+                )
+
+            # Saving the draft creates the numbered copy in same workspace
+            draft_csrf = CSRF_RE.search(dup_resp.text).group(1)
+            save_copy = await client.post(
+                "/scenarios/new",
+                data={
+                    "_csrf": draft_csrf,
+                    "name": f"{sc_mail.name} (копия 1)",
+                    "description": sc_mail.description or "",
+                    "task_type": "mail",
+                    "thinking_effort": "high",
+                    "include_media_present": "1",
+                    "is_active": "on",
+                    "base_prompt": "Разбор VIP писем",
+                },
+            )
+            assert save_copy.status_code == 200
             with tenant_scope(owner_tid), permission_scope(owner, member_grants=workspace_grants("owner")):
                 copy_row = await AgentScenario.objects.filter(
-                    tenant_id=owner_tid, name=f"{sc_mail.name} (копия)"
+                    tenant_id=owner_tid, name=f"{sc_mail.name} (копия 1)"
                 ).first()
                 assert copy_row is not None
                 clone_id = copy_row.id

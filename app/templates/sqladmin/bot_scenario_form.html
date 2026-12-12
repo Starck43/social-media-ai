@@ -292,6 +292,20 @@
         // Flag to prevent auto-adding configs on initial load
         window.isInitialLoad = true;
 
+        // Lock task_type select on edit (immutable after creation)
+        {% if form_type == 'edit' %}
+        document.addEventListener("DOMContentLoaded", function () {
+            const ttSelect = document.querySelector('select[name="task_type"]');
+            if (ttSelect) {
+                ttSelect.disabled = true;
+                const note = document.createElement("small");
+                note.className = "form-hint text-muted d-block mt-1";
+                note.textContent = "Тип задачи фиксируется при создании и не может быть изменён.";
+                ttSelect.insertAdjacentElement("afterend", note);
+            }
+        });
+        {% endif %}
+
         // Load preset
         function loadPreset(presetName) {
             const preset = presets[presetName]

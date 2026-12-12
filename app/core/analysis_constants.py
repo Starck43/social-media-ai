@@ -1,142 +1,79 @@
 """
-Common constants and default parameters for AI analysis.
-Shared across all scenarios to ensure consistency.
+Active default parameters for AI analysis contracts (`JSONSchemaBuilder` + `relevance_filter`).
+
+Trimmed in P22-T68: decorative/unused keys removed so every default here maps to a real
+runtime contract field or UI visual control.
 """
 
 from app.types import SentimentLabel
 
-# Default parameters injected into all scenarios
+# Active scenario-level defaults (read by `AIAnalyzer` relevance gate).
 DEFAULT_ANALYSIS_PARAMS = {
-    "language": "ru",
     "min_confidence": 0.6,
-    "max_samples": 100,
 }
 
-# Sentiment analysis defaults
+# Practical Russian business topic presets shown in visual topic picker.
+BUSINESS_TOPIC_PRESETS: tuple[str, ...] = (
+    "Продукт",
+    "Сервис и поддержка",
+    "Цены и акции",
+    "Конкуренты",
+    "События и мероприятия",
+    "Технологии",
+    "Репутация",
+    "Обратная связь",
+)
+
 SENTIMENT_DEFAULTS = {
     "categories": [label.display_name for label in SentimentLabel],
-    "detect_sarcasm": False,
-    "emotion_analysis": True,
-    "confidence_threshold": 0.7,
 }
 
-# Trend detection defaults
 TRENDS_DEFAULTS = {
-    "trend_types": ["Восходящий тренд", "Нисходящий тренд", "Стабильный", "Вирусный"],
-    "min_mentions": 5,
-    "time_window_hours": 24,
-    "track_growth": True,
-    "compare_periods": False,
-    "top_trends_limit": 10,
+    "momentum_levels": ["Восходящий", "Стабильный", "Нисходящий"],
 }
 
-# Engagement analysis defaults
 ENGAGEMENT_DEFAULTS = {
-    "levels": ["Высокий", "Средний", "Низкий"],  # engagement_level options
-    "metrics": ["likes", "comments", "shares", "views"],
-    "calculate_rate": True,
-    "detect_viral": True,
-    "viral_threshold": 1000,
-    "engagement_score_weights": {
-        "likes": 1.0,
-        "comments": 2.0,
-        "shares": 3.0,
-        "views": 0.1,
-    },
+    "levels": ["Высокий", "Средний", "Низкий"],
 }
 
-# Keywords extraction defaults
 KEYWORDS_DEFAULTS = {
-    "entity_types": ["Персоны", "Организации", "Места", "Продукты", "События"],
-    "min_frequency": 3,
-    "exclude_common_words": True,
-    "extract_entities": False,
-    "max_keywords": 20,
+    "max_keywords": 15,
+    "entity_types": ["person", "organization", "product", "location"],
 }
 
-# Topics identification defaults
 TOPICS_DEFAULTS = {
-    "categories": [
-        "Политика",
-        "Экономика", 
-        "Технологии",
-        "Общество",
-        "Культура",
-        "Спорт",
-        "Развлечения",
-        "Наука",
-        "Образование",
-        "Здоровье",
-        "Экология",
-        "Другое"
-    ],
+    "categories": list(BUSINESS_TOPIC_PRESETS),
     "max_topics": 5,
-    "min_topic_weight": 0.1,
-    "identify_emerging": True,
 }
 
-# Toxicity detection defaults
 TOXICITY_DEFAULTS = {
     "categories": ["Чистый", "Слегка токсичный", "Умеренно токсичный", "Очень токсичный"],
-    "threshold": 0.7,
-    "detect_harassment": True,
-    "detect_hate_speech": True,
-    "detect_threats": True,
-    "detect_profanity": False,
-    "auto_moderate": False,
 }
 
-# Demographics analysis defaults
 DEMOGRAPHICS_DEFAULTS = {
-    "analyze_age_groups": True,
-    "analyze_locations": True,
-    "analyze_interests": True,
+    "max_locations": 5,
 }
 
-# Viral detection defaults
 VIRAL_DETECTION_DEFAULTS = {
-    "potential_levels": ["Высокий", "Средний", "Низкий"],  # viral potential categories
-    "viral_threshold": 10000,
-    "growth_rate_threshold": 2.0,
-    "time_window_hours": 24,
-    "track_velocity": True,
+    "potential_levels": ["Высокий", "Средний", "Низкий"],
 }
 
-# Influencer activity defaults
-INFLUENCER_ACTIVITY_DEFAULTS = {
-    "min_followers": 1000,
-    "track_engagement_rate": True,
-    "analyze_content_themes": True,
-}
+INFLUENCER_ACTIVITY_DEFAULTS: dict = {}
 
-# Competitor tracking defaults
 COMPETITOR_TRACKING_DEFAULTS = {
-    "competitor_list": [],
-    "track_content_strategy": True,
-    "compare_metrics": True,
+    "threat_levels": ["Низкий", "Средний", "Высокий"],
 }
 
-# Customer intent defaults
 CUSTOMER_INTENT_DEFAULTS = {
-    "intent_types": ["purchase", "inquiry", "complaint", "feedback"],
-    "confidence_threshold": 0.7,
+    "intent_types": ["Покупка", "Вопрос", "Жалоба", "Отзыв", "Рекомендация"],
 }
 
-# Brand mentions defaults
-BRAND_MENTIONS_DEFAULTS = {
-    "brand_names": [],
-    "track_sentiment": True,
-    "track_reach": True,
-}
+BRAND_MENTIONS_DEFAULTS: dict = {}
 
-# Hashtag analysis defaults
 HASHTAG_ANALYSIS_DEFAULTS = {
-    "min_mentions": 5,
-    "track_trending": True,
-    "analyze_related": True,
+    "max_hashtags": 10,
 }
 
-# Map AnalysisType.db_value → defaults dict name
 _DEFAULTS_SECTION_MAP = {
     "sentiment": "SENTIMENT_DEFAULTS",
     "trends": "TRENDS_DEFAULTS",
@@ -170,39 +107,25 @@ ANALYSIS_TYPE_DEFAULTS = _build_analysis_type_defaults()
 
 
 def get_analysis_defaults(analysis_type: str) -> dict:
-    """Get default parameters for specific analysis type."""
+    """Get active default contract parameters for one analysis type."""
     return ANALYSIS_TYPE_DEFAULTS.get(analysis_type, {})
 
 
 def merge_with_defaults(analysis_types: list[str], scope: dict) -> dict:
-    """
-    Merge scope parameters with defaults for selected analysis types.
-    
-    Args:
-        analysis_types: List of analysis types to apply
-        scope: User-defined scope parameters
-    
-    Returns:
-        Complete configuration with defaults applied
-    """
+    """Merge scenario scope parameters with active defaults for selected analysis types."""
     config = {**DEFAULT_ANALYSIS_PARAMS}
-    
+
     for analysis_type in analysis_types:
         defaults = get_analysis_defaults(analysis_type)
-        
-        # Support both old format (type_config) and new format (type)
-        # New format (без _config): 'sentiment': {...}
-        # Old format (с _config): 'sentiment_config': {...}
         user_config = scope.get(analysis_type, scope.get(f"{analysis_type}_config", {}))
-        
-        # Store in new format (без _config)
-        config[analysis_type] = {**defaults, **user_config}
-    
-    # Add custom variables from scope (не являющиеся analysis configs)
+        if isinstance(user_config, dict):
+            config[analysis_type] = {**defaults, **user_config}
+        else:
+            config[analysis_type] = dict(defaults)
+
     for key, value in scope.items():
-        # Skip analysis type configs (both formats)
-        is_analysis_config = key in analysis_types or key.endswith('_config')
+        is_analysis_config = key in analysis_types or key.endswith("_config")
         if not is_analysis_config:
             config[key] = value
-    
+
     return config

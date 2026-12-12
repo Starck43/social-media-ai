@@ -56,6 +56,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P22-T26](docs/tasks/p22-t26.md) Priority rules: sender standing and deadline pressure — **TODO** · unassigned · — · `P2` · `C3`
 - [P22-T42](docs/tasks/p22-t42.md) Task action menu icons and scenario-aware quick action — **IN_PROGRESS** · OpenCode · `opencode resume ses_db50d9555ffecYYrjFbW31rN1q` · `P3` · `C2`
 - [P22-T69](docs/tasks/p22-t69.md) Scenario-driven triage classification: batched, cost-capped, fallback-safe — **TODO** · unassigned · — · `P2` · `C3`
+- [P22-T70](docs/tasks/p22-t70.md) Scenario-to-task controlled sync (Variant A), task methodology sidebar, inline revision editing & revision rollback — **TODO** · unassigned · [471fea67](conversation://471fea67-1409-4e95-a9a7-d30ac993fc09) · `P2` · `C4`
 
 Registered tooling follow-ups (not phase work; repo-level hygiene):
 

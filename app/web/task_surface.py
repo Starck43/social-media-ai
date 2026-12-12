@@ -2196,10 +2196,6 @@ async def task_hub_save_methodology(request: Request, task_id: int = Path(gt=0))
         add_flash(request, "error", str(err))
         return _task_redirect(task_id, embedded=embedded, edit=True)
 
-    # The sidebar edits the main prompt; retain prompts it does not expose.
-    draft.media_overrides = dict(pinned_snap.get("media_overrides") or {})
-    draft.summary_prompt = pinned_snap.get("summary_prompt")
-
     sync_raw_ids = form.getlist("sync_task_ids") if hasattr(form, "getlist") else []
     sync_task_ids = [int(str(v).strip()) for v in sync_raw_ids if str(v).strip().isdigit() and int(str(v).strip()) > 0]
 

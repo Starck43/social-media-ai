@@ -422,6 +422,12 @@ async def test_variant_a_sync_drift_override_and_non_destructive_rollback(monkey
                 live_before_override = await AgentScenario.objects.get(id=sc.id)
                 assert live_before_override.summary_prompt == "Сохраняемый сводный промпт."
                 assert live_before_override.media_overrides == {"image": "Сохраняемый промпт изображения."}
+                await AgentScenario.objects.update_by_id(
+                    sc.id,
+                    summary_prompt="Новый скрытый промпт исходного сценария.",
+                    media_overrides={"image": "Новый скрытый промпт изображения."},
+                    max_tokens=2222,
+                )
 
             # 3. AC3: Task-local override -> badge shown, live scenario untouched -> Save as new scenario
             t_csrf2 = CSRF_RE.search(sync_one.text).group(1)
@@ -525,6 +531,12 @@ async def test_variant_a_sync_drift_override_and_non_destructive_rollback(monkey
                 ).first()
                 assert promoted is not None
                 created_scenario_ids.append(promoted.id)
+                await AgentScenario.objects.update_by_id(
+                    promoted.id,
+                    summary_prompt="Актуальный сводный промпт общего сценария.",
+                    media_overrides={"image": "Актуальный промпт изображения общего сценария."},
+                    max_tokens=3333,
+                )
 
             # Owner update_scenario save_mode updates live scenario + task revision
             t_csrf6 = CSRF_RE.search(promote_resp.text).group(1)
@@ -550,6 +562,17 @@ async def test_variant_a_sync_drift_override_and_non_destructive_rollback(monkey
                 reloaded_promoted = await AgentScenario.objects.get(id=promoted.id)
                 assert reloaded_promoted.base_prompt == "Обновлённый из задачи общий промпт."
                 assert reloaded_promoted.thinking_effort == "low"
+                assert reloaded_promoted.summary_prompt == "Актуальный сводный промпт общего сценария."
+                assert reloaded_promoted.media_overrides == {"image": "Актуальный промпт изображения общего сценария."}
+                assert reloaded_promoted.max_tokens == 3333
+                async with async_session_maker() as session:
+                    stored = await execution_plan_service._revision(session, await session.get(Task, t1.id))
+                    updated_snapshot = json.loads(decrypt_pii(stored.definition_encrypted))["methodology"]["scenarios"][
+                        str(promoted.id)
+                    ]
+                assert updated_snapshot["summary_prompt"] == reloaded_promoted.summary_prompt
+                assert updated_snapshot["media_overrides"] == reloaded_promoted.media_overrides
+                assert updated_snapshot["max_tokens"] == 3333
 
             # 5. AC5: Agent tools parity
             work_task_tools.register_work_task_tools()
@@ -628,3 +651,110 @@ async def test_variant_a_sync_drift_override_and_non_destructive_rollback(monkey
                     await session.execute(LLMCatalog.__table__.delete().where(LLMCatalog.id == cid))
         await _drop(member, owner_tid)
         await _drop(owner, owner_tid)
+
+
+@pytest.mark.tenancy
+@pytest.mark.asyncio
+async def test_rollback_realigns_changed_schedule_and_preserves_same_schedule(monkeypatch):
+    from app.api.v2 import tasks as tasks_v2
+    from app.services.execution_plan_contracts import ExecutionPlanError
+    from app.services.planner.canonical_tasks import task_service
+    from app.services.task_run_triggers import _next_occurrence, task_trigger_service
+
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
+    owner = tenant_id = task_id = None
+    try:
+        async with await _client() as client:
+            owner, tenant_id = await _register(client, "T70Schedule")
+        plan = {
+            "version": 1,
+            "steps": [{"name": "read", "operation": "messages.read_connected"}],
+            "bindings": [],
+            "trigger": {"type": "schedule", "cron": "0 9 * * *", "timezone": "UTC"},
+        }
+        with tenant_scope(tenant_id), permission_scope(owner, member_grants=workspace_grants("owner")):
+            task = await tasks_v2.create_task(WorkTaskCreate(title="Schedule rollback T70"))
+            task_id = task.id
+            first = await execution_plan_service.publish(task_id, task.version, json.dumps(plan), require_runnable=True)
+            armed = await task_trigger_service.configure(
+                task_id, revision=first.revision, expected_version=first.task_version, enabled=True
+            )
+            changed_plan = {**plan, "trigger": {"type": "schedule", "cron": "13 7 * * 2", "timezone": "Asia/Tokyo"}}
+            second = await execution_plan_service.publish(
+                task_id, armed.task_version, json.dumps(changed_plan), require_runnable=True
+            )
+            changed = await task_trigger_service.configure(
+                task_id, revision=second.revision, expected_version=second.task_version, enabled=True
+            )
+            before = datetime.now(timezone.utc)
+            restored = await execution_plan_service.rollback_revision(
+                task_id, first.revision, expected_version=changed.task_version
+            )
+            after = datetime.now(timezone.utc)
+            async with async_session_maker() as session:
+                trigger = await session.scalar(select(TaskTrigger).where(TaskTrigger.task_id == task_id))
+                assert trigger.revision == restored["revision"]
+                assert (trigger.cron_expression, trigger.timezone_name) == ("0 9 * * *", "UTC")
+                restored_due = trigger.next_due_at
+                assert restored_due != changed.next_due_at
+                assert restored_due in {
+                    _next_occurrence("0 9 * * *", "UTC", before),
+                    _next_occurrence("0 9 * * *", "UTC", after),
+                }
+            same = await execution_plan_service.rollback_revision(
+                task_id, first.revision, expected_version=restored["task_version"]
+            )
+            async with async_session_maker() as session:
+                trigger = await session.scalar(select(TaskTrigger).where(TaskTrigger.task_id == task_id))
+                assert trigger.revision == same["revision"]
+                assert trigger.next_due_at == restored_due  # Same cadence must not postpone an occurrence.
+
+            # Changed schedules obey the same deadline refusal as explicit arming.
+            async with async_session_maker() as session, session.begin():
+                row = await session.get(Task, task_id)
+                row.due_at = datetime.now(timezone.utc) + timedelta(seconds=1)
+            with pytest.raises(ExecutionPlanError, match="schedule_deadline_elapsed"):
+                await execution_plan_service.rollback_revision(task_id, second.revision)
+            assert (await execution_plan_service.get_reference(task_id)).revision == same["revision"]
+            async with async_session_maker() as session, session.begin():
+                row = await session.get(Task, task_id)
+                row.due_at = None
+
+        # A real scheduler scan consumes only the restored occurrence. No worker
+        # or provider is run; the empty connected-account read is merely queued.
+        with tenant_scope(tenant_id):
+            assert await task_trigger_service.tick(tenant_id, restored_due) == {"due": 1, "enqueued": 1, "failed": 0}
+            assert await task_trigger_service.tick(tenant_id, restored_due) == {"due": 0, "enqueued": 0, "failed": 0}
+        with tenant_scope(tenant_id), permission_scope(owner, member_grants=workspace_grants("owner")):
+            async with async_session_maker() as session:
+                runs = list((await session.scalars(select(TaskRun).where(TaskRun.task_id == task_id))).all())
+                assert len(runs) == 1
+                assert runs[0].revision == same["revision"]
+                assert runs[0].occurrence_at == restored_due
+                trigger = await session.scalar(select(TaskTrigger).where(TaskTrigger.task_id == task_id))
+                assert trigger.next_due_at == _next_occurrence("0 9 * * *", "UTC", restored_due)
+
+            # Restoring a scheduled revision must align a disabled cursor without
+            # enabling it after a one-off plan or an explicit pause of scheduling.
+            current = await task_service.get(task_id)
+            once = await execution_plan_service.publish(
+                task_id, current.version, json.dumps({**plan, "trigger": {"type": "once"}})
+            )
+            disabled = await task_trigger_service.configure(
+                task_id, revision=once.revision, expected_version=once.task_version, enabled=False
+            )
+            final = await execution_plan_service.rollback_revision(
+                task_id, first.revision, expected_version=disabled.task_version
+            )
+            async with async_session_maker() as session:
+                trigger = await session.scalar(select(TaskTrigger).where(TaskTrigger.task_id == task_id))
+                assert trigger.revision == final["revision"]
+                assert trigger.enabled is False
+                assert trigger.next_due_at is None
+                assert (trigger.cron_expression, trigger.timezone_name) == ("0 9 * * *", "UTC")
+    finally:
+        with operator_permission_scope(), tenant_scope(bypass=True):
+            if task_id is not None:
+                async with async_session_maker() as session, session.begin():
+                    await session.execute(Task.__table__.delete().where(Task.id == task_id))
+        await _drop(owner, tenant_id)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import or_, select
@@ -875,19 +876,24 @@ class ExecutionPlanService:
         )
         if trigger is None:
             return
+        previous_schedule = (trigger.cron_expression, trigger.timezone_name)
+        trigger.revision = new_revision
         if plan.trigger.type == "schedule":
-            if trigger.revision == old_revision or trigger.enabled:
-                trigger.revision = new_revision
-                if plan.trigger.cron:
-                    trigger.cron_expression = plan.trigger.cron
-                if plan.trigger.timezone:
-                    trigger.timezone_name = plan.trigger.timezone
-                if principal_id is not None:
-                    trigger.principal_id = principal_id
-        elif trigger.enabled:
+            trigger.cron_expression = plan.trigger.cron
+            trigger.timezone_name = plan.trigger.timezone
+            if principal_id is not None:
+                trigger.principal_id = principal_id
+            if trigger.enabled and previous_schedule != (plan.trigger.cron, plan.trigger.timezone):
+                from app.services.task_run_triggers import _next_occurrence, schedule_cutoff
+
+                due = _next_occurrence(plan.trigger.cron, plan.trigger.timezone, datetime.now(timezone.utc))
+                cutoff = schedule_cutoff(task)
+                if cutoff is not None and due > cutoff:
+                    raise ExecutionPlanError("schedule_deadline_elapsed")
+                trigger.next_due_at = due
+        else:
             trigger.enabled = False
             trigger.next_due_at = None
-            trigger.revision = new_revision
 
     @with_db_session
     async def sync_scenario_to_tasks(
@@ -1217,8 +1223,15 @@ class ExecutionPlanService:
         if not eligible:
             raise ExecutionPlanError(reason_code or "model_not_accessible_to_payer")
 
-        # Token limits are not editable in the methodology sidebar.
-        draft.max_tokens = live_scenario.max_tokens if save_mode == "update_scenario" else old_snap.get("max_tokens")
+        # Hidden settings belong to the chosen edit target, not the stale sidebar.
+        if save_mode == "update_scenario":
+            draft.max_tokens = live_scenario.max_tokens
+            draft.media_overrides = dict(live_scenario.media_overrides or {})
+            draft.summary_prompt = live_scenario.summary_prompt
+        else:
+            draft.max_tokens = old_snap.get("max_tokens")
+            draft.media_overrides = dict(old_snap.get("media_overrides") or {})
+            draft.summary_prompt = old_snap.get("summary_prompt")
         new_snapshot = methodology_snapshot_from_draft(
             draft,
             scenario_id=scenario_id,

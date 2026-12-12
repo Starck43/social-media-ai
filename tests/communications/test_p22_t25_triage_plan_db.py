@@ -50,6 +50,7 @@ from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.task_chat import _latest_definition
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_correspondence import visible_triage_results
+from app.services.task_run_triggers import task_trigger_service
 from app.services.workspace.task_queries import task_page
 from tests.jobs.test_p22_t03_execution_plan_db import _connection
 from tests.shared.execution_plan_payloads import mail_plan
@@ -593,7 +594,14 @@ async def test_t68_safe_delete_drops_triage_step_and_pauses_task(workspace, monk
 
     with workspace.scope():
         task = await api.create_task(WorkTaskCreate(title="Почтовый триаж с удаляемым сценарием"))
-        await api.publish_plan(PlanPublication(plan=triage_plan, expected_version=task.version), task.id)
+        published = await api.publish_plan(PlanPublication(plan=triage_plan, expected_version=task.version), task.id)
+        # Publishing stores the revision; only arming creates the TaskTrigger row.
+        await task_trigger_service.configure(
+            task.id,
+            revision=published.revision,
+            expected_version=published.task_version,
+            enabled=True,
+        )
         del_result = await scenario_service.delete_scenario_safely(
             scenario_id,
             tenant_id=workspace.tenants[0].id,

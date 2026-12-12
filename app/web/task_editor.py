@@ -23,7 +23,7 @@ from app.services.social.telegram_grant_access import source_grant_selection
 from app.services.social.vk_access import parse_vk_selection
 from app.services.social.vk_connections import VKConnectionDenied, connection_catalog
 from app.services.task_execution_plans import execution_plan_service
-from app.services.task_parameters import parse_collection_parameters
+from app.services.task_parameters import parse_collection_parameters, parse_step_parameters
 from app.services.task_run_triggers import task_trigger_service
 from app.tasks.cron import cron_to_human
 from app.types import ActionType, SourceType
@@ -896,16 +896,19 @@ def _decode_editor_plan(stored) -> dict:
             {"name": "group", "operation": "messages.group_by_sender", "inputs": {"messages": ["read"]}},
         ]
         triage_scenario_id = ""
+        triage_params_obj = None
         if len(steps) == 3:
             triage_scenario_id = steps[2].scenario_id
-            expected_steps.append(
-                {
-                    "name": "triage",
-                    "operation": "messages.triage",
-                    "inputs": {"threads": ["group"]},
-                    "scenario_id": triage_scenario_id,
-                }
-            )
+            triage_step_expected = {
+                "name": "triage",
+                "operation": "messages.triage",
+                "inputs": {"threads": ["group"]},
+                "scenario_id": triage_scenario_id,
+            }
+            if steps[2].parameters:
+                triage_step_expected["parameters"] = dict(steps[2].parameters)
+            expected_steps.append(triage_step_expected)
+            triage_params_obj = parse_step_parameters("messages.triage", steps[2].parameters)
         expected = parse_execution_plan(
             json.dumps(
                 {
@@ -922,6 +925,10 @@ def _decode_editor_plan(stored) -> dict:
             values["scenario_id"] = triage_scenario_id
             values["mail_scenario_id"] = str(triage_scenario_id)
             values["pay_with_own_account"] = "yes" if plan.pay_with_own_account else ""
+            if triage_params_obj is not None:
+                values["mail_allow_paid_model"] = "yes" if triage_params_obj.paid_classification_enabled() else ""
+                values["mail_max_paid_calls"] = str(triage_params_obj.max_paid_calls)
+                values["mail_batch_size"] = str(triage_params_obj.batch_size)
         return values
     sequences = [
         ["social.collect"],
@@ -1154,25 +1161,45 @@ async def mail_plan(session, identity, form):
         if "mail_scenario_id" in form
         else str(form.get("scenario_id", "") or "").strip()
     )
+    paid_triage_approved = False
     if raw_scenario:
         if not raw_scenario.isdigit() or int(raw_scenario) <= 0:
             raise ExecutionPlanError("invalid_scenario_binding")
-        steps.append(
-            {
-                "name": "triage",
-                "operation": "messages.triage",
-                "inputs": {"threads": ["group"]},
-                "scenario_id": int(raw_scenario),
+        triage_step: dict = {
+            "name": "triage",
+            "operation": "messages.triage",
+            "inputs": {"threads": ["group"]},
+            "scenario_id": int(raw_scenario),
+        }
+        allow_paid_raw = str(form.get("mail_allow_paid_model", "") or "").strip().lower()
+        allow_paid_checked = allow_paid_raw in {"1", "true", "yes", "on"}
+        raw_max_calls = str(form.get("mail_max_paid_calls", "") or "").strip()
+        raw_batch_size = str(form.get("mail_batch_size", "") or "").strip()
+        if allow_paid_checked:
+            if not raw_max_calls.isdigit() or int(raw_max_calls) <= 0:
+                raise ExecutionPlanError("invalid_triage_paid_cap")
+            triage_params_raw: dict = {
+                "allow_paid_model": True,
+                "max_paid_calls": int(raw_max_calls),
             }
-        )
+            if raw_batch_size:
+                if not raw_batch_size.isdigit():
+                    raise ExecutionPlanError("invalid_triage_paid_cap")
+                triage_params_raw["batch_size"] = int(raw_batch_size)
+            validated_triage = parse_step_parameters("messages.triage", triage_params_raw)
+            triage_step["parameters"] = {
+                "allow_paid_model": validated_triage.allow_paid_model,
+                "max_paid_calls": validated_triage.max_paid_calls,
+                "batch_size": validated_triage.batch_size,
+            }
+            paid_triage_approved = validated_triage.paid_classification_enabled()
+        steps.append(triage_step)
     plan_payload = {
         "bindings": [],
         "steps": steps,
         "trigger": editor_trigger(form),
     }
-    if raw_scenario:
-        # Operation(..., llm=True) currently requires pay_with_own_account=True at admission;
-        # paid-spend authorization review belongs to P22-T69 (P22-T25 makes no paid model calls).
+    if paid_triage_approved:
         plan_payload["pay_with_own_account"] = True
     return plan_payload, [{"name": "Переписка из всех подключённых аккаунтов"}]
 

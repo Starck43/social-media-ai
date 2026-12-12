@@ -17,7 +17,6 @@ from app.core.pii import encrypt_pii
 from app.core.tenant_context import current_tenant_id, is_bypass
 from app.models import Job, User
 from app.models.planner import Task, TaskRun, TaskTrigger
-from app.services.execution_plan_contracts import OPERATIONS
 from app.services.planner.canonical_tasks import task_service
 from app.services.task_execution_plans import execution_plan_service
 from app.types import ActionType
@@ -133,13 +132,10 @@ async def authorize_task_run(session, task_id: int, *, lock: bool = False, membe
 
 
 def validate_admissible_plan(plan):
+    from app.services.task_parameters import plan_requires_paid_model
     from app.services.task_run_worker import validate_runtime_plan
 
-    if (
-        any(OPERATIONS[step.operation].llm for step in plan.steps)
-        and not plan.dry_run
-        and not plan.pay_with_own_account
-    ):
+    if plan_requires_paid_model(plan) and not plan.dry_run and not plan.pay_with_own_account:
         raise TaskRunAdmissionError("payer_unavailable")
     validate_runtime_plan(plan)
 
@@ -534,6 +530,12 @@ class TaskRunService:
                     "scenario_id": triage["scenario_id"],
                     "counts_by_category": triage["counts_by_category"],
                     "total": len(triage["items"]),
+                    "batch_size": triage.get("batch_size"),
+                    "max_paid_calls": triage.get("max_paid_calls", 0),
+                    "planned_threads": triage.get("planned_threads", 0),
+                    "planned_calls": triage.get("planned_calls", 0),
+                    "actual_calls": triage.get("actual_calls", 0),
+                    "dry_run": bool(triage.get("dry_run", False)),
                     "persisted_body_cache": False,
                     "indexed_body": False,
                 }

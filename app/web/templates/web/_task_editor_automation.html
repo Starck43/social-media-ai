@@ -132,7 +132,21 @@
             {% endfor %}
         </select>
     </label>
-    <p class="task-editor-meta">При выборе сценария задача добавит шаг триажа переписки по важности; без сценария сохранится группировка по отправителям.</p>
+    <p class="task-editor-meta">При выборе сценария задача добавит шаг триажа переписки по важности; по умолчанию классификация бесплатная (детерминированный базовый уровень).</p>
+    <div class="task-editor-block" data-mail-paid-triage-box>
+        <label class="task-editor-check">
+            <input type="checkbox" name="mail_allow_paid_model" value="yes" {% if values.get('mail_allow_paid_model') %}checked{% endif %}>
+            <span>Разрешить платные батч-вызовы модели по сценарию (с лимитом вызовов)</span>
+        </label>
+        <div class="task-editor-inline-fields">
+            <label class="task-editor-label" for="mail-max-paid-calls">Лимит платных вызовов за запуск (0–20)
+                <input id="mail-max-paid-calls" class="ui-control task-editor-input" type="number" name="mail_max_paid_calls" min="0" max="20" value="{{ values.get('mail_max_paid_calls', '0') }}">
+            </label>
+            <label class="task-editor-label" for="mail-batch-size">Диалогов в одном батче (1–20)
+                <input id="mail-batch-size" class="ui-control task-editor-input" type="number" name="mail_batch_size" min="1" max="20" value="{{ values.get('mail_batch_size', '15') }}">
+            </label>
+        </div>
+    </div>
     <footer class="task-editor-footer task-editor-footer--split">
         {{ back_step("type") }}
         <button class="ui-button ui-button-primary" type="submit" name="intent" value="publish">Сохранить</button>

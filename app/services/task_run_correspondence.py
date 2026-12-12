@@ -262,17 +262,32 @@ async def read_connected(session, context, step, inputs, resources):
 MAX_TRIAGE_THREADS = 200
 
 
-def build_scenario_triage_callable(scenario, *, context):
-    """Seam for optional scenario-backed triage classification.
+def build_scenario_triage_callable(
+    scenario,
+    *,
+    context,
+    outcome: dict | None = None,
+    error: Exception | None = None,
+    enabled: bool = False,
+):
+    """Build a sync ``triage_thread_record`` model_callable bound to one batched scenario result (P22-T69).
 
-    Per owner decision (2026-12-12, docs/tasks/p22-t25.md), in P22-T25 the pinned
-    scenario is the explicit opt-in and version pin for ``messages.triage`` while
-    classification remains on the accepted P20-T09 deterministic metadata-first
-    baseline (zero paid LLM calls). Batched scenario-driven classification with a
-    hard batch/cost cap is deferred to P22-T69.
+    Returns ``None`` when paid batched classification is not enabled for the run,
+    preserving the zero-spend ``baseline_only`` path of P22-T25.
     """
-    _ = (scenario, context)
-    return None
+    _ = context
+    if not enabled and outcome is None and error is None:
+        return None
+    scenario_id = getattr(scenario, "id", None)
+
+    def _call(_model_input: dict) -> dict:
+        if error is not None:
+            raise error
+        if not isinstance(outcome, dict):
+            raise RuntimeError(f"scenario_model_unavailable:{scenario_id}")
+        return dict(outcome)
+
+    return _call
 
 
 async def triage_messages(session, context, step, inputs, resources):
@@ -423,13 +438,18 @@ async def triage_messages(session, context, step, inputs, resources):
                 ).all():
                     contacts_by_id[int(contact.id)] = contact.display_name_encrypted
 
-        allow_paid = (
-            bool(parameters.allow_paid_model)
-            and not bool(context.plan.dry_run)
-            and bool(context.plan.pay_with_own_account)
+        from app.services.billing.errors import is_personal_billing_block
+        from app.services.communications.triage_scenario_adapter import (
+            invoke_batched_scenario_triage,
+            plan_triage_batches,
+            resolve_scenario_preferred_model,
         )
-        model_callable = build_scenario_triage_callable(scenario, context=context)
 
+        # Phase 1: deterministic pre-screen for every authorized non-revoked thread.
+        # Ineligible threads (user override, prompt-injection, local_only) never enter
+        # a paid LLM batch and never consume the paid call/thread cap.
+        prepared: list[dict] = []
+        eligible_entries: list[dict] = []
         for cid, tid in allowed_refs:
             thread = thread_rows.get((cid, tid))
             conn = conn_rows.get(cid)
@@ -446,19 +466,143 @@ async def triage_messages(session, context, step, inputs, resources):
                 if (can_view_contact and isinstance(thread.contact_id, int) and thread.contact_id > 0)
                 else None
             )
-            triage_res = triage_thread_record(
+            thread_messages = msgs_by_thread.get((cid, tid), ())
+            baseline_res = triage_thread_record(
                 thread,
                 tenant_id=context.tenant_id,
                 user_id=context.principal_id,
-                messages=msgs_by_thread.get((cid, tid), ()),
+                messages=thread_messages,
                 contact_display_name=contact_name,
                 connection=conn,
                 can_view_contact=can_view_contact,
                 transient_preview=None,
                 allow_transient_preview=False,
-                model_callable=model_callable,
-                allow_paid_model=allow_paid,
+                model_callable=None,
+                allow_paid_model=False,
                 override=override,
+            )
+            entry = {
+                "cid": cid,
+                "tid": tid,
+                "thread": thread,
+                "conn": conn,
+                "override": override,
+                "contact_name": contact_name,
+                "messages": thread_messages,
+                "baseline": baseline_res,
+            }
+            prepared.append(entry)
+            if (
+                override is None
+                and not baseline_res.prompt_injection_detected
+                and baseline_res.data_boundary != "local_only"
+            ):
+                eligible_entries.append(entry)
+
+        # Phase 2: plan bounded batches and execute at most approved_call_cap calls.
+        preferred_model = None
+        context_window_tokens = None
+        if parameters.paid_classification_enabled() and eligible_entries:
+            preferred_model = await resolve_scenario_preferred_model(scenario)
+            context_window_tokens = getattr(preferred_model, "context_window_tokens", None)
+
+        batch_plan = plan_triage_batches(
+            len(eligible_entries),
+            allow_paid_model=bool(parameters.allow_paid_model),
+            pay_with_own_account=bool(context.plan.pay_with_own_account),
+            dry_run=bool(context.plan.dry_run),
+            batch_size=int(parameters.batch_size),
+            max_paid_calls=int(parameters.max_paid_calls),
+            max_paid_threads=parameters.max_paid_threads,
+            context_window_tokens=context_window_tokens,
+        )
+
+        batched_outcomes: dict[int, dict] = {}
+        batched_errors: dict[int, Exception] = {}
+        budget_denied_tids: set[int] = set()
+        actual_calls = 0
+
+        if batch_plan.approved_call_cap > 0:
+            for extra in eligible_entries[batch_plan.planned_threads :]:
+                budget_denied_tids.add(int(extra["tid"]))
+
+        if batch_plan.will_spend and batch_plan.planned_threads > 0:
+            capped_entries = eligible_entries[: batch_plan.planned_threads]
+            step_size = batch_plan.effective_batch_size
+            billing_blocked = False
+            for start_idx in range(0, len(capped_entries), step_size):
+                chunk = capped_entries[start_idx : start_idx + step_size]
+                if billing_blocked or actual_calls >= batch_plan.approved_call_cap:
+                    for item in chunk:
+                        budget_denied_tids.add(int(item["tid"]))
+                    continue
+                payloads = [
+                    {
+                        "thread_id": item["baseline"].thread_id,
+                        "channel": item["baseline"].channel,
+                        "subject": item["baseline"].subject,
+                        "sender_label": item["baseline"].contact_display_name,
+                        "unread_count": item["baseline"].unread_count,
+                        "message_count": item["baseline"].message_count,
+                        "last_direction": item["baseline"].last_direction,
+                        "baseline_category": item["baseline"].category,
+                    }
+                    for item in chunk
+                ]
+                actual_calls += 1
+                try:
+                    batch_map = await invoke_batched_scenario_triage(
+                        scenario,
+                        payloads,
+                        context=context,
+                        preferred_model=preferred_model,
+                    )
+                    for item in chunk:
+                        tid_i = int(item["tid"])
+                        val = batch_map.get(tid_i)
+                        if isinstance(val, dict):
+                            batched_outcomes[tid_i] = val
+                        elif isinstance(val, Exception):
+                            batched_errors[tid_i] = val
+                        else:
+                            batched_errors[tid_i] = ValueError(f"triage_batch_missing_thread:{tid_i}")
+                except Exception as exc:  # noqa: BLE001 — accepted triage_thread_record fallback handles errors
+                    if is_personal_billing_block(exc):
+                        billing_blocked = True
+                        for item in chunk:
+                            budget_denied_tids.add(int(item["tid"]))
+                    else:
+                        for item in chunk:
+                            batched_errors[int(item["tid"])] = exc
+
+        # Phase 3: emit final per-thread results through accepted triage_thread_record guards.
+        paid_mode_active = bool(batch_plan.approved_call_cap > 0 and not context.plan.dry_run)
+        allow_paid_flag = bool(paid_mode_active and context.plan.pay_with_own_account)
+
+        for entry in prepared:
+            cid = entry["cid"]
+            tid = int(entry["tid"])
+            model_callable = build_scenario_triage_callable(
+                scenario,
+                context=context,
+                outcome=batched_outcomes.get(tid),
+                error=batched_errors.get(tid),
+                enabled=paid_mode_active,
+            )
+            triage_res = triage_thread_record(
+                entry["thread"],
+                tenant_id=context.tenant_id,
+                user_id=context.principal_id,
+                messages=entry["messages"],
+                contact_display_name=entry["contact_name"],
+                connection=entry["conn"],
+                can_view_contact=can_view_contact,
+                transient_preview=None,
+                allow_transient_preview=False,
+                model_callable=model_callable,
+                allow_paid_model=allow_paid_flag,
+                budget_allowed=tid not in budget_denied_tids,
+                override=entry["override"],
             )
             thread_ref = f"communication_thread:{triage_res.thread_id}"
             bounded_reason = str(triage_res.reason or "")[:240]
@@ -496,6 +640,19 @@ async def triage_messages(session, context, step, inputs, resources):
                     "url": f"/communications?thread_id={triage_res.thread_id}",
                 }
             )
+    else:
+        from app.services.communications.triage_scenario_adapter import plan_triage_batches
+
+        batch_plan = plan_triage_batches(
+            0,
+            allow_paid_model=bool(parameters.allow_paid_model),
+            pay_with_own_account=bool(context.plan.pay_with_own_account),
+            dry_run=bool(context.plan.dry_run),
+            batch_size=int(parameters.batch_size),
+            max_paid_calls=int(parameters.max_paid_calls),
+            max_paid_threads=parameters.max_paid_threads,
+        )
+        actual_calls = 0
 
     summary_artifact = {
         "kind": "triage_summary",
@@ -503,6 +660,12 @@ async def triage_messages(session, context, step, inputs, resources):
         "scenario_name": str(scenario.name or "")[:120],
         "total": len(output_rows),
         "counts_by_category": counts_by_category,
+        "batch_size": batch_plan.effective_batch_size,
+        "max_paid_calls": batch_plan.approved_call_cap,
+        "planned_threads": batch_plan.planned_threads,
+        "planned_calls": batch_plan.planned_calls,
+        "actual_calls": actual_calls,
+        "dry_run": bool(context.plan.dry_run),
         "persisted_body_cache": False,
         "indexed_body": False,
     }
@@ -538,6 +701,7 @@ async def visible_triage_results(session, run, identity):
     snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
     allowed = await permitted_accounts(session, snapshot, identity[0], identity[1])
     scenario_id = None
+    summary_meta: dict = {}
     items = []
     counts = dict(empty_counts)
     for refs in (run.result or {}).get("artifacts", {}).values():
@@ -549,6 +713,14 @@ async def visible_triage_results(session, run, identity):
             kind = ref.get("kind")
             if kind == "triage_summary" and scenario_id is None:
                 scenario_id = ref.get("scenario_id")
+                summary_meta = {
+                    "batch_size": ref.get("batch_size"),
+                    "max_paid_calls": ref.get("max_paid_calls", 0),
+                    "planned_threads": ref.get("planned_threads", 0),
+                    "planned_calls": ref.get("planned_calls", 0),
+                    "actual_calls": ref.get("actual_calls", 0),
+                    "dry_run": bool(ref.get("dry_run", False)),
+                }
             elif kind == "triage_thread" and ref.get("connection_id") in allowed:
                 cat = ref.get("category")
                 if cat in counts:
@@ -558,6 +730,7 @@ async def visible_triage_results(session, run, identity):
         "counts_by_category": counts,
         "items": items,
         "scenario_id": scenario_id,
+        **summary_meta,
         "persisted_body_cache": False,
         "indexed_body": False,
     }

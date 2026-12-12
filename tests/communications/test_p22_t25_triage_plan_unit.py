@@ -203,10 +203,18 @@ def test_triage_step_requires_scenario_and_non_triage_rejects_scenario():
     with pytest.raises(ExecutionPlanError, match="invalid_execution_plan"):
         parse_execution_plan(json.dumps(wrong_port))
 
-    # LLM triage step without payer flag is refused at admission unless dry_run=True.
-    unpaid = parse_execution_plan(json.dumps(_connected_triage_plan(include_triage=True, scenario_id=11, pay=False)))
+    # Zero-spend triage (default allow_paid_model=False, max_paid_calls=0) is admissible without payer flag;
+    # paid triage (allow_paid_model=True, max_paid_calls > 0) without pay_with_own_account is refused unless dry_run.
+    zero_spend = parse_execution_plan(
+        json.dumps(_connected_triage_plan(include_triage=True, scenario_id=11, pay=False))
+    )
+    validate_admissible_plan(zero_spend)
+
+    paid_payload = _connected_triage_plan(include_triage=True, scenario_id=11, pay=False)
+    paid_payload["steps"][2]["parameters"] = {"allow_paid_model": True, "max_paid_calls": 1}
+    unpaid_paid = parse_execution_plan(json.dumps(paid_payload))
     with pytest.raises(TaskRunAdmissionError, match="payer_unavailable"):
-        validate_admissible_plan(unpaid)
+        validate_admissible_plan(unpaid_paid)
 
 
 def test_triage_parameters_validation_and_editor_fields():
@@ -261,7 +269,7 @@ async def test_task_editor_mail_plan_wires_scenario_to_triage_and_decodes(monkey
     ]
     assert plan_with_sc["steps"][2]["scenario_id"] == 42
     assert plan_with_sc["steps"][2]["inputs"] == {"threads": ["group"]}
-    assert plan_with_sc["pay_with_own_account"] is True
+    assert "pay_with_own_account" not in plan_with_sc
 
     # Invalid scenario_id on mail_plan is refused explicitly.
     with pytest.raises(ExecutionPlanError, match="invalid_scenario_binding"):
@@ -274,7 +282,7 @@ async def test_task_editor_mail_plan_wires_scenario_to_triage_and_decodes(monkey
     decoded = task_editor._decode_editor_plan(stored)
     assert decoded["task_type"] == "mail"
     assert decoded["scenario_id"] == 42
-    assert decoded["pay_with_own_account"] == "yes"
+    assert decoded["pay_with_own_account"] == ""
     assert decoded["schedule_cron"] == "0 9 * * *"
 
 
@@ -1094,7 +1102,7 @@ async def test_task_editor_mail_step_scenario_select_and_template(monkeypatch):
         "messages.triage",
     ]
     assert plan_selected["steps"][2]["scenario_id"] == 17
-    assert plan_selected["pay_with_own_account"] is True
+    assert "pay_with_own_account" not in plan_selected
 
     # Explicitly cleared mail_scenario_id produces 2-step grouping plan even if social scenario_id was set.
     plan_cleared, _ = await task_editor.mail_plan(

@@ -202,19 +202,47 @@ class StoreGroupsParameters(ParameterBlock):
     """Persisting sender groups takes no parameters; the block is accepted empty."""
 
 
-class TriageParameters(ParameterBlock):
-    """Bounded parameters for a plan-level correspondence triage step (P22-T25).
+DEFAULT_TRIAGE_BATCH_SIZE = 15
+MAX_TRIAGE_BATCH_SIZE = 20
+MAX_TRIAGE_PAID_CALLS = 20
 
-    ``allow_paid_model`` stays ``False`` by owner decision and is inert in P22-T25
-    (classification runs the deterministic baseline); batched paid execution with a
-    cost cap is reserved for P22-T69.
+
+class TriageParameters(ParameterBlock):
+    """Bounded parameters for a plan-level correspondence triage step (P22-T25 / P22-T69).
+
+    Zero-spend default: ``allow_paid_model`` defaults to ``False`` and
+    ``max_paid_calls`` defaults to ``0``. Paid batched scenario classification
+    runs ONLY when ``allow_paid_model=True`` AND ``max_paid_calls > 0`` (with
+    ``pay_with_own_account=True`` on live runs).
     """
 
     max_items: int | None = Field(default=None, gt=0, le=200)
     allow_paid_model: bool = Field(
         default=False,
-        description="Reserved for P22-T69 batched paid triage; inert in P22-T25.",
+        description="Explicit opt-in for batched scenario LLM classification (zero-spend default: False).",
     )
+    batch_size: int = Field(
+        default=DEFAULT_TRIAGE_BATCH_SIZE,
+        ge=1,
+        le=MAX_TRIAGE_BATCH_SIZE,
+        description="Number of threads grouped into one batched LLM call (1..20, default 15).",
+    )
+    max_paid_calls: int = Field(
+        default=0,
+        ge=0,
+        le=MAX_TRIAGE_PAID_CALLS,
+        description="Hard cap on paid LLM calls per triage run (0 disables paid calls).",
+    )
+    max_paid_threads: int | None = Field(
+        default=None,
+        gt=0,
+        le=200,
+        description="Optional explicit cap on threads eligible for paid classification in one run.",
+    )
+
+    def paid_classification_enabled(self) -> bool:
+        """Return True only when both explicit opt-in and a positive call cap are configured."""
+        return bool(self.allow_paid_model) and int(self.max_paid_calls or 0) > 0
 
 
 class AnalysisParameters(ParameterBlock):
@@ -464,3 +492,27 @@ def derive_from_legacy_payload(payload: Mapping[str, Any] | None) -> LegacyParam
         phrase_match=str(data.get("keywords_match") or "any"),
         unmapped=unmapped,
     )
+
+
+def plan_requires_paid_model(plan) -> bool:
+    """Return True when any step in ``plan`` is authorized to invoke a paid LLM.
+
+    Non-triage LLM steps (e.g. ``social.analyze``) always require payer consent
+    when ``dry_run=False``. ``messages.triage`` runs zero-spend deterministic
+    classification unless explicitly opted into paid batched calls
+    (``allow_paid_model=True`` and ``max_paid_calls > 0``).
+    """
+    from app.services.execution_plan_contracts import OPERATIONS
+
+    for step in plan.steps:
+        op = OPERATIONS.get(step.operation)
+        if op is None or not op.llm:
+            continue
+        if step.operation == "messages.triage":
+            raw_params = getattr(step, "parameters", None)
+            params = parse_step_parameters("messages.triage", raw_params if isinstance(raw_params, dict) else {})
+            if params.paid_classification_enabled():
+                return True
+            continue
+        return True
+    return False

@@ -53,7 +53,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P22-T20](docs/tasks/p22-t20.md) Page older chat messages and saved task conversations — **TODO** · unassigned · `codex resume 01a21254-6a51-7bb1-a259-488699b97b91` · `P2` · `C4`
 - [P22-T21](docs/tasks/p22-t21.md) Budget and compact agent conversation context — **TODO** · unassigned · `codex resume 01a21254-6a51-7bb1-a259-488699b97b91` · `P2` · `C4`
 - [P22-T26](docs/tasks/p22-t26.md) Priority rules: sender standing and deadline pressure — **TODO** · unassigned · — · `P2` · `C3`
-- [P22-T42](docs/tasks/p22-t42.md) Task action menu icons and scenario-aware quick action — **IN_PROGRESS** · Codex · `P22-T42 orchestrator resume 2026-12-12` · `P3` · `C2`
+- [P22-T42](docs/tasks/p22-t42.md) Task action menu icons and scenario-aware quick action — **READY** · Codex · `P22-T42 orchestrator resume 2026-12-12` · `P3` · `C2`
 - [P22-T69](docs/tasks/p22-t69.md) Scenario-driven triage classification: batched, cost-capped, fallback-safe — **TODO** · unassigned · — · `P2` · `C3`
 - [P22-T70](docs/tasks/p22-t70.md) Scenario-to-task controlled sync (Variant A), task methodology sidebar, inline revision editing & revision rollback — **IN_PROGRESS** · agy · [4ed4eb94](conversation://4ed4eb94-50d2-4031-ac2a-8645d48e97b7) · `P2` · `C4`
 

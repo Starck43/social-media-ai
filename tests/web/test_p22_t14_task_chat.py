@@ -712,3 +712,40 @@ async def test_history_cursor_is_exclusive_and_private(task_world, monkeypatch):
         request.state.tenant_id += 1
         with pytest.raises(HTTPException):
             await older_chat(request, f"task:{first.id}", "messages", **cursor)
+
+
+async def test_saved_page_survives_closed_anchor_and_unreadable_title(task_world, monkeypatch):  # noqa: F811
+    import json
+
+    from fastapi import HTTPException
+
+    from app.web.chat import _page_token, _tabs, older_chat
+
+    require_isolated_schema()
+    key = Fernet.generate_key().decode()
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", key)
+    world = task_world
+    request = SimpleNamespace(
+        state=SimpleNamespace(
+            web_perms=SimpleNamespace(can_open_chat=True), tenant_id=world.tenants[0].id, web_user=world.users[0]
+        )
+    )
+    with actor(world, 0):
+        tasks = []
+        for i in range(22):
+            # One task will fail the service's per-row decryption check on read.
+            monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode() if i == 10 else key)
+            task = await task_service.create(CreateTask(title=f"Saved {i}", visibility="workspace"))
+            await task_chat_service.ensure_task_conversation(task.id)
+            tasks.append(task)
+        anchor = tasks[2]
+        token = _page_token(request, "tasks", anchor.id)
+        first = await _tabs(request)
+        await task_service.complete(anchor.id, anchor.version)
+        response = await older_chat(request, "main", "tasks", anchor.id, token)
+        assert [tab["task_id"] for tab in json.loads(response.body)["tabs"]] == [tasks[1].id, tasks[0].id]
+        assert len(first["conversation_tabs"]) == 19
+        assert first["saved_cursor"] == {"anchor": anchor.id, "token": token}
+        with pytest.raises(HTTPException) as denied:
+            await older_chat(request, "main", "tasks", tasks[1].id, token)
+        assert denied.value.status_code == 403

@@ -355,6 +355,8 @@ async def build_task_results_payload(
                         }
                     )
                     continue
+                if kind in {"triage_summary", "triage_thread"}:
+                    continue
                 raw_source_ids = ref.get("source_ids")
                 source_ids = (
                     {sid for sid in raw_source_ids if type(sid) is int} if isinstance(raw_source_ids, list) else set()

@@ -157,11 +157,11 @@ async def _bind_task_scope(module):
         assert allocate is True
         return _task_scope()
 
-    async def tabs(_user_id):
-        return []
+    async def tabs(_request):
+        return {"conversation_tabs": [], "saved_cursor": None}
 
     module._scope_for = scope_for
-    module._conversation_tabs = tabs
+    module._tabs = tabs
 
 
 async def test_clear_command_reaches_the_runtime_unwrapped_in_a_task_conversation(monkeypatch):

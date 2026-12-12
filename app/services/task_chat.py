@@ -281,10 +281,16 @@ class TaskChatService:
         binding = await _binding_for(task_id)
         return _task_scope(action, binding.session_id if binding is not None else None)
 
-    @with_db_session
     async def list_task_conversations(
         self, *, limit: int = 20, before: int | None = None, session: AsyncSession | None = None
     ) -> list[dict]:
+        items, _ = await self.task_conversation_page(limit=limit, before=before, session=session)
+        return items
+
+    @with_db_session
+    async def task_conversation_page(
+        self, *, limit: int = 20, before: int | None = None, session: AsyncSession | None = None
+    ) -> tuple[list[dict], int | None]:
         """Prefer existing conversations and authorize at most one bounded window."""
         from app.models import TaskChatBinding
 
@@ -310,10 +316,14 @@ class TaskChatService:
                 *([has_history, Task.id < before] if before is not None else []),
             )
             .order_by(has_history.desc(), Task.id.desc())
-            .limit(limit)
+            .limit(limit + 1)
         )
+        candidates = rows.all()
+        # Advance over the scanned window even if every per-task recheck fails.
+        more = len(candidates) > limit and candidates[limit][1]
+        anchor = candidates[limit - 1][0] if limit > 0 and more else None
         items = []
-        for task_id, bound in rows:
+        for task_id, bound in candidates[:limit]:
             action = await _open_task_chat(session, task_id)
             if action.available:
                 items.append(
@@ -327,7 +337,7 @@ class TaskChatService:
                         "reason": action.reason,
                     }
                 )
-        return items
+        return items, anchor
 
     @with_db_session
     async def ensure_task_conversation(self, task_id: int, *, session: AsyncSession | None = None) -> ChatScope:

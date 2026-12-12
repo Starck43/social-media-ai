@@ -38,6 +38,7 @@ function chatApp() {
             // P22-T14: the selected conversation. The client only names it; the
             // server decides whether it exists and what its transcript is.
             conversation: window.__chatConversation || {value: 'main', title: 'Основной чат', available: true},
+            savedCursor: window.__chatSavedCursor || null,
             conversationTabs: window.__chatConversationTabs || [],
             conversationRequest: 0,
             conversationLoading: false,
@@ -996,6 +997,7 @@ function chatApp() {
                     }
                     this.conversation = data.conversation;
                     this.conversationTabs = data.conversation_tabs || this.conversationTabs;
+                    this.savedCursor = data.saved_cursor || null;
                     this.older = data.older || null;
                     this.messages = this.visibleMessages(data.messages || []);
                     this.awaitingConfirmation = Boolean(data.awaiting_confirmation);
@@ -1024,12 +1026,11 @@ function chatApp() {
             async loadOlder(kind) {
                 if (this.paging || this.pending || this.conversationLoading) return;
                 const tasks = kind === 'tasks';
-                const last = this.conversationTabs.at(-1);
-                const cursor = tasks ? {anchor: last?.task_id, token: last?.more} : this.older;
+                const cursor = tasks ? this.savedCursor : this.older;
                 if (!cursor?.token) return;
                 const generation = this.conversationRequest;
                 const current = () => generation === this.conversationRequest && !this.pending &&
-                    cursor.token === (tasks ? this.conversationTabs.at(-1)?.more : this.older?.token);
+                    cursor.token === (tasks ? this.savedCursor?.token : this.older?.token);
                 this.paging = true;
                 try {
                     const params = new URLSearchParams({kind, conversation: this.conversationParam(), ...cursor});
@@ -1038,9 +1039,9 @@ function chatApp() {
                     const data = await response.json();
                     if (!current()) return;
                     if (tasks) {
-                        delete last.more;
+                        this.savedCursor = data.saved_cursor;
                         const seen = new Set(this.conversationTabs.map(tab => tab.value));
-                        this.conversationTabs.push(...data.tabs.filter(tab => !seen.has(tab.value)));
+                        this.conversationTabs.push(...data.conversation_tabs.filter(tab => !seen.has(tab.value)));
                         return;
                     }
                     const el = this.scrollContainer();
@@ -1189,7 +1190,10 @@ ${text}`
                     this.older = data.older || null;
                     this.messages = this.visibleMessages(data.messages || [])
                     if (data.conversation) this.conversation = data.conversation
-                    if (data.conversation_tabs) this.conversationTabs = data.conversation_tabs
+                    if (data.conversation_tabs) {
+                        this.conversationTabs = data.conversation_tabs;
+                        this.savedCursor = data.saved_cursor || null;
+                    }
                     this.awaitingConfirmation = Boolean(data.awaiting_confirmation);
                     this.savedTask = data.saved_task || null;
                     if (window.parent !== window && this.conversation?.kind === 'task') {

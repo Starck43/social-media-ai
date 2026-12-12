@@ -136,18 +136,14 @@ def _scope_error_page(request: Request, reason: str, is_ajax: bool):
     )
 
 
-async def _conversation_tabs(user_id: int, before: int | None = None) -> list[dict]:
-    """Conversation entries for the right sidebar.
-
-    Readable task conversations (including closed history) and open task
-    conversations are offered when this actor may read the task; the main chat
-    is always first.
-    """
+async def _tabs(request: Request, before: int | None = None) -> dict:
+    """Keep the saved window cursor independent of the visible tabs."""
     try:
-        tasks = await task_chat_service.list_task_conversations(**({"before": before} if before else {}))
+        tasks, anchor = await task_chat_service.task_conversation_page(before=before)
     except PermissionError:
-        return []
-    return [
+        tasks, anchor = [], None
+    cursor = {"anchor": anchor, "token": _page_token(request, "tasks", anchor)} if anchor else None
+    tabs = [
         {
             "value": f"task:{item['task_id']}",
             "title": item["title"],
@@ -159,6 +155,7 @@ async def _conversation_tabs(user_id: int, before: int | None = None) -> list[di
         }
         for item in tasks
     ]
+    return {"conversation_tabs": tabs, "saved_cursor": cursor}
 
 
 def _format_message_time(dt_val) -> str:
@@ -564,7 +561,7 @@ async def chat_page(
                 "connector_search": connector_search,
                 "conversation": _scope_public(scope),
                 "conversation_value": _conversation_value(scope),
-                "conversation_tabs": await _tabs(request),
+                **await _tabs(request),
             }
         )
 
@@ -595,7 +592,7 @@ async def chat_page(
         can_select_chat_model=bool(can_manage is not None and can_manage(tenant_id)),
         conversation=_scope_public(scope),
         conversation_value=_conversation_value(scope),
-        conversation_tabs=await _tabs(request),
+        **await _tabs(request),
     )
 
 
@@ -1031,7 +1028,7 @@ async def chat_send(
                     "messages": enriched,
                     "conversation": _scope_public(scope),
                     "conversation_value": _conversation_value(scope),
-                    "conversation_tabs": await _tabs(request),
+                    **await _tabs(request),
                     "saved_task": saved_task,
                     "warning": (
                         "Агент завершил обработку без текстового ответа. "
@@ -1059,7 +1056,7 @@ async def chat_send(
             chat_model={"label": "", "is_auto": True},
             conversation=_scope_public(scope),
             conversation_value=_conversation_value(scope),
-            conversation_tabs=await _tabs(request),
+            **await _tabs(request),
             saved_task=saved_task,
         )
     except PermissionError:
@@ -1093,13 +1090,6 @@ def _older(request, session_id, rows):
     return None
 
 
-async def _tabs(request, before=None):
-    tabs = await _conversation_tabs(request.state.web_user.id, before)
-    if len(tabs) == 20 and tabs[-1]["saved"]:
-        tabs[-1]["more"] = _page_token(request, "tasks", tabs[-1]["task_id"])
-    return tabs
-
-
 @router.get("/older")
 async def older_chat(request: Request, conversation: str, kind: str, anchor: int, token: str):
     denied = _chat_denied(request, True)
@@ -1121,8 +1111,7 @@ async def older_chat(request: Request, conversation: str, kind: str, anchor: int
         if token != _page_token(request, kind, anchor, sid):
             raise HTTPException(403)
         if kind == "tasks":
-            await task_chat_service.conversation(anchor)
-            result = {"tabs": await _tabs(request, anchor)}
+            result = await _tabs(request, anchor)
         else:
             from app.models.managers.agent_message_manager import agent_messages
 

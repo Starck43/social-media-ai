@@ -19,6 +19,17 @@ global.fetch = async () => ({ok:true,json:async()=>({messages:[msg(1),msg(2)],ol
     await chat.loadOlder('messages');
     assert.deepEqual(chat.messages,[msg(1),msg(2)]);
     assert.equal(el.scrollTop,75);
+    chat.savedCursor = {anchor: 42, token: 'first'};
+    const pages = [
+        {conversation_tabs: [], saved_cursor: {anchor:22, token:'second'}},
+        {conversation_tabs: [{value:'task:1'}], saved_cursor:null},
+    ];
+    global.fetch = async url => ({ok:true, json:async()=>pages.shift()});
+    await chat.loadOlder('tasks');
+    assert.equal(chat.savedCursor.token,'second');
+    await chat.loadOlder('tasks');
+    assert.deepEqual(chat.conversationTabs,[{value:'task:1'}]);
+    assert.equal(chat.savedCursor,null);
 })();
 
 const storage = new Map();

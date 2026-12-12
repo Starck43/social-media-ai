@@ -743,7 +743,7 @@ async def test_saved_page_survives_closed_anchor_and_unreadable_title(task_world
         first = await _tabs(request)
         await task_service.complete(anchor.id, anchor.version)
         response = await older_chat(request, "main", "tasks", anchor.id, token)
-        assert [tab["task_id"] for tab in json.loads(response.body)["tabs"]] == [tasks[1].id, tasks[0].id]
+        assert [tab["task_id"] for tab in json.loads(response.body)["conversation_tabs"]] == [tasks[1].id, tasks[0].id]
         assert len(first["conversation_tabs"]) == 19
         assert first["saved_cursor"] == {"anchor": anchor.id, "token": token}
         with pytest.raises(HTTPException) as denied:

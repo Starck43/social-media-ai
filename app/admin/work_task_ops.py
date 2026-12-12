@@ -10,6 +10,7 @@ results, decision text and any credential are never projected.
 from __future__ import annotations
 
 import uuid
+from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import urlencode
 
@@ -18,8 +19,10 @@ from sqladmin import BaseView, expose
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
+from app.admin.scope import AdminScopeMiddleware
 from app.core.permissions import permission_scope
-from app.core.tenant_context import current_tenant_id, tenant_scope
+from app.core.tenant_context import is_bypass, tenant_scope
+from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.planner.canonical_tasks import task_service
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.services.task_execution_plans import execution_plan_service
@@ -106,8 +109,45 @@ class WorkTaskOpsAdmin(BaseView):
         return actor
 
     @staticmethod
-    def _scope(actor):
-        return tenant_scope(current_tenant_id(), bypass=bool(getattr(actor, "is_superuser", False)))
+    @asynccontextmanager
+    async def _scope(request: Request, actor):
+        """Run the T07 services under the operator's own workspace scope.
+
+        `/admin` is already bound by `AdminScopeMiddleware` to the selected
+        workspace and to that membership's role, so a bare
+        `permission_scope(actor)` opened here would *drop* the member grants:
+        inside a tenant `has_permission` then answers from the membership alone
+        and refuses, which turned every member's own task into a 404.
+
+        The superuser is the one exception. The middleware runs the console with
+        the platform bypass, and the planner services reject a bypassed tenant,
+        so the workspace named in the session is bound with that membership's
+        grants instead.
+        """
+        if not is_bypass():
+            yield
+            return
+        tenant_id, grants = await WorkTaskOpsAdmin._console_workspace(request, actor)
+        with tenant_scope(tenant_id), permission_scope(actor, member_grants=grants):
+            yield
+
+    @staticmethod
+    async def _console_workspace(request: Request, actor) -> tuple[int, frozenset]:
+        """The workspace the superuser selected in the console, plus its grants."""
+        try:
+            raw = request.session.get("app_tenant_id")
+        except (AssertionError, AttributeError):
+            raw = None
+        try:
+            tenant_id = int(raw) if raw is not None and not isinstance(raw, bool) else None
+        except (TypeError, ValueError):
+            tenant_id = None
+        if type(tenant_id) is int and tenant_id > 0:
+            memberships = await AdminScopeMiddleware._memberships(actor, wanted_id=tenant_id, only_active=True)
+            grants = next((grants for member_id, grants in memberships if member_id == tenant_id), None)
+            if grants is not None:
+                return tenant_id, grants
+        raise HTTPException(403, "Выберите доступное рабочее пространство")
 
     @expose("/work-tasks", methods=["GET"])
     async def work_tasks(self, request: Request):
@@ -122,7 +162,7 @@ class WorkTaskOpsAdmin(BaseView):
             if task_id <= 0:
                 raise HTTPException(404)
             try:
-                with self._scope(actor), permission_scope(actor):
+                async with self._scope(request, actor):
                     task = await task_service.get(task_id)
                     reference = await execution_plan_service.get_reference(task_id)
                     receipts = await task_run_service.list_receipts(task_id, limit=RUN_LIMIT)
@@ -178,7 +218,7 @@ class WorkTaskOpsAdmin(BaseView):
         task_id = int(pks)
         outcome = {"type": "success", "message": "Запуск принят"}
         try:
-            with self._scope(actor), permission_scope(actor):
+            async with self._scope(request, actor):
                 reference = await execution_plan_service.get_reference(task_id)
                 if reference is None:
                     raise PlannerConflict()
@@ -187,6 +227,10 @@ class WorkTaskOpsAdmin(BaseView):
             raise HTTPException(404) from None
         except TaskRunAdmissionError as error:
             outcome = {"type": "error", "message": f"Запуск отклонён: {error.code}"}
+        except ExecutionPlanError as error:
+            # Stale pin, closed task or an unusable plan: a bounded refusal with
+            # the service's own code, never an unhandled 500.
+            outcome = {"type": "error", "message": f"Запуск отклонён: {error}"}
         except PlannerConflict:
             outcome = {"type": "error", "message": "Запуск отклонён: нет опубликованного плана или версия устарела"}
         request.session["admin_message"] = outcome

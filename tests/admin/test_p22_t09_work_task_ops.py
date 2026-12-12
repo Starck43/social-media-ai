@@ -48,7 +48,7 @@ def request(query=None, session=None, user=None):
     )
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def scopes(monkeypatch):
     seen = []
 
@@ -64,7 +64,6 @@ def scopes(monkeypatch):
 
     monkeypatch.setattr(module, "tenant_scope", tenant)
     monkeypatch.setattr(module, "permission_scope", perm)
-    monkeypatch.setattr(module, "current_tenant_id", lambda: 4)
     return seen
 
 
@@ -82,12 +81,14 @@ def test_projection_is_an_allowlist():
 
 
 @pytest.mark.asyncio
-async def test_detail_reads_run_inside_actor_scope_and_hides_unavailable(monkeypatch, scopes):
+async def test_detail_opens_no_nested_scope_for_a_member(monkeypatch, scopes):
+    """The console middleware already scoped this request; a second, bare
+    `permission_scope(actor)` here is what dropped the member grants."""
     monkeypatch.setattr(module.task_service, "get", AsyncMock(side_effect=PlannerUnavailable()))
     with pytest.raises(HTTPException) as caught:
         await module.WorkTaskOpsAdmin.work_tasks(make_view(), request({"task_id": "3"}))
     assert caught.value.status_code == 404
-    assert ("perm", 7) in scopes and ("tenant", 4, False) in scopes
+    assert scopes == []
 
 
 @pytest.mark.asyncio
@@ -218,3 +219,109 @@ def test_console_route_names_and_template_links_are_stable():
     # A mounted router cannot mint `admin:` names from inside a template.
     assert "url_for(" not in template
     assert "{{ run_url }}" in template
+
+
+def _member_services(monkeypatch, user, seen=None):
+    """Fakes that ask the *real* permission layer, exactly like the T07 services."""
+    from app.core.permissions import has_permission
+    from app.types import ActionType
+
+    async def get(task_id):
+        allowed = has_permission(user, "plannertask", ActionType.VIEW)
+        if seen is not None:
+            seen.append(allowed)
+        if not allowed:
+            raise PermissionError("planner_denied")
+        return SimpleNamespace(id=task_id, title="t", status="todo", version=2)
+
+    async def receipts(task_id, limit=20, before_id=None):
+        allowed = has_permission(user, "plannertask", ActionType.VIEW)
+        if seen is not None:
+            seen.append(allowed)
+        if not allowed:
+            raise PermissionError("task_view_denied")
+        return {"items": []}
+
+    monkeypatch.setattr(module.task_service, "get", get)
+    monkeypatch.setattr(module.task_run_service, "list_receipts", receipts)
+    monkeypatch.setattr(
+        module.execution_plan_service, "get_reference", AsyncMock(return_value=SimpleNamespace(revision=5))
+    )
+    monkeypatch.setattr(
+        module, "canonical_task_actions", AsyncMock(return_value={"actions": [], "pending_decisions": []})
+    )
+
+
+@pytest.mark.asyncio
+async def test_member_detail_keeps_the_middleware_workspace_grants(monkeypatch):
+    """Real `permission_scope` and real `has_permission`: a member's own task renders.
+
+    The scope opened here is the one `AdminScopeMiddleware` installs for a console
+    member; a nested bare `permission_scope(actor)` used to drop those grants.
+    """
+    from app.core.permissions import permission_scope, workspace_grants
+    from app.core.tenant_context import tenant_scope
+
+    user = actor()
+    checked = []
+    _member_services(monkeypatch, user, checked)
+
+    view = make_view()
+    with tenant_scope(4), permission_scope(user, member_grants=workspace_grants("manager")):
+        await module.WorkTaskOpsAdmin.work_tasks(view, request({"task_id": "3"}))
+    assert checked == [True, True]
+    assert view.templates.context["detail"]["id"] == 3
+
+
+@pytest.mark.asyncio
+async def test_superuser_detail_binds_the_session_workspace_without_the_bypass(monkeypatch):
+    """The console runs a superuser under the platform bypass, which the planner
+    services refuse; the session workspace is bound with its membership grants.
+    """
+    from app.admin.scope import AdminScopeMiddleware
+    from app.core.permissions import has_permission, workspace_grants
+    from app.core.tenant_context import is_bypass, tenant_scope
+    from app.types import ActionType
+
+    user = actor(superuser=True)
+    seen = {}
+
+    async def memberships(actor_, wanted_id=None, only_active=True):
+        seen["wanted"] = wanted_id
+        return [(4, workspace_grants("manager"))]
+
+    async def get(task_id):
+        seen["bypass"] = is_bypass()
+        seen["may_view"] = has_permission(user, "plannertask", ActionType.VIEW)
+        return SimpleNamespace(id=task_id, title="t", status="todo", version=2)
+
+    monkeypatch.setattr(AdminScopeMiddleware, "_memberships", memberships)
+    _member_services(monkeypatch, user)
+    monkeypatch.setattr(module.task_service, "get", get)
+
+    view = make_view()
+    with tenant_scope(4, bypass=True):
+        await module.WorkTaskOpsAdmin.work_tasks(view, request({"task_id": "3"}, session={"app_tenant_id": "4"}))
+    assert seen == {"wanted": 4, "bypass": False, "may_view": True}
+    assert view.templates.context["detail"]["id"] == 3
+
+
+@pytest.mark.asyncio
+async def test_superuser_without_a_selected_workspace_is_refused(monkeypatch):
+    from app.core.tenant_context import tenant_scope
+
+    view = make_view()
+    with tenant_scope(4, bypass=True):
+        with pytest.raises(HTTPException) as caught:
+            await module.WorkTaskOpsAdmin.work_tasks(view, request({"task_id": "3"}, session={}))
+    assert caught.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_stale_plan_revision_is_a_bounded_refusal(monkeypatch):
+    from app.services.execution_plan_contracts import ExecutionPlanError
+
+    admit = AsyncMock(side_effect=ExecutionPlanError("invalid_plan_revision"))
+    response, req = await _post(monkeypatch, Form(pks="3", request_key="k1"), admit)
+    assert response.status_code == 303
+    assert req.session["admin_message"] == {"type": "error", "message": "Запуск отклонён: invalid_plan_revision"}

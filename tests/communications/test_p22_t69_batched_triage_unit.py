@@ -156,7 +156,7 @@ def test_triage_parameters_zero_spend_default_and_plan_requires_paid_model():
 def test_batch_planner_and_context_window_clamping():
     # Small 4,096-token context dynamically clamps batch size to fit safely.
     assert effective_batch_size_for_context(20, context_window_tokens=4096) == 5
-    # 8,192-token context fits full max batch of 20.
+    # 8,192-token context clamps a requested batch of 20 down to 19.
     assert effective_batch_size_for_context(20, context_window_tokens=8192) == 19
     assert effective_batch_size_for_context(15, context_window_tokens=8192) == 15
 

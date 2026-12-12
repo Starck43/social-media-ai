@@ -409,7 +409,7 @@ class ExecutionPlanService:
             "runnable": not reasons,
             "unavailable_reasons": reasons,
             "unavailable_operations": unavailable,
-            "payer_required": any(OPERATIONS[step.operation].llm for step in plan.steps),
+            "payer_required": plan_requires_paid_model(plan),
             "bindings": [
                 {"name": binding.name, "capability": binding.capability, "resource_id": binding.resource_id}
                 for binding in plan.bindings

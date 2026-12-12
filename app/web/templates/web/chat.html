@@ -1,11 +1,21 @@
 {% extends "web/base.html" %}
 {% from "web/_macros.html" import icon, work_picker %}
+{% macro model_caps(caps) -%}
+{% set labels = {'text': 'Текст', 'image': 'Фото', 'video': 'Видео', 'audio': 'Аудио'} %}
+{% set symbols = {'text': 'text', 'image': 'photo', 'video': 'video', 'audio': 'audio'} %}
+<span class="chat-model-caps">
+{%- for cap in ('text', 'image', 'video', 'audio') if cap in (caps or []) -%}
+<span class="chat-model-cap chat-model-cap--{{ cap }}" title="Может анализировать: {{ labels[cap]|lower }}">{{ icon(symbols[cap]) }}<span>{{ labels[cap] }}</span></span>
+{%- endfor -%}
+</span>
+{%- endmacro %}
 {% block title %}Чат с агентом{% endblock %}
 
 {% block extra_head %}
 <script>
     // Pass initial server-rendered messages to Alpine
     window.__chatAwaitingConfirmation = {{ (awaiting_confirmation | default(false)) | tojson }};
+    window.__chatOlder = {{ older | default(none) | tojson }};
     window.__chatMessages = {{ (messages | default([])) | tojson }};
     window.__chatEvidenceContext = {{ (scoped_context if scoped_context is defined else none) | tojson }};
     window.__chatAttachmentPolicy = {{ (attachment_policy if attachment_policy is defined else none) | tojson }};
@@ -23,7 +33,7 @@
 <script src="{{ static_v('js/chat.js') }}"></script>
 {% if request.query_params.get('embedded') == '1' %}
 <style>
-    html, body.ui-shell[data-shell-section="chat"] { height: 100%; max-height: 100%; min-height: 0; margin: 0; overflow: hidden; background: var(--color-surface); }
+    html, body.ui-shell[data-shell-section="chat"] { height: 100%; max-height: 100%; min-height: 0; margin: 0; overflow: hidden; }
     body[data-shell-section="chat"] .shell-layout,
     body[data-shell-section="chat"] .shell-page { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
     body[data-shell-section="chat"] .shell-sidebar,
@@ -33,7 +43,7 @@
     body[data-shell-section="chat"] .shell-content { flex: 1 1 auto; height: 100%; min-height: 0; margin: 0 !important; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
     body[data-shell-section="chat"] .chat-page { flex: 1 1 auto; height: 100%; min-height: 0; padding: 0; width: 100%; overflow: hidden; }
     body[data-shell-section="chat"] .chat-workspace-grid { flex: 1 1 auto; height: 100%; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
-    body[data-shell-section="chat"] .chat-window { height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border: 0; border-radius: 0; }
+    body[data-shell-section="chat"] .chat-window { grid-row: 1; height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 0 12px 12px; }
     body[data-shell-section="chat"] .chat-messages { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 </style>
 {% endif %}
@@ -172,6 +182,8 @@
             :aria-busy="pending"
             x-ref="messages"
         >
+            <button type="button" class="ui-control" x-cloak x-show="older" :disabled="paging || pending"
+                    @click="loadOlder('messages')">Предыдущие сообщения</button>
             <!-- Empty state -->
             <div x-show="messages.length === 0 && !conversationLoading"
                  class="flex h-full min-h-48 flex-col items-center justify-center text-center">
@@ -348,6 +360,13 @@
         <p x-show="awaitingConfirmation" x-cloak class="chat-notice" role="status">Помощник ждёт подтверждения. Ответьте на его вопрос перед сменой задачи.</p>
         <p x-show="draftNotice" x-cloak class="chat-notice" role="status" x-text="draftNotice"></p>
         <!-- Composer -->
+        {% if can_select_chat_model | default(false) and chat_model_choices is defined and chat_model_choices %}
+        <form id="chat-model-form" method="post" action="/chat/model" class="chat-model-form">
+                        <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <input type="hidden" name="conversation" :value="conversationParam()">
+                        <input type="hidden" name="embedded" :value="isEmbedded ? '1' : '0'">
+                    </form>
+        {% endif %}
         <form @submit.prevent="sendMessage()" class="chat-composer m-4" x-ref="form">
             <div class="chat-context-chips flex flex-wrap items-center gap-2" data-chat-context-chips aria-live="polite" x-show="workspaceTaskId || evidenceContext" x-cloak>
                 <div class="chat-context-label" x-show="workspaceTaskId" x-cloak data-context-chip data-context-type="task">
@@ -460,6 +479,56 @@
             ></textarea>
             <div class="chat-composer-bar">
                 <div class="chat-composer-tools">
+                    {% set _chat_model = chat_model if chat_model is defined and chat_model else {} %}
+                    {% set _model_label = _chat_model.get('label') or 'Модель не выбрана' %}
+                    {% if can_select_chat_model | default(false) and chat_model_choices is defined and chat_model_choices %}
+                    <details class="chat-model-picker" data-chat-model-picker>
+                        <summary class="chat-model-trigger" title="Модель чата">
+                            {{ icon('bot') }}
+                            <span class="chat-model-trigger-label">{{ _model_label }}</span>
+                            {{ icon('chevron-down', 'chat-model-trigger-chevron') }}
+                        </summary>
+                        <div class="chat-model-popover" role="dialog" aria-label="Выбор модели чата">
+                            <label class="chat-model-search">
+                                {{ icon('search') }}
+                                <input type="search" placeholder="Поиск моделей…" aria-label="Поиск моделей" x-model="modelQuery" @input="$nextTick(() => filterModels())" @keydown.enter.prevent>
+                            </label>
+                            <ul class="chat-model-list">
+                                <li>
+                                    <label class="chat-model-option" data-chat-model-option data-model-search="автовыбор авто модель по умолчанию">
+                                        <input type="radio" name="model_id" value="" form="chat-model-form" {% if _chat_model.get('is_auto') %}checked{% endif %} @change="$el.form.requestSubmit()">
+                                        <span class="chat-model-option-body">
+                                            <span class="chat-model-option-name">Автовыбор</span>
+                                            <span class="chat-model-option-hint">Модель по умолчанию, доступная этому пространству</span>
+                                        </span>
+                                    </label>
+                                </li>
+                                {% for opt in chat_model_choices %}
+                                <li>
+                                    <label class="chat-model-option" data-chat-model-option data-model-search="{{ (opt.name ~ ' ' ~ opt.model_id ~ ' ' ~ opt.provider_name)|lower }}">
+                                        <input type="radio" name="model_id" value="{{ opt.id }}" form="chat-model-form" {% if not _chat_model.get('is_auto') and opt.id == _chat_model.get('id') %}checked{% endif %} @change="$el.form.requestSubmit()">
+                                        <span class="chat-model-option-body">
+                                            <span class="chat-model-option-name">{{ opt.name or opt.label }}{% if opt.is_effective_default %} <span class="chat-model-option-default">по умолчанию</span>{% endif %}</span>
+                                            <span class="chat-model-option-hint">{{ opt.provider_name }}/{{ opt.model_id }}</span>
+                                            {{ model_caps(opt.analyze) }}
+                                        </span>
+                                    </label>
+                                </li>
+                                {% endfor %}
+                            </ul>
+                            <p class="chat-model-empty" data-chat-model-empty hidden>Ничего не найдено.</p>
+                            <div class="chat-model-footer">
+                                <p>Выбор действует для всего пространства.</p>
+                                <button type="submit" form="chat-model-form" class="ui-button ui-button-primary">Применить</button>
+                            </div>
+                        </div>
+                    </details>
+                    {% else %}
+                    <span class="chat-model-trigger chat-model-trigger--static" title="Смена модели доступна владельцу или менеджеру пространства">
+                        {{ icon('bot') }}<span class="chat-model-trigger-label">{{ _model_label }}</span>
+                        {% if _chat_model.get('analyze') %}{{ model_caps(_chat_model.get('analyze')) }}{% endif %}
+                    </span>
+                    {% endif %}
                     <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-attach" @click="handleAttachClick()" :disabled="pending || awaitingConfirmation"
                             :aria-label="attachmentEnabled() ? 'Прикрепить фото или документ' : 'Прикрепить файл — о доступности'"
                             title="Фото и документы">{{ icon('clip') }}</button>

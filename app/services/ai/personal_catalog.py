@@ -170,6 +170,21 @@ def eligible_chat_model(model, *, user_id, allowed_types=None):
     return eligible_owned_model(model, user_id=user_id, capabilities=CHAT_CAPABILITIES, allowed_types=allowed_types)
 
 
+ANALYZE_CAPABILITIES: tuple[str, ...] = ("text", "image", "video", "audio")
+
+
+def analyze_capabilities(model) -> list[str]:
+    """What a model may consume, in display order: text, photo, video, audio.
+
+    The precise `input_capabilities` column is authoritative when present; the
+    legacy `capabilities` CSV mirror stays a fallback for rows that predate it,
+    exactly as the media classifier reads them.
+    """
+    legacy = set(getattr(model, "capabilities", None) or ())
+    precise = set(getattr(model, "input_capabilities", None) or ())
+    return [cap for cap in ANALYZE_CAPABILITIES if cap in legacy or cap in precise]
+
+
 def model_metadata(model):
     provider = model.provider
     return {
@@ -387,6 +402,11 @@ async def chat_model_options(*, user_id, tenant_id):
             {
                 "id": row.id,
                 "label": f"[{row.funding_class}] {row.provider_name}/{row.model_id}",
+                "name": row.name,
+                "model_id": row.model_id,
+                "provider_name": row.provider_name,
+                "description": str(getattr(row, "description", "") or ""),
+                "analyze": analyze_capabilities(row),
                 "is_default": row.is_default,
                 "is_effective_default": row.id == default_id,
             }
@@ -401,6 +421,11 @@ async def chat_model_options(*, user_id, tenant_id):
         {
             "id": m.id,
             "label": f"{m.provider.name}/{m.model_id}" + (" — По умолчанию" if m.id == default_id else ""),
+            "name": m.name,
+            "model_id": m.model_id,
+            "provider_name": m.provider.name,
+            "description": str(m.description or ""),
+            "analyze": analyze_capabilities(m),
             "is_default": m.is_default,
             "is_effective_default": m.id == default_id,
         }

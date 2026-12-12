@@ -676,3 +676,39 @@ async def test_editor_autosave_keeps_one_draft_snapshot_in_the_dialog(task_world
             )
         assert len(rows) == 1, "the latest draft is a snapshot, not an append-only log"
         assert await read_draft(task.id) == {"queries": "second phrase"}
+
+
+async def test_history_cursor_is_exclusive_and_private(task_world, monkeypatch):  # noqa: F811
+    import json
+
+    from fastapi import HTTPException
+
+    from app.models.managers.agent_message_manager import agent_messages
+    from app.web.chat import _older, _transcript, older_chat
+
+    require_isolated_schema()
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
+    world = task_world
+    request = SimpleNamespace(
+        state=SimpleNamespace(
+            web_perms=SimpleNamespace(can_open_chat=True), tenant_id=world.tenants[0].id, web_user=world.users[0]
+        )
+    )
+    with actor(world, 0):
+        first = await task_service.create(CreateTask(title="First", visibility="workspace"))
+        second = await task_service.create(CreateTask(title="Second", visibility="workspace"))
+        sid = (await task_chat_service.ensure_task_conversation(first.id)).session_id
+        await task_chat_service.ensure_task_conversation(second.id)
+        assert [t["task_id"] for t in await task_chat_service.list_task_conversations(before=second.id)] == [first.id]
+        for i in range(42):
+            await agent_messages.append(session_id=sid, role="user", content=str(i))
+        cursor = _older(request, sid, await _transcript(sid))
+        await agent_messages.append(session_id=sid, role="user", content="later")
+        page = await older_chat(request, f"task:{first.id}", "messages", **cursor)
+        assert [m["content"] for m in json.loads(page.body)["messages"]] == ["0", "1"]
+        with pytest.raises(HTTPException) as denied:
+            await older_chat(request, f"task:{second.id}", "messages", **cursor)
+        assert denied.value.status_code == 403
+        request.state.tenant_id += 1
+        with pytest.raises(HTTPException):
+            await older_chat(request, f"task:{first.id}", "messages", **cursor)

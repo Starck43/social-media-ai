@@ -114,6 +114,18 @@ def test_scoped_legacy_client_denies_before_decrypt_or_http(read_scope):
     assert statements == []
 
 
+def test_analyze_capabilities_reads_precise_inputs_with_legacy_fallback():
+    analyze = personal_catalog.analyze_capabilities
+    assert analyze(SimpleNamespace(capabilities=["text"], input_capabilities=None)) == ["text"]
+    assert analyze(SimpleNamespace(capabilities=["text", "image"], input_capabilities=["audio"])) == [
+        "text",
+        "image",
+        "audio",
+    ]
+    assert analyze(SimpleNamespace(capabilities=[], input_capabilities=["video"])) == ["video"]
+    assert analyze(SimpleNamespace(capabilities=None, input_capabilities=None)) == []
+
+
 @pytest.mark.asyncio
 async def test_scoped_options_are_host_labeled_and_invitee_cannot_override_context(read_scope, monkeypatch):
     session, context, metadata, model, statements = read_scope
@@ -121,7 +133,17 @@ async def test_scoped_options_are_host_labeled_and_invitee_cannot_override_conte
     with catalog_reads.catalog_read_scope(session, context):
         options = await personal_catalog.chat_model_options(user_id=2, tenant_id=3)
         assert options == [
-            {"id": 10, "label": "[platform] Deployment/managed-text", "is_default": True, "is_effective_default": True}
+            {
+                "id": 10,
+                "label": "[platform] Deployment/managed-text",
+                "name": "Managed text",
+                "model_id": "managed-text",
+                "provider_name": "Deployment",
+                "description": "",
+                "analyze": ["text"],
+                "is_default": True,
+                "is_effective_default": True,
+            }
         ]
         assert await personal_catalog.validate_chat_model(user_id=2, tenant_id=3, model_id=None) is None
         with pytest.raises(PermissionError):

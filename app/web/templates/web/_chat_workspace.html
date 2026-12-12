@@ -60,6 +60,9 @@
                         </button>
                     </li>
                 </template>
+                <li x-show="conversationTabs.at(-1)?.more" x-cloak>
+                    <button type="button" @click="loadOlder('tasks')" :disabled="paging || pending">Ещё сохранённые разговоры</button>
+                </li>
             </ul>
         </section>
 

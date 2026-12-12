@@ -136,7 +136,7 @@ def _scope_error_page(request: Request, reason: str, is_ajax: bool):
     )
 
 
-async def _conversation_tabs(user_id: int) -> list[dict]:
+async def _conversation_tabs(user_id: int, before: int | None = None) -> list[dict]:
     """Conversation entries for the right sidebar.
 
     Readable task conversations (including closed history) and open task
@@ -144,13 +144,14 @@ async def _conversation_tabs(user_id: int) -> list[dict]:
     is always first.
     """
     try:
-        tasks = await task_chat_service.list_task_conversations()
+        tasks = await task_chat_service.list_task_conversations(**({"before": before} if before else {}))
     except PermissionError:
         return []
     return [
         {
             "value": f"task:{item['task_id']}",
             "title": item["title"],
+            "saved": item.get("saved", False),
             "scenario": item["scenario_name"],
             "task_id": item["task_id"],
             "delegation": item["delegation"],
@@ -553,6 +554,7 @@ async def chat_page(
     if is_ajax:
         return JSONResponse(
             {
+                "older": _older(request, scope.session_id, messages),
                 "messages": enriched,
                 "awaiting_confirmation": await _confirmation_pending(scope.session_id),
                 "is_owner": _is_owner(request),
@@ -562,14 +564,25 @@ async def chat_page(
                 "connector_search": connector_search,
                 "conversation": _scope_public(scope),
                 "conversation_value": _conversation_value(scope),
-                "conversation_tabs": await _conversation_tabs(user.id),
+                "conversation_tabs": await _tabs(request),
             }
         )
 
+    from app.services.ai.personal_catalog import chat_model_options
+
+    try:
+        chat_models = await chat_model_options(user_id=user.id, tenant_id=tenant_id)
+    except PermissionError:
+        # The picker is a convenience: a catalog read that the request context
+        # cannot prove must not take the transcript down with it.
+        chat_models = []
+    web_perms = getattr(request.state, "web_perms", None)
+    can_manage = getattr(web_perms, "can_manage_workspace", None)
     return render(
         request,
         "web/chat.html",
         section="chat",
+        older=_older(request, scope.session_id, messages),
         messages=enriched,
         is_owner=_is_owner(request),
         awaiting_confirmation=await _confirmation_pending(scope.session_id),
@@ -577,19 +590,71 @@ async def chat_page(
         scoped_context=scoped_context,
         active_boundary=active_boundary,
         connector_search=connector_search,
-        chat_model=_chat_model_context(request, policy_dict),
+        chat_model=_chat_model_context(request, policy_dict, chat_models),
+        chat_model_choices=chat_models,
+        can_select_chat_model=bool(can_manage is not None and can_manage(tenant_id)),
         conversation=_scope_public(scope),
         conversation_value=_conversation_value(scope),
-        conversation_tabs=await _conversation_tabs(user.id),
+        conversation_tabs=await _tabs(request),
     )
 
 
-def _chat_model_context(request: Request, policy: dict) -> dict:
+def _chat_model_context(request: Request, policy: dict, options: list[dict] | None = None) -> dict:
     """Model badge for the chat heading: explicit choice or the automatic default."""
     tenant = getattr(getattr(request, "state", None), "tenant", None)
     selected = getattr(tenant, "agent_model_id", None) if tenant is not None else None
     label = str(policy.get("model_display_name") or policy.get("model_name") or "")
-    return {"label": label, "is_auto": selected is None}
+    effective = next((item for item in options or [] if item["id"] == policy.get("model_id")), None)
+    return {
+        "label": label,
+        "is_auto": selected is None,
+        "id": policy.get("model_id"),
+        "analyze": list(effective["analyze"]) if effective else [],
+    }
+
+
+@router.post("/model")
+async def chat_model_update(
+    request: Request,
+    conversation: str = Form(""),
+    embedded: str = Form(""),
+    model_id: str = Form(""),
+    token: str = Form("", alias="_csrf"),
+):
+    """Change the workspace chat model from the composer picker.
+
+    The choice is workspace-wide (the same field the settings page edits), so
+    it needs the same manage permission rather than merely chat access.
+    """
+    from urllib.parse import urlencode
+
+    target = "/chat"
+    if isinstance(conversation, str) and conversation.startswith("task:"):
+        target += "?" + urlencode({"conversation": conversation, "embedded": int(embedded == "1")})
+    tenant_id = getattr(request.state, "tenant_id", None)
+    perms = getattr(request.state, "web_perms", None)
+    can_manage = getattr(perms, "can_manage_workspace", None)
+    if tenant_id is None or can_manage is None or not can_manage(tenant_id):
+        add_flash(request, "error", "Недостаточно прав для смены модели чата")
+        return RedirectResponse(target, status_code=303)
+    if not ensure_csrf(request, token):
+        add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
+        return RedirectResponse(target, status_code=303)
+    try:
+        selected_id = int(model_id) if model_id.strip() else None
+        from app.services.ai.personal_catalog import validate_chat_model
+
+        selected = await validate_chat_model(
+            user_id=request.state.web_user.id, tenant_id=tenant_id, model_id=selected_id
+        )
+    except (ValueError, PermissionError):
+        add_flash(request, "error", "Модель недоступна для пользователя или пространства")
+        return RedirectResponse(target, status_code=303)
+    from app.models.managers.tenant_manager import tenants
+
+    await tenants.update_by_id(tenant_id, agent_model_id=selected.id if selected is not None else None)
+    add_flash(request, "success", "Модель чата обновлена")
+    return RedirectResponse(target, status_code=303)
 
 
 async def _company_connector_search_options(owner_id: int) -> dict:
@@ -962,10 +1027,11 @@ async def chat_send(
         if is_ajax:
             return JSONResponse(
                 {
+                    "older": _older(request, transcript_session_id, raw_messages),
                     "messages": enriched,
                     "conversation": _scope_public(scope),
                     "conversation_value": _conversation_value(scope),
-                    "conversation_tabs": await _conversation_tabs(user.id),
+                    "conversation_tabs": await _tabs(request),
                     "saved_task": saved_task,
                     "warning": (
                         "Агент завершил обработку без текстового ответа. "
@@ -982,6 +1048,7 @@ async def chat_send(
             request,
             "web/chat.html",
             section="chat",
+            older=_older(request, transcript_session_id, raw_messages),
             messages=enriched,
             is_owner=_is_owner(request),
             awaiting_confirmation=awaiting,
@@ -992,7 +1059,7 @@ async def chat_send(
             chat_model={"label": "", "is_auto": True},
             conversation=_scope_public(scope),
             conversation_value=_conversation_value(scope),
-            conversation_tabs=await _conversation_tabs(user.id),
+            conversation_tabs=await _tabs(request),
             saved_task=saved_task,
         )
     except PermissionError:
@@ -1008,6 +1075,73 @@ async def chat_send(
             )
         add_flash(request, "error", "Не удалось обработать сообщение. Подробности в логах.")
         return RedirectResponse("/chat", status_code=302)
+
+
+def _page_token(request, kind, anchor, session_id=None):
+    from itsdangerous import URLSafeSerializer
+    from app.core.config import settings
+
+    serializer = URLSafeSerializer(
+        settings.SECRET_KEY, salt=f"chat-page:{kind}:{request.state.tenant_id}:{request.state.web_user.id}:{session_id}"
+    )
+    return serializer.dumps(anchor)
+
+
+def _older(request, session_id, rows):
+    if session_id and len(rows) == TRANSCRIPT_LIMIT:
+        return {"anchor": rows[0].id, "token": _page_token(request, "messages", rows[0].id, session_id)}
+    return None
+
+
+async def _tabs(request, before=None):
+    tabs = await _conversation_tabs(request.state.web_user.id, before)
+    if len(tabs) == 20 and tabs[-1]["saved"]:
+        tabs[-1]["more"] = _page_token(request, "tasks", tabs[-1]["task_id"])
+    return tabs
+
+
+@router.get("/older")
+async def older_chat(request: Request, conversation: str, kind: str, anchor: int, token: str):
+    denied = _chat_denied(request, True)
+    if denied is not None:
+        return denied
+    if conversation != "main" and (
+        not conversation.startswith("task:")
+        or not conversation[5:].isascii()
+        or not conversation[5:].isdigit()
+        or len(conversation) > 24
+        or not 0 < int(conversation[5:]) < 2**63
+    ):
+        raise HTTPException(400)
+    if kind not in ("tasks", "messages") or not 0 < anchor < 2**63:
+        raise HTTPException(400)
+    try:
+        scope = await task_chat_service.conversation(_conversation_task_id(conversation))
+        sid = scope.session_id if kind == "messages" else None
+        if token != _page_token(request, kind, anchor, sid):
+            raise HTTPException(403)
+        if kind == "tasks":
+            await task_chat_service.conversation(anchor)
+            result = {"tabs": await _tabs(request, anchor)}
+        else:
+            from app.models.managers.agent_message_manager import agent_messages
+
+            if not sid or not await agent_messages.filter(session_id=sid, id=anchor).limit(1):
+                raise HTTPException(403)
+            model = agent_messages.model
+            rows = list(
+                reversed(
+                    list(
+                        await agent_messages.filter(model.id < anchor, session_id=sid)
+                        .order_by(model.id.desc())
+                        .limit(TRANSCRIPT_LIMIT)
+                    )
+                )
+            )
+            result = {"messages": _display_transcript(rows), "older": _older(request, sid, rows)}
+    except PermissionError as exc:
+        raise HTTPException(403) from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 async def _transcript(session_id: int | None) -> list:

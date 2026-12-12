@@ -282,7 +282,9 @@ class TaskChatService:
         return _task_scope(action, binding.session_id if binding is not None else None)
 
     @with_db_session
-    async def list_task_conversations(self, *, limit: int = 20, session: AsyncSession | None = None) -> list[dict]:
+    async def list_task_conversations(
+        self, *, limit: int = 20, before: int | None = None, session: AsyncSession | None = None
+    ) -> list[dict]:
         """Prefer existing conversations and authorize at most one bounded window."""
         from app.models import TaskChatBinding
 
@@ -305,6 +307,7 @@ class TaskChatService:
                 # A closed task has no conversation: its dialog is removed with
                 # the work, so only open tasks are listed.
                 Task.status.in_(OPEN_STATUSES),
+                *([has_history, Task.id < before] if before is not None else []),
             )
             .order_by(has_history.desc(), Task.id.desc())
             .limit(limit)
@@ -315,6 +318,7 @@ class TaskChatService:
             if action.available:
                 items.append(
                     {
+                        "saved": bool(bound),
                         "task_id": action.task_id,
                         "title": action.title,
                         "scenario_name": action.scenario_name,

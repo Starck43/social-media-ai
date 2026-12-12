@@ -46,6 +46,7 @@ function chatApp() {
             sendToken: 0,
             awaitingConfirmation: Boolean(window.__chatAwaitingConfirmation),
             attachmentPolicy: window.__chatAttachmentPolicy || null,
+            modelQuery: '',
             attachments: [],
             attachmentUploading: false,
             attachmentSeq: 0,
@@ -57,6 +58,8 @@ function chatApp() {
             confirmation: null,
             autoScroll: true,
             messages: [],
+            older: window.__chatOlder || null,
+            paging: false,
             connectorSearch: window.__chatConnectorSearch || { enabled: false, devices: [] },
             connectorDeviceId: String((window.__chatConnectorSearch?.devices || [])[0]?.id || ''),
             connectorReferences: [],
@@ -120,10 +123,26 @@ function chatApp() {
                         }).catch(() => { this.notice = 'Не удалось скопировать. Выделите текст сообщения вручную.' })
                     }
                 })
+                // The model picker is a native <details>: close it on an outside
+                // click or Escape, which the element itself does not do.
+                const closeModelPicker = (event) => {
+                    const picker = document.querySelector('[data-chat-model-picker]');
+                    if (!picker?.open) return;
+                    if (event.type === 'keydown' && event.key !== 'Escape') return;
+                    if (event.type === 'click' && picker.contains(event.target)) return;
+                    picker.open = false;
+                };
+                document.addEventListener('click', closeModelPicker);
+                document.addEventListener('keydown', closeModelPicker);
                 // The page scrolls inside .shell-content, not window: listen there.
                 this._scroller = this.scrollContainer();
                 if (this._scroller && this._scroller.addEventListener) {
-                    this._onScrollBound = () => this.onScroll();
+                    this._onScrollBound = () => {
+                        this.onScroll();
+                        const top = this._scroller.scrollTop;
+                        if (top < this.lastTop && top < 100) this.loadOlder('messages');
+                        this.lastTop = top;
+                    };
                     const target = (this._scroller === document.scrollingElement || this._scroller === document.documentElement)
                         ? window
                         : this._scroller;
@@ -139,6 +158,18 @@ function chatApp() {
                 this.messages = this.visibleMessages(window.__chatMessages || [])
                 // Scroll to bottom on page load
                 this.$nextTick(() => { this.scrollToBottom(); this.onScroll(); })
+            },
+
+            filterModels() {
+                const query = this.modelQuery.trim().toLowerCase();
+                let visible = 0;
+                this.$root.querySelectorAll('[data-chat-model-option]').forEach((row) => {
+                    const match = !query || (row.dataset.modelSearch || '').includes(query);
+                    row.closest('li').hidden = !match;
+                    if (match) visible += 1;
+                });
+                const empty = this.$root.querySelector('[data-chat-model-empty]');
+                if (empty) empty.hidden = visible > 0;
             },
 
             destroy() {
@@ -956,6 +987,7 @@ function chatApp() {
                     }
                     this.conversation = data.conversation;
                     this.conversationTabs = data.conversation_tabs || this.conversationTabs;
+                    this.older = data.older || null;
                     this.messages = this.visibleMessages(data.messages || []);
                     this.awaitingConfirmation = Boolean(data.awaiting_confirmation);
                     this.attachments = [];
@@ -980,7 +1012,45 @@ function chatApp() {
                 }
             },
 
+            async loadOlder(kind) {
+                if (this.paging || this.pending || this.conversationLoading) return;
+                const tasks = kind === 'tasks';
+                const last = this.conversationTabs.at(-1);
+                const cursor = tasks ? {anchor: last?.task_id, token: last?.more} : this.older;
+                if (!cursor?.token) return;
+                const generation = this.conversationRequest;
+                const current = () => generation === this.conversationRequest && !this.pending &&
+                    cursor.token === (tasks ? this.conversationTabs.at(-1)?.more : this.older?.token);
+                this.paging = true;
+                try {
+                    const params = new URLSearchParams({kind, conversation: this.conversationParam(), ...cursor});
+                    const response = await fetch('/web/chat/older?' + params, {cache: 'no-store', headers: {Accept:'application/json'}});
+                    if (!response.ok) throw new Error();
+                    const data = await response.json();
+                    if (!current()) return;
+                    if (tasks) {
+                        delete last.more;
+                        const seen = new Set(this.conversationTabs.map(tab => tab.value));
+                        this.conversationTabs.push(...data.tabs.filter(tab => !seen.has(tab.value)));
+                        return;
+                    }
+                    const el = this.scrollContainer();
+                    const offset = el.scrollHeight - el.scrollTop;
+                    const seen = new Set(this.messages.map(msg => msg.id));
+                    this.older = data.older;
+                    this.messages = [...this.visibleMessages(data.messages).filter(msg => !seen.has(msg.id)), ...this.messages];
+                    this.$nextTick(() => {
+                        if (generation === this.conversationRequest) el.scrollTop = el.scrollHeight - offset;
+                    });
+                } catch {
+                    if (current()) this.notice = 'Не удалось загрузить историю. Повторите попытку.';
+                } finally {
+                    this.paging = false;
+                }
+            },
+
             async loadTranscript() {
+                const generation = this.conversationRequest;
                 const response = await fetch('/web/chat?conversation=' + encodeURIComponent(this.conversationParam()), {
                     headers: {
                         'X-Requested-With': 'XMLHttpRequest',
@@ -988,8 +1058,10 @@ function chatApp() {
                     },
                 })
                 const data = await response.json()
+                if (generation !== this.conversationRequest) return;
                 if (!response.ok) throw new Error(data.error || 'Не удалось обновить диалог')
-                this.messages = this.visibleMessages(data.messages || [])
+                this.older = data.older || null;
+                    this.messages = this.visibleMessages(data.messages || [])
                 this.awaitingConfirmation = Boolean(data.awaiting_confirmation);
                 this.$nextTick(() => this.scrollToBottom())
             },
@@ -1105,6 +1177,7 @@ ${text}`
                     this.attachments = []
 
                     // Replace with full transcript from server (includes user msg + assistant replies)
+                    this.older = data.older || null;
                     this.messages = this.visibleMessages(data.messages || [])
                     if (data.conversation) this.conversation = data.conversation
                     if (data.conversation_tabs) this.conversationTabs = data.conversation_tabs
@@ -1186,6 +1259,7 @@ ${text}`
                     })
                     const data = await response.json()
                     if (!response.ok || data.error) throw new Error(data.error)
+                    this.older = data.older || null;
                     this.messages = this.visibleMessages(data.messages || [])
                     this.awaitingConfirmation = Boolean(data.awaiting_confirmation);
                     this.attachments = [];
@@ -1230,6 +1304,7 @@ ${text}`
             scrollContainer() {
                 // The whole page scrolls now: .shell-content is the scroller,
                 // window/document is the fallback.
+                if (this.isEmbedded && this.$refs.messages) return this.$refs.messages;
                 return document.querySelector('.shell-content') || document.scrollingElement || document.documentElement;
             },
 

@@ -226,6 +226,99 @@ def _load_chat_module(*, resolve_fn=None, selected_task_fn=None, confirmation_pe
     return chat_mod, turns
 
 
+def _chat_page_context(**overrides):
+    context = {
+        "user": NS(id=1, username="owner", is_authenticated=True, has_admin_access=lambda: False),
+        "tenant": NS(id=1, name="Рабочее пространство"),
+        "perms": shell_perms(can_open_chat=True, is_owner=True, can_manage_workspace=lambda tid: False),
+        "member_level": NS(label="Владелец"),
+        "section": "chat",
+        "messages": [],
+        "is_owner": True,
+        "awaiting_confirmation": False,
+        "attachment_policy": None,
+        "chat_model": {"label": "ZRO/deepseek-v4.1-flash", "is_auto": True},
+        "active_boundary": "cloud",
+        "scoped_context": None,
+        "csrf": "csrf-token",
+        "nav": [NS(key="chat", label="Чат", href="/chat", ready=True)],
+        "request": NS(query_params={}),
+    }
+    context.update(overrides)
+    return context
+
+
+def test_chat_model_picker_lists_models_with_capability_badges():
+    env = _build_jinja_env()
+    rendered = env.get_template("web/chat.html").render(
+        **_chat_page_context(
+            chat_model={"label": "DeepSeek V4.1 Flash", "is_auto": True, "id": 10, "analyze": ["text", "image"]},
+            chat_model_choices=[
+                {
+                    "id": 10,
+                    "label": "ZRO/deepseek-v4.1-flash",
+                    "name": "DeepSeek V4.1 Flash",
+                    "model_id": "deepseek-v4.1-flash",
+                    "provider_name": "ZRO",
+                    "description": "",
+                    "analyze": ["text", "image", "video", "audio"],
+                    "is_default": True,
+                    "is_effective_default": True,
+                },
+                {
+                    "id": 11,
+                    "label": "ZRO/text-only",
+                    "name": "Text Only",
+                    "model_id": "text-only",
+                    "provider_name": "ZRO",
+                    "description": "",
+                    "analyze": ["text"],
+                    "is_default": False,
+                    "is_effective_default": False,
+                },
+            ],
+            can_select_chat_model=True,
+        )
+    )
+
+    assert 'action="/chat/model"' in rendered
+    assert "data-chat-model-picker" in rendered
+    assert "Поиск моделей…" in rendered
+    assert "DeepSeek V4.1 Flash" in rendered and "Text Only" in rendered
+    # Each capability renders as its own small badge.
+    for cap in ("text", "image", "video", "audio"):
+        assert f"chat-model-cap--{cap}" in rendered
+    assert "Автовыбор" in rendered
+    assert "Выбор действует для всего пространства." in rendered
+
+
+def test_chat_model_picker_is_read_only_without_manage_permission():
+    env = _build_jinja_env()
+    rendered = env.get_template("web/chat.html").render(
+        **_chat_page_context(
+            chat_model={"label": "DeepSeek V4.1 Flash", "is_auto": True, "id": 10, "analyze": ["text"]},
+            chat_model_choices=[
+                {
+                    "id": 10,
+                    "label": "ZRO/deepseek",
+                    "name": "DeepSeek",
+                    "model_id": "deepseek",
+                    "provider_name": "ZRO",
+                    "description": "",
+                    "analyze": ["text"],
+                    "is_default": True,
+                    "is_effective_default": True,
+                }
+            ],
+            can_select_chat_model=False,
+        )
+    )
+
+    assert "data-chat-model-picker" not in rendered
+    assert 'action="/chat/model"' not in rendered
+    assert "chat-model-trigger--static" in rendered
+
+
 def test_chat_template_renders_boundary_badge_chips_quick_actions_and_four_tabs():
     """Verify chat.html and _chat_workspace.html render boundary badge, chips, quick actions, and 4 tabs."""
     env = _build_jinja_env()

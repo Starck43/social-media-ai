@@ -1,0 +1,21 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+global.window = {location:{search:''}};
+window.parent = window;
+const chat = new Function(fs.readFileSync('app/static/js/chat.js','utf8')+';return chatApp()')();
+const msg = id => ({role:'user', content:String(id), id});
+const el = {scrollTop:25,scrollHeight:100};
+chat.scrollContainer = () => el;
+chat.$nextTick = fn => {el.scrollHeight += 50; fn()};
+chat.messages = [msg(2)];
+chat.older = {anchor:2,token:'a'};
+global.fetch = async () => ({ok:true,json:async()=>({messages:[msg(1),msg(2)],older:null})});
+(async () => {
+    const stale = chat.loadOlder('messages');
+    chat.conversationRequest++;
+    await stale;
+    assert.deepEqual(chat.messages,[msg(2)]);
+    await chat.loadOlder('messages');
+    assert.deepEqual(chat.messages,[msg(1),msg(2)]);
+    assert.equal(el.scrollTop,75);
+})();

@@ -324,6 +324,76 @@ body[data-shell-section="tasks"] .ui-segment {
     border-top: 1px solid var(--color-border);
 }
 
+/* Empty list: a quiet illustration, one line of explanation and the same
+   "new task" way out as the page header. */
+.task-hub-empty {
+    display: grid;
+    justify-items: center;
+    gap: .35rem;
+    padding: 2.5rem 1.25rem 3rem;
+    text-align: center;
+}
+
+.task-hub-empty-art {
+    width: 7.5rem;
+    height: 7.5rem;
+    margin-bottom: .65rem;
+}
+
+.task-hub-empty-halo {
+    fill: var(--ui-accent-soft);
+}
+
+.task-hub-empty-card {
+    fill: var(--color-surface);
+    stroke: var(--color-border-strong);
+    stroke-width: 1.5;
+}
+
+.task-hub-empty-card--back {
+    fill: var(--color-surface-secondary);
+    stroke: var(--color-border);
+}
+
+.task-hub-empty-dot {
+    fill: var(--color-border-strong);
+}
+
+.task-hub-empty-line {
+    fill: none;
+    stroke: var(--color-border-strong);
+    stroke-width: 2;
+    stroke-linecap: round;
+}
+
+.task-hub-empty-badge {
+    fill: var(--ui-accent-soft);
+    stroke: var(--ui-accent);
+    stroke-width: 1.5;
+}
+
+.task-hub-empty-check {
+    fill: none;
+    stroke: var(--ui-accent);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.task-hub-empty-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--color-text);
+}
+
+.task-hub-empty-hint {
+    margin: 0 0 .9rem;
+    max-width: 26rem;
+    font-size: .875rem;
+    color: var(--color-text-secondary);
+}
+
 .task-hub-more {
     margin: .25rem 1rem 1rem;
 }

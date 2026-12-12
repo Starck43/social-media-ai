@@ -76,7 +76,26 @@
         <a class="ui-button task-hub-more" href="{{ list_url }}&amp;before_id={{ page.next_before_id }}">Показать более ранние</a>
         {% endif %}
         {% else %}
-        <p class="task-hub-note">{% if _scope == 'team' %}В команде пока нет общих задач.{% else %}Задач пока нет. Начните с названия — остальное можно добавить позже.{% endif %}</p>
+        <div class="task-hub-empty" role="status" data-task-hub-empty>
+            <svg class="task-hub-empty-art" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+                <circle class="task-hub-empty-halo" cx="60" cy="60" r="47"/>
+                <rect class="task-hub-empty-card task-hub-empty-card--back" x="43" y="23" width="47" height="61" rx="10"/>
+                <rect class="task-hub-empty-card" x="30" y="31" width="54" height="64" rx="10"/>
+                <circle class="task-hub-empty-dot" cx="42" cy="47" r="4.5"/>
+                <path class="task-hub-empty-line" d="M51 47h21"/>
+                <circle class="task-hub-empty-dot" cx="42" cy="61" r="4.5"/>
+                <path class="task-hub-empty-line" d="M51 61h14"/>
+                <circle class="task-hub-empty-dot" cx="42" cy="75" r="4.5"/>
+                <path class="task-hub-empty-line" d="M51 75h18"/>
+                <circle class="task-hub-empty-badge" cx="82" cy="85" r="14"/>
+                <path class="task-hub-empty-check" d="m75.5 85 4.4 4.4 8.6-9"/>
+            </svg>
+            <p class="task-hub-empty-title">{% if _scope == 'team' %}В команде пока нет общих задач{% else %}Задач пока нет{% endif %}</p>
+            <p class="task-hub-empty-hint">{% if _scope == 'team' %}Создайте задачу — она появится у всей команды.{% else %}Начните с названия — остальное можно добавить позже.{% endif %}</p>
+            {% if can_create | default(false) %}
+            <a class="ui-button ui-button-primary" href="/web/tasks/new" data-unified-task-editor>{{ icon('plus') }}<span>Новая задача</span></a>
+            {% endif %}
+        </div>
         {% endif %}
     </section>
 </div>

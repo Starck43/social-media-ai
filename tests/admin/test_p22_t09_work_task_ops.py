@@ -35,6 +35,7 @@ def make_view():
         _scope=module.WorkTaskOpsAdmin._scope,
         templates=Templates(),
         name="Операции с задачами",
+        _admin_ref=SimpleNamespace(base_url="/admin"),
     )
 
 
@@ -164,3 +165,56 @@ def test_run_requires_the_update_right_not_just_console_access(granted):
     with pytest.raises(HTTPException) as caught:
         module.WorkTaskOpsAdmin._actor(page, req, ActionType.UPDATE)
     assert caught.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_detail_page_offers_console_run_and_list_links(monkeypatch):
+    task = SimpleNamespace(id=3, title="t", status="todo", version=2)
+    monkeypatch.setattr(module.task_service, "get", AsyncMock(return_value=task))
+    monkeypatch.setattr(
+        module.execution_plan_service, "get_reference", AsyncMock(return_value=SimpleNamespace(revision=5))
+    )
+    monkeypatch.setattr(module.task_run_service, "list_receipts", AsyncMock(return_value={"items": []}))
+    monkeypatch.setattr(
+        module, "canonical_task_actions", AsyncMock(return_value={"pending_decisions": [], "actions": []})
+    )
+    view = make_view()
+    await module.WorkTaskOpsAdmin.work_tasks(view, request({"task_id": "3"}))
+    # The console router is mounted, so these hrefs must be absolute and prefix-aware.
+    assert view.templates.context["run_url"] == "/admin/work-tasks/run"
+    assert view.templates.context["list_url"] == "/admin/work-tasks"
+
+
+@pytest.mark.asyncio
+async def test_confirm_page_cancels_back_to_the_task(monkeypatch):
+    from app.admin import actions
+
+    captured = {}
+
+    async def fake_confirm(view, request, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(headers={})
+
+    monkeypatch.setattr(actions, "render_action_confirmation", fake_confirm)
+    await module.WorkTaskOpsAdmin.run_confirm(make_view(), request({"pks": "3"}))
+    assert captured["cancel_url"] == "/admin/work-tasks?task_id=3"
+
+
+def test_console_route_names_and_template_links_are_stable():
+    from pathlib import Path as _Path
+
+    from fastapi import FastAPI
+
+    from app.admin.setup import setup_admin
+
+    app = FastAPI()
+    setup_admin(app)
+    names = set()
+    for route in app.routes:
+        for inner in getattr(getattr(route, "app", None), "routes", []) or []:
+            names.add(getattr(inner, "name", ""))
+    assert {"view-work_tasks", "view-run_confirm", "view-run_submit", "view-connector_setup"} <= names
+    template = _Path("app/templates/sqladmin/work_task_ops.html").read_text()
+    # A mounted router cannot mint `admin:` names from inside a template.
+    assert "url_for(" not in template
+    assert "{{ run_url }}" in template

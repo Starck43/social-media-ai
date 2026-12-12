@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import uuid
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import HTTPException
 from sqladmin import BaseView, expose
@@ -60,6 +61,19 @@ def project_task(task: Any, reference: Any, receipts: Any, actions: Any) -> dict
             for item in (_get(actions, "actions", []) or [])
         ],
     }
+
+
+def console_url(view: Any, path: str, **params: Any) -> str:
+    """Absolute href inside the console.
+
+    The console router is mounted under ``base_url``, so a URL minted with
+    ``url_for("admin:...")`` from a template or a sub-request does not resolve.
+    Same rule as ``app/admin/registry.py``.
+    """
+    admin = getattr(view, "_admin_ref", None) or getattr(type(view), "_admin_ref", None)
+    prefix = (getattr(admin, "base_url", "") or "").rstrip("/")
+    query = urlencode({key: value for key, value in params.items() if value is not None})
+    return f"{prefix}{path}" + (f"?{query}" if query else "")
 
 
 class WorkTaskOpsAdmin(BaseView):
@@ -122,7 +136,14 @@ class WorkTaskOpsAdmin(BaseView):
         response = await self.templates.TemplateResponse(
             request,
             "sqladmin/work_task_ops.html",
-            {"title": self.name, "model_view": self, "detail": detail, "task_id": raw},
+            {
+                "title": self.name,
+                "model_view": self,
+                "detail": detail,
+                "task_id": raw,
+                "run_url": console_url(self, "/work-tasks/run"),
+                "list_url": console_url(self, "/work-tasks"),
+            },
         )
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -142,7 +163,7 @@ class WorkTaskOpsAdmin(BaseView):
             message="Будет принят запуск текущей опубликованной версии плана. Повтор с тем же ключом не создаст второй запуск.",
             fields=[{"name": "request_key", "label": "Ключ запуска", "value": uuid.uuid4().hex, "required": True}],
             submit_label="Запустить",
-            cancel_url=f"{request.url_for('admin:work_tasks')}?task_id={int(pks)}",
+            cancel_url=console_url(self, "/work-tasks", task_id=int(pks)),
         )
 
     @expose("/work-tasks/run", methods=["POST"])
@@ -169,4 +190,4 @@ class WorkTaskOpsAdmin(BaseView):
         except PlannerConflict:
             outcome = {"type": "error", "message": "Запуск отклонён: нет опубликованного плана или версия устарела"}
         request.session["admin_message"] = outcome
-        return RedirectResponse(f"{request.url_for('admin:work_tasks')}?task_id={task_id}", status_code=303)
+        return RedirectResponse(console_url(self, "/work-tasks", task_id=task_id), status_code=303)

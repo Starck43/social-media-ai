@@ -148,11 +148,12 @@ def setup_admin(app):
     # surface is not buried under the model pages it summarises.
     admin.add_view(TableRegistryAdmin)
     admin.add_view(ConnectorRegistryAdmin)
-    admin.add_view(ConnectorSetupAdmin)
-    admin.add_view(WorkTaskOpsAdmin)
     admin.add_view(FileCatalogAdmin)
     admin.add_view(KnowledgeRegistryAdmin)
     for view_class in view_configs:
         admin.add_view(view_class)
+    # Catalog and task surfaces register last so the menu category order stays stable.
+    admin.add_view(ConnectorSetupAdmin)
+    admin.add_view(WorkTaskOpsAdmin)
 
     return admin

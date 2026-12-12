@@ -131,7 +131,7 @@ async def test_a_stale_workspace_exposes_no_connections_or_grants(monkeypatch):
     monkeypatch.setattr(module.connector_authorizations, "list_personal", AsyncMock(return_value=[]))
     grants = AsyncMock(return_value=[{"grant_id": 1, "authorization_id": 1, "is_active": True}])
     monkeypatch.setattr(module.connector_authorizations, "list_grants", grants)
-    monkeypatch.setattr(module.workspace_connections, "list_for_actor", AsyncMock(side_effect=ConnectionDenied("x")))
+    monkeypatch.setattr(module.workspace_connections, "list_for_actor", AsyncMock(side_effect=ConnectionDenied()))
     monkeypatch.setattr(module, "is_bypass", lambda: True)
     monkeypatch.setattr(module, "_platforms", AsyncMock(return_value={}))
     page = view()

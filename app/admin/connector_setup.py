@@ -106,7 +106,8 @@ def service_keys(provider: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys([*keys, *DEPLOYMENT_KEYS.get(provider, ())]))
 
 
-def installation_ok(provider: str, platforms: dict[Any, Any], config: Any = settings) -> bool:
+def installation_ok(provider: str, platforms: dict[Any, Any], config: Any | None = None) -> bool:
+    config = settings if config is None else config
     keys = service_keys(provider)
     if any(not getattr(config, key, None) for key in keys):
         return False

@@ -30,6 +30,7 @@ def actor(superuser=False):
 
 def make_view():
     return SimpleNamespace(
+        is_accessible=lambda request: True,
         _actor=lambda request, action=None: request.state.admin_user,
         _scope=module.WorkTaskOpsAdmin._scope,
         templates=Templates(),

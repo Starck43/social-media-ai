@@ -14,7 +14,7 @@
                 закреплённая версия плана: {{ detail.pinned_revision if detail.pinned_revision else 'нет опубликованного плана' }}</p>
             <a class="btn" href="{{ detail.web_href }}">Открыть в приложении (правка, решения, удаление с подтверждением)</a>
             {% if detail.pinned_revision %}
-            <a class="btn btn-primary" href="{{ url_for('admin:run_confirm') }}?pks={{ detail.id }}">Запустить</a>
+            <a class="btn btn-primary" href="{{ run_url }}?pks={{ detail.id }}">Запустить</a>
             {% endif %}
         </div>
     </div>

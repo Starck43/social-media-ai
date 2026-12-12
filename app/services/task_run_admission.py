@@ -503,7 +503,7 @@ class TaskRunService:
 
     @with_db_session
     async def results(self, run_id: int, *, session=None):
-        from app.services.task_run_correspondence import visible_message_groups
+        from app.services.task_run_correspondence import visible_message_groups, visible_triage_results
         from app.services.task_run_results import visible_artifacts, visible_coverage
 
         identity = await task_service._actor(session, ActionType.VIEW)
@@ -513,12 +513,33 @@ class TaskRunService:
         await task_service._task(session, run.task_id, identity)
         if not run.admitted_inputs_encrypted:
             return {"run_id": run.id, "items": [], "sources": [], "expired": True}
-        return {
+        items = await visible_artifacts(session, run, identity) + await visible_message_groups(session, run, identity)
+        payload = {
             "run_id": run.id,
-            "items": await visible_artifacts(session, run, identity)
-            + await visible_message_groups(session, run, identity),
+            "items": items,
             "sources": await visible_coverage(session, run, identity),
         }
+        has_triage = any(
+            isinstance(ref, dict) and ref.get("kind") in {"triage_summary", "triage_thread"}
+            for refs in (run.result or {}).get("artifacts", {}).values()
+            if isinstance(refs, list)
+            for ref in refs
+        )
+        if has_triage:
+            triage = await visible_triage_results(session, run, identity)
+            payload["triage"] = triage
+            items.append(
+                {
+                    "kind": "triage_summary",
+                    "scenario_id": triage["scenario_id"],
+                    "counts_by_category": triage["counts_by_category"],
+                    "total": len(triage["items"]),
+                    "persisted_body_cache": False,
+                    "indexed_body": False,
+                }
+            )
+            items.extend(triage["items"])
+        return payload
 
     @with_db_session
     async def get_receipt(self, run_id: int, *, session=None) -> TaskRunReceipt:

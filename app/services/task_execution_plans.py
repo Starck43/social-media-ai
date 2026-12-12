@@ -277,6 +277,10 @@ async def _validate_resources(session, identity, plan):
         identity, "unifiedmessage", ActionType.CREATE
     ):
         raise ExecutionPlanError("sink_unavailable")
+    if any(step.operation == "messages.triage" for step in plan.steps) and not _permits(
+        identity, "unifiedmessage", ActionType.VIEW
+    ):
+        raise ExecutionPlanError("resource_unavailable")
     if any(step.operation == "social.digest" for step in plan.steps) and not _permits(
         identity, "digestrun", ActionType.CREATE
     ):

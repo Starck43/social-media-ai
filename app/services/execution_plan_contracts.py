@@ -22,7 +22,7 @@ MAX_BINDINGS = 500
 MAX_STEPS = 12
 Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 PositiveID = Annotated[int, Field(gt=0, le=2147483647)]
-Port = Literal["posts", "analysis", "mail", "groups", "messages", "files"]
+Port = Literal["posts", "analysis", "mail", "groups", "messages", "threads", "files"]
 
 
 class ExecutionPlanError(ValueError):
@@ -110,9 +110,10 @@ OPERATIONS = MappingProxyType(
         "social.digest": Operation(None, "analysis", llm=True, partial=True),
         "mail.read_headers": Operation("mail", resource_kind=ResourceKind.MAIL_FOLDER, partial=True),
         "mail.group_by_sender": Operation("groups", "mail", partial=True),
-        "messages.store_groups": Operation(None, "groups"),
+        "messages.store_groups": Operation("threads", "groups"),
         "messages.read_connected": Operation("messages", partial=True),
-        "messages.group_by_sender": Operation(None, "messages"),
+        "messages.group_by_sender": Operation("threads", "messages"),
+        "messages.triage": Operation(None, "threads", llm=True, partial=True),
         "disk.list_folder": Operation("files", resource_kind=ResourceKind.DISK_FOLDER, partial=True),
     }
 )

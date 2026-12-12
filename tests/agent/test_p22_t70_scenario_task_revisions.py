@@ -311,6 +311,12 @@ async def test_variant_a_sync_drift_override_and_non_destructive_rollback(monkey
                         )
                     )
 
+            # Private tasks belonging to another member must not appear in sync receipts,
+            # even if a caller guesses their IDs.
+            with tenant_scope(owner_tid), permission_scope(member, member_grants=workspace_grants("analyst")):
+                hidden_task = await tasks_v2.create_task(WorkTaskCreate(title="Private methodology task T70"))
+                created_task_ids.append(hidden_task.id)
+
             # 1. AC1: Variant A sync on scenario save — selects personal_model (eligible for owner, ineligible for member)
             sc_page = await client.get(f"/scenarios/{sc.id}")
             assert sc_page.status_code == 200
@@ -333,11 +339,12 @@ async def test_variant_a_sync_drift_override_and_non_destructive_rollback(monkey
                     "base_prompt": "Обновлённый промпт v2.",
                     "llm_model_id": str(personal_model.id),
                     "sync_apply": "1",
-                    "sync_task_ids": [str(t1.id), str(t2.id)],
+                    "sync_task_ids": [str(t1.id), str(t2.id), str(hidden_task.id)],
                 },
             )
             assert sync_resp.status_code == 200
             assert "Обновлены активные задачи: 1" in sync_resp.text
+            assert "Private methodology task T70" not in sync_resp.text
             assert "Пропущены задачи (1)" in sync_resp.text
 
             with tenant_scope(owner_tid), permission_scope(owner, member_grants=workspace_grants("owner")):
@@ -349,6 +356,10 @@ async def test_variant_a_sync_drift_override_and_non_destructive_rollback(monkey
                 async with async_session_maker() as session:
                     trig = await session.scalar(select(TaskTrigger).where(TaskTrigger.task_id == t1.id))
                     assert trig is not None and trig.revision == 2
+
+            with tenant_scope(owner_tid), permission_scope(owner, member_grants=workspace_grants("owner")):
+                privacy_receipt = await execution_plan_service.sync_scenario_to_tasks(sc.id, task_ids=[hidden_task.id])
+                assert privacy_receipt == {"scenario_id": sc.id, "synced": [], "skipped": [], "unchanged": []}
 
             # 2. AC2: Edit scenario WITHOUT syncing t1 -> drift banner on /web/tasks/{t1} -> 1-click sync
             sc_page2 = await client.get(f"/scenarios/{sc.id}")

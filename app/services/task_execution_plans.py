@@ -937,6 +937,7 @@ class ExecutionPlanService:
                 Task.tenant_id == identity[0],
                 Task.status.in_(OPEN_STATUSES),
                 Task.deleted_at.is_(None),
+                task_service.visibility(identity[1], identity[2]),
             )
             .order_by(Task.id)
             .with_for_update()
@@ -956,24 +957,6 @@ class ExecutionPlanService:
 
         for task in tasks:
             title = (task_service.project(task).title or "").strip() or f"Задача #{task.id}"
-            visible = await session.scalar(
-                select(Task.id).where(
-                    Task.id == task.id,
-                    Task.tenant_id == identity[0],
-                    task_service.visibility(identity[1], identity[2]),
-                )
-            )
-            if visible is None or not can_update_tasks or not await task_service._can_edit(session, task, identity):
-                skipped.append(
-                    {
-                        "task_id": task.id,
-                        "title": title,
-                        "reason": "permission_denied",
-                        "reason_label": "Нет прав на изменение задачи",
-                    }
-                )
-                continue
-
             stored = await self._revision(session, task)
             if stored is None:
                 continue
@@ -992,6 +975,17 @@ class ExecutionPlanService:
                 continue
 
             if not any(step.scenario_id == int(scenario_id) for step in plan.steps):
+                continue
+
+            if not can_update_tasks or not await task_service._can_edit(session, task, identity):
+                skipped.append(
+                    {
+                        "task_id": task.id,
+                        "title": title,
+                        "reason": "permission_denied",
+                        "reason_label": "Нет прав на изменение задачи",
+                    }
+                )
                 continue
 
             payer_id = (

@@ -1520,7 +1520,10 @@ dialog.task-editor-dialog::backdrop {
 }
 
 .task-rev-menu {
-    width: min(22rem, 88vw);
+    width: max-content;
+    min-width: 13.5rem;
+    max-width: calc(100vw - 2rem);
+    white-space: nowrap;
     right: 0;
     left: auto;
     max-height: 22rem;

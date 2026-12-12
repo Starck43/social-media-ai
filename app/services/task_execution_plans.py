@@ -45,7 +45,7 @@ from app.services.social.connector_authorizations import AuthorizationUnavailabl
 from app.services.social.telegram_grant_access import source_grant_selection
 from app.services.social.vk_connections import VKConnectionDenied, check_canonical_read_access
 from app.services.social.vk_task_access import intent_required_methods, plan_required_methods, vk_mode_covers
-from app.services.task_parameters import ParameterError, social_read_parameters
+from app.services.task_parameters import ParameterError, plan_requires_paid_model, social_read_parameters
 from app.services.task_plans import parse_task_plan
 from app.types import ActionType
 
@@ -383,7 +383,7 @@ async def validate_plan_payer(session, plan, principal_id):
     from app.core.config import settings
     from app.models import PersonalBillingAccount, User
 
-    if not any(OPERATIONS[step.operation].llm for step in plan.steps) or plan.dry_run:
+    if not plan_requires_paid_model(plan) or plan.dry_run:
         return None
     if not settings.PERSONAL_BILLING_ENABLED:
         return principal_id
@@ -638,7 +638,7 @@ class ExecutionPlanService:
             "runnable": not reasons,
             "unavailable_reasons": reasons,
             "unavailable_operations": unavailable,
-            "payer_required": any(OPERATIONS[step.operation].llm for step in plan.steps),
+            "payer_required": plan_requires_paid_model(plan),
             "bindings": [
                 {"name": binding.name, "capability": binding.capability, "resource_id": binding.resource_id}
                 for binding in plan.bindings

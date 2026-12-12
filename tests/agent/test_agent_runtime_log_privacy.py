@@ -28,6 +28,9 @@ from app.core.presentation import MessageId, PresentationMessage, render_message
 
 PRIVATE = "synthetic-private-marker"
 SELECTED = {
+    "_conversation_chat_id",
+    "session_matches_conversation",
+    "_tool_failure_line",
     "_runtime_error_code",
     "_log_runtime_failure",
     "_check_prompt_injection",
@@ -118,6 +121,7 @@ class RuntimeLogPrivacyTests(unittest.IsolatedAsyncioTestCase):
         self.ns = {
             "Any": Any,
             "Optional": Optional,
+            "Inbound": Any,
             "RuntimeIdentity": Any,
             "MessageId": MessageId,
             "PresentationMessage": PresentationMessage,

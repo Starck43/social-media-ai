@@ -594,7 +594,7 @@ def _check_prompt_injection(text: str) -> Optional[str]:
     return None
 
 
-async def _write_tool_result(session: Any, pending: dict, content: str) -> None:
+async def _write_tool_result(session: Any, pending: dict, content: str) -> int | None:
     """Replace a staged «Требуется подтверждение» tool row with the real result.
 
     The loop persists the confirmation text as the tool's result while the call
@@ -614,6 +614,7 @@ async def _write_tool_result(session: Any, pending: dict, content: str) -> None:
     if row is None:
         return
     await AgentMessage.objects.update_by_id(row.id, content=content)
+    return row.id
 
 
 async def handle_inbound(inbound: Any) -> Optional[str]:
@@ -915,13 +916,17 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
                 seed = _tool_failure_line(pending["name"], e)
             # Overwrite the staged «Требуется подтверждение» tool row so a
             # resumed model loop sees the tool as executed, not still pending.
-            await _write_tool_result(session, pending, body)
-            await session.append("assistant", seed)
+            result_id = await _write_tool_result(session, pending, body)
+            receipt = await session.append("assistant", seed)
             await session.touch()
             # Resume the model loop: the owner's «да» completes one step of the
             # plan, and the agent keeps going (create source -> create task)
             # instead of waiting for the next message.
-            messages = await _build_messages(session, identity)
+            messages = await _build_messages(
+                session, identity, through_id=getattr(receipt, "id", None), resume_from=result_id
+            )
+            if messages is None:
+                return seed
             return await _run_tool_loop(session, messages, tool_specs_for(identity), limit, identity, seed_reply=seed)
         if text.strip().casefold() == "покажи данные":
             if isinstance(pending.get("authorization"), dict) and not pending_actor_matches(pending, identity):
@@ -1116,8 +1121,14 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
 
     current = await session.append("user", transcript_user_text)
     messages = await _build_messages(
-        session, identity, turn_attachments=inbound_attachments, raw_user_text=text, through_id=getattr(current, "id", None)
+        session,
+        identity,
+        turn_attachments=inbound_attachments,
+        raw_user_text=text,
+        through_id=getattr(current, "id", None),
     )
+    if messages is None:
+        return "Переписка изменилась. Отправьте сообщение ещё раз."
     reply_out = await _run_tool_loop(session, messages, tool_specs_for(identity), limit, identity)
     if inbound_attachments:
         from app.services.chat_attachments import attachment_store
@@ -1435,9 +1446,14 @@ async def _build_messages(
     turn_attachments: list[dict[str, Any]] | None = None,
     raw_user_text: str | None = None,
     through_id: int | None = None,
-) -> list[dict]:
+    resume_from: int | None = None,
+) -> list[dict] | None:
     """System prompt (+ style and learned memory) and session history."""
-    history = await session.history(through_id=through_id) if through_id is not None else await session.history()
+    from app.agent.context import ResumedMessages
+
+    history = await session.history(through_id=through_id, resume_from=resume_from)
+    if through_id is not None and not history:
+        return None
     if turn_attachments and history:
         from app.services.chat_attachments import build_turn_user_message_content
 
@@ -1453,12 +1469,10 @@ async def _build_messages(
                 break
     with memory_actor_scope(identity.user_id, identity.is_owner):
         prompt = await build_system_prompt(actor_user_id=identity.user_id, is_owner=identity.is_owner)
-    return [
-        {
-            "role": "system",
-            "content": prompt,
-        }
-    ] + history
+    history.insert(0, {"role": "system", "content": prompt})
+    if isinstance(history, ResumedMessages):
+        history.active_start += 1
+    return history
 
 
 async def build_system_prompt(*, actor_user_id: int | None = None, is_owner: bool = False) -> str:

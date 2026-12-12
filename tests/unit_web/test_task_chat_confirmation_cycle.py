@@ -175,7 +175,7 @@ async def test_task_chat_full_confirmation_cycle_without_loop(monkeypatch):
         return val
 
     monkeypatch.setattr(runtime, "refresh_runtime_identity", lambda _id: _async_ret(identity))
-    monkeypatch.setattr(runtime, "_build_messages", lambda _s, _id: _async_ret([]))
+    monkeypatch.setattr(runtime, "_build_messages", lambda _s, _id, **kwargs: _async_ret([]))
     monkeypatch.setattr(runtime, "_record_usage", lambda _s, _u: _async_ret(None))
     monkeypatch.setattr(runtime, "has_permission_by_codename", lambda _u, _k: True)
     monkeypatch.setattr(runtime, "tool_specs_for", lambda _id: [])

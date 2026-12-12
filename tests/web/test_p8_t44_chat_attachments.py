@@ -450,7 +450,7 @@ class TestAgentRuntimeAttachmentConfirmationAndMultimodalTurn:
 
         captured_messages: list[list[dict]] = []
 
-        async def _fake_build_messages(sess, ident, *, turn_attachments=None, raw_user_text=None):
+        async def _fake_build_messages(sess, ident, *, turn_attachments=None, raw_user_text=None, through_id=None):
             user_content = build_turn_user_message_content(raw_user_text or "text", turn_attachments)
             return [{"role": "system", "content": "sys"}, {"role": "user", "content": user_content}]
 

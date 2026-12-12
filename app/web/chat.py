@@ -23,6 +23,7 @@ from dateutil import parser as dateutil_parser
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse
 
+from app.agent.context import strip_task_topic as _strip_task_topic
 from app.services.task_chat import (
     ChatScope,
     TaskChatDenied,
@@ -307,20 +308,9 @@ def _valid_chat_actor(request: Request) -> tuple[Any, int] | None:
     return user, tenant_id
 
 
-TASK_TOPIC_PREFIX = "[Разговор по задаче: "
-
-
 def _is_slash_command(text: str | None) -> bool:
     """Control commands are consumed by the runtime before the model sees them."""
     return bool(text) and text.split()[0].split("@")[0].startswith("/")
-
-
-def _strip_task_topic(content: str | None) -> str | None:
-    """Hide the server-resolved topic line; it informs the model, not the reader."""
-    if not content or not content.startswith(TASK_TOPIC_PREFIX):
-        return content
-    head, sep, rest = content.partition("]\n")
-    return rest if sep else content
 
 
 def _editor_draft_display(content):

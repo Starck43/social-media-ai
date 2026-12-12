@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Optional
 
-from sqlalchemy import func, literal, select
+from sqlalchemy import case, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import with_db_session
@@ -52,23 +52,39 @@ class AgentMessageManager(BaseManager["AgentMessage"]):
         return list(reversed(list(rows)))
 
     @with_db_session
-    async def context_snapshot(self, session_id: int, limit: int, through_id: int | None, *, session: AsyncSession):
+    async def context_snapshot(
+        self,
+        session_id: int,
+        limit: int,
+        through_id: int | None,
+        *,
+        resume_from: int | None = None,
+        session: AsyncSession,
+    ):
         """One MVCC snapshot for the checkpoint, excerpts and disjoint full-turn suffix."""
         m = self.model
         scope = [m.session_id == session_id, *self._tenant_criterion()]
         if through_id is not None:
             scope.append(m.id <= through_id)
-        recent = select(m.id, m.role).where(*scope).order_by(m.id.desc()).limit(max(limit, 1)).subquery()
+        # Confirmation replies are user rows, but their tool result belongs to
+        # the active request. Align the soft boundary before that result.
+        boundary = [*scope, m.id <= resume_from] if resume_from is not None else scope
+        recent = select(m.id, m.role).where(*boundary).order_by(m.id.desc()).limit(max(limit, 1)).subquery()
         # A long active tool round may extend beyond the soft row window.
         start = select(
             func.coalesce(
                 select(func.min(recent.c.id)).where(recent.c.role == "user").scalar_subquery(),
-                select(func.max(m.id)).where(*scope, m.role == "user").scalar_subquery(),
+                select(func.max(m.id)).where(*boundary, m.role == "user").scalar_subquery(),
                 0,
             ).label("id")
         ).cte("turn_start")
+        from app.agent.context import TASK_TOPIC_PREFIX
+
+        # The task envelope is server-supplied and may dwarf the actual request.
+        delimiter = func.strpos(m.content, "]\n")
+        offset = case((m.content.startswith(TASK_TOPIC_PREFIX) & (delimiter > 0), delimiter + 2), else_=1)
         older = (
-            select(m.id, m.role, func.substr(m.content, 1, 160).label("content"), literal(True).label("excerpt"))
+            select(m.id, m.role, func.substr(m.content, offset, 160).label("content"), literal(True).label("excerpt"))
             .where(*scope, m.id < start.c.id, m.role.in_(("user", "assistant")), m.content != "")
             .order_by(m.id.desc())
             .limit(8)

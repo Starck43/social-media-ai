@@ -123,16 +123,25 @@ class AgentSession(Base, TenantScopedMixin, TimestampMixin):
 
         await agent_sessions.touch(self.id)
 
-    async def history(self, *, through_id: int | None = None) -> list[dict[str, Any]]:
+    async def history(self, *, through_id: int | None = None, resume_from: int | None = None) -> list[dict[str, Any]]:
         """Recent turns of the conversation as OpenAI-style messages."""
+        from app.agent.context import ResumedMessages, summary
         from app.agent.session import load_history
 
-        from app.agent.context import summary
         from ..managers.agent_message_manager import agent_messages
 
-        older, rows = await agent_messages.context_snapshot(self.id, settings.AGENT_HISTORY_LIMIT, through_id)
+        older, rows = await agent_messages.context_snapshot(
+            self.id, settings.AGENT_HISTORY_LIMIT, through_id, resume_from=resume_from
+        )
+        if through_id is not None and (not rows or rows[-1].id != through_id):
+            return []
         messages = await load_history(self, rows=rows)
         if older:
             checkpoint = f"through #{older[-1].id}"
             messages.insert(0, summary(checkpoint, [f"{r.role}: {r.content}" for r in older]))
+        if resume_from is not None:
+            # Count user boundaries from the end: normalization can omit orphan tools.
+            later = sum(row.role == "user" and row.id > resume_from for row in rows)
+            starts = [i for i, message in enumerate(messages) if message["role"] == "user"]
+            return ResumedMessages(messages, starts[-1 - later] if len(starts) > later else 0)
         return messages

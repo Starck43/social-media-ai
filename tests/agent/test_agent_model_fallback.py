@@ -48,7 +48,7 @@ class TestOrdering:
 
     def test_every_eligible_model_is_a_candidate(self):
         source = inspect.getsource(llm_client.chat_with_fallback)
-        assert "text_models = [m for m in models if _eligible_text_model" in source
+        assert "m for m in models if _eligible_text_model(m, allowed_types)" in " ".join(source.split())
 
 
 class TestEmptyReplyIsAFailure:
@@ -109,5 +109,5 @@ class TestWorkspaceChoice:
         from app.agent import runtime
 
         source = inspect.getsource(runtime._chat)
-        assert "_preferred_agent_model(tenant)" in source
+        assert "_preferred_agent_model(tenant, require_image=_payload_has_media(messages))" in source
         assert "failures=failures" in source

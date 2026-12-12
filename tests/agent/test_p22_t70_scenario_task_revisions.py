@@ -701,13 +701,18 @@ async def test_rollback_realigns_changed_schedule_and_preserves_same_schedule(mo
                     _next_occurrence("0 9 * * *", "UTC", before),
                     _next_occurrence("0 9 * * *", "UTC", after),
                 }
+            # A missed persisted slot must not be postponed by a same-cadence rollback.
+            overdue_due = restored_due - timedelta(days=2)
+            async with async_session_maker() as session, session.begin():
+                trigger = await session.scalar(select(TaskTrigger).where(TaskTrigger.task_id == task_id))
+                trigger.next_due_at = overdue_due
             same = await execution_plan_service.rollback_revision(
                 task_id, first.revision, expected_version=restored["task_version"]
             )
             async with async_session_maker() as session:
                 trigger = await session.scalar(select(TaskTrigger).where(TaskTrigger.task_id == task_id))
                 assert trigger.revision == same["revision"]
-                assert trigger.next_due_at == restored_due  # Same cadence must not postpone an occurrence.
+                assert trigger.next_due_at == overdue_due
 
             # Changed schedules obey the same deadline refusal as explicit arming.
             async with async_session_maker() as session, session.begin():
@@ -722,17 +727,18 @@ async def test_rollback_realigns_changed_schedule_and_preserves_same_schedule(mo
 
         # A real scheduler scan consumes only the restored occurrence. No worker
         # or provider is run; the empty connected-account read is merely queued.
+        scan_now = datetime.now(timezone.utc)
         with tenant_scope(tenant_id):
-            assert await task_trigger_service.tick(tenant_id, restored_due) == {"due": 1, "enqueued": 1, "failed": 0}
-            assert await task_trigger_service.tick(tenant_id, restored_due) == {"due": 0, "enqueued": 0, "failed": 0}
+            assert await task_trigger_service.tick(tenant_id, scan_now) == {"due": 1, "enqueued": 1, "failed": 0}
+            assert await task_trigger_service.tick(tenant_id, scan_now) == {"due": 0, "enqueued": 0, "failed": 0}
         with tenant_scope(tenant_id), permission_scope(owner, member_grants=workspace_grants("owner")):
             async with async_session_maker() as session:
                 runs = list((await session.scalars(select(TaskRun).where(TaskRun.task_id == task_id))).all())
                 assert len(runs) == 1
                 assert runs[0].revision == same["revision"]
-                assert runs[0].occurrence_at == restored_due
+                assert runs[0].occurrence_at == overdue_due
                 trigger = await session.scalar(select(TaskTrigger).where(TaskTrigger.task_id == task_id))
-                assert trigger.next_due_at == _next_occurrence("0 9 * * *", "UTC", restored_due)
+                assert trigger.next_due_at == _next_occurrence("0 9 * * *", "UTC", scan_now)
 
             # Restoring a scheduled revision must align a disabled cursor without
             # enabling it after a one-off plan or an explicit pause of scheduling.

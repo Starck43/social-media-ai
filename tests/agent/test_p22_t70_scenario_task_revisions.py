@@ -186,6 +186,9 @@ async def test_variant_a_sync_drift_override_and_non_destructive_rollback(monkey
                     analysis_types=["sentiment"],
                     scope={"sentiment": {"categories": ["negative", "positive"]}, "prompt_variables": ["platform"]},
                     base_prompt="Исходный промпт v1.",
+                    max_tokens=1234,
+                    summary_prompt="Сохраняемый сводный промпт.",
+                    media_overrides={"image": "Сохраняемый промпт изображения."},
                     is_active=True,
                 )
                 created_scenario_ids.append(sc.id)
@@ -337,6 +340,8 @@ async def test_variant_a_sync_drift_override_and_non_destructive_rollback(monkey
                     "prompt_variables_present": "1",
                     "prompt_variables": ["platform"],
                     "base_prompt": "Обновлённый промпт v2.",
+                    "summary_prompt": "Сохраняемый сводный промпт.",
+                    "media_overrides_image": "Сохраняемый промпт изображения.",
                     "llm_model_id": str(personal_model.id),
                     "sync_apply": "1",
                     "sync_task_ids": [str(t1.id), str(t2.id), str(hidden_task.id)],
@@ -430,6 +435,15 @@ async def test_variant_a_sync_drift_override_and_non_destructive_rollback(monkey
                 assert live_sc.base_prompt == "Обновлённый промпт v3 без синка."
                 rev_override = await execution_plan_service.get_reference(t1.id)
                 assert rev_override is not None and rev_override.revision == 4
+
+            with tenant_scope(owner_tid), permission_scope(owner, member_grants=workspace_grants("owner")):
+                async with async_session_maker() as session:
+                    current_row = await execution_plan_service._revision(session, await session.get(Task, t1.id))
+                    current_definition = json.loads(decrypt_pii(current_row.definition_encrypted))
+                preserved = current_definition["methodology"]["scenarios"][str(sc.id)]
+                assert preserved["max_tokens"] == 1234
+                assert preserved["summary_prompt"] == "Сохраняемый сводный промпт."
+                assert preserved["media_overrides"] == {"image": "Сохраняемый промпт изображения."}
 
             # 4. AC4: Non-destructive rollback to v1 -> creates v5 == v1 while v1..v4 & TaskRun remain intact
             t_csrf3 = CSRF_RE.search(override_resp.text).group(1)

@@ -1217,6 +1217,8 @@ class ExecutionPlanService:
         if not eligible:
             raise ExecutionPlanError(reason_code or "model_not_accessible_to_payer")
 
+        # Token limits are not editable in the methodology sidebar.
+        draft.max_tokens = live_scenario.max_tokens if save_mode == "update_scenario" else old_snap.get("max_tokens")
         new_snapshot = methodology_snapshot_from_draft(
             draft,
             scenario_id=scenario_id,

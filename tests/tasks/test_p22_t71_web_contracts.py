@@ -86,6 +86,25 @@ def test_plan_caps_fetches_across_steps_before_execution():
     plan["steps"][0]["parameters"].update(fetch_top_n=4)
     assert parse_execution_plan(json.dumps(plan))
 
+    # Each fetch is individually within the cap, but their declared total is six.
+    plan["steps"].insert(
+        2, {"name": "second_fetch", "operation": "web.fetch", "parameters": {"urls": ["https://example.com/b"]}}
+    )
+    with pytest.raises(ExecutionPlanError, match="invalid_execution_plan"):
+        parse_execution_plan(json.dumps(plan))
+    plan["steps"][1]["parameters"]["urls"] = []
+    assert parse_execution_plan(json.dumps(plan))  # Four discovered plus one explicit page.
+
+
+def test_plan_caps_search_step_count_before_execution():
+    searches = [
+        {"name": f"search_{index}", "operation": "web.search", "parameters": {"query": "q", "fetch_top_n": 0}}
+        for index in range(4)
+    ]
+    assert parse_execution_plan(json.dumps({"steps": searches[:3]}))
+    with pytest.raises(ExecutionPlanError, match="invalid_execution_plan"):
+        parse_execution_plan(json.dumps({"steps": searches}))
+
 
 def test_service_and_plan_share_bounds():
     from app.services.task_parameters import WebFetchParameters, WebSearchParameters

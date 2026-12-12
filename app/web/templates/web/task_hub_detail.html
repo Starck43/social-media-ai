@@ -64,6 +64,9 @@
 <script defer src="{{ static_v('js/task-run-history.js') }}"></script>
 <script defer src="{{ static_v('js/task-run-modal.js') }}"></script>
 <script defer src="{{ static_v('js/task-results-modal.js') }}"></script>
+{% if methodology_panel | default(none) %}
+<script defer src="{{ static_v('js/task-methodology-sidebar.js') }}"></script>
+{% endif %}
 {% if 'open_task_chat' in actions.actions | map(attribute='reference') | list %}
 <link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
 {% endif %}
@@ -135,6 +138,30 @@
     </div>
     {% endif %}
 
+    {% if methodology_panel | default(none) and methodology_panel.drift and methodology_panel.drift.show_banner %}
+    <div class="task-drift-banner" role="status" data-scenario-drift-banner>
+        <div class="task-drift-banner-body">
+            <span class="task-hub-pill task-drift-pill">Сценарий обновлён</span>
+            <span class="task-drift-banner-text">
+                В сценарии «{{ methodology_panel.drift.scenario_name }}» изменились:
+                <strong>{{ methodology_panel.drift.diff_summary }}</strong>.
+                Эта задача использует прежнюю версию (v{{ methodology_panel.current_revision }}).
+            </span>
+        </div>
+        {% if editable %}
+        <form method="post" action="/web/tasks/{{ task.id }}/sync-scenario{{ _emb_q }}" class="task-drift-actions">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="expected_version" value="{{ task.version }}">
+            <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
+            <button type="submit" class="ui-button ui-button-soft" data-sync-scenario-btn>
+                {{ icon('refresh') }}<span>Применить обновление</span>
+            </button>
+        </form>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    <div class="task-workspace-grid{% if methodology_panel | default(none) %} has-open-sidebar{% endif %}" data-task-workspace-grid>
     <section class="task-editor--panel task-drawer-shell" aria-label="Карточка задачи">
         <div class="task-drawer-tabs" role="tablist" aria-label="Режимы карточки задачи">
             {% if not is_new_assist %}
@@ -170,6 +197,15 @@
                data-go-dialogue>
                 {{ icon('chat') }}<span>Чат с агентом</span>
             </a>
+            {% endif %}
+            {% if methodology_panel | default(none) %}
+            <button type="button"
+                    class="ui-button ui-button-quiet task-methodology-toggle-btn"
+                    data-methodology-toggle
+                    aria-expanded="true"
+                    aria-controls="task-methodology-sidebar">
+                {{ icon('sparkles') }}<span>Методика · v{{ methodology_panel.current_revision }}</span>
+            </button>
             {% endif %}
         </div>
 
@@ -905,6 +941,10 @@
         </div>
         {% endif %}
     </section>
+    {% if methodology_panel | default(none) %}
+        {% include "web/_task_methodology_sidebar.html" %}
+    {% endif %}
+    </div>
 </div>
 
 {% if dialog %}

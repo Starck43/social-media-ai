@@ -177,8 +177,10 @@ async def _scenario_usage_map(
     seen_titles: dict[int, set[str]] = {}
 
     if can_planner:
+        import json
+
         from app.core.database import async_session_maker
-        from app.core.pii import PIIError
+        from app.core.pii import PIIError, decrypt_pii
         from app.models import TaskPlanRevision
         from app.models.planner import Task
         from app.services.execution_plan_contracts import ExecutionPlanError
@@ -228,6 +230,7 @@ async def _scenario_usage_map(
                         if stored is None:
                             continue
                         try:
+                            raw_def = json.loads(decrypt_pii(stored.definition_encrypted))
                             plan, _ = _latest_definition(stored)
                         except (ExecutionPlanError, PIIError, ValueError, KeyError, TypeError):
                             continue
@@ -236,6 +239,11 @@ async def _scenario_usage_map(
                             if only_scenario_id not in linked_ids:
                                 continue
                             linked_ids = {only_scenario_id}
+                        meta = raw_def.get("revision_meta") if isinstance(raw_def.get("revision_meta"), dict) else {}
+                        is_task_override = bool(meta.get("is_task_override") or meta.get("source") == "task_override")
+                        can_edit_task = perms_can(request, "plannertask", "update") and await task_service._can_edit(
+                            session, t, identity
+                        )
                         title = (task_service.project(t).title or "").strip() or f"Задача #{t.id}"
                         for sid in linked_ids:
                             bucket = by_scenario.setdefault(sid, [])
@@ -245,6 +253,10 @@ async def _scenario_usage_map(
                                     "name": title,
                                     "status_label": STATUS_LABELS.get(t.status, t.status),
                                     "href": f"/web/tasks/{t.id}",
+                                    "is_canonical": True,
+                                    "can_edit": can_edit_task,
+                                    "is_task_override": is_task_override,
+                                    "revision": int(stored.revision),
                                 }
                             )
                             seen_titles.setdefault(sid, set()).add(title.casefold())
@@ -998,6 +1010,7 @@ async def _editor_page(
     ]
 
     usage = None
+    canonical_sync_tasks: list[dict[str, Any]] = []
     if not create and scenario_id is not None:
         usage_map = await _scenario_usage_map(request, only_scenario_id=scenario_id)
         active_tasks = usage_map.get(scenario_id, [])
@@ -1006,6 +1019,7 @@ async def _editor_page(
                 "total": len(active_tasks),
                 "tasks": active_tasks[:10],
             }
+            canonical_sync_tasks = [t for t in active_tasks if t.get("is_canonical")]
 
     task_types = [
         {"value": tt.value, "label": tt.label, "description": tt.description} for tt in ScenarioTaskType.ordered()
@@ -1090,6 +1104,7 @@ async def _editor_page(
         duplicate_from_name=duplicate_from_name,
         can_delete=perms_can(request, "agentscenario", "delete"),
         usage=usage,
+        canonical_sync_tasks=canonical_sync_tasks,
         draft=draft,
         selected_model_id=initial_selected,
         task_types=task_types,
@@ -1323,5 +1338,32 @@ async def scenario_save(
     if not raw_prompt:
         add_flash(request, "info", "Промпт для агента сформирован при сохранении")
     add_flash(request, "success", f"Сценарий «{draft.name}» сохранён")
+
+    sync_raw_ids = form.getlist("sync_task_ids") if hasattr(form, "getlist") else []
+    sync_task_ids = [
+        int(str(raw).strip()) for raw in sync_raw_ids if str(raw).strip().isdigit() and int(str(raw).strip()) > 0
+    ]
+    if sync_task_ids and form.get("sync_apply") != "0":
+        from app.services.execution_plan_contracts import ExecutionPlanError
+        from app.services.task_execution_plans import execution_plan_service
+
+        try:
+            sync_result = await execution_plan_service.sync_scenario_to_tasks(
+                scenario.id,
+                task_ids=sync_task_ids,
+                source="scenario_sync",
+            )
+            synced = sync_result.get("synced") or []
+            skipped = sync_result.get("skipped") or []
+            if synced:
+                add_flash(request, "success", f"Обновлены активные задачи: {len(synced)}")
+            if skipped:
+                reasons = "; ".join(f"#{item['task_id']} ({item['reason_label']})" for item in skipped[:5])
+                if len(skipped) > 5:
+                    reasons += f" и ещё {len(skipped) - 5}"
+                add_flash(request, "warning", f"Пропущены задачи ({len(skipped)}): {reasons}")
+        except (ExecutionPlanError, PermissionError) as err:
+            add_flash(request, "warning", f"Сценарий сохранён, но не удалось обновить задачи: {err}")
+
     await _remember_preferences(request, scenario)
     return RedirectResponse(back, status_code=302)

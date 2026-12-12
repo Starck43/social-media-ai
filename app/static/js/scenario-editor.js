@@ -179,6 +179,7 @@
             variablesOpen: false,
             socialPlatformFilter: "all",
             usagePanelOpen: initialPanelOpen,
+            syncPanelOpen: false,
             modelLimitationNote: config.initialLimitationNote || "",
             varWarning: "",
             templates,
@@ -208,6 +209,14 @@
                 } catch (_) {
                     // Ignore storage errors in private mode.
                 }
+            },
+
+            toggleSyncAll(checked) {
+                const panel = document.querySelector("[data-scenario-sync-panel]");
+                if (!panel) return;
+                panel.querySelectorAll('input[name="sync_task_ids"]:not(:disabled)').forEach((cb) => {
+                    cb.checked = Boolean(checked);
+                });
             },
 
             chooseStartMode(mode) {

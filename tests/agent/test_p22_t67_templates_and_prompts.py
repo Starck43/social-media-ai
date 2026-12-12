@@ -12,6 +12,7 @@ from sqlalchemy import delete
 
 from app.admin.view_modules.scenarios import ScenarioTemplateAdmin
 from app.agent.toolset import scenarios as tools
+from app.api.v2 import tasks as tasks_v2
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
 from app.core.database import async_session_maker
@@ -24,7 +25,6 @@ from app.schemas.work_tasks import WorkTaskCreate
 from app.services.ai.prompts import PromptBuilder
 from app.services.ai.scenario_prompt_composer import compose_scenario_prompt
 from app.services.ai.scenario_templates import expand_template_async, load_templates
-from app.services.work_tasks import tasks_v2
 from app.types import MediaType, PromptVariable
 from tests.security.test_web_permissions import CSRF_RE, _client, _drop, _register
 

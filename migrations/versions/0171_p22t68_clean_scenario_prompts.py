@@ -3,7 +3,7 @@
 Extracts detected PromptVariable keys into `scope["prompt_variables"]` and leaves clean
 readable Russian instructions in `base_prompt` (runtime injection is handled by `PromptBuilder`).
 
-Revision ID: p22t68_clean_scenario_prompts
+Revision ID: 0171
 Revises: 0170
 Create Date: 2026-12-12
 """
@@ -17,7 +17,7 @@ from app.core.config import settings
 from app.services.ai.scenario_prompt_composer import clean_legacy_prompt
 from app.types import PromptVariable, ScenarioTaskType
 
-revision: str = "p22t68_clean_scenario_prompts"
+revision: str = "0171"
 down_revision: Union[str, Sequence[str], None] = "0170"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

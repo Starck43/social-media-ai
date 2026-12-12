@@ -887,21 +887,41 @@ def _decode_editor_plan(stored) -> dict:
         "schedule_timezone": plan.trigger.timezone or "",
         "cron_expr": (plan.trigger.cron or "@once") if plan.trigger.type == "schedule" else "@once",
     }
-    if [step.operation for step in steps] == ["messages.read_connected", "messages.group_by_sender"]:
+    if [step.operation for step in steps] in (
+        ["messages.read_connected", "messages.group_by_sender"],
+        ["messages.read_connected", "messages.group_by_sender", "messages.triage"],
+    ):
+        expected_steps = [
+            {"name": "read", "operation": "messages.read_connected"},
+            {"name": "group", "operation": "messages.group_by_sender", "inputs": {"messages": ["read"]}},
+        ]
+        triage_scenario_id = ""
+        if len(steps) == 3:
+            triage_scenario_id = steps[2].scenario_id
+            expected_steps.append(
+                {
+                    "name": "triage",
+                    "operation": "messages.triage",
+                    "inputs": {"threads": ["group"]},
+                    "scenario_id": triage_scenario_id,
+                }
+            )
         expected = parse_execution_plan(
             json.dumps(
                 {
-                    "steps": [
-                        {"name": "read", "operation": "messages.read_connected"},
-                        {"name": "group", "operation": "messages.group_by_sender", "inputs": {"messages": ["read"]}},
-                    ],
+                    "steps": expected_steps,
                     "trigger": plan.trigger.model_dump(mode="json"),
+                    "pay_with_own_account": plan.pay_with_own_account,
                 }
             )
         )
         if plan != expected:
             raise ValueError("unsupported_editor_plan")
-        return {"task_type": "mail", **schedule_values}
+        values = {"task_type": "mail", **schedule_values}
+        if triage_scenario_id:
+            values["scenario_id"] = triage_scenario_id
+            values["pay_with_own_account"] = "yes" if plan.pay_with_own_account else ""
+        return values
     sequences = [
         ["social.collect"],
         ["social.collect", "social.analyze"],
@@ -1124,14 +1144,30 @@ async def mail_plan(session, identity, form):
         session, identity[0], identity[1], Step(name="read", operation="messages.read_connected")
     ):
         raise ValueError("mail_connection_required")
-    return {
+    steps = [
+        {"name": "read", "operation": "messages.read_connected"},
+        {"name": "group", "operation": "messages.group_by_sender", "inputs": {"messages": ["read"]}},
+    ]
+    raw_scenario = str(form.get("scenario_id", "") or "").strip()
+    if raw_scenario:
+        if not raw_scenario.isdigit() or int(raw_scenario) <= 0:
+            raise ExecutionPlanError("invalid_scenario_binding")
+        steps.append(
+            {
+                "name": "triage",
+                "operation": "messages.triage",
+                "inputs": {"threads": ["group"]},
+                "scenario_id": int(raw_scenario),
+            }
+        )
+    plan_payload = {
         "bindings": [],
-        "steps": [
-            {"name": "read", "operation": "messages.read_connected"},
-            {"name": "group", "operation": "messages.group_by_sender", "inputs": {"messages": ["read"]}},
-        ],
+        "steps": steps,
         "trigger": editor_trigger(form),
-    }, [{"name": "Переписка из всех подключённых аккаунтов"}]
+    }
+    if raw_scenario:
+        plan_payload["pay_with_own_account"] = True
+    return plan_payload, [{"name": "Переписка из всех подключённых аккаунтов"}]
 
 
 async def discovery_plan(session, identity, form):

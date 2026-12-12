@@ -231,6 +231,8 @@ async def _authorize_step(session, run, plan, step, outputs):
             raise TaskRunStopped("task_authorization_lost")
         if step.operation == "social.digest" and not _permits(identity, "digestrun", ActionType.CREATE):
             raise TaskRunStopped("task_authorization_lost")
+        if step.operation == "messages.triage" and not _permits(identity, "unifiedmessage", ActionType.VIEW):
+            raise TaskRunStopped("task_authorization_lost")
         payer = await validate_plan_payer(session, plan, run.principal_id)
         if payer != run.payer_user_id:
             raise TaskRunStopped("payer_unavailable")

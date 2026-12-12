@@ -202,6 +202,13 @@ class StoreGroupsParameters(ParameterBlock):
     """Persisting sender groups takes no parameters; the block is accepted empty."""
 
 
+class TriageParameters(ParameterBlock):
+    """Bounded parameters for a plan-level correspondence triage step (P22-T25)."""
+
+    max_items: int | None = Field(default=None, gt=0, le=200)
+    allow_paid_model: bool = False
+
+
 class AnalysisParameters(ParameterBlock):
     """Optional targets and the expected result for an LLM analysis step.
 
@@ -240,6 +247,7 @@ PARAMETER_MODELS = MappingProxyType(
         "messages.store_groups": StoreGroupsParameters,
         "messages.read_connected": ConnectedMessageParameters,
         "messages.group_by_sender": MailGroupParameters,
+        "messages.triage": TriageParameters,
         "disk.list_folder": DiskReadParameters,
     }
 )
@@ -256,6 +264,7 @@ _FIELDS = MappingProxyType(
         "mail.read_headers": ("mail_folders", "window", "max_items"),
         "mail.group_by_sender": (),
         "messages.store_groups": ("destination",),
+        "messages.triage": ("scenario",),
         "disk.list_folder": ("folder_path", "max_items"),
     }
 )

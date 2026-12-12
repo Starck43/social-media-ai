@@ -320,6 +320,14 @@ async def test_variant_a_sync_drift_override_and_non_destructive_rollback(monkey
                 hidden_task = await tasks_v2.create_task(WorkTaskCreate(title="Private methodology task T70"))
                 created_task_ids.append(hidden_task.id)
 
+            from app.types import ActionType
+
+            restricted_grants = workspace_grants("owner") - {("plannertask", ActionType.UPDATE)}
+            with tenant_scope(owner_tid), permission_scope(owner, member_grants=restricted_grants):
+                permission_receipt = await execution_plan_service.sync_scenario_to_tasks(sc.id, task_ids=[t1.id])
+                assert permission_receipt["synced"] == []
+                assert [item["reason"] for item in permission_receipt["skipped"]] == ["permission_denied"]
+
             # 1. AC1: Variant A sync on scenario save — selects personal_model (eligible for owner, ineligible for member)
             sc_page = await client.get(f"/scenarios/{sc.id}")
             assert sc_page.status_code == 200
@@ -383,6 +391,8 @@ async def test_variant_a_sync_drift_override_and_non_destructive_rollback(monkey
                     "prompt_variables_present": "1",
                     "prompt_variables": ["platform"],
                     "base_prompt": "Обновлённый промпт v3 без синка.",
+                    "summary_prompt": "Сохраняемый сводный промпт.",
+                    "media_overrides_image": "Сохраняемый промпт изображения.",
                     "llm_model_id": str(personal_model.id),
                     "sync_apply": "0",
                 },
@@ -407,6 +417,11 @@ async def test_variant_a_sync_drift_override_and_non_destructive_rollback(monkey
             with tenant_scope(owner_tid), permission_scope(owner, member_grants=workspace_grants("owner")):
                 rev_after_sync = await execution_plan_service.get_reference(t1.id)
                 assert rev_after_sync is not None and rev_after_sync.revision == 3
+
+            with tenant_scope(owner_tid), permission_scope(owner, member_grants=workspace_grants("owner")):
+                live_before_override = await AgentScenario.objects.get(id=sc.id)
+                assert live_before_override.summary_prompt == "Сохраняемый сводный промпт."
+                assert live_before_override.media_overrides == {"image": "Сохраняемый промпт изображения."}
 
             # 3. AC3: Task-local override -> badge shown, live scenario untouched -> Save as new scenario
             t_csrf2 = CSRF_RE.search(sync_one.text).group(1)

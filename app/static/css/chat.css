@@ -700,6 +700,7 @@ dialog.shell-right-panel.chat-task-drawer[open] {
     min-width: 0;
 }
 .chat-model-trigger {
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     gap: 6px;

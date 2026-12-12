@@ -18,7 +18,7 @@ A person can save a deadline note, coordinate a team obligation, run social anal
 6. [P22-T06 — Legacy ID mapping, compatibility writers and backfill](../audit/p22/p22-t06.md). Accepted at merge `3679a550`. Preserves typed legacy IDs and reconciliation evidence.
 7. **P22-T07 — Unified API, CLI and AI toolset** — **DONE 2026-11-22** (`2945d17b`). Depended on P22-T03, P22-T04, P22-T05, P22-T06. [Accepted](../audit/p22/p22-t07.md).
 8. [P22-T08 — Unify task navigation, labels, creation and detail views](../audit/p22/p22-t08.md). **DONE 2026-11-30** (`ba13420b`). Depends on P22-T07 and P22-T14. The automation branch consumes T22 parameters and T24 publication and run evidence.
-9. [P22-T09 — Admin connector setup and task operations](../tasks/p22-t09.md). Depends on P22-T02, P22-T05, P22-T07.
+9. [P22-T09 — Admin connector setup and task operations](../audit/p22/p22-t09.md). **DONE 2026-12-12** (`3d04e78b`). Depends on P22-T02, P22-T05, P22-T07.
 10. [P22-T10 — Unify correspondence from all connected accounts by sender](../archive/tasks/p22-t10.md). **DONE** (archived; [audit](../audit/p22/p22-t10.md)). Depends on P22-T02, P22-T03, P22-T04, P22-T07.
 11. [P22-T11 — External tasks and team tracker commands](../tasks/p22-t11.md). Depends on P22-T02, P22-T05, P22-T07.
 12. [P22-T12 — Workspace cutover, reconciliation and legacy retirement](../tasks/p22-t12.md). Depends on P22-T06, P22-T07, P22-T08, P22-T09, P22-T10, P22-T11. The follow-up redirect also depends on P22-T15. Any legacy execution retirement additionally requires explicit owner approval, T24 runtime parity, single-dispatch verification and rollback.

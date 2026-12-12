@@ -45,7 +45,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 ### Priority P2
 
 - [P8-T34](docs/tasks/p8-t34.md) Yandex Disk read-only file pilot and Settings OAuth — **IN_PROGRESS** · Codex · `codex resume 01a1f7d1-8006-75a3-ac37-05c3d89df357` · [audit](docs/audit/p8/p8-t34.md) · `P2` · `C4`
-- [P22-T71](docs/tasks/p22-t71.md) Web research as canonical plan steps: web.search/web.fetch into a pinned-scenario web.analyze — **IN_PROGRESS** · Codex · `01a26c1d-ca60-7f40-8af5-d0b248db2dff` · `P2` · `C4`
+- [P22-T71](docs/tasks/p22-t71.md) Web research as canonical plan steps: web.search/web.fetch into a pinned-scenario web.analyze — **READY** · Codex · `01a26c1d-ca60-7f40-8af5-d0b248db2dff` · `P2` · `C4`
 - [P22-T09](docs/tasks/p22-t09.md) Admin connector setup and task operations — **TODO** · unassigned · `codex resume 01a1fb41-51c9-76a1-8771-93536f57a54b` · `P2` · `C3`
 - [P22-T11](docs/tasks/p22-t11.md) External tasks and team tracker commands — **TODO** · unassigned · `codex resume 01a1fb41-51c9-76a1-8771-93536f57a54b` · `P2` · `C4`
 - [P22-T20](docs/tasks/p22-t20.md) Page older chat messages and saved task conversations — **TODO** · unassigned · `codex resume 01a21254-6a51-7bb1-a259-488699b97b91` · `P2` · `C4`

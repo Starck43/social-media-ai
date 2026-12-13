@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.services.ai.chat_reasoning import EFFORT_LABELS
 from app.services.ai.provider_egress import endpoint_path_metadata
 from app.services.ai.provider_egress import provider_url_metadata as _provider_url_metadata
 
@@ -487,6 +488,7 @@ class LLMModelAdmin(BaseAdmin, model=LLMModel):
         "model_id",
         "description",
         "model_type",
+        "reasoning_efforts",
         "custom_endpoint_path",
         "pricing_token_unit",
         "input_cost_per_1k",
@@ -502,6 +504,7 @@ class LLMModelAdmin(BaseAdmin, model=LLMModel):
 
     form_overrides = {
         "model_type": CommaSeparatedSelectMultipleField,
+        "reasoning_efforts": CommaSeparatedSelectMultipleField,
         "pricing_token_unit": SelectField,
         # Parse decimal amounts exactly and store the entered raw rate unchanged.
         "input_cost_per_1k": ExactModelPriceField,
@@ -523,6 +526,14 @@ class LLMModelAdmin(BaseAdmin, model=LLMModel):
         "description": {
             "label": "Описание",
             "description": "Для справки оператора: чем эта модель отличается от других",
+        },
+        "reasoning_efforts": {
+            "label": "Глубина размышлений в чате",
+            "description": "Для OpenAI-совместимого API отметьте только подтверждённые значения reasoning_effort. Если они неизвестны, оставьте поле пустым.",
+            "choices": [(value, f"{label} ({value})") for value, label in EFFORT_LABELS.items()],
+            "coerce": str,
+            "widget": widgets.ListWidget(prefix_label=False),
+            "option_widget": widgets.CheckboxInput(),
         },
         "model_type": {
             "label": "Тип модели",
@@ -701,6 +712,11 @@ class LLMModelAdmin(BaseAdmin, model=LLMModel):
             if isinstance(endpoint, str) and not endpoint.strip():
                 endpoint = None
             data["custom_endpoint_path"] = validate_endpoint_path(endpoint)
+        if "reasoning_efforts" in data:
+            levels = data["reasoning_efforts"] or []
+            if not isinstance(levels, list) or any(level not in EFFORT_LABELS for level in levels):
+                raise ValueError("Неизвестная глубина размышлений")
+            data["reasoning_efforts"] = ",".join(level for level in EFFORT_LABELS if level in levels) or None
         if "model_type" in data and isinstance(data["model_type"], list):
             data["model_type"] = ",".join(data["model_type"])
         if is_created:

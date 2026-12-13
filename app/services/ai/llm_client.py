@@ -1660,6 +1660,7 @@ async def chat_with_fallback(
     caller gets None, which means "try again tomorrow", not "the model broke".
     """
     # Accounting label only, never sent to the provider.
+    agent_effort = kwargs.pop("agent_effort", None)
     accounting_purpose = kwargs.pop("accounting_purpose", "chat")
     kwargs.setdefault("personal_billing_purpose", accounting_purpose)
     loader = globals().get("_catalog_read_scope")
@@ -1741,7 +1742,17 @@ async def chat_with_fallback(
             # Usage is recorded inside client.chat (single recording point).
             # Each try, failed or not, is journaled as its own attempt.
             try:
-                response = await client.chat(attempt_messages, tools=tools, **kwargs)
+                attempt_options = kwargs
+                if (
+                    agent_effort
+                    and accounting_purpose == "agent_chat"
+                    and model.id == getattr(preferred_model, "id", None)
+                ):
+                    from app.services.ai.chat_reasoning import supported_efforts
+
+                    if agent_effort in supported_efforts(model):
+                        attempt_options = {**kwargs, "reasoning_effort": agent_effort}
+                response = await client.chat(attempt_messages, tools=tools, **attempt_options)
             except Exception as error:
                 from app.services.billing.errors import raise_personal_billing_block
 

@@ -1571,6 +1571,9 @@ async def _chat(messages: list[dict], specs: list[dict], *, budget: Optional[flo
         max_tokens=max_tokens,
         temperature=temperature,
         accounting_purpose="agent_chat",
+        agent_effort=(
+            getattr(tenant, "agent_reasoning_effort", None) if getattr(tenant, "agent_model_id", None) else None
+        ),
         failures=failures,
     )
     if failures:

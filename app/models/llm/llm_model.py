@@ -198,6 +198,7 @@ class LLMModel(Base, TimestampMixin):
         String(16), nullable=True, comment="FREE/PRICED/UNDEFINED; NULL = legacy row not yet classified"
     )
 
+    reasoning_efforts: Mapped[str | None] = Column(String(96), nullable=True)
     context_window_tokens: Mapped[int | None] = Column(Integer, nullable=True)
     max_output_tokens: Mapped[int | None] = Column(Integer, nullable=True)
 

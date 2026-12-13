@@ -165,6 +165,7 @@ class Tenant(Base, TimestampMixin):
         nullable=True,
         comment="Owner's reply style contract: {tone, length, language, quiet_hours}; rendered into the system prompt",
     )
+    agent_reasoning_effort: Mapped[str | None] = Column(String(16), nullable=True)
     agent_model_id: Mapped[int | None] = Column(
         ForeignKey(f"{settings.DB_SCHEMA}.llm_models.id", ondelete="SET NULL"), nullable=True
     )

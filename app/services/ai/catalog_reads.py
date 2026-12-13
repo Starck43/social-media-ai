@@ -86,6 +86,8 @@ class FundingCatalogReads:
                     LLMModel._capabilities_column,
                     LLMModel.max_tokens,
                     LLMModel.max_output_tokens,
+                    LLMModel.context_window_tokens,
+                    LLMModel.reasoning_efforts,
                     LLMModel.default_temperature,
                     LLMModel.is_active,
                     LLMModel.is_default,

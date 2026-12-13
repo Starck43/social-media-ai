@@ -389,6 +389,8 @@ async def _workspace_types(user_id, tenant_id):
 
 
 async def chat_model_options(*, user_id, tenant_id):
+    from app.services.ai.chat_reasoning import EFFORT_LABELS, supported_efforts
+
     require_actor(user_id)
     from app.services.ai.catalog_reads import current_catalog_reads
 
@@ -406,6 +408,7 @@ async def chat_model_options(*, user_id, tenant_id):
                 "model_id": row.model_id,
                 "provider_name": row.provider_name,
                 "description": str(getattr(row, "description", "") or ""),
+                "efforts": {key: EFFORT_LABELS[key] for key in supported_efforts(row)},
                 "analyze": analyze_capabilities(row),
                 "is_default": row.is_default,
                 "is_effective_default": row.id == default_id,
@@ -425,6 +428,7 @@ async def chat_model_options(*, user_id, tenant_id):
             "model_id": m.model_id,
             "provider_name": m.provider.name,
             "description": str(m.description or ""),
+            "efforts": {key: EFFORT_LABELS[key] for key in supported_efforts(m)},
             "analyze": analyze_capabilities(m),
             "is_default": m.is_default,
             "is_effective_default": m.id == default_id,

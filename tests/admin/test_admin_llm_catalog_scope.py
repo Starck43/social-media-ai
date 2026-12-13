@@ -510,3 +510,13 @@ def test_only_the_platform_owner_holds_the_wildcard():
     grants = asyncio.run(backend.get_grants(request))
     assert ("llm-provider", "create") not in grants and ("llm-provider", "edit") not in grants
     assert ("llm-provider", "list") in grants
+
+
+def test_reasoning_effort_admin_choices(monkeypatch):
+    view = _view(LLMModelAdmin, type("Model", (), {"__personal_scoped__": True, "__name__": "Model"}))
+    assert "reasoning_efforts" in view.form_columns
+    monkeypatch.setattr(BaseAdmin, "on_model_change", AsyncMock())
+    for choices, expected in [(["high", "low"], "low,high"), ([], None)]:
+        data = {"reasoning_efforts": choices}
+        asyncio.run(view.on_model_change(data, SimpleNamespace(), False, _request(ADMIN)))
+        assert data["reasoning_efforts"] == expected

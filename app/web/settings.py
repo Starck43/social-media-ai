@@ -549,6 +549,11 @@ async def agent_settings_update(
     await tenants.update_by_id(
         tenant_id,
         agent_model_id=selected.id if selected is not None else None,
+        **(
+            {"agent_reasoning_effort": None}
+            if selected_id != getattr(getattr(request.state, "tenant", None), "agent_model_id", None)
+            else {}
+        ),
         agent_max_tokens=max_tokens,
         agent_temperature=temperature,
         agent_system_prompt=prompt,

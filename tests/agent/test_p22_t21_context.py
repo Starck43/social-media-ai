@@ -73,7 +73,8 @@ async def test_fallback_refits_before_client_creation(monkeypatch):
             owner_user_id=7,
             is_active=True,
             capabilities=["text"],
-            provider=SimpleNamespace(name="test", owner_user_id=7, is_active=True),
+            provider=SimpleNamespace(name="test", api_format="openai", owner_user_id=7, is_active=True),
+            reasoning_efforts="low,high",
         )
         for i, n in enumerate([8000, 1600], 1)
     ]
@@ -85,10 +86,12 @@ async def test_fallback_refits_before_client_creation(monkeypatch):
     chat = AsyncMock(side_effect=[httpx.ReadTimeout("timeout"), {"content": "ok"}])
     create = Mock(return_value=SimpleNamespace(chat=chat))
     monkeypatch.setattr(llm.LLMClientFactory, "create", create)
-    args = dict(preferred_model=models[0], accounting_purpose="agent_chat", max_tokens=300)
+    args = dict(preferred_model=models[0], accounting_purpose="agent_chat", max_tokens=300, agent_effort="high")
     messages = [SYSTEM, {"role": "user", "content": "old" * 1200}, USER]
     with catalog_execution_scope(7):
         assert (await llm.chat_with_fallback(messages, **args))["content"] == "ok"
+    assert chat.await_args_list[0].kwargs["reasoning_effort"] == "high"
+    assert "reasoning_effort" not in chat.await_args_list[1].kwargs
     assert chat.await_args_list[0].args[0] == messages
     assert chat.await_args_list[1].args[0][-1] == USER
     assert "excerpts" in chat.await_args_list[1].args[0][1]["content"]

@@ -521,15 +521,25 @@
                                                 <span class="chat-model-option-name">{{ opt.name or opt.label }}</span>
                                                 {{ model_caps(opt.analyze) }}
                                             </button>
+                                            {% if opt.get('efforts') %}
+                                            {% set selected = not _chat_model.get('is_auto') and opt.id == _chat_model.get('id') %}
+                                            <details class="chat-effort" @mouseenter="previewModel({{ opt.id }})" @focusin="previewModel({{ opt.id }})">
+                                                <summary>Размышления · {{ opt.efforts.get(_chat_model.get('effort'), 'Авто') if selected else 'Авто' }}</summary>
+                                                <div role="group" aria-label="Глубина размышлений для {{ opt.name }}">
+                                                    {% for level, label in [('', 'Авто')] + opt.efforts.items() | list %}
+                                                    <button type="submit" form="chat-model-form" name="model_id"
+                                                            value="{{ opt.id }}{% if level %}:{{ level }}{% endif %}"
+                                                            aria-pressed="{{ 'true' if selected and (_chat_model.get('effort') or '') == level else 'false' }}">{{ label }}</button>
+                                                    {% endfor %}
+                                                </div>
+                                            </details>
+                                            {% endif %}
                                         </li>
                                         {% endfor %}
                                     </ul>
                                     <p class="chat-model-empty" data-chat-model-empty hidden>Ничего не найдено.</p>
                                 </div>
                                 <aside class="chat-model-detail" aria-live="polite" data-chat-model-detail>
-                                    {# Reasoning levels are deliberately absent: the catalog stores no
-                                       per-model reasoning metadata, and the scenario-scoped
-                                       ThinkingEffort is not a chat model setting. #}
                                     <template x-if="activeModel">
                                         <div class="chat-model-detail-inner">
                                             <p class="chat-model-detail-name" x-text="activeModel.name"></p>

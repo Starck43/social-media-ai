@@ -595,6 +595,7 @@ def _chat_model_context(request: Request, policy: dict, options: list[dict] | No
     return {
         "label": label,
         "is_auto": selected is None,
+        "effort": getattr(tenant, "agent_reasoning_effort", None) if selected else None,
         "id": policy.get("model_id"),
         "analyze": list(effective["analyze"]) if effective else [],
     }
@@ -628,18 +629,25 @@ async def chat_model_update(
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
         return RedirectResponse(target, status_code=303)
     try:
-        selected_id = int(model_id) if model_id.strip() else None
+        from app.services.ai.chat_reasoning import supported_efforts
+
+        raw_id, separator, effort = model_id.partition(":")
+        selected_id = int(raw_id) if raw_id.strip() else None
         from app.services.ai.personal_catalog import validate_chat_model
 
         selected = await validate_chat_model(
             user_id=request.state.web_user.id, tenant_id=tenant_id, model_id=selected_id
         )
+        if separator and (selected is None or effort not in supported_efforts(selected)):
+            raise ValueError("Unsupported reasoning effort")
     except (ValueError, PermissionError):
         add_flash(request, "error", "Модель недоступна для пользователя или пространства")
         return RedirectResponse(target, status_code=303)
     from app.models.managers.tenant_manager import tenants
 
-    await tenants.update_by_id(tenant_id, agent_model_id=selected.id if selected is not None else None)
+    await tenants.update_by_id(
+        tenant_id, agent_model_id=selected.id if selected is not None else None, agent_reasoning_effort=effort or None
+    )
     add_flash(request, "success", "Модель чата обновлена")
     return RedirectResponse(target, status_code=303)
 

@@ -71,6 +71,7 @@ class CatalogModelMetadata:
     is_active: bool
     is_default: bool
     priority: int | None
+    reasoning_efforts: str | None = None
 
     def safe_dict(self) -> dict[str, Any]:
         """JSON-safe projection: the only shape hashed, cached or serialized."""
@@ -88,6 +89,7 @@ class CatalogModelMetadata:
             "max_tokens": self.max_tokens,
             "max_output_tokens": self.max_output_tokens,
             "context_window_tokens": self.context_window_tokens,
+            "reasoning_efforts": self.reasoning_efforts,
             "default_temperature": self.default_temperature,
             "pricing_state": self.pricing_state,
             "input_price": None if self.input_price is None else str(self.input_price),

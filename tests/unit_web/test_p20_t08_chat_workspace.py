@@ -256,6 +256,7 @@ def test_chat_model_picker_lists_models_with_capability_badges():
             chat_model_choices=[
                 {
                     "id": 10,
+                    "efforts": {"low": "Низкая", "high": "Высокая"},
                     "label": "ZRO/deepseek-v4.1-flash",
                     "name": "DeepSeek V4.1 Flash",
                     "model_id": "deepseek-v4.1-flash",
@@ -296,6 +297,8 @@ def test_chat_model_picker_lists_models_with_capability_badges():
     # the current choice, and the detail pane previews a row on hover.
     assert 'type="radio"' not in rendered
     assert "data-chat-model-detail" in rendered
+    assert 'value="10:high"' in rendered and 'value="10:low"' in rendered
+    assert 'value="11:high"' not in rendered and 'value="10:medium"' not in rendered
     # List rows stay icon-only; the detail pane spells the capability out.
     assert 'aria-label="Фото"' in rendered and "<span>Фото</span>" in rendered
     assert "chat:attachment-info:1:1" in rendered

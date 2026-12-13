@@ -750,6 +750,7 @@ dialog.shell-right-panel.chat-task-drawer[open] {
     cursor: default;
 }
 .chat-model-popover {
+    container-type: inline-size;
     position: absolute;
     z-index: 40;
     bottom: calc(100% + 8px);
@@ -918,7 +919,26 @@ dialog.shell-right-panel.chat-task-drawer[open] {
     font-size: 12px;
     color: var(--color-text-secondary);
 }
-@media (max-width: 639px) {
+.chat-effort {
+    margin: 0 10px 6px;
+    font-size: 12px;
+    color: var(--color-text-secondary);
+}
+.chat-effort summary { cursor: pointer; }
+.chat-effort div { display: flex; flex-wrap: wrap; gap: 4px; padding-block: 6px; }
+.chat-effort button {
+    background: transparent;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    padding: 5px 8px;
+    cursor: pointer;
+    color: var(--color-text);
+}
+.chat-effort button:hover, .chat-effort button[aria-pressed="true"] {
+    background: var(--color-surface-hover);
+    border-color: currentColor;
+}
+@container (max-width: 460px) {
     .chat-model-picker-body {
         grid-template-columns: 1fr;
     }

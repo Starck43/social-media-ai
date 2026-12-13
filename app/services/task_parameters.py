@@ -14,7 +14,7 @@ a stored key that the parser would silently ignore is refused instead of lost.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from types import MappingProxyType
 from typing import Annotated, Any, Literal, Mapping
 from urllib.parse import urlsplit
@@ -367,6 +367,75 @@ class WebFetchParameters(ParameterBlock):
         return _clean_web_urls(urls)
 
 
+CRM_ENTITY_KINDS = ("contact", "deal", "external_task")
+CRM_DEDUP_KEYS = ("email", "phone", "external_id")
+CRM_DESTINATIONS = ("contact_core", "preview")
+# Provider-independent variable vocabulary a scenario may bind; values live in ``CrmReadParameters`` only.
+CRM_VARIABLES = tuple(
+    f"crm.{name}"
+    for name in (
+        "connection",
+        "entity_kind",
+        "filter",
+        "watermark",
+        "field_mapping",
+        "dedup_key",
+        "destination",
+        "dry_run",
+    )
+)
+MAX_CRM_FILTER_KEYS = 10
+MAX_CRM_MAPPED_FIELDS = 30
+
+
+class CrmReadParameters(ParameterBlock):
+    """Parameters ``crm.read`` consumes: connection, entity kind, bounded filter, mapping, dedup, destination.
+
+    ``dry_run`` defaults to true: the first run of an import only previews what would be created.
+    No credential, token or PII value belongs here; provider fields appear only as mapping names.
+    """
+
+    connection: PositiveInt
+    entity_kind: Literal["contact", "deal", "external_task"]
+    filter: dict[ShortText, ShortText | int | bool] = Field(default_factory=dict)
+    watermark: Annotated[str, Field(max_length=40)] | None = None
+    field_mapping: dict[Name, ShortText] = Field(default_factory=dict)
+    dedup_key: Literal["email", "phone", "external_id"] = "external_id"
+    destination: Literal["contact_core", "preview"] = "preview"
+    dry_run: bool = True
+    max_items: Annotated[int, Field(ge=1, le=1000)] = 200
+
+    @field_validator("watermark")
+    @classmethod
+    def check_watermark(cls, value):
+        if value is not None:
+            try:
+                datetime.fromisoformat(value)
+            except ValueError:
+                raise ValueError("invalid_step_parameters") from None
+        return value
+
+    @field_validator("filter")
+    @classmethod
+    def bound_filter(cls, value):
+        if len(value) > MAX_CRM_FILTER_KEYS:
+            raise ValueError("invalid_step_parameters")
+        return value
+
+    @field_validator("field_mapping")
+    @classmethod
+    def bound_mapping(cls, value):
+        if len(value) > MAX_CRM_MAPPED_FIELDS:
+            raise ValueError("invalid_step_parameters")
+        return value
+
+    @model_validator(mode="after")
+    def contacts_only_to_core(self):
+        if self.destination == "contact_core" and self.entity_kind != "contact":
+            raise ValueError("invalid_step_parameters")
+        return self
+
+
 PARAMETER_MODELS = MappingProxyType(
     {
         "social.collect": SocialReadParameters,
@@ -410,6 +479,17 @@ _FIELDS = MappingProxyType(
             "web_data_boundary",
         ),
         "web.analyze": ("web_scenario_id", "web_targets"),
+        "crm.read": (
+            "connection",
+            "entity_kind",
+            "filter",
+            "watermark",
+            "field_mapping",
+            "dedup_key",
+            "destination",
+            "dry_run",
+            "max_items",
+        ),
     }
 )
 
@@ -421,8 +501,27 @@ _KIND_FIELDS = MappingProxyType(
         ResourceKind.DISK_FOLDER: ("folder_path",),
         ResourceKind.PORTAL: ("portal_filter",),
         ResourceKind.PAIRED_ROOT: ("root_path",),
+        ResourceKind.CRM: ("connection",),
     }
 )
+
+
+# `crm.read` has no runtime step yet (R1 ships the typed contract only), so it is not an execution-plan operation:
+# `PARAMETER_MODELS` must equal the plan `OPERATIONS`. Joining them is the runtime-wiring step.
+CRM_PARAMETER_MODELS = MappingProxyType({"crm.read": CrmReadParameters})
+
+
+def parse_crm_parameters(raw: Any) -> CrmReadParameters:
+    """Validate a `crm.read` parameter block; same fixed error codes as `parse_step_parameters`."""
+    if not isinstance(raw, Mapping):
+        raise ParameterError("invalid_step_parameters")
+    try:
+        return CrmReadParameters.model_validate(dict(raw))
+    except ValidationError as error:
+        locations = error.errors(include_url=False, include_context=False, include_input=False)
+        top_level = {item["loc"][0] for item in locations if item["loc"]}
+        field = next(iter(top_level)) if len(top_level) == 1 else None
+        raise ParameterError("invalid_step_parameters", field if field in _FIELDS["crm.read"] else None) from None
 
 
 def parse_step_parameters(operation: str, raw: Any) -> ParameterBlock:

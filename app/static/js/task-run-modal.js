@@ -233,7 +233,8 @@
         if (payload.auth_url) {
             const link = text("a", payload.auth_label || "Перейти к подключениям", "ui-control task-run-modal-auth");
             link.href = payload.auth_url;
-            link.dataset.taskRunReconnect = "";
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
             box.append(link);
         }
         body.append(box);
@@ -545,84 +546,7 @@
         startRun(form);
     });
 
-    function reconnectNextStep() {
-        return retryButton.hidden ? "закройте окно и запустите задачу снова" : "вернитесь к запуску и нажмите «Повторить»";
-    }
-
-    function prepareReconnectFrame(frame, help) {
-        // Reapply the compact shell after same-origin forms or Telegram recovery
-        // navigate inside the frame. Never inspect an external provider page.
-        let doc;
-        try {
-            if (frame.contentWindow.location.origin !== window.location.origin) return;
-            doc = frame.contentDocument;
-            if (!doc?.head || !doc.body) return;
-        } catch (_) { return; }
-        const style = doc.createElement("style");
-        style.textContent = `
-            .shell-sidebar, .shell-page-heading, .settings-sidebar { display: none !important; }
-            .shell-layout { display: block !important; }
-            .shell-content { padding: 12px !important; }
-            .settings-layout { display: block !important; margin-top: 0 !important; }
-        `;
-        doc.head.append(style);
-        doc.addEventListener("click", event => {
-            const link = event.target.closest('a[href^="/connections/"][href*="/authorize"]');
-            if (!link) return;
-            event.preventDefault();
-            // Provider consent cannot be embedded by most OAuth services.
-            window.open(link.href, "_blank", "popup,noopener,width=600,height=720");
-            help.textContent = `Подтвердите доступ в окне сервиса, затем ${reconnectNextStep()}. Если окно не открылось, разрешите всплывающие окна.`;
-        });
-        doc.addEventListener("submit", event => {
-            const form = event.target;
-            if (!form.matches('form[action$="/oauth/start"]')) return;
-            // Let the browser submit the existing CSRF-protected form; OAuth
-            // redirects must not replace the embedded task UI.
-            form.target = "_blank";
-            form.rel = "noopener";
-            help.textContent = `Подтвердите доступ в окне сервиса, затем ${reconnectNextStep()}.`;
-        });
-    }
-
-    function openReconnect() {
-        let panel = body.querySelector("[data-task-run-reconnect-panel]");
-        if (!panel) {
-            panel = document.createElement("section");
-            panel.className = "task-run-reconnect-panel";
-            panel.dataset.taskRunReconnectPanel = "";
-            const help = text("p", `Выберите подключение и обновите его, затем ${reconnectNextStep()}.`, "task-run-reconnect-help");
-            help.setAttribute("role", "status");
-            panel.append(help);
-            const back = text("button", "Вернуться к запуску", "ui-control");
-            back.type = "button";
-            back.dataset.taskRunReconnectBack = "";
-            panel.append(back);
-            const frame = document.createElement("iframe");
-            frame.className = "task-run-reconnect-frame";
-            frame.title = "Обновление подключения";
-            frame.addEventListener("load", () => prepareReconnectFrame(frame, help));
-            frame.src = "/web/settings?tab=connections&embedded=1";
-            panel.append(frame);
-            body.append(panel);
-        }
-        panel.hidden = false;
-        panel.querySelector("button")?.focus();
-    }
-
     document.addEventListener("click", (event) => {
-        const reconnect = event.target.closest("[data-task-run-reconnect]");
-        if (reconnect && body.contains(reconnect)) {
-            event.preventDefault();
-            openReconnect();
-            return;
-        }
-        if (event.target.closest("[data-task-run-reconnect-back]")) {
-            event.preventDefault();
-            body.querySelector("[data-task-run-reconnect-panel]").hidden = true;
-            body.querySelector("[data-task-run-reconnect]")?.focus();
-            return;
-        }
         const trigger = event.target.closest("[data-task-run-open]");
         if (trigger) {
             event.preventDefault();

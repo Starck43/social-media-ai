@@ -48,7 +48,7 @@ def test_refusal_code_keeps_its_fixed_explanation():
     assert outcome["tone"] == "error"
     assert outcome["title"] == "Нужно заново подключить доступ к источнику"
     assert "авторизация истекла" in outcome["hint"].lower() or "авторизация истекла" in outcome["hint"]
-    assert outcome["auth_url"] == "/web/settings?tab=connections" and outcome["auth_label"]
+    assert outcome["auth_url"] == "/connections/vk/authorize" and outcome["auth_label"]
 
 
 def test_live_outcome_renders_the_authorization_link():
@@ -72,7 +72,7 @@ def test_live_outcome_renders_the_authorization_link():
         outcome=run_outcome(_run("failed", {"code": "reauth_required"})),
     )
 
-    assert 'href="/web/settings?tab=connections"' in html
+    assert 'href="/connections/vk/authorize"' in html
     assert "Обновить подключение" in html
 
 

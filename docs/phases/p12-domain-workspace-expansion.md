@@ -110,11 +110,9 @@ Draft Jinja2 templates for all expansion views are already checked into `app/web
 - [P12-T12 increment audit](../audit/p12/p12-t12-increment.md): **accepted 2026-11-03** at source `6433ae6a7615f63f2b204636b8538196986d18a9`, merged as `48caea61d10c5d586d0d97880dc413b215432665`. The broader task remains IN_PROGRESS; see [active card](../tasks/p12-t12.md) for remaining roadmap.
 
 - [P12-T13 audit](../audit/p12/p12-t13.md): **DONE 2026-11-03**, accepted contract-review scope at PR #327 source `6433ae6a7615f63f2b204636b8538196986d18a9`; provider activation and implementation remain in P12-T12/P8-T34.
-- [P8-T34](../tasks/p8-t34.md): owner-selected Yandex Disk pilot, transferred from
-  P8; one folder, read-only. P12-T12's accepted increment supplies part of its
-  catalog/admission foundation; live provider behavior remains unverified.
-  Folder-level restrictions and mutation safety are required; no provider writes
-  or delete operation in this pilot.
+- [P8-T34 audit](../audit/p8/p8-t34.md) — **DONE 2026-12-13** at `bc8bf9b475d568b21e391c8885c210c4e9a2ce48`.
+  Settings consent, one-folder metadata browsing and read-only task collection.
+  Live validation, exact versions and native opening remain separately gated.
 
 - [P12-T15 audit](../audit/p12/p12-t15.md): **DONE 2026-11-17**, accepted read-only stage at
   PR #500 source `3a1a8cfe788f4fe7556f15f3426b242e3c44385c`, merged as

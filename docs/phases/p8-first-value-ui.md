@@ -80,7 +80,7 @@ journey gate, not a way to rename or retroactively accept P8-T29.
 - [P8-T18](../audit/p8/p8-t18.md) — Model tests in single-owner mode; accepted 2026-10-28, integrated in dev (cherry-pick `4616c583`)
 - [P8-T20](../audit/p8/p8-t20.md) — Provider cost evidence and diagnostic controls; accepted 2026-10-28, integrated in dev (cherry-pick `4d3ce50e`)
 - [P8-T36](../audit/p8/p8-t36.md) — reusable horizontal relationship picker; accepted 2026-10-27, integrated in PR #244 (merge `682dbe37`)
-**Transferred to P12:** [P8-T34](../tasks/p8-t34.md) is the owner-selected
+**Transferred to P12:** [P8-T34](../audit/p8/p8-t34.md) is the owner-selected
 Yandex Disk read-only pilot. It is not a P8 social release gate.
 
 **Accepted history:**

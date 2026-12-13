@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 from sqlalchemy import or_, select
@@ -337,6 +337,78 @@ def _revision_excerpt(text: str, offset: int) -> str:
     return ("…" if start else "") + text[start:stop] + ("…" if stop < len(text) else "")
 
 
+def _revision_display_text(value: Any, limit: int = 120) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = " ".join(value[: limit + 1].split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _revision_collection_fields(definition: dict[str, Any]) -> dict[str, str]:
+    """Project only user-facing fields from the canonical social plan, not raw step parameters."""
+
+    def block(value):
+        return value if isinstance(value, dict) else {}
+
+    def option(value, labels):
+        return labels.get(value, "") if isinstance(value, str) else ""
+
+    def options(values, labels):
+        return ", ".join(label for key, label in labels.items() if isinstance(values, list) and key in values)
+
+    def number(value, limit):
+        return str(value) if type(value) is int and 0 <= value <= limit else ""
+
+    def calendar_day(value):
+        if not isinstance(value, str) or len(value) != 10:
+            return ""
+        try:
+            return date.fromisoformat(value).isoformat()
+        except ValueError:
+            return ""
+
+    social = block(block(definition.get("plan")).get("social_plan"))
+    if not social:
+        return {}
+    collection = block(social.get("collection"))
+    discovery = block(collection.get("discovery"))
+    city = block(discovery.get("city"))
+    if not city:
+        city = block(collection.get("city"))
+    window = block(social.get("window"))
+    if not window:
+        window = block(collection.get("date_window"))
+    phrases = collection.get("queries")
+    content = {"posts": "Публикации", "comments": "Комментарии"}
+    engagement = {"likes": "Лайки (участники)", "reposts": "Репосты (участники)"}
+    match = {"any": "Любая из фраз", "all": "Все фразы"}
+    scope = {"selected": "Выбранные источники", "discovery": "Поиск новых источников", "all": "Все источники"}
+    windows = {"fixed": "Между датами", "since": "Начиная с", "rolling": "Последние дни"}
+    return {
+        "Платформы": options(social.get("platforms"), {"vk": "ВКонтакте", "telegram": "Telegram", "max": "MAX"}),
+        "Область сбора": option(social.get("source_scope"), scope),
+        "Типы контента": options(collection.get("content_types"), content),
+        "Данные вовлечённости при сборе": options(collection.get("engagement_types"), engagement),
+        "Поисковые фразы": (
+            "\n".join(filter(None, map(_revision_display_text, phrases[:5]))) if isinstance(phrases, list) else ""
+        ),
+        "Совпадение фраз": option(collection.get("queries_match"), match),
+        "Город поиска (VK)": _revision_display_text(city.get("name")),
+        "Период сбора": option(window.get("type"), windows),
+        "Дата начала": calendar_day(window.get("start")),
+        "Дата окончания": calendar_day(window.get("end")),
+        "Число дней": number(window.get("days"), 365),
+        "Лимит сбора": number(collection.get("limit"), 1000),
+    }
+
+
+def _revision_source_ids(definition: dict[str, Any]) -> set[int]:
+    plan = definition.get("plan")
+    social = plan.get("social_plan") if isinstance(plan, dict) else None
+    ids = social.get("source_ids") if isinstance(social, dict) else None
+    return {item for item in ids[:500] if type(item) is int and item > 0} if isinstance(ids, list) else set()
+
+
 def revision_comparison(previous: int, prev_def: Any, curr_def: Any) -> dict[str, Any] | None:
     """Compare two authorized adjacent revisions; never expose raw definitions or resource parameters."""
     if not isinstance(prev_def, dict) or not isinstance(curr_def, dict):
@@ -361,7 +433,26 @@ def revision_comparison(previous: int, prev_def: Any, curr_def: Any) -> dict[str
                 "after": _revision_excerpt(new_prompt, offset),
             }
         )
-    return {"previous": previous, "tags": tags, "changes": changes}
+    old_fields = _revision_collection_fields(prev_def)
+    new_fields = _revision_collection_fields(curr_def)
+    for label in dict.fromkeys((*old_fields, *new_fields)):
+        old_value, new_value = old_fields.get(label, ""), new_fields.get(label, "")
+        if old_value != new_value:
+            changes.append({"label": label, "before": old_value or "—", "after": new_value or "—"})
+    old_ids, new_ids = _revision_source_ids(prev_def), _revision_source_ids(curr_def)
+    if old_ids != new_ids:
+        changes.append(
+            {
+                "label": "Выбранные источники",
+                "before": f"Всего: {len(old_ids)} · Убрано: {len(old_ids - new_ids)}",
+                "after": f"Всего: {len(new_ids)} · Добавлено: {len(new_ids - old_ids)}",
+            }
+        )
+    result = {"previous": previous, "tags": tags, "changes": changes}
+    scenario_name = _revision_display_text(after.get("name")) or _revision_display_text(before.get("name"))
+    if scenario_name:
+        result["scenario_name"] = scenario_name
+    return result
 
 
 def detect_scenario_drift(

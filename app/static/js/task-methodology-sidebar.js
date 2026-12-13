@@ -178,6 +178,7 @@
     history.querySelectorAll("[data-revision-compare]").forEach(button => {
         button.addEventListener("click", () => {
             const template = button.parentElement.querySelector("[data-revision-content]");
+            comparison.querySelector("#task-diff-title").textContent = button.dataset.comparisonTitle;
             comparison.querySelector("[data-diff-content]").replaceChildren(template.content.cloneNode(true));
             comparison.showModal();
         });

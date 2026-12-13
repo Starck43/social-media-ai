@@ -65,9 +65,10 @@
                     {% set cmp = rev.comparison %}
                     {% set compare_label = 'Сравнить v' ~ rev.revision ~ ' с v' ~ cmp.previous %}
                     <button type="button" class="shell-icon-button" data-revision-compare aria-haspopup="dialog"
+                            data-comparison-title="{{ cmp.scenario_name or mp.scenario_name or 'Сравнение версий' }}"
                             title="{{ compare_label }}" aria-label="{{ compare_label }}">{{ icon('layers') }}</button>
                     <template data-revision-content>
-                        <h3 id="task-diff-title">Изменения: v{{ cmp.previous }} → v{{ rev.revision }}</h3>
+                        <p class="task-diff-versions">Изменения: v{{ cmp.previous }} → v{{ rev.revision }}</p>
                         <p>{{ cmp.tags | join(', ') if cmp.tags else 'Различий в доступных параметрах нет' }}</p>
                         {% for change in cmp.changes %}
                         <section>
@@ -371,15 +372,16 @@
 </dialog>
 
 <dialog class="task-workspace-dialog" data-revision-dialog aria-labelledby="task-diff-title">
-    <form method="dialog">
+    <form method="dialog" class="shell-dialog-heading">
+        <h3 id="task-diff-title">Сравнение версий</h3>
         <button class="shell-icon-button" aria-label="Закрыть сравнение" autofocus>{{ icon('close') }}</button>
     </form>
     <div data-diff-content></div>
 </dialog>
 {% if mp.scenario_exists %}
 <dialog class="task-workspace-dialog task-scenario-dialog" data-scenario-dialog aria-labelledby="task-scenario-title">
-    <form method="dialog">
-        <h3 id="task-scenario-title">Общий сценарий</h3>
+    <form method="dialog" class="shell-dialog-heading">
+        <h3 id="task-scenario-title">{{ mp.scenario_name or 'Общий сценарий' }}</h3>
         <button class="shell-icon-button" aria-label="Закрыть сценарий" autofocus>{{ icon('close') }}</button>
     </form>
     <iframe title="Управление общим сценарием"></iframe>

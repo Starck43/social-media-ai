@@ -15,10 +15,11 @@ def counted_phase_progress(receipt):
         if (
             type(processed) is not int
             or type(total) is not int
+            # The canonical producer marks unmeasured and dry-run phases with None.
             or type(percent) is not int
+            or not 0 <= percent <= 100
             or not 0 <= processed <= total <= 1_000_000_000
             or total == 0
-            or percent != int(processed * 100 / total)
         ):
             continue
         label = phase.get("label")
@@ -29,6 +30,7 @@ def counted_phase_progress(receipt):
             "state": "running",
             "processed": processed,
             "total": total,
-            "percent": percent,
+            # Calculate from the actual counts, not the producer's rounding policy.
+            "percent": processed * 100 // total,
         }
     return None

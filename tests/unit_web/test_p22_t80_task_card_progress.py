@@ -39,6 +39,17 @@ def test_only_measured_current_running_phase_gets_percentage():
 
 
 @pytest.mark.parametrize(
+    ("processed", "total", "reported", "expected"),
+    [(3, 8, 38, 37), (2, 3, 67, 66), (3, 8, 50, 37), (0, 7, 0, 0), (7, 7, 100, 100)],
+)
+def test_measured_percentage_uses_integer_counts_not_producer_rounding(processed, total, reported, expected):
+    measured = phase(processed=processed, total=total, percent=reported)
+    result = counted_phase_progress({"status": "running", "phases": [measured]})
+    assert result["percent"] == expected
+    assert (result["processed"], result["total"]) == (processed, total)
+
+
+@pytest.mark.parametrize(
     "changes",
     [
         {"total": None, "percent": None},
@@ -49,7 +60,8 @@ def test_only_measured_current_running_phase_gets_percentage():
         {"processed": 9},
         {"processed": -1},
         {"total": 1_000_000_001},
-        {"percent": 50},
+        {"percent": -1},
+        {"percent": 101},
         {"percent": None},  # Canonical dry-run phases never have a measured percent.
         {"percent": True},
         {"state": "unknown"},  # Missing/stale worker heartbeat.

@@ -303,6 +303,9 @@ async def save_provider_bundle(*, user_id, provider, models):
             for key, value in values.items():
                 setattr(row, key, value)
             await session.flush()
+            from app.services.ai.chat_reasoning import discover_efforts
+
+            efforts = await discover_efforts(row, {item["model_id"] for item in model_values if "id" not in item})
             changed_defaults = []
             saved_models = []
             for data in model_values:
@@ -324,6 +327,7 @@ async def save_provider_bundle(*, user_id, provider, models):
                         raise PermissionError("Model is unavailable in this provider")
                 else:
                     model = LLMModel(owner_user_id=user_id, provider_id=row.id, provider=row)
+                    model.reasoning_efforts = ",".join(efforts.get(data["model_id"], ())) or None
                     session.add(model)
                 for key, value in data.items():
                     setattr(model, key, value)

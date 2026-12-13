@@ -520,3 +520,29 @@ def test_reasoning_effort_admin_choices(monkeypatch):
         data = {"reasoning_efforts": choices}
         asyncio.run(view.on_model_change(data, SimpleNamespace(), False, _request(ADMIN)))
         assert data["reasoning_efforts"] == expected
+
+
+def test_new_model_discovers_efforts_only_when_not_supplied(monkeypatch):
+    from app.models import LLMProvider
+    from app.services.ai import provider_egress
+
+    provider = SimpleNamespace(
+        id=7,
+        owner_user_id=ADMIN.id,
+        catalog_id=17,
+        api_format="openai",
+        base_url="https://api.inceptionlabs.ai/v1",
+        is_active=True,
+    )
+    monkeypatch.setattr(LLMProvider, "objects", _manager(provider))
+    http = AsyncMock()
+    http.__aenter__.side_effect = TimeoutError
+    monkeypatch.setattr(provider_egress, "provider_http_client", lambda: http)
+    insert = AsyncMock()
+    monkeypatch.setattr(ModelView, "insert_model", insert)
+    view = _view(LLMModelAdmin, type("Model", (), {"__personal_scoped__": True, "__name__": "Model"}))
+    for supplied, expected in [([], ["instant", "low", "medium", "high"]), (["low"], ["low"])]:
+        data = {"provider": "7", "model_id": "mercury-3", "reasoning_efforts": supplied}
+        asyncio.run(view.insert_model(_request(ADMIN), data))
+        assert insert.await_args.args[-1]["reasoning_efforts"] == expected
+    http.__aenter__.assert_awaited_once()

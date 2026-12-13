@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.services.ai.chat_reasoning import EFFORT_LABELS
+from app.services.ai.chat_reasoning import EFFORT_LABELS, discover_efforts
 from app.services.ai.provider_egress import endpoint_path_metadata
 from app.services.ai.provider_egress import provider_url_metadata as _provider_url_metadata
 
@@ -529,7 +529,7 @@ class LLMModelAdmin(BaseAdmin, model=LLMModel):
         },
         "reasoning_efforts": {
             "label": "Глубина размышлений в чате",
-            "description": "Для OpenAI-совместимого API отметьте только подтверждённые значения reasoning_effort. Если они неизвестны, оставьте поле пустым.",
+            "description": "При добавлении оставьте пустым для автоопределения. При редактировании снимите все отметки, чтобы использовать настройки провайдера.",
             "choices": [(value, f"{label} ({value})") for value, label in EFFORT_LABELS.items()],
             "coerce": str,
             "widget": widgets.ListWidget(prefix_label=False),
@@ -698,6 +698,10 @@ class LLMModelAdmin(BaseAdmin, model=LLMModel):
         data["owner_user_id"] = provider.owner_user_id
         data["catalog_id"] = provider.catalog_id
         data["provider_id"] = provider.id
+        if data.get("model_id") and not data.get("reasoning_efforts"):
+            mid = data["model_id"]
+            levels = await discover_efforts(provider, {mid})
+            data["reasoning_efforts"] = list(levels.get(mid, ()))
         with self._catalog_scope(request):
             return await super().insert_model(request, data)
 

@@ -414,11 +414,8 @@ async def _load_methodology_panel(request: Request, task_id: int, data: dict) ->
         include_media=draft.include_media,
         selected_model_id=draft.llm_model_id,
     )
-    model_options = [
-        (str(m["id"]), m["name"], f"{m['source_label']} · {m['capability_label']}") for m in model_selection["models"]
-    ]
     thinking_efforts = [{"value": eff.value, "label": eff.label, "hint": eff.hint} for eff in ThinkingEffort.ordered()]
-    revisions = await execution_plan_service.list_revisions(task_id, limit=20)
+    revisions = await execution_plan_service.list_revisions(task_id, limit=20, include_comparison=True)
 
     return {
         "scenario_id": scenario_id,
@@ -430,7 +427,8 @@ async def _load_methodology_panel(request: Request, task_id: int, data: dict) ->
         "drift": drift,
         "draft": draft,
         "selected_model_id": draft.llm_model_id,
-        "model_options": model_options,
+        "models": model_selection["models"],
+        "history_scope": f"{identity[0]}:{identity[1]}:{task_id}",
         "model_limitation_note": model_selection.get("limitation_note") or "",
         "thinking_efforts": thinking_efforts,
         "social_catalog": social_analysis_catalog(),

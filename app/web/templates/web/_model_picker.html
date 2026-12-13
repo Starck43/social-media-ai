@@ -12,6 +12,7 @@
 {% macro model_picker(models, selected, effort, mode, label='') %}
 {% set chat = mode == 'chat' %}
 {% set scenario = mode == 'scenario' %}
+{% set task = mode == 'task' %}
 {% set active = models | selectattr('id', 'equalto', selected) | first if selected else models | selectattr('is_effective_default') | first %}
 <details class="chat-model-picker picker-{{ mode }}" data-chat-model-picker data-preview="{{ active.id if active else '' }}">
     <summary class="chat-model-trigger" {% if scenario %}id="sc-model-id-trigger"{% endif %} title="Выбор модели">
@@ -19,7 +20,9 @@
         <span class="chat-model-trigger-label">{{ label or (active.name if selected and active else 'Автовыбор') }}</span>
         {{ icon('chevron-down', 'chat-model-trigger-chevron') }}
     </summary>
-    {% if scenario %}
+    {% if task %}
+    <input type="hidden" name="llm_model_id" value="{{ selected or '' }}">
+    {% elif scenario %}
     <input type="hidden" name="llm_model_id" id="sc-model-id" value="{{ selected or '' }}" x-model="selectedModelId" @input="refreshModels(false)">
     {% endif %}
     <div class="chat-model-popover" {% if scenario %}id="sc-model-id-popover"{% endif %} role="dialog" aria-label="Выбор модели">
@@ -44,13 +47,15 @@
                         <span class="chat-model-health" data-health="{{ band }}" role="img" aria-label="{{ hint }}" title="{{ hint }}"></span>
                         {% endif %}
                         <span class="chat-model-option-name">{{ (opt.name or opt.label) if opt else 'Автовыбор' }}</span>
-                        {% if opt %}{{ model_caps(opt.analyze) }}{% endif %}
+                        {% if task and opt %}
+                        <small class="task-model-caption">{{ opt.source_label }} · {{ opt.capability_label }}</small>
+                        {% elif opt %}{{ model_caps(opt.analyze) }}{% endif %}
                     </button></li>
                     {% endfor %}
                 </ul>
                 <p class="chat-model-empty" hidden>Ничего не найдено</p>
             </div>
-            {% if not scenario %}
+            {% if not scenario and not task %}
             <div class="chat-model-detail" data-chat-model-detail>
                 {% for opt in [none] + models|list %}
                 <section data-detail="{{ opt.id if opt else '' }}" {% if (opt and opt != active) or (not opt and active) %}hidden{% endif %}>

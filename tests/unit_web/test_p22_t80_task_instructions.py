@@ -11,7 +11,7 @@ __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _pages(editable=True):
+def _pages(editable=True, *, embedded=True, source_count=12):
     env = Environment(
         loader=FileSystemLoader(ROOT / "app/web/templates"), extensions=["jinja2.ext.do"], autoescape=True
     )
@@ -34,7 +34,7 @@ def _pages(editable=True):
         visibility="private",
         has_scenario=True,
         scenario_name="Мониторинг",
-        plan_values={"task_type": "social", "scenario_id": 5},
+        plan_values={"task_type": "social", "scenario_id": 5, "platforms": ["vk"]},
         commitment={"is_commitment": False},
     )
     panel = dict(
@@ -46,17 +46,31 @@ def _pages(editable=True):
         visual_scope={},
         visual_scope_meta={},
         social_catalog={},
-        model_options=[],
+        history_scope="2:1:80",
+        models=[dict(id=12, name="Модель 12", source_label="Своя", capability_label="Только текст")],
         revisions=[
-            dict(revision=4, is_current=True, origin_label="сценарий"),
+            dict(
+                revision=4,
+                is_current=True,
+                origin_label="сценарий",
+                comparison=dict(
+                    previous=3,
+                    tags=["промпт"],
+                    changes=[dict(label="Текст инструкции", before="<b>Текст</b>", after="Новая инструкция")],
+                ),
+            ),
             dict(revision=3, is_current=False, origin_label="правка в задаче", diff_tags=["модель"]),
         ],
     )
     rendered = env.get_template("web/task_hub_detail.html").render(
         task=task,
         actions={"actions": [{"reference": "edit"}], "pending_decisions": []},
-        embedded_editor=True,
+        embedded_editor=embedded,
         methodology_panel=panel,
+        automation=dict(
+            platforms={"vk": "ВКонтакте"},
+            sources=[dict(id=n, name=f"Источник {n}", platform="vk") for n in range(1, source_count + 1)],
+        ),
         can_manage=editable,
         receipts=[],
         members=[],
@@ -65,7 +79,7 @@ def _pages(editable=True):
     parent = env.get_template("web/_task_editor_dialog.html").render()
     css = "\n".join(
         (ROOT / f"app/static/css/{name}.css").read_text(encoding="utf-8")
-        for name in ("theme", "ui", "shell", "task-list", "task-editor", "task-run-modal")
+        for name in ("theme", "ui", "shell", "task-list", "task-editor", "task-run-modal", "model-picker")
     )
     style = f"<style>*,*::before,*::after{{box-sizing:border-box}}body,p{{margin:0}}{css}</style>"
 
@@ -80,7 +94,7 @@ def _pages(editable=True):
         '<a href="/web/tasks/80" data-unified-task-editor>Открыть задачу</a></div>'
         + parent
         + scripts("task-editor-dialog"),
-        shell + body + scripts("shell", "ui-confirm", "task-editor-dialog", "task-methodology-sidebar"),
+        shell + body + scripts("shell", "ui-confirm", "task-editor-dialog", "model-picker", "task-methodology-sidebar"),
     )
 
 
@@ -135,16 +149,43 @@ def test_task_instructions_embedded_drawer():
                 assert panel.bounding_box()["y"] < 2
             panel.locator("[data-revision-trigger]").click()
             expect(panel.locator('[data-revision-item="3"]')).to_contain_text("модель")
+            panel.locator("[data-revision-compare]").click()
+            comparison = task.locator("[data-revision-dialog]")
+            expect(comparison.locator("pre").first).to_have_text("<b>Текст</b>")
+            expect(comparison.locator("pre b")).to_have_count(0)
+            page.keyboard.press("Escape")
+            expect(comparison).to_be_hidden()
+            expect(panel.locator("[data-revision-compare]")).to_be_focused()
+            expect(panel.locator('[data-revision-item="4"] [data-revision-hide]')).to_have_count(0)
             if editable:
+                panel.locator("[data-revision-hide]").click()
+                task.locator("[data-confirm-accept]").click()
+                expect(panel.locator('[data-revision-item="3"]')).to_be_hidden()
+                panel.locator("[data-revision-reveal]").click()
+                expect(panel.locator('[data-revision-item="3"]')).to_be_visible()
                 panel.locator('[data-rollback-btn="3"]').click()
                 expect(task.locator("#ui-confirm-message")).to_contain_text("v5")
                 task.locator("[data-confirm-cancel]").click()
                 expect(panel).to_be_visible()
+                panel.locator("[data-scenario-open]").click()
+                scenario = task.locator("[data-scenario-dialog]")
+                expect(scenario.locator("iframe")).to_have_attribute(
+                    "src", "https://tasks.invalid/web/scenarios/5?embedded=1"
+                )
+                scenario.locator("button").click()
+                expect(panel.locator("[data-scenario-open]")).to_be_focused()
+                model = panel.locator("[data-chat-model-picker]")
+                model.locator("summary").click()
+                expect(model.locator("[data-id='12']")).to_contain_text("Своя · Только текст")
+                model.locator("[data-id='12']").click()
+                expect(model.locator("input[name='llm_model_id']")).to_have_value("12")
                 panel.locator("[data-methodology-close]").focus()
                 page.keyboard.press("Escape")
                 expect(task.locator('#task-edit input[name="title"]')).to_have_value("Несохранённая задача")
             else:
-                expect(panel.locator("[data-rollback-btn], [data-methodology-save-btn]")).to_have_count(0)
+                expect(
+                    panel.locator("[data-rollback-btn], [data-methodology-save-btn], [data-revision-hide]")
+                ).to_have_count(0)
                 panel.locator("[data-methodology-close]").click()
             expect(panel).to_be_hidden()
             expect(toggle).to_be_focused()
@@ -163,4 +204,46 @@ def test_task_instructions_embedded_drawer():
             expect(toggle).to_have_attribute("aria-expanded", "false")
             expect(panel).to_be_hidden()
             page.close()
+        browser.close()
+
+
+def test_standalone_panel_space_and_paged_source_selection():
+    _, child = _pages(embedded=False, source_count=30)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chromium", executable_path=os.getenv("CHROMIUM_BIN"))
+        page = browser.new_page(viewport={"width": 1600, "height": 800})
+        page.set_default_timeout(4000)
+        page.route(
+            "**/*",
+            lambda route: (
+                route.fulfill(content_type="text/html; charset=utf-8", body=child)
+                if route.request.resource_type == "document"
+                else route.abort()
+            ),
+        )
+        page.goto("https://tasks.invalid/web/tasks/80?edit=1")
+        panel = page.locator("[data-methodology-sidebar]")
+        expect(panel).to_be_visible()
+        assert page.locator(".shell-content").bounding_box()["width"] > 1500
+        assert panel.evaluate("el => el.scrollHeight === el.clientHeight")
+        save = panel.locator("[data-methodology-save-btn]")
+        page.locator(".shell-content").evaluate("el => el.scrollTop = el.scrollHeight")
+        expect(save).to_be_in_viewport()
+        assert save.bounding_box()["y"] + save.bounding_box()["height"] < 720
+        page.locator("[data-type-toggle]").click()
+        rows = page.locator("[data-inline-source-platform]:visible")
+        expect(rows).to_have_count(12)
+        page.locator("[data-source-more]").click()
+        expect(rows).to_have_count(24)
+        page.locator('input[name="source_ids"][value="20"]').check()
+        page.locator("[data-source-search]").fill("Источник 30")
+        expect(rows).to_have_count(1)
+        expect(rows).to_contain_text("Источник 30")
+        page.locator("[data-type-close]").first.click()
+        assert page.locator("#task-edit").evaluate("el => new FormData(el).getAll('source_ids')") == ["20"]
+        page.set_viewport_size({"width": 820, "height": 800})
+        page.locator("[data-type-toggle]").click()
+        expect(page.locator("dialog:modal [data-type-sidebar]")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page.locator("[data-type-toggle]")).to_be_focused()
         browser.close()

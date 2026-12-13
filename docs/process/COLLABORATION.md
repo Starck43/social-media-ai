@@ -209,6 +209,18 @@ BLOCKED with concrete reason, passed/failed/unrun checks and fix in the linked
 audit diagnostic. Cleanup/session failures never cause BLOCKED or reopen accepted
 work. Required-test data residue is an acceptance defect.
 
+**Closed with reservations.** Before removing a task's ROADMAP row, the auditor
+scans the accepted audit and card for caveats that outlive acceptance: required
+checks unrun or waived, recorded limitations, non-blocking follow-ups, deferred
+validation, residual risk/debt and open gates. Every actionable caveat not
+already covered by an open row must remain visible in [ROADMAP](../../ROADMAP.md)
+— a TODO/DEFERRED/Question row, or a tracked-caveats entry under Questions —
+naming the source task/audit, the caveat itself and its resume condition or
+owner; link the audit, do not copy its text. Purely historical, non-actionable
+limitations stay in the audit only. Removing a row while an actionable caveat
+has no ROADMAP mention is an acceptance defect: add the mention (or an open row
+covering it) in the same closeout registry update and name it in the audit note.
+
 Report briefly: `✅ <ID>: <result>; removed from ROADMAP; archive: <link>;
 checks: <actual results>`. State pending integration/cleanup separately.
 

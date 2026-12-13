@@ -162,3 +162,50 @@ Q-12 remains owner-deferred. Q-18 is closed (owner decisions D1–D9,
   never read as verification.
 - [Q-22](docs/tasks/q-22.md) Local connector: native platform evidence and Windows runtime enablement — **TODO** · owner · P18-T07 accepted with its platform gates recorded rather than closed (owner instruction 2026-11-15); owner asked to revisit at the end of the project · [audit](docs/audit/p18/p18-t07.md) · accepted source `9ca9e47d`, merge `ad7ae24d` · `P3` · `C4`
 The P6-T05 audit's two test follow-ups were accepted under [P6-T06](docs/audit/p6/p6-t06.md); the original audit remains historical evidence.
+
+## Accepted with reservations — tracked caveats
+
+Accepted tasks whose audits record actionable caveats not covered by an open
+row above (rule: [closed with reservations](docs/process/COLLABORATION.md#acceptance)).
+These are mentions, not queue priorities: resume an item by claiming a new
+row/card for it, and delete the mention once the caveat is closed or covered by
+an open row. Caveats already tracked by open rows (e.g. P18 gates via Q-19/Q-22,
+P12-T12 residual slices, P2-T09 production verification) are not duplicated here.
+
+- **P2-T16** subscription lifecycle not delivered (sandbox checkout, verified
+  activation, cancellation/expiry/renewal/downgrade, webhook
+  authenticity/replay/idempotency, owner-visible receipts); owner closed the
+  config-foundation increment, `SUBSCRIPTION_CHECKOUT_ENABLED=false` stays
+  default — re-register before any implementation ·
+  [audit](docs/audit/p2/p2-t16.md#limitations-owner-closure-decision)
+- **P7-T09** required follow-ups not started: committed DB-fixture integration
+  tests (empty-success, concurrency, redeploy, populated-without-owner, ideally
+  rollback) and stage first-install acceptance on an authorized VPS against a
+  clean database (staging proof partly covered by blocked P7-T02) ·
+  [audit](docs/audit/p7/p7-t09.md#required-follow-ups-owner-approved-not-started)
+- **P11-T07** residual debt: temporary re-export layer (12 production import
+  sites + 3 test modules to migrate in one change); `task_preparation` still
+  reaches config transitively ·
+  [audit](docs/audit/p11/p11-t07.md#residual-debt)
+- **P11-T10** retained follow-up: operator-boundary CLI tests assert on source
+  text, so a logic regression keeping those strings stays green ·
+  [audit](docs/audit/p11/p11-t10.md#retained-follow-up)
+- **P13-T01** foundation future gates remain unrun as live evidence: Bitrix24,
+  Google/Yandex calendar, 1C endpoint, desktop connector builds/signing,
+  migration upgrades, deployment ·
+  [audit](docs/audit/p13/p13-t01.md#checks-that-remain-unrun)
+- **P16-T06** no real-PostgreSQL scheduled scenario and scheduled learn/reflect
+  fallback never exercised live; earliest-owner membership picked before
+  `User.is_active` revalidation (auditor suggestion, not in accepted revision) ·
+  [audit](docs/audit/p16/p16-t06.md#limitations-and-follow-ups)
+- **P16-T07** no end-to-end `_read_sources` → coverage → projection test
+  (projection tested on hand-built fixtures shaped like real coverage) ·
+  [audit](docs/audit/p16/p16-t07.md#limitations-and-follow-ups)
+- **P18-T07** Windows code signing and macOS notarization deferred (D6); the
+  follow-up owns certificates, signing identity and notarization ·
+  [audit](docs/audit/p18/p18-t07.md)
+- **P22-T15** non-blocking follow-ups in commitments: `_require_tenant()` before
+  the is-commitment lookup rejects a future bypass caller;
+  `sync_reminder_for_due_change` snooze onto an identical fired window reuses
+  `attempt:1` and does not re-arm; `channel='inbox'` publishes at approval time ·
+  [audit](docs/audit/p22/p22-t15.md#non-blocking-follow-ups)

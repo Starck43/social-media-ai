@@ -123,6 +123,13 @@ Required DB scenarios need exact-revision local evidence and Alembic baseline
 alignment. Only an explicit owner waiver of a named check is an exception under
 Evidence; record it as unrun/waived, never PASS.
 
+Before removing the row, scan the audit/card for reservations that outlive
+acceptance (unrun/waived required checks, limitations, non-blocking follow-ups,
+deferred validation, residual debt/gates): each actionable caveat not covered by
+an open row gets a ROADMAP mention (row or tracked-caveats entry under Questions)
+in the same closeout update, per
+[closed-with-reservations](../../../docs/process/COLLABORATION.md#acceptance).
+
 Only after verified integration, update the parent phase with completion date,
 accepted SHA and a brief result linked to `docs/audit/<phase>/<id>.md`; move the
 task card to `docs/archive/tasks/` and remove its ROADMAP row (see the audit

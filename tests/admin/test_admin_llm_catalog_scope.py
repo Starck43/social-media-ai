@@ -545,4 +545,46 @@ def test_new_model_discovers_efforts_only_when_not_supplied(monkeypatch):
         data = {"provider": "7", "model_id": "mercury-3", "reasoning_efforts": supplied}
         asyncio.run(view.insert_model(_request(ADMIN), data))
         assert insert.await_args.args[-1]["reasoning_efforts"] == expected
-    http.__aenter__.assert_awaited_once()
+    assert http.__aenter__.await_count == 2  # one lookup per create, including manual effort with missing limits
+
+
+def test_create_admin_distinguishes_blank_from_explicit_zero(monkeypatch):
+    from app.models import LLMProvider
+    from app.services.ai import model_discovery
+
+    provider = SimpleNamespace(
+        id=7,
+        owner_user_id=ADMIN.id,
+        catalog_id=17,
+        api_format="openai",
+        base_url="https://api.inceptionlabs.ai/v1",
+        is_active=True,
+    )
+    monkeypatch.setattr(LLMProvider, "objects", _manager(provider))
+    rows = AsyncMock(
+        return_value=[
+            {
+                "id": "mercury-3",
+                "context_length": 1000000,
+                "pricing": {"prompt": "0.0000001", "completion": "0.00000035"},
+            }
+        ]
+    )
+    monkeypatch.setattr(model_discovery, "_catalog_rows", rows)
+    insert = AsyncMock()
+    monkeypatch.setattr(ModelView, "insert_model", insert)
+    view = _view(LLMModelAdmin, type("Model", (), {"__personal_scoped__": True, "__name__": "Model"}))
+    request = _request(ADMIN)
+    monkeypatch.setattr(request, "form", AsyncMock(return_value={"input_cost_per_1k": "0", "output_cost_per_1k": ""}))
+    data = {
+        "provider": "7",
+        "model_id": "mercury-3",
+        "reasoning_efforts": ["low"],
+        "input_cost_per_1k": 0,
+        "output_cost_per_1k": 0,
+    }
+    asyncio.run(view.insert_model(request, data))
+    saved = insert.await_args.args[-1]
+    assert saved["input_cost_per_1k"] == 0 and float(saved["output_cost_per_1k"]) == 0.35
+    assert saved["context_window_tokens"] == 1000000 and saved["reasoning_efforts"] == ["low"]
+    rows.assert_awaited_once()

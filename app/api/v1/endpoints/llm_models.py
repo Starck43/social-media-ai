@@ -51,7 +51,7 @@ def _model_response(m: LLMModel) -> LLMModelResponse:
     )
 
 
-def _raw_price_updates(data: dict, unit: int, *, create: bool = False) -> dict:
+def _raw_price_updates(data: dict, unit: int) -> dict:
     """Translate public per-1K/per-1M rates into the catalog's selected raw unit."""
     updates = {}
     for field in ("input", "output"):
@@ -63,8 +63,6 @@ def _raw_price_updates(data: dict, unit: int, *, create: bool = False) -> dict:
             canonical = legacy * Decimal(1000)
         if canonical is not None:
             updates[legacy_key] = canonical * Decimal(unit) / Decimal(1_000_000)
-        elif create:
-            updates[legacy_key] = 0.0
     return updates
 
 
@@ -77,7 +75,7 @@ async def create_llm_model(
     try:
         data = request.model_dump(exclude_unset=True)
         unit = data.pop("pricing_token_unit", 1_000_000)
-        prices = _raw_price_updates(data, unit, create=True)
+        prices = _raw_price_updates(data, unit)
         model = await LLMModel.objects.create_model(**data, **prices, pricing_token_unit=unit)
         logger.info(f"LLM model created: {model.name} (ID: {model.id})")
         return _model_response(model)

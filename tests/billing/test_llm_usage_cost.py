@@ -280,7 +280,7 @@ class TestProviderCostUsageProjection:
                     patch.object(llm_client_module, "_verify_personal_dispatch_day", new=AsyncMock()),
                     patch.object(llm_client_module, "_observe_personal_outcome", new=AsyncMock()),
                     patch.object(llm_client_module, "_record_llm_usage", new=AsyncMock()),
-                    patch.object(llm_client_module.httpx, "AsyncClient", side_effect=lambda: _HTTPClient(data)),
+                    patch.object(llm_client_module, "provider_http_client", side_effect=lambda: _HTTPClient(data)),
                     patch.object(client, "_rate_limit", new=AsyncMock()),
                 ]
                 with ExitStack() as stack:
@@ -304,7 +304,7 @@ class TestProviderCostUsageProjection:
             patch.object(llm_client_module, "_verify_personal_dispatch_day", new=AsyncMock()),
             patch.object(llm_client_module, "_observe_personal_outcome", new=AsyncMock()),
             patch.object(llm_client_module, "_record_llm_usage", new=AsyncMock()),
-            patch.object(llm_client_module.httpx, "AsyncClient", side_effect=lambda: _HTTPClient(data)),
+            patch.object(llm_client_module, "provider_http_client", side_effect=lambda: _HTTPClient(data)),
         ]
         with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
             response = await client.chat([{"role": "user", "content": "hi"}])
@@ -324,7 +324,7 @@ class TestProviderCostUsageProjection:
                 patches[2],
                 patch.object(llm_client_module, "_observe_personal_outcome", new=AsyncMock()),
                 patches[4],
-                patch.object(llm_client_module.httpx, "AsyncClient", side_effect=lambda: _HTTPClient(analyze_data)),
+                patch.object(llm_client_module, "provider_http_client", side_effect=lambda: _HTTPClient(analyze_data)),
             ):
                 stack.enter_context(mocked)
             result = await client.analyze("hi")

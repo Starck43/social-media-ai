@@ -212,11 +212,11 @@ class LLMModelManager(BaseManager):
         provider_id: int,
         name: str,
         model_id: str,
-        model_type: str = "text",
+        model_type: str | None = None,
         description: str | None = None,
         custom_endpoint_path: str | None = None,
-        input_cost_per_1k: float = 0.0,
-        output_cost_per_1k: float = 0.0,
+        input_cost_per_1k: float | None = None,
+        output_cost_per_1k: float | None = None,
         pricing_token_unit: int = 1_000_000,
         cache_read_cost_per_1m: Decimal | None = None,
         cache_write_5m_cost_per_1m: Decimal | None = None,
@@ -242,6 +242,9 @@ class LLMModelManager(BaseManager):
             cache_write_1h_cost_per_1m=cache_write_1h_cost_per_1m, max_tokens=max_tokens,
             default_temperature=default_temperature, is_active=is_active, is_default=is_default,
         )
+        for key in ("model_type", "input_cost_per_1k", "output_cost_per_1k"):
+            if fields[key] is None:
+                fields.pop(key)
         result = await save_provider_bundle(
             user_id=current_catalog_owner_id(), provider={"id": provider_id}, models=[fields]
         )

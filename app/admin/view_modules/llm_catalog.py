@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from app.services.ai.chat_reasoning import EFFORT_LABELS, discover_efforts
+from app.services.ai.chat_reasoning import EFFORT_LABELS
+from app.services.ai.model_discovery import apply_metadata, discover_models, sync_rates
 from app.services.ai.provider_egress import endpoint_path_metadata
 from app.services.ai.provider_egress import provider_url_metadata as _provider_url_metadata
 
@@ -552,11 +553,11 @@ class LLMModelAdmin(BaseAdmin, model=LLMModel):
         },
         "input_cost_per_1k": {
             "label": "Цена входа, USD за выбранное число токенов",
-            "description": "Введите сумму как указано в поле единицы тарифа; изменение единицы не меняет сумму.",
+            "description": "При добавлении оставьте пустым для загрузки цены из каталога. Ноль задаёт ставку вручную.",
         },
         "output_cost_per_1k": {
             "label": "Цена выхода, USD за выбранное число токенов",
-            "description": "Введите сумму как указано в поле единицы тарифа; изменение единицы не меняет сумму.",
+            "description": "При добавлении оставьте пустым для загрузки цены из каталога. Ноль задаёт ставку вручную.",
         },
         "cache_read_cost_per_1m": {
             "label": "Чтение кэша $/1M токенов",
@@ -698,11 +699,21 @@ class LLMModelAdmin(BaseAdmin, model=LLMModel):
         data["owner_user_id"] = provider.owner_user_id
         data["catalog_id"] = provider.catalog_id
         data["provider_id"] = provider.id
-        if data.get("model_id") and not data.get("reasoning_efforts"):
-            mid = data["model_id"]
-            levels = await discover_efforts(provider, {mid})
-            data["reasoning_efforts"] = list(levels.get(mid, ()))
         with self._catalog_scope(request):
+            if data.get("model_id"):
+                mid = data["model_id"].strip()
+                data["model_id"] = mid
+                catalog = await discover_models(provider, {mid})
+                if mid in catalog:
+                    # SQLAdmin normalizes both blank rates and explicit zero to Decimal(0).
+                    if "input_cost_per_1k" in data or "output_cost_per_1k" in data:
+                        form = await request.form()
+                        for key in ("input_cost_per_1k", "output_cost_per_1k"):
+                            if key in form and not str(form[key]).strip():
+                                data.pop(key, None)
+                    levels = apply_metadata(data, catalog[mid])
+                    if not data.get("reasoning_efforts"):
+                        data["reasoning_efforts"] = levels
             return await super().insert_model(request, data)
 
     async def on_model_change(self, data: dict, model: LLMModel, is_created: bool, request=None) -> None:
@@ -716,6 +727,7 @@ class LLMModelAdmin(BaseAdmin, model=LLMModel):
             if isinstance(endpoint, str) and not endpoint.strip():
                 endpoint = None
             data["custom_endpoint_path"] = validate_endpoint_path(endpoint)
+        sync_rates(data, model)
         if "reasoning_efforts" in data:
             levels = data["reasoning_efforts"] or []
             if not isinstance(levels, list) or any(level not in EFFORT_LABELS for level in levels):

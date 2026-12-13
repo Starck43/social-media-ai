@@ -297,15 +297,21 @@ async def save_provider_bundle(*, user_id, provider, models):
             else:
                 row = LLMProvider(owner_user_id=user_id)
                 session.add(row)
+            changed_host = provider_id is not None and values.get("base_url", row.base_url) != row.base_url
             key = values.pop("api_key", "")
+            reuse_key = not changed_host or bool(key)
             if key:
                 row.encrypted_api_key = encrypt_secret(key)
             for key, value in values.items():
                 setattr(row, key, value)
             await session.flush()
-            from app.services.ai.chat_reasoning import discover_efforts
+            from app.services.ai.model_discovery import apply_metadata, discover_models, sync_rates
 
-            efforts = await discover_efforts(row, {item["model_id"] for item in model_values if "id" not in item})
+            catalog = (
+                await discover_models(row, {item["model_id"] for item in model_values if "id" not in item})
+                if reuse_key
+                else {}
+            )
             changed_defaults = []
             saved_models = []
             for data in model_values:
@@ -327,8 +333,10 @@ async def save_provider_bundle(*, user_id, provider, models):
                         raise PermissionError("Model is unavailable in this provider")
                 else:
                     model = LLMModel(owner_user_id=user_id, provider_id=row.id, provider=row)
-                    model.reasoning_efforts = ",".join(efforts.get(data["model_id"], ())) or None
+                    levels = apply_metadata(data, catalog.get(data["model_id"], {}))
+                    model.reasoning_efforts = ",".join(levels) or None
                     session.add(model)
+                sync_rates(data, model)
                 for key, value in data.items():
                     setattr(model, key, value)
                 saved_models.append(model)

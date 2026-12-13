@@ -180,12 +180,17 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
         self.store = FakeStorage()
         Provider.objects = Model.objects = self.store
         self.reasoning = load("isolated.chat_reasoning", ROOT / "app/services/ai/chat_reasoning.py", {})
+        self.discovery = load(
+            "isolated.model_discovery",
+            ROOT / "app/services/ai/model_discovery.py",
+            {"app.services.ai.chat_reasoning": self.reasoning},
+        )
         self.catalog = load(
             "isolated.personal_catalog",
             ROOT / "app/services/ai/personal_catalog.py",
             {
                 "app.core.permissions": NS(get_current_user=lambda: self.actor),
-                "app.services.ai.chat_reasoning": self.reasoning,
+                "app.services.ai.model_discovery": self.discovery,
                 "app.models": NS(LLMModel=Model, LLMProvider=Provider, Tenant=Tenant, User=User),
                 "app.utils.crypto": NS(encrypt_secret=lambda key: "fake-encrypted:" + key),
                 "app.services.ai.provider_egress": egress,
@@ -207,7 +212,7 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(self.store.locked[0], User)
 
     async def test_bundle_discovers_once_and_preserves_corrections(self):
-        self.reasoning._public_models = AsyncMock(
+        self.discovery._catalog_rows = AsyncMock(
             return_value=[
                 {"id": "a", "reasoning": {"supported_efforts": ["high", "future", "low", "low"]}},
                 {"id": "b", "supported_parameters": ["reasoning_effort"]},
@@ -226,7 +231,9 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
             user_id=2, provider={"id": result["id"]}, models=[{"id": first.id, "name": "Renamed"}]
         )
         self.assertEqual(first.reasoning_efforts, "low")
-        self.reasoning._public_models.assert_awaited_once_with("https://openrouter.ai/api/v1")
+        self.discovery._catalog_rows.assert_awaited_once_with(
+            self.store.rows[Provider][0], "https://openrouter.ai/api/v1"
+        )
 
     async def test_sparse_edit_keeps_provider_key_and_model_tariffs(self):
         result = await self.create(models=[{"name": "One", "model_id": "api-one", "input_cost_per_1k": 3.5}])

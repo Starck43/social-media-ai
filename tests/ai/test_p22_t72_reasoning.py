@@ -7,10 +7,15 @@ import httpx
 import pytest
 
 from app.services.ai import provider_egress
-from app.services.ai.chat_reasoning import discover_efforts
+from app.services.ai.model_discovery import discover_models
 from tests.shared.fixtures.personal_workspace import personal_world  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
+
+
+async def discover_efforts(provider, ids):
+    rows = await discover_models(provider, ids)
+    return {mid: tuple(fields["reasoning_efforts"]) for mid, fields in rows.items() if "reasoning_efforts" in fields}
 
 
 class Body(httpx.AsyncByteStream):
@@ -59,10 +64,10 @@ async def test_public_catalog(monkeypatch, status, body, expected):
 async def test_exact_provider_and_adapter_only(monkeypatch):
     from unittest.mock import AsyncMock
 
-    from app.services.ai import chat_reasoning
+    from app.services.ai import model_discovery
 
     fetch = AsyncMock()
-    monkeypatch.setattr(chat_reasoning, "_public_models", fetch)
+    monkeypatch.setattr(model_discovery, "_catalog_rows", fetch)
     provider = SimpleNamespace(api_format="openai", is_active=True, base_url="https://zro.moonmath.ai/v1")
     ids = {"deepseek-v4.1-flash", "zai-org/GLM-5.3-Flash"}
     assert await discover_efforts(provider, ids) == {"deepseek-v4.1-flash": ("none", "low", "high", "max")}

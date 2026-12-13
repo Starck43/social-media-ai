@@ -299,3 +299,19 @@ async def test_concurrent_writer_and_mapped_alias_prevent_switch(drill, workspac
         assert not (await _inspect(tenant, task))["eligible"]
         with pytest.raises(ValueError, match="ineligible"):
             await _move(tenant, task)
+
+
+async def test_bootstrap_never_arms_source_jobs_even_after_restart(drill, workspace):
+    from app.models.planner import Task
+    from app.tasks.maintenance import SYSTEM_NAMES
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        await ensure_default_tasks(tenant)
+        assert await ensure_default_tasks(tenant) == 0
+        async with async_session_maker() as db:
+            rows = (await db.scalars(select(AgentTask).where(AgentTask.tenant_id == tenant))).all()
+            assert {row.name for row in rows} == SYSTEM_NAMES
+            assert not any(row.job_type in ("collect", "analyze") for row in rows)
+            assert not await db.scalar(select(Task.id).where(Task.tenant_id == tenant))
+            assert not await db.scalar(select(Job.id).where(Job.tenant_id == tenant))

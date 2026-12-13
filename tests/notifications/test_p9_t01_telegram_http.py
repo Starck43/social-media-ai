@@ -70,7 +70,7 @@ async def approve(w, path, row):
 
 async def test_web_propose_review_separate_execute_csrf_and_replay(http_world):
     w = http_world
-    listing = await w.client.get("/actions")
+    listing = await w.client.get("/actions", follow_redirects=True)
     assert listing.status_code == 200 and 'action="/actions/telegram-message"' in listing.text
     assert listing.headers["cache-control"] == "no-store"
     assert (await w.client.post("/actions/telegram-message", data=form(w, _csrf=""))).status_code == 403
@@ -79,7 +79,7 @@ async def test_web_propose_review_separate_execute_csrf_and_replay(http_world):
     replay, duplicate = await create(w)
     assert replay == path and duplicate.id == row.id
     assert (await w.client.post("/actions/telegram-message", data=form(w, text="changed"))).status_code == 409
-    detail = await w.client.get(path)
+    detail = await w.client.get(path, follow_redirects=True)
     assert detail.status_code == 200 and "reviewed channel message" in detail.text
     assert "synthetic-never-network" not in detail.text
     assert (await w.client.get(f"{path}/execute-telegram")).status_code == 405
@@ -97,7 +97,7 @@ async def test_web_propose_review_separate_execute_csrf_and_replay(http_world):
     assert (await w.client.post(f"{path}/execute-telegram", data=data)).status_code == 303
     assert (await w.client.post(f"{path}/execute-telegram", data=data)).status_code == 409
     assert w.send.await_count == 1
-    detail = await w.client.get(path)
+    detail = await w.client.get(path, follow_redirects=True)
     assert '"message_id": "91"' in detail.text and 'execute-telegram"' not in detail.text
 
 
@@ -106,7 +106,7 @@ async def test_web_default_off_and_fresh_kill_switch(http_world, monkeypatch):
     path, row = await create(w)
     await approve(w, path, row)
     monkeypatch.setenv("P9_TELEGRAM_MESSAGE_ENABLED", "0")
-    listing = await w.client.get("/actions")
+    listing = await w.client.get("/actions", follow_redirects=True)
     assert 'action="/actions/telegram-message"' not in listing.text
     assert (await w.client.post("/actions/telegram-message", data=form(w, idempotency_key="off"))).status_code == 403
     assert (
@@ -144,3 +144,42 @@ async def test_web_receipt_storage_failure_is_unconfirmed_and_retry_never_resend
     with tenant_scope(w.tenants[0].id):
         assert (await AgentAction.objects.get(id=row.id)).status == BotActionStatus.CLAIMED
     assert w.send.await_count == 1
+
+
+@pytest.mark.parametrize("mount", ["", "/web"])
+async def test_action_bookmarks_and_task_selection_recheck_visibility(http_world, mount):
+    w = http_world
+    path, row = await create(w)
+    hub = "/tasks?filter=decisions"
+    selected = f"{hub}&proposal_id={row.id}"
+    for source, target in [("/actions", hub), ("/actions/", hub), (path, selected)]:
+        redirect = await w.client.get(f"{mount}{source}?return_to=https://example.invalid&proposal_id=999")
+        assert redirect.status_code == 303
+        assert redirect.headers["location"] == target
+        assert "no-store" in redirect.headers["cache-control"]
+    listing = await w.client.get(mount + hub)
+    assert listing.status_code == 200 and 'data-task-hub="unified-list"' in listing.text
+    assert 'value="decisions" checked' in listing.text
+    assert f"proposal_id={row.id}" in listing.text
+    assert "reviewed channel message" not in listing.text
+    detail = await w.client.get(mount + selected)
+    assert detail.status_code == 200 and "reviewed channel message" in detail.text
+    assert row.payload_hash in detail.text and "no-store" in detail.headers["cache-control"]
+    assert (await w.client.get(f"{mount}/tasks?proposal_id={row.id}")).status_code == 422
+    assert (await w.client.get(f"{mount}{selected}&proposal_id={row.id}")).status_code == 422
+    with tenant_scope(w.tenants[0].id):
+        current = await AgentAction.objects.get(id=row.id)
+        assert current.status == BotActionStatus.PENDING and current.attempts == 0
+        assert current.history == row.history
+    for user, status in [(w.users[2], 404), (w.users[0], 403)]:
+        w.client.cookies.clear()
+        w.client.cookies.set("session", session_cookie(user, w.tenants[1].id), domain="testserver.invalid")
+        for url in (path, selected):
+            denied = await w.client.get(mount + url)
+            assert denied.status_code == status and "location" not in denied.headers
+            assert "reviewed channel message" not in denied.text and row.payload_hash not in denied.text
+        if status == 403:
+            assert (await w.client.get(mount + "/actions")).status_code == 403
+            allowed = await w.client.get(mount + hub)
+            assert allowed.status_code == 200 and "Предложения действий" not in allowed.text
+    assert w.send.await_count == 0

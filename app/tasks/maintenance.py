@@ -9,7 +9,8 @@ from sqlalchemy import select, text
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass
-from app.models import Job, Tenant
+from app.jobs.recovery_policy import outcome_unconfirmed
+from app.models import AgentTask, Job, Tenant
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.managers.job_manager import JobManager
 from app.models.scheduling.agent_task import MaintenanceSchedule
@@ -39,6 +40,53 @@ def definition_hash(name):
     return hashlib.sha256(json.dumps([name, *DEFAULT_TASKS[name]], sort_keys=True).encode()).hexdigest()
 
 
+async def check_guards(db):
+    guards = await db.scalar(
+        text("""
+        SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+        JOIN pg_namespace n ON n.oid=c.relnamespace
+        JOIN pg_proc p ON p.oid=t.tgfoid AND p.pronamespace=n.oid
+        WHERE n.nspname=:schema AND p.proname='fence_maintenance_schedule'
+        AND t.tgenabled IN ('O','A') AND current_setting('session_replication_role')='origin'
+        AND ((t.tgname='maintenance_admission_fence' AND c.relname='jobs')
+          OR (t.tgname='maintenance_legacy_fence' AND c.relname='agent_tasks'))
+    """),
+        {"schema": settings.DB_SCHEMA},
+    )
+    if guards != 2:
+        raise RuntimeError("maintenance guard missing")
+
+
+async def previous_job(db, cursor):
+    """Pruned or ambiguous outcomes need operator reconciliation before retry or restore."""
+    return await db.scalar(
+        select(Job)
+        .where(
+            Job.id == cursor.last_job_id,
+            Job.tenant_id == cursor.tenant_id,
+            Job.job_type == DEFAULT_TASKS[cursor.name][1],
+            Job.agent_task_id.is_(None),
+            Job.task_run_id.is_(None),
+            Job.initiated_by_user_id.is_(None),
+            select(ActionAuditEvent.id)
+            .where(
+                ActionAuditEvent.job_id == Job.id,
+                ActionAuditEvent.tenant_id == cursor.tenant_id,
+                ActionAuditEvent.action == "scheduling.task_admit",
+                ActionAuditEvent.actor_kind == "scheduler",
+                ActionAuditEvent.resource_id == str(cursor.legacy_id),
+                ActionAuditEvent.outcome == "succeeded",
+            )
+            .exists(),
+        )
+        .execution_options(populate_existing=True)
+    )
+
+
+def settled(job):
+    return job is not None and job.status in ("done", "failed") and not outcome_unconfirmed(job.error)
+
+
 async def _admit(tenant_id, legacy_id, expected, now, zone):
     async with async_session_maker() as db, db.begin():
         await JobManager.lock_source_admission(db, tenant_id)
@@ -58,14 +106,26 @@ async def _admit(tenant_id, legacy_id, expected, now, zone):
         if definition_hash(schedule.name) != schedule.definition_hash:
             raise ValueError("maintenance definition changed")
         cron, kind, payload = DEFAULT_TASKS[schedule.name]
-        if schedule.last_job_id is not None:
-            previous = await db.scalar(
-                select(Job)
-                .where(Job.tenant_id == tenant_id, Job.id == schedule.last_job_id, Job.job_type == kind)
-                .with_for_update()
+        await check_guards(db)
+        alias = await db.scalar(
+            select(AgentTask.id)
+            .where(
+                AgentTask.tenant_id == tenant_id,
+                AgentTask.id == legacy_id,
+                AgentTask.name == schedule.name,
+                AgentTask.is_active.is_(False),
+                AgentTask.next_run_at.is_(None),
             )
-            if previous is None or previous.status not in ("done", "failed"):
+            .with_for_update()
+        )
+        if alias is None:
+            raise ValueError("maintenance alias changed")
+        if schedule.last_job_id is not None:
+            previous = await previous_job(db, schedule)
+            if previous is not None and previous.status in ("pending", "running"):
                 return False
+            if not settled(previous):
+                raise ValueError("maintenance outcome requires reconciliation")
         next_fire = next_run_at(cron, zone, after=now)
         job = await JobManager().enqueue(
             job_type=kind, payload=dict(payload), tenant_id=tenant_id, run_at=now, session=db

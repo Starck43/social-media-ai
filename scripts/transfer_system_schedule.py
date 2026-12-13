@@ -8,20 +8,23 @@ import json
 from sqlalchemy import select, text
 
 from app.core.database import async_session_maker
-from app.core.tenant_context import tenant_scope
+from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
+from app.jobs.recovery_policy import outcome_unconfirmed
 from app.models import AgentAction, AgentTask, DigestRun, DigestSubscription, Job, Source, Tenant
 from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId
 from app.models.scheduling.agent_task import MaintenanceSchedule, agent_task_sources
 from app.services.planner.legacy_migration import AGENT_NAMESPACE
 from app.tasks.bootstrap import DEFAULT_TASKS
-from app.tasks.maintenance import SYSTEM_NAMES, definition_hash
+from app.tasks.maintenance import SYSTEM_NAMES, check_guards, definition_hash, previous_job, settled
 from scripts.rehearse_task_fence import _check_target
 from scripts.task_cutover import _schema
 
 
 async def _snapshot(db, tenant, task):
     if any(type(value) is not int or value <= 0 for value in (tenant, task)):
+        raise ValueError("invalid scope")
+    if is_bypass() or current_tenant_id() != tenant:
         raise ValueError("invalid scope")
     row = await db.scalar(
         select(AgentTask)
@@ -49,11 +52,15 @@ async def _snapshot(db, tenant, task):
     busy = await db.scalar(
         select(select(Job.id).where(Job.agent_task_id == task, Job.status.not_in(("done", "failed"))).exists())
     )
+    if not busy:
+        errors = await db.scalars(select(Job.error).where(Job.agent_task_id == task, Job.error.is_not(None)))
+        busy = any(outcome_unconfirmed(error) for error in errors)
     eligible = (
         workspace.is_active
         and not linked
         and row.name in SYSTEM_NAMES
-        and DEFAULT_TASKS[row.name] == (row.cron_expr, row.job_type, row.payload)
+        and json.dumps(DEFAULT_TASKS[row.name], sort_keys=True)
+        == json.dumps([row.cron_expr, row.job_type, row.payload], sort_keys=True)
         and not row.dry_run
         and row.trigger_config in (None, {})
         and all(
@@ -78,18 +85,9 @@ async def _snapshot(db, tenant, task):
             and row.next_run_at is None
             and cursor.definition_hash == definition_hash(row.name)
         )
-        if cursor.last_job_id is not None:
-            job = await db.scalar(
-                select(Job)
-                .where(
-                    Job.id == cursor.last_job_id,
-                    Job.tenant_id == tenant,
-                    Job.job_type == row.job_type,
-                    Job.agent_task_id.is_(None),
-                )
-                .execution_options(populate_existing=True)
-            )
-            busy = busy or job is None or job.status not in ("done", "failed")
+        if cursor.last_job_id is not None and eligible:
+            job = await previous_job(db, cursor)
+            busy = busy or not settled(job)
     elif row.next_run_at is None:
         eligible = False
     current = cursor or row
@@ -133,14 +131,7 @@ async def transfer(db, tenant, task, expected, *, rollback=False):
     await db.execute(
         text("LOCK TABLE " + ", ".join(f"{s}.{name}" for name in tables) + " IN SHARE ROW EXCLUSIVE MODE NOWAIT")
     )
-    guards = await db.scalar(text(f"""
-        SELECT count(*) FROM pg_trigger WHERE tgenabled IN ('O','A')
-        AND tgfoid = '{s}.fence_maintenance_schedule()'::regprocedure
-        AND ((tgname='maintenance_admission_fence' AND tgrelid='{s}.jobs'::regclass)
-        OR (tgname='maintenance_legacy_fence' AND tgrelid='{s}.agent_tasks'::regclass))
-    """))
-    if guards != 2:
-        raise RuntimeError("maintenance guard missing")
+    await check_guards(db)
     state, row, cursor, job = await _snapshot(db, tenant, task)
     if state["watermark"] != expected:
         raise ValueError("schedule changed")

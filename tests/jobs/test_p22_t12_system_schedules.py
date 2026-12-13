@@ -201,3 +201,54 @@ async def test_real_poller_recognizes_only_the_switched_workspace(drill, workspa
     async with async_session_maker() as db:
         job = (await db.scalars(select(Job).where(Job.tenant_id == tenant))).one()
         assert job.agent_task_id is None and job.job_type == "calendar.sync"
+
+
+async def test_transfer_blocks_unconfirmed_legacy_history_and_preserves_receipts(drill, workspace):
+    from app.jobs.recovery_policy import OUTCOME_UNCONFIRMED_PREFIX
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant)
+        async with async_session_maker() as db, db.begin():
+            historical = Job(
+                tenant_id=tenant,
+                agent_task_id=task,
+                job_type="planner.events.daily",
+                run_at=NOW,
+                status="failed",
+                error=OUTCOME_UNCONFIRMED_PREFIX + "synthetic",
+            )
+            db.add(historical)
+        with pytest.raises(ValueError, match="busy"):
+            await _move(tenant, task)
+        async with async_session_maker() as db, db.begin():
+            await db.execute(update(Job).where(Job.id == historical.id).values(error="confirmed failure"))
+        await _move(tenant, task)
+        async with async_session_maker() as db:
+            assert (await db.get(Job, historical.id)).agent_task_id == task
+        with pytest.raises(DBAPIError, match="maintenance"):
+            async with async_session_maker() as db, db.begin():
+                await db.execute(update(Job).where(Job.id == historical.id).values(status="pending"))
+        await _move(tenant, task, rollback=True)
+
+
+async def test_broken_guard_stops_admission_and_restore(drill, workspace):
+    from sqlalchemy import text
+
+    from app.tasks.maintenance import tick_maintenance
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant)
+        await _move(tenant, task)
+        async with async_session_maker() as db, db.begin():
+            await db.execute(text("ALTER TABLE t12_drill.jobs DISABLE TRIGGER maintenance_admission_fence"))
+        try:
+            stats = await tick_maintenance(tenant, NOW, ZONE)
+            assert stats == {"due": 1, "enqueued": 0, "failed": 1}
+            with pytest.raises(RuntimeError, match="guard missing"):
+                await _move(tenant, task, rollback=True)
+        finally:
+            async with async_session_maker() as db, db.begin():
+                await db.execute(text("ALTER TABLE t12_drill.jobs ENABLE TRIGGER maintenance_admission_fence"))
+        assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 1

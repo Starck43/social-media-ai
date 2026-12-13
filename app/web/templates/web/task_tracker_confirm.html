@@ -1,0 +1,16 @@
+{% extends "web/base.html" %}
+{% block title %}Подтверждение действия{% endblock %}
+{% block page_heading %}Проверьте действие{% endblock %}
+{% block content %}
+<section class="ui-card task-hub-panel">
+    <p>{{ source }}</p>
+    {% if excerpt %}<blockquote>{{ excerpt }}</blockquote>{% endif %}
+    <p><strong>{{ effect }}</strong></p>
+    <form action="/web/tasks/tracker" method="post">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="confirmation" value="{{ confirmation }}">
+        <button type="submit" class="ui-button ui-button-primary">Подтвердить</button>
+        <a class="ui-button" href="{{ back }}">Отмена</a>
+    </form>
+</section>
+{% endblock %}

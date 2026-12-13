@@ -442,6 +442,8 @@ class BusinessCommandLedger:
                 if cmd.capability == "calendar.event_write.v1"
                 else "Transport commands execute only through the persistent outbox"
             )
+        if adapter is None and cmd.capability == "external_task.transition.v1":
+            raise CommandDenied("Tracker transitions require a bound provider adapter")
         if adapter is None and cmd.capability in {
             "onec.document.create.v1",
             "onec.document.post.v1",

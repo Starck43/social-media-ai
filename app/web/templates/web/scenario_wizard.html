@@ -583,6 +583,7 @@
     <form id="scenario-form" method="post" action="{{ action_url }}" class="sc-wizard-flow {{ ro }}">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="include_media_present" value="1">
+        <input type="hidden" name="template_slug" value="{{ initial_template_slug or '' }}" :value="startMode === 'template' ? selectedTemplateSlug : ''">
 
         {% if duplicate_from_name %}
         <div class="sc-draft-banner" data-duplicate-draft-banner>

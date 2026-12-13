@@ -248,9 +248,9 @@
 {% set raw_crm_ids = values.getlist('crm_connection_ids') if values.getlist is defined else (values.get('crm_connection_ids') or []) %}
 {% if raw_crm_ids is string %}{% set raw_crm_ids = [raw_crm_ids] if raw_crm_ids else [] %}{% endif %}
 {% set selected_crm_ids = raw_crm_ids | map('string') | list %}
-{% set crm_entity_kind = values.get('crm_entity_kind') or 'contact' %}
-{% set crm_dedup_key = values.get('crm_dedup_key') or 'email' %}
-{% set crm_destination = values.get('crm_destination') or ('contact_core' if crm_entity_kind == 'contact' else 'preview') %}
+{% set crm_entity_kind = values.get('crm_entity_kind') or '' %}
+{% set crm_dedup_key = values.get('crm_dedup_key') or '' %}
+{% set crm_destination = values.get('crm_destination') or '' %}
 {% set crm_dry_run_val = values.get('crm_dry_run') %}
 {% set crm_dry_run_checked = (crm_dry_run_val is none) or (crm_dry_run_val|string|lower not in ['no', 'false', '0']) %}
 {% set crm_scenario_selected = values.get('crm_scenario_id') or (current_scenario_id if (automation.get('scenario_task_types') or {}).get(current_scenario_id) == 'crm' else '') %}
@@ -283,6 +283,7 @@
     </label>
     <label class="task-editor-label">Сущность CRM
         <select class="ui-control task-editor-input" name="crm_entity_kind">
+            <option value="" {% if not crm_entity_kind %}selected{% endif %}>По настройкам сценария (или контакты)</option>
             <option value="contact" {% if crm_entity_kind == 'contact' %}selected{% endif %}>Контакты</option>
             <option value="deal" {% if crm_entity_kind == 'deal' %}selected{% endif %}>Сделки</option>
             <option value="external_task" {% if crm_entity_kind == 'external_task' %}selected{% endif %}>Задачи CRM</option>
@@ -290,12 +291,14 @@
     </label>
     <label class="task-editor-label">Назначение
         <select class="ui-control task-editor-input" name="crm_destination">
+            <option value="" {% if not crm_destination %}selected{% endif %}>По настройкам сценария (только чтение для R2)</option>
             <option value="contact_core" {% if crm_destination == 'contact_core' %}selected{% endif %}>Контактное ядро (с дедупликацией и шифрованием ПДн)</option>
             <option value="preview" {% if crm_destination == 'preview' %}selected{% endif %}>Только предпросмотр</option>
         </select>
     </label>
     <label class="task-editor-label">Ключ дедупликации
         <select class="ui-control task-editor-input" name="crm_dedup_key">
+            <option value="" {% if not crm_dedup_key %}selected{% endif %}>По настройкам сценария (или Email)</option>
             <option value="email" {% if crm_dedup_key == 'email' %}selected{% endif %}>Email</option>
             <option value="phone" {% if crm_dedup_key == 'phone' %}selected{% endif %}>Телефон</option>
             <option value="external_id" {% if crm_dedup_key == 'external_id' %}selected{% endif %}>Внешний ID в CRM</option>

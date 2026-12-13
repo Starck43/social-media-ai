@@ -17,7 +17,9 @@ Key invariants:
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select
@@ -36,6 +38,15 @@ from app.integrations.catalog.task_capabilities import Direction, ResourceKind
 from app.integrations.task_resources import ResolutionIssue, resolve_task_resource
 from app.models.contacts.core import Contact, ContactIdentity
 from app.services.contacts.identity import identity_index, identity_values
+from app.services.crm.greetings import (
+    ALLOWLISTED_CONTEXT_KEYS,
+    DEFAULT_WORKSPACE_TIMEZONE,
+    REMINDER_DAYS,
+    build_allowlisted_greeting_context,
+    default_template_greeting_generator,
+    next_occurrence_date,
+    resolve_workspace_today,
+)
 from app.services.crm.sync import extract_multifield_values, parse_crm_date_field
 from app.services.task_parameters import CrmReadParameters, parse_step_parameters
 from app.services.task_run_operations import StepOutput
@@ -380,6 +391,356 @@ async def _preview_or_import_contacts(
     }
 
 
+_READONLY_CRM_MODES = frozenset({"duplicates", "birthdays", "deals_digest"})
+_DEAL_DIGEST_ALLOWED_SOURCES: Mapping[str, frozenset[str]] = {
+    "stage_id": frozenset({"STAGE_ID", "STAGE_SEMANTIC_ID", "CATEGORY_ID"}),
+    "currency_id": frozenset({"CURRENCY_ID"}),
+    "date_modify": frozenset({"DATE_MODIFY", "DATE_CREATE"}),
+    "closed": frozenset({"CLOSED"}),
+}
+_STAGE_CODE_RE = re.compile(r"^[A-Za-z0-9_.:/-]{1,64}$")
+_CURRENCY_CODE_RE = re.compile(r"^[A-Za-z0-9_-]{1,16}$")
+
+
+def _scenario_scope(context, step) -> Mapping[str, Any]:
+    """Read the pinned scenario ``scope`` from run methodology (``methodology.scenarios[id]``)."""
+    scenario_id = getattr(step, "scenario_id", None)
+    methodology = getattr(context, "methodology", None)
+    if scenario_id is None or not isinstance(methodology, Mapping):
+        return {}
+    scenarios = methodology.get("scenarios")
+    container = scenarios if isinstance(scenarios, Mapping) else methodology
+    entry = container.get(str(scenario_id))
+    if entry is None:
+        entry = container.get(scenario_id)
+    scope = entry.get("scope") if isinstance(entry, Mapping) else None
+    return scope if isinstance(scope, Mapping) else {}
+
+
+def _is_readonly_crm_scope(scope: Mapping[str, Any]) -> bool:
+    raw_mode = str(scope.get("crm_mode") or "").strip().lower()
+    if raw_mode in _READONLY_CRM_MODES:
+        return True
+    crm_cfg = scope.get("crm")
+    return isinstance(crm_cfg, Mapping) and str(crm_cfg.get("destination") or "").strip().lower() == "preview"
+
+
+def _resolve_crm_mode(params: CrmReadParameters, scope: Mapping[str, Any]) -> str:
+    """Resolve the CRM run mode, prioritizing read-only R2 scenario modes over contact_core writes."""
+    raw_mode = str(scope.get("crm_mode") or "").strip().lower()
+    if raw_mode in {"duplicates", "birthdays"} and params.entity_kind == "contact":
+        return raw_mode
+    if raw_mode == "deals_digest" and params.entity_kind == "deal":
+        return raw_mode
+    if params.entity_kind == "contact" and params.destination == "contact_core" and not _is_readonly_crm_scope(scope):
+        return "contact_core"
+    if params.entity_kind == "deal":
+        return "deals_digest"
+    if params.entity_kind == "contact" and params.dedup_key in {"email", "phone"}:
+        return "duplicates"
+    return "preview"
+
+
+def _preview_duplicate_contacts(
+    items: list[dict[str, Any]],
+    *,
+    dedup_key: str,
+    field_mapping: Mapping[str, str],
+) -> dict[str, Any]:
+    """Find intra-connection duplicate contact candidates via blind indexes with zero plaintext PII."""
+    duplicates = 0
+    skipped = 0
+    preview_items: list[dict[str, Any]] = []
+    first_seen_by_key: dict[str, str] = {}
+    duplicate_group_keys: set[str] = set()
+
+    for raw in items:
+        ext_id, _display_name, emails, phones, _bday, _bday_year, mapped_fields = _extract_contact_fields(
+            raw, field_mapping
+        )
+        if not ext_id:
+            skipped += 1
+            continue
+        keys: list[str] = []
+        if dedup_key == "email":
+            for val in emails:
+                try:
+                    keys.append(identity_index("email", val))
+                except (PIIError, ValueError):
+                    continue
+        elif dedup_key == "phone":
+            for val in phones:
+                try:
+                    keys.append(identity_index("phone", val))
+                except (PIIError, ValueError):
+                    continue
+        else:
+            try:
+                keys.append(identity_values("bitrix24_contact", ext_id)["blind_index"])
+            except (PIIError, ValueError):
+                skipped += 1
+                continue
+
+        matched_anchor: str | None = None
+        matched_key: str | None = None
+        for bidx in keys:
+            if bidx in first_seen_by_key:
+                matched_anchor = first_seen_by_key[bidx]
+                matched_key = bidx
+                break
+        if matched_anchor is not None and matched_key is not None:
+            duplicates += 1
+            duplicate_group_keys.add(matched_key)
+            if len(preview_items) < _MAX_PREVIEW_ITEMS:
+                preview_items.append(
+                    {
+                        "external_id": ext_id,
+                        "duplicate_of_external_id": matched_anchor,
+                        "action": "duplicate_candidate",
+                        "dedup_key": dedup_key,
+                        "mapped_fields": list(mapped_fields),
+                    }
+                )
+        for bidx in keys:
+            first_seen_by_key.setdefault(bidx, ext_id)
+
+    return {
+        "crm_mode": "duplicates",
+        "dry_run": True,
+        "would_create": 0,
+        "would_update": 0,
+        "created": 0,
+        "updated": 0,
+        "written": 0,
+        "duplicates": duplicates,
+        "duplicate_groups": len(duplicate_group_keys),
+        "upcoming_birthdays": 0,
+        "reminder_matches": 0,
+        "greeting_drafts": 0,
+        "stale_deals": 0,
+        "skipped": skipped,
+        "preview_items": preview_items,
+    }
+
+
+def _preview_upcoming_birthdays(
+    items: list[dict[str, Any]],
+    *,
+    field_mapping: Mapping[str, str],
+    greetings_cfg: Mapping[str, Any],
+    reference_date: Any = None,
+) -> dict[str, Any]:
+    """Identify upcoming birthdays using P14-T04 schedule rules (7/3/1 days) with zero plaintext PII."""
+    raw_reminders = greetings_cfg.get("reminder_days")
+    if isinstance(raw_reminders, list) and all(isinstance(d, int) and 0 <= d <= 31 for d in raw_reminders):
+        reminder_days = tuple(raw_reminders)
+    else:
+        reminder_days = REMINDER_DAYS
+    raw_lookahead = greetings_cfg.get("lookahead_days")
+    lookahead_days = (
+        max(0, min(int(raw_lookahead), 31))
+        if isinstance(raw_lookahead, int) and not isinstance(raw_lookahead, bool)
+        else max(reminder_days, default=7)
+    )
+    tz_name = str(greetings_cfg.get("timezone") or DEFAULT_WORKSPACE_TIMEZONE)
+    normalized_ref = (
+        reference_date.replace(tzinfo=timezone.utc)
+        if isinstance(reference_date, datetime) and reference_date.tzinfo is None
+        else reference_date
+    )
+    today = resolve_workspace_today(normalized_ref, tz_name=tz_name)
+    approval_capability = str(greetings_cfg.get("approval_capability") or "crm.greeting_send.v1")
+    tone = str(greetings_cfg.get("tone") or "warm_professional").strip()[:40] or "warm_professional"
+    raw_allowed_keys = greetings_cfg.get("allowlisted_context_keys")
+    if isinstance(raw_allowed_keys, list) and all(isinstance(k, str) for k in raw_allowed_keys):
+        allowed_ctx_keys = ALLOWLISTED_CONTEXT_KEYS.intersection(raw_allowed_keys) or ALLOWLISTED_CONTEXT_KEYS
+    else:
+        allowed_ctx_keys = ALLOWLISTED_CONTEXT_KEYS
+
+    upcoming_birthdays = 0
+    reminder_matches = 0
+    greeting_drafts = 0
+    skipped = 0
+    preview_items: list[dict[str, Any]] = []
+
+    for raw in items:
+        ext_id, _display_name, _emails, _phones, bday, bday_year, mapped_fields = _extract_contact_fields(
+            raw, field_mapping
+        )
+        if not ext_id:
+            skipped += 1
+            continue
+        if not bday:
+            continue
+        next_date, days_until, _years_turning = next_occurrence_date(bday, today=today)
+        if next_date is None or days_until is None or days_until > lookahead_days:
+            continue
+        upcoming_birthdays += 1
+        reminder_day = days_until if (days_until in reminder_days or days_until == 0) else None
+        if reminder_day is not None:
+            reminder_matches += 1
+        # Reuse P14-T04 allowlisted context & GreetingDraftOutput with a neutral placeholder
+        # so real contact names/birthdays never enter run artifacts in plaintext.
+        greeting_ctx = build_allowlisted_greeting_context(
+            display_name="Уважаемый партнёр",
+            event_type="birthday",
+            tone=tone,
+        )
+        filtered_ctx = {k: v for k, v in greeting_ctx.items() if k in allowed_ctx_keys}
+        draft_output = default_template_greeting_generator(filtered_ctx)
+        greeting_drafts += 1
+        if len(preview_items) < _MAX_PREVIEW_ITEMS:
+            preview_items.append(
+                {
+                    "external_id": ext_id,
+                    "action": "upcoming_birthday",
+                    "event_type": "birthday",
+                    "days_until": days_until,
+                    "reminder_day": reminder_day,
+                    "has_year": bday_year,
+                    "draft_subject": draft_output.subject,
+                    "draft_text": draft_output.draft_text,
+                    "draft_tone": draft_output.tone,
+                    "draft_context_keys": sorted(filtered_ctx.keys()),
+                    "draft_placeholder_pii_redacted": True,
+                    "approval_capability": approval_capability,
+                    "send_enabled": False,
+                    "mapped_fields": list(mapped_fields),
+                }
+            )
+
+    return {
+        "crm_mode": "birthdays",
+        "dry_run": True,
+        "would_create": 0,
+        "would_update": 0,
+        "created": 0,
+        "updated": 0,
+        "written": 0,
+        "duplicates": 0,
+        "duplicate_groups": 0,
+        "upcoming_birthdays": upcoming_birthdays,
+        "reminder_matches": reminder_matches,
+        "greeting_drafts": greeting_drafts,
+        "stale_deals": 0,
+        "skipped": skipped,
+        "approval_capability": approval_capability,
+        "send_enabled": False,
+        "preview_items": preview_items,
+    }
+
+
+def _parse_deal_timestamp(raw_value: Any) -> datetime | None:
+    if not isinstance(raw_value, str) or not raw_value.strip():
+        return None
+    text = raw_value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def _preview_deals_digest(
+    items: list[dict[str, Any]],
+    *,
+    field_mapping: Mapping[str, str],
+    digest_cfg: Mapping[str, Any],
+    reference_date: Any = None,
+) -> dict[str, Any]:
+    """Summarize deals per connection by stage and staleness without leaking raw deal title text."""
+    raw_stale = digest_cfg.get("stale_days", 7)
+    stale_days = (
+        max(1, min(int(raw_stale), 365)) if isinstance(raw_stale, int) and not isinstance(raw_stale, bool) else 7
+    )
+    if isinstance(reference_date, datetime):
+        ref_dt = reference_date if reference_date.tzinfo is not None else reference_date.replace(tzinfo=timezone.utc)
+    else:
+        ref_dt = datetime.now(timezone.utc)
+    stale_cutoff = ref_dt - timedelta(days=stale_days)
+
+    src_map = {str(dst).strip().lower(): str(src).strip().upper() for dst, src in field_mapping.items()}
+
+    def _safe_deal_source(canonical: str, default: str) -> str:
+        candidate = src_map.get(canonical)
+        if candidate and candidate in _DEAL_DIGEST_ALLOWED_SOURCES[canonical]:
+            return candidate
+        return default
+
+    stage_key = _safe_deal_source("stage_id", "STAGE_ID")
+    currency_key = _safe_deal_source("currency_id", "CURRENCY_ID")
+    modify_key = _safe_deal_source("date_modify", "DATE_MODIFY")
+    closed_key = _safe_deal_source("closed", "CLOSED")
+    mapped_field_names = sorted(k for k in src_map if k in _DEAL_DIGEST_ALLOWED_SOURCES) or [
+        "stage_id",
+        "currency_id",
+        "date_modify",
+    ]
+
+    stage_counts: dict[str, int] = {}
+    stale_deals = 0
+    skipped = 0
+    preview_items: list[dict[str, Any]] = []
+
+    for raw in items:
+        upper = _normalized_item_map(raw)
+        raw_id = upper.get("ID")
+        ext_id = str(raw_id).strip() if raw_id is not None and str(raw_id).strip() else None
+        if not ext_id:
+            skipped += 1
+            continue
+        raw_stage = str(upper.get(stage_key) or "").strip()[:64]
+        stage_id = raw_stage if (raw_stage and _STAGE_CODE_RE.match(raw_stage)) else "UNKNOWN"
+        raw_currency = str(upper.get(currency_key) or "").strip()[:16]
+        currency_id = raw_currency if (raw_currency and _CURRENCY_CODE_RE.match(raw_currency)) else None
+        raw_closed = upper.get(closed_key)
+        stage_tail = stage_id.split(":")[-1].strip().upper()
+        is_closed = str(raw_closed).strip().upper() in {"Y", "1", "TRUE", "YES"} or stage_tail in {
+            "WON",
+            "LOSE",
+            "APOLOGY",
+        }
+        modified_at = _parse_deal_timestamp(upper.get(modify_key))
+        is_stale = (not is_closed) and (modified_at is not None and modified_at <= stale_cutoff)
+        stage_counts[stage_id] = stage_counts.get(stage_id, 0) + 1
+        if is_stale:
+            stale_deals += 1
+        action = "closed_deal" if is_closed else ("stale_deal" if is_stale else "active_deal")
+        if len(preview_items) < _MAX_PREVIEW_ITEMS:
+            preview_items.append(
+                {
+                    "external_id": ext_id,
+                    "action": action,
+                    "stage_id": stage_id,
+                    "currency_id": currency_id,
+                    "stale": is_stale,
+                    "is_closed": is_closed,
+                    "mapped_fields": mapped_field_names,
+                }
+            )
+
+    return {
+        "crm_mode": "deals_digest",
+        "dry_run": True,
+        "would_create": 0,
+        "would_update": 0,
+        "created": 0,
+        "updated": 0,
+        "written": 0,
+        "duplicates": 0,
+        "duplicate_groups": 0,
+        "upcoming_birthdays": 0,
+        "reminder_matches": 0,
+        "greeting_drafts": 0,
+        "stale_deals": stale_deals,
+        "stage_counts": stage_counts,
+        "skipped": skipped,
+        "preview_items": preview_items,
+    }
+
+
 async def _walk_crm_connection(
     session,
     *,
@@ -388,6 +749,8 @@ async def _walk_crm_connection(
     params: CrmReadParameters,
     reader: CrmReader,
     effective_dry_run: bool,
+    crm_mode: str = "preview",
+    scope: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     capability = task_capabilities.CAPABILITIES.get(resource.capability_id)
     connection_id = resource.selection.resource_id
@@ -410,7 +773,13 @@ async def _walk_crm_connection(
             "would_update": 0,
             "created": 0,
             "updated": 0,
+            "crm_mode": crm_mode,
             "duplicates": 0,
+            "duplicate_groups": 0,
+            "upcoming_birthdays": 0,
+            "reminder_matches": 0,
+            "greeting_drafts": 0,
+            "stale_deals": 0,
             "skipped": 0,
             "preview_items": [],
         }
@@ -436,7 +805,13 @@ async def _walk_crm_connection(
             "would_update": 0,
             "created": 0,
             "updated": 0,
+            "crm_mode": crm_mode,
             "duplicates": 0,
+            "duplicate_groups": 0,
+            "upcoming_birthdays": 0,
+            "reminder_matches": 0,
+            "greeting_drafts": 0,
+            "stale_deals": 0,
             "skipped": 0,
             "preview_items": [],
         }
@@ -499,12 +874,20 @@ async def _walk_crm_connection(
             "would_update": 0,
             "created": 0,
             "updated": 0,
+            "crm_mode": crm_mode,
             "duplicates": 0,
+            "duplicate_groups": 0,
+            "upcoming_birthdays": 0,
+            "reminder_matches": 0,
+            "greeting_drafts": 0,
+            "stale_deals": 0,
             "skipped": 0,
             "preview_items": [],
         }
 
-    if params.entity_kind == "contact" and params.destination == "contact_core":
+    scope_map = scope if isinstance(scope, Mapping) else {}
+    reference_date = getattr(context, "effective_at", None)
+    if crm_mode == "contact_core" and params.entity_kind == "contact" and params.destination == "contact_core":
         outcome = await _preview_or_import_contacts(
             session,
             tenant_id=context.tenant_id,
@@ -513,6 +896,34 @@ async def _walk_crm_connection(
             dedup_key=params.dedup_key,
             field_mapping=params.field_mapping,
             dry_run=effective_dry_run,
+        )
+        outcome.setdefault("crm_mode", "contact_core")
+        outcome.setdefault("duplicate_groups", 0)
+        outcome.setdefault("upcoming_birthdays", 0)
+        outcome.setdefault("reminder_matches", 0)
+        outcome.setdefault("greeting_drafts", 0)
+        outcome.setdefault("stale_deals", 0)
+    elif crm_mode == "duplicates":
+        outcome = _preview_duplicate_contacts(
+            collected,
+            dedup_key=params.dedup_key,
+            field_mapping=params.field_mapping,
+        )
+    elif crm_mode == "birthdays":
+        greetings_cfg = scope_map.get("greetings") if isinstance(scope_map.get("greetings"), Mapping) else {}
+        outcome = _preview_upcoming_birthdays(
+            collected,
+            field_mapping=params.field_mapping,
+            greetings_cfg=greetings_cfg,
+            reference_date=reference_date,
+        )
+    elif crm_mode == "deals_digest":
+        digest_cfg = scope_map.get("digest") if isinstance(scope_map.get("digest"), Mapping) else {}
+        outcome = _preview_deals_digest(
+            collected,
+            field_mapping=params.field_mapping,
+            digest_cfg=digest_cfg,
+            reference_date=reference_date,
         )
     else:
         preview_items = [
@@ -524,6 +935,7 @@ async def _walk_crm_connection(
             for item in collected[:_MAX_PREVIEW_ITEMS]
         ]
         outcome = {
+            "crm_mode": crm_mode,
             "dry_run": effective_dry_run,
             "would_create": 0,
             "would_update": 0,
@@ -531,6 +943,11 @@ async def _walk_crm_connection(
             "updated": 0,
             "written": 0,
             "duplicates": 0,
+            "duplicate_groups": 0,
+            "upcoming_birthdays": 0,
+            "reminder_matches": 0,
+            "greeting_drafts": 0,
+            "stale_deals": 0,
             "skipped": 0,
             "preview_items": preview_items,
         }
@@ -558,7 +975,15 @@ async def read_crm(session, context, step, _inputs, resources) -> StepOutput:
     if not resources:
         raise TaskStepUnavailable("select_resource")
 
-    effective_dry_run = bool(params.dry_run or getattr(context.plan, "dry_run", False))
+    scope = _scenario_scope(context, step)
+    crm_mode = _resolve_crm_mode(params, scope)
+    effective_dry_run = bool(
+        params.dry_run
+        or getattr(context.plan, "dry_run", False)
+        or params.destination == "preview"
+        or crm_mode in _READONLY_CRM_MODES
+        or _is_readonly_crm_scope(scope)
+    )
     reader = _build_crm_reader(budget=RequestBudget())
 
     grouped_results: list[dict[str, Any]] = []
@@ -571,6 +996,8 @@ async def read_crm(session, context, step, _inputs, resources) -> StepOutput:
             params=params,
             reader=reader,
             effective_dry_run=effective_dry_run,
+            crm_mode=crm_mode,
+            scope=scope,
         )
         grouped_results.append(entry)
         coverage.append({k: v for k, v in entry.items() if k != "preview_items"})
@@ -585,6 +1012,7 @@ async def read_crm(session, context, step, _inputs, resources) -> StepOutput:
     total_count = sum(entry["count"] for entry in grouped_results)
     summary_ref = {
         "kind": "crm_summary",
+        "crm_mode": crm_mode,
         "entity_kind": params.entity_kind,
         "destination": params.destination,
         "dedup_key": params.dedup_key,
@@ -597,6 +1025,11 @@ async def read_crm(session, context, step, _inputs, resources) -> StepOutput:
         "updated": sum(entry["updated"] for entry in grouped_results),
         "written": sum(entry["written"] for entry in grouped_results),
         "duplicates": sum(entry["duplicates"] for entry in grouped_results),
+        "duplicate_groups": sum(entry.get("duplicate_groups", 0) for entry in grouped_results),
+        "upcoming_birthdays": sum(entry.get("upcoming_birthdays", 0) for entry in grouped_results),
+        "reminder_matches": sum(entry.get("reminder_matches", 0) for entry in grouped_results),
+        "greeting_drafts": sum(entry.get("greeting_drafts", 0) for entry in grouped_results),
+        "stale_deals": sum(entry.get("stale_deals", 0) for entry in grouped_results),
         "skipped": sum(entry["skipped"] for entry in grouped_results),
         "connection_ids": [entry["connection_id"] for entry in grouped_results],
     }
@@ -657,6 +1090,11 @@ async def visible_crm_results(session, run, identity) -> dict[str, Any]:
         summary["updated"] = sum(int(c.get("updated", 0)) for c in connections)
         summary["written"] = sum(int(c.get("written", 0)) for c in connections)
         summary["duplicates"] = sum(int(c.get("duplicates", 0)) for c in connections)
+        summary["duplicate_groups"] = sum(int(c.get("duplicate_groups", 0)) for c in connections)
+        summary["upcoming_birthdays"] = sum(int(c.get("upcoming_birthdays", 0)) for c in connections)
+        summary["reminder_matches"] = sum(int(c.get("reminder_matches", 0)) for c in connections)
+        summary["greeting_drafts"] = sum(int(c.get("greeting_drafts", 0)) for c in connections)
+        summary["stale_deals"] = sum(int(c.get("stale_deals", 0)) for c in connections)
         summary["skipped"] = sum(int(c.get("skipped", 0)) for c in connections)
         summary["connection_ids"] = [c["connection_id"] for c in connections]
     return {"summary": summary, "connections": connections}

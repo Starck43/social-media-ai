@@ -1026,6 +1026,7 @@ def test_task_hub_template_renders_intersecting_commitment_and_today_filters_str
     assert 'href="/knowledge/followups?boundary=cloud"' in html
     assert "filter=today" in html
     assert "before_id=42" in html
+    assert "scope=team&status=open&filter=commitments&boundary=cloud&filter=today" in html.replace("&amp;", "&")
 
 
 def test_is_connection_revoked_inspects_workspace_connection_state():

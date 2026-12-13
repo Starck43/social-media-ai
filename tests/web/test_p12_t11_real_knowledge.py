@@ -138,7 +138,7 @@ async def test_empty_pages_through_asgi_have_no_fabricated_records(actor, page):
     dom = DOM(response.text)
     assert dom.select_one("[data-evidence-empty]")
     assert not dom.select("[data-evidence-trigger]")
-    assert dom.select_one('a[href="/settings?tab=connections"]')
+    assert dom.select_one('a[href="/web/settings?tab=connections"]')
     for invented in ("ДП-2026/114", "148 500", "CASE-2026-042", "dp_114_rev3.pdf", "sha256:9c4a18f2"):
         assert invented not in response.text
 

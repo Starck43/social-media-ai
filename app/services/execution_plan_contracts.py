@@ -28,6 +28,10 @@ Port = Literal["posts", "analysis", "mail", "groups", "messages", "threads", "fi
 class ExecutionPlanError(ValueError):
     """Fixed error code for consumers and preview surfaces."""
 
+    def __init__(self, code: str, *, auth_provider: str | None = None):
+        super().__init__(code)
+        self.auth_provider = auth_provider
+
 
 class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, hide_input_in_errors=True)

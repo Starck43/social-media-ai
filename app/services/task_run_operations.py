@@ -152,6 +152,8 @@ def _envelope(header):
 
 
 async def read_headers(session, context, step, inputs, resources):
+    from app.services.task_run_worker import TaskRunStopped, TaskStepUnavailable
+
     binding = next(binding for binding in context.plan.bindings if binding.name == step.bindings[0])
     selection = binding.selection()
     if not any(
@@ -187,13 +189,11 @@ async def read_headers(session, context, step, inputs, resources):
         .with_for_update(read=True)
     )
     if not ciphertext:
-        raise PermissionError("reauth_required")
+        raise TaskRunStopped("reauth_required", auth_provider=connection.provider_id)
     password = decrypt_secret(ciphertext)
     if not password:
-        raise PermissionError("reauth_required")
+        raise TaskRunStopped("reauth_required", auth_provider=connection.provider_id)
     login = str((connection.config or {}).get("account_login") or connection.account_key)
-    from app.services.task_run_worker import TaskRunStopped, TaskStepUnavailable
-
     parameters = parse_step_parameters(step.operation, step.parameters) if step.parameters is not None else step
     try:
         rows = await asyncio.to_thread(
@@ -207,7 +207,7 @@ async def read_headers(session, context, step, inputs, resources):
         )
     except ImapSyncError as error:
         if error.code == "authentication_failed":
-            raise TaskRunStopped("reauth_required") from None
+            raise TaskRunStopped("reauth_required", auth_provider=connection.provider_id) from None
         raise TaskStepUnavailable("header_read_unavailable") from None
     except (imaplib.IMAP4.error, OSError):
         raise TaskStepUnavailable("header_read_unavailable") from None

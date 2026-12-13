@@ -62,7 +62,7 @@ def _error_code(error: Exception, fallback: str) -> str:
     return raw if isinstance(raw, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", raw) else fallback
 
 
-def _run_error(code: str, task_id: int) -> dict:
+def _run_error(code: str, task_id: int, *, auth_provider: str | None = None) -> dict:
     from app.services.task_run_outcomes import CODE_MESSAGES, auth_reconnect
 
     title, hint = CODE_MESSAGES.get(code, ("Запуск не начат", "Обновите страницу и проверьте историю запусков."))
@@ -74,7 +74,7 @@ def _run_error(code: str, task_id: int) -> dict:
         "hint": hint,
         "task_url": f"/web/tasks/{task_id}",
     }
-    payload.update(auth_reconnect(code) or {})
+    payload.update(auth_reconnect(code, auth_provider) or {})
     return payload
 
 
@@ -770,7 +770,9 @@ async def task_hub_run(
     except (PlannerConflict, TaskRunAdmissionError, ValueError) as error:
         code = _error_code(error, "run_unavailable")
         if _wants_json(request):
-            return JSONResponse(_run_error(code, task_id), status_code=409)
+            return JSONResponse(
+                _run_error(code, task_id, auth_provider=getattr(error, "auth_provider", None)), status_code=409
+            )
         failure = _run_error(code, task_id)
         add_flash(
             request, "error", " ".join(part for part in (failure["title"], failure["message"], failure["hint"]) if part)

@@ -48,6 +48,18 @@ class TaskStepUnavailable(RuntimeError):
 class TaskRunStopped(RuntimeError):
     """An authorization or validation check stopped execution."""
 
+    def __init__(self, code: str, *, auth_provider: str | None = None):
+        super().__init__(code)
+        self.auth_provider = auth_provider
+
+
+def _binding_failure(issue, capability_id):
+    capability = task_capabilities.CAPABILITIES.get(capability_id)
+    if issue == ResolutionIssue.REAUTH and capability is not None:
+        code = "reauthorization_required" if capability.kind == ResourceKind.DISK_FOLDER else issue.value
+        return TaskRunStopped(code, auth_provider=capability.provider)
+    return TaskRunStopped(issue.value)
+
 
 def _bounded_step_error(error: BaseException) -> str:
     """Short persisted cause for a failed step: static codes only.
@@ -172,14 +184,7 @@ async def _resolve_bindings(session, run, plan, step, outputs):
             canonical_vk=True,
         )
         if not isinstance(resolved, ScopedResource):
-            capability = task_capabilities.CAPABILITIES.get(binding.capability)
-            if (
-                resolved == ResolutionIssue.REAUTH
-                and capability is not None
-                and capability.kind == ResourceKind.DISK_FOLDER
-            ):
-                raise TaskRunStopped("reauthorization_required")
-            raise TaskRunStopped(resolved.value)
+            raise _binding_failure(resolved, binding.capability)
         resources.append(resolved)
     if plan.social_plan is not None and any(
         item.operation.startswith("social.") and not item.bindings and not item.inputs for item in plan.steps
@@ -202,7 +207,7 @@ async def _resolve_bindings(session, run, plan, step, outputs):
                 canonical_vk=True,
             )
             if not isinstance(resolved, ScopedResource):
-                raise TaskRunStopped(resolved.value)
+                raise _binding_failure(resolved, item["capability_id"])
             resources.append(resolved)
     return tuple(resources)
 
@@ -419,7 +424,12 @@ async def handle_task_run(_payload):
     except (ExecutionPlanError, TaskRunStopped) as error:
         async with async_session_maker() as session, session.begin():
             run = await _locked_run(session, claim)
-            run.result = {**(run.result or {}), "code": str(error)}
+            from app.services.task_run_outcomes import known_auth_provider
+
+            failure = {"code": str(error)}
+            if provider := known_auth_provider(error.auth_provider):
+                failure["auth_provider"] = provider
+            run.result = {**(run.result or {}), **failure}
         return {"status": "failed", "error": "task_execution_refused"}
     except DBAPIError as error:
         # PostgreSQL confirms these transactions could not have committed. The

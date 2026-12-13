@@ -317,7 +317,6 @@ def diff_revisions(prev_def: dict[str, Any] | None, curr_def: dict[str, Any] | N
     return tags
 
 
-
 _REVISION_TEXT_LIMIT = 1800
 
 
@@ -679,12 +678,9 @@ async def _validate_resources(session, identity, plan):
         resource = await _resolve(session, identity, binding.capability, binding.selection())
         if isinstance(resource, ResolutionIssue):
             capability = task_capabilities.CAPABILITIES.get(binding.capability)
-            if (
-                resource == ResolutionIssue.REAUTH
-                and capability is not None
-                and capability.kind == ResourceKind.DISK_FOLDER
-            ):
-                raise ExecutionPlanError("reauthorization_required")
+            if resource == ResolutionIssue.REAUTH and capability is not None:
+                code = "reauthorization_required" if capability.kind == ResourceKind.DISK_FOLDER else resource.value
+                raise ExecutionPlanError(code, auth_provider=capability.provider)
             raise ExecutionPlanError(resource.value)
         capability = task_capabilities.CAPABILITIES.get(binding.capability)
         pin = binding.selection().credential_pin

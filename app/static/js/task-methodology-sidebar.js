@@ -1,75 +1,212 @@
 (() => {
     const grid = document.querySelector("[data-task-workspace-grid]");
-    const sidebar = document.querySelector("[data-methodology-sidebar]");
-    if (!grid || !sidebar) return;
-
-    const taskCard = document.querySelector("[data-task-card]");
-    const taskId = taskCard ? taskCard.dataset.taskCard : "";
-    const storageKey = `task_methodology_sidebar_${taskId || "default"}`;
-    const toggleBtn = document.querySelector("[data-methodology-toggle]");
-    const closeBtn = sidebar.querySelector("[data-methodology-close]");
-
-    const layer = sidebar.closest(".task-instructions-layer");
+    if (!grid) return;
+    const sidebar = grid.querySelector("[data-methodology-sidebar]");
+    const settings = grid.querySelector("[data-type-sidebar]");
+    const taskId = grid.closest("[data-task-card]")?.dataset.taskCard;
+    const storageKey = "task_methodology_sidebar_" + taskId;
     const embedded = window.self !== window.top;
-    const wide = window.matchMedia("(min-width: 56rem)");
+    const wide = window.matchMedia("(min-width: 64rem)");
+    const panels = new Map();
+    let active = null;
 
-    // Use one copy of the forms: a non-modal grid column or a native modal
-    // sheet. Moving between layouts must not reset edited fields.
-    function syncLayer() {
-        const modal = layer.matches(":modal");
-        if (layer.open && (sidebar.hidden || modal === wide.matches)) layer.close();
-        if (sidebar.hidden || layer.open) return;
+    function syncLayer(panel) {
+        const layer = panel.closest("dialog");
+        if (layer.open && (panel.hidden || layer.matches(":modal") === wide.matches)) layer.close();
+        if (panel.hidden || layer.open) return;
         if (wide.matches) layer.open = true;
         else layer.showModal();
     }
 
-    function setSidebarOpen(open, userAction = true) {
-        grid.classList.toggle("has-open-sidebar", open);
-        sidebar.hidden = !open;
-        toggleBtn?.setAttribute("aria-expanded", String(open));
-        syncLayer();
-        if (embedded) {
-            window.parent.postMessage({ type: "task-editor-instructions", open }, window.location.origin);
-        } else if (userAction && wide.matches) {
-            try {
-                window.localStorage.setItem(storageKey, open ? "open" : "closed");
-            } catch (_) { /* Storage is optional. */ }
+    function showPanel(next, userAction = true) {
+        const previous = active;
+        active = next;
+        grid.classList.toggle("has-open-sidebar", !!active);
+        for (const [panel, toggle] of panels) {
+            panel.hidden = panel !== active;
+            toggle.setAttribute("aria-expanded", String(!panel.hidden));
+            if (panel.hidden) syncLayer(panel);
         }
-        if (userAction) (open ? closeBtn : toggleBtn)?.focus({ preventScroll: true });
+        if (active) syncLayer(active);
+        if (embedded) {
+            window.parent.postMessage({ type: "task-editor-instructions", open: !!active }, window.location.origin);
+        } else if (userAction && wide.matches && (active === sidebar || previous === sidebar)) {
+            try {
+                localStorage.setItem(storageKey, active === sidebar ? "open" : "closed");
+            } catch (_) { /* Optional display preference. */ }
+        }
+        if (!userAction) return;
+        if (active) {
+            active.closest("dialog").scrollTop = 0;
+            active.querySelector(".task-methodology-close").focus();
+        } else {
+            panels.get(previous)?.focus();
+        }
     }
 
-    // Only the standalone desktop page remembers its docked panel. Opening
-    // a task from the list should always show the task first, not an overlay.
-    let initiallyOpen = !embedded && wide.matches;
-    try {
-        initiallyOpen = initiallyOpen && window.localStorage.getItem(storageKey) !== "closed";
-    } catch (_) { /* Private browsing. */ }
-    setSidebarOpen(initiallyOpen, false);
-    toggleBtn?.addEventListener("click", () => setSidebarOpen(sidebar.hidden));
-    closeBtn?.addEventListener("click", () => setSidebarOpen(false));
-    layer.addEventListener("cancel", (event) => {
-        event.preventDefault();
-        setSidebarOpen(false);
-    });
-    wide.addEventListener("change", () => {
-        const focused = document.activeElement;
-        syncLayer();
-        if (sidebar.hidden) return;
-        if (sidebar.contains(focused)) focused.focus({ preventScroll: true });
-        else closeBtn?.focus({ preventScroll: true });
-    });
-    document.addEventListener("keydown", (event) => {
-        if (event.key !== "Escape" || event.defaultPrevented || sidebar.hidden) return;
-        if (document.querySelector("dialog:modal:not(.task-instructions-layer)")) return;
-        event.preventDefault();
-        setSidebarOpen(false);
-    });
-    if (embedded) {
-        window.addEventListener("message", (event) => {
-            if (event.origin !== window.location.origin || event.source !== window.parent) return;
-            if (event.data?.type === "task-editor-hide-instructions") setSidebarOpen(false);
+    function register(panel, toggle) {
+        panels.set(panel, toggle);
+        toggle.hidden = false;
+        toggle.addEventListener("click", () => {
+            if (panel === settings) grid.querySelector('[data-hub-tab-btn="edit"]')?.click();
+            showPanel(active === panel ? null : panel);
+        });
+        panel.querySelectorAll("[data-methodology-close], [data-type-close]").forEach(button => {
+            button.addEventListener("click", () => showPanel(null));
+        });
+        panel.closest("dialog").addEventListener("cancel", event => {
+            event.preventDefault();
+            showPanel(null);
         });
     }
+
+    if (sidebar) register(sidebar, grid.querySelector("[data-methodology-toggle]"));
+    if (settings) {
+        // Keep the original controls, owner and listeners, including validity,
+        // FormData and the task's existing dirty-state/optimistic-lock checks.
+        const fields = grid.querySelector("[data-inline-social-fields]");
+        const form = fields.closest("form");
+        fields.querySelectorAll("input, select, textarea, button").forEach(control => {
+            control.setAttribute("form", form.id);
+        });
+        settings.querySelector("[data-type-fields]").append(fields);
+        form.dispatchEvent(new Event("task-fields-docked"));
+        register(settings, grid.querySelector("[data-type-toggle]"));
+        fields.addEventListener("invalid", () => {
+            if (active !== settings) showPanel(settings);
+        }, true);
+        grid.querySelectorAll('[data-hub-tab-btn]:not([data-hub-tab-btn="edit"])').forEach(button => {
+            button.addEventListener("click", () => {
+                if (active === settings) showPanel(null, false);
+            });
+        });
+
+        const search = fields.querySelector("[data-source-search]");
+        if (search) {
+            const rows = [...fields.querySelectorAll("[data-inline-source-platform]")];
+            function filterSources() {
+                const query = search.value.trim().toLocaleLowerCase();
+                let shown = 0;
+                let selected = 0;
+                for (const row of rows) {
+                    const match = row.textContent.toLocaleLowerCase().includes(query);
+                    row.classList.toggle("is-filtered", !match);
+                    if (match && !row.hidden) shown++;
+                    if (!row.hidden && row.querySelector("input").checked) selected++;
+                }
+                fields.querySelector("[data-source-count]").textContent =
+                    "Показано: " + shown + " · Выбрано: " + selected;
+            }
+            search.addEventListener("input", filterSources);
+            search.addEventListener("keydown", event => {
+                if (event.key === "Enter") event.preventDefault();
+            });
+            fields.addEventListener("change", filterSources);
+            filterSources();
+        }
+    }
+
+    // Only the standalone desktop page remembers a docked instruction panel.
+    let initiallyOpen = sidebar && !embedded && wide.matches;
+    try {
+        initiallyOpen = initiallyOpen && localStorage.getItem(storageKey) !== "closed";
+    } catch (_) { /* Optional display preference. */ }
+    showPanel(initiallyOpen ? sidebar : null, false);
+
+    const nestedDialog = () => document.querySelector("dialog:modal:not(.task-instructions-layer)");
+    function resizePanel() {
+        if (!active || nestedDialog()) return;
+        const focused = document.activeElement;
+        syncLayer(active);
+        if (active.contains(focused)) focused.focus({ preventScroll: true });
+    }
+    wide.addEventListener("change", resizePanel);
+    document.addEventListener("close", event => {
+        if (event.target.matches("dialog:not(.task-instructions-layer)")) resizePanel();
+    }, true);
+    document.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || event.defaultPrevented || !active || nestedDialog()) return;
+        event.preventDefault();
+        if (event.target.closest("[data-chat-model-picker]")) return;
+        showPanel(null);
+    });
+    if (embedded) {
+        window.addEventListener("message", event => {
+            if (event.origin !== location.origin || event.source !== window.parent) return;
+            if (event.data?.type !== "task-editor-hide-instructions") return;
+            const child = nestedDialog();
+            if (child) child.requestClose?.();
+            else showPanel(null);
+        });
+    }
+
+    if (!sidebar) return;
+    const scenario = grid.querySelector("[data-scenario-dialog]");
+    sidebar.querySelector("[data-scenario-open]")?.addEventListener("click", event => {
+        event.preventDefault();
+        const frame = scenario.querySelector("iframe");
+        if (!frame.hasAttribute("src")) {
+            const url = new URL(event.currentTarget.href);
+            url.searchParams.set("embedded", "1");
+            frame.src = url.href;
+        }
+        scenario.showModal();
+    });
+
+    const history = sidebar.querySelector("[data-revision-switcher]");
+    const comparison = grid.querySelector("[data-revision-dialog]");
+    history.querySelectorAll("[data-revision-compare]").forEach(button => {
+        button.addEventListener("click", () => {
+            const template = button.parentElement.querySelector("[data-revision-content]");
+            comparison.querySelector("[data-diff-content]").replaceChildren(template.content.cloneNode(true));
+            comparison.showModal();
+        });
+    });
+    history.querySelectorAll("[data-rollback-btn]").forEach(button => {
+        button.addEventListener("click", () => {
+            // The confirmation owns focus; leave the trigger available on cancel.
+            document.querySelector("#ui-confirm")?.addEventListener("close", () => {
+                history.open = false;
+                history.querySelector("summary").focus();
+            }, { once: true });
+        });
+    });
+
+    // A personal list preference only. Never remove append-only run evidence.
+    const hideForms = [...history.querySelectorAll("[data-hide-version]")];
+    const reveal = history.querySelector("[data-revision-reveal]");
+    const pref = "task_hidden_versions:" + history.dataset.historyScope;
+    const hidden = new Set();
+    try {
+        const saved = JSON.parse(localStorage.getItem(pref) || "[]");
+        if (Array.isArray(saved)) saved.forEach(id => hidden.add(id));
+    } catch (_) { /* Allow session-only hiding when storage is disabled. */ }
+    function syncHistory(save) {
+        let count = 0;
+        for (const form of hideForms) {
+            const item = form.closest("[data-revision-item]");
+            item.hidden = hidden.has(item.dataset.revisionItem);
+            if (item.hidden) count++;
+        }
+        reveal.hidden = !count;
+        if (!save) return;
+        try {
+            localStorage.setItem(pref, JSON.stringify([...hidden].slice(-50)));
+        } catch (_) { /* Session only. */ }
+        history.querySelector("summary").focus();
+    }
+    for (const form of hideForms) {
+        form.addEventListener("submit", event => {
+            event.preventDefault();
+            hidden.add(form.closest("[data-revision-item]").dataset.revisionItem);
+            syncHistory(true);
+        });
+    }
+    reveal.addEventListener("click", () => {
+        hidden.clear();
+        syncHistory(true);
+    });
+    syncHistory(false);
 
     // 3-stop thinking effort slider
     const effortValues = ["low", "medium", "high"];

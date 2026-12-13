@@ -75,8 +75,15 @@
     }
 
     if (dirtyForm) {
-        dirtyForm.addEventListener("input", notifyParentDirty);
-        dirtyForm.addEventListener("change", notifyParentDirty);
+        // Type-specific controls can be docked outside their owning form.
+        for (const type of ["input", "change"]) {
+            document.addEventListener(type, (event) => {
+                if (event.target.form === dirtyForm) notifyParentDirty();
+            });
+        }
+        dirtyForm.addEventListener("task-fields-docked", () => {
+            initialDirtySnapshot = formSnapshot(dirtyForm);
+        });
         dirtyForm.addEventListener("submit", () => {
             if (window.self !== window.top) {
                 window.parent.postMessage({ type: "task-editor-dirty", dirty: false }, window.location.origin);
@@ -671,7 +678,7 @@
         frame.addEventListener("load", () => {
             if (!dialog.open) return;
             iframeDirty = false;
-            setInstructionsOpen(Boolean(frame.contentDocument?.querySelector("[data-methodology-sidebar]:not([hidden])")));
+            setInstructionsOpen(Boolean(frame.contentDocument?.querySelector(".task-workspace-grid.has-open-sidebar")));
             try {
                 if (frame.contentDocument?.body) {
                     frame.contentDocument.body.dataset.embedded = "1";

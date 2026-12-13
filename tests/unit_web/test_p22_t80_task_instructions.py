@@ -34,7 +34,7 @@ def _pages(editable=True):
         visibility="private",
         has_scenario=True,
         scenario_name="Мониторинг",
-        plan_values={"task_type": "social", "scenario_id": 5},
+        plan_values={"task_type": "social", "scenario_id": 5, "platforms": ["vk"]},
         commitment={"is_commitment": False},
     )
     panel = dict(
@@ -46,9 +46,19 @@ def _pages(editable=True):
         visual_scope={},
         visual_scope_meta={},
         social_catalog={},
-        model_options=[],
+        history_scope="2:1:80",
+        models=[dict(id=12, name="Модель 12", source_label="Своя", capability_label="Только текст")],
         revisions=[
-            dict(revision=4, is_current=True, origin_label="сценарий"),
+            dict(
+                revision=4,
+                is_current=True,
+                origin_label="сценарий",
+                comparison=dict(
+                    previous=3,
+                    tags=["промпт"],
+                    changes=[dict(label="Текст инструкции", before="<b>Текст</b>", after="Новая инструкция")],
+                ),
+            ),
             dict(revision=3, is_current=False, origin_label="правка в задаче", diff_tags=["модель"]),
         ],
     )
@@ -57,6 +67,10 @@ def _pages(editable=True):
         actions={"actions": [{"reference": "edit"}], "pending_decisions": []},
         embedded_editor=True,
         methodology_panel=panel,
+        automation=dict(
+            platforms={"vk": "ВКонтакте"},
+            sources=[dict(id=n, name=f"Источник {n}", platform="vk") for n in range(1, 13)],
+        ),
         can_manage=editable,
         receipts=[],
         members=[],
@@ -65,7 +79,7 @@ def _pages(editable=True):
     parent = env.get_template("web/_task_editor_dialog.html").render()
     css = "\n".join(
         (ROOT / f"app/static/css/{name}.css").read_text(encoding="utf-8")
-        for name in ("theme", "ui", "shell", "task-list", "task-editor", "task-run-modal")
+        for name in ("theme", "ui", "shell", "task-list", "task-editor", "task-run-modal", "model-picker")
     )
     style = f"<style>*,*::before,*::after{{box-sizing:border-box}}body,p{{margin:0}}{css}</style>"
 
@@ -80,7 +94,7 @@ def _pages(editable=True):
         '<a href="/web/tasks/80" data-unified-task-editor>Открыть задачу</a></div>'
         + parent
         + scripts("task-editor-dialog"),
-        shell + body + scripts("shell", "ui-confirm", "task-editor-dialog", "task-methodology-sidebar"),
+        shell + body + scripts("shell", "ui-confirm", "task-editor-dialog", "model-picker", "task-methodology-sidebar"),
     )
 
 

@@ -1,5 +1,5 @@
 {% extends "web/base.html" %}
-{% from "web/_macros.html" import switch_toggle, icon %}
+{% from "web/_macros.html" import switch_toggle, icon, choice_check %}
 {% from "web/_pickers.html" import popover_select %}
 {% from "web/_model_picker.html" import model_picker %}
 {% block title %}{% if create %}Новый сценарий{% else %}{{ draft.name }} | Сценарии{% endif %}{% endblock %}
@@ -15,13 +15,6 @@
 <script src="{{ static_v('js/scenario-editor.js') }}"></script>
 {% endblock %}
 
-{% macro choice_check() -%}
-<span class="sc-choice-circle" aria-hidden="true">
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M3.5 8.5 6.5 11.5 12.5 4.5"/>
-    </svg>
-</span>
-{%- endmacro %}
 
 {% macro analysis_and_focus_block(social_catalog, focus_catalog, draft, editable, visual_scope, visual_scope_meta) -%}
     {# Social monitoring: «Что анализировать» with VK / Telegram / MAX capability selector + visual scope controls #}
@@ -497,7 +490,8 @@
 {% set can_delete_btn = not create and scenario_id and (can_delete if can_delete is defined else (perms and perms.can('agentscenario', 'delete'))) %}
 {% set can_create_task = not create and scenario_id and perms and perms.can('plannertask', 'create') %}
 {% set has_usage = not create and usage and usage.total > 0 %}
-{% set action_url = '/web/scenarios/new' if create else '/web/scenarios/' ~ scenario_id %}
+{% set in_task = not create and request.query_params.get('embedded') == '1' %}
+{% set action_url = '/web/scenarios/new' if create else '/web/scenarios/' ~ scenario_id ~ ('?embedded=1' if in_task else '') %}
 {% set show_preview = show_preview_step | default(false) %}
 {% set ro = '' if editable else 'pointer-events-none opacity-60' %}
 {% set type_icons = {'social': 'mentions', 'mail': 'inbox', 'documents': 'document', 'general': 'sparkles'} %}
@@ -516,7 +510,7 @@
 </script>
 {% endif %}
 
-<div class="scenario-page{% if create %} scenario-page--create{% else %} scenario-page--edit{% endif %}" x-data="scenarioEditor()">
+<div {% if in_task %}data-scenario-embedded{% endif %} class="scenario-page{% if create %} scenario-page--create{% else %} scenario-page--edit{% endif %}" x-data="scenarioEditor()">
 
     {% if not create and scenario_id %}
     <template x-teleport="#page-actions">
@@ -568,7 +562,7 @@
     {% endif %}
 
     <div class="scenario-top-bar">
-        <a href="/web/scenarios" class="scenario-back-link">{{ icon('arrow-left') }}<span>Все сценарии</span></a>
+        {% if not in_task %}<a href="/web/scenarios" class="scenario-back-link">{{ icon('arrow-left') }}<span>Все сценарии</span></a>{% endif %}
         {% if not editable %}
             <span class="scenario-hint">
                 {% if create %}Нет прав на создание сценариев.{% else %}Режим просмотра: изменение доступно администраторам и редакторам.{% endif %}
@@ -887,17 +881,12 @@
 
                 {% if editable %}
                 {% if canonical_sync_tasks | default([]) %}
-                <section class="ui-card sc-sync-panel" data-scenario-sync-panel>
+                <section class="sc-sync-panel" data-scenario-sync-panel>
                     <input type="hidden" name="sync_apply" :value="syncPanelOpen ? '1' : '0'">
                     <div class="sc-sync-head">
-                        <label class="sc-check-card sc-sync-master" :class="{ 'is-selected': syncPanelOpen }">
-                            <input type="checkbox" x-model="syncPanelOpen" data-sync-master-toggle>
-                            {{ choice_check() }}
-                            <span class="sc-check-card-body">
-                                <span class="sc-check-card-title">Применить изменения к активным задачам ({{ canonical_sync_tasks | length }})</span>
-                                <span class="sc-check-card-desc">Опубликует новую версию плана для выбранных задач. История прошлых запусков сохранится.</span>
-                            </span>
-                        </label>
+                        {{ switch_toggle('', 'Применить изменения к активным задачам (' ~ canonical_sync_tasks | length ~ ')',
+                                         attrs={'x-model': 'syncPanelOpen', 'data-sync-master-toggle': '', 'aria-describedby': 'sync-hint'}) }}
+                        <p id="sync-hint" class="scenario-hint">У выбранных задач появится новая версия плана. История запусков сохранится.</p>
                     </div>
                     <div class="sc-sync-body" x-show="syncPanelOpen" x-cloak>
                         <div class="sc-sync-toolbar">
@@ -929,7 +918,11 @@
                 </section>
                 {% endif %}
                 <div class="scenario-form-footer">
+                    {% if in_task %}
+                    <button type="button" class="ui-button ui-button-quiet" data-close-embedded-scenario>Отмена</button>
+                    {% else %}
                     <a href="/web/scenarios" class="ui-button ui-button-quiet">Отмена</a>
+                    {% endif %}
                     <button type="submit" class="ui-button ui-button-primary">
                         {{ icon('check') }}<span>Сохранить</span>
                     </button>
@@ -940,16 +933,14 @@
 
         {% if has_usage %}
         <aside id="scenario-usage-panel"
-               class="scenario-usage-panel"
+               class="scenario-usage-panel ui-side-panel"
                tabindex="-1"
                x-ref="usagePanel"
                x-show="usagePanelOpen"
-               x-transition:enter="scenario-panel-transition"
-               x-transition:enter-start="scenario-panel-enter-start"
-               x-transition:enter-end="scenario-panel-enter-end"
-               x-transition:leave="scenario-panel-transition"
-               x-transition:leave-start="scenario-panel-leave-start"
-               x-transition:leave-end="scenario-panel-leave-end"
+               x-transition:enter="ui-panel-motion"
+               x-transition:enter-start="ui-panel-away"
+               x-transition:leave="ui-panel-motion"
+               x-transition:leave-end="ui-panel-away"
                :aria-hidden="!usagePanelOpen"
                aria-labelledby="scenario-usage-title"
                @keydown.escape.stop="if (usagePanelOpen) toggleUsagePanel()">

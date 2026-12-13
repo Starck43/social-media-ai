@@ -72,3 +72,17 @@ wide layouts, both themes, disabled/read-only state, and form submission.
   Respect reduced motion, keep one heading, and restore focus on close.
 - Task-specific chat must stay on the authorized task conversation and reuse the
   embedded chat workspace, never a second global navigation shell.
+
+Component map (load only what the change uses):
+
+- `web/_macros.html`: place `choice_check()` immediately after the native
+  checkbox/radio inside its label. Do not combine it with `switch_toggle`.
+- `web/_pickers.html`: use `popover_select(..., searchable=true)` for a long
+  list and `member_picker` for multiple members. Unnamed searches must not be
+  submitted or mark a draft dirty. Preserve disabled state and form ownership.
+- `web/_icons.html`: register local source/provider marks once in `brand_icon`.
+  Pass a localized accessible label; unknown keys keep the readable text.
+- `css/ui.css`: share `ui-panel-motion` and `ui-panel-away` on entry and
+  exit. Respect native dialog focus, Escape and reduced-motion preferences.
+- Use the existing form snapshot for dirty indicators, save-button state and
+  unsaved-close confirmation. Include controls docked via the form attribute.

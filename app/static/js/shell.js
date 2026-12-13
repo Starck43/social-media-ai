@@ -59,16 +59,53 @@
                 initializedPopovers.add(popover);
                 const trigger = popover.querySelector('[data-popover-trigger]');
                 const panel = popover.querySelector('.shell-popover-panel');
+                if (!panel || !trigger) return;
+                const search = panel.querySelector('[data-picker-filter]');
+                if (search) {
+                    const options = [...panel.querySelectorAll('[data-popover-option], [data-member-option]')];
+                    function filterOptions() {
+                        const text = search.value.trim().toLocaleLowerCase();
+                        for (const option of options) {
+                            option.hidden = !option.textContent.toLocaleLowerCase().includes(text);
+                        }
+                        panel.querySelector('[data-picker-empty]').hidden = options.some(option => !option.hidden);
+                    }
+                    search.addEventListener('input', filterOptions);
+                    search.addEventListener('keydown', event => {
+                        if (event.key === 'Enter') event.preventDefault();
+                        if (event.key === 'ArrowDown') {
+                            event.preventDefault();
+                            panel.querySelector('[data-popover-option]:not([hidden]), [data-member-option]:not([hidden]) input')?.focus();
+                        }
+                    });
+                    trigger.addEventListener('click', () => {
+                        if (!panel.hidden) return;
+                        search.value = '';
+                        filterOptions();
+                        queueMicrotask(() => { if (!panel.hidden) search.focus(); });
+                    });
+                    const summary = trigger.querySelector('[data-member-summary]');
+                    if (summary) {
+                        const refresh = () => {
+                            const checked = options.filter(row => row.querySelector('input:checked:not(:disabled)'));
+                            summary.textContent = checked.length > 1 ? 'Выбрано: ' + checked.length :
+                                checked[0]?.textContent.trim() || 'Выбрать';
+                        };
+                        panel.addEventListener('change', refresh);
+                        popover.addEventListener('members:refresh', refresh);
+                        refresh();
+                    }
+                }
                 let timer, openedByHover = false;
                 const open = (fromHover = false) => {
                     if (panel.hidden) openedByHover = fromHover;
                     clearTimeout(timer);
                     document.querySelectorAll('[data-shell-popover]').forEach(other => { if (other !== popover) closePopover(other); });
                     panel.hidden = false;
-                    if (popover.hasAttribute('data-popover-select')) {
+                    if (popover.matches('[data-popover-select], [data-member-picker]')) {
                         // Keep option lists inside both the viewport and a scrolling dialog.
                         const rect = trigger.getBoundingClientRect();
-                        const dialog = popover.closest('dialog, [role="dialog"]')?.getBoundingClientRect();
+                        const dialog = popover.closest('dialog:modal, [role="dialog"]')?.getBoundingClientRect();
                         const top = Math.max(8, dialog ? dialog.top + 8 : 8);
                         const bottom = Math.min(innerHeight - 8, dialog ? dialog.bottom - 8 : innerHeight - 8);
                         const above = Math.max(0, rect.top - top - 4);
@@ -100,14 +137,14 @@
                             : (selected || options[options.length - 1]);
                         target?.focus();
                     } else {
-                        panel.querySelector('a, button')?.focus();
+                        panel.querySelector('input[type="search"], a, button')?.focus();
                     }
                 });
                 popover.addEventListener('keydown', event => {
                     // Options must stay inside this popover; Escape closes it.
                     if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); event.stopPropagation(); closePopover(popover, true); return; }
                     if (panel.hidden || !popover.hasAttribute('data-popover-select')) return;
-                    if (event.target === trigger) return;
+                    if (event.target === trigger || event.target === search) return;
                     moveOptions(event, panel);
                 });
                 popover.addEventListener('focusout', event => {

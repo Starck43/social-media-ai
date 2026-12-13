@@ -40,3 +40,14 @@ async def test_chat_reasoning_selection(monkeypatch):
     validate.return_value = None
     await choose("")
     update.assert_awaited_with(1, agent_model_id=None, agent_reasoning_effort=None)
+
+
+def test_attachment_policy_propagates_current_effort_to_picker():
+    from app.services.chat_attachments import WorkspaceAttachmentPolicy
+
+    request = SimpleNamespace(
+        state=SimpleNamespace(tenant=SimpleNamespace(agent_model_id=11, agent_reasoning_effort="high"))
+    )
+    policy = WorkspaceAttachmentPolicy(tenant_id=1, user_id=2, model_id=11).to_public_dict()
+    ctx = chat._chat_model_context(request, policy, [{"id": 11, "efforts": {"high": "Высокая"}, "analyze": ["text"]}])
+    assert ctx["id"] == 11 and ctx["effort_label"] == "Высокая"

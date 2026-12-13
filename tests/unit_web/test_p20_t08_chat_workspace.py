@@ -747,3 +747,26 @@ def test_bot_transports_keep_receiving_plain_text_equivalents():
     assert "Варианты: «Мои источники» · «Мои задачи»" in channel_text
     assert "<article" not in channel_text
     assert "data-card-type" not in channel_text
+
+
+def test_selected_model_efforts_are_accessible_with_the_model_popover_closed():
+    model = {
+        "id": 11,
+        "name": "Flash",
+        "label": "Flash",
+        "model_id": "flash",
+        "provider_name": "ZRO",
+        "efforts": {"high": "Высокая"},
+        "analyze": ["text"],
+    }
+    template = _build_jinja_env().get_template("web/chat.html")
+    args = _chat_page_context(
+        chat_model={"id": 11, "is_auto": False, "effort": "high"},
+        chat_model_choices=[model],
+        can_select_chat_model=True,
+    )
+    html = template.render(**args)
+    assert 'form="chat-effort-form"' in html and 'value="11:high" selected' in html
+    assert '<details class="chat-effort"' not in html
+    model["efforts"] = {}
+    assert 'form="chat-effort-form"' not in template.render(**args)

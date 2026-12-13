@@ -225,6 +225,7 @@ class WorkspaceAttachmentPolicy:
             "enabled": True,
             "plan": self.plan,
             "plan_label": self.plan_label,
+            "model_id": self.model_id,
             "model_name": self.model_name,
             "model_display_name": self.model_display_name or self.model_name,
             "model_max_tokens": self.model_max_tokens,

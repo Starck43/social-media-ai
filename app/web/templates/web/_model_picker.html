@@ -41,15 +41,14 @@
                             value="{{ id }}{{ ':' ~ level if level else '' }}" data-id="{{ id }}"
                             class="chat-model-option{{ ' is-current' if current }}" aria-pressed="{{ current|lower }}"
                             data-chat-model-option data-model-search="{{ (opt.name ~ ' ' ~ opt.model_id ~ ' ' ~ opt.provider_name)|lower if opt else 'автовыбор по умолчанию' }}">
-                        {% if chat and opt %}
+                        {% if (chat or task) and opt %}
                         {% set band = opt.call_health|default('unknown') %}
                         {% set hint = {'good':'Успешно от 95% вызовов', 'fair':'Успешно от 80% до 95% вызовов', 'poor':'Успешно менее 80% вызовов', 'unknown':'Нет данных о вызовах'}[band] %}
                         <span class="chat-model-health" data-health="{{ band }}" role="img" aria-label="{{ hint }}" title="{{ hint }}"></span>
                         {% endif %}
                         <span class="chat-model-option-name">{{ (opt.name or opt.label) if opt else 'Автовыбор' }}</span>
-                        {% if task and opt %}
-                        <small class="task-model-caption">{{ opt.source_label }} · {{ opt.capability_label }}</small>
-                        {% elif opt %}{{ model_caps(opt.analyze) }}{% endif %}
+                        {% if opt %}{{ model_caps(opt.analyze) }}{% endif %}
+                        {% if task and opt %}<span class="sr-only">{{ opt.source_label }} · {{ opt.capability_label }}</span>{% endif %}
                     </button></li>
                     {% endfor %}
                 </ul>

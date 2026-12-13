@@ -1281,6 +1281,8 @@ async def scenario_save(
     from app.services.ai.scenario_prompt_composer import compose_scenario_prompt
 
     back = f"/scenarios/{scenario_id}"
+    if getattr(request, "query_params", {}).get("embedded") == "1":
+        back += "?embedded=1"
 
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")

@@ -294,6 +294,7 @@ async def _load_methodology_panel(request: Request, task_id: int, data: dict) ->
     from app.core.pii import PIIError, decrypt_pii
     from app.models import AgentScenario, TaskPlanRevision
     from app.models.planner import Task
+    from app.services.ai.grant_metadata_cache import call_health
     from app.services.ai.scenario_builder import ScenarioBuilder
     from app.services.ai.scenario_capabilities import social_analysis_catalog, task_type_focus_catalog
     from app.services.ai.scenario_models import select_models_for_scenario
@@ -442,7 +443,14 @@ async def _load_methodology_panel(request: Request, task_id: int, data: dict) ->
         "drift": drift,
         "draft": draft,
         "selected_model_id": draft.llm_model_id,
-        "models": model_selection["models"],
+        "models": [
+            {
+                **model,
+                "analyze": model.get("capabilities", []),
+                "call_health": call_health(model.get("use_count"), model.get("fail_count")),
+            }
+            for model in model_selection["models"]
+        ],
         "history_scope": f"{identity[0]}:{identity[1]}:{task_id}",
         "model_limitation_note": model_selection.get("limitation_note") or "",
         "thinking_efforts": thinking_efforts,

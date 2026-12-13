@@ -11,7 +11,7 @@ __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _pages(editable=True, *, embedded=True, source_count=12):
+def _pages(editable=True, *, embedded=True, source_count=12, team=False, chat=False):
     env = Environment(
         loader=FileSystemLoader(ROOT / "app/web/templates"), extensions=["jinja2.ext.do"], autoescape=True
     )
@@ -31,7 +31,8 @@ def _pages(editable=True, *, embedded=True, source_count=12):
         status="in_progress",
         status_label="В работе",
         priority="medium",
-        visibility="private",
+        visibility="shared" if team else "private",
+        can_share=editable,
         has_scenario=True,
         scenario_name="Мониторинг",
         plan_values={"task_type": "social", "scenario_id": 5, "platforms": ["vk"]},
@@ -47,7 +48,16 @@ def _pages(editable=True, *, embedded=True, source_count=12):
         visual_scope_meta={},
         social_catalog={},
         history_scope="2:1:80",
-        models=[dict(id=12, name="Модель 12", source_label="Своя", capability_label="Только текст")],
+        models=[
+            dict(
+                id=12,
+                name="Модель 12",
+                source_label="Своя",
+                capability_label="Только текст",
+                call_health="good",
+                analyze=["text"],
+            )
+        ],
         revisions=[
             dict(
                 revision=4,
@@ -64,16 +74,21 @@ def _pages(editable=True, *, embedded=True, source_count=12):
     )
     rendered = env.get_template("web/task_hub_detail.html").render(
         task=task,
-        actions={"actions": [{"reference": "edit"}], "pending_decisions": []},
+        actions={
+            "actions": [{"reference": "edit"}] + ([{"reference": "open_task_chat"}] if chat else []),
+            "pending_decisions": [],
+        },
         embedded_editor=embedded,
         methodology_panel=panel,
         automation=dict(
             platforms={"vk": "ВКонтакте"},
+            scenarios=[(5, "Мониторинг"), (7, "Новости")],
+            scenario_defaults={"7": {"comments": True}},
             sources=[dict(id=n, name=f"Источник {n}", platform="vk") for n in range(1, source_count + 1)],
         ),
         can_manage=editable,
         receipts=[],
-        members=[],
+        members=[dict(id=n, username=f"Коллега {n}") for n in range(1, 41)] if editable else [],
     )
     body = rendered.split("<body", 1)[1].split(">", 1)[1].rsplit("</body>", 1)[0]
     parent = env.get_template("web/_task_editor_dialog.html").render()
@@ -151,6 +166,7 @@ def test_task_instructions_embedded_drawer():
             expect(panel.locator('[data-revision-item="3"]')).to_contain_text("модель")
             panel.locator("[data-revision-compare]").click()
             comparison = task.locator("[data-revision-dialog]")
+            expect(comparison.locator("#task-diff-title")).to_contain_text("Мониторинг")
             expect(comparison.locator("pre").first).to_have_text("<b>Текст</b>")
             expect(comparison.locator("pre b")).to_have_count(0)
             page.keyboard.press("Escape")
@@ -177,6 +193,10 @@ def test_task_instructions_embedded_drawer():
                 model = panel.locator("[data-chat-model-picker]")
                 model.locator("summary").click()
                 expect(model.locator("[data-id='12']")).to_contain_text("Своя · Только текст")
+                expect(model.locator("[data-health='good']")).to_be_visible()
+                expect(model.locator(".chat-model-cap--text")).to_be_visible()
+                expect(model.locator(".chat-model-detail")).to_have_count(0)
+                expect(panel.locator('input[role="switch"][name="include_media"]')).to_have_count(1)
                 model.locator("[data-id='12']").click()
                 expect(model.locator("input[name='llm_model_id']")).to_have_value("12")
                 panel.locator("[data-methodology-close]").focus()
@@ -226,6 +246,9 @@ def test_standalone_panel_space_and_paged_source_selection():
         expect(panel).to_be_visible()
         assert page.locator(".shell-content").bounding_box()["width"] > 1500
         assert panel.evaluate("el => el.scrollHeight === el.clientHeight")
+        expect(panel).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+        expect(page.locator("[data-member-picker] button")).to_be_disabled()
+        expect(page.locator("[data-hub-agent-frame]")).to_have_count(0)
         save = panel.locator("[data-methodology-save-btn]")
         page.locator(".shell-content").evaluate("el => el.scrollTop = el.scrollHeight")
         expect(save).to_be_in_viewport()
@@ -233,9 +256,12 @@ def test_standalone_panel_space_and_paged_source_selection():
         page.locator("[data-type-toggle]").click()
         rows = page.locator("[data-inline-source-platform]:visible")
         expect(rows).to_have_count(12)
+        expect(rows.first.locator('svg[aria-label="ВКонтакте"]')).to_be_visible()
+        expect(page.locator("[data-task-save]")).to_be_disabled()
         page.locator("[data-source-more]").click()
         expect(rows).to_have_count(24)
         page.locator('input[name="source_ids"][value="20"]').check()
+        expect(page.locator("[data-task-save]")).to_be_enabled()
         page.locator("[data-source-search]").fill("Источник 30")
         expect(rows).to_have_count(1)
         expect(rows).to_contain_text("Источник 30")
@@ -246,4 +272,64 @@ def test_standalone_panel_space_and_paged_source_selection():
         expect(page.locator("dialog:modal [data-type-sidebar]")).to_be_visible()
         page.keyboard.press("Escape")
         expect(page.locator("[data-type-toggle]")).to_be_focused()
+        browser.close()
+
+
+def test_task_shared_controls_dirty_state_and_lazy_chat():
+    _, child = _pages(embedded=False, team=True, chat=True)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chromium", executable_path=os.getenv("CHROMIUM_BIN"))
+        page = browser.new_page(viewport={"width": 1440, "height": 800}, reduced_motion="reduce")
+        page.set_default_timeout(4000)
+        page.route(
+            "**/*",
+            lambda route: (
+                route.fulfill(
+                    content_type="text/html; charset=utf-8",
+                    body=child if "/web/tasks/" in route.request.url else "<main>Диалог по задаче</main>",
+                )
+                if route.request.resource_type == "document"
+                else route.abort()
+            ),
+        )
+        page.goto("https://tasks.invalid/web/tasks/80?edit=1")
+        save = page.locator("[data-task-save]")
+        title = page.locator("#task-edit-name")
+        expect(save).to_be_disabled()
+        title.fill("Задача с правкой")
+        expect(save).to_be_enabled()
+        title.fill("Сбор публикаций")
+        expect(save).to_be_disabled()
+        members = page.locator("[data-member-picker]")
+        members.locator("button").click()
+        members.locator("input[type=search]").fill("Коллега 34")
+        expect(save).to_be_disabled()
+        expect(members.locator("[data-member-option]:visible")).to_have_count(1)
+        selected = members.locator("[data-member-option]:visible")
+        selected.click()
+        expect(selected.locator("input")).to_be_checked()
+        expect(selected.locator(".sc-choice-circle svg")).to_be_visible()
+        expect(save).to_be_enabled()
+        expect(members.locator("[data-member-summary]")).to_have_text("Коллега 34")
+        page.keyboard.press("Escape")
+        page.locator("[data-type-toggle]").click()
+        picker = page.locator("#edit-task-scenario-popover")
+        page.locator("#edit-task-scenario-trigger").click()
+        picker.locator("[data-picker-filter]").fill("новост")
+        expect(picker.locator("[role=option]:visible")).to_have_count(1)
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("Enter")
+        expect(page.locator("input[name=collection_content_types][value=comments]")).to_be_checked()
+        page.locator("[data-type-close]").first.click()
+        assert page.locator("#task-edit").evaluate(
+            """el => ['scenario_id', 'collaborator_ids'].map(name => new FormData(el).getAll(name))"""
+        ) == [["7"], ["34"]]
+        frame = page.locator("[data-hub-agent-frame]")
+        assert frame.get_attribute("src") is None
+        page.locator('[data-hub-tab-btn="chat"]').click()
+        expect(frame).to_have_attribute("src", "/web/chat?conversation=task:80&embedded=1")
+        expect(page.frame_locator("[data-hub-agent-frame]").locator("main")).to_have_text("Диалог по задаче")
+        page.locator('[data-hub-tab-btn="edit"]').click()
+        expect(save).to_be_enabled()
+        expect(members.locator("[data-member-summary]")).to_have_text("Коллега 34")
         browser.close()

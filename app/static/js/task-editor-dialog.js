@@ -40,15 +40,20 @@
                 entries.push(`${el.name}=${el.value}`);
             }
         }
-        return entries.join("&");
+        return JSON.stringify(entries);
     }
 
     let initialDirtySnapshot = dirtyForm ? formSnapshot(dirtyForm) : "";
-    const isFormDirty = () => Boolean(dirtyForm && formSnapshot(dirtyForm) !== initialDirtySnapshot);
+    const saveButton = dirtyForm?.querySelector("[data-task-save]");
+    const isFormDirty = () => Boolean(dirtyForm && (
+        dirtyForm.hasAttribute("data-retry-draft") || formSnapshot(dirtyForm) !== initialDirtySnapshot
+    ));
 
     function notifyParentDirty() {
+        const dirty = isFormDirty();
+        if (saveButton) saveButton.disabled = !dirty;
         if (window.self !== window.top) {
-            window.parent.postMessage({ type: "task-editor-dirty", dirty: isFormDirty() }, window.location.origin);
+            window.parent.postMessage({ type: "task-editor-dirty", dirty }, window.location.origin);
         }
     }
 
@@ -83,8 +88,14 @@
         }
         dirtyForm.addEventListener("task-fields-docked", () => {
             initialDirtySnapshot = formSnapshot(dirtyForm);
-        });
-        dirtyForm.addEventListener("submit", () => {
+            notifyParentDirty();
+        }, { once: true });
+        notifyParentDirty();
+        dirtyForm.addEventListener("submit", (event) => {
+            if (saveButton && !isFormDirty()) {
+                event.preventDefault();
+                return;
+            }
             if (window.self !== window.top) {
                 window.parent.postMessage({ type: "task-editor-dirty", dirty: false }, window.location.origin);
             }
@@ -109,6 +120,7 @@
 
     function selectHubTab(root, tabName, opts = {}) {
         if (!root || !tabName) return;
+        if (tabName === "agent" && root.querySelector('[data-hub-tab-btn="chat"]')) tabName = "chat";
         const buttons = root.querySelectorAll("[data-hub-tab-btn]");
         const panes = root.querySelectorAll("[data-hub-tab-pane]");
         let matched = false;
@@ -122,7 +134,7 @@
         panes.forEach((pane) => {
             const active = pane.getAttribute("data-hub-tab-pane") === tabName;
             pane.hidden = !active;
-            if (active && tabName === "agent") {
+            if (active && (tabName === "agent" || tabName === "chat")) {
                 const agentFrame = pane.querySelector("[data-hub-agent-frame]");
                 if (agentFrame) {
                     const handoffPrompt = (agentFrame.dataset.assistHandoffPrompt || "").trim();
@@ -236,7 +248,7 @@
     if (drawerRoot) {
         const params = new URLSearchParams(window.location.search);
         const hash = window.location.hash;
-        if (params.get("tab") === "agent" || hash === "#task-chat") {
+        if (["chat", "agent"].includes(params.get("tab")) || hash === "#task-chat") {
             selectHubTab(drawerRoot, "agent");
         } else if (params.get("tab") === "results") {
             selectHubTab(drawerRoot, "results");
@@ -257,11 +269,16 @@
             box.disabled = isPrivate;
             if (isPrivate) box.checked = false;
         });
+        const picker = collabField.querySelector("[data-member-picker]");
+        if (picker) {
+            picker.querySelector("[data-popover-trigger]").disabled = isPrivate;
+            picker.dispatchEvent(new Event("members:refresh"));
+        }
     }
 
     document.addEventListener("input", async (event) => {
         const hidden = event.target;
-        if (hidden?.name === "visibility") {
+        if (hidden?.name === "visibility" && !hidden.closest("[data-pill-field]")) {
             syncCollaboratorsVisibility(hidden.value);
         }
         const picker = hidden?.closest?.("[data-pill-field]");
@@ -291,7 +308,11 @@
         const formInput = document.querySelector(`[data-pill-input="${CSS.escape(field)}"]`);
         const previousValue = formInput?.value;
         if (formInput) formInput.value = value;
+        const previousMembers = field === "visibility"
+            ? Array.from(document.querySelectorAll('input[name="collaborator_ids"]:checked')) : [];
         if (field === "visibility") syncCollaboratorsVisibility(value);
+        // Only what this request saw was saved. Typing during fetch stays dirty.
+        const persistedSnapshot = !wasDirtyBeforePill && dirtyForm ? formSnapshot(dirtyForm) : null;
         const csrfInput = document.querySelector('#task-edit input[name="_csrf"], input[name="_csrf"]');
         const versionInput = document.querySelector("[data-task-version-input]");
         const cardRoot = document.querySelector("[data-task-card]");
@@ -316,8 +337,8 @@
                         .querySelectorAll('input[name="expected_version"]')
                         .forEach((inp) => (inp.value = String(data.version)));
                     if (cardRoot) cardRoot.setAttribute("data-task-version", String(data.version));
-                    if (!wasDirtyBeforePill && dirtyForm) {
-                        initialDirtySnapshot = formSnapshot(dirtyForm);
+                    if (persistedSnapshot !== null) {
+                        initialDirtySnapshot = persistedSnapshot;
                         notifyParentDirty();
                     }
                     modalNeedsRefresh = true;
@@ -333,7 +354,11 @@
                 picker.querySelectorAll("[data-popover-option]").forEach((option) => {
                     option.setAttribute("aria-selected", String(option.dataset.popoverOption === previousValue));
                 });
-                if (field === "visibility") syncCollaboratorsVisibility(previousValue);
+                if (field === "visibility") {
+                    previousMembers.forEach((box) => { box.checked = true; });
+                    syncCollaboratorsVisibility(previousValue);
+                }
+                notifyParentDirty();
                 errorEl = document.createElement("p");
                 errorEl.dataset.pillError = "";
                 errorEl.setAttribute("role", "alert");
@@ -390,6 +415,7 @@
     document.addEventListener("click", (event) => {
         const tabBtn = event.target.closest("[data-hub-tab-btn]");
         if (tabBtn) {
+            if (tabBtn.matches("a") && (event.ctrlKey || event.metaKey || event.shiftKey)) return;
             event.preventDefault();
             selectHubTab(
                 tabBtn.closest("[data-task-drawer-root]"),

@@ -1,4 +1,5 @@
 {% from "web/_icons.html" import icon %}
+{% from "web/_macros.html" import choice_check, switch_toggle %}
 {% from "web/_model_picker.html" import model_picker %}
 {% set mp = methodology_panel %}
 {% set _draft = mp.draft %}
@@ -11,7 +12,7 @@
 
 <dialog class="task-instructions-layer" aria-labelledby="task-methodology-title">
 <aside id="task-methodology-sidebar"
-       class="task-methodology-panel"
+       class="task-methodology-panel ui-side-panel"
        data-methodology-sidebar
        hidden>
     <div class="task-methodology-head">
@@ -65,9 +66,10 @@
                     {% set cmp = rev.comparison %}
                     {% set compare_label = 'Сравнить v' ~ rev.revision ~ ' с v' ~ cmp.previous %}
                     <button type="button" class="shell-icon-button" data-revision-compare aria-haspopup="dialog"
+                            data-comparison-title="{{ cmp.scenario_name or mp.scenario_name or 'Сравнение версий' }}"
                             title="{{ compare_label }}" aria-label="{{ compare_label }}">{{ icon('layers') }}</button>
                     <template data-revision-content>
-                        <h3 id="task-diff-title">Изменения: v{{ cmp.previous }} → v{{ rev.revision }}</h3>
+                        <p class="task-diff-versions">Изменения: v{{ cmp.previous }} → v{{ rev.revision }}</p>
                         <p>{{ cmp.tags | join(', ') if cmp.tags else 'Различий в доступных параметрах нет' }}</p>
                         {% for change in cmp.changes %}
                         <section>
@@ -170,7 +172,7 @@
                            name="analysis_types"
                            value="{{ at.value }}"
                            {% if at.value in (_draft.analysis_types or []) %}checked{% endif %}
-                           data-analysis-checkbox="{{ at.value }}">
+                           data-analysis-checkbox="{{ at.value }}">{{ choice_check() }}
                     <span>{{ at.label }}</span>
                 </label>
                 {% endfor %}
@@ -184,7 +186,7 @@
                         {% for s in _vmeta.sentiment %}
                         <label class="sc-tone-chip task-methodology-tone">
                             <input type="checkbox" name="scope_sentiment_categories" value="{{ s.value }}"
-                                   {% if s.value in _vs.sentiment_categories %}checked{% endif %}>
+                                   {% if s.value in _vs.sentiment_categories %}checked{% endif %}>{{ choice_check() }}
                             <span class="sc-tone-dot sc-tone-dot--{{ s.tone }}"></span>
                             <span>{{ s.label }}</span>
                         </label>
@@ -233,7 +235,7 @@
                         {% for item in _vmeta.intents %}
                         <label class="ui-pill-btn task-methodology-pill-check">
                             <input type="checkbox" name="scope_intent_categories" value="{{ item.value }}"
-                                   {% if item.value in _vs.intent_categories %}checked{% endif %}>
+                                   {% if item.value in _vs.intent_categories %}checked{% endif %}>{{ choice_check() }}
                             <span>{{ item.label }}</span>
                         </label>
                         {% endfor %}
@@ -242,11 +244,11 @@
 
                 <div class="task-methodology-flags">
                     <label class="task-methodology-flag">
-                        <input type="checkbox" name="scope_event_based" {% if _vs.event_based %}checked{% endif %}>
+                        <input type="checkbox" name="scope_event_based" {% if _vs.event_based %}checked{% endif %}>{{ choice_check() }}
                         <span>Искать события и инфоповоды</span>
                     </label>
                     <label class="task-methodology-flag">
-                        <input type="checkbox" name="scope_relevance_filter" {% if _vs.relevance_filter %}checked{% endif %}>
+                        <input type="checkbox" name="scope_relevance_filter" {% if _vs.relevance_filter %}checked{% endif %}>{{ choice_check() }}
                         <span>Фильтр релевантности</span>
                     </label>
                     <input type="hidden" name="scope_min_confidence" value="{{ _vs.min_confidence_pct }}">
@@ -262,7 +264,7 @@
                 {% for item in _focus_items %}
                 <label class="ui-pill-btn task-methodology-pill-check">
                     <input type="checkbox" name="focus_options" value="{{ item.value }}"
-                           {% if item.value in (_draft.focus_options or []) %}checked{% endif %}>
+                           {% if item.value in (_draft.focus_options or []) %}checked{% endif %}>{{ choice_check() }}
                     <span>{{ item.label }}</span>
                 </label>
                 {% endfor %}
@@ -271,11 +273,8 @@
         {% endif %}
         {% endif %}
 
-        <div class="task-methodology-field">
-            <label class="task-methodology-flag">
-                <input type="checkbox" name="include_media" {% if _draft.include_media %}checked{% endif %}>
-                <span>Включать медиафайлы (фото и видео)</span>
-            </label>
+        <div class="task-methodology-media">
+            {{ switch_toggle('include_media', 'Включать медиафайлы (фото и видео)', checked=_draft.include_media) }}
         </div>
 
         <div class="task-methodology-field">
@@ -313,7 +312,7 @@
             <div class="task-methodology-ownership" role="radiogroup" aria-label="Куда сохранить инструкции">
                 <label class="sc-radio-card sc-radio-card--compact is-selected" data-save-mode-card="task_override">
                     <input type="radio" name="save_mode" value="task_override" checked data-save-mode-radio>
-                    <span class="sc-choice-circle" aria-hidden="true">{{ icon('check') }}</span>
+                    {{ choice_check() }}
                     <span class="sc-radio-card-body">
                         <span class="sc-radio-card-title">Применить только к этой задаче</span>
                         <span class="sc-radio-card-desc">Создаст версию v{{ mp.current_revision + 1 }} только для задачи #{{ task.id }}</span>
@@ -322,7 +321,7 @@
                 {% if mp.can_update_scenario %}
                 <label class="sc-radio-card sc-radio-card--compact" data-save-mode-card="update_scenario">
                     <input type="radio" name="save_mode" value="update_scenario" data-save-mode-radio>
-                    <span class="sc-choice-circle" aria-hidden="true">{{ icon('check') }}</span>
+                    {{ choice_check() }}
                     <span class="sc-radio-card-body">
                         <span class="sc-radio-card-title">Обновить исходный сценарий</span>
                         <span class="sc-radio-card-desc">Изменит шаблон «{{ mp.scenario_name }}» и обновит эту задачу</span>
@@ -337,7 +336,7 @@
                 <div class="task-methodology-other-list">
                     {% for ot in mp.other_linked_tasks %}
                     <label class="task-methodology-flag">
-                        <input type="checkbox" name="sync_task_ids" value="{{ ot.id }}">
+                        <input type="checkbox" name="sync_task_ids" value="{{ ot.id }}">{{ choice_check() }}
                         <span>#{{ ot.id }} · {{ ot.title }}</span>
                     </label>
                     {% endfor %}
@@ -371,15 +370,16 @@
 </dialog>
 
 <dialog class="task-workspace-dialog" data-revision-dialog aria-labelledby="task-diff-title">
-    <form method="dialog">
+    <form method="dialog" class="shell-dialog-heading">
+        <h3 id="task-diff-title">Сравнение версий</h3>
         <button class="shell-icon-button" aria-label="Закрыть сравнение" autofocus>{{ icon('close') }}</button>
     </form>
     <div data-diff-content></div>
 </dialog>
 {% if mp.scenario_exists %}
 <dialog class="task-workspace-dialog task-scenario-dialog" data-scenario-dialog aria-labelledby="task-scenario-title">
-    <form method="dialog">
-        <h3 id="task-scenario-title">Общий сценарий</h3>
+    <form method="dialog" class="shell-dialog-heading">
+        <h3 id="task-scenario-title">{{ mp.scenario_name or 'Общий сценарий' }}</h3>
         <button class="shell-icon-button" aria-label="Закрыть сценарий" autofocus>{{ icon('close') }}</button>
     </form>
     <iframe title="Управление общим сценарием"></iframe>

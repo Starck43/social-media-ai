@@ -594,3 +594,10 @@
         };
     };
 })();
+
+document.addEventListener("click", (event) => {
+    if (!event.target.closest("[data-close-embedded-scenario]")) return;
+    if (window.parent !== window) {
+        window.parent.postMessage({ type: "scenario-editor-close" }, window.location.origin);
+    }
+});

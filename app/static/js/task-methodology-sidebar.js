@@ -18,8 +18,21 @@
         else layer.showModal();
     }
 
-    function showPanel(next, userAction = true) {
+    function showPanel(next, userAction = true, settled = false) {
         const previous = active;
+        if (!next && previous && userAction && !settled) {
+            previous.classList.add("ui-panel-motion", "ui-panel-away");
+            const transitions = previous.getAnimations();
+            if (transitions.length) {
+                Promise.allSettled(transitions.map(animation => animation.finished)).then(() => {
+                    if (active === previous && previous.classList.contains("ui-panel-away")) {
+                        showPanel(null, true, true);
+                    }
+                });
+                return;
+            }
+        }
+        previous?.classList.remove("ui-panel-away");
         active = next;
         grid.classList.toggle("has-open-sidebar", !!active);
         for (const [panel, toggle] of panels) {
@@ -27,7 +40,14 @@
             toggle.setAttribute("aria-expanded", String(!panel.hidden));
             if (panel.hidden) syncLayer(panel);
         }
-        if (active) syncLayer(active);
+        if (active) {
+            if (userAction && active !== previous) active.classList.add("ui-panel-motion", "ui-panel-away");
+            syncLayer(active);
+            if (active.classList.contains("ui-panel-away")) {
+                active.getBoundingClientRect(); // Start the shared transition after entering the grid/top layer.
+                active.classList.remove("ui-panel-away");
+            }
+        }
         if (embedded) {
             window.parent.postMessage({ type: "task-editor-instructions", open: !!active }, window.location.origin);
         } else if (userAction && wide.matches && (active === sidebar || previous === sidebar)) {
@@ -162,6 +182,14 @@
         }
     });
     const scenario = grid.querySelector("[data-scenario-dialog]");
+    window.addEventListener("message", event => {
+        if (event.origin !== location.origin || !scenario?.open) return;
+        if (event.source !== scenario.querySelector("iframe").contentWindow) return;
+        if (event.data?.type === "scenario-editor-close") {
+            scenario.close();
+            scenario.querySelector("iframe").removeAttribute("src");
+        }
+    });
     sidebar.querySelector("[data-scenario-open]")?.addEventListener("click", event => {
         event.preventDefault();
         const frame = scenario.querySelector("iframe");
@@ -178,6 +206,7 @@
     history.querySelectorAll("[data-revision-compare]").forEach(button => {
         button.addEventListener("click", () => {
             const template = button.parentElement.querySelector("[data-revision-content]");
+            comparison.querySelector("#task-diff-title").textContent = button.dataset.comparisonTitle;
             comparison.querySelector("[data-diff-content]").replaceChildren(template.content.cloneNode(true));
             comparison.showModal();
         });

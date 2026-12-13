@@ -632,7 +632,8 @@ def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
 
         # A. Item 6: full container /web/tasks/9 removes card border/bg and expands panel to full parent width
         page.goto("http://test.local/web/tasks/9", wait_until="load")
-        metrics = page.evaluate("""() => {
+        metrics = page.evaluate(
+            """() => {
                 const sc = document.querySelector('.shell-content');
                 const scCs = getComputedStyle(sc);
                 const detail = document.querySelector('.task-editor--detail');
@@ -646,7 +647,8 @@ def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
                     bg: cs.backgroundColor,
                     paddingLeft: cs.paddingLeft
                 };
-            }""")
+            }"""
+        )
         assert abs(metrics["panelWidth"] - metrics["scContentWidth"]) <= 2
         assert abs(metrics["panelWidth"] - metrics["detailWidth"]) <= 2
         assert metrics["borderTop"] == "0px"
@@ -669,7 +671,9 @@ def test_browser_modal_stay_dirty_prompt_list_click_and_full_page_css():
         iframe = page.frame_locator("dialog[data-unified-editor-dialog] iframe")
         iframe.locator("#task-edit-name").wait_for(state="visible")
 
-        # Click Save -> stays in modal (URL still embedded=1)
+        # A clean draft cannot be submitted. Saving an edit stays embedded.
+        assert iframe.locator("[data-task-save]").is_disabled()
+        iframe.locator("#task-edit-name").fill("Сохранённое изменение")
         iframe.locator("[data-task-save]").click()
         page.wait_for_timeout(200)
         assert dialog.is_visible()

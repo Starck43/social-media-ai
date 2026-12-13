@@ -1,7 +1,8 @@
 {% extends "web/base.html" %}
-{% from "web/_icons.html" import icon %}
+{% from "web/_icons.html" import icon, brand_icon %}
+{% from "web/_macros.html" import choice_check %}
 {% from "web/_task_schedule_fields.html" import legacy_schedule_block %}
-{% from "web/_pickers.html" import popover_select %}
+{% from "web/_pickers.html" import popover_select, member_picker %}
 {% set embedded_editor = embedded_editor | default(false) %}
 
 {% set refs = actions.actions | map(attribute='reference') | list %}
@@ -70,9 +71,7 @@
 <script defer src="{{ static_v('js/model-picker.js') }}"></script>
 <script defer src="{{ static_v('js/task-methodology-sidebar.js') }}"></script>
 {% endif %}
-{% if 'open_task_chat' in actions.actions | map(attribute='reference') | list %}
-<link rel="stylesheet" href="{{ static_v('css/chat.css') }}">
-{% endif %}
+
 {% endblock %}
 
 {% block page_actions %}
@@ -164,7 +163,7 @@
                 {{ icon('chart') }}<span>Результаты</span>
             </button>
             {% endif %}
-            {% if is_new_assist and can_show_agent %}
+            {% if is_new_assist and can_show_agent and not can_open_dialog %}
             <button type="button" role="tab" class="task-drawer-tab"
                     data-hub-tab-btn="agent"
                     aria-selected="{{ 'true' if default_tab == 'agent' else 'false' }}">
@@ -172,10 +171,9 @@
             </button>
             {% endif %}
             {% if can_open_dialog %}
-            <a class="task-drawer-tab task-drawer-tab--link"
-               href="{{ dialog.href or ('/web/chat?conversation=task:' ~ task.id) }}"
-               target="_top"
-               data-go-dialogue>
+            <a class="task-drawer-tab" role="tab" href="/web/chat?conversation=task:{{ task.id }}"
+               data-hub-tab-btn="{{ 'agent' if can_delegate_setup else 'chat' }}"
+                    aria-selected="{{ 'true' if default_tab == 'agent' else 'false' }}">
                 {{ icon('chat') }}<span>Чат с агентом</span>
             </a>
             {% endif %}
@@ -447,7 +445,7 @@
                         <input type="hidden" name="_csrf" value="{{ csrf }}">
                         <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
                         {% if has_scenario %}
-                        <label class="flex items-center gap-2 text-xs"><input type="checkbox" name="reactivate_schedule" value="yes" checked> Включить расписание</label>
+                        <label class="flex items-center gap-2 text-xs"><input type="checkbox" name="reactivate_schedule" value="yes" checked>{{ choice_check() }} Включить расписание</label>
                         {% endif %}
                         <button class="ui-control" type="submit">{{ icon('refresh') }}<span>Вернуть в работу</span></button>
                     </form>
@@ -535,7 +533,7 @@
         <!-- TAB 2: EDIT (Редактировать) -->
         {% if editable %}
         <div class="task-drawer-pane" id="task-editor-summary" data-hub-tab-pane="edit" {% if default_tab != 'edit' %}hidden{% endif %}>
-            <form method="post" action="/web/tasks/{{ task.id }}/edit{{ _emb_q }}" id="task-edit" class="task-drawer-form" data-track-dirty>
+            <form method="post" action="/web/tasks/{{ task.id }}/edit{{ _emb_q }}" id="task-edit" class="task-drawer-form" data-track-dirty{% if form_error | default(false) %} data-retry-draft{% endif %}>
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <input type="hidden" name="expected_version" value="{{ task.version }}" data-task-version-input>
                 <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
@@ -574,18 +572,7 @@
                             <span class="task-editor-meta" data-collaborators-hint{% if current_visibility != 'private' %} hidden{% endif %}>нужна командная видимость</span>
                         </span>
                         <input type="hidden" name="collaborators_present" value="1">
-                        <div class="task-collaborators-list" role="group" aria-label="Соисполнители">
-                            {% for member in available_members %}
-                            <label class="task-collaborator-chip">
-                                <input type="checkbox" name="collaborator_ids" value="{{ member.id }}"
-                                       {% if member.id|string in selected_collaborators %}checked{% endif %}
-                                       {% if current_visibility == 'private' %}disabled{% endif %}>
-                                <span>{{ member.username }}</span>
-                            </label>
-                            {% else %}
-                            <span class="task-editor-meta">Нет других участников пространства</span>
-                            {% endfor %}
-                        </div>
+                        {{ member_picker(available_members, selected_collaborators, current_visibility == 'private') }}
                     </div>
                 </div>
                 {% endif %}
@@ -701,7 +688,7 @@
                     <div class="task-inline-search-fields" data-inline-social-fields data-inline-plan-editor>
                         <div class="task-editor-label">
                             <span>Сценарий анализа</span>
-                            {{ popover_select('scenario_id', 'edit-task-scenario', edit_scenario_ns.options, edit_scenario_id, 'Только собрать публикации', allow_empty=false, label='Сценарий анализа') }}
+                            {{ popover_select('scenario_id', 'edit-task-scenario', edit_scenario_ns.options, edit_scenario_id, 'Только собрать публикации', allow_empty=false, label='Сценарий анализа', searchable=true) }}
                         </div>
                         {% set _inline_sc_defaults = (_automation.get('scenario_defaults') or {}).get(edit_scenario_id, {}) %}
                         {% set _inline_has_explicit = values.get('collection_details_present') == '1' or ('collection_content_types' in values) or ('collection_engagement_types' in values) or ('collection_content_types' in plan_values) or ('collection_engagement_types' in plan_values) %}
@@ -714,15 +701,15 @@
                             <input type="hidden" name="collection_details_present" value="1">
                             <div class="task-editor-type-chips" role="group" aria-label="Данные вовлечённости при сборе">
                                 <label class="task-editor-type-chip">
-                                    <input type="checkbox" name="collection_content_types" value="comments" {% if 'comments' in _inline_ct %}checked{% endif %}>
+                                    <input type="checkbox" name="collection_content_types" value="comments" {% if 'comments' in _inline_ct %}checked{% endif %}>{{ choice_check() }}
                                     <span>Комментарии</span>
                                 </label>
                                 <label class="task-editor-type-chip">
-                                    <input type="checkbox" name="collection_engagement_types" value="likes" {% if 'likes' in _inline_et %}checked{% endif %}>
+                                    <input type="checkbox" name="collection_engagement_types" value="likes" {% if 'likes' in _inline_et %}checked{% endif %}>{{ choice_check() }}
                                     <span>Лайки (участники)</span>
                                 </label>
                                 <label class="task-editor-type-chip">
-                                    <input type="checkbox" name="collection_engagement_types" value="reposts" {% if 'reposts' in _inline_et %}checked{% endif %}>
+                                    <input type="checkbox" name="collection_engagement_types" value="reposts" {% if 'reposts' in _inline_et %}checked{% endif %}>{{ choice_check() }}
                                     <span>Репосты (участники)</span>
                                 </label>
                             </div>
@@ -734,7 +721,7 @@
                             <div class="task-editor-type-chips" role="group" aria-label="Платформы">
                                 {% for provider, label in edit_platforms_catalog.items() %}
                                 <label class="task-editor-type-chip">
-                                    <input type="checkbox" name="platforms" value="{{ provider }}" {% if provider in edit_platforms %}checked{% endif %}>
+                                    <input type="checkbox" name="platforms" value="{{ provider }}" {% if provider in edit_platforms %}checked{% endif %}>{{ choice_check() }}
                                     <span>{{ label }}</span>
                                 </label>
                                 {% endfor %}
@@ -752,9 +739,9 @@
                             <div class="task-inline-source-list" data-inline-source-list>
                                 {% for src in _automation.get('sources', []) %}
                                 <label class="task-editor-choice task-editor-source-item" data-inline-source-platform="{{ src.platform }}" {% if edit_platforms and src.platform not in edit_platforms %}hidden{% endif %}>
-                                    <input type="checkbox" name="source_ids" value="{{ src.id }}" {% if src.id|string in edit_source_ids %}checked{% endif %} {% if edit_platforms and src.platform not in edit_platforms %}disabled{% endif %}>
+                                    <input type="checkbox" name="source_ids" value="{{ src.id }}" {% if src.id|string in edit_source_ids %}checked{% endif %} {% if edit_platforms and src.platform not in edit_platforms %}disabled{% endif %}>{{ choice_check() }}
                                     <span class="task-editor-source-name">{{ src.name }}</span>
-                                    <span class="task-editor-source-badge">{{ edit_platforms_catalog.get(src.platform, src.platform) }}</span>
+                                    {{ brand_icon(src.platform, edit_platforms_catalog.get(src.platform, src.platform)) }}
                                     {% if src.get('source_type_label') %}
                                     <span class="task-editor-source-badge">{{ src.source_type_label }}</span>
                                     {% endif %}
@@ -781,7 +768,7 @@
                                 {% for provider, items in edit_source_types_catalog.items() %}
                                     {% for st in items %}
                                     <label class="task-editor-type-chip" data-inline-type-platform="{{ provider }}" data-inline-type-value="{{ st.value }}" {% if edit_platforms and provider not in edit_platforms %}hidden{% endif %}>
-                                        <input type="checkbox" name="source_types" value="{{ st.value }}" {% if st.value in edit_source_types %}checked{% endif %} {% if edit_platforms and provider not in edit_platforms %}disabled{% endif %}>
+                                        <input type="checkbox" name="source_types" value="{{ st.value }}" {% if st.value in edit_source_types %}checked{% endif %} {% if edit_platforms and provider not in edit_platforms %}disabled{% endif %}>{{ choice_check() }}
                                         <span>{{ st.label }}</span>
                                     </label>
                                     {% endfor %}
@@ -923,7 +910,7 @@
         </div>
         {% endif %}
 
-        {% if can_show_agent %}
+        {% if can_open_dialog or can_show_agent %}
         {% set _handoff_parts = [] %}
         {% if task.title and task.title not in ('Новая задача — уточнить с агентом', 'Новая задача') %}
             {% set _ = _handoff_parts.append('Помоги настроить задачу «' ~ task.title ~ '».') %}
@@ -939,10 +926,11 @@
             {% set _ = _handoff_parts.append('В черновике уже указаны частичные настройки — учти их и помоги завершить конфигурацию.') %}
         {% endif %}
         {% set assist_handoff_prompt = _handoff_parts | join(' ') %}
-        {% set agent_chat_href = ((dialog.href if dialog else '/web/chat?conversation=task:' ~ task.id) ~ '&embedded=1') %}
-        <!-- TASK AGENT TAB (Поручить агенту — сохраняет всю историю чата задачи) -->
-        <div class="task-drawer-pane" data-hub-tab-pane="agent" {% if default_tab != 'agent' %}hidden{% endif %}>
+        {% set agent_chat_href = '/web/chat?conversation=task:' ~ task.id ~ '&embedded=1' %}
+        {# Setup and normal chat share one task-scoped conversation. #}
+        <div class="task-drawer-pane" data-hub-tab-pane="{{ 'agent' if can_delegate_setup or not can_open_dialog else 'chat' }}" {% if default_tab != 'agent' %}hidden{% endif %}>
             <div class="task-drawer-agent-box">
+                {% if can_delegate_setup %}
                 <div class="task-drawer-agent-banner">
                     {{ icon('sparkles') }}
                     <div>
@@ -950,10 +938,11 @@
                         <p>Агент видит название, описание, черновик настроек, ошибки сохранения и всю историю переписки по этой задаче.</p>
                     </div>
                 </div>
+                {% endif %}
                 <iframe class="task-drawer-agent-frame"
                         title="Разговор по задаче {{ task.title }}"
                         data-hub-agent-frame
-                        data-assist-handoff-prompt="{{ assist_handoff_prompt | e }}"
+                        {% if can_delegate_setup %}data-assist-handoff-prompt="{{ assist_handoff_prompt | e }}"{% endif %}
                         {% if default_tab == 'agent' %}src="{{ agent_chat_href }}" {% endif %}data-src="{{ agent_chat_href }}"></iframe>
             </div>
         </div>
@@ -961,7 +950,7 @@
     </section>
     {% if has_type_settings %}
     <dialog class="task-instructions-layer" aria-labelledby="task-type-title">
-        <aside class="task-methodology-panel" id="task-type-sidebar" data-type-sidebar hidden>
+        <aside class="task-methodology-panel ui-side-panel" id="task-type-sidebar" data-type-sidebar hidden>
             <div class="task-methodology-head">
                 <h2 id="task-type-title">Настройки сбора</h2>
                 <button type="button" class="shell-icon-button task-methodology-close" data-type-close
@@ -979,11 +968,6 @@
     </div>
 </div>
 
-{% if dialog %}
-{% with chat_conversation={'value': dialog.conversation, 'task_id': task.id, 'href': dialog.href, 'title': task.title, 'available': true} %}
-    {% include "web/_task_chat.html" %}
-{% endwith %}
-{% endif %}
 {% if editable %}{% include "web/_task_editor_dialog.html" %}{% endif %}
 {% if not is_new_assist %}{% include "web/_results_media_lightbox.html" %}{% endif %}
 {% if embedded_editor %}

@@ -53,3 +53,36 @@ Use interactive visual controls instead of technical enums or raw JSON for numer
 
 - **One description per row:** display a scenario or item description once, always on a new line directly below its title (`.scenario-row-subtitle`, 2-line clamp). Never duplicate the same description inside the expandable details drawer.
 - **Confirmation dialogs (the standard):** every destructive or costly action MUST confirm through the shared dialog shell (`app/web/templates/web/_confirm.html` + `app/static/js/ui-confirm.js`, included once from `base.html`) — never native `confirm()`/`alert()` and never one-off inline «Подтвердить / Отмена» bars. Form submits use `data-confirm` (body: what happens, irreversibility), `data-confirm-title` (question) and `data-confirm-label` (accept button). Non-form actions (click/Alpine/fetch handlers, e.g. chat message deletion, history clearing, large-attachment sends) MUST `await uiConfirm({ title, message, label })` — the programmatic promise from the same script, resolving `true` only on explicit acceptance and failing closed (resolves `false`) when the dialog is unavailable or another confirmation is pending. State consequences plainly: what is deleted or spent, what is preserved.
+
+## Shared component checklist
+
+Read this section and the relevant control section before implementing any web UI.
+Check existing templates and styles first. Extend an existing primitive rather than
+forking a task-, scenario- or chat-specific copy. Test keyboard operation, narrow and
+wide layouts, both themes, disabled/read-only state, and form submission.
+
+- A selectable item has one native input and one visible tick in an accent-filled
+  circle, not a dot or a second visible checkbox. Use `switch_toggle` from
+  `web/_macros.html` for a standalone on/off setting, with an explicit label.
+- Model choices share `web/_model_picker.html` and `model-picker.js`. Show real
+  health and modality hints only. When the form owns a separate reasoning control,
+  omit the model details pane, not the shared option row.
+- A docked panel shares its parent's background and scroll; its divider meets the
+  header and extends to the bottom. Only overlays need a separate background.
+  Respect reduced motion, keep one heading, and restore focus on close.
+- Task-specific chat must stay on the authorized task conversation and reuse the
+  embedded chat workspace, never a second global navigation shell.
+
+Component map (load only what the change uses):
+
+- `web/_macros.html`: place `choice_check()` immediately after the native
+  checkbox/radio inside its label. Do not combine it with `switch_toggle`.
+- `web/_pickers.html`: use `popover_select(..., searchable=true)` for a long
+  list and `member_picker` for multiple members. Unnamed searches must not be
+  submitted or mark a draft dirty. Preserve disabled state and form ownership.
+- `web/_icons.html`: register local source/provider marks once in `brand_icon`.
+  Pass a localized accessible label; unknown keys keep the readable text.
+- `css/ui.css`: share `ui-panel-motion` and `ui-panel-away` on entry and
+  exit. Respect native dialog focus, Escape and reduced-motion preferences.
+- Use the existing form snapshot for dirty indicators, save-button state and
+  unsaved-close confirmation. Include controls docked via the form attribute.

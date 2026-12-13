@@ -23,15 +23,23 @@ relevant [test](../docs/process/COLLABORATION.md#tests) or
 - Classify DB use by fixtures/imports/resources, not test filename. DB tests use
   root conftest, validated `test_schema` and serialized exclusive ownership.
   Never create test records in public schema without explicit Superuser approval.
-  Remove and verify all synthetic test-schema records after tests, including
-  committed fixtures. Snapshot the target schema layout before and after a DB
-  run with `scripts/ci/schema_inventory.py <schema> <file>` and compare with
-  `--diff`; a spot check of "existing objects still present" does not prove the
-  run added nothing. Do not bypass `conftest` or parallelize without proving
-  isolation. Prefer an isolated schema owned by the task over the shared
-  `test_schema`: duplicates there break on the first table the checkout does not
-  map, and every such failure is a bootstrap error, not a test result — report it
-  as a schema-access problem instead of debugging the fixtures. A suite whose own
+  Remove and verify all per-run synthetic test-schema records after tests,
+  including committed fixtures; registered persistent mock/reference fixtures
+  with stable documented ids may stay seeded in the shared schema (they are
+  baseline in the inventory, not leftovers). Snapshot the target schema layout
+  before and after a DB run with `scripts/ci/schema_inventory.py <schema> <file>`
+  and compare with `--diff`; a spot check of "existing objects still present"
+  does not prove the run added nothing. Do not bypass `conftest` or parallelize
+  without proving isolation. The shared `test_schema` is the default target and
+  is kept upgraded to the dev Alembic head: lag behind dev is routine drift —
+  upgrade it under exclusive ownership and record before/after revisions, do not
+  spawn a per-task schema for lag (that spends tokens and leaves the shared
+  schema stale). An isolated schema is only a named card exception (destructive
+  downgrade cycle, or parallel runs that cannot serialize): record its reason,
+  baseline and head, and drop it after the run. If the shared revision is not an
+  ancestor of the dev head or the upgrade fails, that is a schema-access/baseline
+  problem — report it instead of debugging the fixtures or resetting around it.
+  A suite whose own
   autouse guard forbids any `app` import cannot run
   under the root conftest; it is skipped there with that reason and runs as
   `PYTHONPATH=.:tests pytest <file> --noconftest -p no:cacheprovider -o addopts=""`

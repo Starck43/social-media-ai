@@ -39,9 +39,12 @@ missing work, not a branch you built yourself.
   longer depends on it.
 - A child that exceeds ~1M input tokens or ~20 turns is stopped and narrowed;
   more context is not more certainty.
-- DB evidence comes from the exact commands in the card on an isolated schema,
-  not from exploring `setup_test_db.py`/`initdb`. Missing recipe is a
-  `CHANGES_REQUIRED` finding, not an invitation to research.
+- DB evidence comes from the exact commands in the card on the shared
+  `test_schema` (or the card's named isolated exception), not from exploring
+  `setup_test_db.py`/`initdb`. Missing recipe is a `CHANGES_REQUIRED` finding,
+  not an invitation to research. A green run on the validated revision is
+  grounds to propose the same revision for `public` in the handoff — never to
+  apply it without separate authorization.
 - Do not repeat a recorded run whose command, tested SHA and counts match the
   frozen candidate; that is duplicate spend, not extra certainty. Rerun at most
   one focused command when a specific claim is unproven (SHA moved, criterion not

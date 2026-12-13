@@ -350,42 +350,67 @@ explicit owner request; auditor retests follow Acceptance above.
 
 ## Database
 
-Local `localhost:5432/social_manager/test_schema` is authorized for synthetic
-records, setup/reset and reviewed Alembic migrations without repeated permission.
-First resolve effective host/database/`TEST_POSTGRES_URL`/`DB_TEST_SCHEMA`/
-settings, compatibility and exclusive writer ownership. All worktrees share it:
-tests, migrations, setup and cleanup are sequential — use the existing claim/lock
-and inspect active runners ("no pytest alone" does not exclude other writers).
-Preserve unrelated schemas/reference data; back up retained evidence before a
-necessary destructive reset. Never fake migration history or edit applied DDL.
+Local `localhost:5432/social_manager/test_schema` is the default and only routine
+DB target; it is authorized for synthetic records, setup/reset and reviewed
+Alembic migrations without repeated permission. It is a standing schema kept
+continuously at the current `origin/dev` Alembic head — not a per-task scratch
+schema to recreate per task. Reusable reference/mock fixtures seeded once with
+stable, documented ids (recorded in the baseline inventory or its seeding
+script) may persist there so each run does not recreate them; per-run synthetic
+records are still removed after the run (below). First resolve effective
+host/database/`TEST_POSTGRES_URL`/`DB_TEST_SCHEMA`/settings, compatibility and
+exclusive writer ownership. All worktrees share it: tests, migrations, setup and
+cleanup are sequential — use the existing claim/lock and inspect active runners
+("no pytest alone" does not exclude other writers). Preserve unrelated
+schemas/reference data; back up retained evidence before a necessary destructive
+reset. Never fake migration history or edit applied DDL.
 
 Before branch DB checks, fetch origin and compare the Alembic head derived from
 fresh `origin/dev` (`ScriptDirectory.from_config(cfg).get_heads()` in a
 dev-based checkout) with the shared `test_schema.alembic_version` and the
-candidate's graph; record SHAs and observed revisions. An unexplained shared
-schema/dev mismatch is a baseline/integration failure, not a branch defect: stop
-bootstrap, find the missing integration or leftover migration, reconcile under
-exclusive ownership. Never stamp past a mismatch, copy unmerged migrations into
-dev, or reset another run's schema to make a branch pass. An assigned
-task-isolated schema may run the candidate cycle; record its dev baseline and
-expected task head separately. Before releasing a shared target, re-verify the
-agreed dev baseline or record the ownership handoff for a still-active task head.
+candidate's graph; record SHAs and observed revisions. Lagging behind the dev
+head is routine drift, not a reason to create a new schema: under exclusive
+ownership upgrade the shared `test_schema` to the dev head, record before/after
+revisions, then run the branch checks. Spawning a per-task schema because the
+shared one lags spends tokens/time and leaves the shared schema stale for the
+next task. Stop only when that upgrade fails, the shared revision is not an
+ancestor of the dev head (an unmerged or leftover revision), or exclusive
+ownership cannot be obtained — that is a baseline/integration failure, not a
+branch defect: find the missing integration or leftover migration and reconcile
+under exclusive ownership. Never stamp past a mismatch, copy unmerged migrations
+into dev, or reset another run's schema to make a branch pass. A candidate
+migration not yet on dev is validated by upgrading the shared schema to the
+candidate head and, when its downgrade is proven non-destructive on synthetic
+data, downgrading back to the dev head after evidence. An isolated schema is a
+named exception, not the default: the card must justify it (a destructive
+downgrade or refused-downgrade-with-data cycle that would destroy the shared
+baseline/reference fixtures, or parallel runs that cannot serialize), record its
+dev baseline and expected task head, drop it after the run, and prove the shared
+schema unchanged. Before releasing a shared target, re-verify the agreed dev
+baseline or record the ownership handoff for a still-active task head.
 
 After any run (success/failure/interruption): stop surviving processes, remove
-all synthetic records (including separately committed fixtures) and verify none
-remain — rollback alone is insufficient. Take a schema inventory (relations,
+all per-run synthetic records (including separately committed fixtures) and
+verify none remain — rollback alone is insufficient. Registered persistent
+fixtures above are baseline, not leftovers: the inventory lists their ids/counts
+and the diff must show them unchanged. Take a schema inventory (relations,
 types, functions, triggers, `alembic_version`) before and after every run and
 diff it; a spot check is not evidence. A new relation, type, permission or
-`model_types` row, or a revision the target branch lacks, is a leftover even
-when no test failed; diffing also proves nothing was left in a schema the run did
-not own. Never delete another active run's data — wait for exclusive ownership.
-Report partial/interrupted runs honestly and resolve unknown state before retry.
-Preserve migration metadata and non-test reference rows. Public migrations
-require full prior validation of the same revisions/behavior on test_schema and
-separately authorized apply. Public test records require explicit Superuser
-approval for that scope; a DB role does not grant approval. Use resolved
-schemas/Alembic context, qualified DDL and existing manager/session conventions;
-no ad-hoc engines, runtime DDL or unsafe search-path assumptions.
+`model_types` row, an unregistered new row, or a revision the target branch
+lacks, is a leftover even when no test failed; diffing also proves nothing was
+left in a schema the run did not own. Never delete another active run's data —
+wait for exclusive ownership. Report partial/interrupted runs honestly and
+resolve unknown state before retry. Preserve migration metadata and non-test
+reference rows. Public migrations require full prior validation of the same
+revisions/behavior on test_schema and a separately authorized apply. After
+successful validation, the READY handoff must explicitly propose the public
+step — revisions validated, current public revision, exact upgrade command,
+downgrade/rollback note, tested SHA — and wait for that authorization; a green
+test_schema run preconditions the proposal, it never authorizes mutating
+`public`. Public test records require explicit Superuser approval for that
+scope; a DB role does not grant approval. Use resolved schemas/Alembic context,
+qualified DDL and existing manager/session conventions; no ad-hoc engines,
+runtime DDL or unsafe search-path assumptions.
 
 ## Migration numbering and parallel tasks
 
@@ -408,13 +433,15 @@ number is integration-order metadata, resolved once at merge, not negotiated.
    after A; it never polls for a number, and no agent allocates one it cannot
    see in `dev`.
 5. **Cycle evidence is earned once, at the landing graph.** Run upgrade, empty
-   downgrade, refused downgrade with data and single-head check on the task's
-   isolated schema against the chain that will merge. A renumber touching only
-   `revision`/`down_revision` needs only a fresh head check.
+   downgrade, refused downgrade with data and single-head check against the
+   chain that will merge: on the shared `test_schema` by default (downgrading
+   back to the dev head when the downgrade is proven non-destructive), or on a
+   named isolated exception schema only under [Database](#database). A renumber
+   touching only `revision`/`down_revision` needs only a fresh head check.
 6. **Public is not a second rehearsal.** [Database](#database) already requires
-   full validation on an isolated schema before any public apply; a green
-   isolated cycle is that validation — `public` is a separate authorized
-   deployment action.
+   full validation on `test_schema` before any public apply; a green cycle is
+   that validation — `public` is a separate authorized deployment action,
+   explicitly proposed in the READY handoff once validation passes.
 
 An allocation note under `docs/tasks/` matters only while the task is open; it
 records the placeholder and dependency, not a promised number. The

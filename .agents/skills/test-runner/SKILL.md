@@ -27,8 +27,11 @@ or add tests. Test authoring requires explicit assignment.
   already see, and do not run a broader suite than assigned.
 - Stop at ~1M input tokens or ~20 turns and report the exact blocker instead of
   continuing to explore.
-- Use an isolated schema, serialize shared test-schema use, and remove synthetic
-  records before reporting.
+- Use the shared `test_schema` by default (kept upgraded to the dev head; lag is
+  routine drift to upgrade under exclusive ownership, not a reason to spawn a new
+  schema) and serialize its use. An isolated schema is only the card's named
+  exception. Remove per-run synthetic records before reporting; registered
+  persistent fixtures stay as baseline.
 - Do not spawn a reviewer or implementer; a test run reports evidence only.
 
 ## Route
@@ -64,5 +67,6 @@ permission to bypass a guard.
 - Required DB/integration scenarios run on real PostgreSQL; a mocked or unit
   result never substitutes for them. Call mocked evidence mocked.
 - Never bypass ownership, revision or DB guards. Serialize shared test-schema use
-  and remove/verify all synthetic records after the run. No full suite without an
+  and remove/verify all per-run synthetic records after the run (registered
+  persistent fixtures remain baseline). No full suite without an
   owner request. Session cleanup is housekeeping and does not alter the verdict.

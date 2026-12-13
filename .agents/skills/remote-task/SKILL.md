@@ -90,7 +90,7 @@ boundaries replaced by explicit mocks. Hand every DB/integration scenario to the
 local runner: exact branch, SHA, commands, scenarios, listed under **Deferred
 scenarios** in the PR body. Never report a deferred scenario as passed, and call
 mocked evidence mocked. Require the local runner to record fresh dev/test-schema
-Alembic alignment (or the isolated schema's explicit baseline/task head), exact
+Alembic alignment (or a named isolated exception's explicit baseline/task head), exact
 revision, DB results and cleanup under the database safeguards. Unit/mock passes
 do not satisfy required DB scenarios.
 

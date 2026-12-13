@@ -35,6 +35,7 @@ from app.services.ai.scenario_schema import compile_scenario_output
 from app.services.collection.intent import COLLECTION_ERROR_TEXT, CollectionIntentError, parse_collection_intent
 from app.services.execution_plan_contracts import (
     MAX_BINDINGS,
+    MAX_STEPS,
     OPERATIONS,
     ExecutionPlan,
     ExecutionPlanError,
@@ -344,8 +345,8 @@ def _revision_display_text(value: Any, limit: int = 120) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _revision_collection_fields(definition: dict[str, Any]) -> dict[str, str]:
-    """Project only user-facing fields from the canonical social plan, not raw step parameters."""
+def _revision_collection_values(social: dict[str, Any]) -> dict[str, str]:
+    """Render bounded user-facing collection values from an authorized snapshot."""
 
     def block(value):
         return value if isinstance(value, dict) else {}
@@ -367,9 +368,6 @@ def _revision_collection_fields(definition: dict[str, Any]) -> dict[str, str]:
         except ValueError:
             return ""
 
-    social = block(block(definition.get("plan")).get("social_plan"))
-    if not social:
-        return {}
     collection = block(social.get("collection"))
     discovery = block(collection.get("discovery"))
     city = block(discovery.get("city"))
@@ -400,6 +398,36 @@ def _revision_collection_fields(definition: dict[str, Any]) -> dict[str, str]:
         "Число дней": number(window.get("days"), 365),
         "Лимит сбора": number(collection.get("limit"), 1000),
     }
+
+
+def _revision_collection_fields(definition: dict[str, Any]) -> dict[str, str]:
+    plan = definition.get("plan")
+    if not isinstance(plan, dict):
+        return {}
+    social = plan.get("social_plan")
+    if isinstance(social, dict) and social:
+        return _revision_collection_values(social)
+
+    steps = plan.get("steps")
+    reads = [
+        step
+        for step in (steps[:MAX_STEPS] if isinstance(steps, list) else ())
+        if isinstance(step, dict) and step.get("operation") in ("social.collect", "social.cached")
+    ]
+    fields = {}
+    for index, step in enumerate(reads, 1):
+        params = step.get("parameters")
+        if isinstance(params, dict):
+            # Typed reads get the window and limit from their parameter block.
+            social = {"window": params.get("window"), "collection": params.get("collection")}
+        else:
+            # Older reads use flat Step.window / Step.max_items. The worker's
+            # effective limit when max_items is unset is 100 (task_run_social).
+            limit = step.get("max_items")
+            social = {"window": step.get("window"), "collection": {"limit": 100 if limit is None else limit}}
+        for label, value in _revision_collection_values(social).items():
+            fields[f"Сбор {index} · {label}" if len(reads) > 1 else label] = value
+    return fields
 
 
 def _revision_source_ids(definition: dict[str, Any]) -> set[int]:
@@ -439,6 +467,8 @@ def revision_comparison(previous: int, prev_def: Any, curr_def: Any) -> dict[str
         old_value, new_value = old_fields.get(label, ""), new_fields.get(label, "")
         if old_value != new_value:
             changes.append({"label": label, "before": old_value or "—", "after": new_value or "—"})
+            if "параметры сбора" not in tags:
+                tags.append("параметры сбора")
     old_ids, new_ids = _revision_source_ids(prev_def), _revision_source_ids(curr_def)
     if old_ids != new_ids:
         changes.append(

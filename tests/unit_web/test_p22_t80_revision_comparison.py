@@ -138,3 +138,55 @@ def test_comparison_ignores_nested_or_unknown_values_and_caps_user_facing_text()
     assert [len(line) for line in comparison["changes"][0]["after"].splitlines()] == [120] * 5
     assert "SECRET" not in repr(comparison)
     assert "BOGUS_PROVIDER" not in repr(comparison)
+
+
+def test_comparison_supports_flat_legacy_collection_window_and_limit():
+    old, new = _definition("Same"), _definition("Same")
+    old["plan"]["steps"].insert(0, {"operation": "social.collect", "window": {"type": "rolling", "days": 7}})
+    new["plan"]["steps"].insert(
+        0,
+        {
+            "operation": "social.collect",
+            "window": {"type": "rolling", "days": 14},
+            "max_items": 40,
+            "bindings": ["PRIVATE_BINDING"],
+        },
+    )
+    comparison = revision_comparison(10, old, new)
+    assert "параметры сбора" in comparison["tags"]
+    assert comparison["changes"] == [
+        {"label": "Число дней", "before": "7", "after": "14"},
+        {"label": "Лимит сбора", "before": "100", "after": "40"},
+    ]
+    assert "PRIVATE_BINDING" not in repr(comparison)
+
+
+def test_comparison_projects_only_typed_social_read_parameters_without_social_plan():
+    old, new = _definition("Same"), _definition("Same")
+    for definition, city in ((old, "Уфа"), (new, "Омск")):
+        collection = _social_plan(
+            platform="vk",
+            sources=[123456],
+            comments=True,
+            engagement=["reposts"],
+            phrases=["Новости"],
+            match="any",
+            city=city,
+            end="2026-12-05",
+            limit=30,
+        )["collection"]
+        definition["plan"]["steps"].insert(
+            0,
+            {
+                "operation": "social.collect",
+                "parameters": {
+                    "window": {"type": "rolling", "days": 7},
+                    "collection": collection,
+                    "goal": "PRIVATE_STEP_GOAL",
+                },
+            },
+        )
+    comparison = revision_comparison(11, old, new)
+    assert comparison["changes"] == [{"label": "Город поиска (VK)", "before": "Уфа", "after": "Омск"}]
+    assert "777777" not in repr(comparison)
+    assert "PRIVATE_STEP_GOAL" not in repr(comparison)

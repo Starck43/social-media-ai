@@ -8,7 +8,7 @@
     <section class="ui-card file-catalog-intro">
         <div>
             <h2 class="file-catalog-detail-name">{{ file.name }}</h2>
-            <p>{{ 'Папка' if file.kind == 'dir' else 'Файл' }} на Яндекс.Диске · Облачный каталог</p>
+            <p>{{ 'Папка' if file.kind == 'dir' else 'Файл' }} в подключённом облаке · Облачный каталог</p>
         </div>
         <span class="file-catalog-tag" data-file-lifecycle="{{ file.get('lifecycle_state', 'present') }}">{% if file.get('lifecycle_state', 'present') == 'missing' %}Отсутствует на диске{% elif file.get('lifecycle_state', 'present') == 'stale' %}Устарело{% else %}Только метаданные{% endif %}</span>
     </section>

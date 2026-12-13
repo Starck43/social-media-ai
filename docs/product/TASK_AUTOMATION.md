@@ -45,7 +45,7 @@ Plain definitions, because the same words mean different things elsewhere in the
 | **contract** | Not a legal document and not an API token. It is the written rule set this card must obey — here: the shapes that are allowed (what a parameter may contain, which kinds may be bound) and the one function that decides whether a shape is valid. "The plan contract refuses a kind" = `ExecutionPlan` validation raises an error for it. |
 | **binding** | One "this task may read from *that* exactly" link: a named slot plus the authorized account/folder/community it points at. |
 | **capability** | One catalog entry saying "this provider supports this operation over this kind of resource, through this handler". It is the thing that must exist before a task can select a source. |
-| **sink** | Where the collected data lands. `CollectedItem` for social posts, `UnifiedMessage` for correspondence, nothing yet for disk or portal. |
+| **sink** | Where the collected data lands. `CollectedItem` for social posts, `UnifiedMessage` for correspondence, the file catalog for disk metadata. |
 | **typed parameter** | A setting with a name, a type and a range, checked before saving — as opposed to today's free-form JSON where any key is accepted silently. |
 | **publisher** | The command that saves a revision (preview → publish). It exists as a service today but no screen calls it. |
 
@@ -245,7 +245,7 @@ State per source on this revision:
 | Telegram session | session | `telegram.session.read` | social | yes | same | `CollectedItem` |
 | Telegram bot | bot token | `telegram.bot.read`, `handler=None` | social | refused | same | `CollectedItem` |
 | Mail.ru / Yandex / Gmail / custom | app password | `*.headers.read` | mail folder | yes | `mail.read_headers`, `mail.group_by_sender` | `UnifiedMessage` |
-| Yandex Disk / Mail.ru Cloud | OAuth / WebDAV | `*.folders.list` | disk folder | yes | **none** | **none** |
+| Yandex Disk / Mail.ru Cloud | OAuth / WebDAV | `*.folders.list` | disk folder | yes | `disk.list_folder` | File catalog metadata |
 | Bitrix24 | OAuth / webhook | **none** | — | — | **none** | none — CRM/messaging connector, client cards planned |
 | 1C | OData credentials | **none** | — | — | **none** | none |
 | Local gateway | mTLS fingerprint | `local_gateway.search`, handler `connector_gateway` | paired root | yes, behind two off-by-default flags | **none** | **none** |
@@ -257,11 +257,9 @@ not a schema change. **Bitrix24** stays a CRM/messaging connector: it is not a t
 its former read-time task projection was removed as a browsing surface, not automation. The
 `PORTAL` resource kind and its resolver branch stay for a future client-card capability.
 
-`Binding.selection()` and the database check `ck_task_binding_target_kind`
-(`app/models/planner/execution_plan.py`, `BINDING_TARGET_CHECK`) both admit only `social_source`
-and `mail_folder`. Making disk, portal or paired root bindable therefore needs, in this order: the
-kind in the check constraint, the kind in `Binding.selection()`, an `Operation`, a sink and a
-handler. That ordering is exactly the cost of adding a kind honestly.
+[P22-T28](../audit/p22/p22-t28.md) added disk folders to both `Binding.selection()`
+and the database binding constraint. The binding holds the connection and path.
+See the [disk example](#4-disk-folder) for the runtime contract.
 
 ## Worked examples
 
@@ -306,15 +304,15 @@ Each example states the editor steps, the typed parameters, the plan steps and t
 - Sink: `CollectedItem` write-ahead, then the analysis record.
 - Missing today: publisher (T24); the seven-parameter limit set stays where it is.
 
-### 4. Disk folder — the honest failure
+### 4. Disk folder
 
-- Steps the editor would show: account → path → what to do with the files → schedule.
-- Typed parameters could be declared (`{"operation":"disk.list_folder","path":"/client-docs"}`).
-- But: no `Operation` consumes `DISK_FOLDER`, there is no sink, and `Binding.selection()` refuses
-  the kind. The resolver would accept the account (`resolve_task_resource`, connection branch), so
-  the failure is *after* authorization — a task would publish, then fail at execution.
-- Conclusion: a disk task is not "almost working"; it needs an operation, a sink and a factory.
-  Adding it is separate work, deliberately not smuggled into T22.
+Bind the authorized connection and folder once. A `disk.list_folder` step takes
+`{"max_items":50}` (1–1000) and lists immediate children. Each page rechecks
+access and folder policy. The [worker](../../app/services/task_run_disk.py)
+updates catalog metadata and reports counts and partial coverage. Listing
+requires no scenario. A scenario cannot grant file access, open an original,
+or turn a metadata observation into a versioned copy. This describes the
+execution plan, without assuming a dedicated task editor for disk folders.
 
 ## `AgentTask` columns: what the canonical path already owns
 

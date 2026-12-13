@@ -1,0 +1,23 @@
+{% set yandex = card.platform == 'yandex_disk' %}
+{% set route = 'yandex-connections' if yandex else 'mailru-cloud-connections' %}
+{% for row in workspace_connection_rows|default([]) if row.provider_id|default('') == card.platform %}
+<article class="settings-connector-subcard mt-3"{% if yandex %} data-yandex-connection="{{ row.id }}"{% endif %}>
+    <h3 class="text-xs font-semibold">{{ row.label }}</h3>
+    <p class="mt-1.5 text-xs" role="status">{% if not row.is_active %}Отключено{% elif row.state|default("") == "verified" %}Доступ к папке проверен при подключении{% else %}Сохранено · доступ не проверен{% endif %}</p>
+    {% if row.is_active %}
+    <div class="settings-connector-actions mt-2.5">
+        <form method="post" action="/web/settings/{{ route }}/{{ row.id }}/browse">
+            <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf|default('') }}">
+            <button class="ui-control settings-connector-btn">Просмотреть папку</button>
+        </form>
+        {% if workspace_connection_write|default(false) %}
+        {% if yandex and file_catalog_enabled %}<a class="ui-control settings-connector-btn" href="/web/knowledge/folders/{{ row.id }}/permissions">Доступ к папкам</a>{% endif %}
+        <form method="post" action="/web/settings/{{ route }}/{{ row.id }}/disable">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="ui-control settings-connector-btn settings-connector-btn--danger">Отключить</button>
+        </form>
+        {% endif %}
+    </div>
+    {% endif %}
+</article>
+{% endfor %}

@@ -245,7 +245,7 @@
             {# ── connections ────────────────────────────────────────────────── #}
             {% elif tab == 'connections' %}
                 {% set ws_rows = workspace_connection_rows|default([]) %}
-                {% set ns_ws = namespace(mail_active=0, yandex_active=0, mailru_active=0) %}
+                {% set ns_ws = namespace(mail_active=0, yandex_active=0, yandex_verified=0, mailru_active=0) %}
                 {% for ws_row in ws_rows %}
                     {% if ws_row.is_active|default(false) %}
                         {% set ws_pid = ws_row.provider_id|default('') %}
@@ -253,6 +253,9 @@
                             {% set ns_ws.mail_active = ns_ws.mail_active + 1 %}
                         {% elif ws_pid == 'yandex_disk' %}
                             {% set ns_ws.yandex_active = ns_ws.yandex_active + 1 %}
+                            {% if ws_row.state|default('') == 'verified' %}
+                                {% set ns_ws.yandex_verified = ns_ws.yandex_verified + 1 %}
+                            {% endif %}
                         {% elif ws_pid == 'mailru_cloud' %}
                             {% set ns_ws.mailru_active = ns_ws.mailru_active + 1 %}
                         {% endif %}
@@ -292,7 +295,7 @@
                         {% set card_search = ((card.title|default('')) ~ ' ' ~ (card.purpose|default('')) ~ ' ' ~ card.platform ~ ' ' ~ card_details_proto ~ ' ' ~ card_details_url)|lower %}
                         {% set card_provider = card.provider|default(none) %}
                         {% set mail_active_count = ns_ws.mail_active if card.platform == 'email' else 0 %}
-                        {% set disk_active_count = ns_ws.yandex_active if card.platform == 'yandex_disk' else (ns_ws.mailru_active if card.platform == 'mailru_cloud' else 0) %}
+                        {% set disk_active_count = ns_ws.yandex_verified if card.platform == 'yandex_disk' else (ns_ws.mailru_active if card.platform == 'mailru_cloud' else 0) %}
                         {% set card_is_active = (card_plan_allowed and ((card.platform in ('vk', 'telegram') and card.status is defined and card.status and card.status.state|default('') in ('connected', 'renewable', 'renewal_unverified')) or mail_active_count > 0 or disk_active_count > 0)) %}
                         <section class="settings-connector-card ui-card flex flex-col {% if not card_plan_allowed %}settings-connector-card--gated{% elif card_is_active %}settings-connector-card--active{% endif %}"
                                  id="conn-ws-{{ card.platform }}"
@@ -343,8 +346,10 @@
                                                     <span class="settings-connector-pill settings-connector-pill--idle">Не подключён</span>
                                                 {% endif %}
                                             {% elif card.platform == 'yandex_disk' %}
-                                                {% if disk_active_count > 0 %}
+                                                {% if disk_active_count %}
                                                     <span class="settings-connector-pill settings-connector-pill--ok">Подключено · Пилот</span>
+                                                {% elif ns_ws.yandex_active %}
+                                                    <span class="settings-connector-pill settings-connector-pill--warn">Доступ не проверен · Пилот</span>
                                                 {% else %}
                                                     <span class="settings-connector-pill settings-connector-pill--warn">Пилот</span>
                                                 {% endif %}

@@ -60,6 +60,9 @@ class _FakeExecuteResult:
     def __init__(self, rows):
         self._rows = list(rows)
 
+    def all(self):
+        return list(self._rows)
+
     def scalars(self):
         return _FakeScalarResult(self._rows)
 
@@ -132,6 +135,13 @@ class _FakeInboxSession:
                 rows = [c for c in rows if c.id in {int(value) for value in ids}]
             return _FakeExecuteResult(rows)
 
+        if entity is UnifiedMessage and stmt.column_descriptions[0]["name"] == "channel":
+            rows = [s for s in self.stats if s.tenant_id == tenant_id]
+            if "contact_id" in eq and eq["contact_id"] is not None:
+                rows = [s for s in rows if s.contact_id == int(eq["contact_id"])]
+            rows.sort(key=lambda s: s.channel)
+            return _FakeExecuteResult(rows)
+
         if entity is UnifiedMessage:
             rows = [m for m in self.messages if m.tenant_id == tenant_id]
             if "id" in eq and eq["id"] is not None:
@@ -143,13 +153,6 @@ class _FakeInboxSession:
             if "is_hidden" in eq and eq["is_hidden"] is not None:
                 rows = [m for m in rows if bool(m.is_hidden) is bool(eq["is_hidden"])]
             rows.sort(key=lambda m: (m.sent_at, m.id))
-            return _FakeExecuteResult(rows)
-
-        if entity is ContactChannelStat:
-            rows = [s for s in self.stats if s.tenant_id == tenant_id]
-            if "contact_id" in eq and eq["contact_id"] is not None:
-                rows = [s for s in rows if s.contact_id == int(eq["contact_id"])]
-            rows.sort(key=lambda s: s.channel)
             return _FakeExecuteResult(rows)
 
         return _FakeExecuteResult([])

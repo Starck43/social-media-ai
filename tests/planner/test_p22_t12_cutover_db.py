@@ -3,14 +3,17 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.exc import DBAPIError
 
 from app.core.access_catalog import workspace_grants
+from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.models import AgentTask, Job
 from app.models.planner import LegacyTaskId, Task, TaskBackfillRecord
+from app.models.planner.task_decision import TaskDecision
+from app.models.scheduling.agent_task import agent_task_sources
 from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_service
 from app.services.planner.legacy_migration import compatibility_writer, legacy_backfill_service, project_legacy_task
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
@@ -153,3 +156,90 @@ async def test_cutover(workspace):
             ]
             assert jobs[0].run_at == due
         assert (await task_service.get(native.id)).title == "After switch"
+
+
+@pytest.mark.skipif(settings.DB_SCHEMA != "t12_drill", reason="requires disposable socket-only t12_drill")
+async def test_workspace_fence(workspace, vk_sources):
+    from scripts.rehearse_task_fence import freeze, reconcile, rehearsal_guard
+
+    tenant, other = (item.id for item in workspace.tenants)
+    async with async_session_maker() as db, db.begin():
+        rows = [
+            AgentTask(tenant_id=owner, name=name, cron_expr="0 8 * * *", job_type="collect")
+            for owner, name in [(tenant, "First"), (tenant, "Second"), (other, "Other")]
+        ]
+        db.add_all(rows)
+        await db.flush()
+        mirror = await compatibility_writer.agent(db, rows[0], owner_user_id=workspace.user.id)
+    with workspace.scope():
+        projection = await task_service.get(mirror.id)
+        pending = await task_service.create(CreateTask(title="Review", visibility="workspace"))
+    async with async_session_maker() as db, db.begin():
+        decision = TaskDecision(
+            tenant_id=tenant,
+            task_id=pending.id,
+            task_version=pending.version,
+            reviewer_id=workspace.other_user.id,
+            expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+            reason="Outstanding approval",
+        )
+        running = Job(
+            tenant_id=tenant,
+            agent_task_id=rows[1].id,
+            job_type="collect",
+            status="running",
+            run_at=datetime.now(timezone.utc),
+        )
+        db.add_all([decision, running])
+    async with rehearsal_guard(tenant) as tables:
+        assert {
+            "tasks",
+            "task_bindings",
+            "task_runs",
+            "jobs",
+            "tenant_users",
+            "task_decisions",
+            "agent_task_sources",
+        } <= tables
+        async with async_session_maker() as writer, writer.begin():
+            await writer.execute(update(AgentTask).filter_by(id=rows[1].id).values(name="In flight"))
+            with pytest.raises(DBAPIError) as busy:
+                async with async_session_maker() as operator, operator.begin():
+                    await freeze(operator, tenant)
+            assert busy.value.orig.sqlstate == "55P03"
+        async with async_session_maker() as operator, operator.begin():
+            await freeze(operator, tenant)
+
+        async def refused(statement, code="55P03"):
+            with pytest.raises(DBAPIError) as error:
+                async with async_session_maker() as writer, writer.begin():
+                    await writer.execute(statement)
+            assert error.value.orig.sqlstate == code
+
+        await refused(update(AgentTask).filter_by(id=rows[1].id).values(name="Late"))
+        await refused(delete(TaskDecision).filter_by(id=decision.id))
+        await refused(update(Job).filter_by(id=running.id).values(status="done"))
+        await refused(delete(AgentTask).filter_by(id=rows[1].id))
+        await refused(update(AgentTask).filter_by(id=rows[2].id).values(tenant_id=tenant), code="23514")
+        await refused(update(Task).filter_by(id=mirror.id).values(version=100))
+        await refused(insert(agent_task_sources).values(agent_task_id=rows[1].id, source_id=vk_sources[0]))
+        await refused(insert(Job).values(tenant_id=tenant, job_type="collect", run_at=datetime.now(timezone.utc)))
+        async with async_session_maker() as writer, writer.begin():
+            await writer.execute(update(AgentTask).filter_by(id=rows[2].id).values(name="Independent"))
+        with workspace.scope():
+            async with async_session_maker() as operator, operator.begin():
+                await reconcile(operator, tenant)
+                await _switch_fixture(operator, await operator.get(AgentTask, rows[0].id), projection)
+        await refused(update(AgentTask).filter_by(id=rows[0].id).values(name="Stale legacy"))
+        async with async_session_maker() as db:
+            assert (
+                (await db.get(AgentTask, rows[0].id)).name
+                == (await db.get(Task, mirror.id)).title_encrypted
+                == "Canonical"
+            )
+            assert (await db.get(AgentTask, rows[1].id)).name == "In flight"
+            assert (await db.get(AgentTask, rows[2].id)).name == "Independent"
+            assert (await db.get(Job, running.id)).status == "running"
+            review = await db.get(TaskDecision, decision.id)
+            assert review.outcome is None and review.task_version == (await db.get(Task, pending.id)).version
+            assert review.reviewer_id == workspace.other_user.id

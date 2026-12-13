@@ -18,6 +18,8 @@ from starlette.middleware.sessions import SessionMiddleware
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models import PersonalBillingAccount
+from app.services.planner.canonical_tasks import UpdateTask, task_service
+from app.services.task_execution_plans import execution_plan_service
 from app.services.workspace import task_hub
 from app.web.task_surface import router
 
@@ -116,13 +118,19 @@ async def test_hydrated_task_list_and_card_gate_delegate_by_scenario_only(
                 sc_created.text,
                 re.S,
             ).group(1)
+            selection = dict(
+                scenario_id=scenario_id,
+                pay_with_own_account="yes",
+                usernames="@101",
+                window_type="rolling",
+                rolling_days="7",
+            )
             sc_preview = await p22_t40_client.post(
                 "/web/tasks/new",
                 data=_social_form(
                     own,
                     title="Scenario DB task",
-                    scenario_id=scenario_id,
-                    pay_with_own_account="yes",
+                    **selection,
                 ),
             )
             assert sc_preview.status_code == 200
@@ -133,7 +141,7 @@ async def test_hydrated_task_list_and_card_gate_delegate_by_scenario_only(
             sc_pub = await p22_t40_client.post(
                 sc_editor,
                 data={
-                    **_social_form(own, scenario_id=scenario_id, pay_with_own_account="yes"),
+                    **_social_form(own, **selection),
                     "intent": "publish",
                     "expected_version": "1",
                     "confirmation": sc_token,
@@ -186,6 +194,38 @@ async def test_hydrated_task_list_and_card_gate_delegate_by_scenario_only(
             assert "Поручить агенту" not in sc_detail.text
             assert "Завершить задачу" in sc_detail.text
             assert "Удалить задачу" in sc_detail.text
+            # T12: a collapsed basic edit must not republish the automation or reset omitted fields.
+            before = await execution_plan_service.get_plan(sc_id)
+            steps = before["plan"]["steps"]
+            assert steps[1]["scenario_id"] == int(scenario_id)
+            assert steps[0]["parameters"]["window"]["days"] == 7
+            assert "brand" in str(steps[0]["parameters"]) and "feedback" in str(steps[0]["parameters"])
+            assert before["plan"]["bindings"][0]["resource_id"] == own
+            original = await task_service.get(sc_id)
+            seeded = await task_service.update(
+                sc_id,
+                UpdateTask(
+                    scope="occurrence", expected_version=original.version, description="Preserve me", priority="high"
+                ),
+            )
+            opened = await p22_t40_client.get(f"/web/tasks/{sc_id}?edit=1&embedded=1")
+            assert opened.status_code == 200 and "Brand Pulse" in opened.text
+            saved = await p22_t40_client.post(
+                f"/web/tasks/{sc_id}/edit",
+                data={
+                    "_csrf": "test-form-token",
+                    "expected_version": str(seeded.version),
+                    "title": "Only the title changed",
+                    "embedded": "1",
+                },
+            )
+            assert saved.status_code == 303 and "embedded=1" in saved.headers["location"]
+            reopened = await p22_t40_client.get(saved.headers["location"])
+            assert reopened.status_code == 200 and "Only the title changed" in reopened.text
+            after = await task_service.get(sc_id)
+            assert (after.title, after.description, after.priority) == ("Only the title changed", "Preserve me", "high")
+            assert await execution_plan_service.get_plan(sc_id) == before
+            assert (await task_hub.card(sc_id))["task"]["trigger"] == sc_card["task"]["trigger"]
     finally:
         async with async_session_maker() as session, session.begin():
             await session.execute(

@@ -27,17 +27,8 @@ pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
-@pytest.mark.xfail(
-    reason=(
-        "Pre-existing breakage outside T08: the agent compatibility writer mirrors "
-        "`series_id: None`, while `TaskOut.series_id` is a required int, so "
-        "PlannerService.project raises ValidationError for the agent-mapped row. Belongs to "
-        "the legacy-retirement task; the role envelope itself is covered by "
-        "tests/unit_web/test_p22_t08_legacy_roles.py."
-    ),
-    strict=True,
-)
-async def test_colliding_legacy_routes_respect_role_envelopes(workspace):
+@pytest.mark.parametrize("prefix", ["", "/web"])
+async def test_colliding_legacy_routes_respect_role_envelopes(workspace, prefix):
     tenant = workspace.tenants[0]
     with workspace.scope():
         async with async_session_maker() as session, session.begin():
@@ -73,10 +64,10 @@ async def test_colliding_legacy_routes_respect_role_envelopes(workspace):
     actor = await User.objects.prefetch_related("role.permissions").get(id=workspace.user.id)
     memberships = await tenant_users.web_memberships(actor.id)
     app = FastAPI()
-    app.add_middleware(SessionMiddleware, secret_key="legacy-role-test-session")
     app.mount("/static", StaticFiles(directory="app/static"), name="static")
-    for router in (planner_router, agent_router, hub_router):
-        app.include_router(router, prefix="/app")
+    for router in (planner_router, hub_router, agent_router):
+        app.include_router(router)
+        app.include_router(router, prefix="/web")
     app.state.csrf_manager = SimpleNamespace(generate_token=lambda: "legacy-role-test-token")
 
     envelopes = {
@@ -102,10 +93,11 @@ async def test_colliding_legacy_routes_respect_role_envelopes(workspace):
                 return render_section_denied(request, denied)
             return await call_next(request)
 
-    planner_legacy_url = f"/planner/{planner_row.id}/edit"
-    agent_legacy_url = f"/tasks/{planner_row.id}"
-    planner_card = f"/tasks/{planner_target.id}"
-    agent_card = f"/tasks/{agent_target.id}"
+    app.add_middleware(SessionMiddleware, secret_key="legacy-role-test-session")
+    planner_legacy_url = f"{prefix}/planner/{planner_row.id}/edit"
+    agent_legacy_url = f"{prefix}/tasks/{planner_row.id}/edit"
+    planner_card = f"/web/tasks/{planner_target.id}"
+    agent_card = f"/web/tasks/{agent_target.id}"
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://legacy.test") as client:
         both = {"X-Test-Envelope": "both"}
@@ -114,8 +106,8 @@ async def test_colliding_legacy_routes_respect_role_envelopes(workspace):
         assert planner_redirect.headers["location"] == f"{planner_card}?edit=1#task-editor-summary"
         agent_redirect = await client.get(agent_legacy_url, headers=both)
         assert agent_redirect.status_code == 302
-        assert agent_redirect.headers["location"] == agent_card
-        agent_edit = await client.get(f"{agent_legacy_url}/edit", headers=both)
+        assert agent_redirect.headers["location"] == f"{agent_card}?edit=1#task-editor-summary"
+        agent_edit = await client.get(f"{prefix}/tasks/?task_id={planner_row.id}", headers=both)
         assert agent_edit.status_code == 302
         assert agent_edit.headers["location"] == f"{agent_card}?edit=1#task-editor-summary"
         rendered_agent = await client.get(agent_card, headers=both)
@@ -128,11 +120,15 @@ async def test_colliding_legacy_routes_respect_role_envelopes(workspace):
         denied_agent = await client.get(agent_legacy_url, headers=planner_only)
         assert denied_agent.status_code == 403 and "Legacy agent fixture" not in denied_agent.text
 
+        denied_mirror = await client.get(agent_card, headers=planner_only)
+        assert denied_mirror.status_code == 403 and "Legacy agent fixture" not in denied_mirror.text
+
         agent_only = {"X-Test-Envelope": "agent-only"}
         denied_planner = await client.get(planner_legacy_url, headers=agent_only)
         assert denied_planner.status_code == 403 and "Legacy planner fixture" not in denied_planner.text
         canonical = await client.get(agent_card, headers=agent_only)
         assert canonical.status_code == 403 and "Legacy agent fixture" not in canonical.text
         legacy = await client.get(agent_legacy_url, headers=agent_only)
-        assert legacy.status_code == 200 and "Legacy agent fixture" in legacy.text
-        assert "location" not in legacy.headers
+        # No canonical permission: preserve the existing list fallback without a mapped ID.
+        assert legacy.status_code == 303 and legacy.headers["location"] == "/web/tasks"
+        assert "Legacy agent fixture" not in legacy.text

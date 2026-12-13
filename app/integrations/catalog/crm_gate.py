@@ -10,3 +10,35 @@ def creatable_task_types(connected_provider_ids) -> tuple[str, ...]:
     """Scenario task types offered in creation; `crm` needs at least one usable CRM connection."""
     has_crm = any(str(p or "").strip().lower() in CRM_PROVIDERS for p in connected_provider_ids or ())
     return tuple(v for v in ScenarioTaskType.values() if v != ScenarioTaskType.CRM.value or has_crm)
+
+
+async def connected_provider_ids(tenant_id: int | None, actor_id: int | None) -> list[str]:
+    """Provider ids of the actor's active, verified workspace connections (fail closed on missing identity)."""
+    if not isinstance(tenant_id, int) or not isinstance(actor_id, int):
+        return []
+    from sqlalchemy import select
+
+    from app.core.database import async_session_maker
+    from app.models.integrations.connection import WorkspaceConnection
+
+    async with async_session_maker() as session:
+        rows = await session.execute(
+            select(WorkspaceConnection.provider_id).where(
+                WorkspaceConnection.tenant_id == tenant_id,
+                WorkspaceConnection.owner_user_id == actor_id,
+                WorkspaceConnection.is_active.is_(True),
+                WorkspaceConnection.state == "verified",
+                WorkspaceConnection.provider_id.in_(sorted(CRM_PROVIDERS)),
+            )
+        )
+        return [row[0] for row in rows]
+
+
+CRM_CONNECTOR_REQUIRED = "Тип «CRM и клиенты» доступен только при подключённой и проверенной CRM (Битрикс24)"
+
+
+def ensure_task_type_creatable(task_type: str | None, allowed: tuple[str, ...] | None) -> None:
+    """Raise ValueError when `task_type` is `crm` but the connector gate (`allowed`) does not offer it."""
+    if allowed is not None and str(task_type or "").strip().lower() == ScenarioTaskType.CRM.value:
+        if ScenarioTaskType.CRM.value not in allowed:
+            raise ValueError(CRM_CONNECTOR_REQUIRED)

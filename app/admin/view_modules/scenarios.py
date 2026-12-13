@@ -27,6 +27,21 @@ from ._shared import (
 logger = logging.getLogger(__name__)
 
 
+def _admin_task_type_choices():
+    """`crm` is connector-gated (P22-T75); the admin form never offers it for new values."""
+    return [c for c in ScenarioTaskType.choices() if c[0] != ScenarioTaskType.CRM.value]
+
+
+def _crm_only_if_existing(form, field):
+    """Reject switching a row to `crm` from the admin; an already-crm row keeps its value."""
+    from wtforms import ValidationError
+
+    if field.data == ScenarioTaskType.CRM.value and getattr(field, "object_data", None) != field.data:
+        from app.integrations.catalog.crm_gate import CRM_CONNECTOR_REQUIRED
+
+        raise ValidationError(CRM_CONNECTOR_REQUIRED)
+
+
 class AgentScenarioAdmin(BaseAdmin, model=AgentScenario):
     name = "Сценарий"
     name_plural = "Сценарии"
@@ -87,9 +102,9 @@ class AgentScenarioAdmin(BaseAdmin, model=AgentScenario):
         "task_type": {
             "label": "Тип задачи",
             "description": "Выбирается один раз при создании сценария и не может быть изменён позже",
-            "choices": ScenarioTaskType.choices(),
+            "choices": _admin_task_type_choices(),
             "coerce": str,
-            "validators": [validators.AnyOf(list(ScenarioTaskType.values()))],
+            "validators": [validators.AnyOf(list(ScenarioTaskType.values())), _crm_only_if_existing],
         },
         "thinking_effort": {
             "label": "Глубина размышлений",
@@ -507,9 +522,9 @@ class ScenarioTemplateAdmin(BaseAdmin, model=ScenarioTemplate):
         "task_type": {
             "label": "Тип задачи",
             "description": "Выбирается один раз при создании шаблона и фиксируется после сохранения",
-            "choices": ScenarioTaskType.choices(),
+            "choices": _admin_task_type_choices(),
             "coerce": str,
-            "validators": [validators.AnyOf(list(ScenarioTaskType.values()))],
+            "validators": [validators.AnyOf(list(ScenarioTaskType.values())), _crm_only_if_existing],
         },
         "thinking_effort": {
             "label": "Глубина размышлений",

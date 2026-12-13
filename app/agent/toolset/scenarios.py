@@ -67,6 +67,17 @@ def _full(scenario: Any) -> dict[str, Any]:
     }
 
 
+async def _creatable_for_actor() -> tuple[str, ...]:
+    """Task types the acting user may set: `crm` needs a verified CRM connection of the actor."""
+    from app.core.permissions import get_current_user
+    from app.core.tenant_context import current_tenant_id
+    from app.integrations.catalog.crm_gate import connected_provider_ids, creatable_task_types
+
+    user = get_current_user()
+    providers = await connected_provider_ids(current_tenant_id(), getattr(user, "id", None))
+    return creatable_task_types(providers)
+
+
 def _validate(changes: dict[str, Any]) -> dict[str, Any]:
     """Check enum values in a change set, raising on anything unknown."""
     from app.services.ai.scenario_builder import ScenarioBuilder
@@ -625,6 +636,7 @@ async def scenario_create(
     summary_prompt: Optional[str] = None,
     media_overrides: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
+    from app.integrations.catalog.crm_gate import ensure_task_type_creatable
     from app.services.ai.scenario import PlanLimitError, scenario_service
     from app.services.ai.scenario_builder import ScenarioBuilder
     from app.services.ai.scenario_prompt_composer import compose_scenario_prompt
@@ -658,6 +670,7 @@ async def scenario_create(
                 draft.text_llm_model_id = llm_model_id
         else:
             draft = _draft_from_fields(overrides)
+        ensure_task_type_creatable(draft.task_type, await _creatable_for_actor())
     except ValueError as e:
         return {"error": str(e)}
 
@@ -894,6 +907,7 @@ async def scenario_update(id: int, changes: dict[str, Any]) -> dict[str, Any]:
     },
 )
 async def scenario_clone(source_id: int, new_name: str, changes: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    from app.integrations.catalog.crm_gate import ensure_task_type_creatable
     from app.models import AgentScenario
     from app.services.ai.scenario import PlanLimitError, scenario_service
     from app.services.ai.scenario_builder import ScenarioBuilder
@@ -917,6 +931,10 @@ async def scenario_clone(source_id: int, new_name: str, changes: Optional[dict[s
     requested_model_id = checked.pop("llm_model_id", None)
     for field, value in checked.items():
         setattr(draft, field, value)
+    try:
+        ensure_task_type_creatable(draft.task_type, await _creatable_for_actor())
+    except ValueError as e:
+        return {"error": str(e)}
     draft.name = new_name.strip()[:255]
     draft.is_default = False
     if draft.task_type != "social":

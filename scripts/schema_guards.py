@@ -36,6 +36,20 @@ from dataclasses import dataclass
 # Every ``{s}`` is the target schema, quoted once at render time. It appears
 # only in table references: NEW/OLD rows and keywords are never qualified.
 GUARD_FUNCTIONS: dict[str, str] = {
+    "fence_maintenance_schedule": """BEGIN
+            IF TG_TABLE_NAME = 'agent_tasks' THEN
+                IF EXISTS (SELECT FROM {s}.maintenance_schedules WHERE legacy_id = OLD.id)
+                    AND EXISTS (SELECT FROM {s}.tenants WHERE id = OLD.tenant_id) THEN
+                    RAISE EXCEPTION 'maintenance owns this schedule' USING ERRCODE = '23514';
+                END IF;
+                IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+            ELSIF NEW.agent_task_id IS NOT NULL AND NEW.status IN ('pending', 'running') THEN
+                IF EXISTS (SELECT FROM {s}.maintenance_schedules WHERE legacy_id = NEW.agent_task_id) THEN
+                    RAISE EXCEPTION 'maintenance owns this schedule' USING ERRCODE = '23514';
+                END IF;
+            END IF;
+            RETURN NEW;
+        END;""",
     # 0154 - metadata bootstrap must retain the accepted immutable tariff history.
     "service_plan_policy_immutable": (
         " BEGIN RAISE EXCEPTION 'Service plan policy versions are immutable; insert a new version'; END "
@@ -700,6 +714,21 @@ def _immutable_guards() -> list[GuardTrigger]:
 
 
 GUARD_TRIGGERS: tuple[GuardTrigger, ...] = (
+    GuardTrigger(
+        "agent_tasks",
+        "maintenance_legacy_fence",
+        "fence_maintenance_schedule",
+        ("UPDATE", "DELETE"),
+        required_tables=("maintenance_schedules",),
+    ),
+    GuardTrigger(
+        "jobs",
+        "maintenance_admission_fence",
+        "fence_maintenance_schedule",
+        ("INSERT", "UPDATE"),
+        columns=("agent_task_id", "status"),
+        required_tables=("maintenance_schedules",),
+    ),
     GuardTrigger(
         "service_plan_policies", "service_plan_policy_immutable", "service_plan_policy_immutable", ("UPDATE", "DELETE")
     ),

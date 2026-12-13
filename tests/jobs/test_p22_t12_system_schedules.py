@@ -82,7 +82,7 @@ async def test_handoff_serializes_bootstrap_stale_writer_replay_and_recovery(dri
 
         with pytest.raises(PermissionError):
             await tick_maintenance(foreign, NOW, ZONE)
-        ticks = await asyncio.gather(*(tick_tenant(tenant, NOW, ZONE) for _ in range(2)))
+        ticks = await asyncio.gather(*(tick_maintenance(tenant, NOW, ZONE) for _ in range(2)))
         assert sum(t["enqueued"] for t in ticks) == 1
         expected = next_run_at(DEFAULT_TASKS["planner-events-daily"][0], ZONE, after=NOW)
         async with async_session_maker() as db:
@@ -112,18 +112,22 @@ async def test_handoff_serializes_bootstrap_stale_writer_replay_and_recovery(dri
 
 @pytest.mark.parametrize("name", sorted(set(DEFAULT_TASKS) - {"hourly-collect", "daily-analyze"}))
 async def test_system_definition_preserves_paused_and_due_state(drill, workspace, name):
+    from app.tasks.maintenance import tick_maintenance
+
     tenant = workspace.tenants[0].id
     with workspace.scope():
         task = await _seed(tenant, name, is_active=False)
         await _move(tenant, task)
         assert (await tick_tenant(tenant, NOW, ZONE))["enqueued"] == 0
+        assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 0
         await _move(tenant, task, rollback=True)
         async with async_session_maker() as db, db.begin():
             row = await db.get(AgentTask, task)
             assert not row.is_active and row.next_run_at == NOW
             row.is_active = True
         await _move(tenant, task)
-        assert (await tick_tenant(tenant, NOW, ZONE))["enqueued"] == 1
+        assert (await tick_tenant(tenant, NOW, ZONE))["enqueued"] == 0
+        assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 1
         async with async_session_maker() as db:
             job = (await db.scalars(select(Job).where(Job.tenant_id == tenant))).one()
             cron, kind, payload = DEFAULT_TASKS[name]

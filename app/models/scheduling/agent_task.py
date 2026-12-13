@@ -141,3 +141,20 @@ class AgentTask(Base, TenantScopedMixin, TimestampMixin):
 
     def __str__(self) -> str:
         return f"{self.name} ({self.cron_expr})"
+
+
+class MaintenanceSchedule(Base, TenantScopedMixin):
+    """Private poller state. The original ID correlates the retained alias and audit receipts."""
+
+    __tablename__ = "maintenance_schedules"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_maintenance_workspace_name"),
+        {"schema": settings.DB_SCHEMA},
+    )
+    legacy_id: Mapped[int] = Column(Integer, primary_key=True, autoincrement=False)
+    name: Mapped[str] = Column(String(100), nullable=False)
+    definition_hash: Mapped[str] = Column(String(64), nullable=False)
+    enabled: Mapped[bool] = Column(Boolean, nullable=False)
+    next_run_at: Mapped[datetime] = Column(DateTime(timezone=True), nullable=False)
+    last_run_at: Mapped[datetime | None] = Column(DateTime(timezone=True))
+    last_job_id: Mapped[int | None] = Column(Integer)

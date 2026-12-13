@@ -120,6 +120,8 @@ def on_version_apply(
         "p12t12_s1_lifecycle",
         # VK metadata changes only existing channel checks.
         "0174",
+        # Private maintenance cursors confer no generic model grants.
+        "0175",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

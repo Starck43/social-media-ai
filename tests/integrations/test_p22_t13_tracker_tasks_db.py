@@ -99,7 +99,7 @@ async def test_real_ledger_and_private_task_with_reference_only(workspace, monke
         assert await linked_messages(gateway, installed, ref) == [message]
         async with async_session_maker() as session:
             task = await session.get(Task, task_id)
-            assert task.title == "Personal follow-up" and task.visibility == "private"
+            assert task.title_encrypted == "Personal follow-up" and task.visibility == "private"
             keys = set(
                 await session.scalars(select(SourceObject.external_id).where(SourceObject.connection_id == slack_id))
             )

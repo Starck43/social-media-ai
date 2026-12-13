@@ -80,8 +80,12 @@ async def test_history_refuses_untrusted_or_incomplete_pages(provider, fault):
     if fault == "newer":
         page["items"][0]["id"] = 43
     end = datetime.now(timezone.utc)
+
+    async def recheck():
+        assert calls and calls[-1][0] in ("users.get", "messages.getConversations")
+
     with pytest.raises(VKHistoryUnavailable) as error:
-        await fetch_history("only-this-token", 91, start=end - timedelta(days=1), end=end, limit=1000)
+        await fetch_history("only-this-token", 91, start=end - timedelta(days=1), end=end, limit=1000, recheck=recheck)
     assert "private body" not in str(error.value) and "only-this-token" not in str(error.value)
     assert calls[0] == ("users.get", {})
     if fault == "identity":

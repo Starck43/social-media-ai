@@ -57,13 +57,15 @@ async def _identity(client, token, account):
         raise VKHistoryUnavailable("vk_history_identity")
 
 
-async def probe_history(token, account):
+async def probe_history(token, account, *, recheck):
     """Check history on the caller's own dialog before requesting a single conversation."""
     async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
         await _identity(client, token, account)
+        await recheck()
         _, items = _page(await _call(client, token, "messages.getHistory", peer_id=account, count=1), 1)
         if items:
             _require(_number(items[0].get("peer_id")) == account)
+        await recheck()
         _page(await _call(client, token, "messages.getConversations", count=1, filter="all"), 1)
 
 
@@ -74,7 +76,7 @@ def _sent(item, peer):
     return datetime.fromtimestamp(stamp, timezone.utc)
 
 
-async def fetch_history(token, account, *, start, end, limit):
+async def fetch_history(token, account, *, start, end, limit, recheck):
     """Read one bounded account window. Refuse truncation, changed heads and duplicate peers."""
     _require(0 < limit <= MAX_VK_HISTORY_ITEMS)
     rows = []
@@ -82,6 +84,7 @@ async def fetch_history(token, account, *, start, end, limit):
     budget = _MAX_REQUESTS - 2
     async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
         await _identity(client, token, account)
+        await recheck()
         count, dialogs = _page(
             await _call(client, token, "messages.getConversations", count=_PAGE, filter="all"), _PAGE
         )
@@ -99,6 +102,7 @@ async def fetch_history(token, account, *, start, end, limit):
             _require(budget > 0)
             budget -= 1
             await asyncio.sleep(0.35)
+            await recheck()
             total, items = _page(
                 await _call(client, token, "messages.getHistory", peer_id=peer, count=_PAGE, rev=0), _PAGE
             )

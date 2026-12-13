@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.tenant_context import is_bypass
 from app.integrations.catalog import CATALOG_VERSION
+from app.integrations.catalog.task_capabilities import connector_product_capabilities
 from app.models import Tenant, WorkspaceConnection
 from app.models.identity.user_credential import UserCredential
 from app.models.managers.unified_message_manager import require_message_permission
@@ -30,7 +31,7 @@ async def _access(session, tenant_id, actor_id):
     except PermissionError:
         raise VKHistoryUnavailable("vk_history_actor_unavailable") from None
     tenant = await session.get(Tenant, tenant_id, populate_existing=True)
-    if not decide(tenant, ("connector.vk.read",)).allowed:
+    if not decide(tenant, connector_product_capabilities("vk")).allowed:
         raise VKHistoryUnavailable("vk_history_plan")
 
 
@@ -110,18 +111,56 @@ def _connections(tenant_id, actor_id):
     )
 
 
-async def check_history(tenant_id, actor_id):
-    """Probe the actor's current token. Never persist provider responses or issue a grant."""
-    row, token, account = await _personal(tenant_id, actor_id)
-    await probe_history(token, account)
-    return row.id, row.updated_at, account
+def _state(rows):
+    return {row.id: (row.updated_at, row.is_active, row.state, vk_history_grant(row)) for row in rows}
+
+
+async def _recheck(tenant_id, actor_id, credential, expected):
+    """No connection locks across HTTP. Revalidate before each private request."""
+    async with async_session_maker() as session:
+        await _access(session, tenant_id, actor_id)
+        current = await _current(session, actor_id)
+        if (
+            current.id != credential.id
+            or current.updated_at != credential.updated_at
+            or (current.expires_at and current.expires_at <= datetime.now(timezone.utc))
+        ):
+            raise VKHistoryUnavailable("vk_history_reauth")
+        if _state(await session.scalars(_connections(tenant_id, actor_id))) != expected:
+            raise VKHistoryUnavailable("vk_history_grant_unavailable")
 
 
 async def enable_history(tenant_id, actor_id):
-    credential_id, updated, account = await check_history(tenant_id, actor_id)
+    async with async_session_maker() as session:
+        await _access(session, tenant_id, actor_id)
+        previous = _state(await session.scalars(_connections(tenant_id, actor_id)))
+    credential, token, account = await _personal(tenant_id, actor_id)
+
+    async def recheck():
+        await _recheck(tenant_id, actor_id, credential, previous)
+
+    try:
+        await probe_history(token, account, recheck=recheck)
+    except VKHistoryUnavailable as exc:
+        if str(exc).startswith("vk_history_denied_"):
+            async with async_session_maker() as session, session.begin():
+                await _access(session, tenant_id, actor_id)
+                for existing in await session.scalars(_connections(tenant_id, actor_id).with_for_update()):
+                    if (
+                        existing.account_key == str(account)
+                        and existing.is_active
+                        and _state([existing]).items() <= previous.items()
+                    ):
+                        existing.state = "reauth"
+        raise
     async with user_credentials.locked_vk_token(user_id=actor_id) as (session, row):
         await _access(session, tenant_id, actor_id)
-        if row is None or row.id != credential_id or row.updated_at != updated or _credentials(row) != account:
+        if (
+            row is None
+            or row.id != credential.id
+            or row.updated_at != credential.updated_at
+            or _credentials(row) != account
+        ):
             raise VKHistoryUnavailable("vk_history_reauth")
         # A local instance may still be on the pre-VK schema.
         checks = await session.scalar(
@@ -134,9 +173,13 @@ async def enable_history(tenant_id, actor_id):
         if checks != 3:
             raise VKHistoryUnavailable("vk_history_schema")
         epoch = row.meta.get("history_epoch") or str(uuid4())
-        row.meta = {**row.meta, "history_epoch": epoch}
+        if "history_epoch" not in row.meta:
+            row.meta = {**row.meta, "history_epoch": epoch}
         connection = None
-        for existing in await session.scalars(_connections(tenant_id, actor_id).with_for_update()):
+        connections = list(await session.scalars(_connections(tenant_id, actor_id).with_for_update()))
+        if _state(connections) != previous:
+            raise VKHistoryUnavailable("vk_history_grant_unavailable")
+        for existing in connections:
             if existing.account_key == str(account):
                 connection = existing
             else:
@@ -202,11 +245,20 @@ async def read_personal(session, *, tenant_id, actor_id, connection_id, grant_id
     ):
         raise VKHistoryUnavailable("vk_history_grant_unavailable")
     binding = connection.config["vk_history"]
+    previous = _state(await session.scalars(_connections(tenant_id, actor_id)))
     row, token, account = await _personal(tenant_id, actor_id, binding)
-    result = await fetch_history(token, account, start=start, end=end, limit=limit)
+
+    async def recheck():
+        await _recheck(tenant_id, actor_id, row, previous)
+
+    result = await fetch_history(token, account, start=start, end=end, limit=limit, recheck=recheck)
     await _access(session, tenant_id, actor_id)
     current = await _current(session, actor_id, lock=True)
-    if _credentials(current, binding) != account or current.updated_at != row.updated_at:
+    if (
+        _credentials(current, binding) != account
+        or current.updated_at != row.updated_at
+        or (current.expires_at and current.expires_at <= datetime.now(timezone.utc))
+    ):
         raise VKHistoryUnavailable("vk_history_reauth")
     # ingest_vk_history locks and rechecks the workspace grant before any persistence.
     return result

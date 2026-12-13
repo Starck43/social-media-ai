@@ -11,6 +11,7 @@ from uuid import UUID
 from sqlalchemy import String, cast, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 
+from app.models.identity.user_credential import UserCredential
 from app.models.integrations.connection import WorkspaceConnection
 
 VK_HISTORY_METHOD = "history_metadata"
@@ -89,8 +90,6 @@ def vk_history_grant(connection) -> str | None:
 def vk_history_row_scope(record_key, prefix):
     """Match saved metadata only to the same live read grant."""
     grant = cast(WorkspaceConnection.config, JSONB)["vk_history"]
-    from app.models.identity.user_credential import UserCredential
-
     grant_id = grant["grant_id"].astext
     meta = cast(UserCredential.meta, JSONB)
     authorized = exists(

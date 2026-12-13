@@ -57,6 +57,11 @@ CAPABILITIES = MappingProxyType(
         "bitrix24.deals.get": _crm_read(),
         "bitrix24.external_tasks.list": _crm_read(),
         "bitrix24.external_tasks.get": _crm_read(),
+        # No runtime handler or product entitlement. Only the command registry owns the
+        # default-off release and KILL_EXTERNAL_TASK_TRANSITION switch; never a read grant.
+        "external_task.transition.v1": Capability(
+            "bitrix24", ResourceKind.CRM, None, direction=Direction.WRITE, pin_kind=PinKind.CONNECTION
+        ),
         "mailru_mail.headers.read": Capability("mailru_mail", ResourceKind.MAIL_FOLDER, "imap_sync", "app_password"),
         "yandex_mail.headers.read": Capability("yandex_mail", ResourceKind.MAIL_FOLDER, "imap_sync", "app_password"),
         "gmail.headers.read": Capability("gmail", ResourceKind.MAIL_FOLDER, "imap_sync", "app_password"),

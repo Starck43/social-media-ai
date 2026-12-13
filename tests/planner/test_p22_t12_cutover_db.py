@@ -48,7 +48,12 @@ async def test_cutover(workspace):
                     )
                 )
             run = await legacy_backfill_service.start(db, tenant_id=tenant)
-        assert (await project_legacy_task(tenant, "agent", agent.id)).title == "Original"
+        projected = await project_legacy_task(tenant, "agent", agent.id)
+        assert projected.title == "Original" and projected.series_id == mirror.id
+        # Simulate a pre-fix mirror. Replay must repair it without changing its ID.
+        async with async_session_maker() as db, db.begin():
+            existing = await db.get(Task, mirror.id)
+            existing.series_id = None
 
         # Independent transaction after the watermark, before replay.
         async with async_session_maker() as writer, writer.begin():
@@ -72,7 +77,8 @@ async def test_cutover(workspace):
             assert record.access_fingerprint and record.access_fingerprint == alias.access_fingerprint
             assert alias.details["cron_expr"] == agent.cron_expr and alias.details["next_run_at"] == due.isoformat()
 
-        assert (await project_legacy_task(tenant, "agent", agent.id)).title == "Renamed"
+        caught_up = await project_legacy_task(tenant, "agent", agent.id)
+        assert caught_up.title == "Renamed" and caught_up.series_id == mirror.id
         with permission_scope(workspace.other_user, member_grants=workspace_grants("viewer")):
             with pytest.raises(PlannerUnavailable):
                 await task_service.get(native.id)
@@ -82,16 +88,35 @@ async def test_cutover(workspace):
         # Lock only the fixture schedule. A second connection must fail immediately.
         lock = select(AgentTask).filter_by(tenant_id=tenant, id=agent.id).with_for_update(nowait=True)
         async with async_session_maker() as db, db.begin():
-            assert await db.scalar(lock)
+            locked = await db.scalar(lock)
+            assert locked.name == caught_up.title
             with pytest.raises(DBAPIError) as conflict:
                 async with async_session_maker() as writer, writer.begin():
                     await writer.scalar(lock)
             assert conflict.value.orig.sqlstate == "55P03"
+            # Roll back a trial switch before allowing the first canonical commit.
+            trial = await db.begin_nested()
+            edit = UpdateTask(expected_version=caught_up.version, scope="occurrence", title="Canonical")
+            changed = await task_service.update(mirror.id, edit, session=db)
+            locked.name = changed.title
+            await db.flush()
+            await trial.rollback()
+            await db.refresh(locked)
+            assert locked.name == (await task_service.get(mirror.id, session=db)).title == "Renamed"
+            # During this drill the canonical writer owns the title and mirrors it atomically.
+            changed = await task_service.update(mirror.id, edit, session=db)
+            locked.name = changed.title
+            await db.flush()
+            await compatibility_writer.refresh_agent(db, locked)
             committed = await task_service.update(
                 native.id,
                 UpdateTask(expected_version=native.version, scope="occurrence", title="After switch"),
                 session=db,
             )
+        async with async_session_maker() as db:
+            legacy = await db.get(AgentTask, agent.id)
+            assert legacy.name == (await project_legacy_task(tenant, "agent", agent.id)).title == "Canonical"
+            assert legacy.next_run_at == due and legacy.cron_expr == agent.cron_expr
         # Rebuild from the independent command result after losing the title.
         async with async_session_maker() as db, db.begin():
             row = await db.get(Task, native.id)

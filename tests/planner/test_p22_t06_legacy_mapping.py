@@ -123,7 +123,7 @@ def test_conflict_error_is_distinct_from_invalid_reference():
 @pytest.mark.asyncio
 async def test_first_attachment_preserves_the_planner_title(monkeypatch):
     """An attached schedule must not rename the human work it joins."""
-    task = SimpleNamespace(id=91, owner_user_id=23, title_encrypted="Human work", version=4)
+    task = SimpleNamespace(id=91, series_id=55, owner_user_id=23, title_encrypted="Human work", version=4)
 
     class Session:
         def __init__(self):
@@ -164,12 +164,13 @@ async def test_first_attachment_preserves_the_planner_title(monkeypatch):
     assert result is task
     assert task.title_encrypted == "Human work"
     assert task.version == 4
+    assert task.series_id == 55
 
 
 @pytest.mark.asyncio
 async def test_standalone_schedule_still_mirrors_its_title(monkeypatch):
     """The attachment guard must not freeze an independent schedule's title."""
-    task = SimpleNamespace(id=92, owner_user_id=23, title_encrypted="Old schedule", version=2)
+    task = SimpleNamespace(id=92, series_id=None, owner_user_id=23, title_encrypted="Old schedule", version=2)
     mapping = SimpleNamespace(
         task_id=92,
         details={"attached": False},
@@ -210,6 +211,7 @@ async def test_standalone_schedule_still_mirrors_its_title(monkeypatch):
     assert result is task
     assert task.title_encrypted == "New schedule"
     assert task.version == 3
+    assert task.series_id == task.id
 
 
 @pytest.mark.asyncio

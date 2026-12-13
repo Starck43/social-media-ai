@@ -417,6 +417,9 @@ class LegacyCompatibilityWriter:
                 await session.flush()
         owner_user_id = task.owner_user_id
         attached = attach_to_task_id is not None or bool(mapping and (mapping.details or {}).get("attached"))
+        # Standalone schedules start their own series, including mirrors created before T12.
+        if not attached and task.series_id is None:
+            task.series_id = task.id
         if not attached and task.title_encrypted != row.name:
             task.title_encrypted = row.name
             task.version += 1

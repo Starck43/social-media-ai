@@ -42,7 +42,11 @@ def _read(service, op="contacts.list", gate=_OPEN, budget=None, **kw):
 
 
 def test_catalog_declares_seven_read_capabilities_with_crm_kinds():
-    ids = {k for k, v in CAPABILITIES.items() if v.kind == ResourceKind.CRM}
+    crm = {k: v for k, v in CAPABILITIES.items() if v.kind == ResourceKind.CRM}
+    write = crm.pop("external_task.transition.v1")
+    assert write.provider == "bitrix24"
+    assert (write.direction, write.pin_kind, write.handler) == (Direction.WRITE, PinKind.CONNECTION, None)
+    ids = set(crm)
     assert ids == {f"bitrix24.{k}" for k in READ_OPERATIONS}
     assert len(ids) == 7
     for key in ids:

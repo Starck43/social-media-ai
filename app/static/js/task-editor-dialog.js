@@ -599,6 +599,26 @@
     });
 
     if (dialog && frame) {
+        const navigation = document.querySelector(".shell-sidebar");
+        function syncNavigationEdge() {
+            const edge = navigation?.getBoundingClientRect().right || 0;
+            dialog.style.setProperty("--task-navigation-edge", `${Math.max(0, edge)}px`);
+        }
+        const navigationResize = new ResizeObserver(syncNavigationEdge);
+        function setInstructionsOpen(open) {
+            dialog.classList.toggle("has-task-instructions", open);
+            navigationResize.disconnect();
+            if (open) {
+                syncNavigationEdge();
+                if (navigation) navigationResize.observe(navigation);
+            }
+        }
+        dialog.addEventListener("cancel", (event) => {
+            if (!dialog.classList.contains("has-task-instructions")) return;
+            event.preventDefault();
+            frame.contentWindow?.postMessage({ type: "task-editor-hide-instructions" }, window.location.origin);
+        });
+
         if (dialogCloseBtn) {
             dialogCloseBtn.addEventListener("click", (event) => {
                 if (iframeDirty && frame.contentWindow) {
@@ -622,7 +642,9 @@
             if (event.origin !== window.location.origin || !dialog.open || event.source !== frame.contentWindow) {
                 return;
             }
-            if (event.data?.type === "task-editor-dirty") {
+            if (event.data?.type === "task-editor-instructions") {
+                setInstructionsOpen(event.data.open === true);
+            } else if (event.data?.type === "task-editor-dirty") {
                 iframeDirty = Boolean(event.data.dirty);
             } else if (event.data?.type === "task-editor-saved") {
                 iframeDirty = false;
@@ -649,6 +671,7 @@
         frame.addEventListener("load", () => {
             if (!dialog.open) return;
             iframeDirty = false;
+            setInstructionsOpen(Boolean(frame.contentDocument?.querySelector("[data-methodology-sidebar]:not([hidden])")));
             try {
                 if (frame.contentDocument?.body) {
                     frame.contentDocument.body.dataset.embedded = "1";
@@ -666,6 +689,7 @@
         });
 
         dialog.addEventListener("close", () => {
+            setInstructionsOpen(false);
             setReturnManual("");
             iframeDirty = false;
             frame.removeAttribute("src");

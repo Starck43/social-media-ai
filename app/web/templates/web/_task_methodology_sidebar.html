@@ -9,93 +9,100 @@
 {% set _tox_labels = {'low': 'Чувствительный', 'medium': 'Сбалансированный', 'high': 'Только критичная'} %}
 {% set _tox_index = {'low': 0, 'medium': 1, 'high': 2}.get(_vs.toxicity_level, 1) %}
 
+<dialog class="task-instructions-layer" aria-labelledby="task-methodology-title">
 <aside id="task-methodology-sidebar"
        class="task-methodology-panel"
        data-methodology-sidebar
+       hidden
        aria-labelledby="task-methodology-title">
     <div class="task-methodology-head">
-        <div class="min-w-0">
-            <div class="task-methodology-title-row">
-                <h2 id="task-methodology-title">Методика</h2>
-                <div class="shell-popover task-rev-switcher" data-shell-popover data-revision-switcher>
-                    <button type="button"
-                            class="ui-pill-btn task-rev-trigger"
-                            data-popover-trigger
-                            aria-expanded="false"
-                            aria-controls="task-rev-menu-{{ task.id }}"
-                            aria-haspopup="menu"
-                            data-revision-trigger>
-                        <span>Версия v{{ mp.current_revision }}</span>
-                        <span aria-hidden="true">▾</span>
-                    </button>
-                    <div id="task-rev-menu-{{ task.id }}"
-                         class="shell-popover-panel task-rev-menu"
-                         hidden
-                         role="menu"
-                         aria-label="История версий методики">
-                        <div class="task-rev-menu-head">История версий</div>
-                        {% for rev in mp.revisions %}
-                        <div class="task-rev-item{% if rev.is_current %} is-current{% endif %}" role="none" data-revision-item="{{ rev.revision }}">
-                            <div class="task-rev-item-top">
-                                <span class="task-rev-num">v{{ rev.revision }}</span>
-                                <span class="task-hub-pill task-rev-origin">{{ rev.origin_label }}</span>
-                                {% if rev.is_current %}
-                                <span class="task-hub-pill task-hub-status--in_progress">активна</span>
-                                {% endif %}
-                            </div>
-                            <div class="task-rev-item-meta">
-                                {% if rev.created_at %}
-                                <span>{{ rev.created_at[:16] | replace('T', ' ') }}</span>
-                                {% endif %}
-                                {% if rev.actor_username %}
-                                <span>· {{ rev.actor_username }}</span>
-                                {% endif %}
-                            </div>
-                            {% if rev.diff_tags %}
-                            <div class="task-rev-tags">
-                                {% for tag in rev.diff_tags %}
-                                <span class="task-rev-tag">{{ tag }}</span>
-                                {% endfor %}
-                            </div>
-                            {% endif %}
-                            {% if editable and not rev.is_current %}
-                            <form method="post"
-                                  action="/web/tasks/{{ task.id }}/revisions/{{ rev.revision }}/rollback{{ _emb_q }}"
-                                  class="task-rev-rollback-form"
-                                  data-confirm="Будет создана новая версия v{{ mp.current_revision + 1 }} с настройками из v{{ rev.revision }}. История прежних версий и запусков сохранится."
-                                  data-confirm-title="Вернуться к версии v{{ rev.revision }}?"
-                                  data-confirm-label="Вернуться к версии v{{ rev.revision }}">
-                                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                                <input type="hidden" name="expected_version" value="{{ task.version }}">
-                                <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
-                                <button type="submit"
-                                        role="menuitem"
-                                        class="ui-button ui-button-quiet task-rev-rollback-btn"
-                                        data-rollback-btn="{{ rev.revision }}">
-                                    Вернуться к версии v{{ rev.revision }}
-                                </button>
-                            </form>
-                            {% endif %}
-                        </div>
-                        {% endfor %}
-                    </div>
-                </div>
-            </div>
-            <p class="task-editor-meta task-methodology-sc-link">
-                {% if mp.scenario_exists %}
-                <a href="/web/scenarios/{{ mp.scenario_id }}" class="underline">{{ mp.scenario_name or ('Сценарий #' ~ mp.scenario_id) }}</a>
-                {% else %}
-                <span>{{ mp.scenario_name or ('Сценарий #' ~ mp.scenario_id) }} (удалён)</span>
-                {% endif %}
-            </p>
-        </div>
+        <h2 id="task-methodology-title">Инструкции агента</h2>
         <button type="button"
                 class="ui-button ui-button-quiet task-methodology-close"
                 data-methodology-close
-                aria-label="Свернуть панель методики"
-                title="Свернуть">
+                aria-label="Вернуться к задаче"
+                title="Вернуться к задаче">
             {{ icon('close') }}
         </button>
+    </div>
+
+    <div class="task-instructions-summary">
+        <strong>Версия v{{ mp.current_revision }} · используется в задаче</strong>
+        <p>Общий сценарий:
+            {% if mp.scenario_exists %}
+            <a href="/web/scenarios/{{ mp.scenario_id }}" class="underline" target="_blank" rel="noopener">{{ mp.scenario_name or ('Сценарий #' ~ mp.scenario_id) }}</a>
+            {% else %}
+            <span>{{ mp.scenario_name or ('Сценарий #' ~ mp.scenario_id) }} (удалён)</span>
+            {% endif %}
+        </p>
+        <p class="task-editor-meta">
+            {% if mp.is_task_override %}
+            У задачи свои инструкции. Изменения в общем сценарии не заменяют их автоматически.
+            {% else %}
+            Агент использует сохранённую в задаче версию инструкций из этого сценария.
+            {% endif %}
+        </p>
+    </div>
+
+    <div class="shell-popover task-rev-switcher" data-shell-popover data-revision-switcher>
+        <button type="button"
+                class="ui-button task-rev-trigger"
+                data-popover-trigger
+                aria-expanded="false"
+                aria-controls="task-rev-menu-{{ task.id }}"
+                data-revision-trigger>
+            {{ icon('layers') }}<span>История версий задачи</span>{{ icon('chevron-down') }}
+        </button>
+        <div id="task-rev-menu-{{ task.id }}"
+             class="shell-popover-panel task-rev-menu"
+             hidden>
+            {% if editable and mp.revisions | length > 1 %}
+            <p class="task-editor-meta">При восстановлении инструкции и настройки выполнения сохранятся как новая версия задачи.</p>
+            {% endif %}
+            {% for rev in mp.revisions %}
+            <div class="task-rev-item{% if rev.is_current %} is-current{% endif %}" data-revision-item="{{ rev.revision }}">
+                <div class="task-rev-item-top">
+                    <span class="task-rev-num">v{{ rev.revision }}</span>
+                    <span class="task-hub-pill task-rev-origin">{{ rev.origin_label }}</span>
+                    {% if rev.is_current %}
+                    <span class="task-hub-pill task-hub-status--in_progress">активна</span>
+                    {% endif %}
+                </div>
+                <div class="task-rev-item-meta">
+                    {% if rev.created_at %}
+                    <span>{{ rev.created_at[:16] | replace('T', ' ') }}</span>
+                    {% endif %}
+                    {% if rev.actor_username %}
+                    <span>· {{ rev.actor_username }}</span>
+                    {% endif %}
+                </div>
+                {% if rev.diff_tags %}
+                <div class="task-rev-tags">
+                    {% for tag in rev.diff_tags %}
+                    <span class="task-rev-tag">{{ tag }}</span>
+                    {% endfor %}
+                </div>
+                {% endif %}
+                {% if editable and not rev.is_current %}
+                <form method="post"
+                      action="/web/tasks/{{ task.id }}/revisions/{{ rev.revision }}/rollback{{ _emb_q }}"
+                      class="task-rev-rollback-form"
+                      data-confirm="Будет создана новая версия v{{ mp.current_revision + 1 }} с инструкциями и настройками выполнения из v{{ rev.revision }}. История прежних версий и запусков сохранится."
+                      data-confirm-title="Вернуться к версии v{{ rev.revision }}?"
+                      data-confirm-label="Вернуться к версии v{{ rev.revision }}">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <input type="hidden" name="expected_version" value="{{ task.version }}">
+                    <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
+                    <button type="submit"
+                            class="ui-button ui-button-quiet task-rev-rollback-btn"
+                            data-rollback-btn="{{ rev.revision }}">
+                        Вернуться к версии v{{ rev.revision }}
+                    </button>
+                </form>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
     </div>
 
     {% if mp.is_task_override %}
@@ -137,7 +144,7 @@
         {% endif %}
 
         <div class="task-methodology-field">
-            <label for="tm-base-prompt" class="task-methodology-label">Промпт анализа</label>
+            <label for="tm-base-prompt" class="task-methodology-label">Текст инструкции</label>
             <textarea id="tm-base-prompt"
                       name="base_prompt"
                       rows="4"
@@ -304,7 +311,7 @@
 
         <div class="task-methodology-field" data-save-mode-group>
             <span class="task-methodology-label">Куда сохранить изменения</span>
-            <div class="task-methodology-ownership" role="radiogroup" aria-label="Режим сохранения методики">
+            <div class="task-methodology-ownership" role="radiogroup" aria-label="Куда сохранить инструкции">
                 <label class="sc-radio-card sc-radio-card--compact is-selected" data-save-mode-card="task_override">
                     <input type="radio" name="save_mode" value="task_override" checked data-save-mode-radio>
                     <span class="sc-choice-circle" aria-hidden="true">{{ icon('check') }}</span>
@@ -342,14 +349,14 @@
 
         <div class="task-methodology-footer">
             <button type="submit" class="ui-button ui-button-soft w-full" data-methodology-save-btn>
-                {{ icon('check') }}<span>Сохранить методику</span>
+                {{ icon('check') }}<span>Сохранить инструкции</span>
             </button>
         </div>
     </form>
     {% else %}
     <div class="task-methodology-readonly" data-methodology-readonly>
         <div class="task-methodology-field">
-            <span class="task-methodology-label">Промпт анализа</span>
+            <span class="task-methodology-label">Текст инструкции</span>
             <p class="task-methodology-ro-text">{{ _draft.base_prompt or 'Не задан' }}</p>
         </div>
         <div class="task-methodology-field">
@@ -362,3 +369,4 @@
     </div>
     {% endif %}
 </aside>
+</dialog>

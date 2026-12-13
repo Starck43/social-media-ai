@@ -9,41 +9,65 @@
     const toggleBtn = document.querySelector("[data-methodology-toggle]");
     const closeBtn = sidebar.querySelector("[data-methodology-close]");
 
-    function setSidebarOpen(open, persist = true) {
-        const isOpen = Boolean(open);
-        grid.classList.toggle("has-open-sidebar", isOpen);
-        sidebar.hidden = !isOpen;
-        if (toggleBtn) {
-            toggleBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
-        }
-        if (persist) {
+    const layer = sidebar.closest(".task-instructions-layer");
+    const embedded = window.self !== window.top;
+    const wide = window.matchMedia("(min-width: 56rem)");
+
+    // Use one copy of the forms: a non-modal grid column or a native modal
+    // sheet. Moving between layouts must not reset edited fields.
+    function syncLayer() {
+        const modal = layer.matches(":modal");
+        if (layer.open && (sidebar.hidden || modal === wide.matches)) layer.close();
+        if (sidebar.hidden || layer.open) return;
+        if (wide.matches) layer.open = true;
+        else layer.showModal();
+    }
+
+    function setSidebarOpen(open, userAction = true) {
+        grid.classList.toggle("has-open-sidebar", open);
+        sidebar.hidden = !open;
+        toggleBtn?.setAttribute("aria-expanded", String(open));
+        syncLayer();
+        if (embedded) {
+            window.parent.postMessage({ type: "task-editor-instructions", open }, window.location.origin);
+        } else if (userAction && wide.matches) {
             try {
-                window.localStorage.setItem(storageKey, isOpen ? "open" : "closed");
-            } catch (_) {
-                // Ignore storage errors in private mode.
-            }
+                window.localStorage.setItem(storageKey, open ? "open" : "closed");
+            } catch (_) { /* Storage is optional. */ }
         }
+        if (userAction) (open ? closeBtn : toggleBtn)?.focus({ preventScroll: true });
     }
 
+    // Only the standalone desktop page remembers its docked panel. Opening
+    // a task from the list should always show the task first, not an overlay.
+    let initiallyOpen = !embedded && wide.matches;
     try {
-        const saved = window.localStorage.getItem(storageKey);
-        if (saved === "closed") {
-            setSidebarOpen(false, false);
-        } else {
-            setSidebarOpen(true, false);
-        }
-    } catch (_) {
-        setSidebarOpen(true, false);
-    }
-
-    if (toggleBtn) {
-        toggleBtn.addEventListener("click", () => {
-            setSidebarOpen(sidebar.hidden);
-        });
-    }
-    if (closeBtn) {
-        closeBtn.addEventListener("click", () => {
-            setSidebarOpen(false);
+        initiallyOpen = initiallyOpen && window.localStorage.getItem(storageKey) !== "closed";
+    } catch (_) { /* Private browsing. */ }
+    setSidebarOpen(initiallyOpen, false);
+    toggleBtn?.addEventListener("click", () => setSidebarOpen(sidebar.hidden));
+    closeBtn?.addEventListener("click", () => setSidebarOpen(false));
+    layer.addEventListener("cancel", (event) => {
+        event.preventDefault();
+        setSidebarOpen(false);
+    });
+    wide.addEventListener("change", () => {
+        const focused = document.activeElement;
+        syncLayer();
+        if (sidebar.hidden) return;
+        if (sidebar.contains(focused)) focused.focus({ preventScroll: true });
+        else closeBtn?.focus({ preventScroll: true });
+    });
+    document.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || event.defaultPrevented || sidebar.hidden) return;
+        if (document.querySelector("dialog:modal:not(.task-instructions-layer)")) return;
+        event.preventDefault();
+        setSidebarOpen(false);
+    });
+    if (embedded) {
+        window.addEventListener("message", (event) => {
+            if (event.origin !== window.location.origin || event.source !== window.parent) return;
+            if (event.data?.type === "task-editor-hide-instructions") setSidebarOpen(false);
         });
     }
 

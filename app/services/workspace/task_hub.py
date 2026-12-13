@@ -84,20 +84,35 @@ async def _latest_runs(session, task_ids) -> dict[int, dict]:
 
 
 async def _active_runs(session, task_ids) -> dict[int, dict]:
-    """Newest pending/running receipt per listed task, bounded by the page."""
+    """Newest current run and its observed record counts, bounded by the page."""
     if not task_ids:
         return {}
-    rows = await session.scalars(
-        select(TaskRun)
+    from sqlalchemy import and_
+
+    from app.models import Job
+    from app.services.workspace.task_card_progress import counted_phase_progress
+    from app.web.task_progress import canonical_run_progress
+
+    rows = await session.execute(
+        select(TaskRun, Job)
+        .outerjoin(
+            Job,
+            and_(Job.id == TaskRun.job_id, Job.tenant_id == TaskRun.tenant_id, Job.task_run_id == TaskRun.id),
+        )
         .where(TaskRun.task_id.in_(tuple(task_ids)), TaskRun.status.in_(("pending", "running")))
         .distinct(TaskRun.task_id)
         .order_by(TaskRun.task_id, TaskRun.id.desc())
     )
     active: dict[int, dict] = {}
-    for run in rows:
+    for run, job in rows:
         active.setdefault(
             run.task_id,
-            {"id": run.id, "status": run.status, "status_label": RUN_STATUS_LABELS.get(run.status, run.status)},
+            {
+                "id": run.id,
+                "status": run.status,
+                "status_label": RUN_STATUS_LABELS.get(run.status, run.status),
+                "progress": counted_phase_progress(canonical_run_progress(run, job)),
+            },
         )
     return active
 

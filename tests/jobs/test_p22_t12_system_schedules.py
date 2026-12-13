@@ -382,3 +382,74 @@ async def test_park_refuses_modified_paused_and_busy_source_defaults(drill, work
         async with async_session_maker() as db:
             assert (await db.get(AgentTask, changed)).is_active
             assert (await db.get(AgentTask, paused)).is_active
+
+
+@pytest.mark.parametrize("case", range(7))
+async def test_mixed_workspace_rollout_preserves_held_receipts_and_restores_authority(drill, workspace, case):
+    from app.jobs.recovery_policy import OUTCOME_UNCONFIRMED_PREFIX
+    from scripts.transfer_system_schedule import park
+
+    tenant = workspace.tenants[0].id
+    holds = {"calendar-sync": 12, "hourly-learn": 1} if case < 5 else {}
+    with workspace.scope():
+        tasks = {name: await _seed(tenant, name) for name in DEFAULT_TASKS}
+        sources = {
+            name: await _seed(tenant, name, is_active=not (case == 0 and name == "hourly-collect"))
+            for name in RETIRED_SOURCE_DEFAULTS
+        }
+        async with async_session_maker() as db, db.begin():
+            for name, count in holds.items():
+                for index in range(count):
+                    db.add(
+                        Job(
+                            tenant_id=tenant,
+                            agent_task_id=tasks[name],
+                            job_type=DEFAULT_TASKS[name][1],
+                            run_at=NOW - timedelta(days=index + 1),
+                            status="failed",
+                            attempts=1,
+                            error=OUTCOME_UNCONFIRMED_PREFIX + "synthetic",
+                        )
+                    )
+
+        async def receipts():
+            async with async_session_maker() as db:
+                return (
+                    await db.execute(
+                        select(Job.id, Job.agent_task_id, Job.status, Job.error, Job.attempts)
+                        .where(Job.tenant_id == tenant)
+                        .order_by(Job.id)
+                    )
+                ).all()
+
+        before = await receipts()
+        assert len(before) == sum(holds.values())
+        original = {name: await _inspect(tenant, task) for name, task in tasks.items()}
+        for name, task in tasks.items():
+            if name in holds:
+                with pytest.raises(ValueError, match="busy"):
+                    await _move(tenant, task)
+            else:
+                await _move(tenant, task)
+        for task in sources.values():
+            state = await _inspect(tenant, task)
+            if state["enabled"]:
+                async with async_session_maker() as db, db.begin():
+                    await park(db, tenant, task, state["watermark"])
+        assert await ensure_default_tasks(tenant) == 0
+        for name, task in tasks.items():
+            state = await _inspect(tenant, task)
+            if name in holds:
+                assert state == original[name]
+            else:
+                assert state["owner"] == "maintenance" and state["enabled"]
+                assert state["next_run_at"] == original[name]["next_run_at"]
+                await _move(tenant, task, rollback=True)
+        assert await ensure_default_tasks(tenant) == 0
+        for name, task in tasks.items():
+            state = await _inspect(tenant, task)
+            assert state["owner"] == "legacy" and state["enabled"]
+            assert state["next_run_at"] == original[name]["next_run_at"]
+        for task in sources.values():
+            assert not (await _inspect(tenant, task))["enabled"]
+        assert await receipts() == before

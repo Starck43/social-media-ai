@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from starlette.responses import JSONResponse
 
+from app.admin import job_controls
+
 from ._shared import (
     ActionType,
     AgentScenario,
@@ -612,7 +614,36 @@ class JobAdmin(BaseAdmin, model=Job):
     category = "Задачи и операции"
     category_icon = "fa fa-cogs"
     can_create = False
-    can_edit = False
+    # The edit page is an operation panel, never a generic field editor.
+    can_edit = True
+    can_import = False
+    form_columns = ["job_type"]
+    details_template = "sqladmin/job_details.html"
+    edit_template = "sqladmin/job_edit.html"
+    list_template = "sqladmin/job_list.html"
+    column_formatters = {"status": job_controls.status_badge}
+    column_default_sort = ("id", True)
+    summary = staticmethod(job_controls.summary)
+    controls = staticmethod(job_controls.controls)
+
+    def list_query(self, request):
+        return job_controls.queue_query(super().list_query(request), request)
+
+    def count_query(self, request):
+        return job_controls.queue_query(super().count_query(request), request)
+
+    async def get_object_for_edit(self, request):
+        if request.method != "GET":
+            raise HTTPException(405)
+        return await super().get_object_for_edit(request)
+
+    async def update_model(self, request, pk, data):
+        raise HTTPException(405)
+
+    @expose("/operate/{operation:str}", methods=["GET", "POST"])
+    async def operate_job(self, request: Request):
+        return await job_controls.operate(self, request)
+
     can_delete = False
     can_export = False
     column_labels = {
@@ -621,10 +652,20 @@ class JobAdmin(BaseAdmin, model=Job):
         "status": "Статус",
         "run_at": "Запуск",
         "attempts": "Попытки",
+        "task_run_id": "Запуск задачи",
+        "max_attempts": "Лимит попыток",
     }
     inline_columns = ["id", "job_type", "status", "run_at", "attempts"]
     column_list = ["id", "tenant_id", "agent_task_id", "job_type", "status", "run_at", "attempts"]
-    column_details_list = column_list + ["locked_at", "started_at", "finished_at", "created_at", "updated_at"]
+    column_details_list = column_list + [
+        "task_run_id",
+        "max_attempts",
+        "locked_at",
+        "started_at",
+        "finished_at",
+        "created_at",
+        "updated_at",
+    ]
     column_sortable_list = ["id", "run_at", "status"]
     column_searchable_list = ["job_type", "status"]
 

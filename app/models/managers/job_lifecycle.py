@@ -382,7 +382,9 @@ class JobLifecycleMixin:
                 }
         return removed
 
-    async def cancel_running(self, claim: "JobClaim", *, discard_collected: Optional[bool] = None) -> bool:
+    async def cancel_running(
+        self, claim: "JobClaim", *, discard_collected: Optional[bool] = None, expected_operator_state: str | None = None
+    ) -> bool:
         """Cancel only the running generation observed by an authorized operator.
 
         This fences the Job write, not external effects or Task summaries. False
@@ -422,6 +424,11 @@ class JobLifecycleMixin:
                 ).scalar_one_or_none()
                 if row is None:
                     return False
+                if expected_operator_state is not None:
+                    from app.jobs.operator_policy import operator_admitted
+
+                    if not await operator_admitted(session, row, "cancel", expected_operator_state):
+                        return False
                 now = datetime.now(timezone.utc)
                 row.status = "failed"
                 row.error = "Cancelled by operator"

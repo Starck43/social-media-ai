@@ -51,18 +51,17 @@ def _error(status_code: int, code: str) -> JSONResponse:
 async def billing_exposure(request: Request):
     """Operator view of unpriced model evidence and workspace spend.
 
-    Platform-operator surface only: the same `guard_superuser` rule as the queue
-    page. The workspace pin keeps the ledger read inside the selected tenant;
+    Platform-operator surface only: guarded separately from SQLAdmin. The workspace pin keeps the ledger read inside the selected tenant;
     the model catalog is actor-owned and read-only. A failed read is shown as
     unavailable instead of a fabricated zero.
     """
-    denied = guard_superuser(request, back="/jobs")
+    denied = guard_superuser(request, back="/settings?tab=workspace")
     if denied is not None:
         return denied
     tenant_id = getattr(request.state, "tenant_id", None)
     if type(tenant_id) is not int or tenant_id <= 0:
         add_flash(request, "error", "Выберите пространство для просмотра финансовой экспозиции")
-        return RedirectResponse("/jobs", status_code=302)
+        return RedirectResponse("/settings?tab=workspace", status_code=302)
 
     spend = None
     unpriced = None
@@ -79,7 +78,7 @@ async def billing_exposure(request: Request):
     return render(
         request,
         "web/billing_exposure.html",
-        section="jobs",
+        section="settings",
         spend=spend,
         unpriced=unpriced,
         zero_price=zero_price,

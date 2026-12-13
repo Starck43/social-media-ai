@@ -827,7 +827,7 @@ async def _stale_sources_summary(request: Request, sources: list) -> dict | None
 
 
 # How many collect runs to scan for a source's history. Deep enough to show a
-# weekly rhythm; the queue page (`/jobs`) is the place to debug the schedule
+# weekly rhythm; the SQLAdmin queue is the place to debug the schedule
 # itself, so this is a history strip, not a log viewer.
 # Raw items shown per unanalysed run in «Что собрано». Enough to recognise what
 # came back without turning the history table into a wall of text; the permalink

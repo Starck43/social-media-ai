@@ -1,0 +1,16 @@
+{% extends "sqladmin/layout.html" %}
+{% block content %}
+<div class="col-12">
+  <section class="card">
+    <div class="card-header">
+      <h2 class="card-title">Управление запуском #{{ obj.id }} · {{ obj.job_type }}</h2>
+    </div>
+    {% set model = obj %}
+    {% include "sqladmin/_job_controls.html" %}
+    <div class="card-footer d-flex gap-2">
+      <a class="btn" href="{{ url_for('admin:list', identity='job') }}">К очереди</a>
+      <a class="btn" href="{{ url_for('admin:details', identity='job', pk=obj.id) }}">Подробности</a>
+    </div>
+  </section>
+</div>
+{% endblock %}

@@ -71,6 +71,10 @@ body[data-shell-section="tasks"] .ui-segment {
     color: var(--color-text-secondary);
 }
 
+.task-hub-facets {
+    flex-wrap: wrap;
+}
+
 .task-hub-query .work-picker {
     min-width: 10rem;
 }

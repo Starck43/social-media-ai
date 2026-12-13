@@ -15,6 +15,7 @@ class Workspace:
         self.writer = "legacy"
         self.version = 0
         self.checkpoint = None
+        self.cutoff = None
         # Synthetic subset of one tenant's T06 --report, keyed by namespace and old ID.
         self.mapping = {("agent", 7): 107}
         self.legacy = {
@@ -67,13 +68,23 @@ class Workspace:
         with self.lock:
             if self.writer != "legacy" or self.version != self.checkpoint or any(self.differences().values()):
                 raise RuntimeError("stop")
+            self.cutoff = self.version
             self.writer = None
 
     def resume(self, authority):
         with self.lock:
             if self.writer is not None or self.checkpoint != self.version or any(self.differences().values()):
                 raise RuntimeError("stop")
+            if authority == "legacy" and self.cutoff != self.version:
+                raise RuntimeError("new writes")
             self.writer = authority
+
+    def freeze_tasks(self):
+        with self.lock:
+            if self.writer != "tasks":
+                raise RuntimeError("wrong authority")
+            self.writer = None
+            return deepcopy(self.tasks)
 
 
 class Rehearsal(unittest.TestCase):
@@ -126,7 +137,7 @@ class Rehearsal(unittest.TestCase):
         w = self.workspace
         w.fence()
         w.resume("tasks")
-        w.writer = None
+        w.freeze_tasks()
         w.resume("legacy")
         w.write("legacy", "recovered")
 
@@ -135,8 +146,7 @@ class Rehearsal(unittest.TestCase):
         w.fence()
         w.resume("tasks")
         w.write("tasks", "new only")
-        snapshot = deepcopy(w.tasks)
-        w.writer = None
+        snapshot = w.freeze_tasks()
         with self.assertRaises(RuntimeError):
             w.resume("legacy")
         with self.assertRaises(RuntimeError):
@@ -144,7 +154,9 @@ class Rehearsal(unittest.TestCase):
         w.tasks.pop(108)
         w.tasks = deepcopy(snapshot)
         self.assertEqual(w.tasks[108]["task"], ("crm", "new only"))
-        w.native[108] = snapshot[108]
+        w.native[108]["task"] = ("crm", "new only")
         w.checkpoint = w.version
+        with self.assertRaisesRegex(RuntimeError, "new writes"):
+            w.resume("legacy")
         w.resume("tasks")
         self.assertEqual(w.differences(), dict.fromkeys(FIELDS, 0))

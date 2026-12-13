@@ -16,6 +16,7 @@ class Workspace:
         self.version = 0
         self.checkpoint = None
         self.cutoff = None
+        self.journal = []
         # Synthetic subset of one tenant's T06 --report, keyed by namespace and old ID.
         self.mapping = {("agent", 7): 107}
         self.legacy = {
@@ -61,8 +62,26 @@ class Workspace:
                 kind, _, *settings = row["task"]
                 row["task"] = (kind, title, *settings)
             else:
+                self.journal.append((self.version + 1, title))
                 self.tasks[108]["task"] = ("crm", title)
             self.version += 1
+
+    def recover(self, snapshot):
+        with self.lock:
+            if self.writer is not None or self.checkpoint != self.cutoff:
+                raise RuntimeError("not frozen at cutoff")
+            native = deepcopy(self.native)
+            checkpoint = self.cutoff
+            for version, title in self.journal:
+                if version != checkpoint + 1:
+                    raise RuntimeError("journal gap")
+                native[108]["task"] = ("crm", title)
+                checkpoint = version
+            if checkpoint != self.version or snapshot.get(108) != native[108]:
+                raise RuntimeError("unverified write")
+            self.tasks = deepcopy(snapshot)
+            self.native = native
+            self.checkpoint = checkpoint
 
     def fence(self):
         with self.lock:
@@ -123,6 +142,13 @@ class Rehearsal(unittest.TestCase):
         self.assertNotIn(w.remote, w.tasks)
         self.assertEqual(w.differences(), dict.fromkeys(FIELDS, 0))
 
+    def test_stale_checkpoint_without_field_drift(self):
+        w = self.workspace
+        w.write("legacy", "old title")
+        self.assertEqual(w.differences(), dict.fromkeys(FIELDS, 0))
+        with self.assertRaises(RuntimeError):
+            w.fence()
+
     def test_stop(self):
         w = self.workspace
         for field in FIELDS:
@@ -139,7 +165,12 @@ class Rehearsal(unittest.TestCase):
         w.resume("tasks")
         w.freeze_tasks()
         w.resume("legacy")
+        with self.assertRaisesRegex(RuntimeError, "fenced"):
+            w.write("tasks", "late")
         w.write("legacy", "recovered")
+        w.catch_up()
+        self.assertEqual(w.tasks[107]["task"][1], "recovered")
+        self.assertEqual(w.differences(), dict.fromkeys(FIELDS, 0))
 
     def test_forward_recovery(self):
         w = self.workspace
@@ -152,11 +183,15 @@ class Rehearsal(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             w.catch_up()
         w.tasks.pop(108)
-        w.tasks = deepcopy(snapshot)
+        with self.assertRaisesRegex(RuntimeError, "unverified write"):
+            w.recover(w.tasks)
+        w.recover(snapshot)
         self.assertEqual(w.tasks[108]["task"], ("crm", "new only"))
-        w.native[108]["task"] = ("crm", "new only")
-        w.checkpoint = w.version
         with self.assertRaisesRegex(RuntimeError, "new writes"):
             w.resume("legacy")
         w.resume("tasks")
         self.assertEqual(w.differences(), dict.fromkeys(FIELDS, 0))
+
+
+if __name__ == "__main__":
+    unittest.main()

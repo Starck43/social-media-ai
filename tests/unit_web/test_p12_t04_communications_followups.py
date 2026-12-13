@@ -428,11 +428,16 @@ def test_followup_bookmarks_preserve_boundary_and_access(prefix, monkeypatch):
     app = FastAPI()
     app.include_router(followups.router, prefix=prefix)
     with TestClient(app, follow_redirects=False) as client:
-        for permitted, target in [(True, "/tasks?filter=commitments&"), (False, "/knowledge/followups?")]:
+        for models, target in [
+            ({"agenttask", "plannertask"}, "/tasks?filter=commitments&"),
+            ({"plannertask"}, "/knowledge/followups?"),
+            ({"agenttask"}, "/knowledge/followups?"),
+            (set(), "/knowledge/followups?"),
+        ]:
             monkeypatch.setattr(
                 followups,
                 "perms_can",
-                lambda req, model, action: permitted and (model, action) == ("plannertask", "view"),
+                lambda req, model, action: model in models and action == "view",
             )
             result = client.get(prefix + "/followups?boundary=company&task_id=99")
             assert result.status_code == 303 and result.headers["location"] == target + "boundary=company"

@@ -14,7 +14,8 @@ router = APIRouter()
 @router.get("/followups")
 async def followups_page(request: Request, boundary: str = Query("cloud", pattern="^(local_only|company|cloud)$")):
     """A bookmark never creates a commitment, reminder or permission grant."""
-    if perms_can(request, "plannertask", "view"):
+    # The section middleware checks scheduling, then the list checks planner.
+    if perms_can(request, "agenttask", "view") and perms_can(request, "plannertask", "view"):
         url = f"/tasks?filter=commitments&boundary={boundary}"
     else:
         url = f"/knowledge/followups?boundary={boundary}"

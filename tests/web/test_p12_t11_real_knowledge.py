@@ -406,6 +406,25 @@ async def test_followup_bookmark_and_evidence_recheck_access(actor):
                 await load(session, tenant_id=actor.tenant.id, boundary="cloud", **source)
     viewer = await WorkspaceRole.objects.get(codename="viewer")
     await TenantUser.objects.update_by_id(actor.member.id, role_id=viewer.id)
+    visible = await seed(actor, kind="followup", boundary="company", title="Shared historical pledge")
+    for path in ("/followups", "/web/followups"):
+        bookmark = await actor.client.get(path + "?boundary=company", follow_redirects=True)
+        assert bookmark.status_code == 200 and bookmark.url.path == "/knowledge/followups"
+        assert visible.title in bookmark.text and row.title not in bookmark.text
+    inbox = await actor.client.get("/communications?boundary=company")
+    assert inbox.status_code == 200 and 'href="/knowledge/followups?boundary=company"' in inbox.text
     assert row.title not in (await actor.client.get(url)).text
     with tenant_scope(actor.tenant.id), permission_scope(actor.user, member_grants=workspace_grants("viewer")):
-        assert not await TodayRepository().followups(actor.tenant.id)
+        assert [item.id for item in await TodayRepository().followups(actor.tenant.id)] == [visible.id]
+
+
+async def test_followup_analyst_retains_historical_bookmarks(actor):
+    row = await seed(actor, kind="followup", boundary="company", title="Analyst history")
+    analyst = await WorkspaceRole.objects.get(codename="analyst")
+    await TenantUser.objects.update_by_id(actor.member.id, role_id=analyst.id)
+    for path in ("/followups", "/web/followups"):
+        bookmark = await actor.client.get(path + "?boundary=company", follow_redirects=True)
+        assert bookmark.status_code == 200 and bookmark.url.path == "/knowledge/followups"
+        assert row.title in bookmark.text
+    inbox = await actor.client.get("/communications?boundary=company")
+    assert inbox.status_code == 200 and 'href="/knowledge/followups?boundary=company"' in inbox.text

@@ -13,10 +13,27 @@ from app.models import AgentTask, Job
 from app.models.planner import LegacyTaskId, Task, TaskBackfillRecord
 from app.services.planner.canonical_tasks import CreateTask, UpdateTask, task_service
 from app.services.planner.legacy_migration import compatibility_writer, legacy_backfill_service, project_legacy_task
-from app.services.planner.tasks import PlannerUnavailable
+from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+
+
+async def _switch_fixture(db, schedule, projection):
+    """Promote this one locked, non-recurring fixture. Never alter the application guard."""
+    row = await db.get(Task, projection.id, with_for_update=True)
+    assert row.tenant_id == schedule.tenant_id and row.recurrence_source == "legacy_agent"
+    assert row.series_id == row.id and row.recurrence is None and row.version == projection.version
+    assert row.title_encrypted == schedule.name
+    template = CreateTask.model_validate(projection.model_dump(include=set(CreateTask.model_fields)))
+    row.recurrence_source = "planner"
+    row.series_template_encrypted = template.model_dump_json()
+    await db.flush()
+    edit = UpdateTask(expected_version=projection.version, scope="occurrence", title="Canonical")
+    changed = await task_service.update(row.id, edit, session=db)
+    schedule.name = changed.title
+    await db.flush()
+    await compatibility_writer.refresh_agent(db, schedule)
 
 
 async def test_cutover(workspace):
@@ -94,20 +111,17 @@ async def test_cutover(workspace):
                 async with async_session_maker() as writer, writer.begin():
                     await writer.scalar(lock)
             assert conflict.value.orig.sqlstate == "55P03"
-            # Roll back a trial switch before allowing the first canonical commit.
+            with pytest.raises(PlannerConflict, match="planner_source_unavailable"):
+                edit = UpdateTask(expected_version=caught_up.version, scope="occurrence", title="Too soon")
+                await task_service.update(mirror.id, edit, session=db)
             trial = await db.begin_nested()
-            edit = UpdateTask(expected_version=caught_up.version, scope="occurrence", title="Canonical")
-            changed = await task_service.update(mirror.id, edit, session=db)
-            locked.name = changed.title
-            await db.flush()
+            await _switch_fixture(db, locked, caught_up)
             await trial.rollback()
             await db.refresh(locked)
+            restored = await db.get(Task, mirror.id)
+            assert restored.recurrence_source == "legacy_agent"
             assert locked.name == (await task_service.get(mirror.id, session=db)).title == "Renamed"
-            # During this drill the canonical writer owns the title and mirrors it atomically.
-            changed = await task_service.update(mirror.id, edit, session=db)
-            locked.name = changed.title
-            await db.flush()
-            await compatibility_writer.refresh_agent(db, locked)
+            await _switch_fixture(db, locked, caught_up)
             committed = await task_service.update(
                 native.id,
                 UpdateTask(expected_version=native.version, scope="occurrence", title="After switch"),

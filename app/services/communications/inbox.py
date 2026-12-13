@@ -20,6 +20,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy import and_ as sql_and
 from sqlalchemy import func, or_, select
 
 from app.core.permissions import get_current_user
@@ -33,12 +34,14 @@ from app.models.contacts.core import Contact
 from app.models.integrations.connection import WorkspaceConnection
 from app.models.managers.contact_manager import ContactUnavailable
 from app.models.managers.unified_message_manager import require_message_permission
+from app.services.communications.vk_history import vk_history_row_scope
 from app.types import ActionType
 
 CHANNEL_BADGES: dict[str, dict[str, str]] = {
     "email": {"code": "email", "label": "Email", "badge_class": "badge-email"},
     "telegram": {"code": "telegram", "label": "Telegram", "badge_class": "badge-telegram"},
     "max": {"code": "max", "label": "MAX", "badge_class": "badge-max"},
+    "vk": {"code": "vk", "label": "ВКонтакте", "badge_class": "badge-vk"},
     "phone": {"code": "phone", "label": "Телефон", "badge_class": "badge-phone"},
     "bitrix24": {"code": "bitrix24", "label": "Битрикс24", "badge_class": "badge-bitrix24"},
 }
@@ -130,16 +133,26 @@ def _matches_metadata_query(
     return all(tok in combined for tok in tokens)
 
 
-def _visible_connection(column, tenant_id):
+def _visible_connection(model, tenant_id):
     """Match Settings for connected history. Local records have no connector."""
     actor = get_current_user()
+    record_key, prefix = (model.thread_key, "vk:chat:") if model is MessageThread else (model.original_id, "vk:")
     accounts = select(WorkspaceConnection.id).where(
         WorkspaceConnection.tenant_id == tenant_id,
         WorkspaceConnection.owner_user_id == getattr(actor, "id", None),
         WorkspaceConnection.is_active.is_(True),
         WorkspaceConnection.state == "verified",
+        or_(model.channel != "vk", sql_and(*vk_history_row_scope(record_key, prefix))),
     )
-    return or_(column.is_(None), column.in_(accounts))
+    return or_(
+        sql_and(model.connection_id.is_(None), model.channel != "vk"),
+        model.connection_id.in_(accounts.correlate(model)),
+    )
+
+
+def vk_inbox_visibility(model, tenant_id):
+    """Keep other channels' legacy access policy at existing callers."""
+    return or_(model.channel != "vk", _visible_connection(model, tenant_id))
 
 
 async def list_inbox_threads(
@@ -174,7 +187,7 @@ async def list_inbox_threads(
         raise ValueError("since must not be after until")
 
     stmt = select(MessageThread).where(
-        MessageThread.tenant_id == tenant_id, _visible_connection(MessageThread.connection_id, tenant_id)
+        MessageThread.tenant_id == tenant_id, _visible_connection(MessageThread, tenant_id)
     )
     if channel is not None:
         stmt = stmt.where(MessageThread.channel == channel)
@@ -218,7 +231,7 @@ async def list_inbox_threads(
                 await session.execute(
                     select(UnifiedMessage).where(
                         UnifiedMessage.tenant_id == tenant_id,
-                        _visible_connection(UnifiedMessage.connection_id, tenant_id),
+                        _visible_connection(UnifiedMessage, tenant_id),
                     )
                 )
             )
@@ -308,7 +321,7 @@ async def get_thread_detail(
             select(MessageThread).where(
                 MessageThread.tenant_id == tenant_id,
                 MessageThread.id == thread_id,
-                _visible_connection(MessageThread.connection_id, tenant_id),
+                _visible_connection(MessageThread, tenant_id),
             )
         )
     ).scalar_one_or_none()
@@ -344,7 +357,7 @@ async def get_thread_detail(
             .where(
                 UnifiedMessage.tenant_id == tenant_id,
                 UnifiedMessage.contact_id == thread.contact_id,
-                _visible_connection(UnifiedMessage.connection_id, tenant_id),
+                _visible_connection(UnifiedMessage, tenant_id),
             )
             .group_by(UnifiedMessage.channel)
             .order_by(UnifiedMessage.channel)
@@ -371,7 +384,7 @@ async def get_thread_detail(
                 .where(
                     UnifiedMessage.tenant_id == tenant_id,
                     UnifiedMessage.thread_id == thread_id,
-                    _visible_connection(UnifiedMessage.connection_id, tenant_id),
+                    _visible_connection(UnifiedMessage, tenant_id),
                 )
                 .order_by(UnifiedMessage.sent_at.asc(), UnifiedMessage.id.asc())
             )
@@ -422,7 +435,7 @@ async def list_contact_messages(
                 .where(
                     UnifiedMessage.tenant_id == tenant_id,
                     UnifiedMessage.contact_id == contact_id,
-                    _visible_connection(UnifiedMessage.connection_id, tenant_id),
+                    _visible_connection(UnifiedMessage, tenant_id),
                 )
                 .order_by(UnifiedMessage.sent_at.asc(), UnifiedMessage.id.asc())
             )
@@ -460,6 +473,7 @@ async def mark_thread_read(
             select(MessageThread).where(
                 MessageThread.tenant_id == tenant_id,
                 MessageThread.id == thread_id,
+                vk_inbox_visibility(MessageThread, tenant_id),
             )
         )
     ).scalar_one_or_none()
@@ -472,6 +486,7 @@ async def mark_thread_read(
                 select(UnifiedMessage).where(
                     UnifiedMessage.tenant_id == tenant_id,
                     UnifiedMessage.thread_id == thread_id,
+                    vk_inbox_visibility(UnifiedMessage, tenant_id),
                 )
             )
         )
@@ -515,6 +530,7 @@ async def archive_thread(
             select(MessageThread).where(
                 MessageThread.tenant_id == tenant_id,
                 MessageThread.id == thread_id,
+                vk_inbox_visibility(MessageThread, tenant_id),
             )
         )
     ).scalar_one_or_none()
@@ -528,6 +544,7 @@ async def archive_thread(
                 select(UnifiedMessage).where(
                     UnifiedMessage.tenant_id == tenant_id,
                     UnifiedMessage.thread_id == thread_id,
+                    vk_inbox_visibility(UnifiedMessage, tenant_id),
                 )
             )
         )
@@ -560,6 +577,7 @@ async def hide_message_locally(
             select(UnifiedMessage).where(
                 UnifiedMessage.tenant_id == tenant_id,
                 UnifiedMessage.id == message_id,
+                vk_inbox_visibility(UnifiedMessage, tenant_id),
             )
         )
     ).scalar_one_or_none()
@@ -574,6 +592,7 @@ async def hide_message_locally(
                 select(MessageThread).where(
                     MessageThread.tenant_id == tenant_id,
                     MessageThread.id == msg.thread_id,
+                    vk_inbox_visibility(MessageThread, tenant_id),
                 )
             )
         ).scalar_one_or_none()

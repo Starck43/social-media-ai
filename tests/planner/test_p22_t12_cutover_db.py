@@ -243,3 +243,98 @@ async def test_workspace_fence(workspace, vk_sources):
             review = await db.get(TaskDecision, decision.id)
             assert review.outcome is None and review.task_version == (await db.get(Task, pending.id)).version
             assert review.reviewer_id == workspace.other_user.id
+
+
+@pytest.mark.skipif(settings.DB_SCHEMA != "t12_drill", reason="requires disposable socket-only t12_drill")
+async def test_durable_pilot(workspace):
+    from sqlalchemy import text
+
+    from scripts.rehearse_task_fence import rehearsal_guard
+    from scripts.task_cutover import freeze, transition
+
+    tenant = workspace.tenants[0].id
+
+    async def step(action):
+        async with async_session_maker() as db, db.begin():
+            if action == "freeze":
+                await freeze(db, tenant)
+            else:
+                await transition(db, tenant, action)
+
+    with workspace.scope():
+        native = await task_service.create(CreateTask(title="Initial"))
+        async with async_session_maker() as db, db.begin():
+            legacy = AgentTask(tenant_id=tenant, name="Legacy", cron_expr="0 8 * * *", job_type="collect")
+            job = Job(tenant_id=tenant, status="pending", job_type="collect", run_at=datetime.now(timezone.utc))
+            db.add_all([job, legacy])
+            await db.flush()
+            mirror = await compatibility_writer.agent(db, legacy, owner_user_id=workspace.user.id)
+
+        async with rehearsal_guard(tenant):
+            await step("freeze")
+            with pytest.raises(RuntimeError, match="drain"):
+                await step("pilot")
+            await step("rollback")
+            async with async_session_maker() as db, db.begin():
+                await db.execute(update(Job).filter_by(id=job.id).values(status="done"))
+            await step("freeze")
+            await step("pilot")
+            await step("freeze")
+            await step("rollback")
+
+            # A transaction admitted before the new epoch must not write after release.
+            async with async_session_maker() as stale, stale.begin():
+                await stale.execute(text("SELECT 1"))
+                await step("freeze")
+                await step("pilot")
+                with pytest.raises(DBAPIError) as refused:
+                    await stale.execute(update(Task).filter_by(id=native.id).values(version=native.version + 1))
+                assert refused.value.orig.sqlstate == "55P03"
+            for statement in (
+                update(Task).filter_by(id=mirror.id).values(version=2),
+                update(Task).filter_by(id=native.id).values(visibility="workspace", version=native.version + 1),
+                update(AgentTask).filter_by(id=legacy.id).values(name="late"),
+                update(Job).filter_by(id=job.id).values(status="pending"),
+            ):
+                with pytest.raises(DBAPIError) as refused:
+                    async with async_session_maker() as db, db.begin():
+                        await db.execute(statement)
+                assert refused.value.orig.sqlstate == "55P03"
+            edit = UpdateTask(expected_version=native.version, scope="occurrence", title="First")
+            first = await task_service.update(native.id, edit)
+            changed = await task_service.update(
+                native.id,
+                UpdateTask(expected_version=first.version, scope="occurrence", title="Latest", description="Preserved"),
+            )
+            await step("freeze")
+            with pytest.raises(RuntimeError, match="forward recovery"):
+                await step("rollback")
+
+            # Simulate storage damage under the isolated DDL owner. The new operator
+            # has only database state, no copy of either command or service response.
+            async def damage(**values):
+                async with async_session_maker() as db, db.begin():
+                    await db.execute(text("ALTER TABLE t12_drill.tasks DISABLE TRIGGER t12_update"))
+                    await db.execute(update(Task).filter_by(id=native.id).values(**values))
+                    await db.execute(text("ALTER TABLE t12_drill.tasks ENABLE TRIGGER t12_update"))
+
+            await damage(title_encrypted="Stale", description_encrypted=None, version=changed.version + 1)
+            for action in ("resume", "repair"):
+                with pytest.raises(RuntimeError, match="checkpoint mismatch"):
+                    await step(action)
+            await damage(version=changed.version)
+            with pytest.raises(RuntimeError, match="checkpoint mismatch"):
+                await step("resume")
+            await step("repair")
+            with pytest.raises(DBAPIError):
+                await task_service.update(
+                    native.id, UpdateTask(expected_version=changed.version, scope="occurrence", title="Still frozen")
+                )
+            restored = await task_service.get(native.id)
+            assert (restored.title, restored.description, restored.version) == ("Latest", "Preserved", changed.version)
+            await step("resume")
+            assert (
+                await task_service.update(
+                    native.id, UpdateTask(expected_version=restored.version, scope="occurrence", title="Resumed")
+                )
+            ).title == "Resumed"

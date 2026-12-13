@@ -83,7 +83,7 @@
             </div>
             <div class="ui-filter-field">
                 <label for="inbox-channel-trigger">Канал</label>
-                {{ work_picker('channel', 'inbox-channel', [('', 'Все каналы'), ('email', 'Email'), ('telegram', 'Telegram'), ('max', 'MAX'), ('phone', 'Телефон'), ('bitrix24', 'Битрикс24')], channel_filter | default(''), 'Канал') }}
+                {{ work_picker('channel', 'inbox-channel', [('', 'Все каналы'), ('email', 'Email'), ('telegram', 'Telegram'), ('max', 'MAX'), ('vk', 'ВКонтакте'), ('phone', 'Телефон'), ('bitrix24', 'Битрикс24')], channel_filter | default(''), 'Канал') }}
             </div>
             <button type="submit" class="ui-button ui-button-primary">Найти</button>
         </form>

@@ -557,7 +557,7 @@ class TriageEvaluationOut(BusinessSchema):
 @router.get("/triage", response_model=TriagedThreadListOut)
 async def get_communication_triage_list(
     category: Literal["needs_reply", "fyi", "can_wait", "uncertain"] | None = Query(default=None),
-    channel: Literal["email", "telegram", "max", "phone", "bitrix24"] | None = Query(default=None),
+    channel: Literal["email", "telegram", "max", "phone", "bitrix24", "vk"] | None = Query(default=None),
     include_archived: bool = Query(default=False),
     limit: int = Query(default=25, ge=1, le=100),
 ):

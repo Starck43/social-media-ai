@@ -31,7 +31,7 @@ from app.core.config import settings
 from app.models.base import Base, TenantScopedMixin, TimestampMixin
 from app.models.types.encrypted import EncryptedText
 
-COMMUNICATION_CHANNELS = ("email", "telegram", "max", "phone", "bitrix24")
+COMMUNICATION_CHANNELS = ("email", "telegram", "max", "phone", "bitrix24", "vk")
 MESSAGE_DIRECTIONS = ("inbound", "outbound")
 TRIAGE_DECISION_CATEGORIES = ("needs_reply", "fyi", "can_wait", "uncertain")
 
@@ -101,7 +101,7 @@ class MessageThread(Base, TimestampMixin, TenantScopedMixin):
 
 
 class UnifiedMessage(Base, TimestampMixin, TenantScopedMixin):
-    """Metadata-only message record across email, Telegram, MAX, phone, and Bitrix24 (R-09, D3, D11)."""
+    """Metadata-only message record across email, Telegram, MAX, phone, Bitrix24, and VK (R-09, D3, D11)."""
 
     __tablename__ = "unified_messages"
     __table_args__ = (

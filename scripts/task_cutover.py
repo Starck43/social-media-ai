@@ -32,6 +32,38 @@ _INDIRECT = {
 }
 
 
+async def _tables(db):
+    tables = set(
+        await db.scalars(
+            text("""
+        SELECT table_name FROM information_schema.columns
+        WHERE table_schema=:schema AND column_name='tenant_id' AND table_name <> 'cutover_guard'
+    """),
+            {"schema": settings.DB_SCHEMA},
+        )
+    )
+    if not {"agent_tasks", "jobs", "tasks", "task_bindings", "task_runs", "planner_tasks"} <= tables:
+        raise RuntimeError("incomplete workspace schema")
+    tables.update(_INDIRECT)
+    tables.add("tenants")
+    return tables
+
+
+async def _verify_guards(db):
+    expected = {(table, f"t12_{event}") for table in await _tables(db) for event in ("insert", "update", "delete")}
+    actual = await db.execute(
+        text("""
+        SELECT c.relname, t.tgname FROM pg_trigger t
+        JOIN pg_class c ON c.oid=t.tgrelid
+        JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname=:schema AND t.tgenabled IN ('O','A')
+    """),
+        {"schema": settings.DB_SCHEMA},
+    )
+    if not expected.issubset(set(actual)):
+        raise RuntimeError("guard inventory changed")
+
+
 async def install(db, tenant):
     s = _schema()
     if type(tenant) is not int or tenant <= 0:
@@ -104,19 +136,7 @@ async def install(db, tenant):
         END $$
     """))
     # AFTER checks see final row images, including changes by BEFORE triggers.
-    tables = set(
-        await db.scalars(
-            text("""
-        SELECT table_name FROM information_schema.columns
-        WHERE table_schema=:schema AND column_name='tenant_id' AND table_name <> 'cutover_guard'
-    """),
-            {"schema": settings.DB_SCHEMA},
-        )
-    )
-    if not {"agent_tasks", "jobs", "tasks", "task_bindings", "task_runs", "planner_tasks"} <= tables:
-        raise RuntimeError("incomplete workspace schema")
-    tables.update(_INDIRECT)
-    tables.add("tenants")
+    tables = await _tables(db)
     for table in sorted(tables):
         if not table.isidentifier() or not table.isascii():
             raise ValueError("unexpected relation")
@@ -164,6 +184,7 @@ async def freeze(db, tenant):
     )
     if guard is None:
         raise RuntimeError("guard unavailable or already frozen")
+    await _verify_guards(db)
     await db.execute(
         text(
             f"UPDATE {s}.cutover_guard SET frozen=true, frozen_xid=pg_current_xact_id(), epoch=clock_timestamp() WHERE tenant_id=:tenant"
@@ -186,6 +207,7 @@ async def transition(db, tenant, action):
     )
     if pilot is None:
         raise RuntimeError("committed freeze required")
+    await _verify_guards(db)
     if action not in ("pilot", "rollback", "repair", "resume"):
         raise ValueError("invalid action")
     if action != "rollback" and await db.scalar(
@@ -234,9 +256,10 @@ async def transition(db, tenant, action):
         if await db.scalar(
             text(f"""
             SELECT EXISTS (
-                SELECT FROM (SELECT id,version,{s}.cutover_hash(t) AS digest FROM {s}.tasks t
+                SELECT FROM (SELECT id,version,title_encrypted,description_encrypted,{s}.cutover_hash(t) AS digest FROM {s}.tasks t
                     WHERE tenant_id=:tenant) t FULL JOIN {s}.cutover_checkpoint c ON c.task_id=t.id
-                WHERE t.version IS DISTINCT FROM c.version OR t.digest IS DISTINCT FROM c.digest
+                WHERE (t.version,t.digest,t.title_encrypted,t.description_encrypted)
+                    IS DISTINCT FROM (c.version,c.digest,c.title_encrypted,c.description_encrypted)
             )
         """),
             params,

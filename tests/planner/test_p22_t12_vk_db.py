@@ -149,11 +149,24 @@ async def test_vk_history_opt_in_replay_and_live_inbox_visibility(workspace):
                     )
         pending = await api.run_task(task.id, "vk-grant-revoked-after-admission")
 
-    async with async_session_maker() as session, session.begin():
-        connection = await session.get(WorkspaceConnection, vk_id)
-        connection.config = {
-            "vk_history": {"account_key": account, "owner_user_id": workspace.user.id, "grant_id": str(uuid4())}
-        }
+        racing = await api.run_task(task.id, "vk-grant-revoked-during-refresh")
+
+    async def rotate(**scope):
+        async with async_session_maker() as session, session.begin():
+            connection = await session.get(WorkspaceConnection, vk_id)
+            connection.config = {
+                "vk_history": {"account_key": account, "owner_user_id": workspace.user.id, "grant_id": str(uuid4())}
+            }
+        return [VKHistoryItem(peer_id=73, message_id=3, sender_id=73, sent_at=sent, outgoing=False)]
+
+    with vk_history_reader_scope(rotate):
+        result = await _dispatch(racing)
+        assert {"connection_id": vk_id, "status": "unavailable", "count": 0} in result["steps"]["read"]["sources"]
+    async with async_session_maker() as session:
+        assert (
+            await session.scalar(select(func.count(UnifiedMessage.id)).where(UnifiedMessage.tenant_id == tenant_id))
+            == 2
+        )
     with vk_history_reader_scope(read):
         assert (await _dispatch(pending))["coverage"] == "partial"
     assert len(calls) == 2

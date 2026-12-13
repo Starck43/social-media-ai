@@ -278,7 +278,20 @@ async def test_durable_pilot(workspace):
             async with async_session_maker() as db, db.begin():
                 await db.execute(update(Job).filter_by(id=job.id).values(status="done"))
             await step("freeze")
+            async with async_session_maker() as db, db.begin():
+                await db.execute(text("ALTER TABLE t12_drill.jobs DISABLE TRIGGER t12_insert"))
+            with pytest.raises(RuntimeError, match="guard inventory"):
+                await step("pilot")
+            async with async_session_maker() as db, db.begin():
+                await db.execute(text("ALTER TABLE t12_drill.jobs ENABLE TRIGGER t12_insert"))
             await step("pilot")
+            async with async_session_maker() as db:
+                await task_service.update(
+                    native.id,
+                    UpdateTask(expected_version=native.version, scope="occurrence", title="Aborted"),
+                    session=db,
+                )
+                await db.rollback()
             await step("freeze")
             await step("rollback")
 

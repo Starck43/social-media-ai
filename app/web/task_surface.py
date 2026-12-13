@@ -210,7 +210,11 @@ async def task_hub(
     decisions = await hub.pending_decisions(perms=getattr(request.state, "web_perms", None))
     tracker = {}
     if (
-        scope == "mine" and status in {"all", "open"} and before_id is None and not priority and not active_filters
+        scope == "mine"
+        and status in {"all", "open"}
+        and before_id is None
+        and not priority
+        and not active_filters
         and getattr(getattr(getattr(request, "app", None), "state", None), "task_provider_transport", None) is not None
     ):
         from app.web.tracker_tasks import list_context
@@ -241,7 +245,10 @@ async def tracker_action(request: Request):
     _form_checked(request, form)
     from app.web.tracker_tasks import action
 
-    return await action(request, form)
+    response = await action(request, form)
+    # A redirect can disclose a private task or issue ID through its Location header.
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 async def legacy_task_link(request, namespace, legacy_id, *, edit=False):

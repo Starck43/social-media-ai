@@ -10,7 +10,14 @@ from app.integrations.catalog import CATALOG_VERSION, JIRA_CLOUD, SLACK
 from app.integrations.external_tasks.slack import SlackContext
 from app.integrations.external_tasks.transitions import TRANSITION_CAPABILITY
 from app.integrations.oauth.service import encode_secret_bundle
-from app.models import SourceObject, Task, TaskSourceLink, WorkspaceConnection, WorkspaceConnectionSecret
+from app.models import (
+    ActionAuditEvent,
+    SourceObject,
+    Task,
+    TaskSourceLink,
+    WorkspaceConnection,
+    WorkspaceConnectionSecret,
+)
 from app.services.commands import ledger
 from app.services.workspace.tracker_tasks import (
     WorkspaceGateway,
@@ -19,6 +26,7 @@ from app.services.workspace.tracker_tasks import (
     linked_messages,
     save_context,
 )
+from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
 from tests.shared.tracker_http import HTTP, JIRA, LINK
 from tests.shared.tracker_http import SLACK as SLACK_GRANT
 
@@ -73,7 +81,24 @@ class Transport(HTTP):
         return await super().request(i, method, url, **kwargs)
 
 
-async def test_real_ledger_and_private_task_with_reference_only(workspace, monkeypatch):
+@pytest.fixture
+async def tracker_workspace(workspace):
+    """Finalize before the shared fixture removes its tenants, including on assertion failure."""
+    tenant_id = workspace.tenants[0].id  # Only the first fresh workspace admits tracker commands.
+    try:
+        yield workspace
+    finally:
+        await purge_tenant_audit_events(tenant_id)
+        with workspace.scope():
+            async with async_session_maker() as session:
+                remaining = await session.scalar(
+                    select(ActionAuditEvent.id).where(ActionAuditEvent.tenant_id == tenant_id).limit(1)
+                )
+                assert remaining is None, "Tracker audit evidence survived fixture cleanup"
+
+
+async def test_real_ledger_and_private_task_with_reference_only(tracker_workspace, monkeypatch):
+    workspace = tracker_workspace
     monkeypatch.setattr(ledger, "RUNTIME_ENABLED_CAPABILITIES", {TRANSITION_CAPABILITY})
     transport = Transport()
     gateway = WorkspaceGateway(transport)

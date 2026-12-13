@@ -18,6 +18,7 @@ class ResourceKind(StrEnum):
     PORTAL = "portal"
     PAIRED_ROOT = "paired_root"
     SOCIAL_SOURCE = "social_source"
+    CRM = "crm"
 
 
 class PinKind(StrEnum):
@@ -25,6 +26,7 @@ class PinKind(StrEnum):
     GRANT = "grant"
     ACCOUNT = "account"
     PATH_ONLY = "path_only"
+    CONNECTION = "connection"
 
 
 @dataclass(frozen=True)
@@ -41,8 +43,20 @@ class Capability:
     capability: str | None = None
 
 
+def _crm_read() -> Capability:
+    """CRM read over a verified connection; handler stays unset until the runtime wiring is released."""
+    return Capability("bitrix24", ResourceKind.CRM, None, pin_kind=PinKind.CONNECTION)
+
+
 CAPABILITIES = MappingProxyType(
     {
+        "bitrix24.contacts.list": _crm_read(),
+        "bitrix24.contacts.search": _crm_read(),
+        "bitrix24.contacts.get": _crm_read(),
+        "bitrix24.deals.list": _crm_read(),
+        "bitrix24.deals.get": _crm_read(),
+        "bitrix24.external_tasks.list": _crm_read(),
+        "bitrix24.external_tasks.get": _crm_read(),
         "mailru_mail.headers.read": Capability("mailru_mail", ResourceKind.MAIL_FOLDER, "imap_sync", "app_password"),
         "yandex_mail.headers.read": Capability("yandex_mail", ResourceKind.MAIL_FOLDER, "imap_sync", "app_password"),
         "gmail.headers.read": Capability("gmail", ResourceKind.MAIL_FOLDER, "imap_sync", "app_password"),

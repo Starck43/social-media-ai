@@ -1,0 +1,83 @@
+{# Deliberate user selection. Never render tokens, provider errors or stored copies of remote text. #}
+{% if tracker.error %}
+<p class="task-hub-note" role="status">Источник недоступен. Проверьте подключение и права доступа.</p>
+{% else %}
+{% macro slack_input(target='') %}
+<form method="post" action="/web/tasks/tracker" class="task-hub-toolbar">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input type="hidden" name="operation" value="{{ 'link' if target else 'followup' }}">
+    <input type="hidden" name="target" value="{{ target }}">
+    <label>Рабочее пространство Slack
+        <select class="ui-control" name="slack" required>
+            <option value="">Выберите подключение</option>
+            {% for source in tracker.slack %}
+            <option value="{{ source.connection_id }}">{{ source.hostname }} · #{{ source.connection_id }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <label>Ссылка на сообщение в канале
+        <input type="url" class="ui-control" name="url" required maxlength="500">
+    </label>
+    {% if not target %}
+    <label>Название личной задачи
+        <input class="ui-control" name="title" required maxlength="500">
+    </label>
+    {% endif %}
+    <button class="ui-button" type="submit">{{ 'Проверить привязку к Jira' if target else 'Проверить задачу из Slack' }}</button>
+</form>
+{% endmacro %}
+{% if tracker.jira %}
+<nav class="task-hub-toolbar" aria-label="Мои задачи Jira">
+    {% for site in tracker.jira %}
+    <a class="ui-button" href="/web/tasks?status={{ _status }}&amp;jira={{ site.connection_id }}">Jira · {{ site.hostname }} · #{{ site.connection_id }}</a>
+    {% endfor %}
+</nav>
+{% endif %}
+{% if tracker.page %}
+{% if tracker.page.error_code %}
+<p role="status">{{ 'Подключите Jira заново или проверьте доступ.' if tracker.page.availability == 'reauth_required' else 'Не удалось получить данные Jira. Попробуйте позже.' }}</p>
+{% else %}
+<ul class="task-hub-rows" aria-label="Назначенные мне задачи Jira">
+    {% for item in tracker.page.items %}
+    <li><a href="/web/tasks?jira={{ item.ref.connection_id }}&amp;jira_issue={{ item.ref.key | urlencode }}">{{ item.title }}</a>
+        <span>{{ item.status }} · {{ item.attribution.assignee or 'Без исполнителя' }} · {{ tracker.selected.hostname }}</span>
+    </li>
+    {% else %}<li>В выбранных проектах Jira нет подходящих задач.</li>{% endfor %}
+</ul>
+{% if tracker.page.next_cursor %}
+<a class="ui-button" href="/web/tasks?status={{ _status }}&amp;jira={{ tracker.selected.connection_id }}&amp;jira_cursor={{ tracker.page.next_cursor | urlencode }}">Ещё из Jira</a>
+{% endif %}
+{% endif %}
+{% endif %}
+{% if tracker.issue %}
+{% set issue = tracker.issue %}
+<article class="ui-card">
+    <h3>{{ issue.title }}</h3>
+    <p>{{ tracker.selected.hostname }} · {{ issue.attribution.assignee or 'Без исполнителя' }} · {{ issue.status }}</p>
+    <p>Получено из Jira: {{ issue.fetched_at.strftime('%Y-%m-%d %H:%M UTC') }}.
+        {% if issue.upstream_url %}<a href="{{ issue.upstream_url }}" target="_blank" rel="noopener noreferrer">Открыть в Jira</a>{% endif %}</p>
+    {% if tracker.options %}
+    <form method="post" action="/web/tasks/tracker" class="task-hub-toolbar">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="operation" value="transition">
+        <input type="hidden" name="target" value="{{ issue.ref.key }}">
+        <input type="hidden" name="seen_token" value="{{ issue.conflict_token }}">
+        <label>Переход Jira
+            <select class="ui-control" name="transition" required>
+                {% for option in tracker.options %}<option value="{{ option.code }}">{{ option.label }} → {{ option.to_status }}</option>{% endfor %}
+            </select>
+        </label>
+        <button class="ui-button" type="submit">Предпросмотр перехода</button>
+    </form>
+    {% endif %}
+    {% for message in tracker.messages %}
+    {% if message %}<p><a href="{{ message.permalink }}" rel="noopener noreferrer" target="_blank">Slack · {{ message.ref.channel }}</a> {{ message.text }}</p>
+    {% else %}<p>Контекст Slack недоступен.</p>{% endif %}
+    {% endfor %}
+    {% if tracker.slack and tracker.can_link %}{{ slack_input(issue.ref.key) }}{% endif %}
+</article>
+{% endif %}
+{% if tracker.slack and can_create and not tracker.issue %}
+<details><summary>Создать личную задачу из сообщения Slack</summary>{{ slack_input() }}</details>
+{% endif %}
+{% endif %}

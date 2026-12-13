@@ -208,9 +208,22 @@ async def task_hub(
     except ValueError:
         raise HTTPException(422, "Invalid task query") from None
     decisions = await hub.pending_decisions(perms=getattr(request.state, "web_perms", None))
-    return render(
+    tracker = {}
+    if (
+        scope == "mine"
+        and status in {"all", "open"}
+        and before_id is None
+        and not priority
+        and not active_filters
+        and getattr(getattr(getattr(request, "app", None), "state", None), "task_provider_transport", None) is not None
+    ):
+        from app.web.tracker_tasks import list_context
+
+        tracker = await list_context(request, status)
+    response = render(
         request,
         "web/task_hub.html",
+        tracker=tracker,
         section="tasks",
         page=page,
         active_filters=page.get("filters", active_filters),
@@ -219,6 +232,23 @@ async def task_hub(
         can_assist=await _can_assist(),
         run_key=uuid4().hex,
     )
+    if tracker:
+        response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@router.post("/tasks/tracker")
+async def tracker_action(request: Request):
+    if not _can(request, "plannertask"):
+        raise HTTPException(403, "Tasks unavailable")
+    form = await request.form()
+    _form_checked(request, form)
+    from app.web.tracker_tasks import action
+
+    response = await action(request, form)
+    # A redirect can disclose a private task or issue ID through its Location header.
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 async def legacy_task_link(request, namespace, legacy_id, *, edit=False):

@@ -480,11 +480,40 @@ MAX = Provider(
     data_boundary="cloud",
 )
 
+# Passive descriptors only. The generic OAuth callbacks do not implement Slack user_scope
+# or Jira's cloudId selection. Never expose those as ready-to-install generic flows.
+JIRA_CLOUD = Provider(
+    id="jira_cloud",
+    platform="jira",
+    label="Jira Cloud",
+    methods=(Method("oauth2_3lo", "OAuth 2.0 (3LO)", ()),),
+    api_base_url="https://api.atlassian.com/ex/jira",
+    api_version="3",
+    auth_protocol="OAuth 2.0 (3LO)",
+    auth_type="oauth2_3lo",
+    capabilities=("jira.issues.list", "jira.issues.get", "external_task.transition.v1"),
+    source_url="https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/",
+)
+SLACK = Provider(
+    id="slack",
+    platform="slack",
+    label="Slack",
+    methods=(Method("oauth2_user", "OAuth 2.0 (user_scope)", ()),),
+    api_base_url="https://slack.com/api",
+    auth_protocol="OAuth 2.0 (user_scope)",
+    auth_type="oauth2_user",
+    capabilities=("slack.message.resolve",),
+    source_url="https://docs.slack.dev/reference/methods/conversations.history/",
+)
+
+
 PROVIDERS: Mapping[str, Provider] = MappingProxyType(
     {
         p.id: p
         for p in (
             GOOGLE_CALENDAR,
+            JIRA_CLOUD,
+            SLACK,
             VK,
             TELEGRAM,
             MAILRU,

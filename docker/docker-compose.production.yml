@@ -52,7 +52,7 @@ services:
       - --port
       - "8000"
       - --ws
-      - websockets
+      - websockets-sansio
       - --ws-max-size
       - "65536"
       - --ws-max-queue

@@ -21,6 +21,12 @@ child prompt: give the path, the exact sections and the one question. Re-read
 only what a revision changed. Record documents actually read, never suggested
 reading.
 
+**UI work only:** before changing any web form, control, model picker, dialog or
+sidebar, read the matching sections of [UI_STYLE_GUIDE](docs/product/UI_STYLE_GUIDE.md)
+and its shared component checklist. Reuse existing primitives; document a new
+shared primitive there before adding a second local implementation. Skip this
+read for non-UI tasks.
+
 ## Work
 
 - Claim first: create the ROADMAP row as IN_PROGRESS with owner, dialogue link and

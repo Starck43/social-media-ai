@@ -53,3 +53,22 @@ Use interactive visual controls instead of technical enums or raw JSON for numer
 
 - **One description per row:** display a scenario or item description once, always on a new line directly below its title (`.scenario-row-subtitle`, 2-line clamp). Never duplicate the same description inside the expandable details drawer.
 - **Confirmation dialogs:** every destructive action (`POST .../delete`) MUST use `app/static/js/ui-confirm.js` via `data-confirm`, `data-confirm-title`, and `data-confirm-label`, stating clearly what happens to linked objects and preserved history.
+
+## Shared component checklist
+
+Read this section and the relevant control section before implementing any web UI.
+Check existing templates and styles first. Extend an existing primitive rather than
+forking a task-, scenario- or chat-specific copy. Test keyboard operation, narrow and
+wide layouts, both themes, disabled/read-only state, and form submission.
+
+- A selectable item has one native input and one visible tick in an accent-filled
+  circle, not a dot or a second visible checkbox. Use `switch_toggle` from
+  `web/_macros.html` for a standalone on/off setting, with an explicit label.
+- Model choices share `web/_model_picker.html` and `model-picker.js`. Show real
+  health and modality hints only. When the form owns a separate reasoning control,
+  omit the model details pane, not the shared option row.
+- A docked panel shares its parent's background and scroll; its divider meets the
+  header and extends to the bottom. Only overlays need a separate background.
+  Respect reduced motion, keep one heading, and restore focus on close.
+- Task-specific chat must stay on the authorized task conversation and reuse the
+  embedded chat workspace, never a second global navigation shell.

@@ -2,10 +2,42 @@
 (() => {
   const root = document.querySelector("[data-llm-catalog]");
   if (!root) return;
+  const tools = root.querySelector(".llm-tools");
+  if (tools) {
+    const toggles = [...tools.querySelectorAll("[aria-controls]")];
+    const show = (active) => {
+      for (const toggle of toggles) {
+        const panel = document.getElementById(toggle.getAttribute("aria-controls"));
+        panel.hidden = toggle !== active;
+        toggle.setAttribute("aria-expanded", String(!panel.hidden));
+      }
+    };
+    show(null);
+    tools.hidden = false;
+    for (const toggle of toggles) {
+      toggle.addEventListener("click", () =>
+        show(toggle.getAttribute("aria-expanded") === "true" ? null : toggle),
+      );
+    }
+    const params = root.querySelector("#ag-params");
+    params.addEventListener("invalid", () => show(tools.querySelector('[aria-controls="ag-params"]')), true);
+  }
+  for (const consent of root.querySelectorAll(".llm-test [name=consent]")) {
+    const submit = consent.closest(".llm-test").querySelector("button");
+    const sync = () => { submit.disabled = !consent.checked; };
+    consent.addEventListener("change", sync);
+    const agentModel = consent.form.querySelector("[name=agent_model_id]");
+    agentModel?.addEventListener("input", () => {
+      consent.checked = false;
+      sync();
+    });
+    sync();
+  }
   const providers = JSON.parse(
     root.querySelector("[data-llm-providers]").textContent,
   );
   let serial = 0;
+  root.classList.add("llm-enhanced");
   root.querySelector("[data-llm-open]").addEventListener("click", () => {
     const editor = root.querySelector("#llm-add");
     editor.open = true;

@@ -76,6 +76,15 @@ const vendor = path.resolve(process.argv[3]);
               await page.getByText("Выбрана для чата", { exact: true }).count(),
               1,
             );
+            assert.equal(await page.locator(".llm-provider[open]").count(), 0);
+            await page.locator(".llm-provider-head").first().click();
+            const check = page.locator(".llm-model-test").first();
+            await check.locator("summary").click();
+            const live = check.locator("button").last();
+            assert.ok(await live.isDisabled());
+            await check.locator("input[name=consent]").check();
+            assert.ok(await live.isEnabled());
+            await check.locator("summary").click();
             const editor = page
               .locator(".llm-provider")
               .first()

@@ -1,4 +1,4 @@
-{% from 'web/_macros.html' import control, popover_select with context %}
+{% from 'web/_macros.html' import control, popover_select, icon with context %}
 {% macro model_row(prefix, model=none) %}
 <div class="llm-model-fields" data-llm-row>
     <input type="hidden" name="model_db_id" value="{{ model.id if model else '' }}">
@@ -14,55 +14,167 @@
     <div><label for="{{ prefix }}-uid">UID провайдера</label><input id="{{ prefix }}-uid" name="provider_uid" required pattern="[a-z0-9][a-z0-9_\-]{0,99}" maxlength="100" value="{{ provider.uid if provider else '' }}" placeholder="qwen" class="{{ control('font-mono') }}" aria-describedby="{{ prefix }}-uid-help"><p id="{{ prefix }}-uid-help" class="ui-muted">Короткий идентификатор, например qwen.</p></div>
 </div>
 <div><label for="{{ prefix }}-url">API URL (HTTPS)</label><input id="{{ prefix }}-url" name="base_url" type="url" required pattern="https://.*" maxlength="500" value="{{ provider.base_url or '' if provider else '' }}" placeholder="https://api.example.com/v1" class="{{ control() }}"></div>
-<details class="llm-key"><summary data-llm-key-summary>{{ 'Заменить API-ключ' if provider and provider.has_api_key else 'Добавить API-ключ' }}</summary><label for="{{ prefix }}-key">API-ключ</label><input id="{{ prefix }}-key" name="api_key" type="password" autocomplete="new-password" class="{{ control() }}"><p class="ui-muted">Сохранённый ключ не показывается. Пустое поле не меняет его.</p></details>
+<details class="llm-key"><summary><span data-llm-key-summary>{{ 'Заменить API-ключ' if provider and provider.has_api_key else 'Добавить API-ключ' }}</span>{{ icon('chevron-down', 'llm-chevron') }}</summary><label for="{{ prefix }}-key">API-ключ</label><input id="{{ prefix }}-key" name="api_key" type="password" autocomplete="new-password" class="{{ control() }}"><p class="ui-muted">Сохранённый ключ не показывается. Пустое поле не меняет его.</p></details>
 {% endmacro %}
+{% macro health(success, failure) %}
+    {% set total = success + failure %}
+    {% if total %}
+        {% set pct = (success * 100 / total)|round(1) %}
+        <span class="llm-health" role="img" aria-label="Успешно {{ success }} из {{ total }}, ошибок {{ failure }}"
+              title="Успешно {{ success }} из {{ total }} · Ошибок {{ failure }}">
+            <span class="llm-health-label">Успешно <b>{{ '%g'|format(pct)|replace('.', ',') }}%</b></span>
+            <span class="llm-track"><span style="width: {{ pct }}%"></span></span>
+            <span class="llm-counts">{{ success }} из {{ total }}</span>
+        </span>
+    {% else %}
+        <span class="llm-health llm-idle">Нет вызовов<span class="llm-track"></span></span>
+    {% endif %}
+{% endmacro %}
+
+{% macro probe_rows(model=none) %}
+<div class="llm-tests">
+    {% for mode in ('local', 'real') %}
+    {% set real = mode == 'real' %}
+    {% if model %}
+    <form method="post" action="/web/settings/models/probe" class="llm-test">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="model_id" value="{{ model.id }}">
+        <input type="hidden" name="mode" value="{{ mode }}">
+        {% if real and settings_tenant_id %}<input type="hidden" name="tenant_id" value="{{ settings_tenant_id }}">{% endif %}
+    {% else %}
+    <div class="llm-test">
+    {% endif %}
+        <div>
+            <b>{{ 'Запрос провайдеру' if real else 'Локальная проверка' }}</b>
+            {% if real %}
+            <label><input type="checkbox" name="consent" value="yes" {% if model %}required{% endif %}>
+                Разрешаю один короткий запрос с возможным расходом токенов и бюджета.</label>
+            {% else %}
+            <p {% if not model %}id="ag-model-help"{% endif %}>Проверка настроек без обращения к провайдеру.</p>
+            {% endif %}
+        </div>
+        <button type="submit" class="ui-button llm-probe-button"
+                {% if not model %}formaction="/web/settings/agent/model-probe" formmethod="post" name="probe_mode" value="{{ mode }}"
+                {% if not real %}aria-describedby="ag-model-help"{% endif %}{% endif %}>
+            {{ icon('send' if real else 'circle-check') }}{{ 'Отправить' if real else 'Проверить' }}
+        </button>
+    {% if model %}</form>{% else %}</div>{% endif %}
+    {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro last_probe() %}
+{% if model_probe_result %}
+<div class="llm-result {{ 'llm-warning' if not model_probe_result.ok }}" role="status">
+    {{ icon('circle-check' if model_probe_result.ok else 'alert') }}
+    <div>
+        <b>{{ 'Запрос провайдеру' if model_probe_result.mode == 'real' else 'Локальная проверка' }}
+            {% if model_probe_result.model_name|default(none) %}· {{ model_probe_result.model_name }}{% endif %}</b>
+        <p>{{ model_probe_result.text }}</p>
+        {% if model_probe_result.limit_hint %}<p role="note">{{ model_probe_result.limit_hint.message }}</p>{% endif %}
+    </div>
+</div>
+{% endif %}
+{% endmacro %}
+
 <div class="llm-catalog" data-llm-catalog>
+    {% if settings_manage and tenant %}
+    {% from 'web/_model_picker.html' import model_picker %}
+    <form method="post" action="/web/settings/agent" id="agent-settings" class="llm-agent ui-card">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        {% if is_superuser %}<input type="hidden" name="tenant_id" value="{{ tenant.id }}">{% endif %}
+        <div class="llm-toolbar">
+            <div>
+                <h3 id="ag-model-label">Агент для чата</h3>
+                <p>Пространство «{{ tenant.name }}»</p>
+            </div>
+            <button type="submit" data-agent-save class="ui-button ui-button-primary">Сохранить</button>
+        </div>
+        <div class="llm-controls" role="group" data-model-controls aria-labelledby="ag-model-label">
+            {{ model_picker(agent_model_options, tenant.agent_model_id, tenant.agent_reasoning_effort, 'settings') }}
+            <div class="llm-tools" hidden>
+                <button type="button" aria-controls="ag-test" aria-expanded="false">
+                    {{ icon('circle-check') }}Проверка
+                </button>
+                <button type="button" aria-controls="ag-params" aria-expanded="false">
+                    {{ icon('sliders') }}Параметры
+                </button>
+            </div>
+        </div>
+        <div id="ag-test">{{ probe_rows() }}</div>
+        <div id="ag-params" class="llm-params settings-form">
+            <!-- Max tokens -->
+            <div>
+                <label for="ag-max-tokens" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Макс. токенов в ответе</label>
+                <input id="ag-max-tokens" name="agent_max_tokens" type="number" min="64" max="8192"
+                       value="{{ tenant.agent_max_tokens if tenant.agent_max_tokens is not none else '' }}"
+                       placeholder="1024 (по умолчанию)"
+                       {% if not perms.can_manage_workspace(tenant.id if tenant else none) %}disabled{% endif %}
+                       class="ui-control w-full font-mono disabled:opacity-50">
+                <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">По умолчанию — 1024. Увеличьте для более длинных ответов.</p>
+            </div>
+
+            <!-- Temperature -->
+            <div>
+                <label for="ag-temp" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Температура</label>
+                <input id="ag-temp" name="agent_temperature" type="number" min="0" max="2" step="0.1"
+                       value="{{ tenant.agent_temperature if tenant.agent_temperature is not none else '' }}"
+                       placeholder="0.3 (по умолчанию)"
+                       {% if not perms.can_manage_workspace(tenant.id if tenant else none) %}disabled{% endif %}
+                       class="ui-control w-full font-mono disabled:opacity-50">
+                <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">По умолчанию — 0.3. Ниже — предсказуемее, выше — разнообразнее.</p>
+            </div>
+
+            <!-- System prompt override -->
+            <div>
+                <label for="ag-prompt" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Дополнительный системный промпт</label>
+                <textarea id="ag-prompt" name="agent_system_prompt" rows="4"
+                          placeholder="Дополнительные инструкции для агента..."
+                          {% if not perms.can_manage_workspace(tenant.id if tenant else none) %}disabled{% endif %}
+                          class="ui-control w-full disabled:opacity-50">{{ tenant.agent_system_prompt or '' }}</textarea>
+                <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">Добавляется после встроенного системного промпта. Оставьте пустым для использования стандартного промпта.</p>
+            </div>
+
+        </div>
+        {{ last_probe() }}
+    </form>
+    {% else %}
+        {{ last_probe() }}
+    {% endif %}
+
     <div class="llm-toolbar">
         <div>
-            <h2>Личные провайдеры</h2>
-            <p class="ui-muted">Каталог доступен вам во всех пространствах.</p>
+            <h3>Личные провайдеры</h3>
+            <p>Доступны вам во всех пространствах</p>
         </div>
-        <a href="#llm-add" class="ui-control settings-primary" data-llm-open>Добавить провайдера и модели</a>
+        <a href="#llm-add" class="ui-button" data-llm-open aria-label="Добавить провайдера или модель">{{ icon('plus') }}Добавить</a>
     </div>
+    {% if llm_catalog.providers %}<div class="llm-providers">{% endif %}
     {% for provider in llm_catalog.providers %}
-    <section class="ui-card llm-provider" aria-labelledby="llm-provider-{{ provider.id }}">
-        <header class="llm-card-heading"><div><h3 id="llm-provider-{{ provider.id }}">{{ provider.name }}</h3><p class="ui-muted">{{ provider.uid }}{% if not provider.is_active %} · Провайдер отключён{% endif %}</p></div><span class="llm-provider-count ui-muted">Моделей · {{ provider.models|length }}</span></header>
+    <details class="llm-provider">
+        <summary class="llm-provider-head">
+            <span class="llm-monogram" aria-hidden="true">{{ provider.name[:1]|upper }}</span>
+            <span class="llm-identity">
+                <b>{{ provider.name }}</b>
+                {% set count = provider.models|length %}
+                {% set noun = "моделей" if 11 <= count % 100 <= 14 else {1:"модель", 2:"модели", 3:"модели", 4:"модели"}.get(count % 10, "моделей") %}
+                <span>{{ count }} {{ noun }}{% if not provider.is_active %} · Отключён{% elif not provider.has_api_key %} · Нет ключа{% endif %}</span>
+            </span>
+            {{ health(provider.models|sum(attribute='success_count'), provider.models|sum(attribute='fail_count')) }}
+            {{ icon('chevron-down', 'llm-chevron') }}
+        </summary>
         {% for model in provider.models %}
         <div class="llm-model-entry">
-            <div class="llm-model-info">
-                <div class="llm-model-identity">
-                    <strong>{{ model.name }}</strong>
-                    <p class="ui-muted llm-api-name">{{ model.model_id }}</p>
-                    <div class="llm-badges">
-                        {% if model.id == llm_chat_model_id %}<span class="llm-badge">Выбрана для чата</span>{% endif %}
-                        {% if not model.is_active %}<span class="llm-badge">Модель отключена</span>{% endif %}
-                    </div>
-                </div>
-                {% set successful = model.success_count|default(0)|int %}
-                {% set failed = model.fail_count|default(0)|int %}
-                {% set total = successful + failed %}
-                {% if total %}
-                    <details class="llm-model-metrics">
-                        <summary>Вызовы <span class="llm-metrics-count">{{ total }}</span></summary>
-                        {% set success_pct = (successful * 100 / total)|round|int %}
-                        {% set failure_pct = 100 - success_pct %}
-                        <div class="llm-health-pill" role="img" aria-label="{{ success_pct }}% успешных, {{ failure_pct }}% с ошибкой; {{ successful }} успешных и {{ failed }} неуспешных вызовов" title="Все учтённые вызовы провайдера, не только проверки. Успешно: {{ successful }}, с ошибкой: {{ failed }}. По этим данным нельзя подтвердить факт списания средств.">
-                            <span class="llm-health-success"><span>Успех</span><strong>{{ success_pct }}%</strong></span>
-                            <span class="llm-health-failure"><span>Ошибки</span><strong>{{ failure_pct }}%</strong></span>
-                        </div>
-                    </details>
-                {% else %}
-                    <p class="llm-model-hint llm-health-empty">Пока нет вызовов</p>
-                {% endif %}
-                {% if model.has_recent_error %}<p class="llm-probe-warning llm-model-hint" role="note">Последний вызов модели завершился ошибкой. Запустите проверку, чтобы увидеть текущую причину.</p>{% endif %}
-                {% if model.id == model_probe_result.model_id|default(none) %}
-                    <p role="status" class="llm-probe-status llm-model-hint {{ 'llm-probe-ok' if model_probe_result.ok else 'llm-probe-failed' }}">Последняя {{ 'реальная' if model_probe_result.mode == 'real' else 'локальная' }} проверка в этой сессии: {{ model_probe_result.text }}</p>
-                    {% if model_probe_result.limit_hint %}<p class="llm-probe-warning llm-model-hint" role="note">{{ model_probe_result.limit_hint.message }}</p>{% endif %}
-                {% endif %}
+            <div class="llm-identity">
+                <strong>{{ model.name }}</strong>
+                <span class="llm-api-name">{{ model.model_id }}</span>
+                {% if model.id == llm_chat_model_id %}<span class="llm-badge">Выбрана для чата</span>{% endif %}
+                {% if not model.is_active %}<span>Модель отключена</span>{% endif %}
             </div>
+            {{ health(model.success_count, model.fail_count) }}
             <div class="llm-model-actions">
                 {% if model.is_default or model.id == llm_catalog.effective_default_model_id %}
-                    <span class="llm-default-toggle llm-default-toggle--active">
+                    <span class="llm-default-toggle llm-default-toggle--active" role="switch" aria-checked="true" aria-disabled="true">
                         <span class="llm-default-mark" aria-hidden="true"></span>
                         {% if model.id == llm_catalog.effective_default_model_id %}<span class="llm-default">По умолчанию</span>{% else %}<span>По умолчанию · {{ model.model_type }}</span>{% endif %}
                     </span>
@@ -76,36 +188,23 @@
                         </button>
                     </form>
                 {% endif %}
-                {% if model.is_active and provider.is_active %}
-                    <div class="llm-probe-actions">
-                        <form method="post" action="/web/settings/models/probe" class="llm-probe-form">
-                            <input type="hidden" name="_csrf" value="{{ csrf }}">
-                            <input type="hidden" name="model_id" value="{{ model.id }}">
-                            <input type="hidden" name="mode" value="local">
-                            <button type="submit" class="llm-probe-button llm-probe-local">Проверить настройки</button>
-                        </form>
-                        <details class="llm-real-probe">
-                            <summary>Реальный тест</summary>
-                            <form method="post" action="/web/settings/models/probe" class="llm-probe-form">
-                                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                                <input type="hidden" name="model_id" value="{{ model.id }}">
-                                <input type="hidden" name="mode" value="real">
-                                {% if settings_tenant_id %}<input type="hidden" name="tenant_id" value="{{ settings_tenant_id }}">{% endif %}
-                                <label><input type="checkbox" name="consent" value="yes" required> Отправить короткий запрос провайдеру. Может расходовать токены и бюджет.</label>
-                                <button type="submit" class="ui-control llm-probe-button llm-probe-real-submit">Запустить</button>
-                            </form>
-                        </details>
-                    </div>
-                {% endif %}
             </div>
+            {% if model.is_active and provider.is_active %}
+            <details class="llm-model-test">
+                <summary>{{ icon('circle-check') }}Проверка {{ icon('chevron-down', 'llm-chevron') }}</summary>
+                {{ probe_rows(model) }}
+            </details>
+            {% endif %}
+            {% if model.has_recent_error %}<p class="llm-warning" role="note">Последний вызов завершился ошибкой. Проверьте модель.</p>{% endif %}
         </div>
         {% else %}<p class="ui-muted">Моделей пока нет. Добавьте их ниже.</p>{% endfor %}
-        <details class="llm-editor"><summary>Изменить провайдера и модели</summary><form method="post" action="/web/settings/models/save" class="settings-form llm-bundle" data-llm-bundle><input type="hidden" name="_csrf" value="{{ csrf }}">{{ provider_fields('provider-' ~ provider.id, provider) }}<fieldset><legend>Модели</legend><div data-llm-rows>{% for model in provider.models %}{{ model_row('model-' ~ model.id, model) }}{% endfor %}</div><button type="button" class="ui-control" data-llm-add>Добавить ещё модель</button></fieldset><div class="llm-actions"><button class="ui-control settings-primary">Сохранить изменения</button></div></form></details>
-    </section>
+        <details class="llm-editor"><summary>{{ icon('edit') }}Изменить провайдера и модели {{ icon('chevron-down', 'llm-chevron') }}</summary><form method="post" action="/web/settings/models/save" class="settings-form llm-bundle" data-llm-bundle><input type="hidden" name="_csrf" value="{{ csrf }}">{{ provider_fields('provider-' ~ provider.id, provider) }}<fieldset><legend>Модели</legend><div data-llm-rows>{% for model in provider.models %}{{ model_row('model-' ~ model.id, model) }}{% endfor %}</div><button type="button" class="ui-control" data-llm-add>Добавить ещё модель</button></fieldset><div class="llm-actions"><button class="ui-control settings-primary">Сохранить изменения</button></div></form></details>
+    </details>
     {% else %}<section class="ui-card"><h3>Моделей пока нет</h3><p class="ui-muted">Добавьте провайдера и одну или несколько моделей за один раз.</p></section>{% endfor %}
-    <details id="llm-add" class="ui-card llm-editor"><summary>Добавить провайдера и модели</summary><form method="post" action="/web/settings/models/save" class="settings-form llm-bundle" data-llm-bundle data-llm-new><input type="hidden" name="_csrf" value="{{ csrf }}"><div><label for="llm-existing-trigger">Провайдер</label>{% set provider_options = [] %}{% for provider in llm_catalog.providers %}{% set _ = provider_options.append((provider.id, provider.name, provider.uid)) %}{% endfor %}{{ popover_select('existing_provider', 'llm-existing', provider_options, placeholder='Новый провайдер', label='Выбрать провайдера') }}<p class="ui-muted">Выберите существующего — его UID и API URL подставятся автоматически.</p></div>{{ provider_fields('new-provider') }}<fieldset><legend>Модели</legend><div data-llm-rows>{{ model_row('new-model-0') }}</div><button type="button" class="ui-control" data-llm-add>Добавить ещё модель</button></fieldset><div class="llm-actions"><button class="ui-control settings-primary">Сохранить провайдера и модели</button></div></form></details>
+    {% if llm_catalog.providers %}</div>{% endif %}
+    <details id="llm-add" class="ui-card llm-editor"><summary>{{ icon('plus') }}Добавить провайдера и модели {{ icon('chevron-down', 'llm-chevron') }}</summary><form method="post" action="/web/settings/models/save" class="settings-form llm-bundle" data-llm-bundle data-llm-new><input type="hidden" name="_csrf" value="{{ csrf }}"><div><label for="llm-existing-trigger">Провайдер</label>{% set provider_options = [] %}{% for provider in llm_catalog.providers %}{% set _ = provider_options.append((provider.id, provider.name, provider.uid)) %}{% endfor %}{{ popover_select('existing_provider', 'llm-existing', provider_options, placeholder='Новый провайдер', label='Выбрать провайдера') }}<p class="ui-muted">Выберите существующего — его UID и API URL подставятся автоматически.</p></div>{{ provider_fields('new-provider') }}<fieldset><legend>Модели</legend><div data-llm-rows>{{ model_row('new-model-0') }}</div><button type="button" class="ui-control" data-llm-add>Добавить ещё модель</button></fieldset><div class="llm-actions"><button class="ui-control settings-primary">Сохранить провайдера и модели</button></div></form></details>
     <template data-llm-row-template>{{ model_row('llm-row-INDEX') }}</template>
     <script type="application/json" data-llm-providers>{{ llm_provider_choices|tojson }}</script>
-    <p class="ui-muted">Модель по умолчанию используется при автоматическом выборе.</p>
+
     <noscript><p>Для добавления нескольких моделей за один раз и подстановки провайдера включите JavaScript. Существующие записи можно редактировать без него.</p></noscript>
 </div>

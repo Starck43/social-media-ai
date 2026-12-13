@@ -231,3 +231,16 @@ async def test_prefill_projection_does_not_serialize_decimal_tariffs_or_model_da
     context.update(result)
     html = fixtures["BASE"]["environment"]().get_template("web/settings.html").render(**context)
     assert "cache_read_cost_per_1m" not in html
+
+
+def test_provider_scale_uses_all_calls_and_distinguishes_empty_from_failure():
+    context = fixtures["catalog_context"]()
+    models = context["llm_catalog"]["providers"][0]["models"]
+    models[0].update(success_count=9, fail_count=0)
+    models[1].update(success_count=0, fail_count=1)
+    html = fixtures["BASE"]["environment"]().get_template("web/settings.html").render(**context)
+    assert html.count('<details class="llm-provider">') == 2
+    assert 'aria-label="Успешно 9 из 10, ошибок 1"' in html
+    assert 'style="width: 90.0%"' in html
+    assert 'aria-label="Успешно 0 из 1, ошибок 1"' in html
+    assert html.count("Нет вызовов") == 1

@@ -166,33 +166,6 @@ html.dark .settings-page .settings-danger {
   color: #fda4af;
   border-color: #be123c;
 }
-.settings-model-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: stretch;
-  gap: 12px;
-}
-.settings-model-select {
-  min-width: 0;
-}
-.settings-model-select [data-popover-trigger] {
-  min-height: 44px;
-}
-.settings-model-select [data-popover-label] {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  min-width: 0;
-}
-.settings-model-select > .shell-popover,
-.settings-model-select [data-popover-trigger] {
-  height: 100%;
-}
-.settings-model-row > button {
-  white-space: nowrap;
-}
 .settings-team-toolbar {
   display: flex;
   align-items: center;
@@ -284,14 +257,6 @@ html.dark .settings-page .settings-danger {
   }
 }
 @media (max-width: 479px) {
-  .settings-model-row {
-    gap: 8px;
-  }
-  .settings-model-row > button {
-    max-width: 120px;
-    white-space: normal;
-    font-size: 14px;
-  }
   .settings-members.ui-card {
     padding: 16px;
   }
@@ -329,7 +294,11 @@ html.dark .settings-page .settings-danger {
   .settings-menu-trigger::-webkit-details-marker {
     display: none;
   }
+  .settings-menu[open] .settings-menu-trigger .ui-icon { transform: rotate(180deg); }
   .settings-menu-trigger span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     font-size: 14px;
     font-weight: 400;
   }

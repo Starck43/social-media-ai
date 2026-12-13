@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const root = path.resolve(__dirname, "..");
 const fixtures = path.resolve(process.argv[2]);
 const vendor = path.resolve(process.argv[3]);
-const modes = [
+const modes = process.argv.includes("--models") ? ["agent", "agent-error"] : [
   "account",
   "no-workspace",
   "member-workspace",
@@ -326,18 +326,11 @@ async function main() {
             }
             if (mode === "agent" || mode === "agent-error") {
               const group = content.locator("[data-model-controls]");
-              const trigger = group.locator("[data-popover-trigger]");
-              const probe = group.getByRole("button", {
-                name: "Тестировать модель",
-                exact: true,
-              });
-              const left = await trigger.boundingBox(),
-                right = await probe.boundingBox();
-              assert.ok(
-                right.x >= left.x + left.width,
-                "probe must be to the right of selector",
-              );
-              assert.ok(Math.abs(left.y - right.y) < 2, "model row must align");
+              const trigger = group.locator(".chat-model-trigger");
+              const probe = group.locator('[aria-controls="ag-test"]');
+              const left = await trigger.boundingBox(), right = await probe.boundingBox();
+              assert.ok(right.x >= left.x + left.width || right.y >= left.y + left.height,
+                "probe must be beside or below the picker");
               await trigger.focus();
               await page.keyboard.press("Enter");
               assert.equal(
@@ -345,7 +338,9 @@ async function main() {
                 0,
                 "opening selector must not submit",
               );
-              await group.locator('[data-popover-option="32"]').click();
+              await group.locator('input[type="search"]').press("Enter");
+              assert.equal(await page.evaluate(() => syntheticSubmissions.length), 0);
+              await group.locator('[data-chat-model-option][data-id="32"]').click();
               assert.equal(
                 await content.locator('input[name="agent_model_id"]').inputValue(),
                 "32",
@@ -355,13 +350,25 @@ async function main() {
                 "long selected model must remain compact",
               );
               await probe.click();
+              const live = content.locator('[name=probe_mode][value=real]');
+              assert.ok(await live.isDisabled());
+              await content.locator('#ag-test [name=consent]').check();
+              assert.ok(await live.isEnabled());
+              await trigger.click();
+              await group.locator('[data-chat-model-option][data-id="31"]').click();
+              assert.ok(await live.isDisabled());
+              await trigger.click();
+              await group.locator('[data-chat-model-option][data-id="32"]').click();
+              await content.locator('[name=probe_mode][value=local]').click();
               let posts = await page.evaluate(() => syntheticSubmissions);
-              assert.equal(posts[0].action, "/app/settings/agent/model-probe");
+              assert.equal(posts[0].action, "/web/settings/agent/model-probe");
               assert.equal(posts[0].fields.agent_model_id, "32");
+              await group.locator('[aria-controls="ag-params"]').click();
+              assert.ok(await content.locator("#ag-test").isHidden());
               await content.locator("#ag-max-tokens").fill("2048");
               await content.locator("#ag-max-tokens").press("Enter");
               posts = await page.evaluate(() => syntheticSubmissions);
-              assert.equal(posts[1].action, "/app/settings/agent");
+              assert.equal(posts[1].action, "/web/settings/agent");
               assert.equal(posts[1].fields.agent_max_tokens, "2048");
               await content.locator("#ag-max-tokens").fill("1");
               await content.locator("[data-agent-save]").click();

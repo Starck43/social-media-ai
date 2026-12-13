@@ -258,9 +258,6 @@
 :is(.picker-settings, .picker-scenario) .chat-model-trigger-label { max-width: none; flex: 1; }
 :is(.picker-settings, .picker-scenario) .chat-model-popover { top: calc(100% + 4px); bottom: auto; left: 0; }
 .picker-scenario .chat-model-picker-body { grid-template-columns: minmax(0, 1fr); }
-.agent-options { margin-top: 12px; font-size: 14px; }
-.agent-options summary { cursor: pointer; color: var(--color-text-secondary); }
-.agent-options[open] > * + * { margin-top: 12px; }
 @container (max-width: 460px) {
     .chat-model-picker-body:has(.chat-model-detail) {
         grid-template-columns: minmax(0, 1fr);

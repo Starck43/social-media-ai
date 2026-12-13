@@ -16,7 +16,8 @@
       if (
         event.key !== "Enter" ||
         event.isComposing ||
-        !(event.target instanceof HTMLInputElement)
+        !(event.target instanceof HTMLInputElement) ||
+        event.target.type !== "number"
       ) {
         return;
       }

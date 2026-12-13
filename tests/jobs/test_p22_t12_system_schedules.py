@@ -1,0 +1,159 @@
+"""Private PostgreSQL drill. Never run a real provider or a standing DB cutover."""
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import DBAPIError
+
+from app.core.config import settings
+from app.core.database import async_session_maker
+from app.models import AgentTask, Job
+from app.models.audit.action_audit_event import ActionAuditEvent
+from app.models.managers.agent_task_manager import AgentTaskManager
+from app.models.managers.job_manager import JobManager
+from app.tasks.bootstrap import DEFAULT_TASKS, ensure_default_tasks
+from app.tasks.cron import next_run_at
+from app.tasks.runner import tick_tenant
+from scripts.rehearse_task_fence import _check_target
+
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+NOW = datetime(2026, 1, 5, 6, 5, tzinfo=timezone.utc)
+ZONE = "Asia/Yekaterinburg"
+
+
+@pytest.fixture
+async def drill():
+    if settings.DB_SCHEMA != "t12_drill":
+        pytest.skip("destructive cutover exercise requires the private t12_drill cluster")
+    async with async_session_maker() as db:
+        await _check_target(db)
+
+
+async def _seed(tenant, name="planner-events-daily", **changes):
+    cron, kind, payload = DEFAULT_TASKS[name]
+    values = dict(tenant_id=tenant, name=name, job_type=kind, cron_expr=cron, payload=payload, next_run_at=NOW)
+    async with async_session_maker() as db, db.begin():
+        row = AgentTask(**(values | changes))
+        db.add(row)
+        await db.flush()
+        return row.id
+
+
+async def _inspect(tenant, task):
+    from scripts.transfer_system_schedule import inspect_schedule
+
+    async with async_session_maker() as db:
+        return await inspect_schedule(db, tenant, task)
+
+
+async def _move(tenant, task, *, rollback=False, expected=None):
+    from scripts.transfer_system_schedule import transfer
+
+    expected = expected or (await _inspect(tenant, task))["watermark"]
+    async with async_session_maker() as db, db.begin():
+        await transfer(db, tenant, task, expected, rollback=rollback)
+
+
+async def test_handoff_serializes_bootstrap_stale_writer_replay_and_recovery(drill, workspace):
+    tenant, foreign = [t.id for t in workspace.tenants]
+    with workspace.scope():
+        task = await _seed(tenant)
+        other = await _seed(foreign)
+        shadow = await _inspect(tenant, task)
+        assert shadow["owner"] == "legacy" and shadow["eligible"]
+        await _move(tenant, task, expected=shadow["watermark"])
+        assert (await _inspect(tenant, task))["owner"] == "maintenance"
+        assert await ensure_default_tasks(tenant) == len(DEFAULT_TASKS) - 1
+        assert await ensure_default_tasks(tenant) == 0
+        assert await AgentTaskManager()._admit_task_run(task, scheduled=True, now=NOW, expected_next_run_at=NOW) is None
+        with pytest.raises(DBAPIError, match="maintenance"):
+            await AgentTaskManager()._admit_task_run(task, now=NOW)
+        for statement in (
+            update(AgentTask).where(AgentTask.id == task).values(is_active=True),
+            delete(AgentTask).where(AgentTask.id == task),
+        ):
+            with pytest.raises(DBAPIError, match="maintenance"):
+                async with async_session_maker() as db, db.begin():
+                    await db.execute(statement)
+        from app.tasks.maintenance import tick_maintenance
+
+        with pytest.raises(PermissionError):
+            await tick_maintenance(foreign, NOW, ZONE)
+        ticks = await asyncio.gather(*(tick_tenant(tenant, NOW, ZONE) for _ in range(2)))
+        assert sum(t["enqueued"] for t in ticks) == 1
+        expected = next_run_at(DEFAULT_TASKS["planner-events-daily"][0], ZONE, after=NOW)
+        async with async_session_maker() as db:
+            job = (await db.scalars(select(Job).where(Job.tenant_id == tenant))).one()
+            assert job.agent_task_id is None and job.job_type == "planner.events.daily" and job.payload == {}
+            assert job.initiated_by_user_id is None and job.run_at == NOW
+            event = (await db.scalars(select(ActionAuditEvent).where(ActionAuditEvent.job_id == job.id))).one()
+            assert event.resource_id == str(task) and event.actor_kind == "scheduler"
+            assert (await db.get(AgentTask, other)).next_run_at == NOW
+        assert (await _inspect(tenant, task))["next_run_at"] == expected.isoformat()
+        assert (await tick_maintenance(tenant, expected, ZONE))["enqueued"] == 0
+        with pytest.raises(ValueError, match="busy"):
+            await _move(tenant, task, rollback=True)
+        from app.jobs.claim_outcomes import JobClaim
+
+        manager = JobManager()
+        claimed = await manager.claim_job(job.id, now=NOW)
+        assert (await tick_maintenance(tenant, expected, ZONE))["enqueued"] == 0
+        await manager.mark_done(job.id, {"synthetic": True}, claim=JobClaim.capture(claimed))
+        await _move(tenant, task, rollback=True)
+        async with async_session_maker() as db:
+            row = await db.get(AgentTask, task)
+            assert row.is_active and row.next_run_at == expected and row.last_status == "ok"
+            assert (await db.get(Job, job.id)).result == {"synthetic": True}
+        assert (await tick_tenant(tenant, NOW, ZONE))["enqueued"] == 0
+
+
+@pytest.mark.parametrize("name", sorted(set(DEFAULT_TASKS) - {"hourly-collect", "daily-analyze"}))
+async def test_system_definition_preserves_paused_and_due_state(drill, workspace, name):
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant, name, is_active=False)
+        await _move(tenant, task)
+        assert (await tick_tenant(tenant, NOW, ZONE))["enqueued"] == 0
+        await _move(tenant, task, rollback=True)
+        async with async_session_maker() as db, db.begin():
+            row = await db.get(AgentTask, task)
+            assert not row.is_active and row.next_run_at == NOW
+            row.is_active = True
+        await _move(tenant, task)
+        assert (await tick_tenant(tenant, NOW, ZONE))["enqueued"] == 1
+        async with async_session_maker() as db:
+            job = (await db.scalars(select(Job).where(Job.tenant_id == tenant))).one()
+            cron, kind, payload = DEFAULT_TASKS[name]
+            assert (job.job_type, job.payload) == (kind, payload)
+            assert (await _inspect(tenant, task))["next_run_at"] == next_run_at(cron, ZONE, after=NOW).isoformat()
+
+
+async def test_handoff_refuses_drift_scope_and_inflight(drill, workspace):
+    tenant, foreign = [t.id for t in workspace.tenants]
+    with workspace.scope():
+        for task in (
+            await _seed(tenant, "hourly-collect"),
+            await _seed(tenant, "daily-analyze"),
+            await _seed(tenant, "weekly-reflect", dry_run=True),
+            await _seed(tenant, "hourly-learn", payload={"min_messages": 9}),
+            await _seed(tenant, "calendar-sync", cron_expr="0 0 * * *"),
+        ):
+            assert not (await _inspect(tenant, task))["eligible"]
+            with pytest.raises(ValueError):
+                await _move(tenant, task)
+        task = await _seed(tenant)
+        token = (await _inspect(tenant, task))["watermark"]
+        with pytest.raises(ValueError):
+            await _inspect(foreign, task)
+        async with async_session_maker() as db, db.begin():
+            row = await db.get(AgentTask, task)
+            row.next_run_at += timedelta(minutes=1)
+        with pytest.raises(ValueError, match="changed"):
+            await _move(tenant, task, expected=token)
+        async with async_session_maker() as db, db.begin():
+            db.add(Job(tenant_id=tenant, job_type="planner.events.daily", agent_task_id=task, run_at=NOW))
+        with pytest.raises(ValueError, match="busy"):
+            await _move(tenant, task)

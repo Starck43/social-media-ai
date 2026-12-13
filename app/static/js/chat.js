@@ -494,7 +494,12 @@ function chatApp() {
                 if (kind === 'task' && id) return '/web/tasks/' + id;
                 if (kind === 'communication') return '/web/communications';
                 if (kind === 'case') return '/cases';
-                if (kind === 'followup') return '/followups';
+                if (kind === 'followup') {
+                    const value = this.evidenceContext.boundary || this.evidenceContext.data_boundary;
+                    const boundary = ['local_only', 'company', 'cloud'].includes(value) ? value : 'cloud';
+                    const anchor = /^[0-9]+$/.test(id) ? '#evidence-followup-' + id : '';
+                    return '/knowledge/followups?boundary=' + boundary + anchor;
+                }
                 return '/knowledge';
             },
             cardTypeLabel(cardType) {

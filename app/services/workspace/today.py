@@ -520,10 +520,8 @@ class TodayRepository:
         from app.models import KnowledgeSnippet
 
         return (
-            await KnowledgeSnippet.objects.filter(
-                tenant_id=workspace_id,
-                context_type="followup",
-            )
+            await KnowledgeSnippet.objects.visible("local_only", context_type="followup")
+            .filter(tenant_id=workspace_id)
             .order_by(KnowledgeSnippet.id.desc())
             .limit(limit * 2)
         )
@@ -1222,6 +1220,8 @@ class TodayProjection:
 
         if can_tasks:
             try:
+                from app.services.communications.followups import followup_evidence_url
+
                 for fup in await self.repo.followups(self.workspace_id, limit=PROVIDER_LIMIT):
                     if getattr(fup, "tenant_id", None) != self.workspace_id or not _positive_int(
                         getattr(fup, "id", None)
@@ -1241,7 +1241,7 @@ class TodayProjection:
                             "summary": str(getattr(fup, "excerpt", None) or "Контроль договорённости")[:180],
                             "status_label": "Договорённость",
                             "action_label": "Открыть →",
-                            "href": "/followups",
+                            "href": followup_evidence_url(boundary, fup.id),
                             "chat_url": "/chat?"
                             + urlencode(
                                 {

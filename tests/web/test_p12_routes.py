@@ -21,7 +21,7 @@ from httpx import ASGITransport, AsyncClient
 from app.main import create_application
 from tests.shared.account_cleanup import purge_account  # noqa: E402
 
-P12_PAGES = ("/knowledge", "/documents", "/communications", "/followups", "/cases")
+P12_PAGES = ("/knowledge", "/documents", "/communications", "/followups", "/knowledge/followups", "/cases")
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 

@@ -344,12 +344,14 @@ def build_context_cards(scoped_context: dict | None) -> list[dict]:
     kind = str(scoped_context.get("type") or scoped_context.get("context_type") or "knowledge")
     ctx_id = str(scoped_context.get("context_id") or scoped_context.get("id") or "")
     boundary = str(scoped_context.get("boundary") or scoped_context.get("data_boundary") or "cloud")
+    from app.services.communications.followups import followup_evidence_url
+
     route_map = {
         "document": f"/documents/{scoped_context.get('id', ctx_id)}",
         "communication": scoped_context.get("href") or "/communications",
         "contact": scoped_context.get("href") or f"/contacts/{scoped_context.get('id', ctx_id)}",
         "case": "/cases",
-        "followup": "/followups",
+        "followup": followup_evidence_url(boundary, ctx_id),
         "knowledge": "/knowledge",
         "task": scoped_context.get("href") or f"/tasks/{scoped_context.get('id', ctx_id)}",
     }

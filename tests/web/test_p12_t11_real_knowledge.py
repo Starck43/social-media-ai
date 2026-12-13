@@ -30,8 +30,13 @@ from app.services.knowledge.retrieval import assemble_llm_citations_context, sea
 from app.services.knowledge.workspace import resolve_context
 
 pytestmark = pytest.mark.tenancy
-PAGES = ("knowledge", "documents", "communications", "followups", "cases")
-KINDS = {"knowledge": "knowledge", "communications": "communication", "followups": "followup", "cases": "case"}
+PAGES = ("knowledge", "documents", "communications", "knowledge/followups", "cases")
+KINDS = {
+    "knowledge": "knowledge",
+    "communications": "communication",
+    "knowledge/followups": "followup",
+    "cases": "case",
+}
 CSRF = re.compile(r'name="_csrf" value="([^\"]+)"')
 
 
@@ -133,7 +138,7 @@ async def test_empty_pages_through_asgi_have_no_fabricated_records(actor, page):
     dom = DOM(response.text)
     assert dom.select_one("[data-evidence-empty]")
     assert not dom.select("[data-evidence-trigger]")
-    assert dom.select_one('a[href="/settings?tab=connections"]')
+    assert dom.select_one('a[href="/web/settings?tab=connections"]')
     for invented in ("ДП-2026/114", "148 500", "CASE-2026-042", "dp_114_rev3.pdf", "sha256:9c4a18f2"):
         assert invented not in response.text
 
@@ -363,3 +368,65 @@ async def test_transcript_refresh_cannot_clear_noncloud_guard(actor):
     response = await actor.client.post("/chat", data={"_csrf": token, "text": "No context fields"})
     assert response.status_code == 403
     actor.send.assert_not_awaited()
+
+
+async def test_followup_bookmark_and_evidence_recheck_access(actor):
+    from app.core.database import async_session_maker
+    from app.services.communications.commitments import (
+        CommitmentSourceUnavailable,
+        build_commitment_proposal,
+        commitment_service,
+    )
+    from app.services.workspace.today import TodayRepository
+    from app.web.chat_workspace import build_context_cards
+
+    row = await seed(
+        actor, kind="followup", boundary="company", scope="collection.source.export", title="Historical pledge"
+    )
+    inbox = await actor.client.get("/communications?boundary=company")
+    assert inbox.status_code == 200 and 'href="/tasks?filter=commitments&amp;boundary=company"' in inbox.text
+    response = await actor.client.get("/web/followups?boundary=company")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/tasks?filter=commitments&boundary=company"
+    tasks = await actor.client.get(response.headers["location"])
+    assert tasks.status_code == 200 and 'href="/knowledge/followups?boundary=company"' in tasks.text
+    assert row.title not in tasks.text
+    url = f"/knowledge/followups?boundary=company#evidence-followup-{row.id}"
+    source = dict(source_kind="followup_snippet", source_id=row.id)
+    assert build_commitment_proposal(**source, boundary="company", commitment_text=row.title)["citation_href"] == url
+    assert row.title not in (await actor.client.get("/knowledge/followups")).text
+    page = await actor.client.get(url)
+    assert row.title in page.text and f'id="evidence-followup-{row.id}"' in page.text
+    with tenant_scope(actor.tenant.id), permission_scope(actor.user, member_grants=workspace_grants("owner")):
+        context = await resolve_context("followup", str(row.id), "company")
+        assert build_context_cards(context)[0]["authoritative_url"] == url
+        assert [item.id for item in await TodayRepository().followups(actor.tenant.id)] == [row.id]
+        async with async_session_maker() as session:
+            load = commitment_service._load_source_for_proposal
+            assert (await load(session, tenant_id=actor.tenant.id, boundary="company", **source))["source_id"] == row.id
+            with pytest.raises(CommitmentSourceUnavailable):
+                await load(session, tenant_id=actor.tenant.id, boundary="cloud", **source)
+    viewer = await WorkspaceRole.objects.get(codename="viewer")
+    await TenantUser.objects.update_by_id(actor.member.id, role_id=viewer.id)
+    visible = await seed(actor, kind="followup", boundary="company", title="Shared historical pledge")
+    for path in ("/followups", "/web/followups"):
+        bookmark = await actor.client.get(path + "?boundary=company", follow_redirects=True)
+        assert bookmark.status_code == 200 and bookmark.url.path == "/knowledge/followups"
+        assert visible.title in bookmark.text and row.title not in bookmark.text
+    inbox = await actor.client.get("/communications?boundary=company")
+    assert inbox.status_code == 403  # The inbox section separately requires scheduling.action.view.
+    assert row.title not in (await actor.client.get(url)).text
+    with tenant_scope(actor.tenant.id), permission_scope(actor.user, member_grants=workspace_grants("viewer")):
+        assert [item.id for item in await TodayRepository().followups(actor.tenant.id)] == [visible.id]
+
+
+async def test_followup_analyst_retains_historical_bookmarks(actor):
+    row = await seed(actor, kind="followup", boundary="company", title="Analyst history")
+    analyst = await WorkspaceRole.objects.get(codename="analyst")
+    await TenantUser.objects.update_by_id(actor.member.id, role_id=analyst.id)
+    for path in ("/followups", "/web/followups"):
+        bookmark = await actor.client.get(path + "?boundary=company", follow_redirects=True)
+        assert bookmark.status_code == 200 and bookmark.url.path == "/knowledge/followups"
+        assert row.title in bookmark.text
+    inbox = await actor.client.get("/communications?boundary=company")
+    assert inbox.status_code == 403  # The inbox section separately requires scheduling.action.view.

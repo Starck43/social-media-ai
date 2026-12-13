@@ -184,6 +184,7 @@ async def task_hub(
     status: Literal["all", "open", "todo", "in_progress", "done", "cancelled"] = "open",
     priority: Literal["", "low", "medium", "high", "critical"] = "",
     filter: list[str] | None = Query(None),
+    boundary: Literal["local_only", "company", "cloud"] = "cloud",
 ):
     """One list over the canonical task."""
     if not _can(request, "plannertask"):
@@ -227,6 +228,7 @@ async def task_hub(
         section="tasks",
         page=page,
         active_filters=page.get("filters", active_filters),
+        boundary=boundary,
         decisions=decisions,
         can_create=has_permission(get_current_user(), "plannertask", ActionType.CREATE),
         can_assist=await _can_assist(),

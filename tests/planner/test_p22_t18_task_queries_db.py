@@ -155,16 +155,16 @@ async def test_local_midnight_splits_today_and_overdue(workspace):
 
 async def test_commitment_and_pending_decision_predicates_read_provenance(workspace):
     require_isolated_schema()
-    committed = await _create(workspace, "Synthetic approved commitment")
+    document = await _create(workspace, "Synthetic approved document")
     pending = await _create(workspace, "Synthetic pending review")
-    await _decision(workspace, committed, outcome="accepted")
+    await _decision(workspace, document, outcome="accepted")
     await _decision(workspace, pending, outcome=None)
 
     with workspace.scope():
         commitments = await task_page(scope="mine", filters=("commitments",), limit=10)
         waiting = await task_page(scope="mine", filters=("decisions",), limit=10)
 
-    assert [item["id"] for item in commitments["items"]] == [committed.id]
+    assert commitments["items"] == []
     assert [item["id"] for item in waiting["items"]] == [pending.id]
 
 

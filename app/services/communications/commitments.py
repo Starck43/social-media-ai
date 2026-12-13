@@ -29,7 +29,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import and_, select
+from sqlalchemy import String, and_, cast, select
 
 from app.core.access_catalog import workspace_grants
 from app.core.permissions import get_current_user, has_permission
@@ -58,6 +58,7 @@ from app.services.communications.followups import (
     STATUS_SNOOZED,
     adjust_for_quiet_hours,
     detect_imprecise_date,
+    followup_evidence_url,
 )
 from app.services.communications.inbox import CHANNEL_BADGES, require_message_permission, vk_inbox_visibility
 from app.services.communications.triage import (
@@ -315,7 +316,7 @@ def build_commitment_proposal(
     elif source_kind == "document":
         citation_href = f"/web/documents/manage/{source_id}?boundary={boundary}"
     elif source_kind == "followup_snippet":
-        citation_href = f"/web/followups?boundary={boundary}"
+        citation_href = followup_evidence_url(boundary, source_id)
     else:
         citation_href = None
 
@@ -406,6 +407,39 @@ def _channel_delivery_status(channel: str) -> tuple[str, str | None, str]:
         "blocked",
         "channel_not_implemented",
         f"Внешний канал {channel} недоступен; напоминание сохранено во входящих уведомлениях.",
+    )
+
+
+def approved_commitment_commands():
+    """Bind the T15 approval receipt to its exact tenant, task, decision and command."""
+    summary = BusinessCommand.outcome_summary
+    return (
+        select(BusinessCommand)
+        .join(
+            TaskDecisionLink,
+            and_(
+                TaskDecisionLink.tenant_id == BusinessCommand.tenant_id,
+                TaskDecisionLink.source == "command",
+                TaskDecisionLink.source_id == BusinessCommand.id,
+            ),
+        )
+        .join(
+            TaskDecision,
+            and_(
+                TaskDecision.tenant_id == TaskDecisionLink.tenant_id,
+                TaskDecision.task_id == TaskDecisionLink.task_id,
+                cast(TaskDecision.id, String) == summary["decision_id"].as_string(),
+            ),
+        )
+        .where(
+            BusinessCommand.capability == COMMITMENT_CAPABILITY,
+            BusinessCommand.state == "succeeded",
+            BusinessCommand.approved_payload_hash == BusinessCommand.payload_hash,
+            BusinessCommand.approved_user_id == TaskDecision.reviewer_id,
+            summary["decision"].as_string() == "accepted",
+            summary["task_id"].as_string() == cast(TaskDecisionLink.task_id, String),
+            TaskDecision.outcome == "accepted",
+        )
     )
 
 
@@ -509,11 +543,9 @@ class CommitmentService:
             ):
                 raise CommitmentPermissionDenied("source_snippet_denied")
             snippet = await session.scalar(
-                select(KnowledgeSnippet).where(
-                    KnowledgeSnippet.tenant_id == tenant_id,
-                    KnowledgeSnippet.id == source_id,
-                    KnowledgeSnippet.context_type == "followup",
-                )
+                KnowledgeSnippet.objects.visible(boundary, context_type="followup", id=source_id)
+                .filter(tenant_id=tenant_id)
+                .to_select()
             )
             if snippet is None:
                 raise CommitmentSourceUnavailable("source_snippet_unavailable")
@@ -1362,20 +1394,8 @@ class CommitmentService:
         lock: bool = False,
     ) -> BusinessCommand | None:
         query = (
-            select(BusinessCommand)
-            .join(
-                TaskDecisionLink,
-                and_(
-                    TaskDecisionLink.tenant_id == BusinessCommand.tenant_id,
-                    TaskDecisionLink.source == "command",
-                    TaskDecisionLink.source_id == BusinessCommand.id,
-                ),
-            )
-            .where(
-                TaskDecisionLink.tenant_id == tenant_id,
-                TaskDecisionLink.task_id == task_id,
-                BusinessCommand.capability == COMMITMENT_CAPABILITY,
-            )
+            approved_commitment_commands()
+            .where(TaskDecisionLink.tenant_id == tenant_id, TaskDecisionLink.task_id == task_id)
             .order_by(BusinessCommand.id.asc())
             .limit(1)
         )
@@ -1521,17 +1541,16 @@ class CommitmentService:
                 refusal_reason = "Нет прав на просмотр исходной записи."
             elif _positive_int(source_id):
                 snippet = await session.scalar(
-                    select(KnowledgeSnippet).where(
-                        KnowledgeSnippet.tenant_id == tenant_id,
-                        KnowledgeSnippet.id == source_id,
-                    )
+                    KnowledgeSnippet.objects.visible(boundary, context_type="followup", id=source_id)
+                    .filter(tenant_id=tenant_id)
+                    .to_select()
                 )
                 if snippet is None:
                     citation_status = "source_unavailable"
                     unavailable_reason = "Исходная запись удалена или недоступна."
                 else:
                     citation_status = "available"
-                    citation_href = f"/web/followups?boundary={snippet.data_boundary}"
+                    citation_href = followup_evidence_url(snippet.data_boundary, snippet.id)
             else:
                 citation_status = "source_unavailable"
                 unavailable_reason = "Исходная запись недоступна."

@@ -94,6 +94,7 @@ def _build_base_template_context() -> dict[str, Any]:
         "perms": perms,
         "is_superuser": False,
         "member_level": None,
+        "mobile_nav": [],
         # Mirrors the filter/view keys `communications_page` always passes.
         "triage_category_filter": "",
         "channel_filter": "",
@@ -318,7 +319,11 @@ def test_communications_jinja_template_strict_rendering():
 
     rendered = template.render(**context)
     assert 'data-p12-communications="communications-outbox"' in rendered
-    assert "Переписка" in rendered
+    assert "Входящие" in rendered
+    context["perms"] = shell_perms(can=lambda model, action: model == "plannertask")
+    history = template.render(**context)
+    assert 'href="/knowledge/followups?boundary=cloud"' in history
+    assert 'href="/tasks?filter=commitments' not in history
     assert "Stored test evidence" in rendered
     assert 'data-evidence-context-type="communication"' in rendered
     assert "Маршрут верифицирован" not in rendered
@@ -340,7 +345,7 @@ def test_followups_jinja_template_strict_rendering():
 
     rendered = template.render(**context)
     assert 'data-p12-followups="followups-catalog"' in rendered
-    assert "Договорённости и сроки" in rendered
+    assert "Сохранённые договорённости" in rendered
     assert "Stored test evidence" in rendered
     assert "Test-only evidence text" in rendered
     assert 'data-evidence-context-type="followup"' in rendered
@@ -355,7 +360,7 @@ async def test_fastapi_domain_routers_communications_and_followups(monkeypatch):
 
     def fake_render(request, template_name, **extra):
         rendered_calls.append((template_name, extra))
-        return NS(template=template_name, context=extra, status_code=200)
+        return NS(template=template_name, context=extra, status_code=200, headers={})
 
     fake_deps.render = fake_render
     fake_deps.ensure_csrf = lambda request, token: True
@@ -390,7 +395,11 @@ async def test_fastapi_domain_routers_communications_and_followups(monkeypatch):
 
     # Test followups router
     resp_fu = await followups_web.followups_page(req, boundary="cloud")
-    assert resp_fu.status_code == 200
+    assert resp_fu.status_code == 303
+    assert resp_fu.headers["location"] == "/tasks?filter=commitments&boundary=cloud"
+    assert rendered_calls[-1][0] == "web/communications.html"
+    history = await followups_web.followup_evidence(req, boundary="cloud")
+    assert history.status_code == 200
     assert rendered_calls[-1][0] == "web/followups.html"
     assert rendered_calls[-1][1]["evidence_rows"] == [evidence_row("followup")]
 
@@ -404,10 +413,37 @@ def test_communications_and_followups_are_registered():
     activated them; the application-level check lives in
     `tests/web/test_p12_routes.py`.
     """
-    nav_text = (ROOT / "app/web/nav.py").read_text()
+    communications = (ROOT / "app/web/templates/web/communications.html").read_text()
     init_text = (ROOT / "app/web/__init__.py").read_text()
 
-    assert '"/communications"' in nav_text
-    assert '"/followups"' in nav_text
+    assert 'href="/tasks?filter=commitments' in communications
+    assert 'href="/followups"' not in communications
     assert "communications_router" in init_text
     assert "followups_router" in init_text
+
+
+@pytest.mark.parametrize("prefix", ["", "/web"])
+def test_followup_bookmarks_preserve_boundary_and_access(prefix, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.web import followups
+
+    app = FastAPI()
+    app.include_router(followups.router, prefix=prefix)
+    with TestClient(app, follow_redirects=False) as client:
+        for models, target in [
+            ({"agenttask", "plannertask"}, "/tasks?filter=commitments&"),
+            ({"plannertask"}, "/knowledge/followups?"),
+            ({"agenttask"}, "/knowledge/followups?"),
+            (set(), "/knowledge/followups?"),
+        ]:
+            monkeypatch.setattr(
+                followups,
+                "perms_can",
+                lambda req, model, action: model in models and action == "view",
+            )
+            result = client.get(prefix + "/followups?boundary=company&task_id=99")
+            assert result.status_code == 303 and result.headers["location"] == target + "boundary=company"
+            assert "no-store" in result.headers["cache-control"]
+        assert client.get(prefix + "/followups?boundary=invalid").status_code == 422

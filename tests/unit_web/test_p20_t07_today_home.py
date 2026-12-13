@@ -801,7 +801,8 @@ async def test_brief_followups_upcoming_tasks_workspace_conns_and_digest_attenti
     assert snap["by_key"]["brief"]["items"][0]["title"] == "Утренний бриф за 07.11"
 
     plan_kinds = [i["kind"] for i in snap["by_key"]["today_plan"]["items"]]
-    assert "followup" in plan_kinds
+    followup = next(item for item in snap["by_key"]["today_plan"]["items"] if item["kind"] == "followup")
+    assert followup["href"] == "/knowledge/followups?boundary=cloud#evidence-followup-51"
     assert "agent_task" in plan_kinds
 
     att_items = snap["by_key"]["attention"]["items"]

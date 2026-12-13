@@ -26,7 +26,8 @@
 {% set _active_filters = active_filters | default(page.get('filters', []) if page is mapping else []) %}
 {% set _filter_commitments = 'commitments' in _active_filters %}
 {% set _filter_today = 'today' in _active_filters %}
-{% set _facet_qs = ('&filter=commitments' if _filter_commitments else '') ~ ('&filter=today' if _filter_today else '') %}
+{% set _boundary = boundary | default('cloud') %}
+{% set _facet_qs = ('&filter=commitments&boundary=' ~ _boundary if _filter_commitments else '') ~ ('&filter=today' if _filter_today else '') %}
 {% set task_filters = '&status=' ~ _status ~ ('&priority=' ~ _priority if _priority else '') ~ _facet_qs %}
 {% set list_url = '/web/tasks?scope=' ~ _scope ~ task_filters %}
 <div class="task-hub" data-task-hub="unified-list">
@@ -39,6 +40,7 @@
 
     <form class="task-hub-toolbar task-hub-query" method="get" action="/web/tasks" aria-label="Фильтры задач">
         <input type="hidden" name="scope" value="{{ _scope }}">
+        {% if _filter_commitments %}<input type="hidden" name="boundary" value="{{ _boundary }}">{% endif %}
         <div class="task-hub-field">
             <label for="task-hub-status-trigger">{{ icon('filter') }}<span>Статус</span></label>
             {{ work_picker('status', 'task-hub-status', [('open', 'Текущие'), ('all', 'Все'), ('todo', 'Ожидает'), ('in_progress', 'В работе'), ('done', 'Завершённые'), ('cancelled', 'Отменены')], _status, 'Статус') }}
@@ -60,6 +62,11 @@
         <button class="ui-button" type="submit">{{ icon('search') }}<span>Показать</span></button>
     </form>
 
+    {% if _filter_commitments %}
+    <p class="task-hub-note">Здесь показаны подтверждённые договорённости.
+        <a class="underline" href="/knowledge/followups?boundary={{ _boundary }}">Открыть сохранённые записи</a>
+    </p>
+    {% endif %}
     {% include "web/_task_hub_decisions.html" %}
 
     <section class="ui-card task-hub-panel" aria-labelledby="task-list-title">

@@ -8,7 +8,11 @@
 {% block page_actions %}
 <a href="/web/chat" class="ui-button">← К чату</a>
 <a href="/web/contacts" class="ui-button">Контакты</a>
-<a href="/followups" class="ui-button">Договорённости</a>
+{% if perms | default(none) and perms.can('agenttask', 'view') and perms.can('plannertask', 'view') %}
+<a href="/tasks?filter=commitments&amp;boundary={{ boundary | default('cloud') | urlencode }}" class="ui-button">Договорённости</a>
+{% else %}
+<a href="/knowledge/followups?boundary={{ boundary | default('cloud') | urlencode }}" class="ui-button">Сохранённые договорённости</a>
+{% endif %}
 {% endblock %}
 
 {% block right_panel %}

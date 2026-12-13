@@ -6,10 +6,11 @@
 {% set _can_team = hub_can_team | default(false) %}
 {% set _filters_query = '&status=' ~ _status ~ ('&priority=' ~ _priority if _priority else '') %}
 {% set _cal_ym = ('&year=' ~ year ~ '&month=' ~ month) if (year | default(none) and month | default(none)) else '' %}
-{% set _list_url = '/web/tasks?scope=' ~ _scope ~ _filters_query %}
+{% set _list_filters = _filters_query ~ (_facet_qs | default('')) %}
+{% set _list_url = '/web/tasks?scope=' ~ _scope ~ _list_filters %}
 {% set _calendar_url = '/web/tasks/calendar?scope=' ~ _scope ~ _filters_query ~ _cal_ym %}
 {% set _scope_base = '/web/tasks/calendar' if _view == 'calendar' else '/web/tasks' %}
-{% set _scope_suffix = _filters_query ~ (_cal_ym if _view == 'calendar' else '') %}
+{% set _scope_suffix = (_filters_query ~ _cal_ym) if _view == 'calendar' else _list_filters %}
 <div class="task-hub-toolbar">
     <nav class="ui-segments" aria-label="Разделы задач">
         <a class="ui-segment" href="{{ _list_url }}" {% if _view == 'list' %}aria-current="page"{% endif %}>{{ icon('tasks') }}<span>Список</span></a>

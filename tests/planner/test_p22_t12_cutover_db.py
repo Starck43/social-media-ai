@@ -352,3 +352,35 @@ async def test_durable_pilot(workspace):
                     native.id, UpdateTask(expected_version=restored.version, scope="occurrence", title="Resumed")
                 )
             ).title == "Resumed"
+
+
+async def test_retirement_inventory_never_treats_unmapped_as_unused(workspace, vk_sources):
+    from scripts.inspect_legacy_tasks import inventory
+
+    tenant, other = (item.id for item in workspace.tenants)
+    async with async_session_maker() as db, db.begin():
+        disabled = AgentTask(
+            tenant_id=tenant, name="hourly-collect", cron_expr="0 * * * *", job_type="collect", is_active=False
+        )
+        mapped = AgentTask(tenant_id=tenant, name="Private", cron_expr="0 9 * * *", job_type="analyze")
+        foreign = AgentTask(tenant_id=other, name="Foreign", cron_expr="0 8 * * *", job_type="collect")
+        db.add_all([disabled, mapped, foreign])
+        await db.flush()
+        await compatibility_writer.agent(db, mapped, owner_user_id=workspace.user.id)
+        await db.execute(insert(agent_task_sources).values(agent_task_id=disabled.id, source_id=vk_sources[0]))
+        db.add(
+            Job(
+                tenant_id=tenant,
+                agent_task_id=disabled.id,
+                job_type="collect",
+                status="done",
+                run_at=datetime.now(timezone.utc),
+            )
+        )
+    before = await inventory(tenant)
+    assert [row["id"] for row in before] == [disabled.id, mapped.id]
+    first, second = before
+    assert first["resolution"] is None and not first["is_active"] and first["bootstrap_name"]
+    assert first["source_links"] == first["jobs"] == 1
+    assert second["resolution"] == "mapped" and "name" not in second and "payload" not in second
+    assert await inventory(tenant) == before

@@ -44,8 +44,8 @@ class Capability:
 
 
 def _crm_read() -> Capability:
-    """CRM read over a verified connection; handler stays unset until the runtime wiring is released."""
-    return Capability("bitrix24", ResourceKind.CRM, None, pin_kind=PinKind.CONNECTION)
+    """CRM read over a verified connection (`crm_read` runtime handler; fail-closed gate enforces release)."""
+    return Capability("bitrix24", ResourceKind.CRM, "crm_read", pin_kind=PinKind.CONNECTION)
 
 
 CAPABILITIES = MappingProxyType(

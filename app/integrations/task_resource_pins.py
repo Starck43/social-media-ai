@@ -56,11 +56,31 @@ class WorkspaceAccountPin:
         return cls(digest.hex(), connection_id)
 
 
-CredentialPin = VKCredentialPin | TelegramGrantPin | WorkspaceAccountPin
+@dataclass(frozen=True)
+class WorkspaceConnectionPin:
+    """Opaque connection pin for CRM and other connection-scoped capabilities (`PinKind.CONNECTION`)."""
+
+    digest: str
+    kind: PinKind = field(default=PinKind.CONNECTION, init=False)
+
+    def __post_init__(self):
+        if not isinstance(self.digest, str) or re.fullmatch(r"[a-f0-9]{64}", self.digest) is None:
+            raise ValueError("invalid_connection_pin")
+
+    @classmethod
+    def from_connection(cls, row):
+        values = (row.tenant_id, row.id, row.owner_user_id, row.provider_id, row.auth_method, row.account_key)
+        payload = json.dumps(values, ensure_ascii=True, separators=(",", ":")).encode()
+        digest = hmac.digest(settings.SECRET_KEY.encode(), b"task-connection-v1\0" + payload, "sha256")
+        return cls(digest.hex())
+
+
+CredentialPin = VKCredentialPin | TelegramGrantPin | WorkspaceAccountPin | WorkspaceConnectionPin
 PIN_TYPES = {
     PinKind.VK_CREDENTIAL: VKCredentialPin,
     PinKind.GRANT: TelegramGrantPin,
     PinKind.ACCOUNT: WorkspaceAccountPin,
+    PinKind.CONNECTION: WorkspaceConnectionPin,
 }
 
 
@@ -76,6 +96,8 @@ def parse_credential_pin(raw: object) -> CredentialPin | None:
                 return TelegramGrantPin(raw["grant_id"], raw["authorization_revision"])
             case PinKind.ACCOUNT if "digest" in fields and fields <= {"digest", "connection_id"}:
                 return WorkspaceAccountPin(raw["digest"], raw.get("connection_id"))
+            case PinKind.CONNECTION if fields == {"digest"}:
+                return WorkspaceConnectionPin(raw["digest"])
     raise ValueError("invalid_credential_pin")
 
 

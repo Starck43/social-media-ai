@@ -16,6 +16,7 @@ from app.integrations.task_resource_pins import (
     TelegramGrantPin,
     VKCredentialPin,
     WorkspaceAccountPin,
+    WorkspaceConnectionPin,
     legacy_credential_pin,
 )
 from app.models import Platform, Source, WorkspaceConnectionSecret
@@ -236,6 +237,24 @@ async def resolve_task_resource(
             await get_gateway().store.authorize(
                 owner_id=actor_id, device_id=selection.resource_id, roots=(selection.path,)
             )
+        elif capability.kind == ResourceKind.CRM:
+            if not isinstance(pin, WorkspaceConnectionPin) or selection.path is not None:
+                return ResolutionIssue.SELECT_RESOURCE
+            row = await _connection(session, tenant_id, actor_id, selection.resource_id)
+            if (
+                row.provider_id != capability.provider
+                or row.schema_version != CATALOG_VERSION
+                or (capability.method is not None and row.auth_method != capability.method)
+                or not row.is_active
+            ):
+                return ResolutionIssue.UNAVAILABLE
+            if pin != WorkspaceConnectionPin.from_connection(row) or row.state == "reauth":
+                return ResolutionIssue.REAUTH
+            if row.state != "verified":
+                return ResolutionIssue.UNAVAILABLE
+            issue = await _account_secret_issue(session, row)
+            if issue is not None:
+                return issue
         else:
             if not isinstance(pin, WorkspaceAccountPin) or pin.connection_id is not None:
                 return ResolutionIssue.SELECT_RESOURCE

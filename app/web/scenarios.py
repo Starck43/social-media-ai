@@ -372,6 +372,8 @@ async def scenarios_list(request: Request):
             }
         )
 
+    allowed_template_types = set(await _creatable_task_types(request))
+    templates = [tpl for tpl in templates if ScenarioTaskType.normalize(tpl.get("task_type")) in allowed_template_types]
     for tpl in templates:
         tt = ScenarioTaskType.normalize(tpl.get("task_type"))
         eff = ThinkingEffort.normalize(tpl.get("thinking_effort"))
@@ -1046,7 +1048,11 @@ async def _editor_page(
     social_catalog = social_analysis_catalog()
     focus_catalog = task_type_focus_catalog()
     prompt_specs = prompt_specs_for_ui()
-    base_templates = await load_templates() if create else []
+    base_templates = (
+        [tpl for tpl in await load_templates() if ScenarioTaskType.normalize(tpl.get("task_type")) in offered_types]
+        if create
+        else []
+    )
 
     model_options = [
         (

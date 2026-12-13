@@ -233,6 +233,14 @@ async def _authorize_step(session, run, plan, step, outputs):
             raise TaskRunStopped("task_authorization_lost")
         if step.operation == "messages.triage" and not _permits(identity, "unifiedmessage", ActionType.VIEW):
             raise TaskRunStopped("task_authorization_lost")
+        if step.operation == "crm.read":
+            from app.services.task_parameters import parse_step_parameters
+
+            crm_params = parse_step_parameters("crm.read", step.parameters)
+            if crm_params.destination == "contact_core":
+                needed = ActionType.VIEW if (crm_params.dry_run or plan.dry_run) else ActionType.CREATE
+                if not _permits(identity, "contact", needed):
+                    raise TaskRunStopped("task_authorization_lost")
         payer = await validate_plan_payer(session, plan, run.principal_id)
         if payer != run.payer_user_id:
             raise TaskRunStopped("payer_unavailable")
@@ -268,7 +276,7 @@ async def _perform_step(session, run, plan, methodology, step, outputs):
         # Authorization holds planner and connection row locks. Release them before
         # quota admission, provider billing or catalog refresh opens its own transaction.
         if (
-            step.operation.startswith(("social.", "web.")) or step.operation == "disk.list_folder"
+            step.operation.startswith(("social.", "web.")) or step.operation in {"disk.list_folder", "crm.read"}
         ) and not plan.dry_run:
             async with async_session_maker() as authorization, authorization.begin():
                 user, identity, payer, resources, required = await _authorize_step(

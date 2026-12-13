@@ -480,6 +480,12 @@ async def web_analyze(session, context, step, inputs, resources):
     return await analyze_pages(session, context, step, inputs, resources)
 
 
+async def read_crm(session, context, step, inputs, resources):
+    from app.services.task_run_crm import read_crm as read
+
+    return await read(session, context, step, inputs, resources)
+
+
 OPERATIONS = MappingProxyType(
     {
         "web.search": web_search,
@@ -496,5 +502,6 @@ OPERATIONS = MappingProxyType(
         "mail.group_by_sender": group_by_sender,
         "messages.store_groups": store_groups,
         "disk.list_folder": list_disk_folder,
+        "crm.read": read_crm,
     }
 )

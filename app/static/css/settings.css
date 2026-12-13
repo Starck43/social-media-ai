@@ -5,8 +5,8 @@
 }
 .settings-layout {
   display: grid;
-  grid-template-columns: 208px minmax(0, 1fr);
-  gap: 32px;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 24px;
   margin-top: 24px;
   align-items: start;
 }

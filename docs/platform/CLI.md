@@ -273,8 +273,9 @@ python -m cli.main task add kirov-monitor "0 9 * * *" analyze --tenant owner --s
 python -m cli.main task remove <name> --tenant <workspace>
 ```
 
-Only the task in the selected workspace is removed; a same-named task in any
-other workspace is left untouched.
+Only the task in the selected workspace is removed. Owned sources become
+disabled workspace sources. Shared sources keep their state and analytics.
+Use [Sources](#sources) for a separate, confirmed deletion.
 
 ### Update Task
 

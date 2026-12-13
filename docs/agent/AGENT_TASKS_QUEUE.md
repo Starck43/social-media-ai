@@ -24,8 +24,9 @@ Under the [P22 target](../product/UNIVERSAL_TASKS.md), manual and scheduled laun
   sources are linked here (not in `payload`); an empty set means all active
   sources. The `sources` relationship is loaded via `task.sources` (a list).
   **Task-owned query lanes (P5-T14):** a query source (`sources.owner_task_id`)
-  is a `Source` owned by one task, hidden from the global source list and from
-  the task's “all active” fallback; only an explicit link activates it.
+  belongs to one task. The web source list labels it with its task. An explicit
+  link is required for collection. Task removal detaches and disables the lane
+  so it cannot enter another task's all-active fallback automatically.
   `python -m cli.main collection lanes <task_id>` moves an existing task onto
   its own lanes (dry run unless `--apply`).
 - `jobs` — the queue: `job_type`, `payload`, `status`

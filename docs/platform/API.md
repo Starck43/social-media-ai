@@ -1439,6 +1439,10 @@ Authorization: Bearer <token>
 
 **Permissions:** `agenttask.delete`
 
+The task manager unlinks and disables sources owned by this task before
+removal. Shared sources retain their current state. Source deletion is a
+[separate action](#delete-source).
+
 ### Pause/Resume Task
 
 ```

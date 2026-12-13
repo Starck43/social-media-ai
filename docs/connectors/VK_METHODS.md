@@ -110,6 +110,21 @@ re-authorized.
 - `audio.search` exists only as a token-free contract fixture: VK disabled the
   public audio API in 2016 and the category is `unsupported`.
 
+## Checking message history access
+
+Check the application's access to `messages.getHistory` in the VK developer
+cabinet before reconnecting the intended account. If the method is unavailable,
+ask VK whether that application and account type are eligible. The
+[VK method schema](https://github.com/VKCOM/vk-api-schema/blob/master/messages/methods.json)
+lists user and group tokens. This alone cannot establish access for a specific app.
+
+A local `method_unsupported` result stops before contacting VK. It provides no
+provider verdict. The workspace metadata reader in
+[`vk_history.py`](../../app/services/communications/vk_history.py) requires a verified
+`history_metadata` connection, a fresh grant and an installed reader.
+There is no default live history transport. Never manufacture a grant from a
+profile scope or a successful self lookup.
+
 ## Live check
 
 `scripts/check_vk_search_capabilities.py` calls the gated methods once

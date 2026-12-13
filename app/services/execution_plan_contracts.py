@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, m
 from app.integrations.catalog import task_capabilities
 from app.integrations.catalog.task_capabilities import Direction, PinKind, ResourceKind
 from app.integrations.task_resource_pins import parse_credential_pin, read_credential_pin
-from app.integrations.task_resources import ResourceSelection
+from app.integrations.task_resources import ResolutionIssue, ResourceSelection
 from app.services.task_parameters import ParameterError, ReadWindow, parse_step_parameters
 from app.services.task_plans import _parse_trigger, parse_task_plan, task_plan_block
 from app.tasks.cron import validate_cron
@@ -31,6 +31,19 @@ class ExecutionPlanError(ValueError):
     def __init__(self, code: str, *, auth_provider: str | None = None):
         super().__init__(code)
         self.auth_provider = auth_provider
+
+
+def binding_failure(
+    issue: ResolutionIssue, capability_id: str, selection: ResourceSelection, *, error_type=ExecutionPlanError
+):
+    """Preserve the connector that refused this exact selection at admission or execution."""
+    capability = task_capabilities.CAPABILITIES.get(capability_id)
+    if issue != ResolutionIssue.REAUTH or capability is None:
+        return error_type(issue.value)
+    if capability.provider == "vk" and (selection.vk_access is None or selection.vk_access.mode != "user"):
+        return error_type(issue.value)
+    code = "reauthorization_required" if capability.kind == ResourceKind.DISK_FOLDER else issue.value
+    return error_type(code, auth_provider=capability.provider)
 
 
 class Contract(BaseModel):

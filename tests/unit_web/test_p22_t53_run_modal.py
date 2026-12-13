@@ -221,3 +221,16 @@ def test_participant_never_reconnects_someone_elses_account():
     ):
         assert "auth_url" in run_outcome(run)
         assert not {"auth_provider", "auth_url", "auth_label"}.intersection(run_outcome(run, own_run=False))
+
+
+def test_direct_vk_login_only_for_personal_selection():
+    from app.integrations.catalog.task_capabilities import ResourceKind
+    from app.integrations.task_resources import ResolutionIssue, ResourceSelection
+    from app.services.execution_plan_contracts import binding_failure
+    from app.services.social.vk_access import VKSelection
+    from app.services.task_run_worker import TaskRunStopped
+
+    for pin, expected in [(VKSelection("user", 77), "vk"), (VKSelection("api"), None), (None, None)]:
+        selection = ResourceSelection(ResourceKind.SOCIAL_SOURCE, 1, vk_access=pin)
+        error = binding_failure(ResolutionIssue.REAUTH, "vk.posts.read", selection, error_type=TaskRunStopped)
+        assert str(error) == "reauth_required" and error.auth_provider == expected

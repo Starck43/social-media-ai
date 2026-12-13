@@ -2546,6 +2546,7 @@ async def task_run_status(request: Request, task_id: int = Path(gt=0), run_id: i
             "cancel_url": view.get("cancel_url") or f"/web/tasks/{task_id}/runs/{run_id}/cancel",
             "tone": outcome["tone"],
             "outcome_title": outcome["title"],
+            **{key: outcome[key] for key in ("auth_provider", "auth_url", "auth_label") if key in outcome},
             "outcome_message": " ".join(part for part in (outcome["message"], outcome["hint"]) if part),
             "task_url": view["task_url"],
             "combined_progress": combined_run_progress(view["receipt"]),

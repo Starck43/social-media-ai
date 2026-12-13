@@ -202,8 +202,10 @@ async def test_crm_template_instantiation_dry_run_preview_and_live_import(worksp
                 },
             )
         assert live_plan["steps"][0]["parameters"]["dry_run"] is False
+        current_ref = await execution_plan_service.get_reference(task.id)
+        assert current_ref is not None
         published_live = await execution_plan_service.publish(
-            task.id, published_dry.task_version, json.dumps(live_plan), require_runnable=True
+            task.id, current_ref.task_version, json.dumps(live_plan), require_runnable=True
         )
         admitted_live = await task_run_service.admit_manual(
             task.id, expected_revision=published_live.revision, request_key=f"crm-live-{uuid4().hex[:8]}"

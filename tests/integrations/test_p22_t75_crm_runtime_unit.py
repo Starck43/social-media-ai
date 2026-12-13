@@ -510,6 +510,37 @@ async def test_visible_crm_results_filters_revoked_connections_and_hides_empty_s
     pin11 = WorkspaceConnectionPin.from_connection(_make_conn(conn_id=11, account_key="a.bitrix24.ru"))
     pin12 = WorkspaceConnectionPin.from_connection(_make_conn(conn_id=12, account_key="b.bitrix24.ru"))
     snapshot = {
+        "plan": {
+            "version": 1,
+            "dry_run": False,
+            "bindings": [
+                {
+                    "name": "crm",
+                    "capability": "bitrix24.contacts.list",
+                    "resource_id": 11,
+                    "credential_pin": {"kind": PinKind.CONNECTION.value, "digest": pin11.digest},
+                },
+                {
+                    "name": "crm_2",
+                    "capability": "bitrix24.contacts.list",
+                    "resource_id": 12,
+                    "credential_pin": {"kind": PinKind.CONNECTION.value, "digest": pin12.digest},
+                },
+            ],
+            "steps": [
+                {
+                    "name": "crm_read",
+                    "operation": "crm.read",
+                    "bindings": ["crm", "crm_2"],
+                    "parameters": {
+                        "connection": 11,
+                        "entity_kind": "contact",
+                        "destination": "contact_core",
+                        "dry_run": True,
+                    },
+                }
+            ],
+        },
         "resources": [
             {
                 "capability_id": "bitrix24.contacts.list",
@@ -527,7 +558,7 @@ async def test_visible_crm_results_filters_revoked_connections_and_hides_empty_s
                     "credential_pin": {"kind": PinKind.CONNECTION.value, "digest": pin12.digest},
                 },
             },
-        ]
+        ],
     }
     run = SimpleNamespace(
         tenant_id=1,
@@ -571,10 +602,12 @@ async def test_visible_crm_results_filters_revoked_connections_and_hides_empty_s
         return ResolutionIssue.REAUTH
 
     monkeypatch.setattr(task_run_crm, "resolve_task_resource", fake_resolve)
-    monkeypatch.setattr(
-        "app.services.task_execution_plans._permits",
-        lambda identity, resource, action: resource == "source" and action == ActionType.VIEW,
-    )
+
+    def allow_source_view(identity, resource, action):
+        return resource == "source" and action == ActionType.VIEW
+
+    monkeypatch.setattr("app.services.task_execution_plans._permits", allow_source_view)
+    monkeypatch.setattr("app.services.task_run_results._permits", allow_source_view)
     visible = await task_run_crm.visible_crm_results(_FakeSession(), run, (1, 7, "owner"))
     assert [c["connection_id"] for c in visible["connections"]] == [11]
     assert visible["summary"]["total_read"] == 2

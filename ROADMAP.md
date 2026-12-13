@@ -44,7 +44,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 ### Priority P2
 
-- [P22-T80](docs/tasks/p22-t80.md) Task drawer: agent instructions and versions (PR #593 merged `70b95cf7`; seeded app smoke pending — tracked caveat in card) — **IN_PROGRESS** · Codex (remote) · `feat/p22-t80-agent-instructions` · `P2` · `C3`
 - [P2-T09](docs/tasks/p2-t09.md) production billing verification — **TODO** (gate: production activation/cutover; not claimable before it) · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) File workspace: residual slices S1 (lifecycle), S2 (typed actions), and S4 (measurement harness) delivered; remaining scope stays gated (S3 version freshness, P8-T34 byte authority, local-only execution with P18, activation, D21 mutations) — **TODO** (gate: owner activation / reviewed provider capability / consumer contract request; not claimable before it; S1/S2 delivered 2026-11-19, S4 delivered 2026-11-21, increment accepted 2026-11-03 `6433ae6a`/`48caea61`) · unassigned · — · [residual slices](docs/tasks/p12-t12.md#residual-slices-unblock-or-owner-prioritize-first) · [increment audit](docs/audit/p12/p12-t12-increment.md) · `P2` · `C5`
 - [P22-T12](docs/tasks/p22-t12.md) Workspace cutover, reconciliation and legacy retirement — **IN_PROGRESS** · Codex · `codex resume 01a2707e-70bb-77a2-9f98-ce6147e0bad5` · `P2` · `C5`
@@ -170,6 +169,9 @@ row/card for it, and delete the mention once the caveat is closed or covered by
 an open row. Caveats already tracked by open rows (e.g. P18 gates via Q-19/Q-22,
 P12-T12 residual slices, P2-T09 production verification) are not duplicated here.
 
+- **P22-T80** authenticated seeded workspace smoke is not recorded; review
+  the legacy PostgreSQL distinct expression and progress rounding compatibility
+  at the next hub change · [audit](docs/audit/p22/p22-t80.md#retained-follow-up)
 - **P2-T16** subscription lifecycle not delivered (sandbox checkout, verified
   activation, cancellation/expiry/renewal/downgrade, webhook
   authenticity/replay/idempotency, owner-visible receipts); owner closed the

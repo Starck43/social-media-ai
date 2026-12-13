@@ -111,4 +111,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 77. [P22-T77 — Models settings layout](../audit/p22/p22-t77.md) — **DONE 2026-12-13**. Compact model controls, provider disclosures and weighted call success bars.
 78. [P22-T78 — Provider drawer and chat health](../audit/p22/p22-t78.md) — **DONE 2026-12-13**. Accepted `91aba051`. Provider editing and tests in a right drawer, model switches and call health in chat.
 79. [P22-T79 — Interactive model sidebar](../audit/p22/p22-t79.md) — **DONE 2026-12-13**. Accepted `be52576a`. In-place model checks, modal feedback and a single provider save.
-80. [P22-T80 — Task drawer: agent instructions and versions](../tasks/p22-t80.md). Responsive version chooser for the instructions pinned to a task.
+80. [P22-T80 — Task drawer: agent instructions and versions](../audit/p22/p22-t80.md) — **DONE 2026-12-13** (`a6e4647`, merged `d84138c7`). Responsive task workspace, instruction history and measured run-phase progress; authenticated smoke remains a tracked caveat.

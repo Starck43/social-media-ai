@@ -536,7 +536,7 @@ async def test_run_route_explains_a_refused_admission_for_json(hub_client, monke
     assert data["ok"] is False and data["code"] == "reauth_required"
     assert "подключить доступ" in data["title"]
     assert data["task_url"] == "/web/tasks/7"
-    assert data["auth_url"] == "/web/settings?tab=connections"
+    assert data["auth_url"] == "/connections/vk/authorize"
 
 
 @pytest.mark.asyncio

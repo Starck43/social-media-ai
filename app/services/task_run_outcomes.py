@@ -78,16 +78,19 @@ CODE_MESSAGES: dict[str, tuple[str, str]] = {
 }
 
 _LIVE = {"pending", "running"}
-AUTH_RECONNECT_CODES = frozenset({"reauth_required", "task_authorization_lost"})
-AUTH_RECONNECT_URL = "/web/settings?tab=connections"
+AUTH_RECONNECT_URLS = {
+    "reauth_required": "/connections/vk/authorize",
+    "task_authorization_lost": "/web/settings?tab=connections",
+}
 AUTH_RECONNECT_LABEL = "Обновить подключение"
 
 
 def auth_reconnect(code: str | None) -> dict[str, str] | None:
-    """One safe link for codes that need a renewed source authorization."""
-    if code not in AUTH_RECONNECT_CODES:
+    """Return the recovery link for a bounded authorization error code."""
+    url = AUTH_RECONNECT_URLS.get(code)
+    if url is None:
         return None
-    return {"auth_url": AUTH_RECONNECT_URL, "auth_label": AUTH_RECONNECT_LABEL}
+    return {"auth_url": url, "auth_label": AUTH_RECONNECT_LABEL}
 
 
 def _steps(result: dict[str, Any]) -> tuple[int, int, int]:

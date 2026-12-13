@@ -36,10 +36,12 @@ on these declarations.
 ## Important consequences and findings
 
 1. Deleting a platform cascades to `sources`, then to `ai_analytics`,
-   `analyzed_content_receipts`, `bot_actions`, `agent_task_sources` and
-   `collection_seen`. Task-owned lane sources are also deleted with their owning
-   task through `sources.owner_task_id`. `collection_candidates.source_id` instead
-   uses SET NULL, so a discovered candidate survives its source. `collection_lane_runs`
+   `analyzed_content_receipts`, `agent_task_sources` and `collection_seen`.
+   Direct SQL deletion of a legacy task still cascades through `sources.owner_task_id`.
+   Use `AgentTaskManager.delete_by_id` or its filtered `delete` instead. Both detach
+   and disable owned sources in the same transaction before deleting the task.
+   Shared sources retain their state. The source FKs on `bot_actions` and
+   `collection_candidates` use SET NULL. `collection_lane_runs`
    has no FK to its task/job, so its counts survive. The Settings Platforms tab
    deliberately offers create/edit/activate, not hard delete. Deactivation itself
    is not a delete and does not erase sources.
@@ -54,8 +56,8 @@ on these declarations.
 4. Deleting an LLM provider has ORM delete-orphan behavior and a database CASCADE
    to its models; bound-policy references to the provider or model can still
    refuse it. Model references in scenarios use SET NULL, not scenario deletion.
-   Scenario/task deletion keeps relevant jobs and digest records with SET NULL,
-   while scenario bot actions use CASCADE.
+   Removing a legacy task clears references on retained jobs, actions and digest runs.
+   Removing a scenario clears its reference on actions.
 5. **Known mismatch, unchanged:** `ModelType.permissions` is delete-orphan with
    `passive_deletes=True`, but `Permission.model_type_id` has NO ACTION. Loaded
    ORM children can be traversed/deleted; unloaded children and direct SQL may
@@ -88,9 +90,9 @@ the platform owner. No role or workspace selection re-enables raw deletion.
 Platform deletion therefore cannot cascade through this admin path.
 
 Source deletion remains available through the existing permission-scoped
-workspace web/API/CLI policy. That policy holds the source-admission lock and
-refuses sources used by active tasks or the last explicit source of a paused
-task; callers must first explicitly rebind or remove the dependent task.
+workspace web, API, CLI and agent paths. The shared policy holds the
+source-admission lock and [checks task dependencies](../platform/API.md#delete-source).
+Rebind or remove the dependent task first.
 Platform activation/editing remains available as before; raw hard delete is
 not a replacement for a future lifecycle-aware platform retirement workflow.
 
@@ -100,12 +102,14 @@ needed. Source/ASGI checks of refusal do not certify the deployed PostgreSQL
 catalog or reproduce a live cascade; the remaining catalog/DB acceptance below
 is unchanged.
 
-## Complete FK inventory
+## Selected FK inventory
 
-Each row describes **child → parent**. Counts are per constraint, not per column:
-39 CASCADE, 17 SET NULL, 46 RESTRICT, 4 NO ACTION; 106 total. Composite constraints
-appear once. Tables without FKs are included. Exact declarations remain in
-`app/models/<domain>/`; inherited tenant FKs originate in `app/models/base.py`.
+Each row describes **child → parent**. Check current declarations under
+`app/models/<domain>/` and inherited tenant keys in `app/models/base.py`.
+For a workspace retirement use the [task inventory and rehearsal](../tasks/p22-t12.md)
+and verify the target catalog. The older table below covers only part of the schema.
+For example, the canonical `task_bindings.source_id` FK uses SET NULL. The
+[application checks](../platform/API.md#delete-source) run before that FK can fire.
 
 | Child table | Foreign keys and ON DELETE action |
 | --- | --- |
@@ -118,7 +122,7 @@ appear once. Tables without FKs are included. Exact declarations remain in
 | `agent_tasks` | `tenant_id` → `tenants(id)` — CASCADE<br />`agent_scenario_id` → `agent_scenarios(id)` — SET NULL |
 | `ai_analytics` | `parent_analysis_id` → `ai_analytics(id)` — SET NULL<br />`tenant_id` → `tenants(id)` — CASCADE<br />`source_id` → `sources(id)` — CASCADE |
 | `analyzed_content_receipts` | `scenario_id` → `agent_scenarios(id)` — SET NULL<br />`source_id` → `sources(id)` — CASCADE<br />`analytics_id` → `ai_analytics(id)` — SET NULL<br />`tenant_id` → `tenants(id)` — CASCADE |
-| `bot_actions` | `source_id` → `sources(id)` — CASCADE<br />`agent_scenario_id` → `agent_scenarios(id)` — CASCADE<br />`tenant_id` → `tenants(id)` — CASCADE<br />`analytics_id` → `ai_analytics(id)` — SET NULL<br />`agent_task_id` → `agent_tasks(id)` — SET NULL<br />`confirmed_by` → `tenant_users(id)` — SET NULL |
+| `bot_actions` | `source_id` → `sources(id)` — SET NULL<br />`agent_scenario_id` → `agent_scenarios(id)` — SET NULL<br />`tenant_id` → `tenants(id)` — CASCADE<br />`analytics_id` → `ai_analytics(id)` — SET NULL<br />`agent_task_id` → `agent_tasks(id)` — SET NULL<br />`confirmed_by` → `tenant_users(id)` — SET NULL |
 | `collected_items` | `tenant_id` → `tenants(id)` — CASCADE |
 | `collection_candidates` | `tenant_id` → `tenants(id)` — CASCADE<br />`source_id` → `sources(id)` — SET NULL |
 | `collection_lane_runs` | `tenant_id` → `tenants(id)` — CASCADE |
@@ -150,7 +154,7 @@ appear once. Tables without FKs are included. Exact declarations remain in
 | `platforms` | None |
 | `role_permission` | `permission_id` → `permissions(id)` — NO ACTION<br />`role_id` → `roles(id)` — NO ACTION |
 | `roles` | None |
-| `sources` | `owner_task_id` → `agent_tasks(id)` — CASCADE<br />`platform_id` → `platforms(id)` — CASCADE<br />`tenant_id` → `tenants(id)` — CASCADE |
+| `sources` | `owner_user_id` → `users(id)` — SET NULL<br />`owner_task_id` → `agent_tasks(id)` — CASCADE<br />`platform_id` → `platforms(id)` — CASCADE<br />`tenant_id` → `tenants(id)` — CASCADE |
 | `task_billing_payers` | `payer_user_id` → `users(id)` — RESTRICT<br />`consented_by_user_id` → `users(id)` — RESTRICT<br />`tenant_id` → `tenants(id)` — RESTRICT |
 | `tenant_channels` | `tenant_id` → `tenants(id)` — CASCADE |
 | `tenant_invites` | `role_id` → `workspace_roles(id)` — SET NULL<br />`tenant_id` → `tenants(id)` — CASCADE |

@@ -67,6 +67,7 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main social-brief preview | Print the read-only, deterministic brief; never sends or stores it. |
 | python -m cli.main sources | Manage workspace content sources |
 | python -m cli.main sources add | Add a new content source to the workspace. |
+| python -m cli.main sources delete | Delete an unused workspace source and its analytics. To stop collection, use disable. |
 | python -m cli.main sources disable | Disable collection for a source. |
 | python -m cli.main sources enable | Re-enable a previously disabled source. |
 | python -m cli.main sources list | List workspace sources visible to the member. |

@@ -242,9 +242,10 @@ evidence/budget tables have the separate timestamp and deletion rules below.
 
 Unique **(`tenant_id`, `platform_id`, `external_id`)**. There is no column named `user_id` and no scenario FK. `owner_user_id` records the member who added the source. An explicit `params.token_owner`, when present, is authoritative and is revalidated against active workspace membership; an invalid or stale override does not fall through to `owner_user_id`. If no override is present, the recorded owner is revalidated. There is no workspace-owner fallback; without a valid personal owner, collection uses the deployment credential only. The public Source API does not expose `owner_user_id`. Relationships: platform, tenant, analytics; tasks through association table. Task selects scenario, with workspace default for taskless runs.
 
-`owner_task_id` was added by 0108 for task-scoped query lanes. A lane is hidden
-from the global source list and excluded from the task's empty-set/"all active"
-fallback; only an explicit link activates it. See
+`owner_task_id` was added by 0108 for task-scoped query lanes. The web source
+list identifies the owner. The all-active fallback excludes these lanes.
+[Removing the owning task](MODEL_DELETION.md#important-consequences-and-findings)
+through the manager releases the source with collection disabled. See
 [collection plan](../audit/history/collection-plan-history.md).
 
 ### `collected_items`
@@ -837,9 +838,8 @@ part of documentation synchronization.
 
 ## Deletion rules and complete FK audit
 
-See [Model deletion behavior](MODEL_DELETION.md) for the current source-level
-inventory of 106 declared FK constraints (39 CASCADE, 17 SET NULL, 46 RESTRICT,
-4 NO ACTION), ORM cascades, restrictive billing/evidence references, the
+See [Model deletion behavior](MODEL_DELETION.md) for selected declared FK
+constraints, ORM cascades, restrictive billing/evidence references, the
 ModelType/Permission passive-delete mismatch, and the pending real-PostgreSQL
 acceptance scope. That report is source/metadata analysis only: it is not an
 inspection of a deployed schema and makes no cascade/model/migration change.

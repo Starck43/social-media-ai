@@ -107,9 +107,18 @@ async def test_delete_source_reports_the_active_reader_then_the_paused_last_sour
             # A second explicit source makes the paused task safe to narrow:
             # the delete goes through and the surviving link stays explicit.
             second_id = await _make_source(client, headers, name="A surviving source")
-            added = await client.patch(
+            # PATCH replaces the selection. Check replacement first, then
+            # supply both IDs to exercise removal of a surplus explicit link.
+            replaced = await client.patch(
                 f"/api/v1/tasks/{task_id}",
                 json={"source_ids": [second_id]},
+                headers=headers,
+            )
+            assert replaced.status_code == 200, replaced.text
+            assert await _links(tenant_id, task_id) == [second_id]
+            added = await client.patch(
+                f"/api/v1/tasks/{task_id}",
+                json={"source_ids": [source_id, second_id]},
                 headers=headers,
             )
             assert added.status_code == 200, added.text

@@ -1,4 +1,4 @@
-"""Tools: list / add / disable content sources."""
+"""Tools: list / add / enable / disable / delete content sources."""
 
 from __future__ import annotations
 
@@ -387,3 +387,34 @@ async def source_enable(source_id: int) -> dict:
         return {"error": f"Source {source_id} not found"}
     await Source.objects.update_by_id(source.id, is_active=True)
     return {"status": "enabled", "source_id": source.id, "name": source.name}
+
+
+@tool(
+    name="source_delete",
+    description="Удалить источник и связанную аналитику без возможности отмены. Для остановки сбора используйте source_disable.",
+    confirm=True,
+    required_permission="collection.source.delete",
+    parameters={
+        "type": "object",
+        "properties": {"source_id": {"type": "integer", "minimum": 1, "description": "ID источника"}},
+        "required": ["source_id"],
+    },
+)
+async def source_delete(source_id: int) -> dict:
+    from app.core.database import async_session_maker
+    from app.core.tenant_context import current_tenant_id, is_bypass
+    from app.services.collection.source_deletion import SourceDeleteBlocked, SourceDeleteScopeError, delete_source
+
+    tenant_id = current_tenant_id()
+    if is_bypass() or not tenant_id:
+        raise PermissionError("Workspace required")
+    try:
+        async with async_session_maker() as session, session.begin():
+            result = await delete_source(session, source_id=source_id, tenant_id=tenant_id)
+    except SourceDeleteScopeError:
+        return {"error": "Не удалось проверить связи источника", "code": SourceDeleteScopeError.code}
+    if result is None:
+        return {"error": "Источник не найден", "code": "source_not_found"}
+    if isinstance(result, SourceDeleteBlocked):
+        return {"error": "Источник используется задачей. Сначала измените её настройки.", "code": result.reason}
+    return {"status": "deleted", "source_id": result.source_id}

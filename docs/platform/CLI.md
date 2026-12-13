@@ -273,8 +273,9 @@ python -m cli.main task add kirov-monitor "0 9 * * *" analyze --tenant owner --s
 python -m cli.main task remove <name> --tenant <workspace>
 ```
 
-Only the task in the selected workspace is removed; a same-named task in any
-other workspace is left untouched.
+Only the task in the selected workspace is removed. Owned sources become
+disabled workspace sources. Shared sources keep their state and analytics.
+Use [Sources](#sources) for a separate, confirmed deletion.
 
 ### Update Task
 
@@ -818,6 +819,12 @@ python -m cli.main sources --tenant owner --user 2 add --platform vk --source-ty
 python -m cli.main sources --tenant owner --user 2 enable 42
 python -m cli.main sources --tenant owner --user 2 disable 42
 ```
+
+To remove a source and its analytics permanently, first verify its workspace and ID with
+`list --all`. Only then run
+`python -m cli.main sources --tenant "$TENANT" --user "$USER_ID" delete "$SOURCE_ID" --confirm`.
+This requires `collection.source.delete`. The [source removal rules](API.md#delete-source)
+also apply to the CLI. Use `disable` to keep the data and stop collection.
 
 ---
 

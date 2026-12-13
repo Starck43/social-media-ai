@@ -468,9 +468,10 @@ collector-written lane/selection fields stay out of the edit form. See
 
 **Deleting a source.** The web sources page and the source page carry a
 delete action (`source`/`delete` permission, workspace-scoped, with the
-cascade named before it happens). A task-owned lane is refused with the owning
-task named — that lane exists for the task's collection and is removed there,
-not from the source list.
+cascade named before it happens). The [dependency checks](API.md#delete-source)
+apply on both pages and again at submission. An active owner blocks removal.
+Removing the owning task keeps its sources disabled for later reuse.
+An unused source may be deleted explicitly together with its analytics.
 
 ### LLM testing and prices
 

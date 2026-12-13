@@ -153,8 +153,12 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main scenarios create | --tenant | option | str | yes | null |
 | python -m cli.main scenarios create | --user | option | int range | yes | null |
 | python -m cli.main scenarios create | --name | option | str | yes | null |
+| python -m cli.main scenarios create | --task-type | option | str | no | "social" |
 | python -m cli.main scenarios create | --template-key | option | str | no | null |
 | python -m cli.main scenarios create | --description | option | str | no | null |
+| python -m cli.main scenarios create | --include-media, --text-only | option | boolean | no | null |
+| python -m cli.main scenarios create | --thinking-effort | option | str | no | "medium" |
+| python -m cli.main scenarios create | --model-id | option | int | no | null |
 | python -m cli.main scenarios create | --content-types | option | str | no | null |
 | python -m cli.main scenarios create | --analysis-types | option | str | no | null |
 | python -m cli.main scenarios create | --prompt | option | str | no | null |
@@ -184,10 +188,13 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main scenarios update | --user | option | int range | yes | null |
 | python -m cli.main scenarios update | --changes-json | option | str | no | null |
 | python -m cli.main scenarios update | --name | option | str | no | null |
+| python -m cli.main scenarios update | --task-type | option | str | no | null |
 | python -m cli.main scenarios update | --description | option | str | no | null |
+| python -m cli.main scenarios update | --include-media, --text-only | option | boolean | no | null |
+| python -m cli.main scenarios update | --thinking-effort | option | str | no | null |
+| python -m cli.main scenarios update | --model-id | option | int | no | null |
 | python -m cli.main scenarios update | --prompt | option | str | no | null |
 | python -m cli.main scenarios update | --active, --inactive | option | boolean | no | null |
-| python -m cli.main scenarios update | --default, --no-default | option | boolean | no | null |
 | python -m cli.main scenarios validate-prompt | prompt | argument | str | yes | null |
 | python -m cli.main scenarios validate-prompt | --tenant | option | str | yes | null |
 | python -m cli.main scenarios validate-prompt | --user | option | int range | yes | null |
@@ -205,6 +212,8 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main sources add | --name | option | str | no | null |
 | python -m cli.main sources add | --query | option | str | no | null |
 | python -m cli.main sources add | --mode | option | str | no | "auto" |
+| python -m cli.main sources delete | source_id | argument | int range | yes | null |
+| python -m cli.main sources delete | --confirm | option | boolean | no | false |
 | python -m cli.main sources disable | source_id | argument | int range | yes | null |
 | python -m cli.main sources enable | source_id | argument | int range | yes | null |
 | python -m cli.main sources list | --all | option | boolean | no | false |

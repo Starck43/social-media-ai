@@ -313,6 +313,12 @@ for the fresh RuntimeIdentity (PR #22 and later tenancy follow-ups).
 
 ## Источники в чате
 
+`source_disable` stops collection and keeps the source. `source_delete(source_id)`
+permanently removes the source and its analytics after an explicit one-use
+confirmation. It requires `collection.source.delete` and uses the same dependency
+checks as the web and CLI. Removing a legacy task through the task manager
+retains its search sources in the workspace with collection disabled.
+
 Поиск нового источника: `sources_search(platform="vk", query="дизайн интерьера", kind="group", city="Киров")`
 возвращает кандидатов с `external_id`; выбранный кандидат передаётся в
 `source_add`. Поиск требует пользовательский токен ВК и разрешённого типа

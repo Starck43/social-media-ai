@@ -164,6 +164,9 @@ def _connection_banners(sources, statuses: dict) -> list[dict]:
     return banners
 
 
+_PLAN_BLOCKER = "Источник используется в плане задачи. Сначала измените настройки задачи."
+
+
 async def _delete_blockers(sources: list[Any], lane_tasks: dict[int, Any]) -> dict[int, str]:
     """Why each row's delete control is disabled, keyed by source id.
 
@@ -178,10 +181,16 @@ async def _delete_blockers(sources: list[Any], lane_tasks: dict[int, Any]) -> di
     for source in sources:
         ids_by_tenant.setdefault(int(source.tenant_id), []).append(int(source.id))
 
+    from app.core.database import async_session_maker
+    from app.services.collection.source_deletion import plan_source_ids
+
+    in_plan: set[int] = set()
     dependencies_by_source: dict[int, list[Any]] = {}
     for tenant_id, ids in ids_by_tenant.items():
         with tenant_scope(tenant_id):
             dependencies_by_source.update(await AgentTaskManager().delete_blockers_for_sources(ids, tenant_id))
+            async with async_session_maker() as session:
+                in_plan.update(await plan_source_ids(session, tenant_id, ids))
 
     blockers: dict[int, str] = {}
     for source in sources:
@@ -198,7 +207,7 @@ async def _delete_blockers(sources: list[Any], lane_tasks: dict[int, Any]) -> di
         if owner is not None and owner.is_active:
             active_tasks = [owner, *[task for task in active_tasks if task.id != owner.id]]
 
-        reasons = []
+        reasons = [_PLAN_BLOCKER] if source.id in in_plan else []
         if active_tasks:
             named = ", ".join(f"№{task.id} «{task.name}»" for task in active_tasks)
             action = "удалите источник в настройках задачи"
@@ -285,8 +294,7 @@ async def _sources_overview(
     stale_sources = await _stale_sources_summary(request, sources)
 
     # A lane row (`owner_task_id`) names its owning task: the marker on the row
-    # explains why a source nobody added is on the page and why it is deleted
-    # in its task rather than here.
+    # explains why a source nobody added is on the page.
     lane_tasks: dict[int, Any] = {}
     lane_task_ids = sorted({source.owner_task_id for source in sources if source.owner_task_id})
     if lane_task_ids:
@@ -976,6 +984,8 @@ async def source_delete(
         await session.close()
 
     if isinstance(removal, SourceDeleteBlocked):
+        if removal.in_task_plan:
+            add_flash(request, "error", _PLAN_BLOCKER)
         if removal.active_tasks:
             ids = ", ".join(f"№{task.task_id}" for task in removal.active_tasks)
             if len(removal.active_tasks) == 1:

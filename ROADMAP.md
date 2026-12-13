@@ -44,7 +44,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 ### Priority P2
 
-- [P22-T75](docs/tasks/p22-t75.md) CRM task type: connector-gated creation, own toolset and scenario group (re-opens the P22-T34 subject) — **IN_PROGRESS** · @Starck43 (remote-lane) · `remote-lane-p22-t75` · `P2` · `C4`
 - [P22-T80](docs/tasks/p22-t80.md) Task drawer: agent instructions and versions (PR #593 merged `70b95cf7`; seeded app smoke pending — tracked caveat in card) — **IN_PROGRESS** · Codex (remote) · `feat/p22-t80-agent-instructions` · `P2` · `C3`
 - [P2-T09](docs/tasks/p2-t09.md) production billing verification — **TODO** (gate: production activation/cutover; not claimable before it) · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) File workspace: residual slices S1 (lifecycle), S2 (typed actions), and S4 (measurement harness) delivered; remaining scope stays gated (S3 version freshness, P8-T34 byte authority, local-only execution with P18, activation, D21 mutations) — **TODO** (gate: owner activation / reviewed provider capability / consumer contract request; not claimable before it; S1/S2 delivered 2026-11-19, S4 delivered 2026-11-21, increment accepted 2026-11-03 `6433ae6a`/`48caea61`) · unassigned · — · [residual slices](docs/tasks/p12-t12.md#residual-slices-unblock-or-owner-prioritize-first) · [increment audit](docs/audit/p12/p12-t12-increment.md) · `P2` · `C5`
@@ -214,3 +213,11 @@ P12-T12 residual slices, P2-T09 production verification) are not duplicated here
   `sync_reminder_for_due_change` snooze onto an identical fired window reuses
   `attempt:1` and does not re-arm; `channel='inbox'` publishes at approval time ·
   [audit](docs/audit/p22/p22-t15.md#non-blocking-follow-ups)
+- **P22-T75** R3-mock `ac2cc290` is a fixture increment only, so R3-live is not
+  a transport swap: the exercised preview/approve/execute is a test-only twin of
+  `worklist.JiraTasks`, and the production Bitrix24 flow with parity coverage
+  (idempotency key, payload, preview snapshot, approval binding) is still owed;
+  `external_task.transition.v1` has `handler=None`, so a live write must resolve
+  its scope through the read capability or add a handler. Resume at the owner's
+  R3-live portal gate · [audit](docs/audit/p22/p22-t75-r3-mock.md) ·
+  [card](docs/tasks/p22-t75.md)

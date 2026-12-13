@@ -106,7 +106,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 73. [P22-T73 — Import model metadata](../audit/p22/p22-t73.md) — **DONE 2026-12-13**. One catalog read for limits, capabilities, reasoning and representable rates on creation.
 
 74. [P22-T74 — Visible reasoning levels](../audit/p22/p22-t74.md) — **DONE 2026-12-13**. Choose effort directly in the chat composer.
-75. [P22-T75 — CRM task type: connector-gated creation, own toolset and scenario group](../tasks/p22-t75.md) — **TODO**. Depends on P22-T11 (contract layer), P22-T02, P14. Re-opens the P22-T34 subject with a task-type approach.
+75. [P22-T75 — CRM task type: connector-gated creation, own toolset and scenario group](../tasks/p22-t75.md) — R1/R2 merged and R3-mock accepted 2026-12-13 (`ac2cc290`, merged `a7c71139`); R3-live writes stay at the owner's portal gate with the audit caveats tracked in [ROADMAP](../ROADMAP.md#accepted-with-reservations--tracked-caveats). Depends on P22-T11 (contract layer), P22-T02, P14. Re-opens the P22-T34 subject with a task-type approach.
 76. [P22-T76 — Shared model picker](../audit/p22/p22-t76.md) — **DONE 2026-12-13**. Reasoning in the model detail pane, separate scenario depth and unified Models settings.
 77. [P22-T77 — Models settings layout](../audit/p22/p22-t77.md) — **DONE 2026-12-13**. Compact model controls, provider disclosures and weighted call success bars.
 78. [P22-T78 — Provider drawer and chat health](../audit/p22/p22-t78.md) — **DONE 2026-12-13**. Accepted `91aba051`. Provider editing and tests in a right drawer, model switches and call health in chat.

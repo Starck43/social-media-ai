@@ -129,6 +129,9 @@ deferred validation, residual debt/gates): each actionable caveat not covered by
 an open row gets a ROADMAP mention (row or tracked-caveats entry under Questions)
 in the same closeout update, per
 [closed-with-reservations](../../../docs/process/COLLABORATION.md#acceptance).
+When closeout is delegated to the executor, record those mentions at verdict time
+instead, linking the audit note: the closer removes the row and would otherwise
+drop the caveats.
 
 Only after verified integration, update the parent phase with completion date,
 accepted SHA and a brief result linked to `docs/audit/<phase>/<id>.md`; move the

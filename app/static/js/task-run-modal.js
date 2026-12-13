@@ -65,22 +65,24 @@
     }
 
     function syncStopButton(watched) {
+        // A placeholder watch is not evidence that a run is active. Only a
+        // confirmed admission or status receipt can enable live controls.
+        const active = Boolean(watched && (watched.admitted || watched.data) && !watched.terminal && LIVE.has(watched.status));
         if (stopButton) {
-            const showStop = Boolean(watched && !watched.terminal && watched.cancelUrl && watched.canCancel !== false);
+            const showStop = Boolean(active && watched.cancelUrl && watched.canCancel !== false);
             stopButton.hidden = !showStop;
             stopButton.disabled = Boolean(watched?.cancelling);
             stopButton.textContent = watched?.cancelling ? "Останавливаем…" : "Остановить работу";
         }
         if (taskLink) taskLink.hidden = true;
-        const terminal = Boolean(watched?.terminal);
-        if (footerClose) footerClose.textContent = terminal ? "Закрыть" : "Свернуть";
+        if (footerClose) footerClose.textContent = active ? "Свернуть" : "Закрыть";
         if (headerClose) {
-            headerClose.setAttribute("aria-label", terminal ? "Закрыть окно запуска" : "Свернуть окно запуска");
-            headerClose.title = terminal ? "Закрыть" : "Свернуть";
+            headerClose.setAttribute("aria-label", active ? "Свернуть окно запуска" : "Закрыть окно запуска");
+            headerClose.title = active ? "Свернуть" : "Закрыть";
         }
         if (noteEl) {
-            noteEl.hidden = terminal;
-            noteEl.textContent = watched && !terminal && watched.promptStop ? PROMPT_STOP_NOTE : DEFAULT_NOTE;
+            noteEl.hidden = !active;
+            noteEl.textContent = active && watched.promptStop ? PROMPT_STOP_NOTE : DEFAULT_NOTE;
         }
     }
 
@@ -213,8 +215,8 @@
             return;
         }
         setRetry(retry);
-        if (stopButton) stopButton.hidden = true;
-        if (noteEl) noteEl.textContent = DEFAULT_NOTE;
+        // No run was admitted, so there is nothing to minimize or watch.
+        syncStopButton(null);
         if (taskLink) {
             const showTaskLink = Boolean(payload.task_url && document.body?.dataset.embedded !== "1");
             taskLink.hidden = !showTaskLink;
@@ -231,8 +233,7 @@
         if (payload.auth_url) {
             const link = text("a", payload.auth_label || "Перейти к подключениям", "ui-control task-run-modal-auth");
             link.href = payload.auth_url;
-            link.target = "_blank";
-            link.rel = "noopener";
+            link.dataset.taskRunReconnect = "";
             box.append(link);
         }
         body.append(box);
@@ -505,6 +506,7 @@
                 promptStop: false,
             });
             watched.status = data.status;
+            watched.admitted = true;
             // Arm the history block on this page: it only polls while a live
             // run is in its DOM, which a modal launch does not add by itself.
             window.dispatchEvent(new CustomEvent("task-run-admitted", {detail: {taskUrl: data.task_url}}));
@@ -543,7 +545,84 @@
         startRun(form);
     });
 
+    function reconnectNextStep() {
+        return retryButton.hidden ? "закройте окно и запустите задачу снова" : "вернитесь к запуску и нажмите «Повторить»";
+    }
+
+    function prepareReconnectFrame(frame, help) {
+        // Reapply the compact shell after same-origin forms or Telegram recovery
+        // navigate inside the frame. Never inspect an external provider page.
+        let doc;
+        try {
+            if (frame.contentWindow.location.origin !== window.location.origin) return;
+            doc = frame.contentDocument;
+            if (!doc?.head || !doc.body) return;
+        } catch (_) { return; }
+        const style = doc.createElement("style");
+        style.textContent = `
+            .shell-sidebar, .shell-page-heading, .settings-sidebar { display: none !important; }
+            .shell-layout { display: block !important; }
+            .shell-content { padding: 12px !important; }
+            .settings-layout { display: block !important; margin-top: 0 !important; }
+        `;
+        doc.head.append(style);
+        doc.addEventListener("click", event => {
+            const link = event.target.closest('a[href^="/connections/"][href*="/authorize"]');
+            if (!link) return;
+            event.preventDefault();
+            // Provider consent cannot be embedded by most OAuth services.
+            window.open(link.href, "_blank", "popup,noopener,width=600,height=720");
+            help.textContent = `Подтвердите доступ в окне сервиса, затем ${reconnectNextStep()}. Если окно не открылось, разрешите всплывающие окна.`;
+        });
+        doc.addEventListener("submit", event => {
+            const form = event.target;
+            if (!form.matches('form[action$="/oauth/start"]')) return;
+            // Let the browser submit the existing CSRF-protected form; OAuth
+            // redirects must not replace the embedded task UI.
+            form.target = "_blank";
+            form.rel = "noopener";
+            help.textContent = `Подтвердите доступ в окне сервиса, затем ${reconnectNextStep()}.`;
+        });
+    }
+
+    function openReconnect() {
+        let panel = body.querySelector("[data-task-run-reconnect-panel]");
+        if (!panel) {
+            panel = document.createElement("section");
+            panel.className = "task-run-reconnect-panel";
+            panel.dataset.taskRunReconnectPanel = "";
+            const help = text("p", `Выберите подключение и обновите его, затем ${reconnectNextStep()}.`, "task-run-reconnect-help");
+            help.setAttribute("role", "status");
+            panel.append(help);
+            const back = text("button", "Вернуться к запуску", "ui-control");
+            back.type = "button";
+            back.dataset.taskRunReconnectBack = "";
+            panel.append(back);
+            const frame = document.createElement("iframe");
+            frame.className = "task-run-reconnect-frame";
+            frame.title = "Обновление подключения";
+            frame.addEventListener("load", () => prepareReconnectFrame(frame, help));
+            frame.src = "/web/settings?tab=connections&embedded=1";
+            panel.append(frame);
+            body.append(panel);
+        }
+        panel.hidden = false;
+        panel.querySelector("button")?.focus();
+    }
+
     document.addEventListener("click", (event) => {
+        const reconnect = event.target.closest("[data-task-run-reconnect]");
+        if (reconnect && body.contains(reconnect)) {
+            event.preventDefault();
+            openReconnect();
+            return;
+        }
+        if (event.target.closest("[data-task-run-reconnect-back]")) {
+            event.preventDefault();
+            body.querySelector("[data-task-run-reconnect-panel]").hidden = true;
+            body.querySelector("[data-task-run-reconnect]")?.focus();
+            return;
+        }
         const trigger = event.target.closest("[data-task-run-open]");
         if (trigger) {
             event.preventDefault();

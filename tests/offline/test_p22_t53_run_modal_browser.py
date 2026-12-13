@@ -55,7 +55,16 @@ def page(browser):
         lambda route: (
             route.fulfill(content_type="text/html", body=html)
             if route.request.url == "http://task.test/"
-            else route.abort()
+            else (
+                route.fulfill(
+                    content_type="text/html",
+                    body='<html><head></head><body><aside class="settings-sidebar">Навигация</aside>'
+                    '<a href="/connections/vk/authorize">Обновить доступ VK</a>'
+                    '<a href="/web/settings?tab=connections&amp;step=2">Сохранить</a></body></html>',
+                )
+                if route.request.url.startswith("http://task.test/web/settings?tab=connections")
+                else route.abort()
+            )
         ),
     )
     page = context.new_page()
@@ -101,7 +110,7 @@ def page(browser):
             if (window.failPoll) return new Response('', {status: 503});
             const runId = Number(String(url).match(/runs\/(\d+)/)[1]);
             const status = window.runStates[runId] || 'running';
-            const terminal = status === 'done' || status === 'cancelled';
+            const terminal = status === 'done' || status === 'cancelled' || status === 'failed';
             return new Response(JSON.stringify({ok: true, run_id: runId, title: `Run ${runId}`, status,
                 terminal, can_cancel: !terminal, cancel_url: `/web/tasks/${id}/runs/${runId}/cancel`,
                 status_label: status === 'cancelled' ? 'Отменён' : status,
@@ -109,7 +118,8 @@ def page(browser):
                 outcome_title: status === 'cancelled' ? 'Отменён' : `finished ${runId}`, outcome_message: 'confirmed',
                 task_url: `/web/tasks/${id}`,
                 combined_progress: window.combinedProgress || null,
-                html: `<p>run ${runId} ${status}</p>`}));
+                html: `<p>run ${runId} ${status}</p>` + (status === 'failed'
+                    ? '<a href="/web/settings?tab=connections" data-task-run-reconnect>Обновить подключение</a>' : '')}));
         };
     }""")
     page.add_script_tag(path=str(ROOT / "app/static/js/task-run-modal.js"))
@@ -143,6 +153,48 @@ def test_live_control_opens_progress_and_terminal_launch_gets_a_new_key(page):
     page.wait_for_function("calls.filter(c => c.post).length === 2")
     keys = page.evaluate("calls.filter(c => c.post).map(c => c.key)")
     assert keys[0] != keys[1]
+
+
+def test_close_button_while_launch_is_unconfirmed_then_minimize_when_admitted(page):
+    page.evaluate("deferTask = 1")
+    submit(page, 1)
+    page.wait_for_function("pendingPosts[1] !== undefined")
+    footer = page.locator(".task-run-modal-foot")
+    assert footer.get_by_role("button", name="Закрыть").is_visible()
+    assert not footer.locator("[data-task-run-note]").is_visible()
+    assert page.locator(".task-run-modal-close").get_attribute("aria-label") == "Закрыть окно запуска"
+
+    page.evaluate("pendingPosts[1]()")
+    page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 running')")
+    assert footer.get_by_role("button", name="Свернуть").is_visible()
+    assert footer.locator("[data-task-run-note]").is_visible()
+    assert page.locator(".task-run-modal-close").get_attribute("aria-label") == "Свернуть окно запуска"
+
+
+def test_admitted_queued_run_offers_minimize_even_if_first_poll_fails(page):
+    page.evaluate("failPoll = true")
+    submit(page, 1)
+    page.wait_for_function("document.querySelector('.task-run-modal-network') !== null")
+    footer = page.locator(".task-run-modal-foot")
+    assert footer.get_by_role("button", name="Свернуть").is_visible()
+    assert footer.locator("[data-task-run-note]").is_visible()
+
+
+def test_unconfirmed_run_status_does_not_offer_minimize(page):
+    page.evaluate("""() => {
+        failPoll = true;
+        const button = document.createElement('button');
+        button.dataset.taskRunOpen = '';
+        button.dataset.taskRunStatusUrl = '/web/tasks/1/runs/10/status';
+        button.dataset.taskRunTaskUrl = '/web/tasks/1';
+        document.body.append(button);
+        button.click();
+    }""")
+    page.wait_for_function("document.querySelector('.task-run-modal-network') !== null")
+    footer = page.locator(".task-run-modal-foot")
+    assert footer.get_by_role("button", name="Закрыть").is_visible()
+    assert not footer.locator("[data-task-run-note]").is_visible()
+    assert not footer.get_by_role("button", name="Остановить работу").is_visible()
 
 
 def test_close_button_and_note_follow_run_lifecycle(page):
@@ -191,12 +243,41 @@ def test_error_actions_live_in_the_footer_and_authorization_is_linked_in_the_bod
     assert body.get_by_role("link", name="Обновить подключение").count() == 1
     assert footer.get_by_role("link", name="Открыть задачу").count() == 1
     assert footer.get_by_role("button", name="Повторить").count() == 1
-    assert footer.get_by_role("button", name="Свернуть").count() == 1
+    assert footer.get_by_role("button", name="Закрыть").count() == 1
+    assert not footer.locator("[data-task-run-note]").is_visible()
+
+    page.evaluate("window.open = (...args) => { window.oauthPopup = args; }")
+    body.get_by_role("link", name="Обновить подключение").click()
+    assert page.url == "http://task.test/"
+    frame = page.frame_locator('iframe[title="Обновление подключения"]')
+    assert frame.get_by_role("link", name="Обновить доступ VK").is_visible()
+    assert not frame.locator(".settings-sidebar").is_visible()
+    frame.get_by_role("link", name="Обновить доступ VK").click()
+    assert page.evaluate("oauthPopup[0]") == "http://task.test/connections/vk/authorize"
+    assert "noopener" in page.evaluate("oauthPopup[2]")
+    assert "Повторить" in body.locator(".task-run-reconnect-help").inner_text()
+    frame.get_by_role("link", name="Сохранить").click()
+    assert not frame.locator(".settings-sidebar").is_visible()
+    assert page.url == "http://task.test/"
+    body.get_by_role("button", name="Вернуться к запуску").click()
+    assert not body.locator("[data-task-run-reconnect-panel]").is_visible()
 
     page.evaluate("admissionError = null")
     footer.get_by_role("button", name="Повторить").click()
     page.wait_for_function("calls.filter(c => c.post).length === 2")
     page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 11')")
+
+
+def test_terminal_run_reconnect_opens_inside_modal(page):
+    page.evaluate("runStates[10] = 'failed'")
+    submit(page, 1)
+    page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 failed')")
+    page.get_by_role("link", name="Обновить подключение").click()
+    assert page.url == "http://task.test/"
+    assert page.frame_locator('iframe[title="Обновление подключения"]').get_by_role(
+        "link", name="Обновить доступ VK"
+    ).is_visible()
+    assert "запустите задачу снова" in page.locator(".task-run-reconnect-help").inner_text()
 
 
 def test_second_run_keeps_the_first_background_completion_toast(page):

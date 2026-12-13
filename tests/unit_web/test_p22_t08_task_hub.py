@@ -522,7 +522,7 @@ async def test_run_route_returns_a_modal_receipt_for_json(hub_client, monkeypatc
 async def test_run_route_explains_a_refused_admission_for_json(hub_client, monkeypatch):
     from app.services.execution_plan_contracts import ExecutionPlanError
 
-    admit = AsyncMock(side_effect=ExecutionPlanError("reauth_required"))
+    admit = AsyncMock(side_effect=ExecutionPlanError("reauth_required", auth_provider="vk"))
     monkeypatch.setattr("app.services.task_run_admission.task_run_service.admit_manual", admit)
 
     response = await hub_client.client.post(
@@ -537,6 +537,18 @@ async def test_run_route_explains_a_refused_admission_for_json(hub_client, monke
     assert "подключить доступ" in data["title"]
     assert data["task_url"] == "/web/tasks/7"
     assert data["auth_url"] == "/connections/vk/authorize"
+    assert data["auth_provider"] == "vk"
+    for provider, target in [
+        (None, "/web/settings?tab=connections"),
+        ("yandex_mail", "/web/settings?tab=connections#conn-ws-email"),
+    ]:
+        admit.side_effect = ExecutionPlanError("reauth_required", auth_provider=provider)
+        response = await hub_client.client.post(
+            "/tasks/7/run",
+            data={"_csrf": "valid", "expected_revision": 2, "request_key": "retry"},
+            headers={"Accept": "application/json"},
+        )
+        assert response.status_code == 409 and response.json()["auth_url"] == target
 
 
 @pytest.mark.asyncio

@@ -17,7 +17,9 @@ def test_reauth_outcome_links_directly_to_vk():
     spec = importlib.util.spec_from_file_location("task_run_outcomes", ROOT / "app/services/task_run_outcomes.py")
     outcomes = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(outcomes)
-    outcome = outcomes.run_outcome(SimpleNamespace(status="failed", result={"code": "reauth_required"}))
+    outcome = outcomes.run_outcome(
+        SimpleNamespace(status="failed", result={"code": "reauth_required", "auth_provider": "vk"})
+    )
     assert outcome["auth_url"] == "/connections/vk/authorize"
     assert outcomes.auth_reconnect("task_authorization_lost")["auth_url"] == "/web/settings?tab=connections"
 
@@ -170,7 +172,9 @@ def test_close_button_while_launch_is_unconfirmed_then_minimize_when_admitted(pa
     assert page.locator(".task-run-modal-close").get_attribute("aria-label") == "Закрыть окно запуска"
 
     page.evaluate("pendingPosts[1]()")
-    page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 running')")
+    page.wait_for_function(
+        "document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 running')"
+    )
     assert footer.get_by_role("button", name="Свернуть").is_visible()
     assert footer.locator("[data-task-run-note]").is_visible()
     assert page.locator(".task-run-modal-close").get_attribute("aria-label") == "Свернуть окно запуска"
@@ -221,7 +225,9 @@ def test_close_button_and_note_follow_run_lifecycle(page):
     assert not page.locator("[data-task-run-modal]").evaluate("el => el.open")
 
     submit(page, 1)
-    page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 11 running')")
+    page.wait_for_function(
+        "document.querySelector('[data-task-run-modal-body]').textContent.includes('run 11 running')"
+    )
     assert footer.get_by_role("button", name="Свернуть").is_visible()
     assert footer.locator("[data-task-run-note]").is_visible()
     assert page.locator(".task-run-modal-close").get_attribute("aria-label") == "Свернуть окно запуска"
@@ -505,3 +511,27 @@ def test_embedded_drawer_uses_minimalist_footer_instead_of_nested_modal(browser)
     )
     assert p.locator("[data-task-run-ef-dismiss]").is_visible()
     context.close()
+
+
+def test_recovery_opens_only_the_target_connector(browser):
+    context = browser.new_context()
+    try:
+        page = context.new_page()
+        html = (
+            '<div data-p12-connectors="workspace-connectors">'
+            + "".join(
+                f'<article id="conn-ws-{key}" data-connector-platform="{key}"><button aria-expanded="false" aria-controls="body-{key}" data-connector-toggle></button><div id="body-{key}" class="settings-connector-body" hidden>Connect</div></article>'
+                for key in ("vk", "email", "yandex_disk")
+            )
+            + "</div>"
+        )
+        page.route("**/*", lambda route: route.fulfill(content_type="text/html", body=html))
+        page.goto("http://task.test/web/settings?tab=connections#conn-ws-email")
+        page.add_script_tag(path=str(ROOT / "app/static/js/settings.js"))
+        assert page.locator("#body-email").is_visible()
+        assert page.locator("#body-vk").is_hidden() and page.locator("#body-yandex_disk").is_hidden()
+        page.evaluate("location.hash='conn-ws-yandex_disk'")
+        page.locator("#body-yandex_disk").wait_for(state="visible", timeout=2000)
+        assert page.locator("#body-vk").is_hidden()
+    finally:
+        context.close()

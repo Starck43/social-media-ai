@@ -43,7 +43,7 @@ def test_partial_coverage_is_a_warning_not_success():
 
 
 def test_refusal_code_keeps_its_fixed_explanation():
-    outcome = run_outcome(_run("failed", {"code": "reauth_required"}))
+    outcome = run_outcome(_run("failed", {"code": "reauth_required", "auth_provider": "vk"}))
 
     assert outcome["tone"] == "error"
     assert outcome["title"] == "Нужно заново подключить доступ к источнику"
@@ -69,7 +69,7 @@ def test_live_outcome_renders_the_authorization_link():
             "phases": [],
             "live": False,
         },
-        outcome=run_outcome(_run("failed", {"code": "reauth_required"})),
+        outcome=run_outcome(_run("failed", {"code": "reauth_required", "auth_provider": "vk"})),
     )
 
     assert 'href="/connections/vk/authorize"' in html
@@ -145,3 +145,58 @@ async def test_live_canonical_run_does_not_notify(monkeypatch):
     await dispatcher._notify_canonical_run(NS(job_id=5, tenant_id=1, initiated_by_user_id=8))
 
     create.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "provider,target",
+    [
+        ("vk", "/connections/vk/authorize"),
+        ("telegram", "/web/settings/telegram-accounts"),
+        ("mailru_mail", "/web/settings?tab=connections#conn-ws-email"),
+        ("yandex_mail", "/web/settings?tab=connections#conn-ws-email"),
+        ("gmail", "/web/settings?tab=connections#conn-ws-email"),
+        ("custom_mail", "/web/settings?tab=connections#conn-ws-email"),
+        ("mailru_cloud", "/web/settings?tab=connections#conn-ws-mailru_cloud"),
+        ("yandex_disk", "/web/settings?tab=connections#conn-ws-yandex_disk"),
+        ("bitrix24", "/web/settings?tab=connections#conn-ws-bitrix24"),
+    ],
+)
+def test_provider_specific_action_is_bounded(provider, target):
+    for code in ("reauth_required", "reauthorization_required"):
+        outcome = run_outcome(
+            _run("failed", {"code": code, "auth_provider": provider, "auth_url": "https://untrusted.invalid/"})
+        )
+        assert outcome["auth_url"] == target and outcome["auth_provider"] == provider
+        assert "untrusted" not in repr(outcome)
+
+
+@pytest.mark.parametrize("provider", [None, "", "unknown", "https://untrusted.invalid", ["vk"], {"provider": "vk"}])
+def test_old_and_untrusted_authorization_errors_never_guess_vk(provider):
+    outcome = run_outcome(_run("failed", {"code": "reauth_required", "auth_provider": provider}))
+    assert outcome["auth_url"] == "/web/settings?tab=connections"
+    assert "auth_provider" not in outcome
+    assert "auth_url" not in run_outcome(_run("failed", {"code": "task_execution_failed", "auth_provider": "vk"}))
+
+
+def test_only_failed_auth_sources_choose_action():
+    entries = [
+        {"provider": "vk", "status": "done"},
+        {
+            "provider": "yandex_disk",
+            "status": "unavailable",
+            "error": "reauthorization_required",
+            "folder": "private-folder",
+            "connection_id": 91342,
+        },
+    ]
+    result = {"coverage": "partial", "steps": {"read": {"status": "done", "sources": entries}}}
+    action = run_outcome(_run("done", result))
+    assert (
+        action["auth_url"].endswith("#conn-ws-yandex_disk")
+        and "91342" not in repr(action)
+        and "private-folder" not in repr(action)
+    )
+    result["code"] = "task_step_unavailable"
+    assert run_outcome(_run("failed", result))["auth_provider"] == "yandex_disk"
+    entries.append({"provider": "bitrix24", "status": "unavailable", "error": "reauthorization_required"})
+    assert run_outcome(_run("failed", result))["auth_url"] == "/web/settings?tab=connections"

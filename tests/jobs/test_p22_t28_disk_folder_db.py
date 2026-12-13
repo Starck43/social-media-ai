@@ -510,10 +510,12 @@ async def test_disk_folder_missing_or_revoked_secret_requires_reauthorization(wo
             delete(WorkspaceConnectionSecret).where(WorkspaceConnectionSecret.connection_id == live_id)
         )
     with workspace.scope():
-        with pytest.raises(ExecutionPlanError, match="^reauthorization_required$"):
+        with pytest.raises(ExecutionPlanError, match="^reauthorization_required$") as exc:
             await task_run_service.admit_manual(
                 live_task.id, expected_revision=ref.revision, request_key="reauth-admit-1"
             )
+
+        assert exc.value.auth_provider == "yandex_disk"
 
     # Restore secret, admit a run, then revoke the secret before worker execution -> worker stops cleanly.
     async with async_session_maker() as session, session.begin():
@@ -538,6 +540,10 @@ async def test_disk_folder_missing_or_revoked_secret_requires_reauthorization(wo
     with workspace.scope():
         fetched = await task_run_service.get_receipt(receipt.run_id)
         assert fetched.result == {"code": "reauthorization_required"}
+        from app.services.workspace.task_hub import run_status
+
+        status = await run_status(live_task.id, receipt.run_id)
+        assert status["outcome"]["auth_url"].endswith("#conn-ws-yandex_disk")
 
 
 async def test_migration_refuses_disk_folder_downgrade_and_succeeds_after_cleanup(workspace):

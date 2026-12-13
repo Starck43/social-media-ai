@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, case, select
+from sqlalchemy import case, select
 
 from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
@@ -265,28 +265,13 @@ async def _hydrate_task_items(session, identity, rows) -> list[dict]:
     editable = {row.id for row in rows if await task_service._can_edit(session, row, identity)}
     commitment_ids: set[int] = set()
     if ids:
-        from app.models.planner import TaskDecision, TaskDecisionLink
+        from app.services.workspace.task_queries import approved_commitment
 
-        try:
-            commitment_ids = set(
-                await session.scalars(
-                    select(TaskDecisionLink.task_id)
-                    .join(
-                        TaskDecision,
-                        and_(
-                            TaskDecision.tenant_id == TaskDecisionLink.tenant_id,
-                            TaskDecision.task_id == TaskDecisionLink.task_id,
-                        ),
-                    )
-                    .where(
-                        TaskDecisionLink.tenant_id == identity[0],
-                        TaskDecisionLink.task_id.in_(tuple(ids)),
-                        TaskDecision.outcome == "accepted",
-                    )
-                )
+        commitment_ids = set(
+            await session.scalars(
+                select(Task.id).where(Task.tenant_id == identity[0], Task.id.in_(ids), approved_commitment())
             )
-        except (AttributeError, TypeError):
-            commitment_ids = set()
+        )
     return [
         {
             **item.model_dump(),

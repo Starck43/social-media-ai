@@ -113,7 +113,8 @@ def test_inbox_and_task_surfaces_replace_native_selects_and_keep_routes():
     assert "/web/communications?" in categories
     assert 'href="/web/chat"' in communications
     assert 'href="/web/contacts"' in communications
-    assert 'href="/followups"' in communications
+    assert 'href="/tasks?filter=commitments' in communications
+    assert 'href="/knowledge/followups?boundary=' in communications
     assert "<select" not in communications
     assert "'inbox-triage-category'" in communications
     assert "'inbox-channel'" in communications

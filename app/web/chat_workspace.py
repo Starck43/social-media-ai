@@ -349,7 +349,11 @@ def build_context_cards(scoped_context: dict | None) -> list[dict]:
         "communication": scoped_context.get("href") or "/communications",
         "contact": scoped_context.get("href") or f"/contacts/{scoped_context.get('id', ctx_id)}",
         "case": "/cases",
-        "followup": "/followups",
+        "followup": (
+            f"/knowledge/followups?boundary={boundary}"
+            if boundary in {"local_only", "company", "cloud"}
+            else "/knowledge/followups"
+        ),
         "knowledge": "/knowledge",
         "task": scoped_context.get("href") or f"/tasks/{scoped_context.get('id', ctx_id)}",
     }

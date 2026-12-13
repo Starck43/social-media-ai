@@ -112,26 +112,17 @@ def _enabled_trigger(*extra):
     )
 
 
-def _accepted_proposal():
-    """Approved proposal provenance: a decision link whose decision was accepted.
+def approved_commitment():
+    """A generic accepted action or document decision does not establish a commitment."""
+    from app.services.communications.commitments import approved_commitment_commands
 
-    T15 records the proposal source this way; T18 only reads it, so a legacy
-    planner row without a proposal never appears under «Договорённости».
-    """
-    return exists(
-        select(TaskDecisionLink.task_id)
-        .join(
-            TaskDecision,
-            and_(
-                TaskDecision.tenant_id == TaskDecisionLink.tenant_id,
-                TaskDecision.task_id == TaskDecisionLink.task_id,
-            ),
-        )
+    return (
+        approved_commitment_commands()
         .where(
             TaskDecisionLink.tenant_id == Task.tenant_id,
             TaskDecisionLink.task_id == Task.id,
-            TaskDecision.outcome == "accepted",
         )
+        .exists()
     )
 
 
@@ -186,7 +177,7 @@ def predicates(filters, *, today: date, start_utc: datetime, end_utc: datetime, 
                 )
             )
         elif name == "commitments":
-            conditions.append(and_(_open(), _accepted_proposal()))
+            conditions.append(and_(_open(), approved_commitment()))
         elif name == "decisions":
             conditions.append(_pending_decision(now))
         elif name == "closed":
@@ -354,7 +345,7 @@ async def canonical_deadlines_in_range(
     """
     if type(limit) is not int or not 1 <= limit <= PAGE_LIMIT:
         raise ValueError("invalid_page")
-    query = select(Task, _accepted_proposal().label("is_commitment")).where(
+    query = select(Task, approved_commitment().label("is_commitment")).where(
         Task.tenant_id == identity[0],
         task_service.visibility(identity[1], identity[2]),
         Task.status.in_(OPEN_STATUSES),

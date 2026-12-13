@@ -29,7 +29,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import and_, select
+from sqlalchemy import String, and_, cast, select
 
 from app.core.access_catalog import workspace_grants
 from app.core.permissions import get_current_user, has_permission
@@ -406,6 +406,39 @@ def _channel_delivery_status(channel: str) -> tuple[str, str | None, str]:
         "blocked",
         "channel_not_implemented",
         f"Внешний канал {channel} недоступен; напоминание сохранено во входящих уведомлениях.",
+    )
+
+
+def approved_commitment_commands():
+    """Bind the T15 approval receipt to its exact tenant, task, decision and command."""
+    summary = BusinessCommand.outcome_summary
+    return (
+        select(BusinessCommand)
+        .join(
+            TaskDecisionLink,
+            and_(
+                TaskDecisionLink.tenant_id == BusinessCommand.tenant_id,
+                TaskDecisionLink.source == "command",
+                TaskDecisionLink.source_id == BusinessCommand.id,
+            ),
+        )
+        .join(
+            TaskDecision,
+            and_(
+                TaskDecision.tenant_id == TaskDecisionLink.tenant_id,
+                TaskDecision.task_id == TaskDecisionLink.task_id,
+                cast(TaskDecision.id, String) == summary["decision_id"].as_string(),
+            ),
+        )
+        .where(
+            BusinessCommand.capability == COMMITMENT_CAPABILITY,
+            BusinessCommand.state == "succeeded",
+            BusinessCommand.approved_payload_hash == BusinessCommand.payload_hash,
+            BusinessCommand.approved_user_id == TaskDecision.reviewer_id,
+            summary["decision"].as_string() == "accepted",
+            summary["task_id"].as_string() == cast(TaskDecisionLink.task_id, String),
+            TaskDecision.outcome == "accepted",
+        )
     )
 
 
@@ -1362,20 +1395,8 @@ class CommitmentService:
         lock: bool = False,
     ) -> BusinessCommand | None:
         query = (
-            select(BusinessCommand)
-            .join(
-                TaskDecisionLink,
-                and_(
-                    TaskDecisionLink.tenant_id == BusinessCommand.tenant_id,
-                    TaskDecisionLink.source == "command",
-                    TaskDecisionLink.source_id == BusinessCommand.id,
-                ),
-            )
-            .where(
-                TaskDecisionLink.tenant_id == tenant_id,
-                TaskDecisionLink.task_id == task_id,
-                BusinessCommand.capability == COMMITMENT_CAPABILITY,
-            )
+            approved_commitment_commands()
+            .where(TaskDecisionLink.tenant_id == tenant_id, TaskDecisionLink.task_id == task_id)
             .order_by(BusinessCommand.id.asc())
             .limit(1)
         )

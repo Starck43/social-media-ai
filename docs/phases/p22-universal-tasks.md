@@ -102,3 +102,5 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 71. [P22-T71 — Web research as canonical plan steps](../audit/p22/p22-t71.md) — **DONE 2026-12-13** · `7989c3c84dfb8a5eaa277dfe3ef303127177bc25`. The editor combines stub search and explicit HTTP URLs with pinned scenario analysis and citations from successful fetches. Live search (O-5) and browser rendering (P20-T05) remain separate.
 
 72. [P22-T72 — Automatic chat reasoning levels](../audit/p22/p22-t72.md) — **DONE 2026-12-13**. Discover supported levels when adding a model and preserve manual corrections.
+
+73. [P22-T73 — Import model metadata](../audit/p22/p22-t73.md) — **DONE 2026-12-13**. One catalog read for limits, capabilities, reasoning and representable rates on creation.

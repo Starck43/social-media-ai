@@ -3,7 +3,7 @@
 import importlib.util
 from pathlib import Path
 
-from app.integrations.catalog.task_capabilities import creatable_task_types
+from app.integrations.catalog.crm_gate import creatable_task_types
 from app.types.enums.analysis_types import ScenarioTaskType
 
 _MIGRATION = Path(__file__).resolve().parents[2] / "migrations" / "versions" / "p22t75_crm_task_type.py"

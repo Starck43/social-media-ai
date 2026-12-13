@@ -100,7 +100,7 @@ def test_card_has_adjacent_results_route_and_existing_authorized_modal_hooks():
 def test_card_labels_measured_percentage_as_run_phase_not_task_completion():
     progress = counted_phase_progress({"status": "running", "phases": [phase()]})
     html = render_card(progress)
-    assert 'data-task-card-progress' in html
+    assert "data-task-card-progress" in html
     assert "Ход запуска · Анализ данных" in html
     assert 'aria-valuenow="37"' in html
     assert "Обработано 3 из 8" in html

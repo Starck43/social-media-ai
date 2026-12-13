@@ -409,9 +409,11 @@ async def test_assembled_settings_save_and_disable_without_provider_io(workspace
     csrf_re = re.compile(r'name="_csrf" value="([^"]+)"')
 
     async def login(client, user):
-        page = await client.get("/login")
+        page = await client.get("/web/login")
         csrf = csrf_re.search(page.text).group(1)
-        response = await client.post("/login", data={"username": user.username, "password": password, "_csrf": csrf})
+        response = await client.post(
+            "/web/login", data={"username": user.username, "password": password, "_csrf": csrf}
+        )
         assert response.status_code in (302, 303)
 
     transport = httpx.ASGITransport(app=app)
@@ -419,7 +421,7 @@ async def test_assembled_settings_save_and_disable_without_provider_io(workspace
         await login(client, workspace_data.users[0])
         page = await client.get("/settings?tab=connections")
         assert page.status_code == 200
-        assert 'action="/settings/yandex-connections"' in page.text
+        assert 'action="/web/settings/yandex-connections"' in page.text
         assert "может охватывать весь диск" in page.text and "ещё в разработке" in page.text
         csrf = csrf_re.search(page.text).group(1)
         form = {
@@ -429,20 +431,24 @@ async def test_assembled_settings_save_and_disable_without_provider_io(workspace
             "oauth_token": TEST_TOKEN,
             "scope_ack": "on",
         }
-        assert (await client.post("/settings/yandex-connections", data={**form, "_csrf": "bad"})).status_code == 403
+        assert (await client.post("/web/settings/yandex-connections", data={**form, "_csrf": "bad"})).status_code == 403
         assert (
-            await client.post("/settings/yandex-connections", data={k: v for k, v in form.items() if k != "scope_ack"})
+            await client.post(
+                "/web/settings/yandex-connections", data={k: v for k, v in form.items() if k != "scope_ack"}
+            )
         ).status_code == 400
-        assert (await client.post("/settings/yandex-connections", data={**form, "tenant_id": "123"})).status_code == 400
+        assert (
+            await client.post("/web/settings/yandex-connections", data={**form, "tenant_id": "123"})
+        ).status_code == 400
         duplicate = urlencode([*form.items(), ("scope_ack", "on")])
         assert (
             await client.post(
-                "/settings/yandex-connections",
+                "/web/settings/yandex-connections",
                 content=duplicate,
                 headers={"content-type": "application/x-www-form-urlencoded"},
             )
         ).status_code == 400
-        response = await client.post("/settings/yandex-connections", data=form)
+        response = await client.post("/web/settings/yandex-connections", data=form)
         assert response.status_code == 303 and TEST_TOKEN not in response.text
         async with async_session_maker() as session:
             row = (
@@ -457,10 +463,10 @@ async def test_assembled_settings_save_and_disable_without_provider_io(workspace
         assert f'data-yandex-connection="{cid}"' in refreshed.text
         assert f'data-workspace-connection="{cid}"' not in refreshed.text
         assert (
-            await client.post(f"/settings/workspace-connections/{cid}/check", data={"_csrf": csrf})
+            await client.post(f"/web/settings/workspace-connections/{cid}/check", data={"_csrf": csrf})
         ).status_code == 403
         assert (
-            await client.post(f"/settings/yandex-connections/{cid}/disable", data={"_csrf": "bad"})
+            await client.post(f"/web/settings/yandex-connections/{cid}/disable", data={"_csrf": "bad"})
         ).status_code == 403
         async with httpx.AsyncClient(
             transport=transport, base_url="http://testserver", follow_redirects=False
@@ -470,10 +476,10 @@ async def test_assembled_settings_save_and_disable_without_provider_io(workspace
             other_csrf = csrf_re.search(other_page.text).group(1)
             assert "Mock personal disk" not in other_page.text
             assert (
-                await other.post(f"/settings/yandex-connections/{cid}/disable", data={"_csrf": other_csrf})
+                await other.post(f"/web/settings/yandex-connections/{cid}/disable", data={"_csrf": other_csrf})
             ).status_code == 403
         assert (
-            await client.post(f"/settings/yandex-connections/{cid}/disable", data={"_csrf": csrf})
+            await client.post(f"/web/settings/yandex-connections/{cid}/disable", data={"_csrf": csrf})
         ).status_code == 303
         async with async_session_maker() as session:
             row = await session.get(WorkspaceConnection, cid)
@@ -696,17 +702,21 @@ async def test_assembled_browse_csrf_privacy_and_authorization(workspace_data, p
     app = create_application()
     transport = httpx.ASGITransport(app=app)
     cid = workspace_data.connection_id
-    endpoint = f"/settings/yandex-connections/{cid}/browse"
+    endpoint = f"/web/settings/yandex-connections/{cid}/browse"
 
     async def login_and_get_browse_token(client, user, connection_id):
-        login = await client.get("/login")
+        login = await client.get("/web/login")
         csrf = re.search(r'name="_csrf" value="([^"]+)"', login.text).group(1)
-        response = await client.post("/login", data={"username": user.username, "password": password, "_csrf": csrf})
+        response = await client.post(
+            "/web/login", data={"username": user.username, "password": password, "_csrf": csrf}
+        )
         assert response.status_code in (302, 303)
         settings_page = await client.get("/settings?tab=connections")
         parsed = _FormsParser.parse(settings_page.text)
         form = next(
-            form for form in parsed.forms if form["action"] == f"/settings/yandex-connections/{connection_id}/browse"
+            form
+            for form in parsed.forms
+            if form["action"] == f"/web/settings/yandex-connections/{connection_id}/browse"
         )
         return form["fields"]["_csrf"]
 
@@ -798,12 +808,12 @@ async def test_assembled_browse_pagination_and_provider_error(workspace_data, pi
     }
     app = create_application()
     transport = httpx.ASGITransport(app=app)
-    endpoint = f"/settings/yandex-connections/{workspace_data.connection_id}/browse"
+    endpoint = f"/web/settings/yandex-connections/{workspace_data.connection_id}/browse"
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver", follow_redirects=False) as client:
-        login = await client.get("/login")
+        login = await client.get("/web/login")
         csrf = re.search(r'name="_csrf" value="([^"]+)"', login.text).group(1)
         await client.post(
-            "/login", data={"username": workspace_data.users[0].username, "password": password, "_csrf": csrf}
+            "/web/login", data={"username": workspace_data.users[0].username, "password": password, "_csrf": csrf}
         )
         settings_page = await client.get("/settings?tab=connections")
         settings_parsed = _FormsParser.parse(settings_page.text)
@@ -867,14 +877,16 @@ async def test_settings_oauth_consent_verifies_and_stores_only_the_selected_fold
 
     transport = httpx.ASGITransport(app=create_application())
     csrf_pattern = r'name="_csrf" value="([^"]+)"'
-    start_path = "/settings/yandex-connections/oauth/start"
+    start_path = "/web/settings/yandex-connections/oauth/start"
     callback = yandex_oauth.CALLBACK_PATH
     settings_path = "/settings?tab=connections"
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost:8000") as client:
-        login = await client.get("/login")
+        login = await client.get("/web/login")
         login_csrf = re.search(csrf_pattern, login.text).group(1)
         assert (
-            await client.post("/login", data={"username": actor.username, "password": password, "_csrf": login_csrf})
+            await client.post(
+                "/web/login", data={"username": actor.username, "password": password, "_csrf": login_csrf}
+            )
         ).status_code in (302, 303)
         page = await client.get(settings_path)
         oauth_form = page.text.split(f'action="{start_path}"', 1)[1].split("</form>", 1)[0]
@@ -921,7 +933,7 @@ async def test_settings_oauth_consent_verifies_and_stores_only_the_selected_fold
         pinned_http.status = b"200 OK"
         home_items = [{"path": f"disk:{target}", "name": target[1:], "type": "dir"}]
         pinned_http.response = {"path": "disk:/", "type": "dir", "_embedded": {"offset": 0, "items": home_items}}
-        picker = "/settings/cloud-folders/pick"
+        picker = "/web/settings/cloud-folders/pick"
 
         def fields(response, label):
             assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
@@ -975,7 +987,7 @@ async def test_settings_oauth_consent_verifies_and_stores_only_the_selected_fold
         disable_form = refreshed.text.split(f'/yandex-connections/{connection_id}/disable"', 1)[1]
         disable_csrf = re.search(csrf_pattern, disable_form).group(1)
         assert (
-            await client.post(f"/settings/yandex-connections/{connection_id}/disable", data={"_csrf": disable_csrf})
+            await client.post(f"/web/settings/yandex-connections/{connection_id}/disable", data={"_csrf": disable_csrf})
         ).status_code == 303
         async with async_session_maker() as session:
             assert not (await session.get(WorkspaceConnection, connection_id)).is_active
@@ -1043,8 +1055,8 @@ async def test_mailru_webdav_settings_picker_and_revoke(workspace_data, monkeypa
 
     monkeypatch.setattr(mailru_webdav, "open_mailru_tls", opener)
     settings_path = "/settings?tab=connections"
-    start = "/settings/mailru-cloud-connections/start"
-    picker = "/settings/cloud-folders/pick"
+    start = "/web/settings/mailru-cloud-connections/start"
+    picker = "/web/settings/cloud-folders/pick"
 
     def form(response, *, action=None, text=None):
         return next(
@@ -1058,9 +1070,9 @@ async def test_mailru_webdav_settings_picker_and_revoke(workspace_data, monkeypa
     )
     transport = httpx.ASGITransport(app=create_application())
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost:8000") as client:
-        login = await client.get("/login")
-        csrf = form(login, action="/login")["_csrf"]
-        await client.post("/login", data={"username": actor.username, "password": password, "_csrf": csrf})
+        login = await client.get("/web/login")
+        csrf = form(login, action="/web/login")["_csrf"]
+        await client.post("/web/login", data={"username": actor.username, "password": password, "_csrf": csrf})
         page = await client.get(settings_path)
         initial = form(page, action=start)
         assert initial["account"] == actor.email
@@ -1096,7 +1108,7 @@ async def test_mailru_webdav_settings_picker_and_revoke(workspace_data, monkeypa
             assert json.loads(decrypt_secret(secret.secret_encrypted)) == [account, app_password]
             cid = row.id
         page = await client.get(settings_path)
-        endpoint = f"/settings/mailru-cloud-connections/{cid}/browse"
+        endpoint = f"/web/settings/mailru-cloud-connections/{cid}/browse"
         read = form(page, action=endpoint)
         assert (await client.post(endpoint, data=read)).status_code == 200
         data.body = oversized
@@ -1107,7 +1119,7 @@ async def test_mailru_webdav_settings_picker_and_revoke(workspace_data, monkeypa
             assert (await client.post(endpoint, data={**read, "folder": bad, "offset": "0"})).status_code == 403
         assert len(data.writers) == total
         assert all(w.closed and b"PROPFIND " in w.data and b"Depth: 1" in w.data for w in data.writers)
-        disable = f"/settings/mailru-cloud-connections/{cid}/disable"
+        disable = f"/web/settings/mailru-cloud-connections/{cid}/disable"
         assert (await client.post(disable, data=form(page, action=disable))).status_code == 303
         assert (await client.post(endpoint, data=read)).status_code == 403
         assert len(data.writers) == total

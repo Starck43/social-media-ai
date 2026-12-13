@@ -42,7 +42,7 @@
             </div>
             <button type="submit" class="ui-control">Найти</button>
         </form>
-        <p class="file-catalog-note">Поиск только по сохранённым названиям. Обновление с диска, открытие оригинала и анализ пока недоступны.</p>
+        <p class="file-catalog-note">Поиск только по сохранённым названиям. Задача может обновить список файлов. Просмотр каталога не открывает оригиналы.</p>
         {% if scan_message %}<p class="file-catalog-note" role="status" data-file-catalog-scan-status>{{ scan_message }}</p>{% endif %}
     </section>
     <a class="ui-control" href="/web/knowledge/folders/{{ selected.id }}/permissions">Доступ к папкам</a>

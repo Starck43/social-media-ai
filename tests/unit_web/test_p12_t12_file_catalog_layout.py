@@ -15,6 +15,7 @@ def test_catalog_states_render_without_provider_actions(case):
     assert html.select_one("[data-file-catalog], [data-file-catalog-detail]")
     assert not html.select('#page-content form[method="post"], #page-content a[href^="http"]')
     assert "Только метаданные" in html.get_text()
+    assert "в подключённом облаке" in html.get_text()
     if case == "detail":
         assert "не версии содержимого" in html.get_text()
         assert "Выводы для этого файла в каталоге не сохранены" in html.get_text()
@@ -39,7 +40,7 @@ def test_catalog_empty_is_not_a_synced_empty_folder():
 def test_catalog_links_carry_only_local_identity():
     html = BeautifulSoup(render("list"), "html.parser")
     assert [a["href"] for a in html.select(".file-catalog-name")] == [
-        f"/knowledge/files/{i}?connection_id=17" for i in range(101, 104)
+        f"/web/knowledge/files/{i}?connection_id=17" for i in range(101, 104)
     ]
     assert html.select_one("#file-mount option")["value"] == "17"
 

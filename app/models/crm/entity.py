@@ -62,7 +62,7 @@ class CrmEntity(Base, TimestampMixin, TenantScopedMixin):
         ForeignKeyConstraint(
             ["tenant_id", "contact_id"],
             [f"{settings.DB_SCHEMA}.contacts.tenant_id", f"{settings.DB_SCHEMA}.contacts.id"],
-            ondelete="SET NULL",
+            ondelete="SET NULL (contact_id)",
             name="fk_crm_entities_contact",
         ),
         CheckConstraint(f"provider IN ({_sql_list(CRM_PROVIDERS)})", name="ck_crm_entities_provider"),

@@ -175,7 +175,16 @@ def predicates(filters, *, today: date, start_utc: datetime, end_utc: datetime, 
                 )
             )
         elif name == "important":
-            conditions.append(and_(_open(), Task.priority.in_(IMPORTANT_PRIORITIES)))
+            conditions.append(
+                and_(
+                    _open(),
+                    or_(
+                        Task.priority.in_(IMPORTANT_PRIORITIES),
+                        and_(Task.due_at >= start_utc, Task.due_at < end_utc + timedelta(days=1)),
+                        and_(Task.due_at.is_(None), Task.due_date.between(today, today + timedelta(days=1))),
+                    ),
+                )
+            )
         elif name == "commitments":
             conditions.append(and_(_open(), _accepted_proposal()))
         elif name == "decisions":
@@ -185,6 +194,11 @@ def predicates(filters, *, today: date, start_utc: datetime, end_utc: datetime, 
         else:
             raise ValueError("invalid_task_filter")
     return tuple(conditions)
+
+
+def deadline_pressure(row, today, zone):
+    day = row.due_at.astimezone(zone).date() if row.due_at else row.due_date
+    return row.status in OPEN_STATUSES and day is not None and today <= day <= today + timedelta(days=1)
 
 
 def _annotations(row, *, today, now):
@@ -197,7 +211,8 @@ def _annotations(row, *, today, now):
     )
     return {
         "overdue": overdue,
-        "important": open_task and row.priority in IMPORTANT_PRIORITIES,
+        "important": open_task and (row.priority in IMPORTANT_PRIORITIES or deadline_pressure(row, today, now.tzinfo)),
+        "deadline_pressure": deadline_pressure(row, today, now.tzinfo),
     }
 
 

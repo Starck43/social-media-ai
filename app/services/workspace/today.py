@@ -538,6 +538,12 @@ class TodayRepository:
             now=datetime.now(timezone.utc), include_source_based=show_sources, limit=limit
         )
 
+    async def contact_standings(self, workspace_id, ids):
+        from app.models import Contact
+
+        contacts = await Contact.objects.filter(tenant_id=workspace_id, id__in=list(ids)).all()
+        return {c.id: c.standing for c in contacts if c.tenant_id == workspace_id}
+
     async def unread_threads(
         self,
         workspace_id: int,
@@ -1366,6 +1372,10 @@ class TodayProjection:
         local_now = self._local_now()
         today_date = local_now.date()
         can_view_contact = _can(self.perms, "contact", "view")
+        standings = {}
+        ids = {th.contact_id for th in rows if _positive_int(getattr(th, "contact_id", None))}
+        if can_view_contact and ids and hasattr(self.repo, "contact_standings"):
+            standings = await self.repo.contact_standings(self.workspace_id, ids)
         items: list[dict[str, Any]] = []
         for th in rows:
             try:
@@ -1383,6 +1393,7 @@ class TodayProjection:
                     tenant_id=self.workspace_id,
                     user_id=self.user_id,
                     can_view_contact=can_view_contact,
+                    standing=standings.get(getattr(th, "contact_id", None), "normal"),
                 )
                 if triaged.category == "fyi":
                     continue

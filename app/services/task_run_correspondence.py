@@ -418,7 +418,7 @@ async def triage_messages(session, context, step, inputs, resources):
 
         cur_user = get_current_user()
         can_view_contact = bool(cur_user is not None and has_permission(cur_user, "contact", ActionType.VIEW))
-        contacts_by_id: dict[int, str | None] = {}
+        contacts_by_id: dict[int, object] = {}
         if can_view_contact:
             contact_ids = sorted(
                 {
@@ -436,7 +436,7 @@ async def triage_messages(session, context, step, inputs, resources):
                         )
                     )
                 ).all():
-                    contacts_by_id[int(contact.id)] = contact.display_name_encrypted
+                    contacts_by_id[int(contact.id)] = contact
 
         from app.services.billing.errors import is_personal_billing_block
         from app.services.communications.triage_scenario_adapter import (
@@ -462,7 +462,7 @@ async def triage_messages(session, context, step, inputs, resources):
                 user_id=context.principal_id,
             )
             contact_name = (
-                contacts_by_id.get(int(thread.contact_id))
+                getattr(contacts_by_id.get(int(thread.contact_id)), "display_name_encrypted", None)
                 if (can_view_contact and isinstance(thread.contact_id, int) and thread.contact_id > 0)
                 else None
             )
@@ -473,6 +473,7 @@ async def triage_messages(session, context, step, inputs, resources):
                 user_id=context.principal_id,
                 messages=thread_messages,
                 contact_display_name=contact_name,
+                standing=getattr(contacts_by_id.get(thread.contact_id), "standing", "normal"),
                 connection=conn,
                 can_view_contact=can_view_contact,
                 transient_preview=None,
@@ -595,6 +596,7 @@ async def triage_messages(session, context, step, inputs, resources):
                 user_id=context.principal_id,
                 messages=entry["messages"],
                 contact_display_name=entry["contact_name"],
+                standing=getattr(contacts_by_id.get(entry["thread"].contact_id), "standing", "normal"),
                 connection=entry["conn"],
                 can_view_contact=can_view_contact,
                 transient_preview=None,

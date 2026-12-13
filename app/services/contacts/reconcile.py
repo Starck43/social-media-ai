@@ -107,6 +107,7 @@ def _snapshot_contact(contact: Contact) -> dict[str, Any]:
         "birthday_has_year": bool(contact.birthday_has_year),
         "anniversary": contact.anniversary_encrypted,
         "anniversary_has_year": bool(contact.anniversary_has_year),
+        "standing": contact.standing,
         "preferred_channel": contact.preferred_channel,
         "last_active_channel": contact.last_active_channel,
         "last_active_at": _dt_to_iso(contact.last_active_at),
@@ -121,6 +122,8 @@ def _restore_contact_fields(contact: Contact, snap: dict[str, Any]) -> None:
     contact.birthday_has_year = bool(snap.get("birthday_has_year", False))
     contact.anniversary_encrypted = snap.get("anniversary")
     contact.anniversary_has_year = bool(snap.get("anniversary_has_year", False))
+    if "standing" in snap:
+        contact.standing = snap["standing"]
     contact.preferred_channel = snap.get("preferred_channel")
     contact.last_active_channel = snap.get("last_active_channel")
     contact.last_active_at = _iso_to_dt(snap.get("last_active_at"))
@@ -189,6 +192,8 @@ def _detect_conflicting_fields(source: Contact, target: Contact) -> tuple[str, .
         and source.anniversary_encrypted != target.anniversary_encrypted
     ):
         conflicts.append("anniversary")
+    if getattr(source, "standing", "normal") != getattr(target, "standing", "normal"):
+        conflicts.append("standing")
     return tuple(conflicts)
 
 
@@ -447,10 +452,13 @@ async def merge_contacts(
 
     choices = field_choices or {}
     for k, v in choices.items():
-        if k not in ("display_name", "notes", "birthday", "anniversary", "preferred_channel"):
+        if k not in ("display_name", "notes", "birthday", "anniversary", "preferred_channel", "standing"):
             raise ContactMergeError(f"Unsupported field_choices key: {k!r}")
         if v not in ("source", "target"):
             raise ContactMergeError(f"Invalid choice for {k!r}: must be 'source' or 'target'")
+
+    if source.standing != target.standing and "standing" not in choices:
+        raise ContactMergeConflictError("Choose source or target for standing")
 
     # Capture full before-state
     source_before = _snapshot_contact(source)
@@ -771,6 +779,8 @@ async def merge_contacts(
     if choices.get("anniversary") == "source" or (not target.anniversary_encrypted and source.anniversary_encrypted):
         target.anniversary_encrypted = source.anniversary_encrypted
         target.anniversary_has_year = source.anniversary_has_year
+    if choices.get("standing") == "source":
+        target.standing = source.standing
     if choices.get("preferred_channel") == "source" or (not target.preferred_channel and source.preferred_channel):
         target.preferred_channel = source.preferred_channel
     if source.last_active_at and (target.last_active_at is None or source.last_active_at > target.last_active_at):
@@ -783,6 +793,7 @@ async def merge_contacts(
     source.merged_into_id = target_contact_id
 
     snapshot = {
+        "field_choices": choices,
         "source_before": source_before,
         "target_before": target_before,
         "moved_identity_ids": moved_identity_ids,

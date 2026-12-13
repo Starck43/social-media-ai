@@ -35,6 +35,7 @@ def contact_values(values, *, creating=False):
         "anniversary",
         "birthday_has_year",
         "anniversary_has_year",
+        "standing",
         "preferred_channel",
         "last_active_channel",
         "last_active_at",
@@ -65,6 +66,10 @@ def contact_values(values, *, creating=False):
         elif field.endswith("_has_year"):
             if field.removesuffix("_has_year") not in values:
                 raise ValueError("Date flag requires its date")
+        elif field == "standing":
+            if value not in ("normal", "low", "important"):
+                raise ValueError("Invalid standing")
+            result[field] = value
         elif field.endswith("channel"):
             if value is not None and value not in CHANNELS:
                 raise ValueError("Invalid contact channel")

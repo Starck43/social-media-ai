@@ -54,6 +54,7 @@ class Contact(Base, TenantScopedMixin, TimestampMixin):
         UniqueConstraint("tenant_id", "id", name="uq_contacts_tenant_id"),
         contact_fk("merged_into_id", ondelete="NO ACTION"),
         CheckConstraint("merged_into_id IS NULL OR merged_into_id != id", name="ck_contact_not_self_merged"),
+        choices("standing", ("normal", "low", "important"), "ck_contact_standing"),
         choices("preferred_channel", CHANNELS, "ck_contact_preferred_channel"),
         choices("last_active_channel", CHANNELS, "ck_contact_last_channel"),
         Index("ix_contacts_tenant_id_id", "tenant_id", "id"),
@@ -66,6 +67,7 @@ class Contact(Base, TenantScopedMixin, TimestampMixin):
     birthday_has_year: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     anniversary_encrypted: Mapped[str | None] = mapped_column(EncryptedText())
     anniversary_has_year: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    standing: Mapped[str] = mapped_column(String(16), default="normal", server_default="normal")
     preferred_channel: Mapped[str | None] = mapped_column(String(20))
     last_active_channel: Mapped[str | None] = mapped_column(String(20))
     last_active_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

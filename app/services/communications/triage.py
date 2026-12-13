@@ -369,7 +369,22 @@ def _extract_assignee(thread: Any) -> tuple[dict[str, Any] | None, bool]:
     return None, False
 
 
-def classify_thread_baseline(
+def _apply_standing(category, reason, standing):
+    if standing == "important" and category in (TRIAGE_CAN_WAIT, TRIAGE_UNCERTAIN):
+        return TRIAGE_NEEDS_REPLY, "Важный отправитель (important). " + reason
+    if standing == "low" and category in (TRIAGE_NEEDS_REPLY, TRIAGE_UNCERTAIN):
+        return TRIAGE_CAN_WAIT, "Низкий приоритет отправителя (low). " + reason
+    return category, reason
+
+
+def classify_thread_baseline(*, standing: str = "normal", **metadata) -> dict[str, Any]:
+    result = _classify_metadata(**metadata)
+    if not result["prompt_injection_detected"] and not metadata.get("is_unavailable"):
+        result["category"], result["reason"] = _apply_standing(result["category"], result["reason"], standing)
+    return result
+
+
+def _classify_metadata(
     *,
     subject: str | None,
     sender: str | None = None,
@@ -830,6 +845,7 @@ def triage_thread_record(
     user_id: int | None = None,
     messages: list[Any] | tuple[Any, ...] = (),
     contact_display_name: str | None = None,
+    standing: str = "normal",
     connection: Any = None,
     can_view_contact: bool = True,
     transient_preview: str | None = None,
@@ -940,7 +956,10 @@ def triage_thread_record(
         or "metadata_only"
     )
 
+    if not can_view_contact or not _positive_int(contact_id):
+        standing = "normal"
     baseline = classify_thread_baseline(
+        standing=standing,
         subject=raw_subject,
         sender=last_sender,
         unread_count=unread_count,
@@ -1020,6 +1039,13 @@ def triage_thread_record(
                 model_notice = (
                     "Сбой модели при классификации диалога; применён детерминированный базовый классификатор."
                 )
+
+    if is_model_fact and not any_unavailable and not prompt_injection_detected:
+        adjusted, reason = _apply_standing(category, reason, standing)
+        if adjusted != category:
+            category = adjusted
+            basis = "deterministic_baseline"
+            is_model_fact = False
 
     raw_override = (
         override
@@ -1172,6 +1198,7 @@ async def triage_thread(
             raise InboxItemUnavailable("Thread connection revoked or unavailable")
 
     can_view_contact = bool(_cur_user is not None and has_permission(_cur_user, "contact", ActionType.VIEW))
+    standing = "normal"
     contact_name: str | None = None
     if can_view_contact and _positive_int(getattr(thread, "contact_id", None)):
         from app.models import Contact
@@ -1185,6 +1212,7 @@ async def triage_thread(
             )
         ).scalar_one_or_none()
         if contact is not None and getattr(contact, "tenant_id", None) == tenant_id:
+            standing = getattr(contact, "standing", "normal")
             contact_name = getattr(contact, "display_name_encrypted", None)
 
     msg_rows = list(
@@ -1210,6 +1238,7 @@ async def triage_thread(
         user_id=user_id,
         messages=msg_rows,
         contact_display_name=contact_name,
+        standing=standing,
         connection=connection,
         can_view_contact=can_view_contact,
         transient_preview=transient_preview,
@@ -1288,7 +1317,7 @@ async def list_triaged_threads(
         conn_map = {int(c.id): c for c in conns if getattr(c, "tenant_id", None) == tenant_id}
 
     can_view_contact = bool(_cur_user is not None and has_permission(_cur_user, "contact", ActionType.VIEW))
-    contact_map: dict[int, str | None] = {}
+    contact_map: dict[int, Any] = {}
     contact_ids = sorted({int(t.contact_id) for t in threads if _positive_int(getattr(t, "contact_id", None))})
     if can_view_contact and contact_ids:
         from app.models import Contact
@@ -1305,11 +1334,7 @@ async def list_triaged_threads(
             .scalars()
             .all()
         )
-        contact_map = {
-            int(c.id): getattr(c, "display_name_encrypted", None)
-            for c in contacts
-            if getattr(c, "tenant_id", None) == tenant_id
-        }
+        contact_map = {int(c.id): c for c in contacts if getattr(c, "tenant_id", None) == tenant_id}
 
     thread_ids = [int(t.id) for t in threads if _positive_int(getattr(t, "id", None))]
     msgs_by_thread: dict[int, list[Any]] = {tid: [] for tid in thread_ids}
@@ -1382,7 +1407,8 @@ async def list_triaged_threads(
                 tenant_id=tenant_id,
                 user_id=user_id,
                 messages=msgs_by_thread.get(int(th.id), []),
-                contact_display_name=contact_map.get(int(th.contact_id)) if _positive_int(th.contact_id) else None,
+                contact_display_name=getattr(contact_map.get(th.contact_id), "display_name_encrypted", None),
+                standing=getattr(contact_map.get(th.contact_id), "standing", "normal"),
                 connection=conn,
                 can_view_contact=can_view_contact,
                 model_callable=model_callable,

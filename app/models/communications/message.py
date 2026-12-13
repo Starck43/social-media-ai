@@ -62,7 +62,7 @@ class MessageThread(Base, TimestampMixin, TenantScopedMixin):
         ForeignKeyConstraint(
             ["tenant_id", "contact_id"],
             [f"{settings.DB_SCHEMA}.contacts.tenant_id", f"{settings.DB_SCHEMA}.contacts.id"],
-            ondelete="SET NULL",
+            ondelete="SET NULL (contact_id)",
             name="fk_message_threads_contact",
         ),
         CheckConstraint(f"channel IN ({_sql_list(COMMUNICATION_CHANNELS)})", name="ck_message_threads_channel"),
@@ -122,7 +122,7 @@ class UnifiedMessage(Base, TimestampMixin, TenantScopedMixin):
         ForeignKeyConstraint(
             ["tenant_id", "contact_id"],
             [f"{settings.DB_SCHEMA}.contacts.tenant_id", f"{settings.DB_SCHEMA}.contacts.id"],
-            ondelete="SET NULL",
+            ondelete="SET NULL (contact_id)",
             name="fk_unified_messages_contact",
         ),
         ForeignKeyConstraint(

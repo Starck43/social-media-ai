@@ -15,6 +15,7 @@ def contact_dict(row):
         "birthday_has_year": row.birthday_has_year,
         "anniversary": row.anniversary_encrypted,
         "anniversary_has_year": row.anniversary_has_year,
+        "standing": row.standing,
         "preferred_channel": row.preferred_channel,
         "last_active_channel": row.last_active_channel,
         "last_active_at": row.last_active_at,
@@ -54,6 +55,7 @@ async def list_contacts(*, limit=50, before_id=None):
             {
                 "id": row.id,
                 "display_name": row.display_name_encrypted,
+                "standing": row.standing,
                 "preferred_channel": row.preferred_channel,
                 "last_active_at": row.last_active_at,
             }

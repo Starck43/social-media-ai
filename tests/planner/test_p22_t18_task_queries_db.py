@@ -399,3 +399,19 @@ async def _run_for_tenant(workspace, task, *, tenant_index, when):
                 result=None,
             )
         )
+
+
+async def test_important_pressure_uses_local_today_and_tomorrow(workspace):
+    now = datetime(2026, 3, 28, 12, tzinfo=timezone.utc)
+    tomorrow = await _create(workspace, "Due tomorrow", due_date=date(2026, 3, 29))
+    inside = await _create(workspace, "Last minute", due_at=datetime(2026, 3, 29, 21, 59, tzinfo=timezone.utc))
+    await _create(workspace, "Next midnight", due_at=datetime(2026, 3, 29, 22, tzinfo=timezone.utc))
+    await _create(workspace, "No deadline")
+    with workspace.scope():
+        page = await task_page(scope="mine", filters=("important",), timezone_name="Europe/Berlin", now=now)
+        assert {item["id"] for item in page["items"]} == {tomorrow.id, inside.id}
+        assert all(item["priority"] == "medium" and item["deadline_pressure"] for item in page["items"])
+        later = await task_page(
+            scope="mine", filters=("important",), timezone_name="Europe/Berlin", now=now + timedelta(days=5)
+        )
+        assert not later["items"]

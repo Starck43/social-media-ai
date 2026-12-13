@@ -221,3 +221,52 @@ async def test_http_contact_routes_refuse_foreign_selection(contact_world):
     with tenant_scope(world.tenants[1].id), permission_scope(world.users[2], member_grants=workspace_grants("viewer")):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             assert (await client.get("/api/v1/contacts")).status_code == 403
+
+
+async def test_sender_standing_workspace_merge_and_delete(contact_world):
+    from app.core.database import async_session_maker
+    from app.models import MessageThread
+    from app.services.communications.triage import triage_thread
+    from app.services.contacts.reconcile import ContactMergeConflictError, decode_merge_journal_payload, merge_contacts
+
+    world = contact_world
+    with scope(world, 0):
+        first = await Contact.objects.create(display_name="Shared")
+        await Contact.objects.update_by_id(first.id, standing="important")
+    with scope(world, 1):
+        other = await Contact.objects.create(display_name="Shared")
+        assert other.standing == "normal"
+        with pytest.raises(ContactUnavailable):
+            await Contact.objects.update_by_id(first.id, standing="low")
+    with tenant_scope(world.tenants[0].id), permission_scope(world.users[1], member_grants=workspace_grants("admin")):
+        assert (await contact_detail(first.id))["standing"] == "important"
+    with scope(world, 0):
+        second = await Contact.objects.create(display_name="Target", standing="low")
+        args = dict(source_contact_id=first.id, target_contact_id=second.id)
+        async with async_session_maker() as session:
+            with pytest.raises(ContactMergeConflictError):
+                await merge_contacts(session, **args)
+            result = await merge_contacts(session, **args, field_choices={"standing": "source"})
+            journal = await session.get(ContactMergeJournal, result["journal_id"])
+            snapshot = decode_merge_journal_payload(journal.reason_encrypted)["snapshot"]
+            assert snapshot["field_choices"]["standing"] == "source"
+            assert snapshot["target_before"]["standing"] == "low"
+            assert snapshot["source_before"]["standing"] == "important"
+            assert (await contact_detail(second.id, session=session))["standing"] == "important"
+        sender = await Contact.objects.create(display_name="Temporary", standing="important")
+        async with async_session_maker() as session, session.begin():
+            thread = MessageThread(
+                tenant_id=world.tenants[0].id,
+                contact_id=sender.id,
+                channel="email",
+                thread_key="synthetic-t26",
+                subject_encrypted="Обсуждение",
+            )
+            session.add(thread)
+            await session.flush()
+            tid = thread.id
+            assert (await triage_thread(session, tid))["category"] == "needs_reply"
+        await Contact.objects.delete_by_id(sender.id)
+        async with async_session_maker() as session:
+            assert (await session.get(MessageThread, tid)).contact_id is None
+            assert (await triage_thread(session, tid))["category"] != "needs_reply"

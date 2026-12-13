@@ -13,6 +13,22 @@
         <li class="py-4 flex flex-wrap items-center justify-between gap-3">
             <span class="font-medium break-words min-w-0" style="overflow-wrap:anywhere">{{ item.display_name }}</span>
             <span class="ui-muted">{{ item.preferred_channel or 'Канал не выбран' }}</span>
+            {% set labels = {'normal': 'Обычный', 'important': 'Важный', 'low': 'Низкий'} %}
+            {% if can_update %}
+            <form method="post" action="/web/contacts/{{ item.id }}/standing">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <label>Приоритет отправителя
+                    <select class="ui-control" name="standing">
+                        {% for value, label in labels.items() %}
+                        <option value="{{ value }}" {% if item.standing == value %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+                <button class="ui-control" type="submit">Сохранить</button>
+            </form>
+            {% else %}
+            <span>Приоритет отправителя · {{ labels[item.standing] }}</span>
+            {% endif %}
         </li>
         {% endfor %}
     </ul>

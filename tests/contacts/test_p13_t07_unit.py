@@ -64,6 +64,7 @@ def contact(**overrides):
         birthday_has_year=False,
         anniversary_encrypted=None,
         anniversary_has_year=False,
+        standing="normal",
         preferred_channel="email",
         last_active_channel=None,
         last_active_at=None,
@@ -332,7 +333,7 @@ async def test_projections_and_privacy(allowed, monkeypatch):
     monkeypatch.setattr(Contact.objects, "list_contacts", AsyncMock(return_value=[row]))
     page = await workspace.list_contacts(limit=1)
     assert page["next_before_id"] == 1
-    assert set(page["items"][0]) == {"id", "display_name", "preferred_channel", "last_active_at"}
+    assert set(page["items"][0]) == {"id", "display_name", "preferred_channel", "standing", "last_active_at"}
     monkeypatch.setattr(Contact.objects, "get", AsyncMock(return_value=row))
     identifier = SimpleNamespace(
         id=2,
@@ -401,7 +402,7 @@ async def test_api_authentication_not_waived():
 
 
 @pytest.mark.asyncio
-async def test_web_denial_and_render(monkeypatch):
+async def test_web_denial_and_render(monkeypatch, allowed):
     from app.web import contacts
 
     monkeypatch.setattr(contacts, "list_contacts", AsyncMock(side_effect=PermissionError()))
@@ -482,6 +483,13 @@ def test_migration_shape_matches_models_without_executing_sql(monkeypatch):
     monkeypatch.setattr(migration, "op", fake_op)
     migration.upgrade()
     assert set(created) == set(migration.TABLES)
+    from importlib import import_module
+
+    standing = import_module("migrations.versions.0172_p22t26_standing")
+    fake_op.add_column = lambda name, column, **kw: created[name].append_column(column)
+    fake_op.create_check_constraint = fake_op.drop_constraint = fake_op.create_foreign_key = Mock()
+    monkeypatch.setattr(standing, "op", fake_op)
+    standing.upgrade()
     for model in (Contact, ContactIdentity, ContactConsent, ContactMergeJournal):
         actual, expected = created[model.__tablename__], model.__table__
         assert set(actual.c.keys()) == set(expected.c.keys())
@@ -535,8 +543,8 @@ def test_contact_navigation_matches_registered_route_and_permission():
     from app.web.nav import NAV_ITEMS
 
     item = next(item for item in NAV_ITEMS if item.key == "contacts")
-    assert item.href == "/contacts" and item.ready
-    assert item.group == "clients" and item.required_permission == "contacts.contact.view"
+    assert item.href == "/web/contacts" and item.ready
+    assert item.group == "messages" and item.required_permission == "contacts.contact.view"
     app = FastAPI()
-    app.include_router(web_router)
-    assert "/contacts" in app.openapi()["paths"]
+    app.include_router(web_router, prefix="/web")
+    assert "/web/contacts" in app.openapi()["paths"]

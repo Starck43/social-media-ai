@@ -348,8 +348,15 @@ async def task_list(
             ).all()
         )
         page_rows = rows[:PAGE_SIZE]
+        items = await _hydrate_task_items(session, identity, page_rows)
+        if "important" in parsed_filters:
+            from app.services.workspace.task_queries import deadline_pressure
+
+            by_id = {row.id: row for row in page_rows}
+            for item in items:
+                item["deadline_pressure"] = deadline_pressure(by_id[item["id"]], today, start_utc.tzinfo)
         return {
-            "items": await _hydrate_task_items(session, identity, page_rows),
+            "items": items,
             "scope": scope,
             "status_filter": status,
             "priority_filter": priority or "",

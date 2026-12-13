@@ -17,6 +17,9 @@
                 <span class="task-hub-pill task-hub-priority task-hub-priority--{{ item.priority }}">
                     {{ icon('flag') }}<span>{{ item.priority_label }} приоритет</span>
                 </span>
+                {% if item.get('deadline_pressure') %}
+                <span class="task-hub-pill">{{ icon('clock') }}<span>Важно · срок сегодня или завтра</span></span>
+                {% endif %}
                 {% if item.get('is_commitment') %}
                 <span class="task-hub-pill task-hub-pill--commitment" data-task-commitment-badge>
                     {{ icon('chat') }}<span>Договорённость</span>

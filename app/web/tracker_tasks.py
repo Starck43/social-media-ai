@@ -41,7 +41,7 @@ async def list_context(request, status):
     try:
         installed = await installations(transport)
         if not installed:
-            return context
+            return {"error": True} if request.query_params.get("jira") else context
         context["jira"] = [i for i in installed.values() if i.provider == "jira_cloud"]
         context["slack"] = [i for i in installed.values() if i.provider == "slack"]
         context["can_link"] = has_permission(get_current_user(), "plannertask", ActionType.UPDATE)
@@ -86,6 +86,10 @@ async def action(request, form):
             ref = parse_target_ref(target)
             window = await jira_window(gateway, installed, ref.connection_id)
             i = window.adapter.installation
+            identity = [i.tenant_id, i.actor_id, i.namespace, i.subject, i.hostname]
+            if confirmation and data["jira_actor"] != identity:
+                raise PermissionError
+            data["jira_actor"] = identity
             back = "/web/tasks?" + urlencode({"jira": i.connection_id, "jira_issue": ref.key})
         else:
             back = "/web/tasks"

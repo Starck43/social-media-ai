@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import datetime, timezone
+from hashlib import sha256
 
 from .contract import (
     AdapterCapabilities,
@@ -19,7 +21,7 @@ from .contract import (
     TransitionOutcome,
     TransitionResult,
 )
-from .gateway import Gateway, Grant, Installation, read, require
+from .gateway import Gateway, Grant, read, require
 from .transitions import WriteGate
 
 READ = "read:jira-work"
@@ -45,6 +47,7 @@ class JiraAdapter:
 
     def __init__(self, gateway: Gateway, grant: Grant):
         self.gateway = gateway
+        self.resources = grant.resources
         self.installation = i = grant.installation
         if (
             i.provider != "jira_cloud"
@@ -66,7 +69,7 @@ class JiraAdapter:
 
     async def _grant(self) -> Grant:
         grant = await require(self.gateway, self.installation, READ)
-        if not grant.resources or len(grant.resources) > 100:
+        if grant.resources != self.resources or not grant.resources or len(grant.resources) > 100:
             raise ProviderUnavailable(SourceAvailability.REAUTH_REQUIRED)
         return grant
 
@@ -159,7 +162,13 @@ class JiraAdapter:
             options.append(
                 TransitionOption(_number(option.get("id")), _text(option.get("name")), _text(target["name"]))
             )
-        return ExternalTaskDetail(summary, tuple(options))
+        # A workflow edit can retarget an unchanged transition code without touching the issue.
+        if len({option.code for option in options}) != len(options):
+            raise ExternalTaskError("invalid_jira_response")
+        fingerprint = sha256(repr(sorted((t.code, t.label, t.to_status) for t in options)).encode()).hexdigest()
+        return ExternalTaskDetail(
+            replace(summary, conflict_token=f"{summary.conflict_token}:{fingerprint}"), tuple(options)
+        )
 
     async def transition(self, ref, transition_code, *, conflict_token, idempotency_key) -> TransitionResult:
         # Jira does not provide generic idempotency/CAS for this operation. The ledger owns the
@@ -169,6 +178,7 @@ class JiraAdapter:
         detail = await self.get_task(ref)
         if not conflict_token or detail.summary.conflict_token != conflict_token:
             return TransitionResult(TransitionOutcome.CONFLICT)
+        current = await self._grant()
         options = authorized_transitions(self, detail, await self.gate(detail))
         choice = next((t for t in options if t.code == transition_code), None)
         if choice is None:
@@ -176,7 +186,7 @@ class JiraAdapter:
         url = f"{self.base}/issue/{self.issue_id(ref)}/transitions"
         try:
             response = await self.gateway.request(
-                self.installation, "POST", url, json={"transition": {"id": choice.code}}
+                self.installation, "POST", url, expected=current, json={"transition": {"id": choice.code}}
             )
             if response.status == 409:
                 return TransitionResult(TransitionOutcome.CONFLICT)
@@ -185,7 +195,7 @@ class JiraAdapter:
             if response.status != 204:
                 return TransitionResult(TransitionOutcome.UNKNOWN)
             refreshed = (await self.get_task(ref)).summary
-        except (TimeoutError, ConnectionError, ExternalTaskError):
+        except (OSError, ValueError, ExternalTaskError, PermissionError):
             return TransitionResult(TransitionOutcome.UNKNOWN)
         if refreshed.conflict_token == conflict_token or refreshed.status != choice.to_status:
             return TransitionResult(TransitionOutcome.UNKNOWN)

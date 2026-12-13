@@ -45,6 +45,7 @@ class Gateway(Protocol):
         method: str,
         url: str,
         *,
+        expected: Grant,
         params: dict | None = None,
         json: dict | None = None,
     ) -> Response: ...
@@ -60,13 +61,15 @@ async def require(gateway: Gateway, installation: Installation, *scopes: str) ->
 async def read(gateway: Gateway, installation: Installation, url: str, params: dict, *scopes: str) -> dict:
     """Retry a transient GET at most once. Leave rate limiting to the caller; no sleeps in a request."""
     for attempt in range(2):
-        await require(gateway, installation, *scopes)
+        expected = await require(gateway, installation, *scopes)
         try:
-            response = await gateway.request(installation, "GET", url, params=params)
+            response = await gateway.request(installation, "GET", url, expected=expected, params=params)
         except (TimeoutError, ConnectionError):
             if attempt:
                 raise ProviderUnavailable() from None
             continue
+        except (OSError, ValueError):
+            raise ProviderUnavailable() from None
         if response.status == 200 and isinstance(response.data, dict):
             return response.data
         if response.status in (401, 403, 404):

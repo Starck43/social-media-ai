@@ -94,10 +94,12 @@ class WorkspaceGateway:
             grant, _ = await self._authorize_installation(session, installation)
             return grant
 
-    async def request(self, installation, method, url, *, params=None, json=None):
+    async def request(self, installation, method, url, *, expected, params=None, json=None):
         # Hold the same authorization locks across one bounded provider call, not the whole flow.
         async with async_session_maker() as session, session.begin():
             grant, token = await self._authorize_installation(session, installation)
+            if grant != expected:
+                raise ProviderUnavailable(SourceAvailability.REAUTH_REQUIRED)
             if installation.provider == JIRA_CLOUD.id:
                 if (
                     not url.startswith(f"https://api.atlassian.com/ex/jira/{installation.namespace}/rest/api/3/")
@@ -174,10 +176,15 @@ async def save_context(gateway, slack, message, *, issue=None, title=None):
         tenant, actor, _ = await task_service.action_actor(session, ActionType.UPDATE if issue else ActionType.CREATE)
         if (tenant, actor) != (i.tenant_id, i.actor_id) or message.ref.connection_id != i.connection_id:
             raise PermissionError
-        await gateway._authorize_installation(session, i)
+        slack_grant, _ = await gateway._authorize_installation(session, i)
+        if message.ref != slack.parse(message.permalink) or message.ref.channel not in slack_grant.resources:
+            raise PermissionError
         if issue:
             # One qualified reference per Slack → Jira edge. Neither item is mirrored as a local task.
-            await gateway._authorize_installation(session, issue[0])
+            jira_grant, _ = await gateway._authorize_installation(session, issue[0])
+            JiraAdapter(gateway, jira_grant).issue_id(issue[1])
+            if "read:jira-work" not in jira_grant.scopes:
+                raise PermissionError
             await _source(session, i, f"jira-link:{issue[1].key}:{message.ref.key}")
             return None
         source_id = await _source(session, i, message.ref.key)

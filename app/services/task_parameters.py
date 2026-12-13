@@ -452,6 +452,7 @@ PARAMETER_MODELS = MappingProxyType(
         "web.search": WebSearchParameters,
         "web.fetch": WebFetchParameters,
         "web.analyze": AnalysisParameters,
+        "crm.read": CrmReadParameters,
     }
 )
 
@@ -506,9 +507,32 @@ _KIND_FIELDS = MappingProxyType(
 )
 
 
-# `crm.read` has no runtime step yet (R1 ships the typed contract only), so it is not an execution-plan operation:
-# `PARAMETER_MODELS` must equal the plan `OPERATIONS`. Joining them is the runtime-wiring step.
+# Kept as a named export alongside `PARAMETER_MODELS` for callers validating CRM parameters directly.
 CRM_PARAMETER_MODELS = MappingProxyType({"crm.read": CrmReadParameters})
+
+
+def crm_parameters_from_scenario(
+    scope_or_scenario: Any,
+    *,
+    connection_id: int,
+    overrides: Mapping[str, Any] | None = None,
+) -> CrmReadParameters:
+    """Build validated ``CrmReadParameters`` from a scenario/template ``scope.crm`` plus chosen connection.
+
+    Never reads a connection from the template; always injects the user-selected ``connection_id``
+    and keeps ``dry_run=True`` unless explicitly overridden.
+    """
+    scope = scope_or_scenario if isinstance(scope_or_scenario, Mapping) else getattr(scope_or_scenario, "scope", None)
+    crm_defaults = scope.get("crm") if isinstance(scope, Mapping) and isinstance(scope.get("crm"), Mapping) else {}
+    merged: dict[str, Any] = {k: v for k, v in crm_defaults.items() if k != "connection"}
+    if overrides:
+        for key, value in overrides.items():
+            if key == "connection":
+                continue
+            if value is not None:
+                merged[key] = value
+    merged["connection"] = connection_id
+    return parse_crm_parameters(merged)
 
 
 def parse_crm_parameters(raw: Any) -> CrmReadParameters:

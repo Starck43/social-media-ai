@@ -58,6 +58,7 @@ class Binding(Contract):
             ResourceKind.SOCIAL_SOURCE,
             ResourceKind.MAIL_FOLDER,
             ResourceKind.DISK_FOLDER,
+            ResourceKind.CRM,
         }:
             raise ExecutionPlanError("unsupported_capability")
         return ResourceSelection(
@@ -118,6 +119,7 @@ OPERATIONS = MappingProxyType(
         "messages.group_by_sender": Operation("threads", "messages"),
         "messages.triage": Operation(None, "threads", llm=True, partial=True),
         "disk.list_folder": Operation("files", resource_kind=ResourceKind.DISK_FOLDER, partial=True),
+        "crm.read": Operation("crm_items", resource_kind=ResourceKind.CRM, partial=True),
     }
 )
 
@@ -221,7 +223,7 @@ class ExecutionPlan(Contract):
             operation = OPERATIONS.get(step.operation)
             if operation is None or step.name in producers:
                 raise ExecutionPlanError("invalid_operation")
-            if bool(operation.llm) != (step.scenario_id is not None):
+            if step.operation != "crm.read" and bool(operation.llm) != (step.scenario_id is not None):
                 raise ExecutionPlanError("invalid_scenario_binding")
             if step.on_failure == "continue_partial" and not operation.partial:
                 raise ExecutionPlanError("invalid_failure_policy")
@@ -273,6 +275,9 @@ class ExecutionPlan(Contract):
                     isinstance(step.parameters, Mapping) and "max_items" in step.parameters
                 )
                 if not has_limit:
+                    raise ExecutionPlanError("invalid_step_parameters")
+            elif step.operation == "crm.read":
+                if step.max_items is not None or step.window is not None or not isinstance(step.parameters, Mapping):
                     raise ExecutionPlanError("invalid_step_parameters")
             elif step.operation not in {"social.collect", "social.cached", "messages.read_connected"} and (
                 step.max_items is not None or step.window is not None

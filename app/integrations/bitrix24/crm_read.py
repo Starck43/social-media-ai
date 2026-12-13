@@ -72,13 +72,15 @@ READ_OPERATIONS = MappingProxyType(
         "contacts.search": ReadOperation(
             "contact", "crm.contact.list", False, _CONTACT, ">DATE_MODIFY", "DATE_MODIFY", "%LAST_NAME"
         ),
-        "contacts.get": ReadOperation("contact", "crm.contact.get", True, _CONTACT),
+        "contacts.get": ReadOperation("contact", "crm.contact.get", True, _CONTACT, watermark_field="DATE_MODIFY"),
         "deals.list": ReadOperation("deal", "crm.deal.list", False, _DEAL, ">DATE_MODIFY", "DATE_MODIFY"),
-        "deals.get": ReadOperation("deal", "crm.deal.get", True, _DEAL),
+        "deals.get": ReadOperation("deal", "crm.deal.get", True, _DEAL, watermark_field="DATE_MODIFY"),
         "external_tasks.list": ReadOperation(
             "external_task", "tasks.task.list", False, _TASK, ">CHANGED_DATE", "CHANGED_DATE"
         ),
-        "external_tasks.get": ReadOperation("external_task", "tasks.task.get", True, _TASK),
+        "external_tasks.get": ReadOperation(
+            "external_task", "tasks.task.get", True, _TASK, watermark_field="CHANGED_DATE"
+        ),
     }
 )
 
@@ -123,10 +125,22 @@ def _stamp(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
 
 
+def _field_value(item: Mapping[str, Any], field_name: str | None) -> Any:
+    if not field_name:
+        return None
+    if field_name in item:
+        return item[field_name]
+    target = field_name.upper()
+    for key, value in item.items():
+        if str(key).upper() == target:
+            return value
+    return None
+
+
 def _newest(items, stamp_field: str | None, current: str | None) -> str | None:
     best, best_raw = _stamp(current), current
     for item in items:
-        raw = item.get(stamp_field) if stamp_field else None
+        raw = _field_value(item, stamp_field)
         parsed = _stamp(raw) if raw else None
         if parsed is not None and (best is None or parsed > best):
             best, best_raw = parsed, str(raw)
@@ -139,7 +153,7 @@ def _flat_list_params(filters: Mapping[str, Any], select: tuple[str, ...], start
     for index, name in enumerate(select):
         params[f"select[{index}]"] = name
     for key, value in filters.items():
-        params[f"filter[{key}]"] = value
+        params[f"filter[{key}]"] = ("1" if value else "0") if isinstance(value, bool) else value
     return params
 
 
@@ -182,6 +196,8 @@ class CrmReader:
             raise CrmReadError("unsupported_operation")
         if not self._gate.permitted:
             raise CrmReadError("crm_read_not_released")
+        if carry is not None and carry != "" and _stamp(carry) is None:
+            raise CrmReadError("invalid_watermark")
         params: dict[str, Any]
         if spec.one:
             if entity_id is None or not str(entity_id).strip().isdigit():
@@ -219,7 +235,7 @@ class CrmReader:
         next_cursor = str(nxt) if isinstance(nxt, int) and not isinstance(nxt, bool) and nxt > 0 else None
         stamp_field = spec.watermark_field
         if stamp_field is None and spec.one:
-            stamp_field = "DATE_MODIFY"
+            stamp_field = "CHANGED_DATE" if spec.kind == "external_task" else "DATE_MODIFY"
         seen = _newest(items, stamp_field, carry or since)
         return CrmPage(
             connection_id=connection_id,

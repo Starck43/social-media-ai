@@ -29,7 +29,7 @@ class TaskPlanRevision(Base, TenantScopedMixin):
 # Resolution requires both the original identity and its surviving typed link.
 BINDING_TARGET_CHECK = (
     "(kind = 'social_source' AND connection_id IS NULL) "
-    "OR (kind IN ('mail_folder', 'disk_folder') AND source_id IS NULL)"
+    "OR (kind IN ('mail_folder', 'disk_folder', 'crm') AND source_id IS NULL)"
 )
 
 

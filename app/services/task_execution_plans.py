@@ -125,7 +125,14 @@ async def _active_scenarios(session, identity, plan, *, validate_types=False):
         raise ExecutionPlanError("scenario_unavailable")
     by_id = {row.id: row for row in rows}
     if validate_types and any(
-        step.operation == "web.analyze" and by_id[step.scenario_id].task_type not in {"documents", "general"}
+        (
+            step.operation == "web.analyze"
+            and step.scenario_id is not None
+            and by_id[step.scenario_id].task_type not in {"documents", "general"}
+        )
+        or (
+            step.operation == "crm.read" and step.scenario_id is not None and by_id[step.scenario_id].task_type != "crm"
+        )
         for step in plan.steps
     ):
         raise ExecutionPlanError("scenario_unavailable")
@@ -610,7 +617,9 @@ def _binding_values(binding):
         "kind": kind.value,
         "source_id": binding.resource_id if kind == ResourceKind.SOCIAL_SOURCE else None,
         "connection_id": (
-            binding.resource_id if kind in {ResourceKind.MAIL_FOLDER, ResourceKind.DISK_FOLDER} else None
+            binding.resource_id
+            if kind in {ResourceKind.MAIL_FOLDER, ResourceKind.DISK_FOLDER, ResourceKind.CRM}
+            else None
         ),
     }
 

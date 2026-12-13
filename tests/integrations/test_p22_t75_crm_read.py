@@ -47,7 +47,7 @@ def test_catalog_declares_seven_read_capabilities_with_crm_kinds():
     assert len(ids) == 7
     for key in ids:
         cap = CAPABILITIES[key]
-        assert (cap.direction, cap.pin_kind, cap.handler) == (Direction.READ, PinKind.CONNECTION, None)
+        assert (cap.direction, cap.pin_kind, cap.handler) == (Direction.READ, PinKind.CONNECTION, "crm_read")
     assert connector_product_capabilities("bitrix24") == ()
 
 
@@ -136,12 +136,71 @@ def test_request_budget_is_per_connection():
     assert len(service.calls) == 3
 
 
-def test_crm_read_is_not_an_execution_plan_operation_yet():
+def test_crm_read_is_wired_into_execution_plan_operations_and_parameter_models():
     from app.services.execution_plan_contracts import OPERATIONS
     from app.services.task_parameters import CRM_PARAMETER_MODELS, PARAMETER_MODELS
 
-    assert "crm.read" in CRM_PARAMETER_MODELS and "crm.read" not in PARAMETER_MODELS
+    assert "crm.read" in CRM_PARAMETER_MODELS and "crm.read" in PARAMETER_MODELS
+    assert "crm.read" in OPERATIONS and OPERATIONS["crm.read"].resource_kind == ResourceKind.CRM
+    assert OPERATIONS["crm.read"].llm is False
     assert set(PARAMETER_MODELS) == set(OPERATIONS)
+
+
+def test_bool_filters_normalized_carry_validated_and_tasks_get_uses_changed_date():
+    service = _Service({"result": []})
+    _read(service, flt={"OPENED": True, "CLOSED": False, "TYPE_ID": "CLIENT"})
+    params = service.calls[0]["params"]
+    assert params["filter[OPENED]"] == "1"
+    assert params["filter[CLOSED]"] == "0"
+    assert params["filter[TYPE_ID]"] == "CLIENT"
+
+    service_bad = _Service({"result": []})
+    with pytest.raises(CrmReadError, match="invalid_watermark"):
+        _read(service_bad, carry="not-a-timestamp")
+    assert service_bad.calls == []
+
+    task_one = _Service(
+        {
+            "result": {
+                "task": {
+                    "ID": "9",
+                    "TITLE": "Check portal",
+                    "CHANGED_DATE": "2026-12-10T11:22:33+03:00",
+                    "DATE_MODIFY": "2026-12-11T00:00:00+03:00",
+                }
+            }
+        }
+    )
+    page = _read(task_one, op="external_tasks.get", entity_id=9)
+    assert page.watermark == "2026-12-10T11:22:33+03:00"
+    assert "DATE_MODIFY" not in page.items[0]
+
+
+def test_connection_pin_round_trips_and_binding_migration_chains_from_template():
+    from types import SimpleNamespace
+
+    from app.integrations.task_resource_pins import PIN_TYPES, WorkspaceConnectionPin, parse_credential_pin
+    from app.services.task_parameters import crm_parameters_from_scenario
+
+    row = SimpleNamespace(
+        tenant_id=1, id=42, owner_user_id=7, provider_id="bitrix24", auth_method="oauth2", account_key="p.bitrix24.ru"
+    )
+    pin = WorkspaceConnectionPin.from_connection(row)
+    assert PIN_TYPES[PinKind.CONNECTION] is WorkspaceConnectionPin
+    assert parse_credential_pin({"kind": "connection", "digest": pin.digest}) == pin
+
+    params = crm_parameters_from_scenario(
+        {"crm": {"entity_kind": "contact", "dedup_key": "email", "destination": "contact_core", "dry_run": True}},
+        connection_id=42,
+    )
+    assert params.connection == 42 and params.dedup_key == "email" and params.dry_run is True
+
+    mig_path = _MIG.parent / "p22t75_crm_binding_kind.py"
+    spec = importlib.util.spec_from_file_location("p22t75_bind", mig_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.down_revision == "p22t75_crm_contacts_template"
+    assert "'crm'" in mod._NEW and "'crm'" not in mod._OLD
 
 
 def test_crm_parameters_typed_defaults_and_refusals():

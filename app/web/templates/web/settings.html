@@ -69,8 +69,15 @@
                                     name="probe_mode" value="real" class="ui-control">Реальный тест</button>
                         </div>
                         </details>
-                        {% if model_probe_result and model_probe_result.model_id == tenant.agent_model_id %}
-                        <p role="status" class="mt-2 text-sm ui-muted">{{ model_probe_result.text }}</p>
+                        {% if model_probe_result %}
+                        <p role="status" class="mt-2 text-sm ui-muted">
+                            Последняя {{ 'реальная' if model_probe_result.mode == 'real' else 'локальная' }} проверка
+                            {% if model_probe_result.model_name|default(none) %}· {{ model_probe_result.model_name }}{% endif %}
+                            — {{ model_probe_result.text }}
+                        </p>
+                        {% if model_probe_result.limit_hint %}
+                        <p role="note" class="mt-1 text-sm ui-muted">{{ model_probe_result.limit_hint.message }}</p>
+                        {% endif %}
                         {% endif %}
                     </div>
                     <details class="agent-options"><summary>Параметры ответа и системный промпт</summary>

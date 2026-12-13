@@ -132,3 +132,10 @@ def test_compact_invitation_states_keep_issue_revoke_and_one_time_result(state):
     )
     for _, fields in doc.forms:
         assert sum(a.get("name") == "_csrf" for _, a in fields) == 1
+
+
+def test_probe_status_follows_tested_model_even_before_save():
+    result = dict(model_id=32, model_name="Unsaved", mode="local", text="Failed", limit_hint=dict(message="Quota"))
+    html = render("agent", model_probe_result=result)
+    agent = html.split('id="agent-settings"')[1].split("</form>")[0]
+    assert "Unsaved" in agent and "Failed" in agent and "Quota" in agent

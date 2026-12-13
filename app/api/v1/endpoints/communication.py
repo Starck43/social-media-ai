@@ -74,7 +74,7 @@ class UnifiedMessageOut(BusinessSchema):
     sender: str | None = None
     recipient: str | None = None
     original_url: str | None = None
-    content_hash: str
+    content_hash: str | None
     is_read: bool = False
     is_archived: bool = False
     is_hidden: bool = False

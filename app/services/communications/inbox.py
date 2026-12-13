@@ -26,7 +26,6 @@ from app.core.permissions import get_current_user
 from app.models.communications.message import (
     COMMUNICATION_CHANNELS,
     MESSAGE_DIRECTIONS,
-    ContactChannelStat,
     MessageThread,
     UnifiedMessage,
 )
@@ -329,20 +328,30 @@ async def get_thread_detail(
         ).scalar_one_or_none()
         if contact is not None:
             contact_name = contact.display_name_encrypted
-        stat_rows = list(
-            (
-                await session.execute(
-                    select(ContactChannelStat)
-                    .where(
-                        ContactChannelStat.tenant_id == tenant_id,
-                        ContactChannelStat.contact_id == thread.contact_id,
-                    )
-                    .order_by(ContactChannelStat.channel.asc())
-                )
+        # Workspace totals combine accounts, even within a single channel.
+        # Aggregate only messages the actor can still read.
+        inbound = UnifiedMessage.direction == "inbound"
+        outbound = UnifiedMessage.direction == "outbound"
+        stats = (
+            select(
+                UnifiedMessage.channel,
+                func.count().filter(inbound).label("inbound_count"),
+                func.count().filter(outbound).label("outbound_count"),
+                func.max(UnifiedMessage.sent_at).filter(inbound).label("last_inbound_at"),
+                func.max(UnifiedMessage.sent_at).filter(outbound).label("last_outbound_at"),
+                func.max(UnifiedMessage.sent_at).label("last_message_at"),
             )
-            .scalars()
-            .all()
+            .where(
+                UnifiedMessage.tenant_id == tenant_id,
+                UnifiedMessage.contact_id == thread.contact_id,
+                _visible_connection(UnifiedMessage.connection_id, tenant_id),
+            )
+            .group_by(UnifiedMessage.channel)
+            .order_by(UnifiedMessage.channel)
         )
+        if not include_hidden:
+            stats = stats.where(UnifiedMessage.is_hidden.is_(False))
+        stat_rows = (await session.execute(stats)).all()
         channel_stats = [
             {
                 "channel": s.channel,

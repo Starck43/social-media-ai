@@ -209,3 +209,52 @@ async def test_connected_sender_groups_are_pinned_and_filtered(workspace, select
             assert await _settings(workspace) == {mail, max_id, vk_id}
             await _open_receipt(tg_ref, available=False)
             await _open_receipt(mail_ref)
+
+
+async def test_detail_stats_exclude_foreign_and_revoked_messages_for_same_contact(workspace):
+    from app.api.v1.endpoints.communication import get_communication_thread_detail
+    from app.models.communications.message import ContactChannelStat, MessageThread, UnifiedMessage
+
+    tenant = workspace.tenants[0].id
+    async with async_session_maker() as db, db.begin():
+        contact = Contact(tenant_id=tenant, display_name_encrypted="Shared contact")
+        db.add(contact)
+        await db.flush()
+    mail, allowed = await _ingest_fixture(workspace, "mailru_mail", "email", "a@example.invalid", contact.id)
+    foreign, second = await _ingest_fixture(workspace, "gmail", "email", "b@example.invalid", contact.id)
+    revoked, third = await _ingest_fixture(workspace, "telegram", "telegram", "telegram-1", contact.id)
+    visible_at = datetime.now(timezone.utc) - timedelta(hours=2)
+    restricted_at = visible_at + timedelta(hours=1)
+    async with async_session_maker() as db, db.begin():
+        (await db.get(WorkspaceConnection, foreign)).owner_user_id = workspace.other_user.id
+        (await db.get(WorkspaceConnection, revoked)).is_active = False
+        for ref in (allowed, second, third):
+            message = await db.get(UnifiedMessage, ref["id"])
+            message.sent_at = visible_at if message.connection_id == mail else restricted_at
+            (await db.get(MessageThread, message.thread_id)).contact_id = contact.id
+        # The persisted workspace totals deliberately include the two restricted accounts.
+        for channel, count in (("email", 2), ("telegram", 1)):
+            db.add(
+                ContactChannelStat(
+                    tenant_id=tenant,
+                    contact_id=contact.id,
+                    channel=channel,
+                    inbound_count=count,
+                    last_inbound_at=restricted_at,
+                    last_message_at=restricted_at,
+                )
+            )
+    with workspace.scope():
+        detail = await get_communication_thread_detail(int(allowed["url"].split("=")[1]))
+        assert [message.id for message in detail.messages] == [allowed["id"]]
+        assert detail.messages[0].content_hash is None
+        assert [stat.model_dump() for stat in detail.contact_channel_stats] == [
+            {
+                "channel": "email",
+                "inbound_count": 1,
+                "outbound_count": 0,
+                "last_inbound_at": visible_at,
+                "last_outbound_at": None,
+                "last_message_at": visible_at,
+            }
+        ]

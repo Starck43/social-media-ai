@@ -73,6 +73,7 @@ async def test_web_propose_review_separate_execute_csrf_and_replay(http_world):
     listing = await w.client.get("/actions", follow_redirects=True)
     assert listing.status_code == 200 and 'action="/actions/telegram-message"' in listing.text
     assert listing.headers["cache-control"] == "no-store"
+    assert f'name="binding_id" value="{w.binding.id}"' in listing.text
     assert (await w.client.post("/actions/telegram-message", data=form(w, _csrf=""))).status_code == 403
     path, row = await create(w)
     assert w.send.await_count == 0 and row.status == BotActionStatus.PENDING
@@ -87,6 +88,8 @@ async def test_web_propose_review_separate_execute_csrf_and_replay(http_world):
         await w.client.post(f"{path}/execute-telegram", data={"_csrf": w.csrf, "payload_hash": row.payload_hash})
     ).status_code == 409
     await approve(w, path, row)
+    approved = await w.client.get(path, follow_redirects=True)
+    assert f'action="{path}/execute-telegram"' in approved.text
     assert w.send.await_count == 0
     assert (await w.client.post(f"{path}/execute-telegram", data={"payload_hash": row.payload_hash})).status_code == 403
     assert (await w.client.post(f"{path}/execute-telegram", data={"_csrf": w.csrf})).status_code == 422
@@ -107,7 +110,8 @@ async def test_web_default_off_and_fresh_kill_switch(http_world, monkeypatch):
     await approve(w, path, row)
     monkeypatch.setenv("P9_TELEGRAM_MESSAGE_ENABLED", "0")
     listing = await w.client.get("/actions", follow_redirects=True)
-    assert 'action="/actions/telegram-message"' not in listing.text
+    assert listing.status_code == 200 and 'action="/actions/telegram-message"' not in listing.text
+    assert "proposal-channel-trigger" not in listing.text
     assert (await w.client.post("/actions/telegram-message", data=form(w, idempotency_key="off"))).status_code == 403
     assert (
         await w.client.post(f"{path}/execute-telegram", data={"_csrf": w.csrf, "payload_hash": row.payload_hash})
@@ -160,7 +164,7 @@ async def test_action_bookmarks_and_task_selection_recheck_visibility(http_world
     listing = await w.client.get(mount + hub)
     assert listing.status_code == 200 and 'data-task-hub="unified-list"' in listing.text
     assert 'value="decisions" checked' in listing.text
-    assert f"proposal_id={row.id}" in listing.text
+    assert f'filter=decisions&amp;proposal_id={row.id}#proposal-title"' in listing.text
     assert "reviewed channel message" not in listing.text
     detail = await w.client.get(mount + selected)
     assert detail.status_code == 200 and "reviewed channel message" in detail.text

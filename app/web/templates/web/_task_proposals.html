@@ -5,12 +5,13 @@
 {% if proposals.telegram_targets %}
 <details class="mx-5 mb-4">
 <summary>Предложить сообщение в Telegram</summary>
-<form method="post" action="/web/actions/telegram-message" class="ui-card mb-4">
+<form method="post" action="/actions/telegram-message" class="ui-card mb-4">
 <h3>Сообщение в Telegram-канал</h3>
 <p class="ui-muted">Только обычный текст, до 4096 UTF-16 единиц. После создания потребуется проверить адресата и текст, одобрить предложение и отдельно отправить.</p>
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <input type="hidden" name="idempotency_key" value="{{ proposals.proposal_key }}">
-<label>Канал <select name="binding_id" class="ui-control" required>{% for target in proposals.telegram_targets %}<option value="{{ target.id }}">#{{ target.id }} · {{ target.chat_id }}</option>{% endfor %}</select></label>
+<label for="proposal-channel-trigger">Канал</label>
+{{ work_picker('binding_id', 'proposal-channel', proposals.telegram_targets, proposals.telegram_targets[0][0], 'Канал') }}
 <label class="block mt-3">Текст <textarea name="text" class="ui-control w-full" rows="4" maxlength="4096" required></textarea></label>
 <button class="ui-control mt-3">Создать предложение — без отправки</button>
 </form>

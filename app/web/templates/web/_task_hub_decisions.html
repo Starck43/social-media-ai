@@ -1,6 +1,6 @@
 {% from "web/_icons.html" import icon %}
 {% set _decisions = decisions | default({'items': [], 'total': 0}) %}
-{% set _heading = "Согласования команд" if proposals else "Ждут моего решения" %}
+{% set _heading = "Согласования команд" if proposals | default(none) else "Ждут моего решения" %}
 {% if _decisions['total'] == 0 %}
 <p class="task-hub-note">{{ icon('clock-check') }}<span>{{ _heading }} · нет</span></p>
 {% else %}

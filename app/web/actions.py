@@ -59,7 +59,7 @@ async def task_proposals(request, proposal_id):
     telegram_action = row is not None and row.capability == CAPABILITY and row.dry_run is False
     return {
         "actions": await AgentAction.objects.get_recent_actions(hours=24 * 30, limit=50),
-        "telegram_targets": targets,
+        "telegram_targets": [(t["id"], f"#{t['id']} · {t['chat_id']}") for t in targets],
         "proposal_key": uuid4().hex,
         "action": row,
         "review_hash": AgentAction.objects.fingerprint(row) if row is not None else None,

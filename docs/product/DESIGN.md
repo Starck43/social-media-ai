@@ -13,7 +13,10 @@ task, schedule and digest pages remain directly accessible for setup and
 management. The permitted social-task journey is accepted in
 [P8-T39](../audit/p8/p8-t39.md). Target entry points, navigation and surface parity
 (web, chat/bot, API, CLI, admin) are in [WORKSPACE_UX](WORKSPACE_UX.md); shared web UI
-controls and styling rules live in [UI_STYLE_GUIDE](UI_STYLE_GUIDE.md); future
+controls and styling rules live in [UI_STYLE_GUIDE](UI_STYLE_GUIDE.md) — including the
+confirmation standard (§6: every destructive or costly action confirms through the shared
+`ui-confirm` dialog — form submits via `data-confirm`, click-driven actions via the
+`uiConfirm` promise — never native `confirm()` or inline bars); future
 self-hosted/hybrid deployment guardrails are in [PLATFORM_TOPOLOGY](PLATFORM_TOPOLOGY.md).
 
 Chat / web / API / CLI → permission-scoped services → ORM managers → PostgreSQL.

@@ -55,7 +55,6 @@ function chatApp() {
             sending: false,
             abortController: null,
             notice: '',
-            confirmation: null,
             autoScroll: true,
             messages: [],
             older: window.__chatOlder || null,
@@ -778,20 +777,29 @@ function chatApp() {
                     // Best-effort cleanup
                 }
             },
-            requestConfirmation(kind, id = null) {
-                if (this.pending) return;
-                this.confirmation = { kind, id, label: kind === 'clear' ? 'Очистить историю диалога?' : 'Удалить сообщение?' };
+            // Shared ui-confirm dialog (see docs/product/UI_STYLE_GUIDE.md §6);
+            // fails closed when the dialog script is unavailable.
+            async confirmViaDialog({ title, message, label }) {
+                const ask = globalThis.uiConfirm;
+                return typeof ask === 'function' ? ask({ title, message, label }) : false;
             },
-            performConfirmation() {
-                const action = this.confirmation; this.confirmation = null;
-                if (action?.kind === 'clear') this.clearHistory();
-                else if (action?.kind === 'send_large_attachments') {
-                    for (const att of this.readyAttachments()) {
-                        att.confirmed = true;
-                    }
-                    this.sendMessage(action.preset || '', true);
-                }
-                else if (action) this.deleteMessage(action.id);
+            async requestConfirmation(kind, id = null) {
+                if (this.pending) return;
+                const texts = {
+                    clear: {
+                        title: 'Очистить историю диалога?',
+                        message: 'Вся история этого диалога будет удалена без восстановления.',
+                        label: 'Очистить',
+                    },
+                    delete: {
+                        title: 'Удалить сообщение?',
+                        message: 'Сообщение будет удалено без восстановления.',
+                        label: 'Удалить',
+                    },
+                }[kind];
+                if (!texts || !await this.confirmViaDialog(texts)) return;
+                if (kind === 'clear') this.clearHistory();
+                else this.deleteMessage(id);
             },
             isLast(message) { return this.messages.at(-1)?.id === message.id },
             thinkingLabel() {
@@ -954,7 +962,6 @@ function chatApp() {
                 this.conversationLoading = true;
                 this.messages = [];
                 this.awaitingConfirmation = false;
-                this.confirmation = null;
                 this.savedTask = null;
                 const url = next === 'main' ? '/web/chat' : '/web/chat?conversation=' + encodeURIComponent(next);
                 try {
@@ -983,7 +990,6 @@ function chatApp() {
                     this.messages = this.visibleMessages(data.messages || []);
                     this.awaitingConfirmation = Boolean(data.awaiting_confirmation);
                     this.attachments = [];
-                    this.confirmation = null;
                     this.savedTask = null;
                     if (window.parent !== window) {
                         window.parent.postMessage({ type: 'task-chat-clear-saved' }, window.location.origin);
@@ -1083,12 +1089,16 @@ function chatApp() {
                 if (!forceConfirmLarge && this.hasUnconfirmedLargeAttachments()) {
                     const totalTokens = readyAtts.reduce((acc, a) => acc + (Number(a.estimated_tokens) || 0), 0)
                     const modelMax = this.attachmentPolicy?.model_max_tokens || 4096
-                    this.confirmation = {
-                        kind: 'send_large_attachments',
-                        preset: typeof preset === 'string' ? preset : '',
-                        label: `Крупное вложение (~${totalTokens} токенов при лимите модели ${modelMax}). Подтвердить отправку и расход токенов?`,
+                    const confirmed = await this.confirmViaDialog({
+                        title: 'Подтвердить отправку вложений?',
+                        message: `Крупное вложение (~${totalTokens} токенов при лимите модели ${modelMax}). Подтвердить отправку и расход токенов?`,
+                        label: 'Отправить',
+                    })
+                    if (!confirmed) return
+                    for (const att of this.readyAttachments()) {
+                        att.confirmed = true;
                     }
-                    return
+                    return this.sendMessage(typeof preset === 'string' ? preset : '', true);
                 }
 
                 const text = rawText || 'Проанализируй прикреплённые файлы в контексте задачи.'
@@ -1269,7 +1279,7 @@ ${text}`
                 }
             },
 
-            async deleteMessage(messageId, confirmMsg = 'Удалить сообщение?') {
+            async deleteMessage(messageId) {
                 if (this.pending) return
                 this.pending = true
                 try {

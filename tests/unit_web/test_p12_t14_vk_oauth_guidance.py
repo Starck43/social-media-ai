@@ -1,6 +1,6 @@
 """Source-level tests for safe, accurate VK authorization guidance.
 
-Only the route function is extracted: the platform registry, OAuth builder and
+The route and its return-target helper are extracted: the platform registry, OAuth builder and
 responses are doubles. ASGI, template and provider integration are not tested.
 """
 
@@ -30,8 +30,9 @@ class ConnectionAuthorizeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tree = ast.parse((ROOT / "app/web/connections.py").read_text())
         function = next(node for node in tree.body if getattr(node, "name", None) == "connection_authorize")
+        target = next(node for node in tree.body if getattr(node, "name", None) == "_return_target")
         function.decorator_list = []
-        module = ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[]))
+        module = ast.fix_missing_locations(ast.Module(body=[target, function], type_ignores=[]))
         self.flashes = []
         self.oauth = AsyncMock()
         self.scope = {

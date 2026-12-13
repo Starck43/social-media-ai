@@ -1820,6 +1820,19 @@ skipped; uncertain parts require review. This does not enable automatic sends
 or live VK search.
 
 
+## Workspace VK history settings
+
+`POST /settings/vk-history/enable` and `POST /settings/vk-history/disable` accept
+exactly one `_csrf` and one `tenant_id` matching the active workspace. The
+server resolves the actor and credential. Invalid forms return 400 or 403.
+The web action redirects to Connections with a bounded status message.
+
+Enabling requires active membership, source creation and message view access,
+VK plan entitlements, a current personal login and successful provider probes.
+Disabling remains available to the owner with active membership after loss of
+configuration rights. It preserves the social credential. See
+[VK metadata access and limits](../connectors/VK_METHODS.md#checking-message-history-access).
+
 ## Workspace mail connection settings (P12-T08)
 
 These are CSRF-protected web form endpoints, not public generic credential CRUD:

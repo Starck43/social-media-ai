@@ -189,7 +189,10 @@ Re-running logs in again and replaces the stored set.
 
 ## VK
 
-Implemented methods, parameters and token modes: [VK methods](VK_METHODS.md).
+See [VK methods](VK_METHODS.md) for implemented methods, parameters and token modes.
+VK CHAT and BROADCAST sources refuse collection. Use the separate
+[personal correspondence consent](VK_METHODS.md#checking-message-history-access)
+for metadata-only tasks. No message bodies enter social collection.
 
 `VKClient.collect_data` resolves the token once per run (`_token()`), then the
 shared `BaseClient` paginates. Incremental collection uses `Source.last_checked`

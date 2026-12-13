@@ -5,8 +5,7 @@ one needs and the parameters the client sends. **The code is the source of
 truth**; this page mirrors it. When they disagree, code wins — fix the page in
 the same change that touches a method, a parameter or `METHOD_MODES`.
 
-Every request adds `access_token` and `v` (from `Platform.params.api_version`,
-default `5.199`). Parameters below are listed without those two.
+Every request adds `access_token` and `v` (see the [provider catalog](../../app/integrations/catalog/__init__.py)). Parameters below are listed without those two.
 
 ## Allowlist and token mode
 
@@ -102,9 +101,9 @@ re-authorized.
 
 ## Not covered here
 
-- The full VK API surface. Only the methods above are implemented.
-- `market.get`, `photos.get` and `messages.getHistory` are still built by the
-  legacy source collector (`_build_params` for `MARKET`/`ALBUM`/`CHAT` sources)
+- The social allowlist excludes private correspondence. The legacy VK collector refuses CHAT and BROADCAST sources and all `messages.*` methods.
+- `market.get` and `photos.get` are still built by the
+  legacy source collector (`_build_params` for `MARKET`/`ALBUM` sources)
   but are absent from `METHOD_MODES`, so an explicit task connection cannot
   select them.
 - `audio.search` exists only as a token-free contract fixture: VK disabled the
@@ -112,18 +111,47 @@ re-authorized.
 
 ## Checking message history access
 
-Check the application's access to `messages.getHistory` in the VK developer
-cabinet before reconnecting the intended account. If the method is unavailable,
-ask VK whether that application and account type are eligible. The
-[VK method schema](https://github.com/VKCOM/vk-api-schema/blob/master/messages/methods.json)
-lists user and group tokens. This alone cannot establish access for a specific app.
+In Settings → Connections → ВКонтакте, sign in with VK ID. Expand
+«Переписка ВКонтакте» and choose «Проверить и подключить переписку».
+Consent is per account and workspace. It permits metadata reads by correspondence
+tasks, including all-connected reads. No messages are sent. Disable history here
+to stop reads without disconnecting social collection.
 
-A local `method_unsupported` result stops before contacting VK. It provides no
-provider verdict. The workspace metadata reader in
-[`vk_history.py`](../../app/services/communications/vk_history.py) requires a verified
-`history_metadata` connection, a fresh grant and an installed reader.
-There is no default live history transport. Never manufacture a grant from a
-profile scope or a successful self lookup.
+The [private reader](../../app/services/communications/vk_transport.py) uses a
+single actor-owned VK ID credential. No service key, pasted token without a
+verified account identity or fallback to another credential. An explicit social
+method restriction blocks this path. All requests use HTTPS POST with credentials
+in form data. VK can return content along with metadata. The reader discards
+text, attachments and provider error descriptions.
+
+| Method | During consent | During a worker read |
+| --- | --- | --- |
+| `users.get` | Check token owner, no user IDs supplied | Same |
+| `messages.getHistory` | Own dialog only, `peer_id` from verified identity and `count=1` | `peer_id` from each eligible conversation, `count=200`, `rev=0` |
+| `messages.getConversations` | Only after the self check passes, `filter=all`, `count=1` | Before history, `filter=all`, `count=200` |
+
+If VK denies access, check both message methods in the app developer cabinet
+under «Доступы». Ask VK about eligibility if unavailable. After approval, sign
+in again and explicitly reconnect history in each workspace. The
+[VK method schema](https://github.com/VKCOM/vk-api-schema/blob/master/messages/methods.json)
+lists user and group tokens. This implementation supports personal VK ID only.
+A local social `method_unsupported` never contacts VK. A provider denial
+such as code 15 does not establish which app setting or account rule caused it.
+
+Activation requires the VK channel constraints from migration 0174. The
+[consent service](../../app/services/communications/vk_personal.py) binds the
+workspace grant to the actor, account, personal credential and OAuth session.
+Hourly renewal preserves the session. A new login, disabling history or
+disconnecting the credential invalidates access to prior metadata. A new
+grant does not expose records saved under a previous grant.
+
+A run supports up to 200 dialogs, 22 eligible peers, one latest page of 200
+messages per peer and 1,000 in-window messages in total. A full page must
+reach strictly before the inclusive start or cover the entire history.
+A changed head, short page, exceeded bound, lost permission or provider
+failure makes the account unavailable. No partial page is ingested. Narrowing
+the time window can reduce the peer and history requirements. It cannot
+circumvent the dialog limit.
 
 ## Live check
 

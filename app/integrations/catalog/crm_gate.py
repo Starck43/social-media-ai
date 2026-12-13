@@ -14,7 +14,7 @@ def creatable_task_types(connected_provider_ids) -> tuple[str, ...]:
 
 async def connected_provider_ids(tenant_id: int | None, actor_id: int | None) -> list[str]:
     """Provider ids of the actor's active, verified workspace connections (fail closed on missing identity)."""
-    if not isinstance(tenant_id, int) or not isinstance(actor_id, int):
+    if type(tenant_id) is not int or type(actor_id) is not int:
         return []
     from sqlalchemy import select
 
@@ -42,3 +42,12 @@ def ensure_task_type_creatable(task_type: str | None, allowed: tuple[str, ...] |
     if allowed is not None and str(task_type or "").strip().lower() == ScenarioTaskType.CRM.value:
         if ScenarioTaskType.CRM.value not in allowed:
             raise ValueError(CRM_CONNECTOR_REQUIRED)
+
+
+async def creatable_for_current_actor() -> tuple[str, ...]:
+    """`creatable_task_types` for the request-scoped acting user (tenant and user context vars)."""
+    from app.core.permissions import get_current_user
+    from app.core.tenant_context import current_tenant_id
+
+    user = get_current_user()
+    return creatable_task_types(await connected_provider_ids(current_tenant_id(), getattr(user, "id", None)))

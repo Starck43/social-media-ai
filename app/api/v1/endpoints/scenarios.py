@@ -52,6 +52,16 @@ def _scenario_response(scenario: AgentScenario, warnings: list[str] | None = Non
     )
 
 
+async def _require_crm_gate(task_type: str) -> None:
+    """422 when `crm` is requested without a verified CRM connection of the acting user."""
+    from app.integrations.catalog.crm_gate import creatable_for_current_actor, ensure_task_type_creatable
+
+    try:
+        ensure_task_type_creatable(task_type, await creatable_for_current_actor())
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
 @router.post("/scenarios", response_model=ScenarioResponse)
 async def create_scenario(
     request: ScenarioCreate,
@@ -62,6 +72,7 @@ async def create_scenario(
     from app.types import ScenarioTaskType, ThinkingEffort
 
     task_type = ScenarioTaskType.normalize(request.task_type)
+    await _require_crm_gate(task_type)
     thinking_effort = ThinkingEffort.normalize(request.thinking_effort)
     content_types = (
         ScenarioBuilder.content_types_for_media(request.include_media)
@@ -150,6 +161,10 @@ async def update_scenario(
         updates["description"] = request.description
     if request.task_type is not None:
         updates["task_type"] = ScenarioTaskType.normalize(request.task_type)
+        if updates["task_type"] == ScenarioTaskType.CRM.value:
+            current = await scenario_service.get_scenario_by_id(scenario_id)
+            if current is not None and ScenarioTaskType.normalize(current.task_type) != ScenarioTaskType.CRM.value:
+                await _require_crm_gate(updates["task_type"])
     if request.thinking_effort is not None:
         updates["thinking_effort"] = ThinkingEffort.normalize(request.thinking_effort)
     if request.analysis_types is not None:

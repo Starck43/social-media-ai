@@ -1035,7 +1035,7 @@ async def _editor_page(
             canonical_sync_tasks = [t for t in active_tasks if t.get("is_canonical")]
 
     offered_types = set(await _creatable_task_types(request))
-    if draft.task_type:
+    if draft.task_type and not create:
         offered_types.add(ScenarioTaskType.normalize(draft.task_type))
     task_types = [
         {"value": tt.value, "label": tt.label, "description": tt.description}

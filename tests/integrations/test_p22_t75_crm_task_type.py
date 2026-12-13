@@ -103,11 +103,87 @@ def test_admin_form_never_offers_or_accepts_new_crm():
     admin_scenarios._crm_only_if_existing(None, SimpleNamespace(data="social", object_data=None))
 
 
-def test_agent_create_and_clone_use_the_gate():
-    import inspect
+def _no_connector(monkeypatch):
+    async def fake():
+        return crm_gate.creatable_task_types([])
 
+    monkeypatch.setattr(crm_gate, "creatable_for_current_actor", fake)
+
+
+def test_rest_create_rejects_crm_without_connector(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api.v1.endpoints import scenarios as rest
+    from app.schemas.scenario import ScenarioCreate
+
+    _no_connector(monkeypatch)
+    with pytest.raises(HTTPException) as info:
+        asyncio.run(rest.create_scenario(ScenarioCreate(name="x", task_type="crm"), _user=None))
+    assert info.value.status_code == 422
+    assert info.value.detail == crm_gate.CRM_CONNECTOR_REQUIRED
+
+
+def test_rest_update_rejects_conversion_to_crm_but_allows_existing_crm(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api.v1.endpoints import scenarios as rest
+    from app.schemas.scenario import ScenarioUpdate
+
+    _no_connector(monkeypatch)
+    state = {"task_type": "social"}
+
+    async def fake_get(scenario_id):
+        return SimpleNamespace(task_type=state["task_type"])
+
+    class Stop(Exception):
+        pass
+
+    async def fake_update(scenario_id, **updates):
+        raise Stop
+
+    monkeypatch.setattr(rest.scenario_service, "get_scenario_by_id", fake_get)
+    monkeypatch.setattr(rest.scenario_service, "update_scenario", fake_update)
+    with pytest.raises(HTTPException) as info:
+        asyncio.run(rest.update_scenario(1, ScenarioUpdate(task_type="crm"), _user=None))
+    assert info.value.status_code == 422
+    state["task_type"] = "crm"
+    with pytest.raises(Stop):  # same-value edit passes the gate and reaches the service
+        asyncio.run(rest.update_scenario(1, ScenarioUpdate(task_type="crm"), _user=None))
+
+
+def test_agent_create_rejects_crm_without_connector(monkeypatch):
     from app.agent.toolset import scenarios as agent_scenarios
 
-    for fn in (agent_scenarios.scenario_create, agent_scenarios.scenario_clone):
-        src = inspect.getsource(getattr(fn, "__wrapped__", fn))
-        assert "ensure_task_type_creatable(draft.task_type, await _creatable_for_actor())" in src
+    async def fake():
+        return crm_gate.creatable_task_types([])
+
+    monkeypatch.setattr(agent_scenarios, "_creatable_for_actor", fake)
+    fn = getattr(agent_scenarios.scenario_create, "__wrapped__", agent_scenarios.scenario_create)
+    result = asyncio.run(fn(name="x", task_type="crm"))
+    assert result == {"error": crm_gate.CRM_CONNECTOR_REQUIRED}
+
+
+def test_connected_provider_ids_fail_closed_on_bad_identity():
+    for tenant, actor in ((None, 1), (3, None), (True, 1), (3, True)):
+        assert asyncio.run(crm_gate.connected_provider_ids(tenant, actor)) == []
+
+
+def test_agent_clone_rejects_crm_without_connector(monkeypatch):
+    from app.agent.toolset import scenarios as agent_scenarios
+    from app.models import AgentScenario
+    from app.services.ai.scenario_builder import ScenarioBuilder
+
+    async def fake_gate():
+        return crm_gate.creatable_task_types([])
+
+    async def fake_get(**_kwargs):
+        return SimpleNamespace(task_type="social")
+
+    monkeypatch.setattr(agent_scenarios, "_creatable_for_actor", fake_gate)
+    monkeypatch.setattr(AgentScenario.objects, "get", fake_get, raising=False)
+    monkeypatch.setattr(
+        ScenarioBuilder, "draft_from_scenario", staticmethod(lambda _s: SimpleNamespace(task_type="social"))
+    )
+    fn = getattr(agent_scenarios.scenario_clone, "__wrapped__", agent_scenarios.scenario_clone)
+    result = asyncio.run(fn(source_id=1, new_name="copy", changes={"task_type": "crm"}))
+    assert result == {"error": crm_gate.CRM_CONNECTOR_REQUIRED}

@@ -1408,10 +1408,17 @@ class ExecutionPlanService:
             base_name = str(old_snap.get("name") or f"Сценарий задачи #{task.id}")
             clean_name = next_copy_name(base_name, existing_names)
 
+        promoted_type = ScenarioTaskType.normalize(old_snap.get("task_type"))
+        if promoted_type == ScenarioTaskType.CRM.value:
+            from app.integrations.catalog.crm_gate import creatable_for_current_actor
+
+            if ScenarioTaskType.CRM.value not in await creatable_for_current_actor():
+                raise ExecutionPlanError("crm_connector_required")
+
         new_scenario = await scenario_service.create_scenario(
             name=clean_name,
             description=None,
-            task_type=ScenarioTaskType.normalize(old_snap.get("task_type")),
+            task_type=promoted_type,
             thinking_effort=ThinkingEffort.normalize(
                 old_snap.get("thinking_effort") or ThinkingEffort.from_llm_strategy(old_snap.get("llm_strategy"))
             ),

@@ -69,13 +69,9 @@ def _full(scenario: Any) -> dict[str, Any]:
 
 async def _creatable_for_actor() -> tuple[str, ...]:
     """Task types the acting user may set: `crm` needs a verified CRM connection of the actor."""
-    from app.core.permissions import get_current_user
-    from app.core.tenant_context import current_tenant_id
-    from app.integrations.catalog.crm_gate import connected_provider_ids, creatable_task_types
+    from app.integrations.catalog.crm_gate import creatable_for_current_actor
 
-    user = get_current_user()
-    providers = await connected_provider_ids(current_tenant_id(), getattr(user, "id", None))
-    return creatable_task_types(providers)
+    return await creatable_for_current_actor()
 
 
 def _validate(changes: dict[str, Any]) -> dict[str, Any]:

@@ -65,7 +65,25 @@ async def test_current_canonical_binding_blocks_source_deletion(workspace, vk_so
             result = await delete_source(session, source_id=vk_sources[0], tenant_id=workspace.tenants[0].id)
             assert isinstance(result, SourceDeleteBlocked) and result.reason == "source_in_task_plan"
             assert not result.blocking_tasks
-        assert await Source.objects.get(id=vk_sources[0])
+        from app.web.sources import _delete_blockers
+
+        row = await Source.objects.get(id=vk_sources[0])
+        assert row and row.id in await _delete_blockers([row], {})
+        result = await asyncio.to_thread(
+            CliRunner().invoke,
+            sources.app,
+            [
+                "--tenant",
+                str(workspace.tenants[0].id),
+                "--user",
+                str(workspace.user.id),
+                "delete",
+                str(row.id),
+                "--confirm",
+            ],
+        )
+        assert result.exit_code == 1 and json.loads(result.stdout)["code"] == "source_in_task_plan"
+        assert await Source.objects.get(id=row.id)
 
 
 async def test_agent_source_delete_requires_exact_confirmation_and_permission(workspace, vk_sources):

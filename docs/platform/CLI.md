@@ -819,6 +819,12 @@ python -m cli.main sources --tenant owner --user 2 enable 42
 python -m cli.main sources --tenant owner --user 2 disable 42
 ```
 
+To remove a source and its analytics permanently, first verify its workspace and ID with
+`list --all`. Only then run
+`python -m cli.main sources --tenant "$TENANT" --user "$USER_ID" delete "$SOURCE_ID" --confirm`.
+This requires `collection.source.delete`. The [source removal rules](API.md#delete-source)
+also apply to the CLI. Use `disable` to keep the data and stop collection.
+
 ---
 
 ## LLM catalog and local model tests

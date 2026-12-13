@@ -1320,9 +1320,12 @@ Authorization: Bearer <token>
 }
 ```
 
-A source an active task uses is removed inside that task, where its scope is
-visible; the web page refuses the same way. A paused task does not block the
-delete, and a task that never named sources (all-active) is untouched.
+The last explicit source of a paused legacy task also blocks removal
+(`source_is_last_task_source`). Otherwise resuming that task would select all
+active sources. A current canonical plan, pinned trigger or unfinished run
+returns `source_in_task_plan` with an empty `task_ids` list to protect private
+task identities. Update the selection in the task first. Historical revisions
+alone do not prevent source removal.
 
 Deleting a source also deletes its analytics rows.
 
@@ -1417,7 +1420,8 @@ Content-Type: application/json
 }
 ```
 
-The update is a partial patch. `collection` follows three explicit cases:
+The update is a partial patch. When supplied, `source_ids` replaces the full list of explicit links.
+`collection` follows three explicit cases:
 omitted keeps the stored block, `null` clears it, an object replaces it and is
 validated (a malformed block returns `400`, the stored value is unchanged).
 A `job_type` change to a non-collecting type also drops the block.

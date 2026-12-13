@@ -7,13 +7,14 @@ turn a deliberately narrow task into a run over every source of the workspace â€
 the opposite of what the operator asked for.
 
 This module is the single delete path for a workspace source, so the rule is
-the same for the web, the API and the CLI. A source an *active* task still
+the same for the web, API, CLI and agent. A source an *active* task still
 reads is not deleted at all: the operator removes it inside that task, where
 the scope is visible, and the receipt names the tasks standing in the way. The
 same holds for the last explicitly linked source of an *inactive* task: a
 resume would otherwise silently widen the task, so the delete waits until the
 operator rebinds that task or removes it. An inactive task that keeps at least
-one linked source never blocks a delete.
+one linked source never blocks a delete. Canonical plans, pinned schedules
+and unfinished runs are checked separately without exposing task IDs.
 
 The caller owns the transaction and the permission check.
 """
@@ -56,7 +57,6 @@ class SourceDeleteBlocked:
     name: str
     active_tasks: tuple[TaskRef, ...] = ()
     last_source_tasks: tuple[TaskRef, ...] = ()
-
     in_task_plan: bool = False
 
     @property

@@ -130,7 +130,7 @@ async def test_save_trusted_actor_only():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("handler", ["save_bundle", "set_default"])
+@pytest.mark.parametrize("handler", ["save_bundle", "set_default", "set_model_active"])
 async def test_csrf_no_service_calls(handler):
     module, service, _ = source()
     response = await getattr(module, handler)(request(form(_csrf="bad")))
@@ -244,3 +244,23 @@ def test_provider_scale_uses_all_calls_and_distinguishes_empty_from_failure():
     assert 'style="width: 90.0%"' in html
     assert 'aria-label="Успешно 0 из 1, ошибок 1"' in html
     assert html.count("Нет вызовов") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("active", ["0", "1"])
+async def test_activation_is_a_sparse_owner_update(active):
+    module, service, _ = source()
+    response = await module.set_model_active(
+        request(form(provider_id="21", model_id="31", active=active, owner_user_id="7"))
+    )
+    assert response.status_code == 303
+    changes = {"id": 31, "is_active": True} if active == "1" else {"id": 31, "is_active": False, "is_default": False}
+    service.save_provider_bundle.assert_awaited_once_with(user_id=2, provider={"id": 21}, models=[changes])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", [{"active": "false"}, {"model_id": "-3"}, {"provider_id": ""}])
+async def test_activation_invalid_target_rejected(bad):
+    module, service, _ = source()
+    await module.set_model_active(request(form(**({"provider_id": "21", "model_id": "31", "active": "0"} | bad))))
+    service.save_provider_bundle.assert_not_awaited()

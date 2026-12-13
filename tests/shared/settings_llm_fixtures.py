@@ -70,7 +70,8 @@ def catalog_context(mode="catalog"):
         visible_tabs=["account", "models"],
         llm_catalog={"providers": [] if mode == "empty" else providers, "models": [], "effective_default_model_id": 31},
         model_probe_result=None,
-        settings_tenant_id=7,
+        settings_tenant_id=None if mode == "no-workspace" else 7,
+        llm_reopen_test=False,
         llm_chat_model_id=32 if mode != "no-workspace" else None,
         llm_provider_choices=[
             {key: provider[key] for key in ("id", "name", "uid", "base_url", "has_api_key")}

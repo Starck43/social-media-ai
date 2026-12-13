@@ -27,7 +27,7 @@ const vendor = path.resolve(process.argv[3]);
           page.on("pageerror", (error) => errors.push(error.message));
           await context.addInitScript(
             (t) => localStorage.setItem("theme", t),
-            theme,
+            theme
           );
           await page.route("**/*", async (route) => {
             const url = new URL(route.request().url());
@@ -60,214 +60,220 @@ const vendor = path.resolve(process.argv[3]);
           await page.waitForTimeout(300);
           const overflow = () =>
             page.evaluate(
-              () => document.documentElement.scrollWidth > innerWidth + 1,
+              () => document.documentElement.scrollWidth > innerWidth + 1
             );
           assert.equal(
             await overflow(),
             false,
-            `${mode}/${width}/${theme} initial overflow`,
+            `${mode}/${width}/${theme} initial overflow`
           );
+          page.setDefaultTimeout(4000);
+          const drawer = page.locator(".llm-drawer");
+          const close = async () => {
+            await page.keyboard.press("Escape");
+            await drawer.waitFor({ state: "hidden" });
+          };
+          const settle = () =>
+            page.evaluate(async () => {
+              await new Promise(requestAnimationFrame);
+              await Promise.all(
+                document
+                  .getAnimations()
+                  .filter((a) => a instanceof CSSTransition)
+                  .map((a) => a.finished.catch(() => {}))
+              );
+            });
+          const capture = async (name) => {
+            if (![390, 1440].includes(width) || mode !== "catalog") return;
+            await settle();
+            await page.screenshot({
+              path: path.join(
+                fixtures,
+                name + "-" + width + "-" + theme + ".png"
+              ),
+            });
+          };
+          await page.evaluate(() => {
+            window.posts = [];
+            document.addEventListener("submit", (event) => {
+              if (event.defaultPrevented) return;
+              event.preventDefault();
+              const data = new FormData(event.target, event.submitter);
+              posts.push({
+                action: event.target.action,
+                ...Object.fromEntries(data),
+                names: data.getAll("model_name"),
+              });
+            });
+          });
+          assert.equal(
+            await page.locator("#agent-settings, .llm-provider[open]").count(),
+            0
+          );
+          const catalog = page.locator(".llm-catalog");
+          const before = (await catalog.boundingBox()).width;
           if (mode === "catalog") {
+            const provider = page.locator(".llm-provider").first();
             assert.equal(
-              await page.locator(".llm-default").textContent(),
-              "По умолчанию",
+              await provider.locator(".llm-default").textContent(),
+              "По умолчанию"
             );
             assert.equal(
               await page.getByText("Выбрана для чата", { exact: true }).count(),
-              1,
+              1
             );
-            assert.equal(await page.locator(".llm-provider[open]").count(), 0);
-            await page.locator(".llm-provider-head").first().click();
-            const check = page.locator(".llm-model-test").first();
-            await check.locator("summary").click();
-            const live = check.locator("button").last();
-            assert.ok(await live.isDisabled());
-            await check.locator("input[name=consent]").check();
-            assert.ok(await live.isEnabled());
-            await check.locator("summary").click();
-            const editor = page
-              .locator(".llm-provider")
-              .first()
-              .locator("details.llm-editor");
-            await editor.locator(":scope > summary").click();
+            await capture("providers");
+            await provider.locator('[data-llm-open="test-21"]').click();
+            assert.equal(await drawer.locator("details[open]").count(), 0);
+            assert.equal(await provider.getAttribute("open"), null);
+            const test = drawer.locator("#llm-test-31");
+            await test.locator("summary").click();
+            await capture("tests");
+            await test.locator("button").first().click();
+            assert.equal(await page.evaluate(() => posts[0].mode), "local");
+            const real = test.locator("[data-llm-request]");
+            await real.click();
+            assert.ok(await page.locator(".llm-confirm").isVisible());
+            await page.locator("[data-llm-cancel]").click();
+            assert.equal(await page.evaluate(() => posts.length), 1);
+            await real.click();
+            await page.locator("button[name=consent]").click();
+            const post = await page.evaluate(() => posts[1]);
+            assert.deepEqual(
+              [post.mode, post.model_id, post.consent, post.tenant_id],
+              ["real", "31", "yes", "7"]
+            );
+            await close();
+            await provider.locator("summary .llm-pencil").click();
+            const editor = drawer.locator('[data-panel="edit-21"]');
+            assert.equal(await editor.locator("details[open]").count(), 0);
             await editor.locator("[name=provider_uid]").fill("qwen-renamed");
             await editor.locator("[name=provider_name]").fill("Qwen New.AI");
             assert.equal(
               await editor.locator("[name=provider_uid]").inputValue(),
-              "qwen-renamed",
+              "qwen-renamed"
             );
             assert.equal(
               await editor.locator("[name=provider_id]").inputValue(),
-              "21",
+              "21"
             );
-            await editor.locator(":scope > summary").click();
+            await capture("edit");
+            await close();
+            await provider.locator("summary").click();
+            await capture("expanded");
+            const entry = provider.locator(".llm-model-entry").first();
+            assert.equal(await entry.getByRole("switch").count(), 2);
+            await entry.getByRole("switch").last().click();
+            assert.deepEqual(
+              await page.evaluate(() => [posts[2].model_id, posts[2].active]),
+              ["31", "0"]
+            );
+            await entry.locator(".llm-pencil").click();
+            const row = editor.locator("#llm-row-31");
+            assert.ok(await row.locator("[data-model-api]").isVisible());
+            await row.locator("[data-model-name]").fill("New name");
+            await row.locator("[data-llm-stage]").click();
+            assert.equal(
+              await row.locator("[data-name]").textContent(),
+              "New name"
+            );
+            await close();
           }
-          await page.locator("[data-llm-open]").click();
-          const form = page.locator("[data-llm-new]");
-          assert.equal(
-            (await page.locator("#llm-add").getAttribute("open")) !== null,
-            true,
-          );
+          await page.locator('[data-llm-open="edit-new"]').click();
+          const form = drawer.locator("[data-llm-new]");
           await form.locator("[name=provider_name]").fill("Qwen.AI");
           assert.equal(
             await form.locator("[name=provider_uid]").inputValue(),
-            "qwen",
+            "qwen"
           );
           await form.locator("[name=provider_uid]").fill("manual");
           await form.locator("[name=provider_name]").fill("Changed.AI");
           assert.equal(
             await form.locator("[name=provider_uid]").inputValue(),
-            "manual",
+            "manual"
           );
-          await form
-            .locator("[name=base_url]")
-            .fill("http://fixture.invalid/v1");
-          assert.equal(
-            await form
-              .locator("[name=base_url]")
-              .evaluate((el) => el.checkValidity()),
-            false,
-          );
-          await form
-            .locator("[name=base_url]")
-            .fill("https://provider.fixture.invalid/v1");
-          const firstRow = form.locator("[data-llm-row]").first();
-          await firstRow.locator("[data-model-api]").fill("partial");
-          assert.equal(
-            await firstRow
-              .locator("[data-model-name]")
-              .evaluate((el) => el.required),
-            true,
-          );
+          const url = form.locator("[name=base_url]");
+          await url.fill("http://fixture.invalid/v1");
+          assert.equal(await url.evaluate((el) => el.checkValidity()), false);
+          await url.fill("https://provider.fixture.invalid/v1");
+          await settle();
+          if (width >= 1280)
+            assert.ok((await catalog.boundingBox()).width < before - 300);
+          assert.equal(await form.locator("[data-llm-row]").count(), 0);
+          const add = form.locator("[data-llm-add]");
+          await add.click();
+          const rows = form.locator("[data-llm-row]");
+          await rows.last().locator("[data-model-api]").fill("partial");
+          await rows.last().locator("[data-llm-stage]").click();
           assert.equal(await form.evaluate((el) => el.checkValidity()), false);
-          await firstRow.locator("[data-model-api]").fill("");
-          assert.equal(
-            await firstRow
-              .locator("[data-model-name]")
-              .evaluate((el) => el.required),
-            false,
-          );
-          assert.equal(await form.evaluate((el) => el.checkValidity()), true);
-          await form.locator("[data-llm-add]").click();
-          assert.equal(await form.locator("[data-llm-row]").count(), 2);
-          await form
-            .locator("[data-llm-row]")
-            .last()
-            .locator("[data-llm-remove]")
-            .click();
-          assert.equal(await form.locator("[data-llm-row]").count(), 1);
-          await form.locator("[data-llm-add]").click();
-          await form
-            .locator("[data-llm-row]")
-            .nth(0)
-            .locator("[data-model-api]")
-            .fill("qwen-plus");
-          await form
-            .locator("[data-llm-row]")
-            .nth(0)
-            .locator("[data-model-name]")
-            .fill("Qwen Plus");
-          await form
-            .locator("[data-llm-row]")
-            .nth(1)
-            .locator("[data-model-api]")
-            .fill("qwen-max");
-          await form
-            .locator("[data-llm-row]")
-            .nth(1)
-            .locator("[data-model-name]")
-            .fill("Qwen Max");
+          await rows.last().locator("[data-llm-remove]").click();
+          assert.equal(await rows.count(), 0);
+          for (const name of ["Plus", "Max"]) {
+            await add.click();
+            const row = rows.last();
+            await row
+              .locator("[data-model-api]")
+              .fill("qwen-" + name.toLowerCase());
+            await row.locator("[data-model-name]").fill("Qwen " + name);
+            await capture("adding");
+            await row.locator("[data-llm-stage]").click();
+            assert.ok(await add.isVisible());
+            assert.equal(await row.getAttribute("open"), null);
+          }
           if (mode !== "empty") {
             await form.locator("[data-popover-trigger]").press("ArrowDown");
-            const panel = form.locator(".shell-popover-panel");
-            const box = await panel.boundingBox();
+            const box = await form
+              .locator(".shell-popover-panel")
+              .boundingBox();
             assert.ok(
               box.x >= 0 &&
                 box.x + box.width <= width + 1 &&
                 box.y >= 0 &&
-                box.y + box.height <= 1001,
+                box.y + box.height <= 1001
             );
             await form.locator('[data-popover-option="21"]').press("Enter");
-            assert.equal(
-              await form.locator("[name=provider_id]").inputValue(),
-              "21",
-            );
-            assert.equal(
-              await form.locator("[name=provider_name]").inputValue(),
-              "Qwen.AI",
-            );
-            assert.equal(
-              await form.locator("[name=provider_uid]").inputValue(),
-              "qwen",
-            );
-            assert.equal(
-              await form.locator("[name=base_url]").inputValue(),
-              "https://provider.fixture.invalid/v1",
-            );
+            for (const [key, value] of Object.entries({
+              provider_id: "21",
+              provider_name: "Qwen.AI",
+              provider_uid: "qwen",
+              base_url: "https://provider.fixture.invalid/v1",
+            }))
+              assert.equal(
+                await form.locator("[name=" + key + "]").inputValue(),
+                value
+              );
           }
-          await form.evaluate((el) => {
-            window.syntheticCatalogPosts = [];
-            el.addEventListener("submit", (event) => {
-              if (!event.defaultPrevented)
-                window.syntheticCatalogPosts.push([
-                  ...new FormData(el).entries(),
-                ]);
-              event.preventDefault();
-            });
-          });
-          await form
-            .locator('button[type="submit"], .llm-actions button')
-            .click();
-          const posts = await page.evaluate(() => window.syntheticCatalogPosts);
-          assert.equal(
-            posts.length,
-            1,
-            "valid bundle must submit exactly once",
+          await form.locator(".llm-footer button").click();
+          const saves = await page.evaluate(() =>
+            posts.filter((post) => post.action.endsWith("/models/save"))
           );
-          const payload = posts[0];
-          assert.equal(
-            payload.filter(([key]) => key === "model_name").length,
-            2,
-          );
-          assert.equal(
-            payload.some(([key]) => key === "owner_user_id"),
-            false,
-          );
+          assert.equal(saves.length, 1);
+          assert.deepEqual(saves[0].names, ["Qwen Plus", "Qwen Max"]);
+          assert.equal(saves[0].owner_user_id, undefined);
           const ids = await page
             .locator("[id]")
             .evaluateAll((els) => els.map((el) => el.id));
-          assert.equal(new Set(ids).size, ids.length, "duplicate IDs");
-          assert.equal(
-            await overflow(),
-            false,
-            `${mode}/${width}/${theme} expanded overflow`,
+          assert.equal(new Set(ids).size, ids.length);
+          assert.equal(await overflow(), false);
+          assert.ok(
+            await drawer.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
           );
-          if (width === 390 || width === 1440) {
-            await page.screenshot({
-              path: path.join(
-                fixtures,
-                `${mode}-${width}-${theme}-expanded.png`,
-              ),
-              fullPage: true,
-            });
-            await form
-              .locator("[data-llm-row]")
-              .last()
-              .scrollIntoViewIfNeeded();
-            await page.screenshot({
-              path: path.join(fixtures, `${mode}-${width}-${theme}-rows.png`),
-              fullPage: true,
-            });
-            await page.locator("#llm-add > summary").click();
-            await page.evaluate(() => {
-              scrollTo(0, 0);
-              document.querySelector(".shell-content").scrollTop = 0;
-            });
-            await page.screenshot({
-              path: path.join(fixtures, `${mode}-${width}-${theme}.png`),
-              fullPage: true,
-            });
-          }
+          await add.click();
+          await form.locator(".llm-key summary").click();
+          await form.locator("[name=api_key]").fill("synthetic-key");
+          await close();
+          await page.locator('[data-llm-open="edit-new"]').click();
+          assert.equal(await rows.count(), 0);
+          assert.equal(await form.locator("[name=api_key]").inputValue(), "");
+          assert.equal(
+            await form.locator("[name=provider_id]").inputValue(),
+            ""
+          );
+          assert.equal(
+            await form.locator("[name=provider_name]").inputValue(),
+            ""
+          );
+          assert.ok(await add.isVisible());
           assert.deepEqual(external, []);
           assert.deepEqual(errors, []);
           passed++;

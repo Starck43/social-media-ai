@@ -37,6 +37,16 @@ class CatalogMetadataError(ValueError):
         super().__init__(reason)
 
 
+def call_health(uses: int | None, failures: int | None) -> str:
+    """Expose a coarse success band without projecting catalog traffic volumes."""
+    if not uses or uses < 0:
+        return "unknown"
+    failed = failures or 0
+    if failed * 20 <= uses:
+        return "good"
+    return "fair" if failed * 5 <= uses else "poor"
+
+
 @dataclass(frozen=True)
 class CatalogModelMetadata:
     """One eligible model, safe for every projection (no key, ref or endpoint).
@@ -72,6 +82,7 @@ class CatalogModelMetadata:
     is_default: bool
     priority: int | None
     reasoning_efforts: str | None = None
+    call_health: str = "unknown"
 
     def safe_dict(self) -> dict[str, Any]:
         """JSON-safe projection: the only shape hashed, cached or serialized."""
@@ -90,6 +101,7 @@ class CatalogModelMetadata:
             "max_output_tokens": self.max_output_tokens,
             "context_window_tokens": self.context_window_tokens,
             "reasoning_efforts": self.reasoning_efforts,
+            "call_health": self.call_health,
             "default_temperature": self.default_temperature,
             "pricing_state": self.pricing_state,
             "input_price": None if self.input_price is None else str(self.input_price),

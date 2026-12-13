@@ -1,4 +1,4 @@
-/* Keep implicit Enter on numeric fields distinct from the adjacent model probe, and filter connector cards. */
+/* Adapt the settings menu and filter connector cards. */
 (() => {
   const menu = document.querySelector(".settings-menu");
   if (menu) {
@@ -8,24 +8,6 @@
     };
     syncMenu();
     desktop.addEventListener("change", syncMenu);
-  }
-
-  const form = document.getElementById("agent-settings");
-  if (form) {
-    form.addEventListener("keydown", (event) => {
-      if (
-        event.key !== "Enter" ||
-        event.isComposing ||
-        !(event.target instanceof HTMLInputElement) ||
-        event.target.type !== "number"
-      ) {
-        return;
-      }
-      const save = form.querySelector("[data-agent-save]");
-      if (!save || save.disabled) return;
-      event.preventDefault();
-      form.requestSubmit(save);
-    });
   }
 
   const grid = document.querySelector('[data-p12-connectors="workspace-connectors"]');

@@ -8,9 +8,7 @@
 {% block page_heading %}Настройки{% endblock %}
 {% block extra_head %}
 {{ super() }}
-{% if tab == 'models' %}<link rel="stylesheet" href="{{ static_v('css/model-picker.css') }}">
-<script defer src="{{ static_v('js/model-picker.js') }}"></script>
-<link rel="stylesheet" href="{{ static_v('css/settings-llm.css') }}"><script defer src="{{ static_v('js/settings-llm.js') }}"></script>{% endif %}
+{% if tab == 'models' %}<link rel="stylesheet" href="{{ static_v('css/settings-llm.css') }}"><script defer src="{{ static_v('js/settings-llm.js') }}"></script>{% endif %}
 {% if tab == 'sources' %}<link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}"><script defer src="{{ static_v('js/sources-dialog.js') }}"></script>{% endif %}
 <link rel="stylesheet" href="{{ static_v('css/settings.css') }}">
 <script defer src="{{ static_v('js/settings.js') }}"></script>
@@ -37,10 +35,12 @@
             </details>
         </aside>
         <div class="settings-body">
+            {% if tab != 'models' %}
             <header class="settings-heading">
                 <h2>{{ section_labels[tab] }}</h2>
-                {% if tab != 'models' %}<p class="ui-muted">{{ section_hints[tab] }}</p>{% endif %}
+                <p class="ui-muted">{{ section_hints[tab] }}</p>
             </header>
+            {% endif %}
             {% if tab == 'models' %}
                 {% include 'web/_settings_llm.html' %}
             {% elif tab == 'account' %}

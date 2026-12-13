@@ -604,6 +604,15 @@ def _chat_model_context(request: Request, policy: dict, options: list[dict] | No
     }
 
 
+def chat_return_target(conversation: str, embedded: str) -> str:
+    from urllib.parse import urlencode
+
+    target = "/chat"
+    if isinstance(conversation, str) and conversation.startswith("task:"):
+        target += "?" + urlencode({"conversation": conversation, "embedded": int(embedded == "1")})
+    return target
+
+
 @router.post("/model")
 async def chat_model_update(
     request: Request,
@@ -614,14 +623,9 @@ async def chat_model_update(
 ):
     """Change the workspace chat model from the composer picker.
 
-    The choice is workspace-wide (the same field the settings page edits), so
-    it needs the same manage permission rather than merely chat access.
+    Changing a workspace-wide choice requires workspace management permission.
     """
-    from urllib.parse import urlencode
-
-    target = "/chat"
-    if isinstance(conversation, str) and conversation.startswith("task:"):
-        target += "?" + urlencode({"conversation": conversation, "embedded": int(embedded == "1")})
+    target = chat_return_target(conversation, embedded)
     tenant_id = getattr(request.state, "tenant_id", None)
     perms = getattr(request.state, "web_perms", None)
     can_manage = getattr(perms, "can_manage_workspace", None)
@@ -1077,6 +1081,7 @@ async def chat_send(
 
 def _page_token(request, kind, anchor, session_id=None):
     from itsdangerous import URLSafeSerializer
+
     from app.core.config import settings
 
     serializer = URLSafeSerializer(

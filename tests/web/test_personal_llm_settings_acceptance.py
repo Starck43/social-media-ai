@@ -375,7 +375,9 @@ async def test_default_is_personal_and_chat_selection_has_an_independent_numeric
     assert rows[models[0].name]["default"] is True and rows[models[0].name]["selected"] is False
     assert rows[models[1].name]["selected"] is True and rows[models[1].name]["default"] is False
     page = await case.clients[owner.id].get("/settings?tab=agent")
-    assert f'name="agent_model_id" value="{models[1].id}"' in page.text
+    assert 'name="agent_model_id"' not in page.text
+    assert "data-llm-catalog" in page.text
+    assert [row for row in ModelRows(page.text).rows if row["selected"]] == [rows[models[1].name]]
 
 
 async def test_revoked_active_session_cannot_write_personal_catalog(catalog_case):

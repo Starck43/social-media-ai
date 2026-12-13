@@ -65,33 +65,39 @@ const checks=[]; const check=(ok,name)=>{if(!ok)throw Error(name);checks.push(na
 const rows=[...document.querySelectorAll('.llm-model-entry')];
 check(rows.length===2,'two catalog models rendered');
 check([...document.styleSheets].some(sheet=>sheet.href?.includes('/static/css/settings-llm.css')),'settings model stylesheet loaded');
-const first=rows[0], local=first.querySelector('form input[name=mode][value=local]')?.form;
-check(!!local,'local probe form exists');
+const first=rows[0], drawer=document.querySelector('.llm-drawer');
+document.querySelector('[data-llm-open="test-21"]').click();
+const details=drawer.querySelector('#llm-test-31');
+check(drawer.open && !details.open,'drawer opens with tests collapsed');
+details.querySelector('summary').click();
+const local=details.querySelector('input[name=mode][value=local]').form;
 check(local.querySelector('input[name=_csrf]')?.value==='fixture-csrf','local probe carries CSRF');
 check(local.querySelector('input[name=model_id]')?.value==='31','local probe binds selected model');
-check(first.querySelector('.llm-health-success strong')?.textContent==='67%' &&
- first.querySelector('.llm-health-failure strong')?.textContent==='33%' &&
- first.querySelector('.llm-health-pill')?.title.includes('Успешно: 4, с ошибкой: 2') &&
- rows[1].querySelector('.llm-health-empty')?.textContent.trim()==='Пока нет вызовов',
- 'percentage capsule and empty state visible');
-check(first.textContent.includes('Ограничение квоты из fixture'),'current provider warning visible');
-const realDetails=first.querySelector('details.llm-real-probe');
-check(!!realDetails,'real probe is tucked behind compact disclosure');
-const real=realDetails.querySelector('form');
-check(real.querySelector('input[name=consent][value=yes]') && !real.querySelector('input[name=consent]').checked,'real probe requires deliberate consent');
+check(first.querySelector('.llm-health-label b')?.textContent==='66,7%' &&
+ first.querySelector('.llm-health')?.title.includes('Успешно 4 из 6') &&
+ rows[1].querySelector('.llm-idle')?.textContent.trim()==='Нет вызовов',
+ 'percentage and empty state present');
+check(details.textContent.includes('Ограничение квоты из fixture'),'current provider warning visible');
+const real=details.querySelector('input[name=mode][value=real]').form;
+const warning=document.querySelector('.llm-confirm');
+check(!warning.open && !real.querySelector('[name=consent]'),'no default consent');
 check(real.querySelector('input[name=tenant_id]')?.value==='7','real probe binds active workspace');
 const submitted=[];
-for(const form of document.querySelectorAll('form[action="/settings/models/probe"]'))
- form.addEventListener('submit',e=>{e.preventDefault();submitted.push(new FormData(form).get('mode'))});
+document.addEventListener('submit',e=>{
+ if(!e.defaultPrevented)submitted.push(new FormData(e.target,e.submitter));
+ e.preventDefault();
+});
 check(submitted.length===0,'page load sends no test requests');
 local.querySelector('button').click();
-check(submitted.length===1 && submitted[0]==='local','local check runs only after click');
-realDetails.querySelector('summary').click();
-check(realDetails.open,'real-test disclosure opens on request');
-real.querySelector('input[name=consent]').checked=true;
+check(submitted.length===1 && submitted[0].get('mode')==='local','local check runs only after click');
 real.querySelector('button').click();
-check(submitted.length===2 && submitted[1]==='real','consented real check submits only after click');
-check(new FormData(real).get('consent')==='yes','real probe carries explicit consent');
+check(warning.open && submitted.length===1,'real test asks for confirmation');
+warning.querySelector('[data-llm-cancel]').click();
+check(submitted.length===1 && !warning.open,'cancel sends no request');
+real.querySelector('button').click();
+warning.querySelector('[name=consent]').click();
+check(submitted.length===2 && submitted[1].get('mode')==='real','confirmed real check submits once');
+check(submitted[1].get('consent')==='yes','real probe carries explicit consent');
 check(document.documentElement.scrollWidth<=innerWidth+1,'settings layout has no horizontal overflow');
 window.__p8t45={result:'PASS '+checks.length+' checks',checks,width:innerWidth};
 } catch(error) { const offenders=[...document.querySelectorAll('body *')].map(el=>({el,box:el.getBoundingClientRect()})).filter(x=>x.box.right>innerWidth+1).slice(0,8).map(x=>({tag:x.el.tagName,cls:String(x.el.className||''),parent:x.el.parentElement?.className,right:Math.round(x.box.right),width:Math.round(x.box.width),wrap:getComputedStyle(x.el).overflowWrap,text:x.el.textContent.slice(0,80)})); window.__p8t45={result:'FAIL '+error.message+' '+JSON.stringify(offenders),checks:[],width:innerWidth}; }"""
@@ -144,7 +150,9 @@ def _fixture_html() -> str:
     html = fixtures["BASE"]["environment"]().get_template("web/settings.html").render(**context)
     html = re.sub(r'<script[^>]+src="https://[^"]+"[^>]*></script>', "", html)
     html = html.replace("http://fixture.test/static/", "/static/")
-    html = html.replace("</body>", "<script>" + _JS + "</script></body>")
+    html = html.replace(
+        "</body>", "<script>document.addEventListener('DOMContentLoaded',()=>{" + _JS + "})</script></body>"
+    )
     return html
 
 

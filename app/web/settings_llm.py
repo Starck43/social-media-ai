@@ -54,7 +54,8 @@ async def settings_llm_context(request: Request) -> dict:
             {key: provider[key] for key in ("id", "name", "uid", "base_url", "has_api_key")}
             for provider in metadata["providers"]
         ],
-        "model_probe_result": probe_result if isinstance(probe_result, dict) else None,
+        "model_probe_result": probe_result,
+        "llm_reopen_test": request.session.pop("llm_reopen_test", False) and bool(probe_result),
         "settings_tenant_id": getattr(request.state, "tenant_id", None),
     }
 
@@ -120,6 +121,7 @@ async def _run_probe(request: Request, *, model_id: str, mode: str, tenant_id: i
         else:
             text = "Реальный запрос не выполнен." if mode == "real" else "Локальная проверка не пройдена."
     hint = result.get("limit_hint")
+    request.session["llm_reopen_test"] = True
     request.session["settings_model_probe_result"] = {
         "model_id": int(model_id),
         "model_name": str(model.name)[:100],
@@ -236,4 +238,32 @@ async def set_default(request: Request):
         add_flash(request, "error", "Не удалось выбрать модель. Проверьте её доступность.")
     else:
         add_flash(request, "success", "Модель по умолчанию изменена")
+    return RedirectResponse(BACK, status_code=303)
+
+
+@router.post("/active")
+async def set_model_active(request: Request):
+    """Use the same owner-locked sparse bundle update as the editor."""
+    try:
+        user_id = _actor_id(request)
+    except PermissionError:
+        return HTMLResponse("Недостаточно прав", status_code=403)
+    form = await request.form()
+    if not ensure_csrf(request, form.get("_csrf")):
+        return HTMLResponse("Недействительный CSRF-токен", status_code=403)
+    try:
+        from app.services.ai.personal_catalog import save_provider_bundle
+
+        provider_id = _optional_id(str(form.get("provider_id", "")))
+        model_id = _optional_id(str(form.get("model_id", "")))
+        if not provider_id or not model_id or form.get("active") not in ("0", "1"):
+            raise ValueError("Invalid activation")
+        changes = {"id": model_id, "is_active": form["active"] == "1"}
+        if not changes["is_active"]:
+            changes["is_default"] = False
+        await save_provider_bundle(user_id=user_id, provider={"id": provider_id}, models=[changes])
+    except (ValueError, PermissionError):
+        add_flash(request, "error", "Не удалось изменить доступность модели")
+    else:
+        add_flash(request, "success", "Модель включена" if changes["is_active"] else "Модель отключена")
     return RedirectResponse(BACK, status_code=303)

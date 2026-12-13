@@ -256,6 +256,7 @@ def test_chat_model_picker_lists_models_with_capability_badges():
             chat_model_choices=[
                 {
                     "id": 10,
+                    "call_health": "good",
                     "efforts": {"low": "Низкая", "high": "Высокая"},
                     "label": "ZRO/deepseek-v4.1-flash",
                     "name": "DeepSeek V4.1 Flash",
@@ -284,6 +285,10 @@ def test_chat_model_picker_lists_models_with_capability_badges():
 
     assert 'action="/chat/model"' in rendered
     assert "data-chat-model-picker" in rendered
+    assert rendered.count('class="chat-model-health"') == 2
+    assert 'data-health="good"' in rendered and 'data-health="unknown"' in rendered
+    assert 'name="parameters_only" value="yes"' in rendered
+    assert 'name="agent_system_prompt"' in rendered
     assert "Поиск моделей…" in rendered
     assert "DeepSeek V4.1 Flash" in rendered and "Text Only" in rendered
     # Each capability renders as its own small badge.
@@ -327,6 +332,7 @@ def test_chat_model_picker_is_read_only_without_manage_permission():
     )
 
     assert "data-chat-model-picker" not in rendered
+    assert 'name="agent_system_prompt"' not in rendered
     assert 'action="/chat/model"' not in rendered
     assert "chat-model-trigger--static" in rendered
 

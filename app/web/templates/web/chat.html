@@ -62,6 +62,10 @@
     {% if not is_embedded %}
     <template x-teleport="#page-actions">
         <div class="chat-header-actions" data-chat-header-actions>
+            {% if can_select_chat_model | default(false) %}
+            <button type="button" class="ui-button ui-button-quiet ui-button-icon" @click="$refs.chatParameters.showModal()"
+                    aria-label="Параметры чата" title="Параметры чата">{{ icon('sliders') }}</button>
+            {% endif %}
             <button type="button" class="ui-button chat-header-button" x-show="messages.length" x-cloak x-on:click="requestConfirmation('clear')">Очистить историю</button>
             <button type="button" class="ui-button ui-button-quiet ui-button-icon chat-panel-tab" x-ref="panelToggle" @click="toggleWorkspacePanel()"
                     aria-controls="chat-workspace-panel" :aria-expanded="panelOpen"
@@ -516,6 +520,31 @@
     </section>
     {% include "web/_chat_workspace.html" %}
     </div>
+    {% if can_select_chat_model | default(false) and not is_embedded %}
+    <dialog class="chat-attachment-dialog" x-ref="chatParameters" aria-labelledby="chat-params-title">
+        <h2 id="chat-params-title">Параметры чата пространства</h2>
+        <form method="post" action="/web/settings/agent" class="grid gap-3 text-sm">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="parameters_only" value="yes">
+            <input type="hidden" name="conversation" :value="conversationParam()">
+            <label>Макс. токенов в ответе
+                <input class="ui-control w-full" type="number" min="64" max="8192" name="agent_max_tokens"
+                       value="{{ tenant.agent_max_tokens if tenant.agent_max_tokens|default(none) is not none else '' }}" placeholder="1024">
+            </label>
+            <label>Температура
+                <input class="ui-control w-full" type="number" min="0" max="2" step="0.1" name="agent_temperature"
+                       value="{{ tenant.agent_temperature if tenant.agent_temperature|default(none) is not none else '' }}" placeholder="0.3">
+            </label>
+            <label>Дополнительный системный промпт
+                <textarea class="ui-control w-full" name="agent_system_prompt" rows="4">{{ tenant.agent_system_prompt|default('', true) }}</textarea>
+            </label>
+            <div class="chat-attachment-dialog-actions">
+                <button type="button" @click="$refs.chatParameters.close()">Отмена</button>
+                <button type="submit" class="ui-button">Сохранить</button>
+            </div>
+        </form>
+    </dialog>
+    {% endif %}
     <dialog class="chat-content-dialog" x-ref="workspaceDialog" aria-labelledby="chat-modal-title"
             @close="workspaceModalClosed()" @click="if ($event.target === $el && ($event.clientX < $el.getBoundingClientRect().left || $event.clientX > $el.getBoundingClientRect().right || $event.clientY < $el.getBoundingClientRect().top || $event.clientY > $el.getBoundingClientRect().bottom)) $el.close()">
         <header class="chat-modal-heading">

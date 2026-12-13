@@ -6,25 +6,27 @@ const assert = require("node:assert/strict");
 const root = path.resolve(__dirname, "..");
 const fixtures = path.resolve(process.argv[2]);
 const vendor = path.resolve(process.argv[3]);
-const modes = process.argv.includes("--models") ? ["agent", "agent-error"] : [
-  "account",
-  "no-workspace",
-  "member-workspace",
-  "member-team",
-  "owner-workspace",
-  "owner-team",
-  "team-empty",
-  "agent",
-  "agent-error",
-  "channels",
-  "channels-empty",
-  "connections",
-  "operator",
-];
+const modes = process.argv.includes("--models")
+  ? ["agent", "agent-error"]
+  : [
+      "account",
+      "no-workspace",
+      "member-workspace",
+      "member-team",
+      "owner-workspace",
+      "owner-team",
+      "team-empty",
+      "agent",
+      "agent-error",
+      "channels",
+      "channels-empty",
+      "connections",
+      "operator",
+    ];
 
 async function choose(root, name, value) {
   const picker = root.locator(
-    `[data-popover-select]:has(input[name="${name}"])`,
+    `[data-popover-select]:has(input[name="${name}"])`
   );
   await picker.locator("[data-popover-trigger]").press("ArrowDown");
   assert.equal(await picker.locator('[data-popover-option=""]').count(), 0);
@@ -32,23 +34,25 @@ async function choose(root, name, value) {
   assert.ok(
     bounds.y >= 0 &&
       bounds.y + bounds.height <= root.page().viewportSize().height,
-    "open selector must fit vertically",
+    "open selector must fit vertically"
   );
   assert.ok(
     bounds.x >= 0 &&
       bounds.x + bounds.width <= root.page().viewportSize().width,
-    "open selector must fit horizontally",
+    "open selector must fit horizontally"
   );
   if ([390, 1440].includes(root.page().viewportSize().width)) {
     const theme = await root
       .page()
       .evaluate(() =>
-        document.documentElement.classList.contains("dark") ? "dark" : "light",
+        document.documentElement.classList.contains("dark") ? "dark" : "light"
       );
     await root.page().screenshot({
       path: path.join(
         fixtures,
-        `select-${name}-${value}-${root.page().viewportSize().width}-${theme}.png`,
+        `select-${name}-${value}-${
+          root.page().viewportSize().width
+        }-${theme}.png`
       ),
     });
   }
@@ -77,7 +81,7 @@ async function main() {
           page.on("pageerror", (e) => errors.push(e.message));
           await context.addInitScript(
             (t) => localStorage.setItem("theme", t),
-            theme,
+            theme
           );
           await page.route("**/*", async (route) => {
             const req = route.request(),
@@ -133,8 +137,7 @@ async function main() {
             await page.goto("http://fixture.test/settings");
             await page.waitForFunction(
               () =>
-                typeof Alpine !== "undefined" &&
-                typeof tailwind !== "undefined",
+                typeof Alpine !== "undefined" && typeof tailwind !== "undefined"
             );
             await page.waitForTimeout(80);
             const content = page.locator("#page-content");
@@ -149,11 +152,13 @@ async function main() {
             assert.equal(await page.locator("h1").count(), 1);
             assert.equal(
               await content.locator('a[href="/admin/"]').count(),
-              mode === "operator" ? 1 : 0,
+              mode === "operator" ? 1 : 0
             );
             assert.equal(await content.locator("select").count(), 0);
             const menu = content.locator(".settings-menu");
-            if (width < 1024) {
+            if (mode === "agent" || mode === "agent-error") {
+              await page.locator(".llm-drawer").waitFor({ state: "visible" });
+            } else if (width < 1024) {
               assert.equal(await menu.getAttribute("open"), null);
               const toggle = menu.locator("summary.settings-menu-trigger");
               await toggle.focus();
@@ -162,7 +167,7 @@ async function main() {
               await page.screenshot({
                 path: path.join(
                   fixtures,
-                  `navigation-${mode}-${width}-${theme}.png`,
+                  `navigation-${mode}-${width}-${theme}.png`
                 ),
               });
               await page.keyboard.press("Enter");
@@ -179,10 +184,10 @@ async function main() {
                 window.syntheticSubmissions.push({
                   action: new URL(
                     button?.getAttribute("formaction") || event.target.action,
-                    location.href,
+                    location.href
                   ).pathname,
                   fields: Object.fromEntries(
-                    new FormData(event.target, button),
+                    new FormData(event.target, button)
                   ),
                 });
               });
@@ -190,13 +195,13 @@ async function main() {
             if (mode === "owner-team") {
               assert.equal(
                 await content.locator('[data-member-id="1"] summary').count(),
-                0,
+                0
               );
               assert.equal(
                 await content
                   .locator('form[action="/app/settings/members/1/role"]')
                   .count(),
-                0,
+                0
               );
               const member = content.locator('[data-member-id="2"]');
               assert.equal(
@@ -206,7 +211,7 @@ async function main() {
                     exact: true,
                   })
                   .isVisible(),
-                false,
+                false
               );
               const summary = member.locator("summary");
               await summary.focus();
@@ -227,7 +232,7 @@ async function main() {
               await page.keyboard.press("Escape");
               assert.equal(
                 await page.evaluate(() => syntheticSubmissions.length),
-                2,
+                2
               );
               await member
                 .getByRole("button", { name: "Отключить доступ", exact: true })
@@ -240,7 +245,7 @@ async function main() {
                   "/app/settings/members/2/role",
                   "/app/settings/members/2/ai",
                   "/app/settings/members/2/disable",
-                ],
+                ]
               );
               assert.equal(posts[0].fields.role, "viewer");
               assert.equal(posts[1].fields.enabled, "0");
@@ -249,7 +254,7 @@ async function main() {
                 await content
                   .locator('form[action="/app/settings/members/1/disable"]')
                   .count(),
-                0,
+                0
               );
               // Lazy dialog opens without issuing an invite, then uses existing independent forms.
               await content.locator("[data-invite-open]").click();
@@ -268,12 +273,12 @@ async function main() {
               assert.equal(
                 (await page.evaluate(() => syntheticSubmissions)).at(-1).fields
                   .role,
-                "editor",
+                "editor"
               );
               assert.equal(
                 (await page.evaluate(() => syntheticSubmissions)).at(-1).fields
                   .days,
-                "30",
+                "30"
               );
               await dialog
                 .getByRole("button", { name: "Отозвать", exact: true })
@@ -281,7 +286,7 @@ async function main() {
               await confirm.locator("[data-confirm-cancel]").click();
               assert.equal(
                 (await page.evaluate(() => syntheticSubmissions)).at(-1).action,
-                "/app/settings/invites",
+                "/app/settings/invites"
               );
               await dialog
                 .getByRole("button", { name: "Отозвать", exact: true })
@@ -289,7 +294,7 @@ async function main() {
               await confirm.locator("[data-confirm-accept]").click();
               assert.equal(
                 (await page.evaluate(() => syntheticSubmissions)).at(-1).action,
-                "/app/settings/invites/42/revoke",
+                "/app/settings/invites/42/revoke"
               );
               await page.screenshot({
                 path: path.join(fixtures, `invites-${width}-${theme}.png`),
@@ -299,118 +304,76 @@ async function main() {
               await content.locator("[data-invite-open]").click();
               await dialog.locator("[data-issued-invite]").waitFor();
               const previousPosts = await page.evaluate(
-                () => syntheticSubmissions.length,
+                () => syntheticSubmissions.length
               );
               await choose(dialog, "role", "editor");
               await choose(dialog, "days", "1");
               assert.equal(
                 await dialog.locator('input[name="days"]').inputValue(),
-                "1",
+                "1"
               );
               assert.equal(
                 await page.evaluate(() => syntheticSubmissions.length),
-                previousPosts,
+                previousPosts
               );
               assert.equal(
                 await dialog.locator("#invite-link").inputValue(),
-                "http://fixture.test/app/invite/fake",
+                "http://fixture.test/app/invite/fake"
               );
               await page.screenshot({
                 path: path.join(
                   fixtures,
-                  `invite-issued-${width}-${theme}.png`,
+                  `invite-issued-${width}-${theme}.png`
                 ),
               });
               await dialog.locator("[data-dialog-close]").click();
               await content.locator('[data-member-id="3"] summary').click();
             }
             if (mode === "agent" || mode === "agent-error") {
-              const group = content.locator("[data-model-controls]");
-              const trigger = group.locator(".chat-model-trigger");
-              const probe = group.locator('[aria-controls="ag-test"]');
-              const left = await trigger.boundingBox(), right = await probe.boundingBox();
-              assert.ok(right.x >= left.x + left.width || right.y >= left.y + left.height,
-                "probe must be beside or below the picker");
-              await trigger.focus();
-              await page.keyboard.press("Enter");
-              assert.equal(
-                await page.evaluate(() => syntheticSubmissions.length),
-                0,
-                "opening selector must not submit",
-              );
-              await group.locator('input[type="search"]').press("Enter");
-              assert.equal(await page.evaluate(() => syntheticSubmissions.length), 0);
-              await group.locator('[data-chat-model-option][data-id="32"]').click();
-              assert.equal(
-                await content.locator('input[name="agent_model_id"]').inputValue(),
-                "32",
-              );
+              const drawer = content.locator(".llm-drawer");
+              assert.ok(await drawer.isVisible());
+              assert.equal(await drawer.locator("details[open]").count(), 1);
               assert.ok(
-                (await trigger.boundingBox()).height <= 64,
-                "long selected model must remain compact",
+                await drawer.locator("#llm-test-31 .llm-result").isVisible()
               );
-              await probe.click();
-              const live = content.locator('[name=probe_mode][value=real]');
-              assert.ok(await live.isDisabled());
-              await content.locator('#ag-test [name=consent]').check();
-              assert.ok(await live.isEnabled());
-              await trigger.click();
-              await group.locator('[data-chat-model-option][data-id="31"]').click();
-              assert.ok(await live.isDisabled());
-              await trigger.click();
-              await group.locator('[data-chat-model-option][data-id="32"]').click();
-              await content.locator('[name=probe_mode][value=local]').click();
-              let posts = await page.evaluate(() => syntheticSubmissions);
-              assert.equal(posts[0].action, "/web/settings/agent/model-probe");
-              assert.equal(posts[0].fields.agent_model_id, "32");
-              await group.locator('[aria-controls="ag-params"]').click();
-              assert.ok(await content.locator("#ag-test").isHidden());
-              await content.locator("#ag-max-tokens").fill("2048");
-              await content.locator("#ag-max-tokens").press("Enter");
-              posts = await page.evaluate(() => syntheticSubmissions);
-              assert.equal(posts[1].action, "/web/settings/agent");
-              assert.equal(posts[1].fields.agent_max_tokens, "2048");
-              await content.locator("#ag-max-tokens").fill("1");
-              await content.locator("[data-agent-save]").click();
               assert.equal(
-                await page.evaluate(() => syntheticSubmissions.length),
-                2,
-                "native validation must be retained",
+                await drawer.locator(".llm-result.llm-warning").count(),
+                mode === "agent-error" ? 1 : 0
               );
-              await content.locator("#ag-max-tokens").fill("2048");
-              await content.locator("#ag-prompt").press("Enter");
-              assert.equal(
-                await page.evaluate(() => syntheticSubmissions.length),
-                2,
-                "textarea Enter must not submit",
-              );
+              assert.equal(await content.locator("#agent-settings").count(), 0);
+              await page.keyboard.press("Escape");
+              await drawer.waitFor({ state: "hidden" });
+              await content.locator('[data-llm-open="test-21"]').click();
+              assert.equal(await drawer.locator("details[open]").count(), 0);
+              await page.keyboard.press("Escape");
+              await drawer.waitFor({ state: "hidden" });
             }
             if (mode === "channels") {
               const form = content.locator(
-                'form[action="/app/settings/channels/12"]',
+                'form[action="/app/settings/channels/12"]'
               );
               await form
                 .getByRole("button", { name: "Сохранить", exact: true })
                 .click();
               assert.equal(
                 (await page.evaluate(() => syntheticSubmissions))[0].action,
-                "/app/settings/channels/12",
+                "/app/settings/channels/12"
               );
             }
             if (mode === "owner-workspace") {
               if (width === 1440) {
                 const account = page.locator(
-                  ".shell-sidebar .shell-account-trigger",
+                  ".shell-sidebar .shell-account-trigger"
                 );
                 await account.click();
                 assert.equal(
                   await account.getAttribute("aria-expanded"),
-                  "true",
+                  "true"
                 );
                 await page.locator("#page-heading").click();
                 assert.equal(
                   await account.getAttribute("aria-expanded"),
-                  "false",
+                  "false"
                 );
                 const themeMenu = page.locator(".shell-sidebar .shell-theme");
                 await themeMenu.locator("[data-popover-trigger]").click();
@@ -421,28 +384,28 @@ async function main() {
                   await themeMenu
                     .locator("[data-popover-trigger]")
                     .getAttribute("aria-expanded"),
-                  "false",
+                  "false"
                 );
               }
               assert.equal(
                 await content.locator(".settings-plans summary").count(),
-                0,
+                0
               );
               assert.equal(
                 await content.locator(".settings-plans table").isVisible(),
-                true,
+                true
               );
             }
             assert.equal(
               await page.evaluate(
-                () => document.documentElement.scrollWidth <= innerWidth,
+                () => document.documentElement.scrollWidth <= innerWidth
               ),
               true,
-              "page overflow",
+              "page overflow"
             );
             const outliers = await content
               .locator(
-                'button:visible, select:visible, input:not([type="hidden"]):visible, summary:visible',
+                'button:visible, select:visible, input:not([type="hidden"]):visible, summary:visible'
               )
               .evaluateAll((els) =>
                 els
@@ -450,18 +413,18 @@ async function main() {
                     const r = el.getBoundingClientRect();
                     return r.width && (r.right > innerWidth + 1 || r.left < -1);
                   })
-                  .map((el) => el.outerHTML.slice(0, 120)),
+                  .map((el) => el.outerHTML.slice(0, 120))
               );
             assert.deepEqual(
               outliers,
               [],
-              "controls must stay inside viewport",
+              "controls must stay inside viewport"
             );
             assert.deepEqual(errors, []);
             assert.deepEqual(
               external,
               [],
-              "all network requests must remain synthetic",
+              "all network requests must remain synthetic"
             );
             if ([390, 1440].includes(width)) {
               await page.locator("#page-content").evaluate((el) => {
@@ -477,7 +440,7 @@ async function main() {
               await page.screenshot({
                 path: path.join(
                   fixtures,
-                  `${mode}-bottom-${width}-${theme}.png`,
+                  `${mode}-bottom-${width}-${theme}.png`
                 ),
               });
             }
@@ -498,15 +461,15 @@ async function main() {
     await browser.close();
     fs.writeFileSync(
       path.join(fixtures, "settings-layout-report.json"),
-      JSON.stringify(report, null, 2),
+      JSON.stringify(report, null, 2)
     );
   }
   console.log(
     JSON.stringify(
       { passed: report.cases.length, failures: report.failures },
       null,
-      2,
-    ),
+      2
+    )
   );
   if (report.failures.length) process.exitCode = 1;
 }

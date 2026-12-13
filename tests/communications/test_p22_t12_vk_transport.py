@@ -40,6 +40,8 @@ def provider(monkeypatch):
         assert request.method == "POST" and request.url.scheme == "https" and not request.url.query
         assert data.pop("access_token") == "only-this-token" and data.pop("v") == "5.199"
         calls.append((method, data))
+        if hook := responses.pop("after_" + method, None):
+            await hook()
         if method == "messages.getHistory" and data.get("peer_id") == "91" and "error" not in responses[method]:
             return httpx.Response(200, json={"response": {"count": 0, "items": []}})
         response = responses[method]
@@ -221,3 +223,52 @@ async def test_settings_checks_owner_consent_and_denial(provider):
             assert "/settings/vk-history/disable" not in disabled.text
         finally:
             await _cleanup(user)
+
+
+@pytest.mark.tenancy
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event", ["denied", "disable_during_probe", "disable_during_read"])
+async def test_personal_renewal_cannot_restore_revoked_access(workspace, provider, event):
+    from app.core.database import async_session_maker
+    from app.models import WorkspaceConnection
+    from app.services.communications.vk_history import vk_history_grant
+    from app.services.communications.vk_personal import disable_history, enable_history, read_personal
+
+    actor = workspace.user.id
+    tenant = workspace.tenants[0].id
+    calls, responses = provider
+
+    async def disable():
+        await disable_history(tenant, actor)
+
+    with workspace.scope():
+        await _login_vk(actor)
+        key = await enable_history(tenant, actor)
+        calls.clear()
+        if event == "disable_during_read":
+            responses["after_messages.getConversations"] = disable
+            async with async_session_maker() as session:
+                grant = vk_history_grant(await session.get(WorkspaceConnection, key))
+                with pytest.raises(VKHistoryUnavailable):
+                    await read_personal(
+                        session,
+                        tenant_id=tenant,
+                        actor_id=actor,
+                        connection_id=key,
+                        grant_id=grant,
+                        start=None,
+                        end=datetime.now(timezone.utc),
+                        limit=1000,
+                    )
+            assert [name for name, _ in calls] == ["users.get", "messages.getConversations"]
+        else:
+            if event == "denied":
+                responses["messages.getHistory"]["error"] = {"error_code": 15}
+            else:
+                responses["after_messages.getHistory"] = disable
+            with pytest.raises(VKHistoryUnavailable):
+                await enable_history(tenant, actor)
+            assert [name for name, _ in calls] == ["users.get", "messages.getHistory"]
+        async with async_session_maker() as session:
+            row = await session.get(WorkspaceConnection, key)
+            assert row.state == ("reauth" if event == "denied" else "disabled")

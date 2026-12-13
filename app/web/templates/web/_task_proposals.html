@@ -1,0 +1,30 @@
+<section class="ui-card task-hub-panel" aria-labelledby="proposal-title">
+<h2 id="proposal-title">Предложения действий</h2>
+{% if proposals.action %}{% include "web/_task_proposal_detail.html" %}{% endif %}
+<p class="task-hub-note">Показаны до 50 последних предложений за 30 дней в этом пространстве. Одобрение ничего не отправляет.</p>
+{% if proposals.telegram_targets %}
+<details class="mx-5 mb-4">
+<summary>Предложить сообщение в Telegram</summary>
+<form method="post" action="/actions/telegram-message" class="ui-card mb-4">
+<h3>Сообщение в Telegram-канал</h3>
+<p class="ui-muted">Только обычный текст, до 4096 UTF-16 единиц. После создания потребуется проверить адресата и текст, одобрить предложение и отдельно отправить.</p>
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="idempotency_key" value="{{ proposals.proposal_key }}">
+<label for="proposal-channel-trigger">Канал</label>
+{{ work_picker('binding_id', 'proposal-channel', proposals.telegram_targets, proposals.telegram_targets[0][0], 'Канал') }}
+<label class="block mt-3">Текст <textarea name="text" class="ui-control w-full" rows="4" maxlength="4096" required></textarea></label>
+<button class="ui-control mt-3">Создать предложение — без отправки</button>
+</form>
+</details>
+{% endif %}
+<ul class="task-hub-rows">
+{% for item in proposals.actions %}
+    <li class="task-hub-row">
+        <a class="task-hub-title" href="{{ list_url }}&amp;proposal_id={{ item.id }}#proposal-title">#{{ item.id }} · {{ item.capability }}</a>
+        <span class="task-hub-meta">{{ item.status.label }} · {{ item.created_at|human_dt }}</span>
+    </li>
+{% else %}
+    <li class="task-hub-note">Нет предложений за последние 30 дней.</li>
+{% endfor %}
+</ul>
+</section>

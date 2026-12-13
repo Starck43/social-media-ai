@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from app.models import AgentAction
 from app.services.actions.telegram_message import CAPABILITY, OutcomePersistenceError
 
-from .deps import ensure_csrf, render
+from .deps import ensure_csrf, perms_can
 
 router = APIRouter(prefix="/actions")
 
@@ -23,16 +23,50 @@ def _denied(status=403):
     return JSONResponse({"ok": False}, status_code=status, headers={"Cache-Control": "no-store"})
 
 
+def _bookmark(request, action_id=None):
+    if not (perms_can(request, "agenttask", "view") and perms_can(request, "plannertask", "view")):
+        return _denied()
+    target = "/tasks?filter=decisions"
+    if action_id is not None:
+        target += f"&proposal_id={action_id}"
+    return RedirectResponse(target, status_code=303, headers={"Cache-Control": "no-store"})
+
+
 @router.get("")
 @router.get("/")
 async def actions_list(request: Request):
     if not _allowed(request, "view"):
         return _denied()
-    rows = await AgentAction.objects.get_recent_actions(hours=24 * 30, limit=50)
+    return _bookmark(request)
+
+
+async def _visible_proposal(action_id):
+    if not 0 < action_id <= 2**31 - 1:
+        return None
+    return await AgentAction.objects.get(id=action_id)
+
+
+async def task_proposals(request, proposal_id):
+    """The task filter is also available to readers without proposal access."""
+    if not _allowed(request, "view"):
+        return _denied() if proposal_id is not None else None
+    row = None
+    if proposal_id is not None:
+        row = await _visible_proposal(proposal_id)
+        if row is None:
+            return _denied(404)
     targets = await AgentAction.objects.telegram_message_targets() if _allowed(request, "update") else []
-    response = render(request, "web/actions.html", actions=rows, telegram_targets=targets, proposal_key=uuid4().hex)
-    response.headers["Cache-Control"] = "no-store"
-    return response
+    telegram_action = row is not None and row.capability == CAPABILITY and row.dry_run is False
+    return {
+        "actions": await AgentAction.objects.get_recent_actions(hours=24 * 30, limit=50),
+        "telegram_targets": [(t["id"], f"#{t['id']} · {t['chat_id']}") for t in targets],
+        "proposal_key": uuid4().hex,
+        "action": row,
+        "review_hash": AgentAction.objects.fingerprint(row) if row is not None else None,
+        "telegram_action": telegram_action,
+        "telegram_available": telegram_action
+        and any(t["id"] == (row.payload or {}).get("binding_id") for t in targets),
+    }
 
 
 @router.post("/telegram-message")
@@ -62,22 +96,9 @@ async def telegram_proposal(
 async def action_detail(request: Request, action_id: int):
     if not _allowed(request, "view"):
         return _denied()
-    row = await AgentAction.objects.get(id=action_id)
-    if row is None:
+    if await _visible_proposal(action_id) is None:
         return _denied(404)
-    targets = await AgentAction.objects.telegram_message_targets() if _allowed(request, "update") else []
-    telegram_action = row.capability == CAPABILITY and row.dry_run is False
-    available = telegram_action and any(t["id"] == (row.payload or {}).get("binding_id") for t in targets)
-    response = render(
-        request,
-        "web/action_detail.html",
-        action=row,
-        review_hash=AgentAction.objects.fingerprint(row),
-        telegram_action=telegram_action,
-        telegram_available=available,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return response
+    return _bookmark(request, action_id)
 
 
 @router.post("/{action_id}/{decision}")

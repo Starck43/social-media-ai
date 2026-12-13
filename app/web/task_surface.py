@@ -184,6 +184,7 @@ async def task_hub(
     status: Literal["all", "open", "todo", "in_progress", "done", "cancelled"] = "open",
     priority: Literal["", "low", "medium", "high", "critical"] = "",
     filter: list[str] | None = Query(None),
+    proposal_id: int | None = Query(None, gt=0, le=2**31 - 1),
     boundary: Literal["local_only", "company", "cloud"] = "cloud",
 ):
     """One list over the canonical task."""
@@ -193,6 +194,10 @@ async def task_hub(
     from app.tasks.cron import resolve_tz
 
     active_filters = [item.strip() for item in (filter or []) if isinstance(item, str) and item.strip()]
+    if proposal_id is not None and (
+        "decisions" not in active_filters or len(request.query_params.getlist("proposal_id")) != 1
+    ):
+        raise HTTPException(422, "Invalid proposal selection")
     list_kwargs: dict = {
         "scope": scope,
         "before_id": before_id,
@@ -208,6 +213,13 @@ async def task_hub(
         raise HTTPException(403, "Tasks unavailable") from None
     except ValueError:
         raise HTTPException(422, "Invalid task query") from None
+    proposals = None
+    if "decisions" in active_filters:
+        from app.web.actions import task_proposals
+
+        proposals = await task_proposals(request, proposal_id)
+        if isinstance(proposals, JSONResponse):
+            return proposals
     decisions = await hub.pending_decisions(perms=getattr(request.state, "web_perms", None))
     tracker = {}
     if (
@@ -230,11 +242,14 @@ async def task_hub(
         active_filters=page.get("filters", active_filters),
         boundary=boundary,
         decisions=decisions,
+        proposals=proposals,
         can_create=has_permission(get_current_user(), "plannertask", ActionType.CREATE),
         can_assist=await _can_assist(),
         run_key=uuid4().hex,
     )
-    if tracker:
+    if proposals:
+        response.headers["Cache-Control"] = "no-store"
+    elif tracker:
         response.headers["Cache-Control"] = "private, no-store"
     return response
 

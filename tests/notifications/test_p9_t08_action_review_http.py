@@ -24,7 +24,7 @@ async def test_review_requires_csrf_reviewed_hash_and_current_workspace(personal
         transport=ASGITransport(app=app), base_url="https://testserver.invalid", follow_redirects=False
     ) as client:
         client.cookies.set("session", session_cookie(w.users[0], w.tenants[0].id), domain="testserver.invalid")
-        detail = await client.get(f"/actions/{row.id}")
+        detail = await client.get(f"/actions/{row.id}", follow_redirects=True)
         assert detail.status_code == 200 and "reviewed" in detail.text
         csrf = app.state.csrf_manager.generate_token()
         assert (

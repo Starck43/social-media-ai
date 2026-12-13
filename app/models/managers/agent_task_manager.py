@@ -310,6 +310,19 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                 await session.rollback()
                 raise
 
+    @staticmethod
+    async def _release_sources(session: "AsyncSession", task: "AgentTask") -> None:
+        """Keep owned lanes out of the all-active fallback after removing their owner."""
+        from sqlalchemy import update
+
+        from app.models import Source
+
+        await session.execute(
+            update(Source)
+            .where(Source.tenant_id == task.tenant_id, Source.owner_task_id == task.id)
+            .values(owner_task_id=None, is_active=False)
+        )
+
     @require_permission("agenttask", ActionType.DELETE)
     @with_db_session
     async def delete_by_id(self, instance_id: int, session: "AsyncSession") -> bool:
@@ -326,6 +339,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         from app.services.planner.legacy_migration import compatibility_writer
 
         await compatibility_writer.delete_agent(session, current)
+        await self._release_sources(session, current)
         return await super().delete_by_id(instance_id, session=session)
 
     @require_permission("agenttask", ActionType.DELETE)
@@ -378,6 +392,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         for task in matching:
             await job_manager.delete_pending_for_task(session, tenant_id=task.tenant_id, task_id=task.id)
             await compatibility_writer.delete_agent(session, task)
+            await self._release_sources(session, task)
             await session.delete(task)
         await session.flush()
         return len(matching)

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -57,9 +57,13 @@ class SourceDeleteBlocked:
     active_tasks: tuple[TaskRef, ...] = ()
     last_source_tasks: tuple[TaskRef, ...] = ()
 
+    in_task_plan: bool = False
+
     @property
     def reason(self) -> str:
         """Stable API reason, with active readers taking precedence."""
+        if self.in_task_plan:
+            return "source_in_task_plan"
         return "source_in_active_task" if self.active_tasks else "source_is_last_task_source"
 
     @property
@@ -86,6 +90,35 @@ class SourceDeletion:
     source_id: int
     name: str
     paused_tasks: tuple[TaskRef, ...] = ()
+
+
+async def plan_source_ids(session: AsyncSession, tenant_id: int, source_ids: list[int]) -> set[int]:
+    """Protect current plans, pinned schedules and unfinished runs. Never expose private task IDs."""
+    from app.models.planner import TaskPlanBinding, TaskPlanRevision, TaskRun, TaskTrigger
+
+    binding = TaskPlanBinding
+
+    def references(model, *conditions):
+        return (
+            select(model.task_id)
+            .where(
+                model.tenant_id == binding.tenant_id,
+                model.task_id == binding.task_id,
+                *conditions,
+            )
+            .exists()
+        )
+
+    query = select(binding.source_id).where(
+        binding.tenant_id == tenant_id,
+        binding.source_id.in_(source_ids),
+        or_(
+            ~references(TaskPlanRevision, TaskPlanRevision.revision > binding.revision),
+            references(TaskTrigger, TaskTrigger.revision == binding.revision),
+            references(TaskRun, TaskRun.revision == binding.revision, TaskRun.status.in_(("pending", "running"))),
+        ),
+    )
+    return set(await session.scalars(query))
 
 
 async def delete_source(
@@ -199,6 +232,9 @@ async def delete_source(
             active_tasks=tuple(active),
             last_source_tasks=tuple(last_source),
         )
+
+    if await plan_source_ids(session, tenant_id, [source_id]):
+        return SourceDeleteBlocked(source_id=source_id, name=source.name, in_task_plan=True)
 
     name = source.name
     # The row goes; `sources.analytics` and the m2m rows are `passive_deletes`,

@@ -9,7 +9,7 @@ from cli._tenant import run_as_workspace_member
 
 app = typer.Typer(
     name="sources",
-    help="Manage workspace content sources: list, search, add, enable, disable",
+    help="Manage workspace content sources: list, search, add, enable, disable, delete",
 )
 console = Console()
 
@@ -105,3 +105,16 @@ def disable_cmd(source_id: int = typer.Argument(..., min=1)):
     from app.agent.toolset import sources as tool
 
     _run(lambda: tool.source_disable(source_id), required_permission="collection.source.update")
+
+
+@app.command("delete")
+def delete_cmd(
+    source_id: int = typer.Argument(..., min=1),
+    confirm: bool = typer.Option(False, "--confirm", help="Permanently delete the source and its analytics"),
+):
+    """Delete an unused workspace source and its analytics. To stop collection, use disable."""
+    from app.agent.toolset import sources as tool
+
+    if not confirm:
+        raise typer.BadParameter("Pass --confirm to permanently delete the source and its analytics")
+    _run(lambda: tool.source_delete(source_id), required_permission="collection.source.delete")

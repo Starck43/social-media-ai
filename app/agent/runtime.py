@@ -337,6 +337,8 @@ def _done_line(name: str, result: Any, body: str) -> str:
         if result.get("error"):
             return _work_task_error_line(name, result)
         return _work_task_done_line(name, result)
+    if name == "source_delete" and isinstance(result, dict) and result.get("status") == "deleted":
+        return f"Источник №{result['source_id']} и его аналитика удалены"
     status = result.get("status") if isinstance(result, dict) else None
     if isinstance(status, str) and status:
         labels = {
@@ -501,6 +503,7 @@ def _human_confirmation(name: str, args: dict) -> str:
             f"{_SOURCE_TYPE_LABELS.get(str(a.get('source_type')).lower(), a.get('source_type') or '?')}, "
             f"@{a.get('external_id')}"
         ),
+        "source_delete": lambda a: f"безвозвратно удалить источник №{a.get('source_id')} и его аналитику",
         "source_disable": lambda a: f"отключить источник №{a.get('source_id')}",
         "task_add": lambda a: (
             f"создать задачу «{a.get('name')}»: {_JOB_TYPE_LABELS.get(a.get('job_type'), a.get('job_type'))}, "

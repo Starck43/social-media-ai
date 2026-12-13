@@ -177,11 +177,11 @@ async def test_workspace_tick_does_not_enqueue_or_advance_foreign_due_tasks(clie
     tenant_id = other_tenant_id = None
     now = datetime.now(timezone.utc)
 
-    async def due_prune(target_id):
+    async def due_event(target_id):
         with tenant_scope(target_id), service_permission_scope("agenttask", "create"):
             return await AgentTask.objects.create(
                 name=_name("scope-task"),
-                job_type="prune",
+                job_type="planner.events.daily",
                 cron_expr=CRON,
                 payload={},
                 is_active=True,
@@ -194,8 +194,8 @@ async def test_workspace_tick_does_not_enqueue_or_advance_foreign_due_tasks(clie
         async with await _client() as other_client:
             other, other_tenant_id = await _register_workspace(other_client, "TzForeign", "Europe/Moscow")
         assert tenant_id != other_tenant_id
-        own_task = await due_prune(tenant_id)
-        foreign_task = await due_prune(other_tenant_id)
+        own_task = await due_event(tenant_id)
+        foreign_task = await due_event(other_tenant_id)
         foreign_before = (foreign_task.next_run_at, foreign_task.last_run_at, foreign_task.last_status)
 
         with tenant_scope(tenant_id), permission_scope(None):

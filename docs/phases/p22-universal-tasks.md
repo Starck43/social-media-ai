@@ -104,3 +104,5 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 72. [P22-T72 — Automatic chat reasoning levels](../audit/p22/p22-t72.md) — **DONE 2026-12-13**. Discover supported levels when adding a model and preserve manual corrections.
 
 73. [P22-T73 — Import model metadata](../audit/p22/p22-t73.md) — **DONE 2026-12-13**. One catalog read for limits, capabilities, reasoning and representable rates on creation.
+
+74. [P22-T74 — Visible reasoning levels](../audit/p22/p22-t74.md) — **DONE 2026-12-13**. Choose effort directly in the chat composer.

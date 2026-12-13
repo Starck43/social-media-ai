@@ -57,7 +57,6 @@ Business modules P13–P19 ([adapted TZ and review](docs/product/BUSINESS_MODULE
 ### Priority P3
 
 - [P22-T13](docs/tasks/p22-t13.md) Jira issue adapter and Slack task context — **TODO** · unassigned · `codex resume 01a1fb41-51c9-76a1-8771-93536f57a54b` · `P3` · `C4`
-- [P22-T74](docs/tasks/p22-t74.md) Visible chat model efforts — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a26c68-160e-7193-84fc-1659e2bde8ce) · `P2` · `C1`
 
 ## Deferred by explicit owner decision
 

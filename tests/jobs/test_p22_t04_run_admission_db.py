@@ -650,7 +650,8 @@ async def test_imap_partial_read_only_skips_operational_failure(
         assert completed.result == {"code": "reauth_required"}
         from app.services.workspace.task_hub import run_status
 
-        status = await run_status(task.id, receipt.run_id)
+        with workspace.scope():
+            status = await run_status(task.id, receipt.run_id)
         assert status["outcome"]["auth_url"].endswith("#conn-ws-email")
         provider.assert_called_once()
 

@@ -490,15 +490,23 @@ async def test_disk_folder_missing_or_revoked_secret_requires_reauthorization(wo
         assert await execution_plan_service.get_reference(refused_task.id) is None
 
         live_task = await task_service.create(CreateTask(title="Live disk reauth task"))
+        other_id, other_pin = await _disk_connection(workspace, provider="mailru_cloud", root="disk:/docs")
         live_payload = _disk_plan_payload(
             [
+                {
+                    "name": "unaffected",
+                    "capability": "mailru_cloud.folders.list",
+                    "resource_id": other_id,
+                    "path": "/docs",
+                    "workspace_account": other_pin,
+                },
                 {
                     "name": "folder",
                     "capability": "yandex_disk.folders.list",
                     "resource_id": live_id,
                     "path": "/work",
                     "workspace_account": live_pin,
-                }
+                },
             ],
             max_items=10,
         )

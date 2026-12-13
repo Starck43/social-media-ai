@@ -253,6 +253,8 @@ async def editor_options():
         "scenario_descriptions": {},
         "scenario_task_types": {},
         "scenario_defaults": {},
+        "crm_connections": [],
+        "has_crm_connection": False,
         "can_create_scenario": False,
     }
     if not all(_allowed("plannertask", action) for action in (ActionType.VIEW, ActionType.UPDATE)):
@@ -288,10 +290,14 @@ async def editor_options():
             scenario_descriptions = {str(row.id): (row.description or "").strip() for row in rows}
             scenario_task_types = {str(row.id): (getattr(row, "task_type", None) or "social") for row in rows}
             scenario_defaults = {str(row.id): _scenario_collection_defaults(row.content_types) for row in rows}
+    connections = await connection_options()
+    crm_connections = [conn for conn in connections if conn.get("is_crm")]
     return {
         "platforms": PLATFORMS,
         "source_types": PLATFORM_SOURCE_TYPES,
-        "connections": await connection_options(),
+        "connections": connections,
+        "crm_connections": crm_connections,
+        "has_crm_connection": any(conn.get("ready") for conn in crm_connections),
         "sources": sources,
         "scenarios": scenarios,
         "scenario_descriptions": scenario_descriptions,
@@ -304,6 +310,7 @@ async def editor_options():
 
 async def connection_options():
     from app.integrations.catalog import PROVIDERS
+    from app.integrations.catalog.crm_gate import CRM_PROVIDERS
     from app.models import WorkspaceConnection
 
     async with async_session_maker() as session:
@@ -318,9 +325,12 @@ async def connection_options():
         return [
             {
                 "id": row.id,
+                "provider_id": row.provider_id,
                 "platform": PROVIDERS[row.provider_id].platform,
-                "label": PROVIDERS[row.provider_id].label,
+                "label": row.label or PROVIDERS[row.provider_id].label,
+                "account_key": row.account_key,
                 "ready": row.state == "verified",
+                "is_crm": row.provider_id in CRM_PROVIDERS,
             }
             for row in rows
             if row.provider_id in PROVIDERS
@@ -875,6 +885,8 @@ async def editor_plan(session, identity, form):
         return await web_plan(session, identity, form)
     if form.get("task_type") == "mail":
         return await mail_plan(session, identity, form)
+    if form.get("task_type") == "crm":
+        return await crm_plan(session, identity, form)
     return await social_plan(session, identity, form)
 
 
@@ -1006,6 +1018,46 @@ def _decode_editor_plan(stored) -> dict:
             "web_result_hint": analysis.result_hint or "",
             **schedule_values,
         }
+    if [step.operation for step in steps] == ["crm.read"]:
+        crm_step = steps[0]
+        crm_params = parse_step_parameters("crm.read", crm_step.parameters)
+        crm_binding_ids = [str(binding.resource_id) for binding in plan.bindings]
+        expected = parse_execution_plan(
+            json.dumps(
+                {
+                    "bindings": [binding.model_dump(mode="json") for binding in plan.bindings],
+                    "steps": [
+                        {
+                            "name": crm_step.name,
+                            "operation": "crm.read",
+                            "bindings": list(crm_step.bindings),
+                            "parameters": dict(crm_step.parameters or {}),
+                            "on_failure": crm_step.on_failure,
+                            **({"scenario_id": crm_step.scenario_id} if crm_step.scenario_id is not None else {}),
+                        }
+                    ],
+                    "trigger": plan.trigger.model_dump(mode="json"),
+                    "dry_run": plan.dry_run,
+                }
+            )
+        )
+        if plan != expected or not crm_binding_ids:
+            raise ValueError("unsupported_editor_plan")
+        values = {
+            "task_type": "crm",
+            "crm_connection_ids": crm_binding_ids,
+            "crm_entity_kind": crm_params.entity_kind,
+            "crm_dedup_key": crm_params.dedup_key,
+            "crm_destination": crm_params.destination,
+            "crm_dry_run": "yes" if crm_params.dry_run else "no",
+            "crm_max_items": str(crm_params.max_items),
+            "crm_watermark": crm_params.watermark or "",
+            **schedule_values,
+        }
+        if crm_step.scenario_id is not None:
+            values["scenario_id"] = crm_step.scenario_id
+            values["crm_scenario_id"] = str(crm_step.scenario_id)
+        return values
     if [step.operation for step in steps] in (
         ["messages.read_connected", "messages.group_by_sender"],
         ["messages.read_connected", "messages.group_by_sender", "messages.triage"],
@@ -1349,6 +1401,158 @@ async def mail_plan(session, identity, form):
     if paid_triage_approved:
         plan_payload["pay_with_own_account"] = True
     return plan_payload, [{"name": "Переписка из всех подключённых аккаунтов"}]
+
+
+_CRM_ENTITY_CAPABILITY = {
+    "contact": "bitrix24.contacts.list",
+    "deal": "bitrix24.deals.list",
+    "external_task": "bitrix24.external_tasks.list",
+}
+
+
+async def crm_plan(session, identity, form):
+    """Build a connector-gated ``crm.read`` execution plan from editor form & optional CRM scenario."""
+    from app.integrations.catalog import CATALOG_VERSION
+    from app.integrations.catalog.crm_gate import CRM_PROVIDERS
+    from app.integrations.task_resource_pins import WorkspaceConnectionPin
+    from app.models import WorkspaceConnection
+    from app.services.task_parameters import crm_parameters_from_scenario
+
+    rows = list(
+        await session.scalars(
+            select(WorkspaceConnection)
+            .where(
+                WorkspaceConnection.tenant_id == identity[0],
+                WorkspaceConnection.owner_user_id == identity[1],
+                WorkspaceConnection.provider_id.in_(CRM_PROVIDERS),
+                WorkspaceConnection.is_active.is_(True),
+                WorkspaceConnection.state == "verified",
+                WorkspaceConnection.schema_version == CATALOG_VERSION,
+            )
+            .order_by(WorkspaceConnection.id)
+        )
+    )
+    if not rows:
+        raise ExecutionPlanError("crm_connector_required")
+
+    rows_by_id = {row.id: row for row in rows}
+    raw_selected = (
+        form.getlist("crm_connection_ids") if hasattr(form, "getlist") else (form.get("crm_connection_ids") or [])
+    )
+    if isinstance(raw_selected, str):
+        raw_selected = [raw_selected] if raw_selected.strip() else []
+    selected_ids: list[int] = []
+    for item in raw_selected:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        if not text.isdigit() or int(text) not in rows_by_id:
+            raise ExecutionPlanError("select_resource")
+        cid = int(text)
+        if cid not in selected_ids:
+            selected_ids.append(cid)
+    if not selected_ids:
+        if len(rows) == 1:
+            selected_ids = [rows[0].id]
+        else:
+            raise ExecutionPlanError("select_resource")
+    selected = [rows_by_id[cid] for cid in selected_ids]
+
+    raw_scenario = (
+        str(form.get("crm_scenario_id", "") or "").strip()
+        if "crm_scenario_id" in form
+        else str(form.get("scenario_id", "") or "").strip()
+    )
+    scenario = None
+    if raw_scenario:
+        if not raw_scenario.isdigit() or int(raw_scenario) <= 0:
+            raise ExecutionPlanError("invalid_scenario_binding")
+        scenario = await session.scalar(
+            select(AgentScenario).where(
+                AgentScenario.id == int(raw_scenario),
+                AgentScenario.tenant_id == identity[0],
+                AgentScenario.is_active.is_(True),
+            )
+        )
+        if scenario is None or getattr(scenario, "task_type", None) != "crm":
+            raise ExecutionPlanError("invalid_scenario_binding")
+
+    overrides: dict = {}
+    if str(form.get("crm_entity_kind", "") or "").strip():
+        overrides["entity_kind"] = str(form.get("crm_entity_kind")).strip()
+    if str(form.get("crm_dedup_key", "") or "").strip():
+        overrides["dedup_key"] = str(form.get("crm_dedup_key")).strip()
+    if str(form.get("crm_destination", "") or "").strip():
+        overrides["destination"] = str(form.get("crm_destination")).strip()
+    raw_max = str(form.get("crm_max_items", "") or "").strip()
+    if raw_max:
+        if not raw_max.isdigit():
+            raise ExecutionPlanError("invalid_step_parameters")
+        overrides["max_items"] = int(raw_max)
+    raw_watermark = str(form.get("crm_watermark", "") or "").strip()
+    if raw_watermark:
+        overrides["watermark"] = raw_watermark
+
+    if "crm_dry_run" in form or str(form.get("crm_dry_run_present", "") or "").strip():
+        raw_dry = str(form.get("crm_dry_run", "") or "").strip().lower()
+        overrides["dry_run"] = raw_dry in {"1", "true", "yes", "on"}
+
+    if scenario is not None:
+        crm_params = crm_parameters_from_scenario(
+            scenario,
+            connection_id=selected[0].id,
+            overrides=overrides or None,
+        )
+    else:
+        raw_params = {
+            "connection": selected[0].id,
+            "entity_kind": overrides.get("entity_kind", "contact"),
+            "dedup_key": overrides.get("dedup_key", "email"),
+            "destination": overrides.get(
+                "destination", "contact_core" if overrides.get("entity_kind", "contact") == "contact" else "preview"
+            ),
+            "dry_run": overrides.get("dry_run", True),
+            "max_items": overrides.get("max_items", 200),
+        }
+        if "watermark" in overrides:
+            raw_params["watermark"] = overrides["watermark"]
+        crm_params = parse_step_parameters("crm.read", raw_params)
+
+    capability_id = _CRM_ENTITY_CAPABILITY.get(crm_params.entity_kind)
+    if capability_id is None:
+        raise ExecutionPlanError("invalid_step_parameters")
+
+    bindings = []
+    binding_names = []
+    for idx, row in enumerate(selected, start=1):
+        bname = "crm" if idx == 1 else f"crm_{idx}"
+        binding_names.append(bname)
+        pin = WorkspaceConnectionPin.from_connection(row)
+        bindings.append(
+            {
+                "name": bname,
+                "capability": capability_id,
+                "resource_id": row.id,
+                "credential_pin": asdict(pin),
+            }
+        )
+
+    step_payload: dict = {
+        "name": "crm_read",
+        "operation": "crm.read",
+        "bindings": binding_names,
+        "parameters": crm_params.model_dump(mode="json"),
+        "on_failure": "continue_partial" if len(selected) > 1 else "stop",
+    }
+    if scenario is not None:
+        step_payload["scenario_id"] = scenario.id
+
+    plan_payload = {
+        "bindings": bindings,
+        "steps": [step_payload],
+        "trigger": editor_trigger(form),
+    }
+    return plan_payload, [{"name": row.label or row.account_key} for row in selected]
 
 
 async def discovery_plan(session, identity, form):

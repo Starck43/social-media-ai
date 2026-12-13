@@ -106,6 +106,7 @@ async def save_existing(request, task_id):
             "collaborator_ids",
             "collection_content_types",
             "collection_engagement_types",
+            "crm_connection_ids",
         ),
     )
     intent = form.get("intent", "save")

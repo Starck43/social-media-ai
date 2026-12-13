@@ -107,6 +107,15 @@
                 <span class="task-editor-choice-desc">Чтение публичных страниц и анализ по выбранному сценарию с источниками.</span>
             </span>
         </label>
+        {% if automation.get('has_crm_connection') or task_type == 'crm' %}
+        <label class="task-editor-choice task-editor-choice-card" data-crm-task-choice>
+            <input type="radio" name="task_type" value="crm" {% if task_type == "crm" %}checked{% endif %}>
+            <span class="task-editor-choice-body">
+                <span class="task-editor-choice-title">Работа с CRM</span>
+                <span class="task-editor-choice-desc">Чтение контактов, сделок и задач из подключённой CRM с пробным предпросмотром и дедупликацией.</span>
+            </span>
+        </label>
+        {% endif %}
     </div>
     <footer class="task-editor-footer task-editor-footer--split">
         {% if human_fields %}{{ back_step("main") }}{% else %}<span></span>{% endif %}
@@ -234,6 +243,78 @@
         <button class="ui-button ui-button-primary" type="submit" name="intent" value="publish">Сохранить</button>
     </footer>
 </section>
+
+{% if automation.get('has_crm_connection') or task_type == 'crm' %}
+{% set raw_crm_ids = values.getlist('crm_connection_ids') if values.getlist is defined else (values.get('crm_connection_ids') or []) %}
+{% if raw_crm_ids is string %}{% set raw_crm_ids = [raw_crm_ids] if raw_crm_ids else [] %}{% endif %}
+{% set selected_crm_ids = raw_crm_ids | map('string') | list %}
+{% set crm_entity_kind = values.get('crm_entity_kind') or 'contact' %}
+{% set crm_dedup_key = values.get('crm_dedup_key') or 'email' %}
+{% set crm_destination = values.get('crm_destination') or ('contact_core' if crm_entity_kind == 'contact' else 'preview') %}
+{% set crm_dry_run_val = values.get('crm_dry_run') %}
+{% set crm_dry_run_checked = (crm_dry_run_val is none) or (crm_dry_run_val|string|lower not in ['no', 'false', '0']) %}
+{% set crm_scenario_selected = values.get('crm_scenario_id') or (current_scenario_id if (automation.get('scenario_task_types') or {}).get(current_scenario_id) == 'crm' else '') %}
+<section data-task-step="crm" class="task-editor-step">
+    {{ step_header("Настройка задачи CRM", "Выберите подключение Битрикс24 и параметры чтения. Первый запуск по умолчанию пробный — без записи в контактное ядро.") }}
+    <fieldset class="task-editor-clean-fieldset">
+        <legend class="task-editor-label">Подключения CRM</legend>
+        <ul class="task-editor-source-list">
+            {% for connection in automation.get('crm_connections', []) %}
+            {% if connection.ready %}
+            <li>
+                <label class="task-editor-choice">
+                    <input type="checkbox" name="crm_connection_ids" value="{{ connection.id }}" {% if (connection.id|string in selected_crm_ids) or (not selected_crm_ids and loop.first) %}checked{% endif %}>
+                    <span>{{ connection.label }}</span>
+                </label>
+            </li>
+            {% endif %}
+            {% endfor %}
+        </ul>
+    </fieldset>
+    <label class="task-editor-label">CRM-сценарий (опционально)
+        <select class="ui-control task-editor-input" name="crm_scenario_id">
+            <option value="">Без сценария (только параметры ниже)</option>
+            {% for id, name in automation.get('scenarios', []) %}
+            {% if (automation.get('scenario_task_types') or {}).get(id|string) == 'crm' %}
+            <option value="{{ id }}" {% if crm_scenario_selected|string == id|string %}selected{% endif %}>{{ name }}</option>
+            {% endif %}
+            {% endfor %}
+        </select>
+    </label>
+    <label class="task-editor-label">Сущность CRM
+        <select class="ui-control task-editor-input" name="crm_entity_kind">
+            <option value="contact" {% if crm_entity_kind == 'contact' %}selected{% endif %}>Контакты</option>
+            <option value="deal" {% if crm_entity_kind == 'deal' %}selected{% endif %}>Сделки</option>
+            <option value="external_task" {% if crm_entity_kind == 'external_task' %}selected{% endif %}>Задачи CRM</option>
+        </select>
+    </label>
+    <label class="task-editor-label">Назначение
+        <select class="ui-control task-editor-input" name="crm_destination">
+            <option value="contact_core" {% if crm_destination == 'contact_core' %}selected{% endif %}>Контактное ядро (с дедупликацией и шифрованием ПДн)</option>
+            <option value="preview" {% if crm_destination == 'preview' %}selected{% endif %}>Только предпросмотр</option>
+        </select>
+    </label>
+    <label class="task-editor-label">Ключ дедупликации
+        <select class="ui-control task-editor-input" name="crm_dedup_key">
+            <option value="email" {% if crm_dedup_key == 'email' %}selected{% endif %}>Email</option>
+            <option value="phone" {% if crm_dedup_key == 'phone' %}selected{% endif %}>Телефон</option>
+            <option value="external_id" {% if crm_dedup_key == 'external_id' %}selected{% endif %}>Внешний ID в CRM</option>
+        </select>
+    </label>
+    <label class="task-editor-label">Максимум записей за запуск
+        <input class="ui-control task-editor-input" type="number" name="crm_max_items" min="1" max="1000" value="{{ values.get('crm_max_items') or '200' }}">
+    </label>
+    <input type="hidden" name="crm_dry_run_present" value="1">
+    <label class="task-editor-choice">
+        <input type="checkbox" name="crm_dry_run" value="yes" {% if crm_dry_run_checked %}checked{% endif %}>
+        <span>Пробный запуск (показать, что будет создано и какие дубликаты найдены, ничего не записывать в контактное ядро)</span>
+    </label>
+    <footer class="task-editor-footer task-editor-footer--split">
+        {{ back_step("type") }}
+        {{ next_step("schedule") }}
+    </footer>
+</section>
+{% endif %}
 
 <section data-task-step="platform" class="task-editor-step">
     {{ step_header("Где искать публикации?", "Выберите одну или несколько платформ, из которых задача будет собирать данные.") }}

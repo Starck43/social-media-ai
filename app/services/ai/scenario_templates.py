@@ -209,6 +209,36 @@ TEMPLATES: dict[str, dict[str, Any]] = {
         ),
         "sort_order": 310,
     },
+    "crm_contacts_to_core": {
+        "name": "Контакты из CRM в контактное ядро",
+        "description": (
+            "Читает контакты из подключённой CRM, убирает дубликаты и готовит их для контактного ядра. "
+            "Первый запуск — пробный: показывает, что будет создано, и ничего не записывает до подтверждения."
+        ),
+        "task_type": "crm",
+        "thinking_effort": "low",
+        "include_media": False,
+        "content_types": ["text"],
+        "analysis_types": [],
+        "prompt_variables": ["source_name", "date_range", "payload_instruction"],
+        "scope": {
+            "crm": {
+                "entity_kind": "contact",
+                "dedup_key": "email",
+                "destination": "contact_core",
+                "dry_run": True,
+                "max_items": 200,
+            },
+            "pii": {"fields": "mapping_only", "birthdate": "encrypted", "custom_fields": "allowlist"},
+        },
+        "base_prompt": (
+            "Ты помогаешь перенести контакты из CRM в контактное ядро. "
+            "Сопоставь только поля из заданного соответствия, "
+            "не выводи персональные данные за его пределами, отметь найденные дубликаты по ключу сопоставления "
+            "и опиши, что будет создано или обновлено. При пробном запуске ничего не записывай."
+        ),
+        "sort_order": 400,
+    },
 }
 
 

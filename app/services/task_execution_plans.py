@@ -532,6 +532,25 @@ async def _validate_resources(session, identity, plan):
         identity, "digestrun", ActionType.CREATE
     ):
         raise ExecutionPlanError("sink_unavailable")
+    bindings_by_name = {binding.name: binding for binding in plan.bindings}
+    for step in plan.steps:
+        if step.operation == "crm.read":
+            from app.integrations.bitrix24.crm_read import READ_OPERATIONS
+
+            crm_params = parse_step_parameters("crm.read", step.parameters)
+            step_bindings = [bindings_by_name[name] for name in step.bindings if name in bindings_by_name]
+            bound_ids = {b.resource_id for b in step_bindings if b.selection().kind == ResourceKind.CRM}
+            if crm_params.connection not in bound_ids:
+                raise ExecutionPlanError("invalid_step_parameters")
+            for b in step_bindings:
+                op_name = b.capability[len("bitrix24.") :] if b.capability.startswith("bitrix24.") else ""
+                spec = READ_OPERATIONS.get(op_name)
+                if spec is None or spec.kind != crm_params.entity_kind:
+                    raise ExecutionPlanError("invalid_step_parameters")
+            if crm_params.destination == "contact_core":
+                needed = ActionType.VIEW if (crm_params.dry_run or plan.dry_run) else ActionType.CREATE
+                if not _permits(identity, "contact", needed):
+                    raise ExecutionPlanError("sink_unavailable")
     for step in plan.steps:
         if step.operation == "messages.read_connected":
             from app.services.task_run_correspondence import account_scope

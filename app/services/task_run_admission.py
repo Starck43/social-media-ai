@@ -541,6 +541,20 @@ class TaskRunService:
                 }
             )
             items.extend(triage["items"])
+        has_crm = any(
+            isinstance(ref, dict) and ref.get("kind") in {"crm_summary", "crm_connection_result"}
+            for refs in (run.result or {}).get("artifacts", {}).values()
+            if isinstance(refs, list)
+            for ref in refs
+        )
+        if has_crm:
+            from app.services.task_run_crm import visible_crm_results
+
+            crm = await visible_crm_results(session, run, identity)
+            payload["crm"] = crm
+            if crm["summary"] is not None:
+                items.append(crm["summary"])
+            items.extend(crm["connections"])
         return payload
 
     @with_db_session

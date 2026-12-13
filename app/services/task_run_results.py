@@ -54,9 +54,13 @@ async def visible_artifacts(session, run, identity):
                     continue
                 result.append(dict(ref))
                 continue
-            if ref["kind"] in {"message_group", "triage_summary", "triage_thread"} or not set(
-                ref.get("source_ids") or ()
-            ).issubset(allowed):
+            if ref["kind"] in {
+                "message_group",
+                "triage_summary",
+                "triage_thread",
+                "crm_summary",
+                "crm_connection_result",
+            } or not set(ref.get("source_ids") or ()).issubset(allowed):
                 continue
             kind = ref["kind"]
             if kind == "digest":

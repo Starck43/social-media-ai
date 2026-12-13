@@ -16,7 +16,7 @@
         const draftBar = form.closest(".task-editor")?.querySelector("[data-draft-bar]");
         const draftEndpoint = form.dataset.draftEndpoint || "";
         const draftStorageKey = `task-wizard-draft:${form.dataset.taskId || "new"}`;
-        const WIZARD_STEPS = new Set(["type", "web", "mail", "platform", "sources", "period", "scenario", "schedule"]);
+        const WIZARD_STEPS = new Set(["type", "web", "mail", "crm", "platform", "sources", "period", "scenario", "schedule"]);
         const DRAFT_FIELDS = [
             "web_mode", "web_query", "web_urls", "web_max_results", "web_fetch_top_n",
             "web_max_bytes", "web_timeout_seconds", "web_save_evidence",
@@ -181,6 +181,13 @@
                     { id: "mail", label: "Почта и переписка" },
                 ];
             }
+            if (type === "crm") {
+                return [
+                    { id: "type", label: "Тип задачи" },
+                    { id: "crm", label: "CRM" },
+                    { id: "schedule", label: "Расписание" },
+                ];
+            }
             return [
                 { id: "type", label: "Тип задачи" },
                 { id: "platform", label: "Платформа" },
@@ -324,7 +331,7 @@
                 if (endInput) endInput.disabled = windowType !== "fixed";
             }
             const save = form.querySelector("[data-task-save]");
-            if (save) save.value = ["social", "mail", "web"].includes(value("task_type")) ? "publish" : "save";
+            if (save) save.value = ["social", "mail", "web", "crm"].includes(value("task_type")) ? "publish" : "save";
             const schedule = form.querySelector("[data-schedule-fields]");
             if (!schedule) return;
             const legacyTime = schedule.querySelector("[data-schedule-time]");
@@ -343,7 +350,7 @@
                 socialOnlyOpt.hidden = !isSocialTask;
                 socialOnlyOpt.disabled = !isSocialTask;
             }
-            const isWeb = value("task_type") === "web";
+            const isWeb = value("task_type") === "web" || value("task_type") === "crm";
             for (const box of form.querySelectorAll("[data-digest-field], [data-digest-note]")) box.hidden = isWeb;
             const digestInput = field("digest_period");
             if (digestInput && isWeb) digestInput.value = "no";
@@ -376,6 +383,7 @@
             if (value("task_type") === "social" && selectedPlatforms().length) details.push("Мониторинг соцсетей");
             if (value("task_type") === "web") details.push("Веб-исследование");
             if (value("task_type") === "mail") details.push("Почта и переписка");
+            if (value("task_type") === "crm") details.push("Работа с CRM");
             summary.textContent = details.join(" · ");
             summary.hidden = !details.length;
             if (mainHint) mainHint.hidden = active !== "main";
@@ -478,7 +486,7 @@
             if (button.hasAttribute("data-task-next") && !validateSelection()) return;
             let target = button.dataset.taskGo;
             if (active === "type" && button.hasAttribute("data-task-next")) {
-                target = {manual: "main", mail: "mail", web: "web", social: "platform"}[value("task_type")] || "main";
+                target = {manual: "main", mail: "mail", web: "web", crm: "crm", social: "platform"}[value("task_type")] || "main";
             }
             if (active === "type" && target === "main" && !form.querySelector("#create-title") && form.dataset.taskReturnCard) {
                 window.location.assign(form.dataset.taskReturnCard);
@@ -489,6 +497,9 @@
             }
             if (active === "schedule" && value("task_type") === "web" && !button.hasAttribute("data-task-next")) {
                 target = "web";
+            }
+            if (active === "schedule" && value("task_type") === "crm" && !button.hasAttribute("data-task-next")) {
+                target = "crm";
             }
             if (active === "review" && !button.hasAttribute("data-task-next") && button.classList.contains("task-editor-back")) {
                 target = value("task_type") === "mail" ? "mail" : "schedule";

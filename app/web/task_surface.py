@@ -483,6 +483,7 @@ async def task_hub_edit(
             "platforms",
             "collection_content_types",
             "collection_engagement_types",
+            "crm_connection_ids",
         ),
     )
     from app.core.database import async_session_maker
@@ -1043,6 +1044,7 @@ async def task_automation_draft(request: Request, task_id: int = Path(gt=0)):
             "platforms",
             "collection_content_types",
             "collection_engagement_types",
+            "crm_connection_ids",
         ),
     )
     task, _ = await _editor_target(load_editor_task(task_id))
@@ -1082,6 +1084,7 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
             "platforms",
             "collection_content_types",
             "collection_engagement_types",
+            "crm_connection_ids",
         ),
     )
     task, _ = await _editor_target(load_editor_task(task_id))
@@ -1538,9 +1541,14 @@ async def _render_create(
             task_type=(
                 "web"
                 if scenario_task_type in {"documents", "general"}
-                else "mail" if scenario_task_type == "mail" else "social"
+                else (
+                    "crm"
+                    if scenario_task_type == "crm" and options.get("has_crm_connection")
+                    else "mail" if scenario_task_type == "mail" else "social"
+                )
             ),
             web_scenario_id=str(scenario_id) if scenario_task_type in {"documents", "general"} else "",
+            crm_scenario_id=str(scenario_id) if scenario_task_type == "crm" else "",
         )
         prefilled_scenario_id = scenario_id
     if form is None and task is None and not context:
@@ -1633,6 +1641,7 @@ async def task_quick_create_post(
             "collaborator_ids",
             "collection_content_types",
             "collection_engagement_types",
+            "crm_connection_ids",
         ),
     )
     from app.core.database import async_session_maker
@@ -1696,7 +1705,7 @@ async def task_quick_create_post(
             boundary=boundary,
             thread_id=thread_id,
         )
-        if intent in {"preview", "publish"} and form.get("task_type") in {"social", "mail", "web"}:
+        if intent in {"preview", "publish"} and form.get("task_type") in {"social", "mail", "web", "crm"}:
             async with async_session_maker() as session, session.begin():
                 task = await hub.create_task(**creation, session=session)
                 if collaborator_ids:
@@ -1771,6 +1780,8 @@ def _editor_error_step(error, form) -> str:
         return "web"
     if code == "mail_connection_required" or (form and form.get("task_type") == "mail"):
         return "mail"
+    if code in {"crm_connector_required", "crm_read_not_released"} or (form and form.get("task_type") == "crm"):
+        return "crm"
     if code in {
         "select_resource",
         "resource_unavailable",
@@ -1802,6 +1813,8 @@ def _editor_error(error, *, fallback="Проверьте заполненные 
             "Для поиска по городу оставьте источники пустыми " "или включите дополнительный поиск."
         ),
         "mail_connection_required": "Подключите почту или мессенджер в настройках и вернитесь к задаче.",
+        "crm_connector_required": "Подключите и подтвердите CRM (Битрикс24) в настройках, чтобы создать CRM-задачу.",
+        "crm_read_not_released": "Чтение данных из CRM отключено в текущей конфигурации развёртывания.",
         "username_source_missing": "Добавьте указанный username в источники или поручите подключение агенту.",
         "invalid_editor_draft": "Слишком много данных для передачи агенту. Сократите запрос.",
         "select_resource": "Выберите хотя бы один источник.",

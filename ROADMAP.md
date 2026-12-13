@@ -220,4 +220,4 @@ P12-T12 residual slices, P2-T09 production verification) are not duplicated here
   `external_task.transition.v1` has `handler=None`, so a live write must resolve
   its scope through the read capability or add a handler. Resume at the owner's
   R3-live portal gate · [audit](docs/audit/p22/p22-t75-r3-mock.md) ·
-  [card](docs/tasks/p22-t75.md)
+  [card](docs/archive/tasks/p22-t75.md)

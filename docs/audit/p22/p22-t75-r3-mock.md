@@ -1,6 +1,6 @@
 # P22-T75 R3-mock — fixture-only CRM task transitions
 
-2026-12-13 · [Draft PR #598](https://github.com/Starck43/social-media-ai/pull/598) · [evidence comment](https://github.com/Starck43/social-media-ai/pull/598#issuecomment-7678641941) · [card](../../tasks/p22-t75.md) · task row stays `IN_PROGRESS` (R3-live is the owner's gate)
+2026-12-13 · [PR #598](https://github.com/Starck43/social-media-ai/pull/598) merged `a7c71139` · [evidence comment](https://github.com/Starck43/social-media-ai/pull/598#issuecomment-7678641941) · [card](../../archive/tasks/p22-t75.md) · task row removed; R3-live is the owner's gate
 
 **Verdict: ACCEPTED** at `ac2cc2908194910b517d51cd4419a9da1d662670` (base `19435085`, 7 paths, +699/−1). Local audit, native project environment; reviewer model `opencode/deepseek-v4.1-flash-free`, no child route.
 

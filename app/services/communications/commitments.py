@@ -58,6 +58,7 @@ from app.services.communications.followups import (
     STATUS_SNOOZED,
     adjust_for_quiet_hours,
     detect_imprecise_date,
+    followup_evidence_url,
 )
 from app.services.communications.inbox import CHANNEL_BADGES, require_message_permission, vk_inbox_visibility
 from app.services.communications.triage import (
@@ -315,7 +316,7 @@ def build_commitment_proposal(
     elif source_kind == "document":
         citation_href = f"/web/documents/manage/{source_id}?boundary={boundary}"
     elif source_kind == "followup_snippet":
-        citation_href = f"/web/followups?boundary={boundary}"
+        citation_href = followup_evidence_url(boundary, source_id)
     else:
         citation_href = None
 
@@ -542,11 +543,9 @@ class CommitmentService:
             ):
                 raise CommitmentPermissionDenied("source_snippet_denied")
             snippet = await session.scalar(
-                select(KnowledgeSnippet).where(
-                    KnowledgeSnippet.tenant_id == tenant_id,
-                    KnowledgeSnippet.id == source_id,
-                    KnowledgeSnippet.context_type == "followup",
-                )
+                KnowledgeSnippet.objects.visible(boundary, context_type="followup", id=source_id)
+                .filter(tenant_id=tenant_id)
+                .to_select()
             )
             if snippet is None:
                 raise CommitmentSourceUnavailable("source_snippet_unavailable")
@@ -1542,17 +1541,16 @@ class CommitmentService:
                 refusal_reason = "Нет прав на просмотр исходной записи."
             elif _positive_int(source_id):
                 snippet = await session.scalar(
-                    select(KnowledgeSnippet).where(
-                        KnowledgeSnippet.tenant_id == tenant_id,
-                        KnowledgeSnippet.id == source_id,
-                    )
+                    KnowledgeSnippet.objects.visible(boundary, context_type="followup", id=source_id)
+                    .filter(tenant_id=tenant_id)
+                    .to_select()
                 )
                 if snippet is None:
                     citation_status = "source_unavailable"
                     unavailable_reason = "Исходная запись удалена или недоступна."
                 else:
                     citation_status = "available"
-                    citation_href = f"/web/followups?boundary={snippet.data_boundary}"
+                    citation_href = followup_evidence_url(snippet.data_boundary, snippet.id)
             else:
                 citation_status = "source_unavailable"
                 unavailable_reason = "Исходная запись недоступна."

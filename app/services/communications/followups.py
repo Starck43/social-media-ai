@@ -46,6 +46,14 @@ IMPRECISE_PATTERNS = [
 ]
 
 
+def followup_evidence_url(boundary: str, snippet_id: int | str) -> str:
+    """Target the existing evidence heading. Only a visible row has this anchor."""
+    if boundary not in ("cloud", "company", "local_only"):
+        boundary = "cloud"
+    anchor = f"#evidence-followup-{snippet_id}" if str(snippet_id).isdecimal() else ""
+    return f"/knowledge/followups?boundary={boundary}{anchor}"
+
+
 def detect_imprecise_date(text: str) -> bool:
     """Check if the commitment or due date text contains ambiguous/relative phrasing."""
     lower = text.lower()

@@ -319,7 +319,7 @@ def test_communications_jinja_template_strict_rendering():
 
     rendered = template.render(**context)
     assert 'data-p12-communications="communications-outbox"' in rendered
-    assert "Переписка" in rendered
+    assert "Входящие" in rendered
     assert "Stored test evidence" in rendered
     assert 'data-evidence-context-type="communication"' in rendered
     assert "Маршрут верифицирован" not in rendered

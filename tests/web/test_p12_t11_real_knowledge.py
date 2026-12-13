@@ -30,8 +30,13 @@ from app.services.knowledge.retrieval import assemble_llm_citations_context, sea
 from app.services.knowledge.workspace import resolve_context
 
 pytestmark = pytest.mark.tenancy
-PAGES = ("knowledge", "documents", "communications", "followups", "cases")
-KINDS = {"knowledge": "knowledge", "communications": "communication", "followups": "followup", "cases": "case"}
+PAGES = ("knowledge", "documents", "communications", "knowledge/followups", "cases")
+KINDS = {
+    "knowledge": "knowledge",
+    "communications": "communication",
+    "knowledge/followups": "followup",
+    "cases": "case",
+}
 CSRF = re.compile(r'name="_csrf" value="([^\"]+)"')
 
 
@@ -363,3 +368,44 @@ async def test_transcript_refresh_cannot_clear_noncloud_guard(actor):
     response = await actor.client.post("/chat", data={"_csrf": token, "text": "No context fields"})
     assert response.status_code == 403
     actor.send.assert_not_awaited()
+
+
+async def test_followup_bookmark_and_evidence_recheck_access(actor):
+    from app.core.database import async_session_maker
+    from app.services.communications.commitments import (
+        CommitmentSourceUnavailable,
+        build_commitment_proposal,
+        commitment_service,
+    )
+    from app.services.workspace.today import TodayRepository
+    from app.web.chat_workspace import build_context_cards
+
+    row = await seed(
+        actor, kind="followup", boundary="company", scope="collection.source.export", title="Historical pledge"
+    )
+    response = await actor.client.get("/web/followups?boundary=company")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/tasks?filter=commitments&boundary=company"
+    tasks = await actor.client.get(response.headers["location"])
+    assert tasks.status_code == 200 and 'href="/knowledge/followups?boundary=company"' in tasks.text
+    assert row.title not in tasks.text
+    url = f"/knowledge/followups?boundary=company#evidence-followup-{row.id}"
+    source = dict(source_kind="followup_snippet", source_id=row.id)
+    assert build_commitment_proposal(**source, boundary="company", commitment_text=row.title)["citation_href"] == url
+    assert row.title not in (await actor.client.get("/knowledge/followups")).text
+    page = await actor.client.get(url)
+    assert row.title in page.text and f'id="evidence-followup-{row.id}"' in page.text
+    with tenant_scope(actor.tenant.id), permission_scope(actor.user, member_grants=workspace_grants("owner")):
+        context = await resolve_context("followup", str(row.id), "company")
+        assert build_context_cards(context)[0]["authoritative_url"] == url
+        assert [item.id for item in await TodayRepository().followups(actor.tenant.id)] == [row.id]
+        async with async_session_maker() as session:
+            load = commitment_service._load_source_for_proposal
+            assert (await load(session, tenant_id=actor.tenant.id, boundary="company", **source))["source_id"] == row.id
+            with pytest.raises(CommitmentSourceUnavailable):
+                await load(session, tenant_id=actor.tenant.id, boundary="cloud", **source)
+    viewer = await WorkspaceRole.objects.get(codename="viewer")
+    await TenantUser.objects.update_by_id(actor.member.id, role_id=viewer.id)
+    assert row.title not in (await actor.client.get(url)).text
+    with tenant_scope(actor.tenant.id), permission_scope(actor.user, member_grants=workspace_grants("viewer")):
+        assert not await TodayRepository().followups(actor.tenant.id)

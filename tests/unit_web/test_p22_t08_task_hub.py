@@ -707,6 +707,7 @@ def _tab_context():
         "active_tab": "hub",
         "perms": NS(can=lambda _resource, _action: True),
         "csrf": "token",
+        "digest_link": None,
     }
 
 

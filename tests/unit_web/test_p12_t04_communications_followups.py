@@ -94,6 +94,7 @@ def _build_base_template_context() -> dict[str, Any]:
         "perms": perms,
         "is_superuser": False,
         "member_level": None,
+        "mobile_nav": [],
         # Mirrors the filter/view keys `communications_page` always passes.
         "triage_category_filter": "",
         "channel_filter": "",

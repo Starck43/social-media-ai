@@ -148,6 +148,8 @@ async def communications_page(
                             selected_thread_triage = None
                 if tab == "contacts_merge":
                     merge_suggestions = await suggest_contact_merges(session, limit=50)
+        except InboxItemUnavailable:
+            raise HTTPException(status_code=404, detail="Thread unavailable") from None
         except (PermissionError, TenantContextError):
             raise HTTPException(status_code=403) from None
         except Exception:  # noqa: BLE001

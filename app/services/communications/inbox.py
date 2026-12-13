@@ -20,8 +20,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
+from app.core.permissions import get_current_user
 from app.models.communications.message import (
     COMMUNICATION_CHANNELS,
     MESSAGE_DIRECTIONS,
@@ -30,6 +31,7 @@ from app.models.communications.message import (
     UnifiedMessage,
 )
 from app.models.contacts.core import Contact
+from app.models.integrations.connection import WorkspaceConnection
 from app.models.managers.contact_manager import ContactUnavailable
 from app.models.managers.unified_message_manager import require_message_permission
 from app.types import ActionType
@@ -129,6 +131,18 @@ def _matches_metadata_query(
     return all(tok in combined for tok in tokens)
 
 
+def _visible_connection(column, tenant_id):
+    """Match Settings for connected history. Local records have no connector."""
+    actor = get_current_user()
+    accounts = select(WorkspaceConnection.id).where(
+        WorkspaceConnection.tenant_id == tenant_id,
+        WorkspaceConnection.owner_user_id == getattr(actor, "id", None),
+        WorkspaceConnection.is_active.is_(True),
+        WorkspaceConnection.state == "verified",
+    )
+    return or_(column.is_(None), column.in_(accounts))
+
+
 async def list_inbox_threads(
     session,
     *,
@@ -160,7 +174,9 @@ async def list_inbox_threads(
     if since is not None and until is not None and since > until:
         raise ValueError("since must not be after until")
 
-    stmt = select(MessageThread).where(MessageThread.tenant_id == tenant_id)
+    stmt = select(MessageThread).where(
+        MessageThread.tenant_id == tenant_id, _visible_connection(MessageThread.connection_id, tenant_id)
+    )
     if channel is not None:
         stmt = stmt.where(MessageThread.channel == channel)
     if contact_id is not None:
@@ -199,7 +215,16 @@ async def list_inbox_threads(
     messages_by_thread: dict[int, list[UnifiedMessage]] = {}
     if need_msg_scan:
         msg_rows = list(
-            (await session.execute(select(UnifiedMessage).where(UnifiedMessage.tenant_id == tenant_id))).scalars().all()
+            (
+                await session.execute(
+                    select(UnifiedMessage).where(
+                        UnifiedMessage.tenant_id == tenant_id,
+                        _visible_connection(UnifiedMessage.connection_id, tenant_id),
+                    )
+                )
+            )
+            .scalars()
+            .all()
         )
         for m in msg_rows:
             if not m.is_hidden and m.thread_id is not None:
@@ -284,6 +309,7 @@ async def get_thread_detail(
             select(MessageThread).where(
                 MessageThread.tenant_id == tenant_id,
                 MessageThread.id == thread_id,
+                _visible_connection(MessageThread.connection_id, tenant_id),
             )
         )
     ).scalar_one_or_none()
@@ -336,6 +362,7 @@ async def get_thread_detail(
                 .where(
                     UnifiedMessage.tenant_id == tenant_id,
                     UnifiedMessage.thread_id == thread_id,
+                    _visible_connection(UnifiedMessage.connection_id, tenant_id),
                 )
                 .order_by(UnifiedMessage.sent_at.asc(), UnifiedMessage.id.asc())
             )
@@ -386,6 +413,7 @@ async def list_contact_messages(
                 .where(
                     UnifiedMessage.tenant_id == tenant_id,
                     UnifiedMessage.contact_id == contact_id,
+                    _visible_connection(UnifiedMessage.connection_id, tenant_id),
                 )
                 .order_by(UnifiedMessage.sent_at.asc(), UnifiedMessage.id.asc())
             )

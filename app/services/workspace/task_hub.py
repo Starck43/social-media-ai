@@ -595,6 +595,10 @@ async def card(task_id, *, perms=None, boundary="cloud"):
     async with async_session_maker() as session, session.begin():
         identity = await task_service.action_actor(session, ActionType.VIEW)
         row = await task_service._task(session, task_id, identity)
+        if row.recurrence_source == "legacy_agent" and not has_permission(
+            get_current_user(), "agenttask", ActionType.VIEW
+        ):
+            raise PermissionError("task_view_denied")
         (item,) = await task_service.project_for_actor([row], session, identity, authoritative=True)
         trigger = await session.scalar(
             select(TaskTrigger)

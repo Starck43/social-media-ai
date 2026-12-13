@@ -202,6 +202,10 @@ def section_of(path: str) -> NavItem | None:
         return SOURCES_SECTION
     if path == "/web/planner" or path.startswith("/web/planner/"):
         return PLANNER_SECTION
+    # Numeric detail IDs belong to the canonical planner. The legacy /edit
+    # and /?task_id= bookmarks still require the scheduling permission.
+    if path.startswith("/web/tasks/") and path.removeprefix("/web/tasks/").isdecimal():
+        return PLANNER_SECTION
     if path == "/web/tasks" or path.startswith("/web/tasks/"):
         return NavItem("agent_tasks", "/web/tasks", "Поручения агенту", required_permission="scheduling.task.view")
     # `/knowledge/files` nests under `/knowledge`, so the deepest match

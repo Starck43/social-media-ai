@@ -506,8 +506,8 @@ async def task_hub_edit(
             expected_version=expected_version,
             scope="occurrence",
             title=title,
-            description=description,
-            priority=priority,
+            **({"description": description} if "description" in form else {}),
+            **({"priority": priority} if "priority" in form else {}),
             **sharing,
         )
         # One transaction: basic fields, deadline, collaborators and the inline

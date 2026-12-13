@@ -1,21 +1,30 @@
 """Run sender grouping on synthetic connector metadata through the canonical API."""
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
+from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.v2 import tasks as api
+from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
+from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.integrations.catalog import CATALOG_VERSION
 from app.jobs.dispatcher import _execute_claimed
 from app.models import Contact, ContactIdentity, WorkspaceConnection
 from app.models.managers.job_manager import JobManager
+from app.models.managers.workspace_connection_manager import workspace_connections
 from app.models.planner.task_run import TaskRun
 from app.schemas.work_tasks import PlanDraft, PlanPublication, ScheduleRequest, WorkTaskCreate
 from app.services.communications.ingest import IngestMessageInput, ingest
 from app.services.task_run_triggers import task_trigger_service
+from app.web.communications import router
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -76,6 +85,29 @@ async def _dispatch(job_id, *, now=None):
     assert (await _execute_claimed(job))["status"] == "done"
 
 
+async def _settings(workspace):
+    rows, _ = await workspace_connections.list_for_actor(tenant_id=workspace.tenants[0].id, actor_id=workspace.user.id)
+    return {row["id"] for row in rows if row["is_active"] and row["state"] == "verified"}
+
+
+async def _open_receipt(ref, *, available=True):
+    app = FastAPI()
+    app.add_middleware(SessionMiddleware, secret_key="local-test-session")
+    app.mount("/static", StaticFiles(directory="app/static"), name="static")
+    app.include_router(router)
+    app.state.csrf_manager = SimpleNamespace(generate_token=lambda: "test-form-token")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://receipt.test") as client:
+        response = await client.get(ref["url"])
+    thread_id = ref["url"].split("thread_id=")[1]
+    if available:
+        assert response.status_code == 200
+        assert f'data-inbox-thread-detail="{thread_id}"' in response.text
+        assert f'data-unified-message="{ref["id"]}"' in response.text
+    else:
+        assert response.status_code == 404
+        assert f'data-unified-message="{ref["id"]}"' not in response.text
+
+
 @pytest.mark.parametrize("selected", [False, True], ids=["all-connected", "explicit"])
 async def test_connected_sender_groups_are_pinned_and_filtered(workspace, selected):
     tenant_id = workspace.tenants[0].id
@@ -87,6 +119,25 @@ async def test_connected_sender_groups_are_pinned_and_filtered(workspace, select
 
     mail, mail_ref = await _ingest_fixture(workspace, "mailru_mail", "email", "sender@example.invalid", contact_id)
     tg, tg_ref = await _ingest_fixture(workspace, "telegram", "telegram", "synthetic-telegram", contact_id)
+    # VK is eligible in the catalog, but there is no VK message channel yet.
+    # Require explicit zero coverage and a missing reader, never a fake refresh.
+    async with async_session_maker() as session, session.begin():
+        vk = WorkspaceConnection(
+            tenant_id=tenant_id,
+            owner_user_id=workspace.user.id,
+            platform="vk",
+            provider_id="vk",
+            auth_method="oauth_token",
+            schema_version=CATALOG_VERSION,
+            label="VK",
+            account_key="synthetic-vk",
+            config={},
+            is_active=True,
+            state="verified",
+        )
+        session.add(vk)
+        await session.flush()
+        vk_id = vk.id
     read = {"name": "read", "operation": "messages.read_connected", "parameters": {"max_items": 1}}
     if selected:
         read.update(account_scope="selected", connection_ids=[mail])
@@ -102,6 +153,8 @@ async def test_connected_sender_groups_are_pinned_and_filtered(workspace, select
         trigger = await api.set_schedule(
             ScheduleRequest(enabled=True, revision=published.revision, expected_version=published.task_version), task.id
         )
+        admitted = await _settings(workspace)
+        assert admitted == {mail, tg, vk_id}
         manual = await api.run_task(task.id, "synthetic-correspondence")
 
     max_id, max_ref = await _ingest_fixture(workspace, "max", "max", "synthetic-max")
@@ -112,7 +165,14 @@ async def test_connected_sender_groups_are_pinned_and_filtered(workspace, select
         assert result["items"] == [
             {"kind": "message_group", "messages": [mail_ref] if selected else [mail_ref, tg_ref]}
         ]
-        assert {source["connection_id"] for source in result["sources"]} == ({mail} if selected else {mail, tg})
+        assert {source["connection_id"] for source in result["sources"]} == ({mail} if selected else {mail, tg, vk_id})
+        if not selected:
+            assert {source["connection_id"] for source in result["sources"]} == admitted
+            assert next(item["count"] for item in result["sources"] if item["connection_id"] == vk_id) == 0
+            with permission_scope(workspace.other_user, member_grants=workspace_grants("viewer")):
+                await _open_receipt(mail_ref, available=False)
+            for reference in result["items"][0]["messages"]:
+                await _open_receipt(reference)
         assert {source["refresh"] for source in result["sources"]} == {"reader_required"}
         assert (await api.run_task(task.id, "synthetic-correspondence")).run_id == manual.run_id
 
@@ -124,6 +184,15 @@ async def test_connected_sender_groups_are_pinned_and_filtered(workspace, select
         assert scheduled is not None
     await _dispatch(scheduled.job_id, now=trigger.next_due_at)
 
+    with workspace.scope():
+        if not selected:
+            refreshed = await api.run_results(scheduled.id)
+            assert (
+                {item["connection_id"] for item in refreshed["sources"]}
+                == await _settings(workspace)
+                == {mail, tg, max_id, vk_id}
+            )
+
     async with async_session_maker() as session, session.begin():
         connection = await session.get(WorkspaceConnection, tg)
         connection.is_active = False
@@ -133,4 +202,10 @@ async def test_connected_sender_groups_are_pinned_and_filtered(workspace, select
         if not selected:
             expected.append({"kind": "message_group", "messages": [max_ref]})
         assert result["items"] == expected
-        assert {source["connection_id"] for source in result["sources"]} == ({mail} if selected else {mail, max_id})
+        assert {source["connection_id"] for source in result["sources"]} == (
+            {mail} if selected else {mail, max_id, vk_id}
+        )
+        if not selected:
+            assert await _settings(workspace) == {mail, max_id, vk_id}
+            await _open_receipt(tg_ref, available=False)
+            await _open_receipt(mail_ref)

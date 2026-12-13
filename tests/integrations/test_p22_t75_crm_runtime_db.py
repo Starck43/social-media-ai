@@ -12,15 +12,17 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.integrations.catalog import CATALOG_VERSION
 from app.jobs.dispatcher import _execute_claimed
-from app.models import AgentScenario
+from app.models import AgentScenario, AgentTask
 from app.models.contacts.core import Contact, ContactIdentity
 from app.models.integrations.connection import WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.managers.job_manager import JobManager
+from app.models.planner import LegacyTaskId
 from app.models.planner.execution_plan import TaskPlanBinding
 from app.models.planner.task_run import TaskRun
 from app.services import task_run_crm
 from app.services.ai.scenario_templates import expand_template
 from app.services.planner.canonical_tasks import CreateTask, task_service
+from app.services.planner.legacy_migration import compatibility_writer, legacy_backfill_service
 from app.services.task_execution_plans import execution_plan_service
 from app.services.task_run_admission import task_run_service
 from app.types import ActionType
@@ -164,6 +166,27 @@ async def test_crm_template_instantiation_dry_run_preview_and_live_import(worksp
             assert binding_row is not None
             assert binding_row.kind == "crm"
             assert binding_row.connection_id == conn_id
+
+        # P22-T12: replay a legacy schedule beside a native CRM plan.
+        before = await execution_plan_service.get_plan(task.id)
+        async with async_session_maker() as session, session.begin():
+            legacy = AgentTask(tenant_id=tenant_id, name="Mixed schedule", job_type="collect", cron_expr="0 8 * * *")
+            session.add(legacy)
+            await session.flush()
+            mirror = await compatibility_writer.agent(session, legacy, owner_user_id=workspace.user.id)
+            run = await legacy_backfill_service.start(session, tenant_id=tenant_id)
+            report = await legacy_backfill_service.process(session, run)
+            assert report["status"] == "completed" and not report["counts"]["unresolved"]
+        async with async_session_maker() as session:
+            alias = (await session.scalars(select(LegacyTaskId).filter_by(tenant_id=tenant_id))).one()
+            assert alias.task_id == mirror.id != task.id
+            bindings = (
+                await session.scalars(select(TaskPlanBinding).filter_by(tenant_id=tenant_id, task_id=task.id))
+            ).all()
+            assert [(b.kind, b.connection_id, b.revision) for b in bindings] == [
+                ("crm", conn_id, published_dry.revision)
+            ]
+        assert await execution_plan_service.get_plan(task.id) == before
 
         admitted = await task_run_service.admit_manual(
             task.id, expected_revision=published_dry.revision, request_key=f"crm-dry-{uuid4().hex[:8]}"

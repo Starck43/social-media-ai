@@ -1637,6 +1637,18 @@ html:has(.task-instructions-layer:modal),
 .task-rev-trigger { cursor: pointer; list-style: none; }
 .task-rev-trigger::-webkit-details-marker { display: none; }
 .task-rev-menu { margin-top: .35rem; }
+.task-rev-reveal {
+    margin-top: .5rem;
+    padding: .15rem .2rem;
+    border: 0;
+    background: none;
+    color: var(--ui-accent);
+    font-size: .8125rem;
+    text-decoration: underline;
+    text-underline-offset: .15rem;
+    cursor: pointer;
+}
+.task-rev-reveal:hover { color: var(--color-text); }
 .task-rev-item {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;

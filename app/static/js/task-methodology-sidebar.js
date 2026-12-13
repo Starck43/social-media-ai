@@ -209,6 +209,7 @@
             if (item.hidden) count++;
         }
         reveal.hidden = !count;
+        reveal.textContent = "Вернуть скрытые версии (" + count + ")";
         if (!save) return;
         try {
             localStorage.setItem(pref, JSON.stringify([...hidden].slice(-50)));

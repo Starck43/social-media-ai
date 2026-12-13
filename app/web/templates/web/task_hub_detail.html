@@ -195,6 +195,7 @@
             {% endif %}
         </div>
         </div>
+
     {% if methodology_panel | default(none) and methodology_panel.drift and methodology_panel.drift.show_banner %}
     <div class="task-drift-banner" role="status" data-scenario-drift-banner>
         <div class="task-drift-banner-body">
@@ -217,7 +218,6 @@
         {% endif %}
     </div>
     {% endif %}
-
 
         {% if form_error | default(false) %}
         <p class="task-editor-error" role="alert">{{ form_error }}</p>
@@ -761,6 +761,9 @@
                                 </label>
                                 {% endfor %}
                             </div>
+                            {% if _automation.get('sources') | length > 6 %}
+                            <button type="button" class="ui-button ui-button-quiet" data-source-more hidden>Показать ещё</button>
+                            {% endif %}
                             {% else %}
                             {% for sid in edit_source_ids %}
                             <input type="hidden" name="source_ids" value="{{ sid }}">

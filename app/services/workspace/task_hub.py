@@ -11,6 +11,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import and_, case, select
+
 from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
@@ -21,7 +23,6 @@ from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.contracts import TaskOut
 from app.tasks.cron import cron_to_human
 from app.types import ActionType
-from sqlalchemy import case, select
 
 PAGE_SIZE = 50
 SCOPES = ("mine", "team")
@@ -89,7 +90,6 @@ async def _active_runs(session, task_ids) -> dict[int, dict]:
     from app.models import Job
     from app.services.workspace.task_card_progress import counted_phase_progress
     from app.web.task_progress import canonical_run_progress
-    from sqlalchemy import and_
 
     rows = await session.execute(
         select(TaskRun, Job)

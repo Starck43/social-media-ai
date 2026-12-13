@@ -84,20 +84,34 @@
         const search = fields.querySelector("[data-source-search]");
         if (search) {
             const rows = [...fields.querySelectorAll("[data-inline-source-platform]")];
+            const more = fields.querySelector("[data-source-more]");
+            const pageSize = 12;
+            let limit = pageSize;
             function filterSources() {
                 const query = search.value.trim().toLocaleLowerCase();
-                let shown = 0;
+                let matches = 0;
                 let selected = 0;
                 for (const row of rows) {
-                    const match = row.textContent.toLocaleLowerCase().includes(query);
-                    row.classList.toggle("is-filtered", !match);
-                    if (match && !row.hidden) shown++;
+                    const match = !row.hidden && row.textContent.toLocaleLowerCase().includes(query);
+                    if (match) matches++;
+                    row.classList.toggle("is-filtered", !match || matches > limit);
                     if (!row.hidden && row.querySelector("input").checked) selected++;
                 }
                 fields.querySelector("[data-source-count]").textContent =
-                    "Показано: " + shown + " · Выбрано: " + selected;
+                    "Показано: " + Math.min(matches, limit) + " из " + matches + " · Выбрано: " + selected;
+                more.hidden = matches <= limit;
             }
-            search.addEventListener("input", filterSources);
+            more.addEventListener("click", () => {
+                const first = rows.find(row => !row.hidden && row.classList.contains("is-filtered")
+                    && row.textContent.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase()));
+                limit += pageSize;
+                filterSources();
+                first?.querySelector("input").focus();
+            });
+            search.addEventListener("input", () => {
+                limit = pageSize;
+                filterSources();
+            });
             search.addEventListener("keydown", event => {
                 if (event.key === "Enter") event.preventDefault();
             });
@@ -127,7 +141,7 @@
     document.addEventListener("keydown", event => {
         if (event.key !== "Escape" || event.defaultPrevented || !active || nestedDialog()) return;
         event.preventDefault();
-        if (event.target.closest("[data-chat-model-picker]")) return;
+
         showPanel(null);
     });
     if (embedded) {
@@ -141,6 +155,12 @@
     }
 
     if (!sidebar) return;
+    sidebar.addEventListener("keydown", event => {
+        // Allow the shared model picker to dismiss itself before the task panel.
+        if (event.key === "Escape" && event.target.closest("[data-chat-model-picker][open]")) {
+            event.preventDefault();
+        }
+    });
     const scenario = grid.querySelector("[data-scenario-dialog]");
     sidebar.querySelector("[data-scenario-open]")?.addEventListener("click", event => {
         event.preventDefault();

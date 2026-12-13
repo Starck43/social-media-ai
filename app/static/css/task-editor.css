@@ -1431,6 +1431,7 @@ dialog.task-editor-dialog::backdrop {
 
 .task-inline-source-list .task-editor-source-item {
     padding: .3rem .4rem;
+    min-height: 2rem;
     margin: 0;
     border: 0;
     border-radius: .4rem;
@@ -1438,6 +1439,9 @@ dialog.task-editor-dialog::backdrop {
     flex-wrap: wrap;
     gap: .25rem .4rem;
     line-height: 1.3;
+}
+@media (pointer: coarse) {
+    .task-inline-source-list .task-editor-source-item { min-height: 2.75rem; }
 }
 .task-inline-source-list .task-editor-source-name { flex: 1 1 7rem; }
 .task-inline-source-list .task-editor-source-badge {
@@ -1547,6 +1551,16 @@ dialog.task-editor-dialog::backdrop {
 
 .task-methodology-toggle-btn .ui-icon { width: 1rem; height: 1rem; }
 .task-methodology-close svg { transform: rotate(180deg); }
+.task-methodology-panel .shell-icon-button, .task-workspace-dialog .shell-icon-button {
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    color: var(--color-text-secondary);
+}
+.task-methodology-panel .shell-icon-button:hover, .task-workspace-dialog .shell-icon-button:hover {
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent);
+}
 
 .task-instructions-layer[open]:not(:modal) {
     display: contents;

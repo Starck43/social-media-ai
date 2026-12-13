@@ -208,6 +208,7 @@ SCENARIO_TASK_TYPE_META: dict[str, tuple[str, str]] = {
     "mail": ("Почта и переписка", "Письма, диалоги и обращения по отправителям"),
     "documents": ("Документы и файлы", "Договоры, отчёты, таблицы и папки на диске"),
     "general": ("Общие задачи", "Универсальный анализ произвольных материалов и заметок"),
+    "crm": ("CRM и клиенты", "Контакты, сделки и задачи из подключённой CRM"),
 }
 
 
@@ -218,6 +219,7 @@ class ScenarioTaskType(str, Enum):
     MAIL = "mail"
     DOCUMENTS = "documents"
     GENERAL = "general"
+    CRM = "crm"
 
     @property
     def label(self) -> str:
@@ -229,7 +231,7 @@ class ScenarioTaskType(str, Enum):
 
     @classmethod
     def ordered(cls) -> tuple["ScenarioTaskType", ...]:
-        return (cls.SOCIAL, cls.MAIL, cls.DOCUMENTS, cls.GENERAL)
+        return (cls.SOCIAL, cls.MAIL, cls.DOCUMENTS, cls.GENERAL, cls.CRM)
 
     @classmethod
     def choices(cls) -> list[tuple[str, str]]:

@@ -76,7 +76,7 @@ def _model_entry(
 
 
 def test_task_type_and_thinking_effort_enums_and_strategies():
-    assert [t.value for t in ScenarioTaskType.ordered()] == ["social", "mail", "documents", "general"]
+    assert [t.value for t in ScenarioTaskType.ordered()] == ["social", "mail", "documents", "general", "crm"]
     assert ScenarioTaskType.normalize("MAIL") == "mail"
     assert ScenarioTaskType.normalize("invalid", default="general") == "general"
 

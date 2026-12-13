@@ -716,7 +716,7 @@ async def scenario_preview_build(request: Request):
     from app.services.ai.scenario_builder import ScenarioBuilder
 
     try:
-        draft, _note = _draft_from_form(await request.form())
+        draft, _note = _draft_from_form(await request.form(), allowed_task_types=await _creatable_task_types(request))
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
 
@@ -738,11 +738,21 @@ async def scenario_preview_build(request: Request):
     )
 
 
+async def _creatable_task_types(request: Request) -> tuple[str, ...]:
+    """Task types the acting user may create: `crm` needs a verified CRM connection of the actor."""
+    from app.integrations.catalog.crm_gate import connected_provider_ids, creatable_task_types
+
+    user = getattr(request.state, "web_user", None)
+    providers = await connected_provider_ids(getattr(request.state, "tenant_id", None), getattr(user, "id", None))
+    return creatable_task_types(providers)
+
+
 def _draft_from_form(
     form,
     *,
     eligible_models: list[dict[str, Any]] | None = None,
     forced_task_type: str | None = None,
+    allowed_task_types: tuple[str, ...] | None = None,
 ) -> tuple["ScenarioDraft", str | None]:
     """Build a ScenarioDraft from the posted form and resolve single-model media capabilities."""
     from app.core.analysis_constants import BUSINESS_TOPIC_PRESETS
@@ -759,6 +769,9 @@ def _draft_from_form(
         raw_task_type = (form.get("task_type") or "").strip().lower()
         if raw_task_type and raw_task_type not in ScenarioTaskType.values():
             raise ValueError("Неизвестный тип задачи сценария")
+        from app.integrations.catalog.crm_gate import ensure_task_type_creatable
+
+        ensure_task_type_creatable(raw_task_type, allowed_task_types)
         task_type = ScenarioTaskType.normalize(raw_task_type)
 
     if "include_media_present" in form:
@@ -1021,8 +1034,13 @@ async def _editor_page(
             }
             canonical_sync_tasks = [t for t in active_tasks if t.get("is_canonical")]
 
+    offered_types = set(await _creatable_task_types(request))
+    if draft.task_type and not create:
+        offered_types.add(ScenarioTaskType.normalize(draft.task_type))
     task_types = [
-        {"value": tt.value, "label": tt.label, "description": tt.description} for tt in ScenarioTaskType.ordered()
+        {"value": tt.value, "label": tt.label, "description": tt.description}
+        for tt in ScenarioTaskType.ordered()
+        if tt.value in offered_types
     ]
     thinking_efforts = [{"value": eff.value, "label": eff.label, "hint": eff.hint} for eff in ThinkingEffort.ordered()]
     social_catalog = social_analysis_catalog()
@@ -1147,7 +1165,9 @@ async def scenario_create(
     form = await request.form()
     eligible_models = await _load_models_for_request(request)
     try:
-        draft, model_note = _draft_from_form(form, eligible_models=eligible_models)
+        draft, model_note = _draft_from_form(
+            form, eligible_models=eligible_models, allowed_task_types=await _creatable_task_types(request)
+        )
     except ValueError as e:
         add_flash(request, "error", str(e))
         return RedirectResponse(back, status_code=302)

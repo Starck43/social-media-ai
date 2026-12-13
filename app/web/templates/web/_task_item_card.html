@@ -1,4 +1,5 @@
 {% from "web/_icons.html" import icon %}
+{% from "web/_run_progress.html" import progress_bar %}
 {% set _expanded = card_expanded | default(false) %}
 {% set _modal = card_modal | default(false) %}
 {% set _id_prefix = ('cal-modal-' ~ item.id) if _modal else ('task-actions-' ~ item.id) %}
@@ -200,9 +201,22 @@
             </div>
             {% endif %}
         </div>
+        {% if item.get('active_run') and item.active_run.get('progress') %}
+        {% set _progress = item.active_run.progress %}
+        <div class="task-hub-run-progress" data-task-card-progress>
+            {{ progress_bar(_progress.label, state=_progress.state, percent=_progress.percent, processed=_progress.processed, total=_progress.total) }}
+        </div>
+        {% endif %}
         <div class="task-hub-detail-links">
             <a class="task-hub-detail-link" href="{{ item.href }}">
                 {{ icon('arrow-right') }}<span>Открыть карточку задачи</span>
+            </a>
+            <a class="task-hub-detail-link" href="{{ item.href }}/results"
+               data-task-results-open="{{ item.href }}/results"
+               data-task-results-title="#{{ item.id }}: {{ item.title }}"
+               data-task-results-card-href="{{ item.href }}"
+               {% if _modal %}target="_top"{% endif %}>
+                {{ icon('chart') }}<span>Посмотреть результат работы</span>
             </a>
         </div>
     </div>

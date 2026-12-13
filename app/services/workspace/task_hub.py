@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, case, select
+from sqlalchemy.dialects.postgresql import distinct_on
 
 from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
@@ -70,7 +71,7 @@ async def _latest_runs(session, task_ids) -> dict[int, dict]:
     rows = await session.scalars(
         select(TaskRun)
         .where(TaskRun.task_id.in_(tuple(task_ids)))
-        .distinct(TaskRun.task_id)
+        .ext(distinct_on(TaskRun.task_id))
         .order_by(TaskRun.task_id, TaskRun.id.desc())
     )
     latest: dict[int, dict] = {}
@@ -98,7 +99,7 @@ async def _active_runs(session, task_ids) -> dict[int, dict]:
             and_(Job.id == TaskRun.job_id, Job.tenant_id == TaskRun.tenant_id, Job.task_run_id == TaskRun.id),
         )
         .where(TaskRun.task_id.in_(tuple(task_ids)), TaskRun.status.in_(("pending", "running")))
-        .distinct(TaskRun.task_id)
+        .ext(distinct_on(TaskRun.task_id))
         .order_by(TaskRun.task_id, TaskRun.id.desc())
     )
     active: dict[int, dict] = {}

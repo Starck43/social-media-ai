@@ -161,7 +161,7 @@
     </div>
     {% endif %}
 
-    <div class="task-workspace-grid{% if methodology_panel | default(none) %} has-open-sidebar{% endif %}" data-task-workspace-grid>
+    <div class="task-workspace-grid" data-task-workspace-grid>
     <section class="task-editor--panel task-drawer-shell" aria-label="Карточка задачи">
         <div class="task-drawer-tabs" role="tablist" aria-label="Режимы карточки задачи">
             {% if not is_new_assist %}
@@ -198,16 +198,19 @@
                 {{ icon('chat') }}<span>Чат с агентом</span>
             </a>
             {% endif %}
-            {% if methodology_panel | default(none) %}
-            <button type="button"
-                    class="ui-button ui-button-quiet task-methodology-toggle-btn"
-                    data-methodology-toggle
-                    aria-expanded="true"
-                    aria-controls="task-methodology-sidebar">
-                {{ icon('sparkles') }}<span>Методика · v{{ methodology_panel.current_revision }}</span>
-            </button>
-            {% endif %}
         </div>
+        {% if methodology_panel | default(none) %}
+        <button type="button"
+                class="task-methodology-toggle-btn"
+                data-methodology-toggle
+                aria-expanded="false"
+                aria-controls="task-methodology-sidebar">
+            {{ icon('document') }}
+            <span>Инструкции агента · v{{ methodology_panel.current_revision }}</span>
+            <span class="task-instructions-source">{{ methodology_panel.scenario_name or '' }}</span>
+            {{ icon('arrow-right') }}
+        </button>
+        {% endif %}
 
         {% if form_error | default(false) %}
         <p class="task-editor-error" role="alert">{{ form_error }}</p>

@@ -243,11 +243,6 @@ async def settings_page(request: Request):
         from .settings_llm import settings_llm_context
 
         context.update(await settings_llm_context(request))
-        if manage:
-            from app.services.ai.personal_catalog import chat_model_options
-
-            context["tenant"] = request.state.tenant
-            context["agent_model_options"] = await chat_model_options(user_id=user.id, tenant_id=tenant_id)
     elif tab == "connections":
         import sys as _sys
         from types import SimpleNamespace as _PlanStatus
@@ -472,10 +467,18 @@ async def agent_settings_update(
     agent_reasoning_effort: str = Form(""),
     agent_temperature: str = Form(""),
     agent_system_prompt: str = Form(""),
+    parameters_only: str = Form(""),
+    conversation: str = Form(""),
+    embedded: str = Form(""),
     token: str = Form("", alias="_csrf"),
     tenant_id: int | None = Form(default=None),
 ):
     """Update agent chat settings for this workspace."""
+    target = BACK + "?tab=models"
+    if parameters_only == "yes":
+        from .chat import chat_return_target
+
+        target = chat_return_target(conversation, embedded)
     tenant_id = action_tenant_id(request, tenant_id)
 
     denied = _guard_workspace_settings(request, tenant_id)
@@ -484,13 +487,13 @@ async def agent_settings_update(
 
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse(BACK + "?tab=models", status_code=302)
+        return RedirectResponse(target, status_code=302)
 
     from app.models.managers.tenant_manager import tenants
 
     if await tenants.get(id=tenant_id) is None:
         add_flash(request, "error", "Пространство не найдено")
-        return RedirectResponse(BACK + "?tab=models", status_code=302)
+        return RedirectResponse(target, status_code=302)
 
     # Parse and validate numeric fields
     max_tokens = None
@@ -499,10 +502,10 @@ async def agent_settings_update(
             max_tokens = int(agent_max_tokens)
             if max_tokens < 64 or max_tokens > 8192:
                 add_flash(request, "error", "Max tokens должно быть от 64 до 8192")
-                return RedirectResponse(BACK + "?tab=models", status_code=302)
+                return RedirectResponse(target, status_code=302)
         except ValueError:
             add_flash(request, "error", "Max tokens должно быть числом")
-            return RedirectResponse(BACK + "?tab=models", status_code=302)
+            return RedirectResponse(target, status_code=302)
 
     temperature = None
     if agent_temperature.strip():
@@ -510,12 +513,19 @@ async def agent_settings_update(
             temperature = float(agent_temperature)
             if not math.isfinite(temperature) or temperature < 0 or temperature > 2:
                 add_flash(request, "error", "Temperature должно быть от 0 до 2")
-                return RedirectResponse(BACK + "?tab=models", status_code=302)
+                return RedirectResponse(target, status_code=302)
         except ValueError:
             add_flash(request, "error", "Temperature должно быть числом")
-            return RedirectResponse(BACK + "?tab=models", status_code=302)
+            return RedirectResponse(target, status_code=302)
 
-    # Clean string fields
+    prompt = agent_system_prompt.strip() or None
+    if parameters_only == "yes":
+        await tenants.update_by_id(
+            tenant_id, agent_max_tokens=max_tokens, agent_temperature=temperature, agent_system_prompt=prompt
+        )
+        add_flash(request, "success", "Параметры чата сохранены")
+        return RedirectResponse(target, status_code=303)
+
     try:
         selected_id = int(agent_model_id) if agent_model_id.strip() else None
         from app.services.ai.personal_catalog import validate_chat_model
@@ -530,9 +540,7 @@ async def agent_settings_update(
             raise ValueError("Unsupported reasoning effort")
     except (ValueError, PermissionError):
         add_flash(request, "error", "Модель недоступна для пользователя или пространства")
-        return RedirectResponse(BACK + "?tab=models", status_code=302)
-    prompt = agent_system_prompt.strip() or None
-
+        return RedirectResponse(target, status_code=302)
     await tenants.update_by_id(
         tenant_id,
         agent_model_id=selected.id if selected is not None else None,
@@ -550,7 +558,7 @@ async def agent_settings_update(
     # (HTTP `null`): the operator sees no confirmation and cannot tell whether
     # the click landed. Every other settings write redirects back to its tab,
     # where the flash is rendered; this one used to just stop.
-    return RedirectResponse(BACK + "?tab=models", status_code=302)
+    return RedirectResponse(target, status_code=302)
 
 
 @router.post("/agent/model-probe")

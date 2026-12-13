@@ -1,11 +1,10 @@
 .llm-catalog {
   container: models / inline-size;
-  margin-top: 18px;
   font-size: 14px;
   line-height: 1.45;
   --llm-pad: 20px;
 }
-.llm-catalog [hidden], .llm-enhanced #llm-add:not([open]) { display: none; }
+.llm-catalog [hidden] { display: none; }
 .llm-catalog :is(h3, b, strong, legend) { font-weight: 600; }
 .llm-catalog :is(h3, b, strong, p, label, span) { overflow-wrap: anywhere; }
 .llm-catalog :is(form, fieldset, .llm-identity, .llm-toolbar > div) { min-width: 0; }
@@ -16,70 +15,44 @@
 .llm-catalog summary { list-style: none; cursor: pointer; }
 .llm-catalog summary::-webkit-details-marker { display: none; }
 .llm-catalog .ui-icon { width: 17px; height: 17px; }
-.llm-catalog :is(.llm-agent, .llm-providers, #llm-add) {
+.llm-providers {
   border-radius: 14px;
   border: 1px solid var(--color-border);
   background: var(--color-surface);
 }
-.llm-catalog .llm-agent, .llm-catalog #llm-add { padding: var(--llm-pad); }
-@media (max-width: 1023px) {
-  /* The mobile menu already names the active tab. */
-  .settings-heading:has(+ .llm-catalog) { display: none; }
-  .settings-body > .llm-catalog { margin-top: 0; }
-}
-.llm-toolbar, .llm-controls, .llm-test, .llm-actions {
+.llm-toolbar, .llm-actions, .llm-drawer > header, .llm-row summary, .llm-key summary {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
   justify-content: space-between;
 }
-.llm-toolbar h3 { font-size: 16px; }
-.llm-toolbar p, .llm-test :is(label, p), .llm-result p, .llm-bundle p {
-  margin-top: 4px;
-  color: var(--color-text-secondary);
-  font-size: 13px;
-}
+.llm-toolbar { margin-bottom: 20px; }
 .llm-toolbar .ui-button { flex: none; }
-.llm-catalog > .llm-toolbar { margin: 0 0 14px; }
-.llm-catalog > * + .llm-toolbar { margin-top: 28px; }
-.llm-controls { margin-top: 18px; position: relative; }
-.llm-controls .picker-settings { position: static; flex: 0 1 320px; }
-.llm-controls .chat-model-popover { width: min(620px, 100%); }
-.llm-controls .chat-model-trigger { min-height: 42px; }
-.llm-tools { display: flex; gap: 4px; flex: none; }
-.llm-tools button, .llm-catalog :is(.llm-editor, .llm-key, .llm-model-test) > summary {
+.llm-name, .llm-link, .llm-pencil, .llm-model-actions {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  min-height: 40px;
+  gap: 6px;
+  min-width: 0;
+}
+.llm-identity .llm-name { color: var(--color-text); font-size: 14px; }
+.llm-pencil {
+  flex: none;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
   color: var(--color-text-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
 }
-.llm-tools button { padding: 0 12px; border-radius: 8px; }
-.llm-tools button:hover, .llm-provider-head:hover { background: var(--color-surface-secondary); }
-.llm-tools button[aria-expanded=true] { color: var(--ui-accent); background: var(--ui-accent-soft); }
-.llm-tests, .llm-params, .llm-result {
-  margin-top: 16px;
-  padding: 0 16px;
-  background: var(--color-surface-secondary);
-  border-radius: 10px;
-}
-.llm-test { margin: 0; padding-block: 14px; }
-.llm-test + .llm-test { border-top: 1px solid var(--color-border); }
-.llm-test .ui-button { min-width: 138px; }
-.llm-test .ui-button:disabled { opacity: .5; cursor: not-allowed; }
-.llm-test label { display: flex; align-items: start; gap: 8px; }
-.llm-test input { margin-top: 3px; flex: none; accent-color: var(--ui-accent); }
+.llm-pencil:hover { color: var(--ui-accent); background: var(--ui-accent-soft); }
+.llm-link { color: var(--ui-accent); font-weight: 500; min-height: 36px; }
+.llm-link:hover { text-decoration: underline; }
+.llm-stats .llm-link { min-height: 28px; font-size: 13px; margin-bottom: -6px; }
+.llm-provider-head:hover { background: var(--color-surface-secondary); }
 .llm-result { display: flex; gap: 8px; padding-block: 12px; font-size: 13px; }
 .llm-result .ui-icon { margin-top: 1px; color: var(--ui-accent); }
 .llm-warning, .llm-warning .ui-icon { color: #b45309; font-size: 13px; }
 .dark .llm-warning, .dark .llm-warning .ui-icon { color: #fbbf24; }
-.llm-params { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-block: 16px; }
-.llm-params > :last-child { grid-column: 1 / -1; }
-.llm-params :is(input, textarea) { width: 100%; }
-.llm-provider + .llm-provider, .llm-model-entry, .llm-provider > .llm-editor {
+.llm-provider + .llm-provider, .llm-model-entry {
   border-top: 1px solid var(--color-border);
 }
 .llm-provider-head {
@@ -103,7 +76,7 @@
   font-size: 17px;
   font-weight: 600;
 }
-.llm-identity { display: grid; justify-items: start; gap: 3px; }
+.llm-identity { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 3px; }
 .llm-identity b { font-size: 15px; }
 .llm-identity > span, .llm-health {
   color: var(--color-text-secondary);
@@ -134,10 +107,8 @@ details[open] > summary > .llm-chevron { transform: rotate(180deg); }
 }
 .llm-model-entry .llm-identity { grid-column: 1; }
 .llm-model-entry .llm-health { grid-column: 2; }
-.llm-model-actions, .llm-model-test, .llm-model-entry > p { grid-column: 1 / -1; }
-.llm-model-actions { grid-row: 2; place-self: start; z-index: 1; max-width: calc(100% - 125px); }
-.llm-model-test { grid-row: 2; text-align: right; align-self: start; }
-.llm-model-test .llm-tests { text-align: left; margin: 6px 0; }
+.llm-model-entry > p, .llm-model-actions { grid-column: 1 / -1; }
+.llm-model-actions { flex-wrap: wrap; gap: 0 24px; }
 .llm-api-name { font-family: var(--cn-mono, monospace); }
 .llm-identity .llm-badge {
   color: var(--ui-accent);
@@ -145,13 +116,7 @@ details[open] > summary > .llm-chevron { transform: rotate(180deg); }
   padding: 2px 6px;
   border-radius: 5px;
 }
-.llm-catalog :is(.llm-editor, .llm-key, .llm-model-test) > summary:hover,
-.llm-catalog :is(.llm-editor, .llm-key, .llm-model-test)[open] > summary { color: var(--ui-accent); }
-.llm-provider > .llm-editor { padding: 5px var(--llm-pad); }
-.llm-provider > .llm-editor[open] { padding-bottom: var(--llm-pad); }
-.llm-provider > p { padding: 14px var(--llm-pad); }
-.llm-catalog #llm-add { margin-top: 16px; }
-.llm-catalog .llm-bundle { padding-top: 4px; }
+.llm-providers > p, .llm-provider > p { padding: var(--llm-pad); }
 .llm-default-toggle {
   display: inline-flex;
   align-items: center;
@@ -162,11 +127,11 @@ details[open] > summary > .llm-chevron { transform: rotate(180deg); }
   font-size: 13px;
   text-align: start;
 }
-button.llm-default-toggle {
+button.llm-default-toggle:enabled {
   cursor: pointer;
 }
-button.llm-default-toggle:hover,
-.llm-default-toggle--active {
+button.llm-default-toggle:enabled:hover,
+.llm-default-toggle[aria-checked=true] {
   color: var(--ui-accent);
 }
 .llm-default-mark {
@@ -188,7 +153,7 @@ button.llm-default-toggle:hover,
   background: currentColor;
   content: "";
 }
-.llm-default-toggle--active .llm-default-mark {
+.llm-default-toggle[aria-checked=true] .llm-default-mark {
   justify-content: flex-end;
   border-color: var(--ui-accent);
   color: var(--ui-accent);
@@ -210,53 +175,113 @@ button.llm-default-toggle:hover,
 .llm-bundle p {
   margin-top: 6px;
 }
-.llm-model-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 12px;
-  padding: 16px 0;
+.llm-default-toggle[aria-checked=false]:disabled { opacity: .55; }
+.llm-catalog .shell-popover { min-width: 0; }
+.llm-catalog [data-popover-trigger] { color: var(--color-text); }
+
+.settings-page:has(.llm-catalog) {
+  --llm-width: min(460px, 100vw);
+  transition: padding-right .25s ease, max-width .25s ease;
 }
-.llm-editor[open] > summary {
-  margin-bottom: 16px;
+@media (min-width: 1200px) {
+  .settings-page:has(.llm-drawer[open]) {
+    max-width: calc(1120px + var(--llm-width));
+    padding-right: var(--llm-width);
+  }
 }
-.llm-bundle fieldset {
-  border-top: 1px solid var(--color-border);
-}
-.llm-bundle legend {
-  padding-right: 12px;
-  font-size: 14px;
-}
-.llm-bundle fieldset > button {
-  margin-top: 8px;
-}
-.llm-actions {
-  justify-content: flex-start;
-}
-.llm-catalog .shell-popover {
-  min-width: 0;
-}
-.llm-catalog [data-popover-trigger] {
+.llm-drawer, .llm-confirm {
+  background: var(--color-surface);
   color: var(--color-text);
+  border: 0;
+  padding: 24px;
+  overflow-wrap: anywhere;
 }
+.llm-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: var(--llm-width);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  border-left: 1px solid var(--color-border);
+  overscroll-behavior: contain;
+  transform: translateX(100%);
+  transition: transform .25s ease, display .25s allow-discrete, overlay .25s allow-discrete;
+}
+.llm-drawer[open] { transform: none; }
+@starting-style { .llm-drawer[open] { transform: translateX(100%); } }
+.llm-drawer::backdrop { background: rgb(15 23 42 / .08); }
+.llm-drawer > header {
+  position: sticky;
+  top: -24px;
+  z-index: 2;
+  background: var(--color-surface);
+  margin: -24px 0 6px;
+  padding: 18px 0;
+}
+.llm-drawer { scroll-padding-block: 84px; }
+.llm-drawer h2, .llm-confirm h3 { font-weight: 600; font-size: 18px; }
+.llm-drawer :is(.ui-muted, p), .llm-confirm p {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  margin-top: 6px;
+}
+.llm-drawer .llm-key summary { color: var(--ui-accent); min-height: 36px; }
+.llm-key[open] summary { margin-bottom: 8px; }
+.llm-bundle .ui-control { width: 100%; }
+.llm-bundle fieldset { margin-top: 8px; }
+.llm-bundle legend { margin-bottom: 10px; font-size: 16px; }
+.llm-row { border-bottom: 1px solid var(--color-border); }
+.llm-row summary { padding: 12px 0; }
+.llm-row:not([open]) .llm-identity > * {
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.llm-row[open] { padding-bottom: 14px; }
+.llm-row[open] summary { color: var(--ui-accent); }
+.llm-row .llm-chevron { flex: none; }
+.llm-model-fields { display: grid; gap: 8px; }
+.llm-model-fields input { margin-top: 5px; }
+.llm-actions, .llm-footer { justify-content: flex-end; }
+.llm-model-fields .ui-button { min-height: 32px; padding: 4px 12px; font-size: 13px; }
+.llm-bundle [data-llm-add] { margin-top: 8px; }
+.llm-footer {
+  display: flex;
+  position: sticky;
+  bottom: -24px;
+  padding: 16px 0 max(18px, env(safe-area-inset-bottom));
+  background: var(--color-surface);
+  margin-bottom: -24px;
+}
+.llm-test { padding-block: 10px; }
+.llm-confirm { width: min(400px, calc(100vw - 28px)); border-radius: 14px; margin: auto; }
+.llm-confirm::backdrop { background: rgb(2 6 23 / .5); }
+.llm-confirm .llm-actions { margin-top: 24px; }
 @container models (max-width: 590px) {
-  .llm-agent, .llm-providers, #llm-add { --llm-pad: 14px; }
-  .llm-controls, .llm-test { flex-direction: column; align-items: stretch; gap: 10px; }
-  .llm-controls .picker-settings { flex: auto; }
-  .llm-tools button { flex: 1; justify-content: center; padding-inline: 5px; }
-  .llm-toolbar { gap: 8px; }
+  .llm-providers { --llm-pad: 14px; }
   .llm-toolbar .ui-button { padding-inline: 10px; }
   .llm-provider-head { gap: 10px; grid-template-columns: auto minmax(0, 1fr) auto; }
-  .llm-provider-head .llm-health { grid-area: 2 / 2 / 3 / -1; }
+  .llm-provider-head .llm-stats { grid-area: 2 / 2 / 3 / -1; }
   .llm-provider-head .llm-chevron { grid-area: 1 / 3; }
-  .llm-model-entry, .llm-provider-fields, .llm-params, .llm-model-fields { grid-template-columns: minmax(0, 1fr); }
+  .llm-model-entry { grid-template-columns: minmax(0, 1fr); }
   .llm-model-entry .llm-health { grid-column: 1; margin-block: 6px; }
-  .llm-controls .chat-model-popover { position: static; box-shadow: none; margin-top: 6px; }
-  .llm-model-actions, .llm-model-test { grid-row: 3; }
-  .llm-model-entry .llm-default-toggle, .llm-model-entry .llm-model-test > summary { font-size: 12px; gap: 5px; }
-  .llm-model-actions { max-width: calc(100% - 94px); }
-  .llm-model-test > summary > .ui-icon:first-child { display: none; }
-  .llm-model-fields { border-bottom: 1px solid var(--color-border); }
-  .llm-model-fields > button { justify-self: start; }
-  .llm-actions > button { width: 100%; }
+  .llm-model-entry .llm-default-toggle { font-size: 12px; gap: 5px; }
+  .llm-model-actions { gap: 0 12px; }
+}
+@container models (max-width: 360px) {
+  .llm-toolbar button span { display: none; }
+  .llm-toolbar h2 { font-size: 18px; }
+}
+@media (max-width: 1199px) {
+  .llm-drawer::backdrop { background: rgb(2 6 23 / .36); }
+}
+@media (max-width: 440px) {
+  .llm-provider-fields { grid-template-columns: minmax(0, 1fr); }
+  .llm-drawer { padding-inline: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .llm-drawer, .settings-page:has(.llm-catalog) { transition: none; }
 }

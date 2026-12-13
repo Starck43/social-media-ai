@@ -94,21 +94,17 @@ def test_non_managers_do_not_render_privileged_controls(mode):
     assert not any(tag == "a" and a.get("href") == "/web/settings?tab=agent" for tag, a in doc.tags)
 
 
-def test_model_probe_is_a_distinct_submitter_with_results_and_help():
-    doc = Document(render("agent"))
-    form, fields = next((a, f) for a, f in doc.forms if a.get("id") == "agent-settings")
-    probe = next(a for tag, a in fields if a.get("formaction") == "/web/settings/agent/model-probe")
-    assert probe["formmethod"] == "post"
-    real_test = next(
-        a for tag, a in fields if a.get("formaction") == "/web/settings/agent/model-probe" and a.get("value") == "real"
-    )
-    assert real_test["formmethod"] == "post"
-    assert any(a.get("name") == "consent" and a.get("value") == "yes" for _, a in fields)
-    assert probe["aria-describedby"] == "ag-model-help"
-    assert any("data-agent-save" in a for _, a in fields)
-    assert form["action"] == "/web/settings/agent"
-    assert any(a.get("role") == "status" for _, a in doc.tags)
+def test_probe_actions_live_in_drawer_and_real_submit_requires_confirmation():
+    html = render("agent")
+    assert 'id="agent-settings"' not in html and "Агент для чата" not in html
+    assert "<h2>Модели и Провайдеры</h2>" in html and "Личные провайдеры" not in html
+    drawer = html.split('<dialog class="llm-drawer"')[1].split("</dialog>")[0]
+    assert 'data-result="31"' in drawer and 'role="status"' in drawer
     assert 'role="status"' in render("agent-error")
+    assert 'id="probe-31-local"' in drawer and 'id="probe-31-real"' in drawer
+    assert 'name="consent"' not in drawer
+    assert 'name="consent" value="yes"' in html.split('<dialog class="llm-confirm"')[1]
+    assert 'type="checkbox" name="consent"' not in html
 
 
 def test_names_and_confirmation_text_remain_escaped():
@@ -137,5 +133,6 @@ def test_compact_invitation_states_keep_issue_revoke_and_one_time_result(state):
 def test_probe_status_follows_tested_model_even_before_save():
     result = dict(model_id=32, model_name="Unsaved", mode="local", text="Failed", limit_hint=dict(message="Quota"))
     html = render("agent", model_probe_result=result)
-    agent = html.split('id="agent-settings"')[1].split("</form>")[0]
+    agent = html.split('id="llm-test-32"')[1].split("</details>")[0]
+    assert html.count("Unsaved") == 1
     assert "Unsaved" in agent and "Failed" in agent and "Quota" in agent

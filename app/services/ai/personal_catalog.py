@@ -402,6 +402,7 @@ async def _workspace_types(user_id, tenant_id):
 
 async def chat_model_options(*, user_id, tenant_id):
     from app.services.ai.chat_reasoning import EFFORT_LABELS, supported_efforts
+    from app.services.ai.grant_metadata_cache import call_health
 
     require_actor(user_id)
     from app.services.ai.catalog_reads import current_catalog_reads
@@ -422,6 +423,7 @@ async def chat_model_options(*, user_id, tenant_id):
                 "description": str(getattr(row, "description", "") or ""),
                 "efforts": {key: EFFORT_LABELS[key] for key in supported_efforts(row)},
                 "analyze": analyze_capabilities(row),
+                "call_health": getattr(row, "call_health", "unknown"),
                 "is_default": row.is_default,
                 "is_effective_default": row.id == default_id,
             }
@@ -442,6 +444,7 @@ async def chat_model_options(*, user_id, tenant_id):
             "description": str(m.description or ""),
             "efforts": {key: EFFORT_LABELS[key] for key in supported_efforts(m)},
             "analyze": analyze_capabilities(m),
+            "call_health": call_health(getattr(m, "use_count", None), getattr(m, "fail_count", None)),
             "is_default": m.is_default,
             "is_effective_default": m.id == default_id,
         }

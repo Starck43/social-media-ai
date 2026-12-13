@@ -560,3 +560,12 @@ def test_personal_invitee_metadata_requires_delegation():
     session = MockedAsyncSession([])
     assert run_metadata(session=session, context=context) == ()
     assert session.statements == []
+
+
+@pytest.mark.parametrize("uses,errors,band", [(0, 0, "unknown"), (20, 1, "good"), (10, 2, "fair"), (10, 3, "poor")])
+def test_call_health_projects_band_without_catalog_volumes(uses, errors, band):
+    row = catalog_row()
+    row._mapping.update(use_count=uses, fail_count=errors)
+    item = run_metadata(session=MockedAsyncSession([FakeResult([row])]))[0]
+    assert item.safe_dict()["call_health"] == band
+    assert not {"use_count", "fail_count"} & item.safe_dict().keys()

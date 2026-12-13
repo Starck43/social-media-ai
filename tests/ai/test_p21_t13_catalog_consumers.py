@@ -22,6 +22,7 @@ class Metadata:
     provider_name: str = "Deployment"
     provider_format: str = "openai"
     reasoning_efforts: str = "low,max"
+    call_health: str = "fair"
     funding_class: str = "platform"
     capabilities: tuple = ("text",)
     is_default: bool = True
@@ -143,6 +144,7 @@ async def test_scoped_options_are_host_labeled_and_invitee_cannot_override_conte
                 "provider_name": "Deployment",
                 "description": "",
                 "analyze": ["text"],
+                "call_health": "fair",
                 "efforts": {"low": "Низкая", "max": "Максимальная"},
                 "is_default": True,
                 "is_effective_default": True,

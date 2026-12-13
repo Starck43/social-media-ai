@@ -64,6 +64,7 @@ from .grant_metadata_cache import (
     CatalogModelMetadata,
     MetadataRevisionCache,
     build_answer,
+    call_health,
     safe_revision,
 )
 
@@ -276,6 +277,7 @@ def _metadata(
             max_output_tokens=row["max_output_tokens"],
             context_window_tokens=row["context_window_tokens"],
             reasoning_efforts=row.get("reasoning_efforts"),
+            call_health=call_health(row.get("use_count"), row.get("fail_count")),
             default_temperature=row["default_temperature"],
             pricing_state=row["pricing_state"],
             input_price=_decimal_or_none(row["input_price"]),
@@ -624,6 +626,8 @@ class CatalogGrantResolver:
             LLMModel.max_output_tokens.label("max_output_tokens"),
             LLMModel.context_window_tokens.label("context_window_tokens"),
             LLMModel.reasoning_efforts.label("reasoning_efforts"),
+            LLMModel.use_count.label("use_count"),
+            LLMModel.fail_count.label("fail_count"),
             LLMModel.default_temperature.label("default_temperature"),
             LLMModel.pricing_state.label("pricing_state"),
             LLMModel.input_price.label("input_price"),

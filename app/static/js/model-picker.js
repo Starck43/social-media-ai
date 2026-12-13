@@ -93,11 +93,6 @@
         if (button.type === 'submit') return;
         const input = picker.querySelector('input[type=hidden]');
         input.value = id;
-        const reasoning = picker.querySelector('[name=agent_reasoning_effort]');
-        if (reasoning) {
-            reasoning.value = effort;
-            rows(picker).find(row => row.dataset.id === id).value = button.value;
-        }
         markSelected(picker, id);
         input.dispatchEvent(new Event('input', { bubbles: true }));
         picker.open = false;

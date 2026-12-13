@@ -50,6 +50,9 @@ provider call or DB-schema change.
 - Authenticated seeded localhost smoke (real task list/drawer, chat launcher clearance,
   shared-scenario permissions/save, settings POST, authorized adjacent revisions)
   remains unrun and is handed off in `docs/tasks/p22-t80.md`.
+- The ROADMAP row still names `feat/p22-t80-agent-instructions` while this increment
+  lives on `feat/p22-t80-task-workspace` (recorded in the card only). The executor
+  should correct the branch column when the row is next touched.
 
 ## Next action
 

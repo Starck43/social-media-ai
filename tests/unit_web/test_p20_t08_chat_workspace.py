@@ -287,6 +287,8 @@ def test_chat_model_picker_lists_models_with_capability_badges():
     assert "data-chat-model-picker" in rendered
     assert rendered.count('class="chat-model-health"') == 2
     assert 'data-health="good"' in rendered and 'data-health="unknown"' in rendered
+    assert rendered.count('class="chat-attachment-dialog"') == 1
+    assert 'class="chat-params-dialog"' in rendered
     assert 'name="parameters_only" value="yes"' in rendered
     assert 'name="agent_system_prompt"' in rendered
     assert "Поиск моделей…" in rendered

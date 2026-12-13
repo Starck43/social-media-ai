@@ -521,7 +521,7 @@
     {% include "web/_chat_workspace.html" %}
     </div>
     {% if can_select_chat_model | default(false) and not is_embedded %}
-    <dialog class="chat-attachment-dialog" x-ref="chatParameters" aria-labelledby="chat-params-title">
+    <dialog class="chat-params-dialog" x-ref="chatParameters" aria-labelledby="chat-params-title">
         <h2 id="chat-params-title">Параметры чата пространства</h2>
         <form method="post" action="/web/settings/agent" class="grid gap-3 text-sm">
             <input type="hidden" name="_csrf" value="{{ csrf }}">

@@ -97,7 +97,7 @@ def test_non_managers_do_not_render_privileged_controls(mode):
 def test_probe_actions_live_in_drawer_and_real_submit_requires_confirmation():
     html = render("agent")
     assert 'id="agent-settings"' not in html and "Агент для чата" not in html
-    assert "<h2>Модели и провайдеры</h2>" in html and "Личные провайдеры" not in html
+    assert "<h2>Модели и Провайдеры</h2>" in html and "Личные провайдеры" not in html
     drawer = html.split('<dialog class="llm-drawer"')[1].split("</dialog>")[0]
     assert 'data-result="31"' in drawer and 'role="status"' in drawer
     assert 'role="status"' in render("agent-error")

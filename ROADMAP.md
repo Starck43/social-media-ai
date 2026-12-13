@@ -169,9 +169,10 @@ row/card for it, and delete the mention once the caveat is closed or covered by
 an open row. Caveats already tracked by open rows (e.g. P18 gates via Q-19/Q-22,
 P12-T12 residual slices, P2-T09 production verification) are not duplicated here.
 
-- **P22-T80** authenticated seeded workspace smoke is not recorded (task list,
-  direct page/drawer, chat-launcher clearance, shared-scenario save, settings POST,
-  adjacent revisions) · [audit](docs/audit/p22/p22-t80.md#retained-follow-up)
+- **P22-T80** #610 verified authenticated entry points and revision history.
+  Remaining smoke: successful shared-scenario/settings saves, list-drawer
+  chat-launcher clearance on the owner's runtime, and run/job tenant join ·
+  [audit](docs/audit/p22/p22-t80.md#retained-follow-up)
 - **P2-T16** subscription lifecycle not delivered (sandbox checkout, verified
   activation, cancellation/expiry/renewal/downgrade, webhook
   authenticity/replay/idempotency, owner-visible receipts); owner closed the

@@ -1,14 +1,17 @@
 {% extends "web/base.html" %}
 {% from "web/_macros.html" import switch_toggle, icon %}
 {% from "web/_pickers.html" import popover_select %}
+{% from "web/_model_picker.html" import model_picker %}
 {% block title %}{% if create %}Новый сценарий{% else %}{{ draft.name }} | Сценарии{% endif %}{% endblock %}
 {% block page_heading %}{% if create %}Новый сценарий{% else %}{{ draft.name }}{% endif %}{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/scenarios.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/model-picker.css') }}">
 {% if not create and scenario_id %}
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 {% endif %}
+<script src="{{ static_v('js/model-picker.js') }}"></script>
 <script src="{{ static_v('js/scenario-editor.js') }}"></script>
 {% endblock %}
 
@@ -429,7 +432,7 @@
     </details>
 {%- endmacro %}
 
-{% macro model_and_effort_block(draft, editable, model_options, selected_model_id, thinking_efforts) -%}
+{% macro model_and_effort_block(draft, editable, models, selected_model_id, thinking_efforts) -%}
     <div class="sc-block">
         <h3 class="sc-block-title">Модель и глубина размышлений</h3>
         <div class="sc-media-toggle-card">
@@ -448,16 +451,7 @@
         <div class="sc-select-grid">
             <div class="sc-select-field">
                 <label for="sc-model-id-trigger" class="scenario-field-label">Модель</label>
-                {{ popover_select(
-                    'llm_model_id',
-                    'sc-model-id',
-                    model_options,
-                    selected_model_id or '',
-                    'Автовыбор (лучшая подходящая)',
-                    allow_empty=true,
-                    label='Модель',
-                    input_attrs={'x-model': 'selectedModelId', '@input': 'refreshModels(false)'}
-                ) }}
+                {{ model_picker(models, selected_model_id, '', 'scenario') }}
                 <p x-show="modelLimitationNote" x-cloak class="scenario-warning-note mt-2" x-text="modelLimitationNote"></p>
             </div>
 
@@ -491,6 +485,7 @@
                     </div>
                 </div>
                 <p class="scenario-hint mt-1.5" x-text="currentEffortHint()"></p>
+                <p class="scenario-hint mt-1.5">Глубина задаёт детализацию анализа в инструкции сценария.</p>
             </div>
         </div>
     </div>
@@ -789,7 +784,7 @@
 
             {{ prompt_and_variables_block(draft, editable, user, tenant, perms, request, show_preview) }}
             <hr class="sc-divider">
-            {{ model_and_effort_block(draft, editable, model_options, selected_model_id, thinking_efforts) }}
+            {{ model_and_effort_block(draft, editable, editor_config.models, selected_model_id, thinking_efforts) }}
         </section>
 
         {% if editable %}
@@ -886,7 +881,7 @@
                          data-scenario-pane="model"
                          x-show="activeTab === 'model'"
                          x-cloak>
-                    {{ model_and_effort_block(draft, editable, model_options, selected_model_id, thinking_efforts) }}
+                    {{ model_and_effort_block(draft, editable, editor_config.models, selected_model_id, thinking_efforts) }}
                 </section>
 
                 {% if editable %}

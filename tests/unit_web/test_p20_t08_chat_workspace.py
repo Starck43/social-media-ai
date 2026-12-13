@@ -749,7 +749,7 @@ def test_bot_transports_keep_receiving_plain_text_equivalents():
     assert "data-card-type" not in channel_text
 
 
-def test_selected_model_efforts_are_accessible_with_the_model_popover_closed():
+def test_efforts_only_in_model_details_default_first_and_restore_selection():
     model = {
         "id": 11,
         "name": "Flash",
@@ -766,7 +766,10 @@ def test_selected_model_efforts_are_accessible_with_the_model_popover_closed():
         can_select_chat_model=True,
     )
     html = template.render(**args)
-    assert 'form="chat-effort-form"' in html and 'value="11:high" selected' in html
-    assert '<details class="chat-effort"' not in html
+    assert "chat-effort-form" not in html
+    assert 'value="11:high" aria-pressed="true"' in html.split("data-chat-model-detail")[1]
+    model["efforts"] = {"low": "Низкая", "high": "Высокая"}
+    args["chat_model"]["effort"] = None
+    assert 'value="11:low" aria-pressed="true"' in template.render(**args).split("data-chat-model-detail")[1]
     model["efforts"] = {}
-    assert 'form="chat-effort-form"' not in template.render(**args)
+    assert 'class="chat-effort"' not in template.render(**args)

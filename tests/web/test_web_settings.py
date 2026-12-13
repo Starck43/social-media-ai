@@ -42,27 +42,28 @@ def test_nav_ships_the_settings_page() -> None:
     assert {i.key: i.href for i in NAV_ITEMS if i.ready}["settings"] == "/settings"
 
 
-def test_unknown_tab_falls_back_to_workspace() -> None:
+def test_unknown_tab_falls_back_to_account() -> None:
     from app.web.settings import TABS, _tab_of
 
     class _R:
         def __init__(self, value):
             self.query_params = {"tab": value} if value is not None else {}
 
-    assert _tab_of(_R(None)) == "workspace"
+    assert _tab_of(_R(None)) == "account"
     assert _tab_of(_R("connections")) == "connections"
     # The tab was renamed; an old bookmark must land on the new name rather than
     # silently rendering the workspace tab, which reads as "the tab is gone".
     assert _tab_of(_R("credentials")) == "connections"
+    assert _tab_of(_R("agent")) == "models"
     # A hand-typed tab must not reach a template branch that does not exist.
-    assert _tab_of(_R("../../admin")) == "workspace"
+    assert _tab_of(_R("../../admin")) == "account"
     assert set(TABS) == {
         "account",
         "workspace",
         "team",
         "connections",
         "models",
-        "agent",
+        "sources",
         "channels",
     }
     assert _tab_of(_R("account")) == "account"

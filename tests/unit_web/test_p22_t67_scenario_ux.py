@@ -248,9 +248,18 @@ def _render_editor(
 def _extract_standalone_html(rendered_html: str) -> str:
     css = "\n".join(
         (ROOT / "app/static/css" / f).read_text()
-        for f in ("theme.css", "ui.css", "shell.css", "task-list.css", "task-editor.css", "scenarios.css")
+        for f in (
+            "theme.css",
+            "ui.css",
+            "shell.css",
+            "task-list.css",
+            "task-editor.css",
+            "scenarios.css",
+            "model-picker.css",
+        )
     )
     shell_js = (ROOT / "app/static/js/shell.js").read_text()
+    model_picker_js = (ROOT / "app/static/js/model-picker.js").read_text()
     scenario_js = (ROOT / "app/static/js/scenario-editor.js").read_text()
     context_js = (ROOT / "app/static/js/context_panel.js").read_text()
 
@@ -269,6 +278,7 @@ def _extract_standalone_html(rendered_html: str) -> str:
   <meta charset="utf-8">
   <style>[x-cloak] {{ display: none !important; }} {css}</style>
   <script>{shell_js}</script>
+  <script>{model_picker_js}</script>
   <script>{scenario_js}</script>
   <script>{context_js}</script>
 </head>
@@ -456,7 +466,7 @@ def test_playwright_edit_mode_sidebar_tabs_selectboxes_and_prompt_vars():
         assert page.evaluate("window.__ed.isAnalysisDimmed('vk')") is True
         assert page.evaluate("window.__ed.isAnalysisDimmed('vk,telegram')") is False
 
-        # AC4: Custom SelectBox (popover_select) for Model dynamically rebuilds & delegated clicks work!
+        # The shared model picker rebuilds its options when media inclusion changes.
         # Switch to the 'model' tab pane (offline harness has no CDN Alpine, so reveal the active pane explicitly)
         page.evaluate("""() => {
                 window.__ed.setTab('model');
@@ -464,10 +474,10 @@ def test_playwright_edit_mode_sidebar_tabs_selectboxes_and_prompt_vars():
             }""")
         # Model 101 was incompatible with includeMedia=True -> substituted to 303
         assert page.evaluate("window.__ed.selectedModelId") == "303"
-        # Toggle includeMedia OFF -> Text Only Fast (101) appears in #sc-model-id-popover and can be clicked!
+        # Toggle includeMedia OFF -> Text Only Fast (101) appears in the model picker and can be clicked!
         page.evaluate("window.__ed.includeMedia = false; window.__ed.refreshModels(false);")
         page.locator("#sc-model-id-trigger").click()
-        opt_101 = page.locator('#sc-model-id-popover [data-popover-option="101"]')
+        opt_101 = page.locator('[data-chat-model-picker] .chat-model-popover [data-id="101"]')
         expect(opt_101).to_be_visible()
         opt_101.click()
         assert page.locator('input[name="llm_model_id"]').input_value() == "101"

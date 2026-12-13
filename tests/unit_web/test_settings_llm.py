@@ -177,7 +177,7 @@ async def test_context_without_workspace():
 @pytest.mark.parametrize("mode", ["catalog", "empty", "no-workspace"])
 def test_strict_template_and_no_credential_projection(mode):
     html = fixtures["render"](mode)
-    assert "Модели ИИ" in html
+    assert ">Модели<" in html
     assert "encrypted_api_key" not in html
     assert 'name="owner_user_id"' not in html
     if mode != "empty":

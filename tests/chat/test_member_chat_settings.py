@@ -13,6 +13,7 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 from app.models import User
+from app.models.managers.tenant_manager import tenant_users
 from app.types import PlatformRoleType, WorkspaceRoleType
 from tests.web.test_web_settings import _cleanup, _client, _drop_workspaces, _invitee, _login, _register
 
@@ -52,9 +53,12 @@ async def test_a_viewer_gets_their_part_of_settings_and_chat() -> None:
         async with await _client() as c:
             owner, tenant_id = await _register(c, "MbrOwn")
             page = await c.get("/settings")
-            for tab in ("workspace", "team", "connections", "agent", "channels"):
+            for tab in ("workspace", "team", "connections", "models", "channels"):
                 assert f"/settings?tab={tab}" in page.text, tab
             viewer = await _invitee("MbrViewer", WorkspaceRoleType.VIEWER, tenant_id)
+            members = await tenant_users.web_memberships_for_tenant(tenant_id)
+            member = next(m for m in members if m.user_id == viewer.id)
+            await tenant_users.update_by_id(member.id, ai_chat_enabled=True)
 
         async with await _client() as c:
             await _login(c, viewer.username)
@@ -64,7 +68,7 @@ async def test_a_viewer_gets_their_part_of_settings_and_chat() -> None:
             for tab in ("agent", "channels"):
                 assert f"/settings?tab={tab}" not in page.text, tab
 
-            # A hand-typed workspace-only tab lands on the member's first tab.
+            # The legacy agent URL opens personal models without workspace settings.
             agent_tab = await c.get("/settings?tab=agent")
             assert agent_tab.status_code == 200
             assert 'action="/settings/agent"' not in agent_tab.text

@@ -8,15 +8,17 @@
 {% block page_heading %}Настройки{% endblock %}
 {% block extra_head %}
 {{ super() }}
-{% if tab == 'models' %}<link rel="stylesheet" href="{{ static_v('css/settings-llm.css') }}"><script defer src="{{ static_v('js/settings-llm.js') }}"></script>{% endif %}
+{% if tab == 'models' %}<link rel="stylesheet" href="{{ static_v('css/model-picker.css') }}">
+<script defer src="{{ static_v('js/model-picker.js') }}"></script>
+<link rel="stylesheet" href="{{ static_v('css/settings-llm.css') }}"><script defer src="{{ static_v('js/settings-llm.js') }}"></script>{% endif %}
 {% if tab == 'sources' %}<link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}"><script defer src="{{ static_v('js/sources-dialog.js') }}"></script>{% endif %}
 <link rel="stylesheet" href="{{ static_v('css/settings.css') }}">
 <script defer src="{{ static_v('js/settings.js') }}"></script>
 {% endblock %}
 {% block content %}
 <div class="settings-page">
-    {% set section_labels = {'account': 'Мой аккаунт', 'connections': 'Мои подключения', 'sources': 'Источники', 'workspace': 'Пространство', 'team': 'Команда', 'agent': 'Агент для чата', 'channels': 'Каналы доставки', 'models': 'Модели ИИ'} %}
-    {% set section_hints = {'account': 'Профиль и показ уведомлений.', 'connections': 'Ваши аккаунты и ключи для сбора данных. Они не принадлежат команде.', 'sources': 'Все источники соцсетей workspace по платформам. Название открывает настройку источника.', 'workspace': 'Название, часовой пояс расписаний и лимиты команды.', 'team': 'Роли участников действуют только в этом пространстве и не меняют роль аккаунта.', 'agent': 'Модель и параметры ответов для всех чатов этого пространства.', 'channels': 'Куда отправлять дайджесты пространства.', 'models': 'Ваши провайдеры и модели, общие для всех ваших пространств.'} %}
+    {% set section_labels = {'account': 'Мой аккаунт', 'connections': 'Мои подключения', 'sources': 'Источники', 'workspace': 'Пространство', 'team': 'Команда', 'channels': 'Каналы доставки', 'models': 'Модели'} %}
+    {% set section_hints = {'account': 'Профиль и показ уведомлений.', 'connections': 'Ваши аккаунты и ключи для сбора данных. Они не принадлежат команде.', 'sources': 'Все источники соцсетей workspace по платформам. Название открывает настройку источника.', 'workspace': 'Название, часовой пояс расписаний и лимиты команды.', 'team': 'Роли участников действуют только в этом пространстве и не меняют роль аккаунта.', 'channels': 'Куда отправлять дайджесты пространства.', 'models': 'Личные провайдеры и модели доступны во всех ваших пространствах.'} %}
     <div class="settings-layout">
         <aside class="settings-sidebar">
             <details class="settings-menu" open>
@@ -40,6 +42,84 @@
                 <p class="ui-muted">{{ section_hints[tab] }}</p>
             </header>
             {% if tab == 'models' %}
+                {% if settings_manage and tenant %}
+                {% from 'web/_model_picker.html' import model_picker %}
+                <form method="post" action="/web/settings/agent" id="agent-settings" class="mt-6 ui-card settings-form">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    {% if is_superuser and tenant %}<input type="hidden" name="tenant_id" value="{{ tenant.id }}">{% endif %}
+                    <h3 class="font-semibold">Агент для чата</h3>
+                    <p class="text-sm ui-muted">Для всех чатов пространства «{{ tenant.name }}»</p>
+                    <!-- Модель -->
+                    <div>
+                        <label id="ag-model-label" class="mb-1 block text-sm">Модель для чата</label>
+                        <div class="settings-model-row" data-model-controls aria-labelledby="ag-model-label">
+                            <div class="settings-model-select">
+                                {{ model_picker(agent_model_options, tenant.agent_model_id, tenant.agent_reasoning_effort, 'settings') }}
+                            </div>
+                        </div>
+                        <details class="agent-options"><summary>Проверить модель</summary>
+                            <button type="submit" formaction="/web/settings/agent/model-probe" formmethod="post"
+                                    name="probe_mode" value="local" class="ui-control" aria-describedby="ag-model-help">
+                                Локальная проверка
+                            </button>
+                        <p id="ag-model-help" class="mt-2 text-sm ui-muted">Автовыбор учитывает модель по умолчанию и доступность для этого пространства. Локальная проверка не обращается к провайдеру.</p>
+                        <div class="mt-2 flex flex-wrap items-center gap-2">
+                            <label class="text-xs ui-muted"><input type="checkbox" name="consent" value="yes"> Разрешаю один короткий запрос провайдеру. Возможен расход токенов и бюджета.</label>
+                            <button type="submit" formaction="/web/settings/agent/model-probe" formmethod="post"
+                                    name="probe_mode" value="real" class="ui-control">Реальный тест</button>
+                        </div>
+                        </details>
+                        {% if model_probe_result and model_probe_result.model_id == tenant.agent_model_id %}
+                        <p role="status" class="mt-2 text-sm ui-muted">{{ model_probe_result.text }}</p>
+                        {% endif %}
+                    </div>
+                    <details class="agent-options"><summary>Параметры ответа и системный промпт</summary>
+                    <p class="text-sm ui-muted">Пустые поля используют настройки сервера.</p>
+
+                    <!-- Max tokens -->
+                    <div>
+                        <label for="ag-max-tokens" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Макс. токенов в ответе</label>
+                        <input id="ag-max-tokens" name="agent_max_tokens" type="number" min="64" max="8192"
+                               value="{{ tenant.agent_max_tokens if tenant else '' }}"
+                               placeholder="1024 (по умолчанию)"
+                               {% if not perms.can_manage_workspace(tenant.id if tenant else none) %}disabled{% endif %}
+                               class="ui-control w-full font-mono disabled:opacity-50">
+                        <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">По умолчанию — 1024. Увеличьте для более длинных ответов.</p>
+                    </div>
+
+                    <!-- Temperature -->
+                    <div>
+                        <label for="ag-temp" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Температура</label>
+                        <input id="ag-temp" name="agent_temperature" type="number" min="0" max="2" step="0.1"
+                               value="{{ tenant.agent_temperature if tenant else '' }}"
+                               placeholder="0.3 (по умолчанию)"
+                               {% if not perms.can_manage_workspace(tenant.id if tenant else none) %}disabled{% endif %}
+                               class="ui-control w-full font-mono disabled:opacity-50">
+                        <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">По умолчанию — 0.3. Ниже — предсказуемее, выше — разнообразнее.</p>
+                    </div>
+
+                    <!-- System prompt override -->
+                    <div>
+                        <label for="ag-prompt" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Дополнительный системный промпт</label>
+                        <textarea id="ag-prompt" name="agent_system_prompt" rows="6"
+                                  placeholder="Дополнительные инструкции для агента..."
+                                  {% if not perms.can_manage_workspace(tenant.id if tenant else none) %}disabled{% endif %}
+                                  class="ui-control w-full disabled:opacity-50">{{ tenant.agent_system_prompt or '' }}</textarea>
+                        <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">Добавляется после встроенного системного промпта. Оставьте пустым для использования стандартного промпта.</p>
+                    </div>
+
+                    </details>
+                    <div class="pt-2">
+                        {% if perms.can_manage_workspace(tenant.id if tenant else none) %}
+                            <button type="submit" data-agent-save class="ui-button ui-button-primary">
+                                Сохранить настройки агента
+                            </button>
+                        {% else %}
+                            <p class="text-sm text-slate-600 dark:text-slate-400">Изменение настроек недоступно</p>
+                        {% endif %}
+                    </div>
+                </form>
+                {% endif %}
                 {% include 'web/_settings_llm.html' %}
             {% elif tab == 'account' %}
                 <section class="mt-6 ui-card" aria-label="Мой аккаунт">
@@ -162,86 +242,6 @@
                         </button>
                     </form>
                 {% endif %}
-
-            {# ── agent ───────────────────────────────────────────────────────── #}
-            {% elif tab == 'agent' %}
-                <form method="post" action="/web/settings/agent" id="agent-settings" class="mt-6 ui-card settings-form">
-                    <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    {% if is_superuser and tenant %}<input type="hidden" name="tenant_id" value="{{ tenant.id }}">{% endif %}
-                    <p class="text-sm ui-muted">Пустые поля используют настройки сервера. Изменения применяются ко всему пространству.</p>
-
-                    <!-- Модель -->
-                    <div>
-                        <label id="ag-model-label" class="mb-1 block text-sm">Модель для чата</label>
-                        {% set chat_options = [] %}
-                        {% for opt in agent_model_options %}
-                            {%- set _ = chat_options.append((opt.id, opt.label, 'Автовыбор' if opt.is_effective_default|default(false) else '')) %}
-                        {% endfor %}
-                        <div class="settings-model-row" data-model-controls aria-labelledby="ag-model-label">
-                            <div class="settings-model-select">
-                                {{ popover_select('agent_model_id', 'ag-model', chat_options, current=tenant.agent_model_id if tenant else '', placeholder='Автовыбор (по умолчанию)') }}
-                            </div>
-                            <button type="submit" formaction="/web/settings/agent/model-probe" formmethod="post"
-                                    name="probe_mode" value="local" class="ui-control" aria-describedby="ag-model-help">
-                                Локальная проверка
-                            </button>
-                        </div>
-                        <p id="ag-model-help" class="mt-2 text-sm ui-muted">Автовыбор учитывает модель по умолчанию и доступность для этого пространства. Локальная проверка не обращается к провайдеру.</p>
-                        <div class="mt-2 flex flex-wrap items-center gap-2">
-                            <label class="text-xs ui-muted"><input type="checkbox" name="consent" value="yes"> Разрешаю один короткий запрос провайдеру. Возможен расход токенов и бюджета.</label>
-                            <button type="submit" formaction="/web/settings/agent/model-probe" formmethod="post"
-                                    name="probe_mode" value="real" class="ui-control">Реальный тест</button>
-                        </div>
-                        {% if probe_result %}
-                        <p role="status" class="mt-2 text-sm {{ 'text-emerald-700 dark:text-emerald-400' if probe_result.ok else 'text-rose-700 dark:text-rose-400' }}">Последняя {{ 'реальная' if probe_result.mode == 'real' else 'локальная' }} проверка в этой сессии · {{ probe_result.model_name|default('модель недоступна') }} (#{{ probe_result.model_id|default('—') }}): {{ probe_result.text }}</p>
-                        {% if probe_result.limit_hint %}<p role="note" class="mt-1 text-sm text-amber-700 dark:text-amber-300">{{ probe_result.limit_hint.message }}</p>{% endif %}
-                        {% endif %}
-                    </div>
-
-                    <!-- Max tokens -->
-                    <div>
-                        <label for="ag-max-tokens" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Макс. токенов в ответе</label>
-                        <input id="ag-max-tokens" name="agent_max_tokens" type="number" min="64" max="8192"
-                               value="{{ tenant.agent_max_tokens if tenant else '' }}"
-                               placeholder="1024 (по умолчанию)"
-                               {% if not perms.can_manage_workspace(tenant.id if tenant else none) %}disabled{% endif %}
-                               class="ui-control w-full font-mono disabled:opacity-50">
-                        <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">По умолчанию — 1024. Увеличьте для более длинных ответов.</p>
-                    </div>
-
-                    <!-- Temperature -->
-                    <div>
-                        <label for="ag-temp" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Температура</label>
-                        <input id="ag-temp" name="agent_temperature" type="number" min="0" max="2" step="0.1"
-                               value="{{ tenant.agent_temperature if tenant else '' }}"
-                               placeholder="0.3 (по умолчанию)"
-                               {% if not perms.can_manage_workspace(tenant.id if tenant else none) %}disabled{% endif %}
-                               class="ui-control w-full font-mono disabled:opacity-50">
-                        <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">По умолчанию — 0.3. Ниже — предсказуемее, выше — разнообразнее.</p>
-                    </div>
-
-                    <!-- System prompt override -->
-                    <div>
-                        <label for="ag-prompt" class="mb-1 block text-sm text-slate-700 dark:text-slate-300">Дополнительный системный промпт</label>
-                        <textarea id="ag-prompt" name="agent_system_prompt" rows="6"
-                                  placeholder="Дополнительные инструкции для агента..."
-                                  {% if not perms.can_manage_workspace(tenant.id if tenant else none) %}disabled{% endif %}
-                                  class="ui-control w-full disabled:opacity-50">{{ tenant.agent_system_prompt or '' }}</textarea>
-                        <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">Добавляется после встроенного системного промпта. Оставьте пустым для использования стандартного промпта.</p>
-                    </div>
-
-                    <div class="pt-2">
-                        {% if perms.can_manage_workspace(tenant.id if tenant else none) %}
-                            <button type="submit" data-agent-save class="ui-button ui-button-primary">
-                                Сохранить настройки агента
-                            </button>
-                        {% else %}
-                            <p class="text-sm text-slate-600 dark:text-slate-400">Изменение настроек недоступно</p>
-                        {% endif %}
-                    </div>
-                </form>
-
-
 
             {# ── team ────────────────────────────────────────────────────────── #}
             {% elif tab == 'team' %}

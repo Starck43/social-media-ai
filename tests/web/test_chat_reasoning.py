@@ -51,3 +51,41 @@ def test_attachment_policy_propagates_current_effort_to_picker():
     policy = WorkspaceAttachmentPolicy(tenant_id=1, user_id=2, model_id=11).to_public_dict()
     ctx = chat._chat_model_context(request, policy, [{"id": 11, "efforts": {"high": "Высокая"}, "analyze": ["text"]}])
     assert ctx["id"] == 11 and ctx["effort_label"] == "Высокая"
+
+
+@pytest.mark.asyncio
+async def test_models_settings_validate_and_clear_chat_effort(monkeypatch):
+    from app.web import settings
+
+    model = SimpleNamespace(id=7, provider_format="openai", reasoning_efforts="low,high")
+    state = SimpleNamespace(web_user=SimpleNamespace(id=2), tenant=SimpleNamespace(agent_model_id=7))
+    request = SimpleNamespace(state=state)
+    update = AsyncMock()
+    validate = AsyncMock(return_value=model)
+    monkeypatch.setattr(settings, "action_tenant_id", lambda *args: 1)
+    monkeypatch.setattr(settings, "_guard_workspace_settings", lambda *args: None)
+    monkeypatch.setattr(settings, "ensure_csrf", lambda *args: True)
+    monkeypatch.setattr(settings, "add_flash", lambda *args: None)
+    monkeypatch.setattr(tenants, "get", AsyncMock(return_value=state.tenant))
+    monkeypatch.setattr(tenants, "update_by_id", update)
+    monkeypatch.setattr(personal_catalog, "validate_chat_model", validate)
+
+    async def save(model_id, effort):
+        return await settings.agent_settings_update(
+            request,
+            agent_model_id=model_id,
+            agent_reasoning_effort=effort,
+            agent_max_tokens="",
+            agent_temperature="",
+            agent_system_prompt="",
+        )
+
+    await save("7", "max")
+    update.assert_not_awaited()
+    result = await save("7", "high")
+    assert result.headers["location"].endswith("?tab=models")
+    assert update.await_args.kwargs["agent_reasoning_effort"] == "high"
+    validate.return_value = None
+    await save("", "")
+    assert update.await_args.kwargs["agent_model_id"] is None
+    assert update.await_args.kwargs["agent_reasoning_effort"] is None

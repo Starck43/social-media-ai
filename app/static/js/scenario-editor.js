@@ -517,57 +517,10 @@
             },
 
             syncModelPopover(ordered) {
-                const panel = document.getElementById("sc-model-id-popover");
-                const trigger = document.getElementById("sc-model-id-trigger");
-                const popover = trigger?.closest("[data-popover-select]");
-                if (!panel || !popover) return;
-
-                const wanted = String(this.selectedModelId || "");
-                const autoLabel = "Автовыбор (лучшая подходящая)";
-                panel.replaceChildren();
-
-                const makeOption = (val, text, hint) => {
-                    const btn = document.createElement("button");
-                    btn.type = "button";
-                    btn.setAttribute("role", "option");
-                    btn.dataset.popoverOption = val;
-                    btn.setAttribute("aria-selected", val === wanted ? "true" : "false");
-
-                    const labelSpan = document.createElement("span");
-                    labelSpan.setAttribute("data-popover-option-label", "");
-                    labelSpan.textContent = text;
-                    btn.appendChild(labelSpan);
-
-                    if (hint) {
-                        const hintSpan = document.createElement("span");
-                        hintSpan.setAttribute("data-popover-option-hint", "");
-                        hintSpan.className = "text-xs text-slate-600 dark:text-slate-400";
-                        hintSpan.textContent = hint;
-                        btn.appendChild(hintSpan);
-                    }
-
-                    const checkSpan = document.createElement("span");
-                    checkSpan.className = "shell-theme-check";
-                    checkSpan.setAttribute("aria-hidden", "true");
-                    checkSpan.textContent = "✓";
-                    btn.appendChild(checkSpan);
-
-                    return btn;
-                };
-
-                panel.appendChild(makeOption("", autoLabel, "Автоматический подбор под выбранный режим"));
-                ordered.forEach((m) => {
-                    panel.appendChild(
-                        makeOption(
-                            String(m.id),
-                            m.name,
-                            `${m.source_label} · ${m.capability_label}`
-                        )
-                    );
-                });
-
-                const selectedObj = ordered.find((m) => String(m.id) === wanted);
-                syncPopoverControl("sc-model-id", wanted, selectedObj ? selectedObj.name : autoLabel);
+                const input = document.getElementById("sc-model-id");
+                const picker = input?.closest("[data-chat-model-picker]");
+                if (!picker) return;
+                window.syncScenarioModels(picker, ordered, String(this.selectedModelId || ""));
             },
 
             validatePrompt(ta) {

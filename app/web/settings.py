@@ -48,12 +48,11 @@ TABS: tuple[str, ...] = (
     "models",
     "workspace",
     "team",
-    "agent",
     "channels",
 )
 #: Tabs that only configure the workspace; a member who cannot manage it does
 #: not get them (their forms are refused anyway by `_guard_workspace_settings`).
-MANAGER_TABS: frozenset[str] = frozenset({"agent", "channels"})
+MANAGER_TABS: frozenset[str] = frozenset({"channels"})
 
 # Personal kinds a user may store themselves, per platform. `bot_token`,
 # `app_id` and `client_secret` are per-deployment config, so they are not here:
@@ -134,6 +133,8 @@ def _tab_of(request: Request) -> str:
     # would look like the credentials tab had been deleted.
     if tab == "credentials":
         tab = "connections"
+    if tab == "agent":
+        return "models"
     return tab if tab in TABS else "account"
 
 
@@ -221,31 +222,6 @@ async def settings_page(request: Request):
         else:
             # Explicit member read contract: no budget/prompt/channel/plan configuration.
             context["workspace_summary"] = {"name": tenant.name, "timezone": tenant.timezone}
-    elif tab == "agent" and manage:
-        from app.services.ai.personal_catalog import chat_model_options
-
-        context["agent_model_options"] = await chat_model_options(user_id=user.id, tenant_id=tenant_id)
-
-        # The Models tab and Agent form share the same compact probe outcome.
-        probe_result = request.session.get("settings_model_probe_result")
-        if isinstance(probe_result, dict) and probe_result.get("owner_user_id") == user.id:
-            context["probe_result"] = probe_result
-        else:
-            context["probe_result"] = None
-
-        tenant = request.state.tenant
-        if manage:
-            # Full configuration and quota projections require concrete-target capability.
-            context.update(
-                tenant=tenant,
-                plans=list(Tenant.PLANS),
-                plan_labels=_plan_labels(),
-                plan_rows=_plan_table(),
-                plan_usage=await _plan_usage(tenant, perms),
-            )
-        else:
-            # Explicit member read contract: no budget/prompt/channel/plan configuration.
-            context["workspace_summary"] = {"name": tenant.name, "timezone": tenant.timezone}
     elif tab == "team" and manage:
         from app.models.identity.user import User
         from app.models.managers.tenant_manager import TenantUserManager
@@ -267,6 +243,11 @@ async def settings_page(request: Request):
         from .settings_llm import settings_llm_context
 
         context.update(await settings_llm_context(request))
+        if manage:
+            from app.services.ai.personal_catalog import chat_model_options
+
+            context["tenant"] = request.state.tenant
+            context["agent_model_options"] = await chat_model_options(user_id=user.id, tenant_id=tenant_id)
     elif tab == "connections":
         import sys as _sys
         from types import SimpleNamespace as _PlanStatus
@@ -488,6 +469,7 @@ async def agent_settings_update(
     request: Request,
     agent_model_id: str = Form(""),
     agent_max_tokens: str = Form(""),
+    agent_reasoning_effort: str = Form(""),
     agent_temperature: str = Form(""),
     agent_system_prompt: str = Form(""),
     token: str = Form("", alias="_csrf"),
@@ -502,13 +484,13 @@ async def agent_settings_update(
 
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
-        return RedirectResponse(BACK, status_code=302)
+        return RedirectResponse(BACK + "?tab=models", status_code=302)
 
     from app.models.managers.tenant_manager import tenants
 
     if await tenants.get(id=tenant_id) is None:
         add_flash(request, "error", "Пространство не найдено")
-        return RedirectResponse(BACK, status_code=302)
+        return RedirectResponse(BACK + "?tab=models", status_code=302)
 
     # Parse and validate numeric fields
     max_tokens = None
@@ -517,10 +499,10 @@ async def agent_settings_update(
             max_tokens = int(agent_max_tokens)
             if max_tokens < 64 or max_tokens > 8192:
                 add_flash(request, "error", "Max tokens должно быть от 64 до 8192")
-                return RedirectResponse(BACK, status_code=302)
+                return RedirectResponse(BACK + "?tab=models", status_code=302)
         except ValueError:
             add_flash(request, "error", "Max tokens должно быть числом")
-            return RedirectResponse(BACK, status_code=302)
+            return RedirectResponse(BACK + "?tab=models", status_code=302)
 
     temperature = None
     if agent_temperature.strip():
@@ -528,10 +510,10 @@ async def agent_settings_update(
             temperature = float(agent_temperature)
             if not math.isfinite(temperature) or temperature < 0 or temperature > 2:
                 add_flash(request, "error", "Temperature должно быть от 0 до 2")
-                return RedirectResponse(BACK, status_code=302)
+                return RedirectResponse(BACK + "?tab=models", status_code=302)
         except ValueError:
             add_flash(request, "error", "Temperature должно быть числом")
-            return RedirectResponse(BACK, status_code=302)
+            return RedirectResponse(BACK + "?tab=models", status_code=302)
 
     # Clean string fields
     try:
@@ -541,17 +523,22 @@ async def agent_settings_update(
         selected = await validate_chat_model(
             user_id=request.state.web_user.id, tenant_id=tenant_id, model_id=selected_id
         )
+        from app.services.ai.chat_reasoning import supported_efforts
+
+        effort = agent_reasoning_effort.strip()
+        if effort and effort not in supported_efforts(selected):
+            raise ValueError("Unsupported reasoning effort")
     except (ValueError, PermissionError):
         add_flash(request, "error", "Модель недоступна для пользователя или пространства")
-        return RedirectResponse(BACK + "?tab=agent", status_code=302)
+        return RedirectResponse(BACK + "?tab=models", status_code=302)
     prompt = agent_system_prompt.strip() or None
 
     await tenants.update_by_id(
         tenant_id,
         agent_model_id=selected.id if selected is not None else None,
         **(
-            {"agent_reasoning_effort": None}
-            if selected_id != getattr(getattr(request.state, "tenant", None), "agent_model_id", None)
+            {"agent_reasoning_effort": effort or None}
+            if effort or selected_id != getattr(getattr(request.state, "tenant", None), "agent_model_id", None)
             else {}
         ),
         agent_max_tokens=max_tokens,
@@ -563,7 +550,7 @@ async def agent_settings_update(
     # (HTTP `null`): the operator sees no confirmation and cannot tell whether
     # the click landed. Every other settings write redirects back to its tab,
     # where the flash is rendered; this one used to just stop.
-    return RedirectResponse(BACK, status_code=302)
+    return RedirectResponse(BACK + "?tab=models", status_code=302)
 
 
 @router.post("/agent/model-probe")
@@ -591,7 +578,6 @@ async def agent_model_probe(
         add_flash(request, "error", "Пространство не найдено")
         return RedirectResponse(BACK, status_code=302)
 
-    tenant = await tenants.get(id=tenant_id)
     model_id = None
     if agent_model_id.strip():
         try:
@@ -601,19 +587,12 @@ async def agent_model_probe(
             )
         except (ValueError, PermissionError):
             add_flash(request, "error", "Выбранная модель недоступна")
-            return RedirectResponse(BACK + "?tab=agent", status_code=302)
+            return RedirectResponse(BACK + "?tab=models", status_code=302)
 
     else:
-        if tenant.agent_model_id is not None:
-            try:
-                model_id = int(tenant.agent_model_id)
-                await validate_chat_model(user_id=request.state.web_user.id, tenant_id=tenant_id, model_id=model_id)
-            except (ValueError, PermissionError):
-                model_id = None
-        else:
-            options = await chat_model_options(user_id=request.state.web_user.id, tenant_id=tenant_id)
-            effective = next((option for option in options if option["is_effective_default"]), None)
-            model_id = effective["id"] if effective else None
+        options = await chat_model_options(user_id=request.state.web_user.id, tenant_id=tenant_id)
+        effective = next((option for option in options if option["is_effective_default"]), None)
+        model_id = effective["id"] if effective else None
     if model_id is None:
         request.session["settings_model_probe_result"] = {
             "model_id": None,
@@ -624,7 +603,7 @@ async def agent_model_probe(
             "text": "Для теста выберите модель, доступную этому пространству.",
             "limit_hint": None,
         }
-        return RedirectResponse(f"{BACK}?tab=agent", status_code=303)
+        return RedirectResponse(f"{BACK}?tab=models", status_code=303)
     from .settings_llm import _run_probe
 
     response = await _run_probe(
@@ -635,7 +614,7 @@ async def agent_model_probe(
         consent=consent,
     )
     if isinstance(response, RedirectResponse):
-        response.headers["Location"] = f"{BACK}?tab=agent"
+        response.headers["Location"] = f"{BACK}?tab=models"
     return response
 
 

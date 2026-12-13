@@ -1,0 +1,78 @@
+{% from "web/_macros.html" import icon %}
+{% macro model_caps(caps, verbose=false) -%}
+{% set labels = {'text': 'Текст', 'image': 'Фото', 'video': 'Видео', 'audio': 'Аудио'} %}
+{% set symbols = {'text': 'text', 'image': 'photo', 'video': 'video', 'audio': 'audio'} %}
+<span class="chat-model-caps">
+{%- for cap in ('text', 'image', 'video', 'audio') if cap in (caps or []) -%}
+<span class="chat-model-cap chat-model-cap--{{ cap }}" role="img" aria-label="{{ labels[cap] }}" title="Может анализировать: {{ labels[cap]|lower }}">{{ icon(symbols[cap]) }}{% if verbose %}<span>{{ labels[cap] }}</span>{% endif %}</span>
+{%- endfor -%}
+</span>
+{%- endmacro %}
+
+{% macro model_picker(models, selected, effort, mode, label='') %}
+{% set chat = mode == 'chat' %}
+{% set scenario = mode == 'scenario' %}
+{% set active = models | selectattr('id', 'equalto', selected) | first if selected else models | selectattr('is_effective_default') | first %}
+<details class="chat-model-picker picker-{{ mode }}" data-chat-model-picker data-preview="{{ active.id if active else '' }}">
+    <summary class="chat-model-trigger" {% if scenario %}id="sc-model-id-trigger"{% endif %} title="Выбор модели">
+        {{ icon('bot') }}
+        <span class="chat-model-trigger-label">{{ label or (active.name if selected and active else 'Автовыбор') }}</span>
+        {{ icon('chevron-down', 'chat-model-trigger-chevron') }}
+    </summary>
+    {% if scenario %}
+    <input type="hidden" name="llm_model_id" id="sc-model-id" value="{{ selected or '' }}" x-model="selectedModelId" @input="refreshModels(false)">
+    {% elif not chat %}
+    <input type="hidden" name="agent_model_id" value="{{ selected or '' }}">
+    <input type="hidden" name="agent_reasoning_effort" value="{{ (effort if effort in active.efforts else active.efforts|first) if selected and active and active.efforts else '' }}">
+    {% endif %}
+    <div class="chat-model-popover" {% if scenario %}id="sc-model-id-popover"{% endif %} role="dialog" aria-label="Выбор модели">
+        <div class="chat-model-picker-body">
+            <div class="chat-model-picker-list">
+                <label class="chat-model-search">
+                    {{ icon('search') }}
+                    <input type="search" placeholder="Поиск моделей…" aria-label="Поиск моделей">
+                </label>
+                <ul class="chat-model-list">
+                    {% for opt in [none] + models|list %}
+                    {% set id = opt.id if opt else '' %}
+                    {% set current = id == (selected or '') %}
+                    {% set level = (effort if current and effort in opt.efforts else opt.efforts|first) if opt and opt.efforts else '' %}
+                    <li><button type="{{ 'submit' if chat else 'button' }}" {% if chat %}form="chat-model-form" name="model_id"{% endif %}
+                            value="{{ id }}{{ ':' ~ level if level else '' }}" data-id="{{ id }}"
+                            class="chat-model-option{{ ' is-current' if current }}" aria-pressed="{{ current|lower }}"
+                            data-chat-model-option data-model-search="{{ (opt.name ~ ' ' ~ opt.model_id ~ ' ' ~ opt.provider_name)|lower if opt else 'автовыбор по умолчанию' }}">
+                        <span class="chat-model-option-name">{{ (opt.name or opt.label) if opt else 'Автовыбор' }}</span>
+                        {% if opt %}{{ model_caps(opt.analyze) }}{% endif %}
+                    </button></li>
+                    {% endfor %}
+                </ul>
+                <p class="chat-model-empty" hidden>Ничего не найдено</p>
+            </div>
+            {% if not scenario %}
+            <div class="chat-model-detail" data-chat-model-detail>
+                {% for opt in [none] + models|list %}
+                <section data-detail="{{ opt.id if opt else '' }}" {% if (opt and opt != active) or (not opt and active) %}hidden{% endif %}>
+                    {% if opt %}
+                    <h4 class="chat-model-detail-name">{{ opt.name or opt.label }}</h4>
+                    <div class="chat-model-detail-api">{{ opt.provider_name }} · {{ opt.model_id }}</div>
+                    <div class="chat-model-detail-caps">{{ model_caps(opt.analyze, true) }}</div>
+                    {% if opt.description %}<p class="chat-model-detail-desc">{{ opt.description }}</p>{% endif %}
+                    {% if opt.efforts %}
+                    <div class="chat-effort" role="group" aria-label="Уровень размышлений">
+                        <strong>Уровень размышлений</strong>
+                        {% set chosen = effort if opt.id == selected and effort in opt.efforts else opt.efforts|first %}
+                        {% for code, title in opt.efforts.items() %}
+                        <button type="{{ 'submit' if chat else 'button' }}" {% if chat %}form="chat-model-form" name="model_id"{% endif %}
+                                value="{{ opt.id }}:{{ code }}" aria-pressed="{{ (code == chosen)|lower }}">{{ title }}</button>
+                        {% endfor %}
+                    </div>
+                    {% endif %}
+                    {% else %}Модель по умолчанию, доступная пространству{% endif %}
+                </section>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</details>
+{% endmacro %}

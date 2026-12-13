@@ -1,17 +1,11 @@
 {% extends "web/base.html" %}
 {% from "web/_macros.html" import icon, work_picker %}
-{% macro model_caps(caps) -%}
-{% set labels = {'text': 'Текст', 'image': 'Фото', 'video': 'Видео', 'audio': 'Аудио'} %}
-{% set symbols = {'text': 'text', 'image': 'photo', 'video': 'video', 'audio': 'audio'} %}
-<span class="chat-model-caps">
-{%- for cap in ('text', 'image', 'video', 'audio') if cap in (caps or []) -%}
-<span class="chat-model-cap chat-model-cap--{{ cap }}" role="img" aria-label="{{ labels[cap] }}" title="Может анализировать: {{ labels[cap]|lower }}">{{ icon(symbols[cap]) }}</span>
-{%- endfor -%}
-</span>
-{%- endmacro %}
+{% from "web/_model_picker.html" import model_picker, model_caps %}
 {% block title %}Чат с агентом{% endblock %}
 
 {% block extra_head %}
+<link rel="stylesheet" href="{{ static_v('css/model-picker.css') }}">
+<script defer src="{{ static_v('js/model-picker.js') }}"></script>
 <script>
     // Pass initial server-rendered messages to Alpine
     window.__chatAwaitingConfirmation = {{ (awaiting_confirmation | default(false)) | tojson }};
@@ -29,8 +23,6 @@
     window.__chatSavedTask = {{ (saved_task if saved_task is defined else none) | tojson }};
     // The model picker reads the same options the server rendered; the detail
     // pane previews one without changing the selection.
-    window.__chatModels = {{ (chat_model_choices if chat_model_choices is defined else []) | tojson }};
-    window.__chatModelCurrent = {{ (chat_model if chat_model is defined else none) | tojson }};
 </script>
 
 <script src="https://cdn.jsdelivr.net/npm/marked@4.3.0/marked.min.js"></script>
@@ -369,13 +361,11 @@
         <p x-show="draftNotice" x-cloak class="chat-notice" role="status" x-text="draftNotice"></p>
         <!-- Composer -->
         {% if can_select_chat_model | default(false) and chat_model_choices is defined and chat_model_choices %}
-        {% for form_id in ('chat-model-form', 'chat-effort-form') %}
-        <form id="{{ form_id }}" method="post" action="/chat/model" class="chat-model-form">
+        <form id="chat-model-form" method="post" action="/chat/model" class="chat-model-form">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <input type="hidden" name="conversation" :value="conversationParam()">
             <input type="hidden" name="embedded" :value="isEmbedded ? '1' : '0'">
         </form>
-        {% endfor %}
         {% endif %}
         <form @submit.prevent="sendMessage()" class="chat-composer" x-ref="form">
             <div class="chat-context-chips flex flex-wrap items-center gap-2" data-chat-context-chips aria-live="polite" x-show="workspaceTaskId || evidenceContext" x-cloak>
@@ -496,89 +486,8 @@
                     {% endif %}
                     {% if can_select_chat_model | default(false) and chat_model_choices is defined and chat_model_choices %}
                     {% set current_id = _chat_model.get('id') or tenant.agent_model_id | default(none) %}
-                    {% set current = (chat_model_choices | selectattr('id', 'equalto', current_id) | first) if current_id else (chat_model_choices | selectattr('is_effective_default') | first) %}
-                    {% set current_effort = (_chat_model.get('effort') or tenant.agent_reasoning_effort | default(none)) if not _chat_model.get('is_auto') else none %}
-                    <details class="chat-model-picker" data-chat-model-picker>
-                        <summary class="chat-model-trigger" title="Модель чата">
-                            {{ icon('bot') }}
-                            <span class="chat-model-trigger-label">{{ _model_label }}</span>
-                            {{ icon('chevron-down', 'chat-model-trigger-chevron') }}
-                        </summary>
-                        <div class="chat-model-popover" role="dialog" aria-label="Выбор модели чата">
-                            <div class="chat-model-picker-body">
-                                <div class="chat-model-picker-list">
-                                    <label class="chat-model-search">
-                                        {{ icon('search') }}
-                                        <input type="search" placeholder="Поиск моделей…" aria-label="Поиск моделей" x-model="modelQuery" @input="$nextTick(() => filterModels())" @keydown.enter.prevent>
-                                    </label>
-                                    <ul class="chat-model-list">
-                                        <li>
-                                            <button type="submit" form="chat-model-form" name="model_id" value=""
-                                                    class="chat-model-option{% if _chat_model.get('is_auto') %} is-current{% endif %}"
-                                                    data-chat-model-option data-model-search="автовыбор авто модель по умолчанию"
-                                                    @mouseenter="previewModel('')" @focus="previewModel('')">
-                                                <span class="chat-model-option-name">Автовыбор</span>
-                                            </button>
-                                        </li>
-                                        {% for opt in chat_model_choices %}
-                                        <li>
-                                            <button type="submit" form="chat-model-form" name="model_id" value="{{ opt.id }}"
-                                                    class="chat-model-option{% if not _chat_model.get('is_auto') and opt.id == current_id %} is-current{% endif %}"
-                                                    data-chat-model-option data-model-search="{{ (opt.name ~ ' ' ~ opt.model_id ~ ' ' ~ opt.provider_name)|lower }}"
-                                                    @mouseenter="previewModel({{ opt.id }})" @focus="previewModel({{ opt.id }})">
-                                                <span class="chat-model-option-name">{{ opt.name or opt.label }}</span>
-                                                {{ model_caps(opt.analyze) }}
-                                            </button>
-                                            {% if opt.get('efforts') %}
-                                            {% set selected = not _chat_model.get('is_auto') and opt.id == current_id %}
-                                            <div class="chat-effort" @mouseenter="previewModel({{ opt.id }})" @focusin="previewModel({{ opt.id }})">
-                                                <span>Размышления</span>
-                                                <div role="group" aria-label="Глубина размышлений для {{ opt.name }}">
-                                                    {% for level, label in [('', 'Авто')] + opt.efforts.items() | list %}
-                                                    <button type="submit" form="chat-model-form" name="model_id"
-                                                            value="{{ opt.id }}{% if level %}:{{ level }}{% endif %}"
-                                                            aria-pressed="{{ 'true' if selected and (current_effort or '') == level else 'false' }}">{{ label }}</button>
-                                                    {% endfor %}
-                                                </div>
-                                            </div>
-                                            {% endif %}
-                                        </li>
-                                        {% endfor %}
-                                    </ul>
-                                    <p class="chat-model-empty" data-chat-model-empty hidden>Ничего не найдено.</p>
-                                </div>
-                                <aside class="chat-model-detail" aria-live="polite" data-chat-model-detail>
-                                    <template x-if="activeModel">
-                                        <div class="chat-model-detail-inner">
-                                            <p class="chat-model-detail-name" x-text="activeModel.name"></p>
-                                            <p class="chat-model-detail-api" x-show="activeModel.provider_name"
-                                               x-text="(activeModel.provider_name || '') + (activeModel.model_id ? '/' + activeModel.model_id : '')"></p>
-                                            <p class="chat-model-detail-default" x-show="activeModel.is_effective_default">Модель по умолчанию</p>
-                                            <p class="chat-model-detail-desc" x-show="activeModel.description" x-text="activeModel.description"></p>
-                                            <div class="chat-model-detail-caps">
-                                                <span class="chat-model-cap" x-show="(activeModel.analyze || []).includes('text')" role="img" aria-label="Текст" title="Может анализировать текст">{{ icon('text') }}<span>Текст</span></span>
-                                                <span class="chat-model-cap" x-show="(activeModel.analyze || []).includes('image')" role="img" aria-label="Фото" title="Может анализировать фото">{{ icon('photo') }}<span>Фото</span></span>
-                                                <span class="chat-model-cap" x-show="(activeModel.analyze || []).includes('video')" role="img" aria-label="Видео" title="Может анализировать видео">{{ icon('video') }}<span>Видео</span></span>
-                                                <span class="chat-model-cap" x-show="(activeModel.analyze || []).includes('audio')" role="img" aria-label="Аудио" title="Может анализировать аудио">{{ icon('audio') }}<span>Аудио</span></span>
-                                            </div>
-                                        </div>
-                                    </template>
-                                </aside>
-                            </div>
-                        </div>
-                    </details>
-                    {% if current and current.get('efforts') %}
-                    <label class="chat-model-trigger chat-effort-picker" title="Глубина размышлений">
-                        <span>Размышления</span>
-                        <select name="model_id" form="chat-effort-form" aria-label="Глубина размышлений"
-                                @change="$el.form.requestSubmit()">
-                            <option value="{{ current.id }}">Авто</option>
-                            {% for level, label in current.efforts.items() %}
-                            <option value="{{ current.id }}:{{ level }}" {% if current_effort == level %}selected{% endif %}>{{ label }}</option>
-                            {% endfor %}
-                        </select>
-                    </label>
-                    {% endif %}
+                    {{ model_picker(chat_model_choices, none if _chat_model.get('is_auto') else current_id,
+                                    _chat_model.get('effort') or tenant.agent_reasoning_effort|default(none), 'chat', _model_label) }}
                     {% else %}
                     <span class="chat-model-trigger chat-model-trigger--static" title="Смена модели доступна владельцу или менеджеру пространства">
                         {{ icon('bot') }}<span class="chat-model-trigger-label">{{ _model_label }}</span>

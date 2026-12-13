@@ -47,10 +47,6 @@ function chatApp() {
             sendToken: 0,
             awaitingConfirmation: Boolean(window.__chatAwaitingConfirmation),
             attachmentPolicy: window.__chatAttachmentPolicy || null,
-            modelQuery: '',
-            chatModels: window.__chatModels || [],
-            currentChatModel: window.__chatModelCurrent || null,
-            activeModel: null,
             attachments: [],
             attachmentUploading: false,
             attachmentSeq: 0,
@@ -127,17 +123,6 @@ function chatApp() {
                         }).catch(() => { this.notice = 'Не удалось скопировать. Выделите текст сообщения вручную.' })
                     }
                 })
-                // The model picker is a native <details>: close it on an outside
-                // click or Escape, which the element itself does not do.
-                const closeModelPicker = (event) => {
-                    const picker = document.querySelector('[data-chat-model-picker]');
-                    if (!picker?.open) return;
-                    if (event.type === 'keydown' && event.key !== 'Escape') return;
-                    if (event.type === 'click' && picker.contains(event.target)) return;
-                    picker.open = false;
-                };
-                document.addEventListener('click', closeModelPicker);
-                document.addEventListener('keydown', closeModelPicker);
                 // The page scrolls inside .shell-content, not window: listen there.
                 this._scroller = this.scrollContainer();
                 if (this._scroller && this._scroller.addEventListener) {
@@ -160,35 +145,8 @@ function chatApp() {
                 }
                 // Initialize messages from server-rendered data
                 this.messages = this.visibleMessages(window.__chatMessages || [])
-                // The detail pane starts on the model the composer currently shows.
-                this.activeModel = this.chatModels.find((m) => m.id === this.currentChatModel?.id) || this.chatModels[0] || null
                 // Scroll to bottom on page load
                 this.$nextTick(() => { this.scrollToBottom(); this.onScroll(); })
-            },
-
-            previewModel(id) {
-                // Hover or focus only previews a model in the detail pane; the
-                // selection itself is the button click that submits the form.
-                const key = id === null || id === undefined || id === '' ? null : String(id);
-                this.activeModel = key === null
-                    ? { id: null, name: 'Автовыбор', description: 'Модель по умолчанию, доступная этому пространству', analyze: [] }
-                    : this.chatModels.find((m) => String(m.id) === key) || null;
-            },
-
-            filterModels() {
-                const query = this.modelQuery.trim().toLowerCase();
-                let visible = 0;
-                let firstMatch = null;
-                this.$root.querySelectorAll('[data-chat-model-option]').forEach((row) => {
-                    const match = !query || (row.dataset.modelSearch || '').includes(query);
-                    row.closest('li').hidden = !match;
-                    if (match) { firstMatch ??= row; visible += 1; }
-                });
-                if (!firstMatch) this.activeModel = null;
-                else if (query) this.previewModel(firstMatch.value);
-                else this.previewModel(this.currentChatModel?.id);
-                const empty = this.$root.querySelector('[data-chat-model-empty]');
-                if (empty) empty.hidden = visible > 0;
             },
 
             destroy() {

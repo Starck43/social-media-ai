@@ -379,8 +379,10 @@ def test_playwright_scenario_editor_reactivity_dock_handoff_and_task_prefill():
     assert cfg_match is not None
     config_expr = cfg_match.group(1)
     css = "\n".join(
-        (ROOT / "app/static/css" / f).read_text() for f in ("theme.css", "ui.css", "shell.css", "scenarios.css")
+        (ROOT / "app/static/css" / f).read_text()
+        for f in ("theme.css", "ui.css", "shell.css", "scenarios.css", "model-picker.css")
     )
+    model_picker_js = (ROOT / "app/static/js/model-picker.js").read_text()
     scenario_js = (ROOT / "app/static/js/scenario-editor.js").read_text()
     context_js = (ROOT / "app/static/js/context_panel.js").read_text()
     task_editor_js = (ROOT / "app/static/js/task-editor.js").read_text()
@@ -415,6 +417,7 @@ def test_playwright_scenario_editor_reactivity_dock_handoff_and_task_prefill():
   </header>
   {body_fragment}
   {dock_html}
+  <script>{model_picker_js}</script>
   <script>{scenario_js}</script>
   <script>{context_js}</script>
   <script>
@@ -492,7 +495,7 @@ def test_playwright_scenario_editor_reactivity_dock_handoff_and_task_prefill():
             )
             assert page.evaluate("window.__ed.modelLimitationNote") == ""
             option_ids = page.evaluate(
-                "Array.from(document.querySelectorAll('#sc-model-id-popover [data-popover-option]')).map(o => o.dataset.popoverOption)"
+                "Array.from(document.querySelectorAll('[data-chat-model-picker] .chat-model-popover [data-id]')).map(o => o.dataset.id)"
             )
             assert "101" in option_ids
             # Turning includeMedia ON substitutes Text Only Fast -> Gemini Full (303)

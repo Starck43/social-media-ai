@@ -61,7 +61,8 @@ def context(mode):
         "owner-team": "team",
         "team-empty": "team",
         "operator": "workspace",
-        "agent-error": "agent",
+        "agent-error": "models",
+        "agent": "models",
         "channels-empty": "channels",
     }.get(mode, mode)
     tenant = NS(
@@ -73,6 +74,7 @@ def context(mode):
         plan="free",
         max_sources=3,
         agent_model_id=31,
+        agent_reasoning_effort="high",
         agent_max_tokens=1024,
         agent_temperature=0.3,
         agent_system_prompt="Отвечай кратко и по делу.",
@@ -132,7 +134,7 @@ def context(mode):
             None if manage or not workspace else NS(label="Наблюдатель", hint="Просмотр разрешённых материалов")
         ),
         visible_tabs=(
-            ["account", "connections", "workspace", "team", "agent", "channels"]
+            ["account", "connections", "workspace", "team", "models", "channels"]
             if manage
             else (["account", "connections", "workspace", "team"] if workspace else ["account"])
         ),
@@ -154,10 +156,36 @@ def context(mode):
         plan_rows=[dict(key="max_sources", label="Источники", free=3, pro=30)],
         plan_usage={"max_sources": 2},
         agent_model_options=[
-            dict(id=31, label="Provider / Chat model ($0.0010/$0.0020/1K)", is_default=True, is_effective_default=True),
-            dict(id=32, label="ДлинноеНазваниеМодели" * 5, is_default=False, is_effective_default=False),
+            dict(
+                id=31,
+                name="Model 31",
+                provider_name="Provider",
+                model_id="test",
+                analyze=["text"],
+                description="",
+                efforts={"low": "Низкая", "high": "Высокая"},
+                label="Provider / Chat model ($0.0010/$0.0020/1K)",
+                is_default=True,
+                is_effective_default=True,
+            ),
+            dict(
+                id=32,
+                name="Model 32",
+                provider_name="Provider",
+                model_id="test",
+                analyze=["text"],
+                description="",
+                efforts={"low": "Низкая", "high": "Высокая"},
+                label="ДлинноеНазваниеМодели" * 5,
+                is_default=False,
+                is_effective_default=False,
+            ),
         ],
-        probe_result=dict(
+        llm_catalog=dict(providers=[]),
+        llm_provider_choices=[],
+        settings_tenant_id=7,
+        model_probe_result=dict(
+            model_id=31,
             ok=mode != "agent-error",
             owner_user_id=101,
             mode="local",

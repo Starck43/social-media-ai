@@ -17,6 +17,7 @@ from app.tasks.bootstrap import DEFAULT_TASKS, ensure_default_tasks
 from app.tasks.cron import next_run_at
 from app.tasks.runner import tick_tenant
 from scripts.rehearse_task_fence import _check_target
+from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -25,11 +26,14 @@ ZONE = "Asia/Yekaterinburg"
 
 
 @pytest.fixture
-async def drill():
+async def drill(workspace):
     if settings.DB_SCHEMA != "t12_drill":
         pytest.skip("destructive cutover exercise requires the private t12_drill cluster")
     async with async_session_maker() as db:
         await _check_target(db)
+    yield
+    for tenant in workspace.tenants:
+        await purge_tenant_audit_events(tenant.id)
 
 
 async def _seed(tenant, name="planner-events-daily", **changes):
@@ -161,3 +165,39 @@ async def test_handoff_refuses_drift_scope_and_inflight(drill, workspace):
             db.add(Job(tenant_id=tenant, job_type="planner.events.daily", agent_task_id=task, run_at=NOW))
         with pytest.raises(ValueError, match="busy"):
             await _move(tenant, task)
+
+
+async def test_uncertain_job_never_rearms_either_authority(drill, workspace):
+    from app.jobs.recovery_policy import OUTCOME_UNCONFIRMED_PREFIX
+    from app.tasks.maintenance import tick_maintenance
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant, "calendar-sync")
+        await _move(tenant, task)
+        assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 1
+        async with async_session_maker() as db, db.begin():
+            await db.execute(
+                update(Job)
+                .where(Job.tenant_id == tenant)
+                .values(status="failed", error=OUTCOME_UNCONFIRMED_PREFIX + "synthetic")
+            )
+        later = NOW + timedelta(days=1)
+        assert (await tick_maintenance(tenant, later, ZONE))["enqueued"] == 0
+        with pytest.raises(ValueError, match="busy"):
+            await _move(tenant, task, rollback=True)
+        assert (await tick_tenant(tenant, later, ZONE))["enqueued"] == 0
+
+
+async def test_real_poller_recognizes_only_the_switched_workspace(drill, workspace):
+    from app.tasks.runner import tick
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant, "calendar-sync", next_run_at=datetime.now(timezone.utc) - timedelta(minutes=1))
+        await _move(tenant, task)
+    assert (await tick())["enqueued"] == 1
+    assert (await tick())["enqueued"] == 0
+    async with async_session_maker() as db:
+        job = (await db.scalars(select(Job).where(Job.tenant_id == tenant))).one()
+        assert job.agent_task_id is None and job.job_type == "calendar.sync"

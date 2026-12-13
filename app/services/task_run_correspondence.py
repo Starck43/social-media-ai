@@ -291,11 +291,7 @@ async def read_connected(session, context, step, inputs, resources):
                         start=start_at,
                         end=end_at,
                     )
-                except VKHistoryUnavailable as exc:
-                    if str(exc).startswith("vk_history_denied_") and "credential_id" in connection.config["vk_history"]:
-                        from app.services.communications.vk_personal import expire_history
-
-                        await expire_history(session, context.tenant_id, context.principal_id, grant)
+                except VKHistoryUnavailable:
                     coverage.append({"connection_id": connection.id, "count": 0, "status": "unavailable"})
                     continue
                 refresh = "refreshed"

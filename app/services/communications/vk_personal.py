@@ -122,6 +122,7 @@ async def _recheck(tenant_id, actor_id, credential, expected):
         current = await _current(session, actor_id)
         if (
             current.id != credential.id
+            or _credentials(current) != _credentials(credential)
             or current.updated_at != credential.updated_at
             or (current.expires_at and current.expires_at <= datetime.now(timezone.utc))
         ):
@@ -145,13 +146,7 @@ async def enable_history(tenant_id, actor_id):
         if str(exc).startswith("vk_history_denied_"):
             async with async_session_maker() as session, session.begin():
                 await _access(session, tenant_id, actor_id)
-                for existing in await session.scalars(_connections(tenant_id, actor_id).with_for_update()):
-                    if (
-                        existing.account_key == str(account)
-                        and existing.is_active
-                        and _state([existing]).items() <= previous.items()
-                    ):
-                        existing.state = "reauth"
+                await _expire(session, tenant_id, actor_id, account, previous)
         raise
     async with user_credentials.locked_vk_token(user_id=actor_id) as (session, row):
         await _access(session, tenant_id, actor_id)
@@ -159,6 +154,7 @@ async def enable_history(tenant_id, actor_id):
             row is None
             or row.id != credential.id
             or row.updated_at != credential.updated_at
+            or (row.expires_at and row.expires_at <= datetime.now(timezone.utc))
             or _credentials(row) != account
         ):
             raise VKHistoryUnavailable("vk_history_reauth")
@@ -173,7 +169,7 @@ async def enable_history(tenant_id, actor_id):
         if checks != 3:
             raise VKHistoryUnavailable("vk_history_schema")
         epoch = row.meta.get("history_epoch") or str(uuid4())
-        if "history_epoch" not in row.meta:
+        if not row.meta.get("history_epoch"):
             row.meta = {**row.meta, "history_epoch": epoch}
         connection = None
         connections = list(await session.scalars(_connections(tenant_id, actor_id).with_for_update()))
@@ -251,7 +247,12 @@ async def read_personal(session, *, tenant_id, actor_id, connection_id, grant_id
     async def recheck():
         await _recheck(tenant_id, actor_id, row, previous)
 
-    result = await fetch_history(token, account, start=start, end=end, limit=limit, recheck=recheck)
+    try:
+        result = await fetch_history(token, account, start=start, end=end, limit=limit, recheck=recheck)
+    except VKHistoryUnavailable as exc:
+        if str(exc).startswith("vk_history_denied_"):
+            await _expire(session, tenant_id, actor_id, account, previous)
+        raise
     await _access(session, tenant_id, actor_id)
     current = await _current(session, actor_id, lock=True)
     if (
@@ -264,10 +265,14 @@ async def read_personal(session, *, tenant_id, actor_id, connection_id, grant_id
     return result
 
 
-async def expire_history(session, tenant_id, actor_id, grant):
-    for row in await session.scalars(
-        _connections(tenant_id, actor_id).with_for_update().execution_options(populate_existing=True)
-    ):
-        if row.is_active and vk_history_grant(row) == grant:
+async def _expire(session, tenant_id, actor_id, account, previous):
+    rows = await session.scalars(
+        _connections(tenant_id, actor_id)
+        .where(WorkspaceConnection.account_key == str(account))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    for row in rows:
+        if row.is_active and _state([row])[row.id] == previous.get(row.id):
             row.state = "reauth"
             await session.flush()

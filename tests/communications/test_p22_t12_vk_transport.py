@@ -179,6 +179,11 @@ async def test_personal_vk_worker_and_reauthorization(workspace, provider):
         assert await enable_history(tenant, actor) == connection_id
         async with async_session_maker() as session:
             assert vk_history_grant(await session.get(WorkspaceConnection, connection_id)) != grant
+        responses["messages.getHistory"]["error"] = {"error_code": 15}
+        assert (await dispatch("denied-history"))["items"] == []
+        assert calls[-1][1]["peer_id"] == "71"
+        async with async_session_maker() as session:
+            assert (await session.get(WorkspaceConnection, connection_id)).state == "reauth"
         await disable_history(tenant, actor)
         async with async_session_maker() as session:
             assert not (await session.get(WorkspaceConnection, connection_id)).is_active

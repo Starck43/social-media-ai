@@ -317,6 +317,53 @@ def diff_revisions(prev_def: dict[str, Any] | None, curr_def: dict[str, Any] | N
     return tags
 
 
+
+_REVISION_TEXT_LIMIT = 1800
+
+
+def _comparison_snapshot(definition: dict[str, Any]) -> dict[str, Any]:
+    scenario_id = _primary_scenario_id_from_plan_dict(definition.get("plan"))
+    methodology = definition.get("methodology")
+    scenarios = methodology.get("scenarios") if isinstance(methodology, dict) else None
+    snapshot = scenarios.get(str(scenario_id)) if isinstance(scenarios, dict) and scenario_id is not None else None
+    return snapshot if isinstance(snapshot, dict) else {}
+
+
+def _revision_excerpt(text: str, offset: int) -> str:
+    if len(text) <= _REVISION_TEXT_LIMIT:
+        return text
+    start = min(max(0, offset - 160), len(text) - (_REVISION_TEXT_LIMIT - 2))
+    stop = start + _REVISION_TEXT_LIMIT - 2
+    return ("…" if start else "") + text[start:stop] + ("…" if stop < len(text) else "")
+
+
+def revision_comparison(previous: int, prev_def: Any, curr_def: Any) -> dict[str, Any] | None:
+    """Compare two authorized adjacent revisions; never expose raw definitions or resource parameters."""
+    if not isinstance(prev_def, dict) or not isinstance(curr_def, dict):
+        return None
+    try:
+        tags = diff_revisions(prev_def, curr_def)
+        before, after = _comparison_snapshot(prev_def), _comparison_snapshot(curr_def)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    changes = []
+    old_prompt = before.get("base_prompt", "")
+    new_prompt = after.get("base_prompt", "")
+    if isinstance(old_prompt, str) and isinstance(new_prompt, str) and old_prompt != new_prompt:
+        offset = next(
+            (idx for idx, (a, b) in enumerate(zip(old_prompt, new_prompt)) if a != b),
+            min(len(old_prompt), len(new_prompt)),
+        )
+        changes.append(
+            {
+                "label": "Текст инструкции",
+                "before": _revision_excerpt(old_prompt, offset),
+                "after": _revision_excerpt(new_prompt, offset),
+            }
+        )
+    return {"previous": previous, "tags": tags, "changes": changes}
+
+
 def detect_scenario_drift(
     definition: dict[str, Any] | None,
     live_scenarios: dict[int, AgentScenario],
@@ -1567,7 +1614,9 @@ class ExecutionPlanService:
         }
 
     @with_db_session
-    async def list_revisions(self, task_id: int, *, limit: int = 20, session=None) -> list[dict[str, Any]]:
+    async def list_revisions(
+        self, task_id: int, *, limit: int = 20, include_comparison: bool = False, session=None
+    ) -> list[dict[str, Any]]:
         """List recent TaskPlanRevisions with origin labels and concise diff tags."""
         identity = await task_service._actor(session, ActionType.VIEW)
         task = await task_service._task(session, task_id, identity)
@@ -1630,6 +1679,12 @@ class ExecutionPlanService:
                     "thinking_effort": thinking_effort,
                 }
             )
+            if include_comparison:
+                items[-1]["comparison"] = (
+                    revision_comparison(int(decoded[idx + 1][0].revision), prev_def, curr_def)
+                    if may_view_sc and idx + 1 < len(decoded)
+                    else None
+                )
         return items
 
     @with_db_session

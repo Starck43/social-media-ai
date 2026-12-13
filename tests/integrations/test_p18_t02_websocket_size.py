@@ -40,7 +40,7 @@ async def test_oversized_websocket_message_never_reaches_asgi():
             instrumented_asgi,
             host=host,
             port=port,
-            ws="websockets",
+            ws="websockets-sansio",
             ws_max_size=65_536,
             ws_max_queue=1,
             ws_per_message_deflate=False,

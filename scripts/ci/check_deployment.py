@@ -41,7 +41,7 @@ def websocket_server_config(command: str | list[str], label: str) -> None:
     rendered = command if isinstance(command, str) else " ".join(command)
     value_boundary = r'(?:\s|["\']|$)'
     requirements = (
-        (r"(?:^|\s)--ws\s+websockets" + value_boundary, "explicit Uvicorn websockets backend"),
+        (r"(?:^|\s)--ws\s+websockets-sansio" + value_boundary, "explicit Uvicorn websockets-sansio backend"),
         (
             rf"(?:^|\s)--ws-max-size\s+{WEBSOCKET_MAX_MESSAGE_BYTES}" + value_boundary,
             "64 KiB pre-ASGI message limit",
@@ -71,7 +71,7 @@ def development_websocket_config() -> None:
     require(len(calls) == 1, "Development entrypoint must define exactly one uvicorn.run call")
     values = {keyword.arg: keyword.value for keyword in calls[0].keywords if keyword.arg is not None}
     expected = {
-        "ws": "websockets",
+        "ws": "websockets-sansio",
         "ws_max_size": WEBSOCKET_MAX_MESSAGE_BYTES,
         "ws_max_queue": 1,
         "ws_per_message_deflate": False,

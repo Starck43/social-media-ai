@@ -250,7 +250,7 @@ if __name__ == "__main__":
         host=settings.HOST or "0.0.0.0",
         port=settings.PORT or 8000,
         reload=settings.DEBUG,
-        ws="websockets",
+        ws="websockets-sansio",
         ws_max_size=65_536,
         ws_max_queue=1,
         ws_per_message_deflate=False,

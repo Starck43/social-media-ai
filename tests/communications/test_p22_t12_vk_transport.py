@@ -88,3 +88,136 @@ async def test_history_refuses_untrusted_or_incomplete_pages(provider, fault):
         assert calls[-1][0] == "messages.getConversations"
     else:
         assert calls[-1][1]["peer_id"] == "71"
+
+
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+
+
+async def _login_vk(user_id):
+    from app.services.social.vk_oauth import _store_vault_token
+
+    await _store_vault_token(
+        user_id=user_id, access_token="only-this-token", refresh_token=None, expires_in=3600, meta={"user_id": 91}
+    )
+
+
+@pytest.mark.tenancy
+@pytest.mark.asyncio
+async def test_personal_vk_worker_and_reauthorization(workspace, provider):
+    from app.api.v2 import tasks as api
+    from app.core.database import async_session_maker
+    from app.jobs.dispatcher import _execute_claimed
+    from app.models import WorkspaceConnection
+    from app.models.managers.job_manager import JobManager
+    from app.schemas.work_tasks import PlanPublication, WorkTaskCreate
+    from app.services.communications.inbox import list_inbox_threads
+    from app.services.communications.vk_history import vk_history_grant
+    from app.services.communications.vk_personal import disable_history, enable_history
+
+    actor = workspace.user.id
+    tenant = workspace.tenants[0].id
+    calls, responses = provider
+
+    async def dispatch(key):
+        receipt = await api.run_task(task.id, key)
+        job = await JobManager.claim_job(receipt.job_id)
+        assert job is not None
+        assert (await _execute_claimed(job))["status"] == "done"
+        return await api.run_results(receipt.run_id)
+
+    with workspace.scope():
+        await _login_vk(actor)
+        for t, u in [(workspace.tenants[1].id, actor), (tenant, workspace.other_user.id)]:
+            with pytest.raises(VKHistoryUnavailable):
+                await enable_history(t, u)
+        assert not calls
+        connection_id = await enable_history(tenant, actor)
+        assert calls == [
+            ("users.get", {}),
+            ("messages.getHistory", {"peer_id": "91", "count": "1"}),
+            ("messages.getConversations", {"count": "1", "filter": "all"}),
+        ]
+        async with async_session_maker() as session:
+            connection = await session.get(WorkspaceConnection, connection_id)
+            grant = vk_history_grant(connection)
+            assert grant and "only-this-token" not in repr(connection.config)
+        assert await enable_history(tenant, actor) == connection_id
+        plan = {
+            "steps": [
+                {
+                    "name": "read",
+                    "operation": "messages.read_connected",
+                    "account_scope": "selected",
+                    "connection_ids": [connection_id],
+                    "parameters": {"window": {"type": "rolling", "days": 2}},
+                },
+                {"name": "group", "operation": "messages.group_by_sender", "inputs": {"messages": ["read"]}},
+            ]
+        }
+        task = await api.create_task(WorkTaskCreate(title="VK personal history"))
+        await api.publish_plan(PlanPublication(plan=plan, expected_version=task.version), task.id)
+        first = await dispatch("personal-1")
+        assert first["sources"][0]["refresh"] == "refreshed"
+        assert first["sources"][0]["count"] == 1
+        assert calls[-1] == ("messages.getHistory", {"peer_id": "71", "rev": "0", "count": "200"})
+        assert first["items"] and "private body" not in repr(first)
+        assert (await dispatch("personal-2"))["items"] == first["items"]
+        async with async_session_maker() as session:
+            assert len((await list_inbox_threads(session, channel="vk"))["items"]) == 1
+        await _login_vk(actor)
+        size = len(calls)
+        assert (await dispatch("after-rotation"))["items"] == []
+        assert len(calls) == size
+        async with async_session_maker() as session:
+            assert not (await list_inbox_threads(session, channel="vk"))["items"]
+        assert await enable_history(tenant, actor) == connection_id
+        async with async_session_maker() as session:
+            assert vk_history_grant(await session.get(WorkspaceConnection, connection_id)) != grant
+        await disable_history(tenant, actor)
+        async with async_session_maker() as session:
+            assert not (await session.get(WorkspaceConnection, connection_id)).is_active
+
+
+@pytest.mark.asyncio
+async def test_settings_checks_owner_consent_and_denial(provider):
+    from sqlalchemy import select
+
+    from app.core.database import async_session_maker
+    from app.models import WorkspaceConnection
+    from tests.web.test_web_settings import _cleanup, _client, _csrf, _register
+
+    calls, responses = provider
+    async with await _client() as client:
+        user, tenant = await _register(client, "VkOpt")
+        try:
+            await _login_vk(user.id)
+            path = "/settings/vk-history/enable"
+            page = await client.get("/settings?tab=connections")
+            assert path in page.text
+            token = await _csrf(client, "/settings?tab=connections")
+            data = {"tenant_id": str(tenant), "_csrf": token}
+            for invalid in [dict(data, _csrf="broken"), dict(data, tenant_id="0"), dict(data, owner="1")]:
+                assert (await client.post(path, data=invalid)).status_code in (400, 403)
+            assert calls == []
+            responses["messages.getHistory"]["error"] = {"error_code": 15, "error_msg": "private body only-this-token"}
+            denied = await client.post(path, data=data)
+            assert (
+                "VK отклонил доступ" in denied.text
+                and "private body" not in denied.text
+                and "only-this-token" not in denied.text
+            )
+            assert calls[-1][0] == "messages.getHistory" and len(calls) == 2
+            async with async_session_maker() as session:
+                assert not await session.scalar(
+                    select(WorkspaceConnection.id).where(WorkspaceConnection.tenant_id == tenant)
+                )
+            del responses["messages.getHistory"]["error"]
+            data["_csrf"] = await _csrf(client, "/settings?tab=connections")
+            success = await client.post(path, data=data)
+            assert "/settings/vk-history/disable" in success.text
+            assert calls[-1][0] == "messages.getConversations"
+            data["_csrf"] = await _csrf(client, "/settings?tab=connections")
+            disabled = await client.post("/settings/vk-history/disable", data=data)
+            assert "/settings/vk-history/disable" not in disabled.text
+        finally:
+            await _cleanup(user)

@@ -60,10 +60,12 @@ class ExternalTaskRef:
             raise ValueError("connection_id must be a positive integer")
         if not isinstance(self.external_id, str) or not self.external_id.strip():
             raise ValueError("external_id must be a non-empty string")
+        # canonical form: eq, hash, key and adapter lookups must all see the same identifier
+        object.__setattr__(self, "external_id", self.external_id.strip())
 
     @property
     def key(self) -> str:
-        return f"external:{self.connection_id}:{self.external_id.strip()}"
+        return f"external:{self.connection_id}:{self.external_id}"
 
 
 @dataclass(frozen=True)

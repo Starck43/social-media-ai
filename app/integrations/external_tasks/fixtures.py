@@ -7,6 +7,7 @@ from enum import StrEnum
 from .contract import (
     AdapterCapabilities,
     ExternalTaskDetail,
+    ExternalTaskError,
     ExternalTaskPage,
     ExternalTaskRef,
     ExternalTaskSummary,
@@ -59,6 +60,10 @@ class FixtureAdapter:
         return ExternalTaskDetail(self._summary(ref), options)
 
     async def transition(self, ref, transition_code, *, conflict_token, idempotency_key) -> TransitionResult:
+        if self.mode is FixtureMode.UNAVAILABLE:
+            raise ProviderUnavailable(SourceAvailability.UNAVAILABLE)
+        if not self.capabilities.transition:
+            raise ExternalTaskError("write_not_supported")
         if self.mode is FixtureMode.CONFLICT or conflict_token != self._summary(ref).conflict_token:
             return TransitionResult(TransitionOutcome.CONFLICT)
         if self.mode is FixtureMode.PENDING:

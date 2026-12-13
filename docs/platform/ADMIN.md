@@ -398,7 +398,7 @@ business-workflow execution.
 | `LLMModelAdmin` | `ИИ и аналитика` | `LLMModel` | `/admin/llm-model/list` | Personal models: create/edit for roles holding `llm.model` CREATE/UPDATE, short/mock/real checks |
 | `AgentTaskAdmin` | `Задачи и операции` | `AgentTask` | `/admin/agent-task/list` | Scheduled tasks and two-step inline run action |
 | `BotActionAdmin` | `Задачи и операции` | `BotAction` | `/admin/bot-action/list` | Read-only general proposal ledger; no arbitrary status edits or deletion |
-| `JobAdmin` | `Задачи и операции` | `Job` | `/admin/job/list` | Read-only queue inspection: create/edit/delete/export disabled |
+| `JobAdmin` | `Задачи и операции` | `Job` | `/admin/job/list` | Queue inspection and guarded per-job operations; no generic create/update/delete/export |
 | `NotificationAdmin` | `Задачи и операции` | `Notification` | `/admin/notification/list` | Read-only event archive; hidden two-step messenger delivery action |
 
 `Role` is a Python compatibility alias; the mapped class is `PlatformRole` and
@@ -890,3 +890,19 @@ bootstrap membership/bindings and source identity (owner) coverage. They change
 nothing, print no external IDs or secrets, and require confirmed target,
 authorization, least-privilege identity and approved output handling. Commands,
 cursors and the revocation/rollback cautions: [operator inventories](OPERATOR_INVENTORIES.md).
+
+## Job queue ownership (P22-T82)
+
+Job diagnostics belong to the existing SQLAdmin Job table, not a second
+workspace queue. The list and detail pages are inspection surfaces. Editing
+a job means an explicit, confirmed lifecycle operation, never setting an
+arbitrary status, payload, tenant, lock or retry count. Keep the existing
+operator inspection policy separate from active-workspace mutation grants.
+Do not treat admin access or the global list as permission to act in another
+workspace.
+
+The [P22-T12 handoff](../tasks/p22-t12.md) owns maintenance schedules and
+their evidence. Do not retry, cancel or purge those receipts from this UI.
+Use the task's own run controls for canonical work, and reconcile uncertain
+external effects before any retry. Running work is not removable. A recorded
+cancellation cannot retract effects that already happened.

@@ -118,6 +118,13 @@ async def test_handoff_serializes_bootstrap_stale_writer_replay_and_recovery(dri
 async def test_system_definition_preserves_paused_and_due_state(drill, workspace, name):
     from app.tasks.maintenance import tick_maintenance
 
+    reference = workspace.tenants[1].id
+    with workspace.scope(1):
+        original = await _seed(reference, name)
+        assert (await tick_tenant(reference, NOW, ZONE))["enqueued"] == 1
+        async with async_session_maker() as db:
+            prior = (await db.scalars(select(Job).where(Job.agent_task_id == original))).one()
+            expected_due = (await db.get(AgentTask, original)).next_run_at
     tenant = workspace.tenants[0].id
     with workspace.scope():
         task = await _seed(tenant, name, is_active=False)
@@ -136,6 +143,14 @@ async def test_system_definition_preserves_paused_and_due_state(drill, workspace
             job = (await db.scalars(select(Job).where(Job.tenant_id == tenant))).one()
             cron, kind, payload = DEFAULT_TASKS[name]
             assert (job.job_type, job.payload) == (kind, payload)
+            assert (job.job_type, job.payload, job.run_at, job.max_attempts, job.initiated_by_user_id) == (
+                prior.job_type,
+                prior.payload,
+                prior.run_at,
+                prior.max_attempts,
+                prior.initiated_by_user_id,
+            )
+            assert (await _inspect(tenant, task))["next_run_at"] == expected_due.isoformat()
             assert (await _inspect(tenant, task))["next_run_at"] == next_run_at(cron, ZONE, after=NOW).isoformat()
 
 
@@ -201,6 +216,14 @@ async def test_real_poller_recognizes_only_the_switched_workspace(drill, workspa
     async with async_session_maker() as db:
         job = (await db.scalars(select(Job).where(Job.tenant_id == tenant))).one()
         assert job.agent_task_id is None and job.job_type == "calendar.sync"
+    from app.jobs.dispatcher import _execute_claimed
+
+    claimed = await JobManager().claim_job(job.id)
+    assert (await _execute_claimed(claimed))["status"] == "done"
+    with workspace.scope():
+        await _move(tenant, task, rollback=True)
+        async with async_session_maker() as db:
+            assert (await db.get(AgentTask, task)).last_status == "ok"
 
 
 async def test_transfer_blocks_unconfirmed_legacy_history_and_preserves_receipts(drill, workspace):
@@ -252,3 +275,27 @@ async def test_broken_guard_stops_admission_and_restore(drill, workspace):
             async with async_session_maker() as db, db.begin():
                 await db.execute(text("ALTER TABLE t12_drill.jobs ENABLE TRIGGER maintenance_admission_fence"))
         assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 1
+
+
+async def test_concurrent_writer_and_mapped_alias_prevent_switch(drill, workspace):
+    from app.models.planner import LegacyTaskId
+    from app.services.planner.legacy_migration import AGENT_NAMESPACE
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant)
+        token = (await _inspect(tenant, task))["watermark"]
+        async with async_session_maker() as db, db.begin():
+            await db.execute(update(AgentTask).where(AgentTask.id == task).values(is_active=False))
+            with pytest.raises(DBAPIError) as error:
+                await _move(tenant, task, expected=token)
+            assert error.value.orig.sqlstate == "55P03"
+        async with async_session_maker() as db, db.begin():
+            db.add(
+                LegacyTaskId(
+                    tenant_id=tenant, legacy_namespace=AGENT_NAMESPACE, legacy_id=task, resolution="restricted"
+                )
+            )
+        assert not (await _inspect(tenant, task))["eligible"]
+        with pytest.raises(ValueError, match="ineligible"):
+            await _move(tenant, task)

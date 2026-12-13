@@ -435,9 +435,12 @@ on the same path verifies the session-bound CSRF token and reads `pks` (plus
 `PlatformAdmin` declares no custom action; there is no implemented or placeholder
 sync button in the current class. `JobAdmin` has no run/cancel/retry button.
 BotAction/AgentAction status is no longer editable through an admin form. Use the
-CSRF-protected workspace review page `/app/actions/{id}` for approve/reject/cancel;
-it rechecks the actor, membership, grant and reviewed payload hash. This does not
-enable external execution. Notification read state is personal and can only be
+workspace task filter «Ждут моего решения» at `/tasks?filter=decisions`.
+The old `/actions` and `/actions/{id}` bookmarks redirect there after access checks.
+A selected `proposal_id` is a workspace action ID, independent of the visible task IDs.
+Only action readers see the recent proposals or selected payload. The separate
+CSRF-protected action POSTs recheck membership and update rights. Approval binds
+the reviewed hash. Telegram delivery requires its own gated POST. Notification read state is personal and can only be
 acknowledged in the user's inbox, not by the old shared admin mark-read action.
 
 ### Run task now

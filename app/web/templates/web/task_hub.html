@@ -25,9 +25,10 @@
 {% set _priority = page.priority_filter | default('') %}
 {% set _active_filters = active_filters | default(page.get('filters', []) if page is mapping else []) %}
 {% set _filter_commitments = 'commitments' in _active_filters %}
+{% set _filter_decisions = 'decisions' in _active_filters %}
 {% set _filter_today = 'today' in _active_filters %}
 {% set _boundary = boundary | default('cloud') %}
-{% set _facet_qs = ('&filter=commitments&boundary=' ~ _boundary if _filter_commitments else '') ~ ('&filter=today' if _filter_today else '') %}
+{% set _facet_qs = ('&filter=commitments&boundary=' ~ _boundary if _filter_commitments else '') ~ ('&filter=today' if _filter_today else '') ~ ('&filter=decisions' if _filter_decisions else '') %}
 {% set task_filters = '&status=' ~ _status ~ ('&priority=' ~ _priority if _priority else '') ~ _facet_qs %}
 {% set list_url = '/web/tasks?scope=' ~ _scope ~ task_filters %}
 <div class="task-hub" data-task-hub="unified-list">
@@ -58,6 +59,10 @@
                 <input type="checkbox" name="filter" value="today" {% if _filter_today %}checked{% endif %}>
                 <span>Сегодня</span>
             </label>
+            <label class="ui-control task-hub-facet" data-task-filter="decisions">
+                <input type="checkbox" name="filter" value="decisions" {% if _filter_decisions %}checked{% endif %}>
+                <span>Ждут моего решения</span>
+            </label>
         </div>
         <button class="ui-button" type="submit">{{ icon('search') }}<span>Показать</span></button>
     </form>
@@ -68,6 +73,7 @@
     </p>
     {% endif %}
     {% include "web/_task_hub_decisions.html" %}
+    {% if proposals %}{% include "web/_task_proposals.html" %}{% endif %}
 
     <section class="ui-card task-hub-panel" aria-labelledby="task-list-title">
         <h2 id="task-list-title">{{ icon('tasks') }}<span>{% if _scope == 'team' %}Задачи команды{% else %}Мои задачи{% endif %}</span><span class="ui-count">{{ page['items']|length }}</span></h2>

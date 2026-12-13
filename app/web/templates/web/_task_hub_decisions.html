@@ -1,12 +1,13 @@
 {% from "web/_icons.html" import icon %}
 {% set _decisions = decisions | default({'items': [], 'total': 0}) %}
+{% set _heading = "Согласования команд" if proposals else "Ждут моего решения" %}
 {% if _decisions['total'] == 0 %}
-<p class="task-hub-note">{{ icon('clock-check') }}<span>Ждут моего решения · нет</span></p>
+<p class="task-hub-note">{{ icon('clock-check') }}<span>{{ _heading }} · нет</span></p>
 {% else %}
 <section class="ui-card task-hub-panel" aria-labelledby="task-decisions-title">
     <h2 id="task-decisions-title">
         {{ icon('alert') }}
-        <span>Ждут моего решения</span>
+        <span>{{ _heading }}</span>
         {% if _decisions['total'] %}<span class="ui-count">{{ _decisions['total'] }}</span>{% endif %}
     </h2>
     {% if _decisions['total'] is none %}

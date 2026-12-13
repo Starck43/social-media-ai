@@ -881,7 +881,7 @@ async def run_status(task_id, run_id):
         if run.job_id:
             job = await session.scalar(select(Job).where(Job.tenant_id == row.tenant_id, Job.id == run.job_id))
         receipt = canonical_run_progress(run, job)
-        outcome = run_outcome(run)
+        outcome = run_outcome(run, own_run=run.principal_id == identity[1])
         can_cancel = run.status in {"pending", "running"} and await _can_cancel_run(session, row, identity)
         stored_id, status, title = row.id, run.status, row.title_encrypted
     return {

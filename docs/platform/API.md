@@ -1973,6 +1973,26 @@ and `/web/tasks/{id}/runs/{run_id}/status`; the shared progress macro renders
 both the live modal and history. Viewing the task hub requires planner-task
 VIEW permission; an agent-only viewer receives a terminal 403.
 
+For a rejected web launch or the principal's own polled run, the optional
+`auth_provider`, `auth_label` and `auth_url` identify a recovery action.
+`reauth_required` and `reauthorization_required` both use the rejected
+binding. A partial read or failed step can also identify the provider from
+typed authentication errors in its source coverage. The web server chooses
+a fixed local route. It never uses an account login, external URL, free-form
+error, first binding or a later plan revision for this choice.
+
+| Evidence | Recovery action |
+| --- | --- |
+| Personal VK selection | Start VK ID login |
+| Telegram session | Open Telegram account management |
+| Gmail, Yandex Mail, Mail.ru Mail or custom IMAP | Open the email card and let the user choose the account |
+| Yandex Disk, Mail.ru Cloud or Bitrix24 | Open the corresponding connection card |
+| Several failing providers, an old untyped refusal or lost task authorization | Open Connections without selecting a provider |
+
+Other viewers of a shared run receive no personal reconnect action. These
+fields are web-only. Public task receipts and notification text remain bounded
+and contain no account identifier or reconnect URL.
+
 The trailing-slash task list redirects to the hub. Historical agent-task
 `/web/tasks/{id}/edit` and `/web/tasks/?task_id={id}` links resolve the legacy
 namespace mapping before redirecting to the canonical editor; an unavailable

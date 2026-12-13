@@ -134,5 +134,15 @@
     });
   }
 
+  const openConnector = () => {
+    const card = cards.find((item) => item.id && "#" + item.id === window.location.hash);
+    if (!card) return;
+    if (card.hidden) resetBtn?.click();
+    const toggle = card.querySelector("[data-connector-toggle]");
+    if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
+    card.scrollIntoView({ block: "start" });
+  };
   applyFilter();
+  openConnector();
+  window.addEventListener("hashchange", openConnector);
 })();

@@ -522,7 +522,7 @@ async def test_run_route_returns_a_modal_receipt_for_json(hub_client, monkeypatc
 async def test_run_route_explains_a_refused_admission_for_json(hub_client, monkeypatch):
     from app.services.execution_plan_contracts import ExecutionPlanError
 
-    admit = AsyncMock(side_effect=ExecutionPlanError("reauth_required"))
+    admit = AsyncMock(side_effect=ExecutionPlanError("reauth_required", auth_provider="vk"))
     monkeypatch.setattr("app.services.task_run_admission.task_run_service.admit_manual", admit)
 
     response = await hub_client.client.post(
@@ -537,6 +537,18 @@ async def test_run_route_explains_a_refused_admission_for_json(hub_client, monke
     assert "подключить доступ" in data["title"]
     assert data["task_url"] == "/web/tasks/7"
     assert data["auth_url"] == "/connections/vk/authorize"
+    assert data["auth_provider"] == "vk"
+    for provider, target in [
+        (None, "/web/settings?tab=connections"),
+        ("yandex_mail", "/web/settings?tab=connections#conn-ws-email"),
+    ]:
+        admit.side_effect = ExecutionPlanError("reauth_required", auth_provider=provider)
+        response = await hub_client.client.post(
+            "/tasks/7/run",
+            data={"_csrf": "valid", "expected_revision": 2, "request_key": "retry"},
+            headers={"Accept": "application/json"},
+        )
+        assert response.status_code == 409 and response.json()["auth_url"] == target
 
 
 @pytest.mark.asyncio
@@ -600,6 +612,27 @@ async def test_run_status_route_returns_the_live_fragment(hub_client, monkeypatc
     data = response.json()
     assert data["ok"] is True and data["terminal"] is False
     assert "Сбор данных" in data["html"] and "40%" in data["html"]
+
+    assert "auth_provider" not in data and "auth_url" not in data
+    from types import SimpleNamespace
+
+    from app.services.task_run_outcomes import run_outcome
+
+    view.update(
+        status="failed",
+        terminal=True,
+        outcome=run_outcome(
+            SimpleNamespace(
+                status="failed", result={"code": "reauthorization_required", "auth_provider": "yandex_disk"}
+            )
+        ),
+    )
+    view["receipt"].update(status="failed", status_label="Ошибка", live=False)
+    status = (await hub_client.client.get("/tasks/7/runs/5/status")).json()
+    assert status["auth_provider"] == "yandex_disk"
+    assert status["auth_url"] == "/web/settings?tab=connections#conn-ws-yandex_disk"
+    assert status["auth_url"] in status["html"] and status["auth_label"] in status["html"]
+    assert "/connections/vk/authorize" not in status["html"]
 
 
 @pytest.mark.asyncio

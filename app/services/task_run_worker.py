@@ -15,15 +15,20 @@ from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.pii import decrypt_pii, encrypt_pii
 from app.core.tenant_context import current_tenant_id, is_bypass
-from app.integrations.catalog import task_capabilities
 from app.integrations.catalog.task_capabilities import Direction, ResourceKind
-from app.integrations.task_resources import ResolutionIssue, ScopedResource, resolve_task_resource
+from app.integrations.task_resources import ScopedResource, resolve_task_resource
 from app.jobs.claim_outcomes import JobClaimLostError
 from app.jobs.progress import current_claim
 from app.models import Job, User
 from app.models.managers.job_manager import JobManager
 from app.models.planner.task_run import TaskRun
-from app.services.execution_plan_contracts import OPERATIONS, ExecutionPlan, ExecutionPlanError, parse_execution_plan
+from app.services.execution_plan_contracts import (
+    OPERATIONS,
+    ExecutionPlan,
+    ExecutionPlanError,
+    binding_failure,
+    parse_execution_plan,
+)
 from app.services.planner.canonical_tasks import task_service
 from app.services.planner.tasks import PlannerUnavailable
 from app.types import ActionType
@@ -47,6 +52,10 @@ class TaskStepUnavailable(RuntimeError):
 
 class TaskRunStopped(RuntimeError):
     """An authorization or validation check stopped execution."""
+
+    def __init__(self, code: str, *, auth_provider: str | None = None):
+        super().__init__(code)
+        self.auth_provider = auth_provider
 
 
 def _bounded_step_error(error: BaseException) -> str:
@@ -162,24 +171,18 @@ async def _resolve_bindings(session, run, plan, step, outputs):
     for binding in plan.bindings:
         if binding.name not in names:
             continue
+        selection = binding.selection()
         resolved = await resolve_task_resource(
             session,
             tenant_id=run.tenant_id,
             actor_id=run.principal_id,
             capability_id=binding.capability,
             direction=Direction.READ,
-            selection=binding.selection(),
+            selection=selection,
             canonical_vk=True,
         )
         if not isinstance(resolved, ScopedResource):
-            capability = task_capabilities.CAPABILITIES.get(binding.capability)
-            if (
-                resolved == ResolutionIssue.REAUTH
-                and capability is not None
-                and capability.kind == ResourceKind.DISK_FOLDER
-            ):
-                raise TaskRunStopped("reauthorization_required")
-            raise TaskRunStopped(resolved.value)
+            raise binding_failure(resolved, binding.capability, selection, error_type=TaskRunStopped)
         resources.append(resolved)
     if plan.social_plan is not None and any(
         item.operation.startswith("social.") and not item.bindings and not item.inputs for item in plan.steps
@@ -202,7 +205,7 @@ async def _resolve_bindings(session, run, plan, step, outputs):
                 canonical_vk=True,
             )
             if not isinstance(resolved, ScopedResource):
-                raise TaskRunStopped(resolved.value)
+                raise binding_failure(resolved, item["capability_id"], selection, error_type=TaskRunStopped)
             resources.append(resolved)
     return tuple(resources)
 
@@ -419,7 +422,12 @@ async def handle_task_run(_payload):
     except (ExecutionPlanError, TaskRunStopped) as error:
         async with async_session_maker() as session, session.begin():
             run = await _locked_run(session, claim)
-            run.result = {**(run.result or {}), "code": str(error)}
+            from app.services.task_run_outcomes import known_auth_provider
+
+            failure = {"code": str(error)}
+            if provider := known_auth_provider(error.auth_provider):
+                failure["auth_provider"] = provider
+            run.result = {**(run.result or {}), **failure}
         return {"status": "failed", "error": "task_execution_refused"}
     except DBAPIError as error:
         # PostgreSQL confirms these transactions could not have committed. The

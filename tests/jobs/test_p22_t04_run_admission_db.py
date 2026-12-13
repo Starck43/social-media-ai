@@ -108,6 +108,7 @@ async def test_revoked_mail_access_stops_before_provider_call(workspace, monkeyp
         run = await session.get(TaskRun, receipt.run_id)
         assert run.status == "failed"
         assert run.result["code"] == "reauth_required"
+        assert run.result["auth_provider"] == "mailru_mail"
 
 
 async def test_retry_scheduled_run_can_be_cancelled(workspace):
@@ -647,6 +648,11 @@ async def test_imap_partial_read_only_skips_operational_failure(
         assert provider.call_count == 2
     else:
         assert completed.result == {"code": "reauth_required"}
+        from app.services.workspace.task_hub import run_status
+
+        with workspace.scope():
+            status = await run_status(task.id, receipt.run_id)
+        assert status["outcome"]["auth_url"].endswith("#conn-ws-email")
         provider.assert_called_once()
 
 

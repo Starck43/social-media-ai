@@ -38,6 +38,7 @@ from app.services.execution_plan_contracts import (
     OPERATIONS,
     ExecutionPlan,
     ExecutionPlanError,
+    binding_failure,
     parse_execution_plan,
 )
 from app.services.planner.canonical_tasks import task_service
@@ -315,7 +316,6 @@ def diff_revisions(prev_def: dict[str, Any] | None, curr_def: dict[str, Any] | N
     if prev_params != curr_params and "сценарий" not in tags:
         tags.append("параметры сбора")
     return tags
-
 
 
 _REVISION_TEXT_LIMIT = 1800
@@ -676,18 +676,12 @@ async def _validate_resources(session, identity, plan):
         resolved.extend(await _dynamic_sources(session, identity, social))
     binding_methods = _binding_vk_required_methods(plan)
     for binding in plan.bindings:
-        resource = await _resolve(session, identity, binding.capability, binding.selection())
+        selection = binding.selection()
+        resource = await _resolve(session, identity, binding.capability, selection)
         if isinstance(resource, ResolutionIssue):
-            capability = task_capabilities.CAPABILITIES.get(binding.capability)
-            if (
-                resource == ResolutionIssue.REAUTH
-                and capability is not None
-                and capability.kind == ResourceKind.DISK_FOLDER
-            ):
-                raise ExecutionPlanError("reauthorization_required")
-            raise ExecutionPlanError(resource.value)
+            raise binding_failure(resource, binding.capability, selection)
         capability = task_capabilities.CAPABILITIES.get(binding.capability)
-        pin = binding.selection().credential_pin
+        pin = selection.credential_pin
         if capability is not None and capability.provider == "vk" and isinstance(pin, VKCredentialPin):
             required = binding_methods.get(binding.name, frozenset())
             if required and not vk_mode_covers(pin.selection.mode, required):

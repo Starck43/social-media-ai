@@ -43,16 +43,39 @@ provider call or DB-schema change.
 
 ## Non-blocking notes
 
-- `task_hub.py` still uses `distinct(<expression>)` (pre-existing pattern) — move to
-  `postgresql.distinct_on` at the next hub touch.
-- `counted_phase_progress` requires `percent == int(processed*100/total)`; a future
-  producer that rounds will silently lose the card bar.
+- ~~`task_hub.py` still uses `distinct(<expression>)` — move to
+  `postgresql.distinct_on`.~~ Closed by PR #607.
+- ~~`counted_phase_progress` requires `percent == int(processed*100/total)`; a future
+  producer that rounds will silently lose the card bar.~~ Closed by PR #607.
 - Authenticated seeded localhost smoke (real task list/drawer, chat launcher clearance,
   shared-scenario permissions/save, settings POST, authorized adjacent revisions)
   remains unrun and is handed off in `docs/tasks/p22-t80.md`.
 - The ROADMAP row still names `feat/p22-t80-agent-instructions` while this increment
   lives on `feat/p22-t80-task-workspace` (recorded in the card only). The executor
   should correct the branch column when the row is next touched.
+
+## Follow-up fix audit — `d757caab` (PR #607)
+
+Verdict **ACCEPTED** 2026-12-14 for `d757caab177ebc0b6a776551e2fc399272c03797`
+([PR #607](https://github.com/Starck43/social-media-ai/pull/607), Draft, base
+`dev 6f6e0c4e`). Independent reviewer: `free-pi/deepseek-v4.1-flash#medium`.
+3 paths, +20/−5; no migration, dependency, provider or schema change.
+
+- **SQL unchanged, warning gone**: `.distinct(TaskRun.task_id)` →
+  `.ext(distinct_on(TaskRun.task_id))` in `_latest_runs` and `_active_runs` compiles to
+  byte-identical SQL on SQLAlchemy 2.1.4 (`DISTINCT ON (task_id)`, `ORDER BY task_id,
+  id DESC`, tenant+job+task_run join and `pending|running` filter intact); the legacy
+  form raised `SADeprecationWarning`, the candidate does not.
+- **Rounding tolerated**: `percent = processed*100//total` from validated ints; the
+  producer's value is only an "is measured" marker plus a `0..100` range check. Guards
+  kept: `status=running`, running measurable phase, `type(...) is int`, `0 <= processed
+  <= total <= 1e9`, `total != 0`. Dry-run/unmeasured (`None`), stale/unknown and
+  pending still yield no bar; no aggregation or task-state inference.
+- **Red-green**: `tests/unit_web/test_p22_t80_task_card_progress.py` — 30 passed on the
+  candidate, 3 failed / 27 passed with the same file on base `6f6e0c4e`.
+- black/isort/flake8 (120) and `git diff --check` clean.
+- Not verified here (as recorded in the PR): real PostgreSQL rows and the authenticated
+  seeded smoke — same handoff as the increment above.
 
 ## Next action
 

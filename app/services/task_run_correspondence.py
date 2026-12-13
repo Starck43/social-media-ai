@@ -1,10 +1,11 @@
 """Pin connected correspondence accounts and read their permitted saved metadata.
 
-Live channel ingestion and sender grouping are owned by the correspondence service.
-A saved-metadata read never claims a successful refresh from an external provider.
+A saved-metadata read never claims a successful refresh. VK can refresh only
+through an explicitly installed read-only metadata adapter and a pinned grant.
 """
 
 import json
+from datetime import datetime, time, timezone
 
 from sqlalchemy import Integer, any_, cast, exists, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY
@@ -13,6 +14,13 @@ from app.integrations.catalog import PROVIDERS
 from app.integrations.task_resources import WorkspaceAccountPin
 from app.models import ContactIdentity, WorkspaceConnection
 from app.models.communications.message import MessageThread, UnifiedMessage
+from app.services.communications.vk_history import (
+    MAX_VK_HISTORY_ITEMS,
+    VKHistoryUnavailable,
+    current_vk_history_reader,
+    vk_history_grant,
+    vk_history_row_scope,
+)
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.task_parameters import parse_step_parameters
 from app.types import ActionType
@@ -39,13 +47,20 @@ async def account_scope(session, tenant_id, principal_id, step):
     rows = list(await session.scalars(query.order_by(WorkspaceConnection.id)))
     if step.account_scope == "selected" and {row.id for row in rows} != set(step.connection_ids):
         raise ExecutionPlanError("resource_unavailable")
-    return [{"id": row.id, "pin": WorkspaceAccountPin.from_connection(row).digest} for row in rows]
+    return [
+        {
+            "id": row.id,
+            "pin": WorkspaceAccountPin.from_connection(row).digest,
+            **({"vk_history_grant": grant} if (grant := vk_history_grant(row)) else {}),
+        }
+        for row in rows
+    ]
 
 
 async def permitted_accounts(session, snapshot, tenant_id, actor_id):
     """Keep only currently usable account identities pinned at admission."""
     pins = {
-        (account["id"], account["pin"])
+        (account["id"], account["pin"], account.get("vk_history_grant"))
         for accounts in snapshot.get("correspondence_accounts", {}).values()
         for account in accounts
     }
@@ -58,20 +73,41 @@ async def permitted_accounts(session, snapshot, tenant_id, actor_id):
             WorkspaceConnection.owner_user_id == actor_id,
             WorkspaceConnection.is_active.is_(True),
             WorkspaceConnection.state == "verified",
-            WorkspaceConnection.id == any_(cast(sorted({account_id for account_id, _ in pins}), ARRAY(Integer))),
+            WorkspaceConnection.id == any_(cast(sorted({account_id for account_id, _, _ in pins}), ARRAY(Integer))),
         )
         .execution_options(populate_existing=True)
     )
-    return {row.id for row in connections if (row.id, WorkspaceAccountPin.from_connection(row).digest) in pins}
+    return {
+        row.id
+        for row in connections
+        if (row.id, WorkspaceAccountPin.from_connection(row).digest, vk_history_grant(row)) in pins
+    }
 
 
-def visible_messages(tenant_id, account_ids, message_ids):
+def _visible_vk_messages(actor_id):
+    return or_(
+        UnifiedMessage.channel != "vk",
+        exists(
+            select(WorkspaceConnection.id).where(
+                WorkspaceConnection.tenant_id == UnifiedMessage.tenant_id,
+                WorkspaceConnection.id == UnifiedMessage.connection_id,
+                WorkspaceConnection.owner_user_id == actor_id,
+                WorkspaceConnection.is_active.is_(True),
+                WorkspaceConnection.state == "verified",
+                *vk_history_row_scope(UnifiedMessage.original_id, "vk:"),
+            )
+        ),
+    )
+
+
+def visible_messages(tenant_id, actor_id, account_ids, message_ids):
     return (
         UnifiedMessage.tenant_id == tenant_id,
         UnifiedMessage.connection_id == any_(cast(sorted(account_ids), ARRAY(Integer))),
         UnifiedMessage.id == any_(cast(sorted(message_ids), ARRAY(Integer))),
         UnifiedMessage.is_hidden.is_(False),
         UnifiedMessage.unavailable_at.is_(None),
+        _visible_vk_messages(actor_id),
     )
 
 
@@ -101,7 +137,7 @@ async def group_connected_messages(session, context, step, inputs, resources):
     )
     rows = await session.execute(
         select(UnifiedMessage, verified_contact.label("verified"))
-        .where(*visible_messages(context.tenant_id, allowed, {message for _, message in refs}))
+        .where(*visible_messages(context.tenant_id, context.principal_id, allowed, {message for _, message in refs}))
         .order_by(UnifiedMessage.id)
     )
     groups = {}
@@ -153,7 +189,7 @@ async def visible_message_groups(session, run, identity):
             & (MessageThread.connection_id == UnifiedMessage.connection_id)
             & (MessageThread.id == UnifiedMessage.thread_id),
         )
-        .where(*visible_messages(identity[0], allowed, {message for group in groups for message in group}))
+        .where(*visible_messages(identity[0], identity[1], allowed, {message for group in groups for message in group}))
     )
     links = {
         message: (
@@ -179,6 +215,7 @@ async def read_connected(session, context, step, inputs, resources):
     from app.core.pii import decrypt_pii
     from app.models.managers.unified_message_manager import require_message_permission
     from app.models.planner import TaskRun
+    from app.services.communications.ingest import ingest_vk_history
     from app.services.task_run_operations import StepOutput, date_window
     from app.services.task_run_worker import MAX_CHECKPOINT_BYTES, TaskRunStopped
 
@@ -196,6 +233,12 @@ async def read_connected(session, context, step, inputs, resources):
     output = []
     coverage = []
     parameters = parse_step_parameters(step.operation, step.parameters) if step.parameters is not None else step
+    start_at = None
+    end_at = context.effective_at
+    if parameters.window is not None:
+        start, end = date_window(parameters.window, context.effective_at)
+        start_at = datetime.combine(start, time.min, tzinfo=timezone.utc)
+        end_at = min(end_at, datetime.combine(end, time.max, tzinfo=timezone.utc))
     for saved in accounts:
         connection = await session.scalar(
             select(WorkspaceConnection)
@@ -214,21 +257,50 @@ async def read_connected(session, context, step, inputs, resources):
         ):
             coverage.append({"connection_id": saved["id"], "count": 0, "status": "unavailable"})
             continue
+        refresh = "reader_required"
+        if connection.provider_id == "vk":
+            grant = vk_history_grant(connection)
+            if grant != saved.get("vk_history_grant"):
+                coverage.append({"connection_id": connection.id, "count": 0, "status": "unavailable"})
+                continue
+            reader = current_vk_history_reader()
+            if grant and reader is not None and (start_at is None or start_at <= end_at):
+                try:
+                    rows = await reader(
+                        tenant_id=context.tenant_id,
+                        actor_id=context.principal_id,
+                        connection_id=connection.id,
+                        grant_id=grant,
+                        start=start_at,
+                        end=end_at,
+                        limit=MAX_VK_HISTORY_ITEMS,
+                    )
+                    await ingest_vk_history(
+                        session,
+                        connection_id=connection.id,
+                        actor_id=context.principal_id,
+                        account_pin=saved["pin"],
+                        grant_id=grant,
+                        rows=rows,
+                        start=start_at,
+                        end=end_at,
+                    )
+                except VKHistoryUnavailable:
+                    coverage.append({"connection_id": connection.id, "count": 0, "status": "unavailable"})
+                    continue
+                refresh = "refreshed"
         query = select(UnifiedMessage).where(
             UnifiedMessage.tenant_id == context.tenant_id,
             UnifiedMessage.connection_id == connection.id,
             UnifiedMessage.is_hidden.is_(False),
             UnifiedMessage.unavailable_at.is_(None),
-            UnifiedMessage.sent_at <= context.effective_at,
+            UnifiedMessage.sent_at <= end_at,
+            _visible_vk_messages(context.principal_id),
         )
-        if parameters.window is not None:
-            from datetime import datetime, time, timedelta, timezone
-
-            start, end = date_window(parameters.window, context.effective_at)
-            query = query.where(
-                UnifiedMessage.sent_at >= datetime.combine(start, time.min, tzinfo=timezone.utc),
-                UnifiedMessage.sent_at < datetime.combine(end + timedelta(days=1), time.min, tzinfo=timezone.utc),
-            )
+        if connection.provider_id == "vk":
+            query = query.where(UnifiedMessage.channel == "vk")
+        if start_at is not None:
+            query = query.where(UnifiedMessage.sent_at >= start_at)
         # Read all pages in the admitted window. The worker checkpoint size is
         # an explicit bounded failure, never a silently truncated source list.
         last_id = 0
@@ -253,7 +325,7 @@ async def read_connected(session, context, step, inputs, resources):
                 "connection_id": connection.id,
                 "count": count,
                 "status": "stored_metadata",
-                "refresh": "reader_required",
+                "refresh": refresh,
             }
         )
     return StepOutput(output, len(output), coverage=tuple(coverage))

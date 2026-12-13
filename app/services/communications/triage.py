@@ -44,6 +44,7 @@ from app.services.communications.inbox import (
     CHANNEL_BADGES,
     InboxItemUnavailable,
     require_message_permission,
+    vk_inbox_visibility,
 )
 from app.types import ActionType
 
@@ -1178,6 +1179,7 @@ async def triage_thread(
             select(MessageThread).where(
                 MessageThread.tenant_id == tenant_id,
                 MessageThread.id == thread_id,
+                vk_inbox_visibility(MessageThread, tenant_id),
             )
         )
     ).scalar_one_or_none()
@@ -1222,6 +1224,7 @@ async def triage_thread(
                 .where(
                     UnifiedMessage.tenant_id == tenant_id,
                     UnifiedMessage.thread_id == thread_id,
+                    vk_inbox_visibility(UnifiedMessage, tenant_id),
                 )
                 .order_by(UnifiedMessage.sent_at.asc(), UnifiedMessage.id.asc())
             )
@@ -1283,7 +1286,9 @@ async def list_triaged_threads(
                 "counts_by_category": {cat: 0 for cat in TRIAGE_CATEGORIES},
                 "skipped_revoked_connections": 0,
             }
-    stmt = select(MessageThread).where(MessageThread.tenant_id == tenant_id)
+    stmt = select(MessageThread).where(
+        MessageThread.tenant_id == tenant_id, vk_inbox_visibility(MessageThread, tenant_id)
+    )
     if thread_ids is not None:
         stmt = stmt.where(MessageThread.id.in_(thread_ids))
     if not include_archived:
@@ -1346,6 +1351,7 @@ async def list_triaged_threads(
                     .where(
                         UnifiedMessage.tenant_id == tenant_id,
                         UnifiedMessage.thread_id.in_(thread_ids),
+                        vk_inbox_visibility(UnifiedMessage, tenant_id),
                     )
                     .order_by(UnifiedMessage.sent_at.asc(), UnifiedMessage.id.asc())
                 )

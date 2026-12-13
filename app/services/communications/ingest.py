@@ -610,9 +610,48 @@ async def _ensure_thread_and_sync_flags(
 async def ingest(session, item: IngestMessageInput) -> IngestResult:
     """Idempotently ingest a single message metadata envelope into the active workspace."""
     tenant_id = _require_tenant()
-    sent_at, received_at, content_hash = _validate_input(item)
+    if item.channel == "vk":
+        raise CommunicationIngestError("VK metadata requires the authorized history reader")
+    validated = _validate_input(item)
     await _verify_connection(session, tenant_id=tenant_id, connection_id=item.connection_id, channel=item.channel)
+    return await _ingest(session, tenant_id, item, validated)
 
+
+async def ingest_vk_history(session, *, connection_id, actor_id, account_pin, grant_id, rows, start, end):
+    """Persist one complete, metadata-only VK response under the verified account lock."""
+    from app.core.permissions import get_current_user
+    from app.integrations.task_resource_pins import WorkspaceAccountPin
+    from app.services.communications.vk_history import VKHistoryUnavailable, vk_history_envelopes, vk_history_grant
+
+    tenant_id = _require_tenant()
+    if type(actor_id) is not int or getattr(get_current_user(), "id", None) != actor_id:
+        raise VKHistoryUnavailable("vk_history_actor_unavailable")
+    items = vk_history_envelopes(connection_id, grant_id, rows, start=start, end=end)
+    connection = await session.scalar(
+        select(WorkspaceConnection)
+        .where(
+            WorkspaceConnection.tenant_id == tenant_id,
+            WorkspaceConnection.id == connection_id,
+            WorkspaceConnection.owner_user_id == actor_id,
+            WorkspaceConnection.is_active.is_(True),
+            WorkspaceConnection.state == "verified",
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if (
+        connection is None
+        or grant_id is None
+        or WorkspaceAccountPin.from_connection(connection).digest != account_pin
+        or vk_history_grant(connection) != grant_id
+    ):
+        raise VKHistoryUnavailable("vk_history_grant_unavailable")
+    for item in items:
+        await _ingest(session, tenant_id, item, _validate_input(item))
+
+
+async def _ingest(session, tenant_id, item, validated):
+    sent_at, received_at, content_hash = validated
     original_id = str(item.original_id).strip()
     ext_msg_hash = hash_message_id(item.external_message_id)
     reply_hash = hash_message_id(item.in_reply_to)

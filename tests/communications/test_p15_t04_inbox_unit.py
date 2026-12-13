@@ -86,6 +86,11 @@ class _FakeInboxSession:
             return filters
 
         def _walk(node):
+            from sqlalchemy.sql import operators
+
+            # An alternative visibility branch is not an equality filter.
+            if getattr(node, "operator", None) in (operators.or_, operators.ne):
+                return
             sub = getattr(node, "clauses", None)
             if sub is not None:
                 for child in sub:

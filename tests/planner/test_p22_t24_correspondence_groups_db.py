@@ -119,8 +119,8 @@ async def test_connected_sender_groups_are_pinned_and_filtered(workspace, select
 
     mail, mail_ref = await _ingest_fixture(workspace, "mailru_mail", "email", "sender@example.invalid", contact_id)
     tg, tg_ref = await _ingest_fixture(workspace, "telegram", "telegram", "synthetic-telegram", contact_id)
-    # VK is eligible in the catalog, but there is no VK message channel yet.
-    # Require explicit zero coverage and a missing reader, never a fake refresh.
+    # A social OAuth connection remains eligible in the account catalog.
+    # Without a separate history grant it must report zero VK messages and a missing reader.
     async with async_session_maker() as session, session.begin():
         vk = WorkspaceConnection(
             tenant_id=tenant_id,

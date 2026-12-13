@@ -118,6 +118,8 @@ def on_version_apply(
         "p12t15_policy_audit",
         # Catalog lifecycle honesty adds no generic resource grants.
         "p12t12_s1_lifecycle",
+        # VK metadata changes only existing channel checks.
+        "0174",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

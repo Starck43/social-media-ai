@@ -6,6 +6,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Price = Optional[Decimal]
+MODEL_TYPE_PATTERN = r"^(decision|(text|image|video|audio|embedding)(,(text|image|video|audio|embedding))*)$"
 
 
 def _validate_price_representations(model):
@@ -31,7 +32,7 @@ class LLMModelBase(BaseModel):
     model_id: str = Field(..., max_length=100)
     description: Optional[str] = None
     provider_id: int
-    model_type: str = Field(..., pattern="^(text|image|embedding|decision)$")
+    model_type: str = Field(..., max_length=20, pattern=MODEL_TYPE_PATTERN)
     custom_endpoint_path: Optional[str] = Field(None, description="Custom endpoint path for api_format=custom")
     pricing_token_unit: Literal[1000, 1000000] = Field(
         1000000, description="Unit used by raw catalog input_cost_per_1k/output_cost_per_1k fields"
@@ -56,7 +57,7 @@ class LLMModelBase(BaseModel):
 
 
 class LLMModelCreate(LLMModelBase):
-    pass
+    model_type: str = Field("text", max_length=20, pattern=MODEL_TYPE_PATTERN)
 
 
 class LLMModelUpdate(BaseModel):
@@ -65,7 +66,7 @@ class LLMModelUpdate(BaseModel):
     name: Optional[str] = Field(None, max_length=100)
     model_id: Optional[str] = Field(None, max_length=100)
     description: Optional[str] = None
-    model_type: Optional[str] = Field(None, pattern="^(text|image|embedding|decision)$")
+    model_type: Optional[str] = Field(None, max_length=20, pattern=MODEL_TYPE_PATTERN)
     custom_endpoint_path: Optional[str] = Field(None, description="Custom endpoint path for api_format=custom")
     pricing_token_unit: Optional[Literal[1000, 1000000]] = None
     input_cost_per_1k: Price = Field(None, ge=0, allow_inf_nan=False)

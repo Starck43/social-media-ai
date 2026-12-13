@@ -104,7 +104,7 @@ def validate_model_values(values, *, creating=False):
     if "model_type" in result:
         value = result["model_type"]
         caps = value.split(",") if isinstance(value, str) else []
-        if not caps or set(caps) - {"text", "image", "video", "embedding", "decision"} or len(value) > 20:
+        if not caps or set(caps) - {"text", "image", "video", "embedding", "audio", "decision"} or len(value) > 20:
             raise ValueError("Invalid model capabilities")
     if "max_tokens" in result and (type(result["max_tokens"]) is not int or not 1 <= result["max_tokens"] <= 1000000):
         raise ValueError("Invalid model token limit")

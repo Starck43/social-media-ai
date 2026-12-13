@@ -107,7 +107,7 @@ async def llm_providers_list(active_only: bool = True) -> list[dict[str, Any]]:
             "provider_id": {"type": "integer", "description": "Filter by provider"},
             "model_type": {
                 "type": "string",
-                "enum": ["text", "image", "embedding", "decision"],
+                "enum": ["text", "image", "embedding", "video", "audio", "decision"],
                 "description": "Filter by model type",
             },
             "active_only": {"type": "boolean", "default": True, "description": "Filter only active models"},
@@ -218,7 +218,7 @@ async def llm_model_test(model_id: int, prompt: str = "Привет! Расск�
             "provider_id": {"type": "integer", "description": "Provider ID"},
             "name": {"type": "string", "description": "Human name, e.g. GPT-4 Turbo"},
             "api_model_id": {"type": "string", "description": "API model identifier, e.g. gpt-4-turbo"},
-            "model_type": {"type": "string", "enum": ["text", "image", "embedding", "decision"], "default": "text"},
+            "model_type": {"type": "string", "enum": ["text", "image", "embedding", "video", "audio", "decision"], "default": "text"},
             "description": {"type": "string"},
             "custom_endpoint_path": {"type": "string", "description": "Endpoint path for custom-format providers"},
             "pricing_token_unit": {
@@ -322,7 +322,7 @@ async def llm_model_add(
             "model_id": {"type": "integer", "description": "Model ID to update"},
             "name": {"type": "string"},
             "api_model_id": {"type": "string"},
-            "model_type": {"type": "string", "enum": ["text", "image", "embedding", "decision"]},
+            "model_type": {"type": "string", "enum": ["text", "image", "embedding", "video", "audio", "decision"]},
             "description": {"type": "string"},
             "custom_endpoint_path": {"type": "string", "description": "Endpoint path for custom-format providers"},
             "pricing_token_unit": {"type": "integer", "enum": [1000, 1000000]},

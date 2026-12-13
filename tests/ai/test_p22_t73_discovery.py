@@ -27,7 +27,7 @@ def upstream(monkeypatch):
             "architecture":{"input_modalities":["text","image","bogus"],"output_modalities":["text"]},
             "supported_endpoints":["chat.completions"],"reasoning":{"supported_efforts":["low"]},
             "pricing":{"prompt":"0.0000001","completion":"0.00000035","input_cache_read":"0.00000001"}},
-            {"id":"two","pricing":{"prompt":"0.1","completion":"0.2","overrides":[{}]}},
+            {"id":"two","output_modalities":["audio"],"pricing":{"prompt":"0.1","completion":"0.2","overrides":[{}]}},
             {"id":"deepseek-v4.1-flash","max_input_tokens":90000,"max_output_tokens":4000,"mode":"chat"}]}"""
 
     def respond(request):
@@ -92,6 +92,13 @@ async def test_one_fetch_prices_limits_and_edit(personal_world, upstream):
             assert row.output_price == Decimal("0.35") and row.output_cost_per_1k == 0.35
             assert row.cache_read_cost_per_1m == Decimal("0.01")
             tiered = await LLMModel.objects.get(id=b)
+            from app.schemas.llm_model import LLMModelUpdate
+
+            assert tiered.model_type == "audio" and tiered.capabilities == ["audio"]
+            assert LLMModelUpdate(model_type="text,audio").model_type == "text,audio"
+            edit = LLMModelUpdate(name="Edited", model_type=tiered.model_type).model_dump(exclude_unset=True)
+            await save_provider_bundle(user_id=actor.id, provider={"id": result["id"]}, models=[{"id": b, **edit}])
+            assert (await LLMModel.objects.get(id=b)).model_type == "audio"
             assert tiered.input_price is None and tiered.pricing_state == "undefined"
             await save_provider_bundle(
                 user_id=actor.id, provider={"id": result["id"]}, models=[{"id": a, "input_cost_per_1k": 2}]

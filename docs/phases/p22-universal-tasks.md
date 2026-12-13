@@ -107,3 +107,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 
 74. [P22-T74 — Visible reasoning levels](../audit/p22/p22-t74.md) — **DONE 2026-12-13**. Choose effort directly in the chat composer.
 75. [P22-T75 — CRM task type: connector-gated creation, own toolset and scenario group](../tasks/p22-t75.md) — **TODO**. Depends on P22-T11 (contract layer), P22-T02, P14. Re-opens the P22-T34 subject with a task-type approach.
+76. [P22-T76 — Shared model picker](../audit/p22/p22-t76.md) — **DONE 2026-12-13**. Reasoning in the model detail pane, separate scenario depth and unified Models settings.

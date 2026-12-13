@@ -97,10 +97,6 @@ body[data-embedded="1"] .task-run-modal-back { display: inline-flex; }
 .task-run-modal-error-hint { margin: 4px 0 0; color: var(--color-text-secondary); }
 .task-run-modal-error-code { margin: 8px 0 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--color-text-secondary); }
 .task-run-modal-auth { display: inline-flex; margin-top: 12px; }
-.task-run-reconnect-panel { margin-top: 16px; }
-.task-run-reconnect-panel[hidden] { display: none; }
-.task-run-reconnect-help { margin: 0 0 12px; color: var(--color-text-secondary); }
-.task-run-reconnect-frame { display: block; width: 100%; height: min(55vh, 520px); margin-top: 12px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); }
 .task-run-modal-network { margin: 12px 0 0; font-size: 12px; color: var(--color-warning); }
 
 .task-run-live { display: grid; gap: 16px; }

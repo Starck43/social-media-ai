@@ -1,5 +1,6 @@
 """Chromium exercises production templates/JS with controlled HTTP receipts, no provider or DB."""
 
+import importlib.util
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,15 @@ from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
 sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 __source_only__ = True
 ROOT = Path(os.environ.get("TASK_RUN_CANDIDATE_ROOT", Path(__file__).resolve().parents[2]))
+
+
+def test_reauth_outcome_links_directly_to_vk():
+    spec = importlib.util.spec_from_file_location("task_run_outcomes", ROOT / "app/services/task_run_outcomes.py")
+    outcomes = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(outcomes)
+    outcome = outcomes.run_outcome(SimpleNamespace(status="failed", result={"code": "reauth_required"}))
+    assert outcome["auth_url"] == "/connections/vk/authorize"
+    assert outcomes.auth_reconnect("task_authorization_lost")["auth_url"] == "/web/settings?tab=connections"
 
 
 @pytest.fixture(scope="module")
@@ -56,13 +66,8 @@ def page(browser):
             route.fulfill(content_type="text/html", body=html)
             if route.request.url == "http://task.test/"
             else (
-                route.fulfill(
-                    content_type="text/html",
-                    body='<html><head></head><body><aside class="settings-sidebar">Навигация</aside>'
-                    '<a href="/connections/vk/authorize">Обновить доступ VK</a>'
-                    '<a href="/web/settings?tab=connections&amp;step=2">Сохранить</a></body></html>',
-                )
-                if route.request.url.startswith("http://task.test/web/settings?tab=connections")
+                route.fulfill(content_type="text/html", body="VK authorization")
+                if route.request.url == "http://task.test/connections/vk/authorize"
                 else route.abort()
             )
         ),
@@ -119,7 +124,7 @@ def page(browser):
                 task_url: `/web/tasks/${id}`,
                 combined_progress: window.combinedProgress || null,
                 html: `<p>run ${runId} ${status}</p>` + (status === 'failed'
-                    ? '<a href="/web/settings?tab=connections" data-task-run-reconnect>Обновить подключение</a>' : '')}));
+                    ? '<a href="/connections/vk/authorize" target="_blank" rel="noopener noreferrer">Обновить подключение</a>' : '')}));
         };
     }""")
     page.add_script_tag(path=str(ROOT / "app/static/js/task-run-modal.js"))
@@ -145,10 +150,10 @@ def test_live_control_opens_progress_and_terminal_launch_gets_a_new_key(page):
     )
     assert "Выполняется" in page.locator("[data-task-row='1'] .task-hub-row-actions").inner_text()
     close(page)
-    submit(page, 1)
-    assert page.evaluate("calls.filter(c => c.post).length") == 1
     page.evaluate("runStates[10] = 'done'")
-    page.clock.run_for(5100)
+    submit(page, 1)
+    page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 done')")
+    assert page.evaluate("calls.filter(c => c.post).length") == 1
     submit(page, 1)
     page.wait_for_function("calls.filter(c => c.post).length === 2")
     keys = page.evaluate("calls.filter(c => c.post).map(c => c.key)")
@@ -229,7 +234,7 @@ def test_error_actions_live_in_the_footer_and_authorization_is_linked_in_the_bod
                 title: 'Нужно заново подключить доступ к источнику',
                 message: 'Сохранённая авторизация истекла, поэтому запуск не начат.',
                 hint: 'Сохранённая авторизация истекла. Откройте задачу и обновите подключение источника.',
-                auth_url: '/web/settings?tab=connections', auth_label: 'Обновить подключение',
+                auth_url: '/connections/vk/authorize', auth_label: 'Обновить подключение',
                 task_url: '/web/tasks/1',
             };
         }""")
@@ -246,21 +251,17 @@ def test_error_actions_live_in_the_footer_and_authorization_is_linked_in_the_bod
     assert footer.get_by_role("button", name="Закрыть").count() == 1
     assert not footer.locator("[data-task-run-note]").is_visible()
 
-    page.evaluate("window.open = (...args) => { window.oauthPopup = args; }")
-    body.get_by_role("link", name="Обновить подключение").click()
+    link = body.get_by_role("link", name="Обновить подключение")
+    assert link.get_attribute("href") == "/connections/vk/authorize"
+    assert link.get_attribute("target") == "_blank"
+    assert "noopener" in link.get_attribute("rel")
+    with page.expect_popup() as popup_info:
+        link.click()
+    popup = popup_info.value
+    popup.wait_for_url("http://task.test/connections/vk/authorize")
     assert page.url == "http://task.test/"
-    frame = page.frame_locator('iframe[title="Обновление подключения"]')
-    assert frame.get_by_role("link", name="Обновить доступ VK").is_visible()
-    assert not frame.locator(".settings-sidebar").is_visible()
-    frame.get_by_role("link", name="Обновить доступ VK").click()
-    assert page.evaluate("oauthPopup[0]") == "http://task.test/connections/vk/authorize"
-    assert "noopener" in page.evaluate("oauthPopup[2]")
-    assert "Повторить" in body.locator(".task-run-reconnect-help").inner_text()
-    frame.get_by_role("link", name="Сохранить").click()
-    assert not frame.locator(".settings-sidebar").is_visible()
-    assert page.url == "http://task.test/"
-    body.get_by_role("button", name="Вернуться к запуску").click()
-    assert not body.locator("[data-task-run-reconnect-panel]").is_visible()
+    assert body.locator("iframe").count() == 0
+    popup.close()
 
     page.evaluate("admissionError = null")
     footer.get_by_role("button", name="Повторить").click()
@@ -268,16 +269,19 @@ def test_error_actions_live_in_the_footer_and_authorization_is_linked_in_the_bod
     page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 11')")
 
 
-def test_terminal_run_reconnect_opens_inside_modal(page):
+def test_terminal_run_reconnect_opens_vk_authorization(page):
     page.evaluate("runStates[10] = 'failed'")
     submit(page, 1)
     page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 failed')")
-    page.get_by_role("link", name="Обновить подключение").click()
+    link = page.get_by_role("link", name="Обновить подключение")
+    assert link.get_attribute("href") == "/connections/vk/authorize"
+    with page.expect_popup() as popup_info:
+        link.click()
+    popup = popup_info.value
+    popup.wait_for_url("http://task.test/connections/vk/authorize")
     assert page.url == "http://task.test/"
-    assert page.frame_locator('iframe[title="Обновление подключения"]').get_by_role(
-        "link", name="Обновить доступ VK"
-    ).is_visible()
-    assert "запустите задачу снова" in page.locator(".task-run-reconnect-help").inner_text()
+    assert page.locator("[data-task-run-modal-body] iframe").count() == 0
+    popup.close()
 
 
 def test_second_run_keeps_the_first_background_completion_toast(page):

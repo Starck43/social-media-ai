@@ -42,10 +42,11 @@ function setup({ missing = false, broken = false } = {}) {
         document.submit(event);
         return event;
     }
-    vm.runInNewContext(code, { document, HTMLFormElement: Form });
+    const sandbox = { document, HTMLFormElement: Form };
+    vm.runInNewContext(code, sandbox);
     const form = new Form({ confirm: 'Delete #42?', confirmTitle: 'Delete?', confirmLabel: 'Delete forever' });
     const button = new Element(); button.form = form;
-    return { form, button, dialog, document, title, message, accept, cancel, submit, Form, Element };
+    return { form, button, dialog, document, title, message, accept, cancel, submit, Form, Element, uiConfirm: sandbox.uiConfirm };
 }
 
 test('opening stops submit and busy handlers; acceptance replays original submitter once', () => {
@@ -142,6 +143,50 @@ test('queued close from an earlier use does not dismiss a newly opened dialog', 
     const h = setup(); h.submit(h.form, h.button); h.cancel.fire('click');
     h.submit(h.form, h.button); h.dialog.fire('close');
     assert.equal(h.dialog.open, true); h.accept.fire('click'); assert.equal(h.form.requests, 1);
+});
+
+test('uiConfirm resolves true only on acceptance and fills the shared shell', async () => {
+    const h = setup();
+    const result = h.uiConfirm({ title: 'Удалить сообщение?', message: 'Без восстановления.', label: 'Удалить' });
+    assert.equal(h.dialog.open, true);
+    assert.equal(h.title.textContent, 'Удалить сообщение?');
+    assert.equal(h.message.textContent, 'Без восстановления.');
+    assert.equal(h.accept.textContent, 'Удалить');
+    h.accept.fire('click');
+    assert.equal(await result, true);
+    assert.equal(h.dialog.open, false);
+    assert.equal(h.document.body.style.overflow, 'auto');
+});
+
+test('uiConfirm resolves false on cancel and never replaces a pending action', async () => {
+    const h = setup();
+    const cancelled = h.uiConfirm({ title: 'Очистить историю?', message: '', label: 'Очистить' });
+    h.cancel.fire('click');
+    assert.equal(await cancelled, false);
+    h.submit(h.form, h.button);
+    assert.equal(await h.uiConfirm({ title: 'Other', message: '', label: 'Other' }), false);
+    assert.equal(h.dialog.open, true);
+    assert.equal(h.message.textContent, 'Delete #42?');
+    h.cancel.fire('click');
+    assert.equal(h.form.requests, undefined);
+});
+
+for (const options of [{ missing: true }, { broken: true }]) test(`uiConfirm fails closed when dialog unavailable: ${JSON.stringify(options)}`, async () => {
+    const h = setup(options);
+    assert.equal(typeof h.uiConfirm, 'function');
+    assert.equal(await h.uiConfirm({ title: 'Delete?', message: 'Delete #42?' }), false);
+    assert.equal(h.document.body.style.overflow, 'auto');
+});
+
+test('chat confirmations reuse the shared dialog shell instead of an inline bar', () => {
+    const root = path.join(__dirname, '../../app/web/templates/web');
+    const chat = fs.readFileSync(path.join(root, 'chat.html'), 'utf8');
+    const js = fs.readFileSync(path.join(__dirname, '../../app/static/js/chat.js'), 'utf8');
+    assert.doesNotMatch(chat, /performConfirmation/);
+    assert.doesNotMatch(chat, /x-show="confirmation"/);
+    assert.match(js, /requestConfirmation/);
+    assert.match(js, /uiConfirm/);
+    assert.doesNotMatch(js, /\bconfirm\s*\(/);
 });
 
 test('document-level Escape cancels even when focus moved outside the dialog', () => {

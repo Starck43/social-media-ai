@@ -85,7 +85,7 @@ async def test_a_viewer_gets_their_part_of_settings_and_chat() -> None:
             denied = await c.get("/tasks")
             assert denied.status_code == 403
             assert "Ошибка 403" in denied.text and "Наблюдатель" in denied.text
-            assert "Вам доступны" in denied.text and 'href="/web/sources"' in denied.text
+            assert "Вам доступны" in denied.text and 'href="/web/chat"' in denied.text
     finally:
         await _cleanup(owner, viewer)
         await _drop_workspaces(tenant_id)

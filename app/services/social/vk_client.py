@@ -33,7 +33,6 @@ class VKClient(BaseClient):
     — Wall posts collection (wall.get)
     — Comments collection (wall.getComments)
     — User/Group information (users.get, groups.getById)
-    — Messages for authorized groups (messages.getHistory)
 
     Credentials come from the personal vault (`app.services.social.credentials`):
     `vk/user_token` (the workspace owner's, or the token_owner recorded on the
@@ -86,6 +85,8 @@ class VKClient(BaseClient):
     async def _make_request(self, method: str, params: dict) -> dict:
         from app.services.social.vk_task_access import selected_request_token, selected_task_access
 
+        if method.startswith("messages."):
+            raise PermissionError("vk_history_consent_required")
         if selected_task_access() is None:
             return await super()._make_request(method, params)
         # Never send a token from cached state, source mode or legacy resolution.
@@ -145,6 +146,8 @@ class VKClient(BaseClient):
         """
         from app.services.social.vk_task_access import selected_task_access
 
+        if getattr(source, "source_type", None) in (SourceType.CHAT, SourceType.BROADCAST):
+            raise PermissionError("vk_history_consent_required")
         bound = selected_task_access()
         self._public_owners = None
         self.public_coverage_limited = False
@@ -322,6 +325,8 @@ class VKClient(BaseClient):
         Returns:
                         VK API method name
         """
+        if source_type in (SourceType.CHAT, SourceType.BROADCAST):
+            raise PermissionError("vk_history_consent_required")
         # Group-like methods (same API for all community types)
         group_methods = {
             "posts": "wall.get",
@@ -367,14 +372,6 @@ class VKClient(BaseClient):
             SourceType.ALBUM: {
                 "photos": "photos.get",
                 "info": "photos.getAlbums",
-            },
-            SourceType.CHAT: {
-                "messages": "messages.getHistory",
-                "info": "messages.getConversationById",
-            },
-            SourceType.BROADCAST: {
-                "messages": "messages.getHistory",
-                "info": "messages.getConversationById",
             },
         }
 
@@ -640,22 +637,6 @@ class VKClient(BaseClient):
             # Photos methods might need date filters
             if date_from:
                 logger.debug("Date filters not implemented for photos.get method")
-
-            base_params.update(params_dict)
-
-        elif method == "messages.getHistory":
-            # Chat messages (requires proper access token)
-            peer_id = source.external_id
-            params_dict = {
-                "peer_id": peer_id,
-                "count": source_params.get("count", 50),
-                "offset": source_params.get("offset", 0),
-                "rev": source_params.get("reverse", 0),
-            }
-
-            # Messages might need date filters
-            if date_from:
-                logger.debug("Date filters not implemented for messages.getHistory method")
 
             base_params.update(params_dict)
 

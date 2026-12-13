@@ -56,8 +56,6 @@ Business modules P13–P19 ([adapted TZ and review](docs/product/BUSINESS_MODULE
 
 ### Priority P3
 
-- [P22-T13](docs/tasks/p22-t13.md) Jira issue adapter and Slack task context — **IN_PROGRESS** · GPT-6.3 Astra (remote) · `remote-p22-t13-jira-slack` · `P3` · `C4`
-
 ## Deferred by explicit owner decision
 
 - [P2-T08](docs/tasks/p2-t08.md) corporate/shared billing accounts — **DEFERRED** · product-owner · `codex resume 01a17835-5608-7112-9a99-af8b09ba405c` · `P3` · `C4`
@@ -205,6 +203,12 @@ P12-T12 residual slices, P2-T09 production verification) are not duplicated here
 - **P18-T07** Windows code signing and macOS notarization deferred (D6); the
   follow-up owns certificates, signing identity and notarization ·
   [audit](docs/audit/p18/p18-t07.md)
+- **P22-T13** live provider verification unrun: no Jira/Slack accounts, OAuth
+  onboarding, operator transport, verified installation or capability release;
+  Jira has no CAS or idempotency, so the final read only narrows the race. A
+  real transport must bind the exact credential, disallow redirects and
+  automatic POST retries, use bounded timeouts and authorize release separately ·
+  [audit](docs/audit/p22/p22-t13.md#residual-note-recorded-as-a-tracked-caveat)
 - **P22-T15** non-blocking follow-ups in commitments: `_require_tenant()` before
   the is-commitment lookup rejects a future bypass caller;
   `sync_reminder_for_due_change` snooze onto an identical fired window reuses

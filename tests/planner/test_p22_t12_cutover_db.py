@@ -315,7 +315,8 @@ async def test_durable_pilot(workspace):
             async def damage(**values):
                 async with async_session_maker() as db, db.begin():
                     await db.execute(text("ALTER TABLE t12_drill.tasks DISABLE TRIGGER t12_update"))
-                    await db.execute(update(Task).filter_by(id=native.id).values(**values))
+                    # Keep the original watermark. A newer timestamp is a different write.
+                    await db.execute(update(Task).filter_by(id=native.id).values(updated_at=Task.updated_at, **values))
                     await db.execute(text("ALTER TABLE t12_drill.tasks ENABLE TRIGGER t12_update"))
 
             await damage(title_encrypted="Stale", description_encrypted=None, version=changed.version + 1)

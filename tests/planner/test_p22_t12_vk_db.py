@@ -17,6 +17,7 @@ from app.models.communications.message import MessageThread, UnifiedMessage
 from app.models.managers.job_manager import JobManager
 from app.models.planner.task_run import TaskRun
 from app.schemas.work_tasks import PlanPublication, WorkTaskCreate
+from app.services.communications.commitments import CommitmentService, CommitmentSourceUnavailable
 from app.services.communications.inbox import InboxItemUnavailable, get_thread_detail, list_inbox_threads
 from app.services.communications.vk_history import VKHistoryItem, vk_history_reader_scope
 
@@ -51,7 +52,8 @@ async def _dispatch(receipt):
     assert job is not None
     outcome = await _execute_claimed(job)
     assert outcome["status"] == "done"
-    return outcome
+    async with async_session_maker() as session:
+        return (await session.get(TaskRun, receipt.run_id)).result
 
 
 async def test_vk_history_opt_in_replay_and_live_inbox_visibility(workspace):
@@ -141,6 +143,10 @@ async def test_vk_history_opt_in_replay_and_live_inbox_visibility(workspace):
                 assert (await list_inbox_threads(session, channel="vk"))["items"] == []
                 with pytest.raises(InboxItemUnavailable):
                     await get_thread_detail(session, thread_id=thread_id)
+                with pytest.raises(CommitmentSourceUnavailable, match="source_message_unavailable"):
+                    await CommitmentService()._load_source_for_proposal(
+                        session, tenant_id=tenant_id, source_kind="message", source_id=links[0]["id"]
+                    )
         pending = await api.run_task(task.id, "vk-grant-revoked-after-admission")
 
     async with async_session_maker() as session, session.begin():

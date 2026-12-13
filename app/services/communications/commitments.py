@@ -59,7 +59,7 @@ from app.services.communications.followups import (
     adjust_for_quiet_hours,
     detect_imprecise_date,
 )
-from app.services.communications.inbox import CHANNEL_BADGES, require_message_permission
+from app.services.communications.inbox import CHANNEL_BADGES, require_message_permission, vk_inbox_visibility
 from app.services.communications.triage import (
     _is_connection_revoked,
     detect_prompt_injection,
@@ -427,6 +427,7 @@ class CommitmentService:
             msg = await session.scalar(
                 select(UnifiedMessage).where(
                     UnifiedMessage.tenant_id == tenant_id,
+                    vk_inbox_visibility(UnifiedMessage, tenant_id),
                     UnifiedMessage.id == source_id,
                 )
             )
@@ -440,6 +441,7 @@ class CommitmentService:
             thread = await session.scalar(
                 select(MessageThread).where(
                     MessageThread.tenant_id == tenant_id,
+                    vk_inbox_visibility(MessageThread, tenant_id),
                     MessageThread.id == resolved_thread_id,
                 )
             )
@@ -1447,6 +1449,7 @@ class CommitmentService:
                 msg = await session.scalar(
                     select(UnifiedMessage).where(
                         UnifiedMessage.tenant_id == tenant_id,
+                        vk_inbox_visibility(UnifiedMessage, tenant_id),
                         UnifiedMessage.id == source_id,
                     )
                 )
@@ -1454,6 +1457,7 @@ class CommitmentService:
                     await session.scalar(
                         select(MessageThread).where(
                             MessageThread.tenant_id == tenant_id,
+                            vk_inbox_visibility(MessageThread, tenant_id),
                             MessageThread.id == (thread_id or (msg.thread_id if msg is not None else None)),
                         )
                     )

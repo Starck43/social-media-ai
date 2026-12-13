@@ -295,9 +295,10 @@ async def read_connected(session, context, step, inputs, resources):
             UnifiedMessage.is_hidden.is_(False),
             UnifiedMessage.unavailable_at.is_(None),
             UnifiedMessage.sent_at <= end_at,
+            _visible_vk_messages(context.principal_id),
         )
         if connection.provider_id == "vk":
-            query = query.where(UnifiedMessage.channel == "vk", _visible_vk_messages(context.principal_id))
+            query = query.where(UnifiedMessage.channel == "vk")
         if start_at is not None:
             query = query.where(UnifiedMessage.sent_at >= start_at)
         # Read all pages in the admitted window. The worker checkpoint size is

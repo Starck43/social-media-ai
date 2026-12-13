@@ -285,6 +285,11 @@ async def settings_page(request: Request):
         can_use_yandex_oauth = can_configure and oauth_configured()
         context.update(
             workspace_connection_rows=workspace_rows,
+            vk_history_workspace=tenant_id,
+            vk_history_active=any(
+                row.get("provider_id") == "vk" and row.get("auth_method") == "history_metadata" and row.get("is_active")
+                for row in workspace_rows
+            ),
             workspace_connection_write=can_configure,
             mailru_cloud_email=getattr(user, "email", None) or "",
             yandex_oauth_configured=can_use_yandex_oauth,
@@ -1137,6 +1142,54 @@ async def workspace_connection_save(request: Request):
     else:
         add_flash(request, "success", "Подключение сохранено. Доступ ещё не проверен; отправка писем выключена.")
     return RedirectResponse(f"{BACK}?tab=connections#conn-ws-email", status_code=303)
+
+
+@router.post("/vk-history/{operation}")
+async def vk_history_action(request: Request, operation: str):
+    from app.models.managers.workspace_connection_manager import ConnectionDenied
+    from app.services.communications.vk_history import VKHistoryUnavailable
+    from app.services.communications.vk_personal import disable_history, enable_history
+
+    if operation not in {"enable", "disable"}:
+        raise HTTPException(404)
+    form = await request.form()
+    tenant_id = getattr(request.state, "tenant_id", None)
+    if set(form) != {"tenant_id", "_csrf"} or len(form.multi_items()) != 2:
+        raise HTTPException(400)
+    if (
+        not _personal_access(request)
+        or type(tenant_id) is not int
+        or form["tenant_id"] != str(tenant_id)
+        or not isinstance(form["_csrf"], str)
+        or not ensure_csrf(request, form["_csrf"])
+    ):
+        raise HTTPException(403)
+    actor_id = request.state.web_user.id
+    try:
+        if operation == "disable":
+            await disable_history(tenant_id, actor_id)
+            add_flash(request, "success", "Чтение переписки VK отключено в этом пространстве.")
+        else:
+            await enable_history(tenant_id, actor_id)
+            add_flash(request, "success", "Чтение метаданных переписки VK подключено в этом пространстве.")
+    except ConnectionDenied:
+        raise HTTPException(403) from None
+    except VKHistoryUnavailable as exc:
+        reason = str(exc)
+        if reason == "vk_history_actor_unavailable":
+            raise HTTPException(403) from None
+        if reason.startswith("vk_history_denied_5_") or reason in {"vk_history_reauth", "vk_history_identity"}:
+            message = "Войдите заново через VK ID и повторите проверку переписки."
+        elif reason.startswith("vk_history_denied_"):
+            message = "VK отклонил доступ. Проверьте права приложения на messages.getHistory и messages.getConversations, затем войдите заново через VK ID."
+        elif reason == "vk_history_schema":
+            message = "Для чтения переписки VK требуется обновление базы данных. Обратитесь к администратору."
+        elif reason in {"vk_history_plan", "vk_history_restricted"}:
+            message = "Чтение переписки недоступно для этого подключения. Обратитесь к администратору."
+        else:
+            message = "Не удалось проверить доступ к переписке VK. Повторите позже."
+        add_flash(request, "error", message)
+    return RedirectResponse(f"{BACK}?tab=connections#conn-ws-vk", status_code=303)
 
 
 @router.post("/workspace-connections/{connection_id}/{operation}")

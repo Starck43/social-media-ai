@@ -1,4 +1,4 @@
-"""Read-only VK metadata boundary. The application installs no VK history transport."""
+"""Read-only VK metadata boundary. Personal and explicitly scoped readers share this contract."""
 
 from collections.abc import Sequence
 from contextlib import contextmanager
@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from sqlalchemy import String, cast, func
+from sqlalchemy import String, cast, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app.models.integrations.connection import WorkspaceConnection
@@ -89,8 +89,28 @@ def vk_history_grant(connection) -> str | None:
 def vk_history_row_scope(record_key, prefix):
     """Match saved metadata only to the same live read grant."""
     grant = cast(WorkspaceConnection.config, JSONB)["vk_history"]
+    from app.models.identity.user_credential import UserCredential
+
     grant_id = grant["grant_id"].astext
+    meta = cast(UserCredential.meta, JSONB)
+    authorized = exists(
+        select(UserCredential.id)
+        .where(
+            UserCredential.user_id == WorkspaceConnection.owner_user_id,
+            UserCredential.platform == "vk",
+            UserCredential.kind == "user_token",
+            UserCredential.is_active.is_(True),
+            cast(UserCredential.id, String) == grant["credential_id"].astext,
+            meta["user_id"].astext == WorkspaceConnection.account_key,
+            meta["history_epoch"].astext == grant["epoch"].astext,
+            ~meta.has_key("vk_method_grants"),
+            ~meta.has_key("vk_method_scopes"),
+        )
+        .correlate(WorkspaceConnection)
+    )
     return (
+        # Only the independently scoped reader can use grants without a personal binding.
+        or_(~grant.has_key("credential_id") & ~grant.has_key("epoch"), authorized),
         WorkspaceConnection.provider_id == "vk",
         WorkspaceConnection.auth_method == VK_HISTORY_METHOD,
         func.jsonb_typeof(grant["account_key"]) == "string",

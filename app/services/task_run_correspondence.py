@@ -1,7 +1,7 @@
 """Pin connected correspondence accounts and read their permitted saved metadata.
 
 A saved-metadata read never claims a successful refresh. VK can refresh only
-through an explicitly installed read-only metadata adapter and a pinned grant.
+through an authorized metadata reader and a pinned grant.
 """
 
 import json
@@ -264,6 +264,12 @@ async def read_connected(session, context, step, inputs, resources):
                 coverage.append({"connection_id": connection.id, "count": 0, "status": "unavailable"})
                 continue
             reader = current_vk_history_reader()
+            if grant and "credential_id" in connection.config["vk_history"]:
+                from functools import partial
+
+                from app.services.communications.vk_personal import read_personal
+
+                reader = partial(read_personal, session)
             if grant and reader is not None and (start_at is None or start_at <= end_at):
                 try:
                     rows = await reader(
@@ -285,7 +291,11 @@ async def read_connected(session, context, step, inputs, resources):
                         start=start_at,
                         end=end_at,
                     )
-                except VKHistoryUnavailable:
+                except VKHistoryUnavailable as exc:
+                    if str(exc).startswith("vk_history_denied_") and "credential_id" in connection.config["vk_history"]:
+                        from app.services.communications.vk_personal import expire_history
+
+                        await expire_history(session, context.tenant_id, context.principal_id, grant)
                     coverage.append({"connection_id": connection.id, "count": 0, "status": "unavailable"})
                     continue
                 refresh = "refreshed"

@@ -84,3 +84,44 @@ def test_viewer_does_not_get_connection_form():
     ]
     html = environment().get_template("web/settings.html").render(**ctx)
     assert 'action="/settings/yandex-connections"' not in html
+
+
+def test_cloud_cards_explain_consent_and_separate_provider_actions():
+    ctx = context("connections")
+    ctx.update(
+        workspace_connection_write=True,
+        yandex_oauth_configured=True,
+        file_catalog_enabled=True,
+        yandex_browse_csrf="personal-token",
+        workspace_connection_rows=[
+            dict(id=11, label="Disk", provider_id="yandex_disk", is_active=True, state="unverified"),
+            dict(id=12, label="Cloud", provider_id="mailru_cloud", is_active=True, state="verified"),
+            dict(id=13, label="Old", provider_id="yandex_disk", is_active=False, state="verified"),
+        ],
+        connections=[
+            dict(
+                platform=platform,
+                title=platform,
+                purpose="Файлы",
+                is_oauth=False,
+                status=None,
+                rows=[],
+                manual_kinds=[],
+            )
+            for platform in ("yandex_disk", "mailru_cloud")
+        ],
+    )
+    template = environment().get_template("web/settings.html")
+    html = template.render(**ctx)
+    disk, cloud = html.split('id="conn-ws-mailru_cloud"', 1)
+    assert disk.index("Яндекс может разрешить чтение всего Диска") < disk.index("Подключить через Яндекс")
+    assert 'aria-describedby="yandex-read-scope"' in disk and "без сценария" in disk
+    assert "Доступ не проверен · Пилот" in disk and "Подключено · Пилот" not in disk
+    assert "/knowledge/folders/11/permissions" in disk and "/permissions" not in cloud
+    for action in ("browse", "disable"):
+        assert disk.count(f'/settings/yandex-connections/11/{action}"') == 1
+        assert cloud.count(f'/settings/mailru-cloud-connections/12/{action}"') == 1
+        assert f"/13/{action}" not in html
+    assert "/mailru-cloud-connections/" not in disk and "/yandex-connections/" not in cloud
+    ctx["workspace_connection_rows"][0]["state"] = "verified"
+    assert "Подключено · Пилот" in template.render(**ctx)

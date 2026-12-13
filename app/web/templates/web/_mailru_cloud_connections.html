@@ -1,24 +1,5 @@
 <p class="settings-connector-hint mt-3">Подключите папку для просмотра списка файлов. Приложение ограничит просмотр выбранной папкой.</p>
-{% for row in workspace_connection_rows|default([]) if row.provider_id|default('') == 'mailru_cloud' %}
-<article class="settings-connector-subcard mt-3">
-    <h3 class="text-xs font-semibold">{{ row.label }}</h3>
-    <p class="mt-1.5 text-xs" role="status">{{ 'Доступ к папке проверен при подключении' if row.is_active and row.state|default('') == "verified" else ('Сохранено · доступ не проверен' if row.is_active else 'Отключено') }}</p>
-    {% if row.is_active %}
-    <div class="settings-connector-actions mt-2.5">
-        <form method="post" action="/web/settings/mailru-cloud-connections/{{ row.id }}/browse">
-            <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf|default('') }}">
-            <button class="ui-control settings-connector-btn">Просмотреть папку</button>
-        </form>
-        {% if workspace_connection_write|default(false) %}
-        <form method="post" action="/web/settings/mailru-cloud-connections/{{ row.id }}/disable">
-            <input type="hidden" name="_csrf" value="{{ csrf }}">
-            <button class="ui-control settings-connector-btn settings-connector-btn--danger">Отключить</button>
-        </form>
-        {% endif %}
-    </div>
-    {% endif %}
-</article>
-{% endfor %}
+{% include 'web/_cloud_connection_rows.html' %}
 {% if workspace_connection_write|default(false) %}
 <details class="settings-connector-drawer settings-connector-drawer--dashed mt-3">
     <summary class="settings-connector-summary">Подключить Облако Mail.ru</summary>

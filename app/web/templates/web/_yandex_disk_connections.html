@@ -1,33 +1,13 @@
-<p class="settings-connector-hint mt-3">Подключите одну папку для просмотра списка файлов. Запись и удаление в пилоте выключены. Открытие и анализ файлов ещё в разработке.</p>
-{% for row in workspace_connection_rows|default([]) if row.provider_id|default('') == 'yandex_disk' %}
-<article class="settings-connector-subcard mt-3" data-yandex-connection="{{ row.id }}">
-    <h3 class="text-xs font-semibold">{{ row.label }}</h3>
-    <p class="mt-1.5 text-xs" role="status">{% if not row.is_active %}Отключено{% elif row.state|default("") == "verified" %}Доступ к папке проверен при подключении{% else %}Сохранено · доступ не проверен{% endif %}</p>
-    <div class="settings-connector-actions mt-2.5">
-        {% if row.is_active %}
-        <form method="post" action="/web/settings/yandex-connections/{{ row.id }}/browse">
-            <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf|default('') }}">
-            <button class="ui-control settings-connector-btn">Просмотреть папку</button>
-        </form>
-        {% endif %}
-        {% if row.is_active and workspace_connection_write|default(false) %}
-        {% if file_catalog_enabled %}<a class="ui-control settings-connector-btn" href="/web/knowledge/folders/{{ row.id }}/permissions">Доступ к папкам</a>{% endif %}
-        <form method="post" action="/web/settings/yandex-connections/{{ row.id }}/disable">
-            <input type="hidden" name="_csrf" value="{{ csrf }}">
-            <button class="ui-control settings-connector-btn settings-connector-btn--danger">Отключить</button>
-        </form>
-        {% endif %}
-    </div>
-</article>
-{% endfor %}
+<p class="settings-connector-hint mt-3">Задача может собрать названия и типы файлов из выбранной папки без сценария. Запись и удаление в пилоте выключены. Открытие и анализ файлов ещё в разработке.</p>
+{% include 'web/_cloud_connection_rows.html' %}
 {% if workspace_connection_write|default(false) %}
 <div class="settings-connector-quickbar mt-3">
     {% if yandex_oauth_configured|default(false) %}
+    <p class="text-xs ui-muted" id="yandex-read-scope">Яндекс может разрешить чтение всего Диска. После входа выберите одну папку. Приложение ограничит сбор этой папкой.</p>
     <form method="post" action="/web/settings/yandex-connections/oauth/start" class="inline">
         <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf }}">
-        <button class="settings-connector-btn settings-connector-btn--primary">Подключить через Яндекс</button>
+        <button aria-describedby="yandex-read-scope" class="settings-connector-btn settings-connector-btn--primary">Подключить через Яндекс</button>
     </form>
-    <span class="text-xs ui-muted">Чтение выбранной папки</span>
     {% else %}
     <p class="text-xs ui-muted" role="status">Вход через Яндекс пока не настроен. Можно подключить папку вручную токеном на чтение.</p>
     {% endif %}

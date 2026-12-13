@@ -89,7 +89,9 @@ async def _drop(user: User | None, tenant_id: int | None, *rows) -> None:
             with tenant_scope(row.tenant_id), service_permission_scope(model_name, "delete"):
                 await type(row).objects.delete_by_id(row.id)
     if user is not None:
-        await User.objects.delete_user(user.id)
+        from tests.shared.account_cleanup import purge_account
+
+        await purge_account(user.id)
     if tenant_id is not None:
         with tenant_scope(tenant_id):
             await tenants.delete_by_id(tenant_id)
@@ -149,19 +151,20 @@ async def test_tick_advances_a_task_in_the_workspace_zone(client: AsyncClient) -
 
 
 async def test_default_tasks_are_bootstrapped_in_the_workspace_zone(client: AsyncClient) -> None:
-    """A default task must fire at 09:00 in the workspace's own zone."""
+    """The default planner event job must fire at 06:00 in the workspace's own zone."""
     user, tenant_id = await _register_workspace(client, "TzBoot", WORKSPACE_TZ)
     try:
         from app.tasks.bootstrap import ensure_default_tasks
 
         with tenant_scope(tenant_id):
             await ensure_default_tasks(tenant_id)
-            rows = await AgentTask.objects.filter(name="daily-analyze")
+            rows = await AgentTask.objects.filter(name="planner-events-daily")
+            assert not await AgentTask.objects.filter(job_type__in=["collect", "analyze"])
 
-        assert rows, "the default analyze task must exist"
-        expected = next_run_at("0 9 * * *", WORKSPACE_TZ)
+        assert rows, "the default planner event task must exist"
+        expected = next_run_at("0 6 * * *", WORKSPACE_TZ)
         assert rows[0].next_run_at.strftime("%H:%M") == expected.strftime("%H:%M")
-        assert rows[0].next_run_at.strftime("%H:%M") != next_run_at("0 9 * * *", "Europe/Moscow").strftime("%H:%M")
+        assert rows[0].next_run_at.strftime("%H:%M") != next_run_at("0 6 * * *", "Europe/Moscow").strftime("%H:%M")
     finally:
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "delete"):
             await AgentTask.objects.delete(tenant_id=tenant_id)
@@ -174,11 +177,11 @@ async def test_workspace_tick_does_not_enqueue_or_advance_foreign_due_tasks(clie
     tenant_id = other_tenant_id = None
     now = datetime.now(timezone.utc)
 
-    async def due_prune(target_id):
+    async def due_event(target_id):
         with tenant_scope(target_id), service_permission_scope("agenttask", "create"):
             return await AgentTask.objects.create(
                 name=_name("scope-task"),
-                job_type="prune",
+                job_type="planner.events.daily",
                 cron_expr=CRON,
                 payload={},
                 is_active=True,
@@ -191,8 +194,8 @@ async def test_workspace_tick_does_not_enqueue_or_advance_foreign_due_tasks(clie
         async with await _client() as other_client:
             other, other_tenant_id = await _register_workspace(other_client, "TzForeign", "Europe/Moscow")
         assert tenant_id != other_tenant_id
-        own_task = await due_prune(tenant_id)
-        foreign_task = await due_prune(other_tenant_id)
+        own_task = await due_event(tenant_id)
+        foreign_task = await due_event(other_tenant_id)
         foreign_before = (foreign_task.next_run_at, foreign_task.last_run_at, foreign_task.last_status)
 
         with tenant_scope(tenant_id), permission_scope(None):

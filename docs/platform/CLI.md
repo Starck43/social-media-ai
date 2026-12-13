@@ -247,7 +247,7 @@ python -m cli.main task add <name> <cron_expr> <job_type> [options]
 **Examples:**
 ```bash
 # Hourly collection
-python -m cli.main task add hourly-collect "0 * * * *" collect --tenant owner
+python -m cli.main task add my-collection "0 * * * *" collect --tenant owner
 
 # Daily digest at 9 AM
 python -m cli.main task add daily-digest "0 9 * * *" digest --tenant owner
@@ -256,11 +256,11 @@ python -m cli.main task add daily-digest "0 9 * * *" digest --tenant owner
 python -m cli.main task add weekly-digest "0 9 * * 1" digest --tenant owner -p '{"period": "week"}'
 
 # Collect from specific sources, keeping only tracked authors and matching phrases
-python -m cli.main task add hourly-collect "0 * * * *" collect \
+python -m cli.main task add my-collection "0 * * * *" collect \
   --tenant owner --sources "1 2" --tracked "vk:123456" --keywords "Киров, дизайн" --excluded "spam"
 
 # Analyze with a scenario
-python -m cli.main task add daily-analyze "0 2 * * *" analyze --tenant owner --sources "1" --scenario 5
+python -m cli.main task add my-analysis "0 2 * * *" analyze --tenant owner --sources "1" --scenario 5
 
 # Collect posts and comments, with a page limit and a mention phrase
 python -m cli.main task add kirov-monitor "0 9 * * *" analyze --tenant owner --sources "3" \

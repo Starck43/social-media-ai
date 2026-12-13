@@ -17,10 +17,13 @@ logger = logging.getLogger(__name__)
 
 tasks = AgentTaskManager()
 
-# name -> (cron, job_type, payload)
-DEFAULT_TASKS = {
+# Inspection only. Source work requires an explicit user task.
+RETIRED_SOURCE_DEFAULTS = {
     "hourly-collect": ("0 * * * *", "collect", {}),
     "daily-analyze": ("0 9 * * *", "analyze", {}),
+}
+
+DEFAULT_TASKS = {
     # Learning loop: learn fires only after enough new chat turns;
     # reflect keeps memory clean once a week (both cheap when idle).
     "hourly-learn": ("30 * * * *", "learn", {"min_messages": 8}),

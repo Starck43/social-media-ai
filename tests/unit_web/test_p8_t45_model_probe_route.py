@@ -179,3 +179,19 @@ async def test_settings_context_exposes_aggregate_counts_and_latest_failure_only
     ]
     assert context["llm_catalog"]["providers"][0]["models"] == context["llm_catalog"]["models"]
     assert context["model_probe_result"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["local", "real"])
+async def test_inline_result_has_no_redirect_or_session_replay(mode):
+    import json
+
+    module, _, _, probe, _, _, _ = route_module()
+    req = request(tenant_id=5)
+    req.headers = {"accept": "application/json"}
+    response = await module._run_probe(req, model_id="7", mode=mode, tenant_id=5, consent="yes")
+    assert response.status_code == 200 and not req.session
+    data = json.loads(response.body)
+    assert data["text"] == mode and data["ok"]
+    assert set(data) == {"text", "ok", "limit_hint"}
+    assert probe.probe_real_capped.await_count == int(mode == "real")

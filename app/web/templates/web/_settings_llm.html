@@ -6,7 +6,17 @@
     <div><label for="{{ prefix }}-uid">UID провайдера</label><input id="{{ prefix }}-uid" name="provider_uid" required pattern="[a-z0-9][a-z0-9_\-]{0,99}" maxlength="100" value="{{ provider.uid if provider else '' }}" placeholder="qwen" class="{{ control('font-mono') }}" aria-describedby="{{ prefix }}-uid-help"><p id="{{ prefix }}-uid-help" class="ui-muted">Короткий идентификатор, например qwen.</p></div>
 </div>
 <div><label for="{{ prefix }}-url">API URL (HTTPS)</label><input id="{{ prefix }}-url" name="base_url" type="url" required pattern="https://.*" maxlength="500" value="{{ provider.base_url or '' if provider else '' }}" placeholder="https://api.example.com/v1" class="{{ control() }}"></div>
-<details class="llm-key"><summary><span data-llm-key-summary>{{ 'Заменить API-ключ' if provider and provider.has_api_key else 'Добавить API-ключ' }}</span>{{ icon('chevron-down', 'llm-chevron') }}</summary><label for="{{ prefix }}-key">API-ключ</label><input id="{{ prefix }}-key" name="api_key" type="password" autocomplete="new-password" class="{{ control() }}"><p class="ui-muted">Сохранённый ключ не показывается. Пустое поле не меняет его.</p></details>
+<div>
+    <label for="{{ prefix }}-key">API-ключ</label>
+    <input id="{{ prefix }}-key" name="api_key" type="password" autocomplete="new-password" class="{{ control() }}"
+           {% if not provider or not provider.has_api_key %}required{% endif %}>
+    <p class="ui-muted" data-key-help {% if not provider or not provider.has_api_key %}hidden{% endif %}>Оставьте пустым, чтобы сохранить текущий ключ.</p>
+</div>
+<details class="llm-key">
+    <summary>Дополнительно {{ icon('chevron-down', 'llm-chevron') }}</summary>
+    <label for="{{ prefix }}-auth-trigger">Заголовок авторизации</label>
+    {{ popover_select('auth_header', prefix ~ '-auth', [('Authorization','Authorization',''),('X-API-Key','X-API-Key',''),('API-Key','API-Key',''),('X-Goog-Api-Key','X-Goog-Api-Key','')], placeholder='Без изменений' if provider else 'По умолчанию', label='Заголовок авторизации') }}
+</details>
 {% endmacro %}
 {% macro health(success, failure) %}
     {% set total = success + failure %}
@@ -57,7 +67,6 @@
         </label>
         <div class="llm-actions">
             {% if not model %}<button type="button" class="llm-link" data-llm-remove>Убрать</button>{% endif %}
-            <button type="button" class="ui-button" data-llm-stage>Сохранить</button>
         </div>
     </div>
 </details>
@@ -81,17 +90,15 @@
         <legend>Модели</legend>
         <div data-llm-rows>{% if provider %}{% for model in provider.models %}{{ model_row(model) }}{% endfor %}{% endif %}</div>
         <button type="button" class="llm-link" data-llm-add>{{ icon('plus') }}<span>Добавить{% if provider and provider.models %} ещё{% endif %} модель</span></button>
-        <p data-llm-draft hidden>Изменения моделей будут записаны при сохранении формы.</p>
     </fieldset>
     <div class="llm-footer"><button type="submit" class="ui-button settings-primary">Сохранить</button></div>
 </form>
 {% endmacro %}
 
 {% macro tests(provider) %}
-<section data-panel="test-{{ provider.id }}" data-title="Проверка · {{ provider.name }}" hidden>
-    {% for model in provider.models %}
-    <details class="llm-row" id="llm-test-{{ model.id }}">
-        <summary><span class="llm-identity"><b>{{ model.name }}</b><span class="llm-api-name">{{ model.model_id }}</span></span>{{ icon('chevron-down', 'llm-chevron') }}</summary>
+{% for model in provider.models %}
+<section data-panel="test-{{ model.id }}" id="llm-test-{{ model.id }}" data-title="Проверка · {{ model.name }}" hidden>
+    <p>{{ provider.name }} · {{ model.model_id }}</p>
         {% if model.is_active and provider.is_active %}
         {% for mode in ('local', 'real') %}
         <form method="post" action="/web/settings/models/probe" id="probe-{{ model.id }}-{{ mode }}" class="llm-test">
@@ -109,10 +116,8 @@
         </form>
         {% endfor %}
         {% else %}<p class="ui-muted">{{ 'Модель отключена' if provider.is_active else 'Провайдер отключён' }}</p>{% endif %}
-        {% if model_probe_result and model_probe_result.model_id == model.id %}{{ last_probe() }}{% endif %}
-    </details>
-    {% else %}<p class="ui-muted">Сначала добавьте модель.</p>{% endfor %}
 </section>
+{% endfor %}
 {% endmacro %}
 
 {% macro edit_button(provider, model=none) %}
@@ -138,7 +143,6 @@
             </span>
             <span class="llm-stats">
                 {{ health(provider.models|sum(attribute='success_count'), provider.models|sum(attribute='fail_count')) }}
-                <button type="button" class="llm-link" data-llm-open="test-{{ provider.id }}">Тест</button>
             </span>
             {{ icon('chevron-down', 'llm-chevron') }}
         </summary>
@@ -149,7 +153,12 @@
                 <span class="llm-api-name">{{ model.model_id }}</span>
                 {% if model.id == llm_chat_model_id %}<span class="llm-badge">Выбрана для чата</span>{% endif %}
             </div>
-            {{ health(model.success_count, model.fail_count) }}
+            <div class="llm-stats">
+                {{ health(model.success_count, model.fail_count) }}
+                {% if model.is_active and provider.is_active %}
+                <button type="button" class="llm-link" data-llm-open="test-{{ model.id }}">Тест</button>
+                {% endif %}
+            </div>
             <div class="llm-model-actions">
                 {% set default = model.is_default or model.id == llm_catalog.effective_default_model_id %}
                 <form method="post" action="/web/settings/models/default">
@@ -177,10 +186,15 @@
     </details>
     {% else %}<p class="ui-muted">Добавьте провайдера, чтобы подключить свои модели.</p>{% endfor %}
     </div>
-    <dialog class="llm-drawer" aria-labelledby="llm-title" {% if model_probe_result and llm_reopen_test|default(false) %}data-result="{{ model_probe_result.model_id }}"{% endif %}>
+    <dialog class="llm-drawer" aria-labelledby="llm-title">
         <header><h2 id="llm-title"></h2><button class="llm-pencil" type="button" data-llm-close aria-label="Закрыть">{{ icon('close') }}</button></header>
         {{ editor() }}
         {% for provider in llm_catalog.providers %}{{ editor(provider) }}{{ tests(provider) }}{% endfor %}
+    </dialog>
+    <dialog class="llm-confirm llm-feedback" aria-labelledby="feedback-title" {% if model_probe_result and llm_reopen_test|default(false) %}data-result="{{ model_probe_result.model_id }}"{% endif %}>
+        <h3 id="feedback-title">Результат проверки</h3>
+        <div role="status" data-feedback>{{ last_probe() }}</div>
+        <form method="dialog" class="llm-actions"><button class="ui-button">Закрыть</button></form>
     </dialog>
     <dialog class="llm-confirm" aria-labelledby="llm-warning">
         <h3 id="llm-warning">Отправить тестовый запрос?</h3>

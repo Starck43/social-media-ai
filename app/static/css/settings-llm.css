@@ -285,3 +285,13 @@ button.llm-default-toggle:enabled:hover,
 @media (prefers-reduced-motion: reduce) {
   .llm-drawer, .settings-page:has(.llm-catalog) { transition: none; }
 }
+.llm-drawer { z-index: 80; overflow: auto; }
+.llm-feedback [data-feedback] { white-space: pre-line; margin-top: 16px; }
+.llm-model-entry .llm-stats { grid-column: 2; }
+@container models (max-width: 590px) {
+  .llm-model-entry .llm-stats { grid-column: 1; }
+}
+@media (max-width: 1199px) {
+  .llm-drawer { inset: auto 0 0; width: 100%; height: 55dvh; border-top: 1px solid var(--color-border); }
+  .shell-content:has(.llm-drawer[open]) { padding-bottom: 60dvh; scroll-padding-bottom: 56dvh; }
+}

@@ -99,7 +99,7 @@ def test_probe_actions_live_in_drawer_and_real_submit_requires_confirmation():
     assert 'id="agent-settings"' not in html and "Агент для чата" not in html
     assert "<h2>Модели и Провайдеры</h2>" in html and "Личные провайдеры" not in html
     drawer = html.split('<dialog class="llm-drawer"')[1].split("</dialog>")[0]
-    assert 'data-result="31"' in drawer and 'role="status"' in drawer
+    assert 'data-result="31"' in html and 'role="status"' not in drawer
     assert 'role="status"' in render("agent-error")
     assert 'id="probe-31-local"' in drawer and 'id="probe-31-real"' in drawer
     assert 'name="consent"' not in drawer
@@ -133,6 +133,6 @@ def test_compact_invitation_states_keep_issue_revoke_and_one_time_result(state):
 def test_probe_status_follows_tested_model_even_before_save():
     result = dict(model_id=32, model_name="Unsaved", mode="local", text="Failed", limit_hint=dict(message="Quota"))
     html = render("agent", model_probe_result=result)
-    agent = html.split('id="llm-test-32"')[1].split("</details>")[0]
+    agent = html.split('data-result="32"')[1].split("</dialog>")[0]
     assert html.count("Unsaved") == 1
     assert "Unsaved" in agent and "Failed" in agent and "Quota" in agent

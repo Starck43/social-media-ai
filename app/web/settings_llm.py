@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from .deps import add_flash, ensure_csrf
 
@@ -121,8 +121,7 @@ async def _run_probe(request: Request, *, model_id: str, mode: str, tenant_id: i
         else:
             text = "Реальный запрос не выполнен." if mode == "real" else "Локальная проверка не пройдена."
     hint = result.get("limit_hint")
-    request.session["llm_reopen_test"] = True
-    request.session["settings_model_probe_result"] = {
+    summary = {
         "model_id": int(model_id),
         "model_name": str(model.name)[:100],
         "owner_user_id": user_id,
@@ -135,6 +134,12 @@ async def _run_probe(request: Request, *, model_id: str, mode: str, tenant_id: i
             else None
         ),
     }
+    if getattr(request, "headers", {}).get("accept") == "application/json":
+        return JSONResponse(
+            {k: summary[k] for k in ("ok", "text", "limit_hint")}, headers={"Cache-Control": "no-store"}
+        )
+    request.session["llm_reopen_test"] = True
+    request.session["settings_model_probe_result"] = summary
     return RedirectResponse(BACK, status_code=303)
 
 
@@ -169,6 +174,11 @@ def _bundle(form) -> tuple[dict, list[dict]]:
     if provider_id is not None:
         provider["id"] = provider_id
     api_key = str(form.get("api_key", "")).strip()
+    header = form.get("auth_header")
+    if header:
+        if header not in ("Authorization", "X-API-Key", "API-Key", "X-Goog-Api-Key"):
+            raise ValueError("Invalid authorization header")
+        provider["auth_header"] = header
     if api_key:
         provider["api_key"] = api_key
     if not provider["name"] or not provider["uid"]:

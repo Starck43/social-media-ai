@@ -1,19 +1,17 @@
-/* One modal drawer. Model rows are staged locally and saved as one owner-scoped bundle. */
+/* Keep the catalog usable while switching between model panels. */
 (() => {
   const root = document.querySelector("[data-llm-catalog]");
   if (!root) return;
   const drawer = root.querySelector(".llm-drawer");
-  const confirm = root.querySelector(".llm-confirm");
+  const confirm = root.querySelector(".llm-confirm:not(.llm-feedback)");
   const consent = confirm.querySelector("[name=consent]");
   const panels = [...drawer.querySelectorAll("[data-panel]")];
 
   function openPanel(panel, row) {
     for (const item of panels) item.hidden = item !== panel;
     drawer.querySelector("h2").textContent = panel.dataset.title;
-    panel.querySelectorAll("details").forEach((item) => {
-      item.open = item === row;
-    });
-    drawer.showModal();
+    if (!drawer.open) drawer.show();
+    if (row) row.open = true;
     drawer.scrollTop = 0;
     if (row) {
       row
@@ -34,16 +32,11 @@
   });
   drawer.querySelector("[data-llm-close]").onclick = () => drawer.close();
   drawer.addEventListener("click", (event) => {
-    if (
-      event.target === drawer &&
-      event.clientX < drawer.getBoundingClientRect().left
-    )
-      drawer.close();
     const button = event.target.closest("[data-llm-request]");
     if (!button) return;
     confirm.querySelector("[data-llm-target]").textContent = button
-      .closest("details")
-      .querySelector("b").textContent;
+      .closest("[data-panel]")
+      .dataset.title.replace("Проверка · ", "");
     consent.setAttribute("form", button.form.id);
     confirm.showModal();
   });
@@ -51,16 +44,58 @@
   confirm.addEventListener("close", () => {
     if (!confirm.open) consent.removeAttribute("form");
   });
-  drawer.addEventListener("submit", (event) => {
-    if (!event.target.matches(".llm-test")) return;
-    if (event.target.elements.mode.value === "real") {
-      if (!confirm.open || event.submitter !== consent)
-        return event.preventDefault();
-      confirm.close();
+  const feedback = root.querySelector(".llm-feedback");
+  const status = feedback.querySelector("[data-feedback]");
+  if (feedback.dataset.result) feedback.showModal();
+  document.addEventListener("keydown", (event) => {
+    if (
+      event.key === "Escape" &&
+      drawer.open &&
+      !document.querySelector("dialog:modal") &&
+      !event.defaultPrevented
+    )
+      drawer.close();
+  });
+  let pending = false;
+  drawer.addEventListener("submit", async (event) => {
+    const form = event.target;
+    if (!form.matches(".llm-test")) return;
+    event.preventDefault();
+    if (pending) return;
+    const real = form.elements.mode.value === "real";
+    if (real && (!confirm.open || event.submitter !== consent)) return;
+    const data = new FormData(form, event.submitter);
+    if (real) confirm.close();
+    feedback.querySelector("h3").textContent =
+      form.closest("[data-panel]").dataset.title;
+    status.textContent = "Проверяем…";
+    feedback.showModal();
+    pending = true;
+    try {
+      const response = await fetch(form.action, {
+        method: "POST",
+        body: data,
+        headers: { Accept: "application/json" },
+        redirect: "error",
+      });
+      if (!response.ok) throw new Error();
+      const result = await response.json();
+      status.textContent = [
+        real ? "Тестовый запрос" : "Проверка соединения",
+        result.ok ? "Успешно" : "Ошибка",
+        result.text,
+        result.limit_hint?.message,
+      ]
+        .filter(Boolean)
+        .join("\n");
+    } catch {
+      status.textContent =
+        "Не удалось получить результат. Проверьте доступ и подключение.";
+    } finally {
+      pending = false;
+      if (!feedback.open) feedback.showModal();
     }
   });
-  const result = document.getElementById("llm-test-" + drawer.dataset.result);
-  if (result) openPanel(result.closest("[data-panel]"), result);
 
   const providers = JSON.parse(
     root.querySelector("[data-llm-providers]").textContent
@@ -68,31 +103,24 @@
   root.querySelectorAll("[data-llm-bundle]").forEach((form) => {
     const rows = form.querySelector("[data-llm-rows]");
     const add = form.querySelector("[data-llm-add]");
-    const draft = form.querySelector("[data-llm-draft]");
     function refresh() {
-      add.hidden =
-        rows.childElementCount >= 50 || !!rows.querySelector("[data-new]");
+      add.hidden = rows.childElementCount >= 50;
       add.querySelector("span").textContent = rows.childElementCount
         ? "Добавить ещё модель"
         : "Добавить модель";
     }
-    function stage(row) {
-      const api = row.querySelector("[data-model-api]");
-      const name = row.querySelector("[data-model-name]");
-      if (!api.reportValidity() || !name.reportValidity()) return;
-      row.querySelector("[data-name]").textContent = name.value.trim();
-      row.querySelector("[data-api]").textContent = api.value.trim();
-      row.open = false;
-      delete row.dataset.new;
-      draft.hidden = false;
-      refresh();
-      add.focus();
-    }
+    rows.addEventListener("input", (event) => {
+      const row = event.target.closest("details");
+      row.querySelector("[data-name]").textContent =
+        row.querySelector("[data-model-name]").value || "Новая модель";
+      row.querySelector("[data-api]").textContent =
+        row.querySelector("[data-model-api]").value;
+    });
     add.onclick = () => {
       const row = root
         .querySelector("[data-llm-row-template]")
         .content.firstElementChild.cloneNode(true);
-      row.dataset.new = "";
+
       rows.append(row);
       refresh();
       row.querySelector("input[required]").focus();
@@ -106,18 +134,6 @@
         refresh();
         add.focus();
       }
-      if (row?.hasAttribute("data-new") && event.target.closest("summary"))
-        event.preventDefault();
-    });
-    rows.addEventListener("keydown", (event) => {
-      if (
-        event.key === "Enter" &&
-        event.target.matches("input") &&
-        !event.isComposing
-      ) {
-        event.preventDefault();
-        stage(event.target.closest("details"));
-      }
     });
     rows.addEventListener(
       "invalid",
@@ -129,9 +145,11 @@
     refresh();
     let manualUid = false;
     drawer.addEventListener("close", () => {
-      if (form.hidden) return;
+      form.querySelectorAll("details").forEach((item) => (item.open = false));
       form.reset();
-      draft.hidden = true;
+      form
+        .querySelectorAll('[data-popover-option=""]')
+        .forEach((option) => option.click());
       for (const row of [...rows.children]) {
         if (!row.querySelector("[name=model_db_id]").value) {
           row.remove();
@@ -145,7 +163,6 @@
       if (form.hasAttribute("data-llm-new")) {
         manualUid = false;
         form.elements.provider_id.value = "";
-        form.querySelector('[data-popover-option=""]')?.click();
       }
       refresh();
     });
@@ -174,8 +191,12 @@
       uid.value = provider ? provider.uid : "";
       form.elements.base_url.value = provider ? provider.base_url || "" : "";
       form.elements.api_key.value = "";
-      form.querySelector("[data-llm-key-summary]").textContent =
-        provider?.has_api_key ? "Заменить API-ключ" : "Добавить API-ключ";
+      form.elements.api_key.required = !provider?.has_api_key;
+      form.querySelector("[data-key-help]").hidden = !provider?.has_api_key;
+      form.elements.auth_header
+        .closest("[data-shell-popover]")
+        .querySelector('[data-popover-option=""]')
+        .click();
       manualUid = Boolean(provider);
     });
   });

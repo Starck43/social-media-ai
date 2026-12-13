@@ -157,7 +157,7 @@ async function main() {
             assert.equal(await content.locator("select").count(), 0);
             const menu = content.locator(".settings-menu");
             if (mode === "agent" || mode === "agent-error") {
-              await page.locator(".llm-drawer").waitFor({ state: "visible" });
+              await page.locator(".llm-feedback").waitFor({ state: "visible" });
             } else if (width < 1024) {
               assert.equal(await menu.getAttribute("open"), null);
               const toggle = menu.locator("summary.settings-menu-trigger");
@@ -330,21 +330,17 @@ async function main() {
               await content.locator('[data-member-id="3"] summary').click();
             }
             if (mode === "agent" || mode === "agent-error") {
-              const drawer = content.locator(".llm-drawer");
+              const drawer = content.locator(".llm-feedback");
               assert.ok(await drawer.isVisible());
-              assert.equal(await drawer.locator("details[open]").count(), 1);
+              assert.equal(await drawer.locator("details[open]").count(), 0);
               assert.ok(
-                await drawer.locator("#llm-test-31 .llm-result").isVisible()
+                await drawer.locator(".llm-result").isVisible()
               );
               assert.equal(
                 await drawer.locator(".llm-result.llm-warning").count(),
                 mode === "agent-error" ? 1 : 0
               );
               assert.equal(await content.locator("#agent-settings").count(), 0);
-              await page.keyboard.press("Escape");
-              await drawer.waitFor({ state: "hidden" });
-              await content.locator('[data-llm-open="test-21"]').click();
-              assert.equal(await drawer.locator("details[open]").count(), 0);
               await page.keyboard.press("Escape");
               await drawer.waitFor({ state: "hidden" });
             }

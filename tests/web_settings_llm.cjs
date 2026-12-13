@@ -14,8 +14,12 @@ const vendor = path.resolve(process.argv[3]);
   });
   let passed = 0;
   try {
-    for (const mode of ["catalog", "empty", "no-workspace"])
-      for (const width of [320, 390, 768, 1440])
+    for (const mode of process.argv.includes("--focused")
+      ? ["catalog"]
+      : ["catalog", "empty", "no-workspace"])
+      for (const width of process.argv.includes("--focused")
+        ? [390, 1440]
+        : [320, 390, 768, 1440])
         for (const theme of ["light", "dark"]) {
           const context = await browser.newContext({
             viewport: { width, height: 1000 },
@@ -123,26 +127,55 @@ const vendor = path.resolve(process.argv[3]);
               1
             );
             await capture("providers");
-            await provider.locator('[data-llm-open="test-21"]').click();
-            assert.equal(await drawer.locator("details[open]").count(), 0);
-            assert.equal(await provider.getAttribute("open"), null);
+            await provider.locator("summary").click();
+            await page.evaluate(() => {
+              window.probes = [];
+              window.fetch = async (url, opts) => {
+                if (!url.endsWith("/models/probe"))
+                  throw Error("Unexpected request");
+                probes.push(Object.fromEntries(opts.body));
+                return Response.json({
+                  ok: true,
+                  text: "Fixture response",
+                  limit_hint: { message: "Quota" },
+                });
+              };
+            });
+            await provider.locator('[data-llm-open="test-31"]').click();
+            await settle();
             const test = drawer.locator("#llm-test-31");
-            await test.locator("summary").click();
-            await capture("tests");
+            if (width >= 1200) {
+              await provider.locator('[data-llm-open="test-32"]').click();
+              assert.ok(await drawer.locator("#llm-test-32").isVisible());
+              assert.equal(
+                await drawer.evaluate((el) => el.getAnimations().length),
+                0
+              );
+              await provider.locator('[data-llm-open="test-31"]').click();
+            }
             await test.locator("button").first().click();
-            assert.equal(await page.evaluate(() => posts[0].mode), "local");
+            const feedback = page.locator(".llm-feedback");
+            await feedback.getByText(/Fixture response/).waitFor();
+            assert.match(await feedback.textContent(), /Quota/);
+            await page.keyboard.press("Escape");
             const real = test.locator("[data-llm-request]");
             await real.click();
-            assert.ok(await page.locator(".llm-confirm").isVisible());
             await page.locator("[data-llm-cancel]").click();
-            assert.equal(await page.evaluate(() => posts.length), 1);
+            assert.equal(await page.evaluate(() => probes.length), 1);
             await real.click();
             await page.locator("button[name=consent]").click();
-            const post = await page.evaluate(() => posts[1]);
+            await feedback.getByText(/Fixture response/).waitFor();
+            const calls = await page.evaluate(() => probes);
             assert.deepEqual(
-              [post.mode, post.model_id, post.consent, post.tenant_id],
-              ["real", "31", "yes", "7"]
+              calls.map((c) => c.mode),
+              ["local", "real"]
             );
+            assert.deepEqual(
+              [calls[1].model_id, calls[1].consent, calls[1].tenant_id],
+              ["31", "yes", "7"]
+            );
+            await page.keyboard.press("Escape");
+            assert.ok(await test.isVisible());
             await close();
             await provider.locator("summary .llm-pencil").click();
             const editor = drawer.locator('[data-panel="edit-21"]');
@@ -159,20 +192,19 @@ const vendor = path.resolve(process.argv[3]);
             );
             await capture("edit");
             await close();
-            await provider.locator("summary").click();
             await capture("expanded");
             const entry = provider.locator(".llm-model-entry").first();
             assert.equal(await entry.getByRole("switch").count(), 2);
             await entry.getByRole("switch").last().click();
             assert.deepEqual(
-              await page.evaluate(() => [posts[2].model_id, posts[2].active]),
+              await page.evaluate(() => [posts[0].model_id, posts[0].active]),
               ["31", "0"]
             );
             await entry.locator(".llm-pencil").click();
             const row = editor.locator("#llm-row-31");
             assert.ok(await row.locator("[data-model-api]").isVisible());
             await row.locator("[data-model-name]").fill("New name");
-            await row.locator("[data-llm-stage]").click();
+
             assert.equal(
               await row.locator("[data-name]").textContent(),
               "New name"
@@ -200,11 +232,14 @@ const vendor = path.resolve(process.argv[3]);
           if (width >= 1280)
             assert.ok((await catalog.boundingBox()).width < before - 300);
           assert.equal(await form.locator("[data-llm-row]").count(), 0);
+          assert.ok(await form.locator("[name=api_key]").isVisible());
+          assert.equal(await form.evaluate((el) => el.checkValidity()), false);
+          await form.locator("[name=api_key]").fill("fake-key");
           const add = form.locator("[data-llm-add]");
           await add.click();
           const rows = form.locator("[data-llm-row]");
           await rows.last().locator("[data-model-api]").fill("partial");
-          await rows.last().locator("[data-llm-stage]").click();
+
           assert.equal(await form.evaluate((el) => el.checkValidity()), false);
           await rows.last().locator("[data-llm-remove]").click();
           assert.equal(await rows.count(), 0);
@@ -216,14 +251,14 @@ const vendor = path.resolve(process.argv[3]);
               .fill("qwen-" + name.toLowerCase());
             await row.locator("[data-model-name]").fill("Qwen " + name);
             await capture("adding");
-            await row.locator("[data-llm-stage]").click();
+
             assert.ok(await add.isVisible());
-            assert.equal(await row.getAttribute("open"), null);
+            assert.equal(await form.locator("button[type=submit]").count(), 1);
           }
           if (mode !== "empty") {
-            await form.locator("[data-popover-trigger]").press("ArrowDown");
+            await form.locator("#llm-existing-trigger").press("ArrowDown");
             const box = await form
-              .locator(".shell-popover-panel")
+              .locator("#llm-existing-popover")
               .boundingBox();
             assert.ok(
               box.x >= 0 &&

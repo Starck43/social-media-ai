@@ -66,10 +66,10 @@ const rows=[...document.querySelectorAll('.llm-model-entry')];
 check(rows.length===2,'two catalog models rendered');
 check([...document.styleSheets].some(sheet=>sheet.href?.includes('/static/css/settings-llm.css')),'settings model stylesheet loaded');
 const first=rows[0], drawer=document.querySelector('.llm-drawer');
-document.querySelector('[data-llm-open="test-21"]').click();
+document.querySelector('[data-llm-open="test-31"]').click();
 const details=drawer.querySelector('#llm-test-31');
-check(drawer.open && !details.open,'drawer opens with tests collapsed');
-details.querySelector('summary').click();
+check(drawer.open && !details.hidden,'selected test visible');
+
 const local=details.querySelector('input[name=mode][value=local]').form;
 check(local.querySelector('input[name=_csrf]')?.value==='fixture-csrf','local probe carries CSRF');
 check(local.querySelector('input[name=model_id]')?.value==='31','local probe binds selected model');
@@ -77,18 +77,15 @@ check(first.querySelector('.llm-health-label b')?.textContent==='66,7%' &&
  first.querySelector('.llm-health')?.title.includes('Успешно 4 из 6') &&
  rows[1].querySelector('.llm-idle')?.textContent.trim()==='Нет вызовов',
  'percentage and empty state present');
-check(details.textContent.includes('Ограничение квоты из fixture'),'current provider warning visible');
+check(document.querySelector('.llm-feedback').textContent.includes('Ограничение квоты из fixture'),'current provider warning visible');
 const real=details.querySelector('input[name=mode][value=real]').form;
-const warning=document.querySelector('.llm-confirm');
+const warning=document.querySelector('.llm-confirm:not(.llm-feedback)');
 check(!warning.open && !real.querySelector('[name=consent]'),'no default consent');
 check(real.querySelector('input[name=tenant_id]')?.value==='7','real probe binds active workspace');
 const submitted=[];
-document.addEventListener('submit',e=>{
- if(!e.defaultPrevented)submitted.push(new FormData(e.target,e.submitter));
- e.preventDefault();
-});
+window.fetch=async (url,opts)=>{submitted.push(opts.body);return Response.json({ok:true,text:'fixture'})};
 check(submitted.length===0,'page load sends no test requests');
-local.querySelector('button').click();
+local.querySelector('button').click(); await new Promise(resolve=>setTimeout(resolve,20)); document.querySelector('.llm-feedback').close();
 check(submitted.length===1 && submitted[0].get('mode')==='local','local check runs only after click');
 real.querySelector('button').click();
 check(warning.open && submitted.length===1,'real test asks for confirmation');
@@ -151,7 +148,7 @@ def _fixture_html() -> str:
     html = re.sub(r'<script[^>]+src="https://[^"]+"[^>]*></script>', "", html)
     html = html.replace("http://fixture.test/static/", "/static/")
     html = html.replace(
-        "</body>", "<script>document.addEventListener('DOMContentLoaded',()=>{" + _JS + "})</script></body>"
+        "</body>", "<script>document.addEventListener('DOMContentLoaded',async()=>{" + _JS + "})</script></body>"
     )
     return html
 

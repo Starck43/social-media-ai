@@ -264,3 +264,11 @@ async def test_activation_invalid_target_rejected(bad):
     module, service, _ = source()
     await module.set_model_active(request(form(**({"provider_id": "21", "model_id": "31", "active": "0"} | bad))))
     service.save_provider_bundle.assert_not_awaited()
+
+
+def test_optional_header_never_takes_literal_credentials():
+    module, _, _ = source()
+    assert module._bundle(form(auth_header="X-API-Key"))[0]["auth_header"] == "X-API-Key"
+    assert "auth_header" not in module._bundle(form(auth_header=""))[0]
+    with pytest.raises(ValueError):
+        module._bundle(form(auth_header="Authorization: literal"))

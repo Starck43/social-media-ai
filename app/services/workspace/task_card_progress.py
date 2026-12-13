@@ -1,0 +1,34 @@
+"""Truthful card infographic for one measured phase of a current task run."""
+
+
+def counted_phase_progress(receipt):
+    """Do not combine differently sized phases or infer completion from task state."""
+    if not isinstance(receipt, dict) or receipt.get("status") != "running":
+        return None
+    phases = receipt.get("phases")
+    if not isinstance(phases, list):
+        return None
+    for phase in phases:
+        if not isinstance(phase, dict) or phase.get("state") != "running":
+            continue
+        processed, total, percent = phase.get("processed"), phase.get("total"), phase.get("percent")
+        if (
+            type(processed) is not int
+            or type(total) is not int
+            or type(percent) is not int
+            or not 0 <= processed <= total <= 1_000_000_000
+            or total == 0
+            or percent != int(processed * 100 / total)
+        ):
+            continue
+        label = phase.get("label")
+        if not isinstance(label, str) or not label.strip():
+            continue
+        return {
+            "label": "Ход запуска · " + label,
+            "state": "running",
+            "processed": processed,
+            "total": total,
+            "percent": percent,
+        }
+    return None

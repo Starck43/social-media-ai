@@ -15,7 +15,7 @@ from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId
 from app.models.scheduling.agent_task import MaintenanceSchedule, agent_task_sources
 from app.services.planner.legacy_migration import AGENT_NAMESPACE
-from app.tasks.bootstrap import DEFAULT_TASKS
+from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
 from app.tasks.maintenance import SYSTEM_NAMES, check_guards, definition_hash, previous_job, settled
 from scripts.rehearse_task_fence import _check_target
 from scripts.task_cutover import _schema
@@ -55,11 +55,13 @@ async def _snapshot(db, tenant, task):
     if not busy:
         errors = await db.scalars(select(Job.error).where(Job.agent_task_id == task, Job.error.is_not(None)))
         busy = any(outcome_unconfirmed(error) for error in errors)
+    retired = row.name in RETIRED_SOURCE_DEFAULTS
+    definition = (RETIRED_SOURCE_DEFAULTS if retired else DEFAULT_TASKS).get(row.name)
     eligible = (
         workspace.is_active
         and not linked
-        and row.name in SYSTEM_NAMES
-        and json.dumps(DEFAULT_TASKS[row.name], sort_keys=True)
+        and (retired or row.name in SYSTEM_NAMES)
+        and json.dumps(definition, sort_keys=True)
         == json.dumps([row.cron_expr, row.job_type, row.payload], sort_keys=True)
         and not row.dry_run
         and row.trigger_config in (None, {})
@@ -81,6 +83,7 @@ async def _snapshot(db, tenant, task):
     if cursor is not None:
         eligible = (
             eligible
+            and not retired
             and not row.is_active
             and row.next_run_at is None
             and cursor.definition_hash == definition_hash(row.name)
@@ -95,7 +98,9 @@ async def _snapshot(db, tenant, task):
         "tenant_id": tenant,
         "legacy_id": task,
         "system_name": row.name if row.name in SYSTEM_NAMES else None,
-        "eligible": eligible,
+        "eligible": eligible and not retired,
+        "parkable": eligible and retired and row.is_active and not busy,
+        "retired_default": row.name if retired else None,
         "busy": busy,
         "owner": "maintenance" if cursor else "legacy",
         "enabled": cursor.enabled if cursor else row.is_active,
@@ -112,7 +117,7 @@ async def inspect_schedule(db, tenant, task):
     return (await _snapshot(db, tenant, task))[0]
 
 
-async def transfer(db, tenant, task, expected, *, rollback=False):
+async def _locked_snapshot(db, tenant, task, expected):
     await _check_target(db)
     s = _schema()
     await db.execute(text("SET LOCAL lock_timeout='2s'"))
@@ -137,6 +142,20 @@ async def transfer(db, tenant, task, expected, *, rollback=False):
         raise ValueError("schedule changed")
     if state["busy"]:
         raise ValueError("schedule busy")
+    return state, row, cursor, job
+
+
+async def park(db, tenant, task, expected):
+    """Stop one reviewed implicit source schedule. Preserve the cursor, references and receipts."""
+    state, row, _, _ = await _locked_snapshot(db, tenant, task, expected)
+    if not state["parkable"]:
+        raise ValueError("not a parkable source default")
+    row.is_active = False
+    await db.flush()
+
+
+async def transfer(db, tenant, task, expected, *, rollback=False):
+    state, row, cursor, job = await _locked_snapshot(db, tenant, task, expected)
     if not state["eligible"] or rollback != (cursor is not None):
         raise ValueError("ineligible schedule or wrong authority")
     if rollback:
@@ -168,14 +187,16 @@ async def _run(args):
     with tenant_scope(args.tenant_id):
         async with async_session_maker() as db, db.begin():
             await _check_target(db)
-            if args.action != "inspect":
+            if args.action == "park":
+                await park(db, args.tenant_id, args.task_id, args.watermark)
+            elif args.action != "inspect":
                 await transfer(db, args.tenant_id, args.task_id, args.watermark, rollback=args.action == "restore")
             return await inspect_schedule(db, args.tenant_id, args.task_id)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("inspect", "transfer", "restore"))
+    parser.add_argument("action", choices=("inspect", "transfer", "restore", "park"))
     parser.add_argument("--tenant-id", type=int, required=True)
     parser.add_argument("--task-id", type=int, required=True)
     parser.add_argument("--watermark")

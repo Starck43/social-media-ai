@@ -11,7 +11,7 @@ from app.models import AgentAction, AgentTask, DigestRun, DigestSubscription, Jo
 from app.models.planner import LegacyTaskId
 from app.models.scheduling.agent_task import agent_task_sources
 from app.services.planner.legacy_migration import AGENT_NAMESPACE
-from app.tasks.bootstrap import DEFAULT_TASKS
+from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
 
 
 def _references(column):
@@ -27,7 +27,7 @@ async def inventory(tenant_id):
         select(
             AgentTask.id,
             AgentTask.is_active,
-            AgentTask.name.in_(tuple(DEFAULT_TASKS)).label("bootstrap_name"),
+            AgentTask.name.in_(tuple(DEFAULT_TASKS | RETIRED_SOURCE_DEFAULTS)).label("bootstrap_name"),
             AgentTask.last_run_at.is_not(None).label("has_run"),
             AgentTask.agent_scenario_id.is_not(None).label("has_scenario"),
             LegacyTaskId.resolution,

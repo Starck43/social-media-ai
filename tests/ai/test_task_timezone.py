@@ -149,19 +149,20 @@ async def test_tick_advances_a_task_in_the_workspace_zone(client: AsyncClient) -
 
 
 async def test_default_tasks_are_bootstrapped_in_the_workspace_zone(client: AsyncClient) -> None:
-    """A default task must fire at 09:00 in the workspace's own zone."""
+    """The default planner event job must fire at 06:00 in the workspace's own zone."""
     user, tenant_id = await _register_workspace(client, "TzBoot", WORKSPACE_TZ)
     try:
         from app.tasks.bootstrap import ensure_default_tasks
 
         with tenant_scope(tenant_id):
             await ensure_default_tasks(tenant_id)
-            rows = await AgentTask.objects.filter(name="daily-analyze")
+            rows = await AgentTask.objects.filter(name="planner-events-daily")
+            assert not await AgentTask.objects.filter(job_type__in=["collect", "analyze"])
 
-        assert rows, "the default analyze task must exist"
-        expected = next_run_at("0 9 * * *", WORKSPACE_TZ)
+        assert rows, "the default planner event task must exist"
+        expected = next_run_at("0 6 * * *", WORKSPACE_TZ)
         assert rows[0].next_run_at.strftime("%H:%M") == expected.strftime("%H:%M")
-        assert rows[0].next_run_at.strftime("%H:%M") != next_run_at("0 9 * * *", "Europe/Moscow").strftime("%H:%M")
+        assert rows[0].next_run_at.strftime("%H:%M") != next_run_at("0 6 * * *", "Europe/Moscow").strftime("%H:%M")
     finally:
         with tenant_scope(tenant_id), service_permission_scope("agenttask", "delete"):
             await AgentTask.objects.delete(tenant_id=tenant_id)

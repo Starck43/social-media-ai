@@ -244,7 +244,7 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
     }
 
     form_widget_args = {
-        "name": {"placeholder": "Например: hourly-collect"},
+        "name": {"placeholder": "Например: my-collection"},
         "cron_expr": {"placeholder": "0 * * * *"},
         "payload": {"rows": 8, "placeholder": '{"period": "day", "collection": {"content_types": ["posts"]}}'},
         "trigger_config": {
@@ -260,7 +260,7 @@ class AgentTaskAdmin(BaseAdmin, model=AgentTask):
         },
         "name": {
             "label": "Название",
-            "description": "Уникальное системное имя задачи, например daily-digest или hourly-collect",
+            "description": "Уникальное системное имя задачи, например daily-digest или my-collection",
         },
         "job_type": {
             "label": "Тип задачи",

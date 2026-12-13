@@ -644,8 +644,10 @@ Consequences worth knowing before changing this code:
   separately expires analysis results (see `docs/platform/CONFIGURATION.md`).
 
 `analyze_inline` defaults to **false** for a `collect` job — the raw batch stays
-staged for the separate `analyze` task, which is the workspace's shipped shape
-(`daily-collect` parks, `daily-analyze` drains). Set `analyze_inline: true` to
+staged until an explicitly configured analysis consumes it. Workspace startup and
+onboarding provision no collection or analysis schedule. Existing schedules keep
+their state until individually reviewed. A new source alone does not create a
+schedule. Existing tasks configured for all active sources can still include it. Set `analyze_inline: true` to
 collect and analyse in one pass; the rows the analysis actually stored are then
 retired immediately. The direct CLI analyze command supports `--keep-raw` for
 diagnostic runs that should preserve staged text even after successful

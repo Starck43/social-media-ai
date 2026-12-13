@@ -13,7 +13,7 @@ from app.models import AgentTask, Job
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.managers.agent_task_manager import AgentTaskManager
 from app.models.managers.job_manager import JobManager
-from app.tasks.bootstrap import DEFAULT_TASKS, ensure_default_tasks
+from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS, ensure_default_tasks
 from app.tasks.cron import next_run_at
 from app.tasks.runner import tick_tenant
 from scripts.rehearse_task_fence import _check_target
@@ -37,7 +37,7 @@ async def drill(workspace):
 
 
 async def _seed(tenant, name="planner-events-daily", **changes):
-    cron, kind, payload = DEFAULT_TASKS[name]
+    cron, kind, payload = (DEFAULT_TASKS | RETIRED_SOURCE_DEFAULTS)[name]
     values = dict(tenant_id=tenant, name=name, job_type=kind, cron_expr=cron, payload=payload, next_run_at=NOW)
     async with async_session_maker() as db, db.begin():
         row = AgentTask(**(values | changes))
@@ -315,3 +315,70 @@ async def test_bootstrap_never_arms_source_jobs_even_after_restart(drill, worksp
             assert not any(row.job_type in ("collect", "analyze") for row in rows)
             assert not await db.scalar(select(Task.id).where(Task.tenant_id == tenant))
             assert not await db.scalar(select(Job.id).where(Job.tenant_id == tenant))
+
+
+@pytest.mark.parametrize("name", ["hourly-collect", "daily-analyze"])
+async def test_park_source_default_preserves_history_and_never_recreates(drill, workspace, name):
+    from app.models.planner import Task
+    from app.models.scheduling.agent_task import MaintenanceSchedule
+    from scripts.transfer_system_schedule import park
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant, name)
+        async with async_session_maker() as db, db.begin():
+            history = Job(
+                tenant_id=tenant,
+                agent_task_id=task,
+                job_type=RETIRED_SOURCE_DEFAULTS[name][1],
+                run_at=NOW,
+                status="done",
+                result={"synthetic": True},
+            )
+            db.add(history)
+        await ensure_default_tasks(tenant)
+        state = await _inspect(tenant, task)
+        assert state["parkable"] and not state["eligible"]
+        async with async_session_maker() as db:
+            await park(db, tenant, task, state["watermark"])
+            await db.rollback()
+        assert await _inspect(tenant, task) == state
+        async with async_session_maker() as db, db.begin():
+            await park(db, tenant, task, state["watermark"])
+        with pytest.raises(ValueError, match="changed"):
+            async with async_session_maker() as db, db.begin():
+                await park(db, tenant, task, state["watermark"])
+        assert await ensure_default_tasks(tenant) == 0
+        async with async_session_maker() as db:
+            row = await db.get(AgentTask, task)
+            assert not row.is_active and row.next_run_at == NOW
+            assert not await db.scalar(select(Task.id).where(Task.tenant_id == tenant))
+            assert await db.get(MaintenanceSchedule, task) is None
+            receipt = (await db.scalars(select(Job).where(Job.tenant_id == tenant))).one()
+            assert receipt.agent_task_id == task and receipt.result == {"synthetic": True}
+
+
+async def test_park_refuses_modified_paused_and_busy_source_defaults(drill, workspace):
+    from scripts.transfer_system_schedule import park
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        changed = await _seed(tenant, "hourly-collect", payload={"dry_run": True})
+        paused = await _seed(tenant, "daily-analyze", is_active=False)
+        for task in (changed, paused):
+            state = await _inspect(tenant, task)
+            assert not state["parkable"]
+            with pytest.raises(ValueError, match="not a parkable"):
+                async with async_session_maker() as db, db.begin():
+                    await park(db, tenant, task, state["watermark"])
+        async with async_session_maker() as db, db.begin():
+            row = await db.get(AgentTask, paused)
+            row.is_active = True
+            db.add(Job(tenant_id=tenant, agent_task_id=paused, job_type="analyze", run_at=NOW))
+        state = await _inspect(tenant, paused)
+        with pytest.raises(ValueError, match="busy"):
+            async with async_session_maker() as db, db.begin():
+                await park(db, tenant, paused, state["watermark"])
+        async with async_session_maker() as db:
+            assert (await db.get(AgentTask, changed)).is_active
+            assert (await db.get(AgentTask, paused)).is_active

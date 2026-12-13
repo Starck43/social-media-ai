@@ -89,7 +89,9 @@ async def _drop(user: User | None, tenant_id: int | None, *rows) -> None:
             with tenant_scope(row.tenant_id), service_permission_scope(model_name, "delete"):
                 await type(row).objects.delete_by_id(row.id)
     if user is not None:
-        await User.objects.delete_user(user.id)
+        from tests.shared.account_cleanup import purge_account
+
+        await purge_account(user.id)
     if tenant_id is not None:
         with tenant_scope(tenant_id):
             await tenants.delete_by_id(tenant_id)

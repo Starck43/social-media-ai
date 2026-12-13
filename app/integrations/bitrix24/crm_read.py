@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Any, Mapping
 
@@ -72,13 +72,13 @@ READ_OPERATIONS = MappingProxyType(
         "contacts.search": ReadOperation(
             "contact", "crm.contact.list", False, _CONTACT, ">DATE_MODIFY", "DATE_MODIFY", "%LAST_NAME"
         ),
-        "contacts.get": ReadOperation("contact", "crm.contact.get", True),
+        "contacts.get": ReadOperation("contact", "crm.contact.get", True, _CONTACT),
         "deals.list": ReadOperation("deal", "crm.deal.list", False, _DEAL, ">DATE_MODIFY", "DATE_MODIFY"),
-        "deals.get": ReadOperation("deal", "crm.deal.get", True),
+        "deals.get": ReadOperation("deal", "crm.deal.get", True, _DEAL),
         "external_tasks.list": ReadOperation(
             "external_task", "tasks.task.list", False, _TASK, ">CHANGED_DATE", "CHANGED_DATE"
         ),
-        "external_tasks.get": ReadOperation("external_task", "tasks.task.get", True),
+        "external_tasks.get": ReadOperation("external_task", "tasks.task.get", True, _TASK),
     }
 )
 
@@ -102,7 +102,8 @@ class CrmPage:
     connection_id: int  # results stay grouped per connection; equal external ids never merge
     items: tuple[dict[str, Any], ...]
     next_cursor: str | None
-    watermark: str | None  # newest modification stamp seen; feed it back as ``since``
+    seen: str | None  # running newest stamp; pass as ``carry`` to the next page, never as ``since`` mid-series
+    watermark: str | None  # set only on the last page of a series (``next_cursor is None``); feed back as ``since``
     evidence: str
 
 
@@ -116,9 +117,10 @@ def _decode_cursor(cursor: str | None) -> int:
 
 def _stamp(value: Any) -> datetime | None:
     try:
-        return datetime.fromisoformat(str(value))
+        parsed = datetime.fromisoformat(str(value))
     except ValueError:
         return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
 
 
 def _newest(items, stamp_field: str | None, current: str | None) -> str | None:
@@ -131,10 +133,31 @@ def _newest(items, stamp_field: str | None, current: str | None) -> str | None:
     return best_raw
 
 
+def _flat_list_params(filters: Mapping[str, Any], select: tuple[str, ...], start: int) -> dict[str, Any]:
+    """Flat Bitrix24 form keys: ``Bitrix24Service`` str()s every value, so nested dicts would be ignored upstream."""
+    params: dict[str, Any] = {"order[ID]": "ASC", "start": start}
+    for index, name in enumerate(select):
+        params[f"select[{index}]"] = name
+    for key, value in filters.items():
+        params[f"filter[{key}]"] = value
+    return params
+
+
+def _restrict(item: dict[str, Any], select: tuple[str, ...]) -> dict[str, Any]:
+    if not select:
+        return item
+    allowed = {name.upper() for name in select}
+    return {k: v for k, v in item.items() if str(k).upper() in allowed}
+
+
 class CrmReader:
     """Runs one read capability for one actor over ``Bitrix24Service.call_method``."""
 
-    def __init__(self, service, *, gate: CrmReadGate | None = None, budget: RequestBudget | None = None) -> None:
+    def __init__(
+        self, service, *, gate: CrmReadGate | None = None, budget: RequestBudget | None = None, live: bool = False
+    ) -> None:
+        # ``live`` is claimed only by the real adapter wiring; anything else is labelled fixture.
+        self._live = live
         self._service = service
         self._gate = gate if gate is not None else resolve_gate()
         self._budget = budget if budget is not None else RequestBudget()
@@ -151,6 +174,7 @@ class CrmReader:
         since: str | None = None,
         cursor: str | None = None,
         flt: Mapping[str, Any] | None = None,
+        carry: str | None = None,
         session=None,
     ) -> CrmPage:
         spec = READ_OPERATIONS.get(operation)
@@ -173,8 +197,7 @@ class CrmReader:
                 if _stamp(since) is None:
                     raise CrmReadError("invalid_watermark")
                 filters[spec.watermark_filter] = since
-            params = {"filter": filters, "select": list(spec.select), "order": {"ID": "ASC"}}
-            params["start"] = _decode_cursor(cursor)
+            params = _flat_list_params(filters, spec.select, _decode_cursor(cursor))
         self._budget.spend(connection_id)
         body = await self._service.call_method(
             tenant_id=tenant_id,
@@ -191,16 +214,18 @@ class CrmReader:
         rows = [result] if spec.one and isinstance(result, dict) else result
         if not isinstance(rows, list):
             raise CrmReadError("unexpected_response")
-        items = tuple(row for row in rows if isinstance(row, dict))
+        items = tuple(_restrict(row, spec.select) for row in rows if isinstance(row, dict))
         nxt = body.get("next") if not spec.one else None
         next_cursor = str(nxt) if isinstance(nxt, int) and not isinstance(nxt, bool) and nxt > 0 else None
         stamp_field = spec.watermark_field
         if stamp_field is None and spec.one:
             stamp_field = "DATE_MODIFY"
+        seen = _newest(items, stamp_field, carry or since)
         return CrmPage(
             connection_id=connection_id,
             items=items,
             next_cursor=next_cursor,
-            watermark=_newest(items, stamp_field, since),
-            evidence=self._gate.evidence,
+            seen=seen,
+            watermark=seen if next_cursor is None else None,
+            evidence="live" if self._live and not self._gate.fixture_only else "fixture",
         )

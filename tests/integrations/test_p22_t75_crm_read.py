@@ -62,28 +62,40 @@ def test_gate_fails_closed():
     assert service.calls == []
 
 
-def test_list_pages_with_cursor_watermark_and_connection_label():
-    body = {
-        "result": [
-            {"ID": "1", "DATE_MODIFY": "2026-01-02T10:00:00+03:00"},
-            {"ID": "2", "DATE_MODIFY": "2026-01-05T10:00:00+03:00"},
-        ],
-        "next": 50,
-    }
-    service = _Service(body)
+def test_list_sends_flat_form_keys_and_watermark_only_on_last_page():
+    rows = [
+        {"ID": "1", "DATE_MODIFY": "2026-01-02T10:00:00+03:00", "UF_SECRET": "x"},
+        {"ID": "2", "DATE_MODIFY": "2026-01-05T10:00:00+03:00"},
+    ]
+    service = _Service({"result": rows, "next": 50})
     page = _read(service, cursor="50", since="2026-01-01T00:00:00+03:00", flt={"TYPE_ID": "CLIENT"})
-    params = service.calls[0]["params"]
-    assert service.calls[0]["method_name"] == "crm.contact.list"
-    assert params["start"] == 50 and params["filter"][">DATE_MODIFY"] == "2026-01-01T00:00:00+03:00"
-    assert params["filter"]["TYPE_ID"] == "CLIENT"
-    assert (page.next_cursor, page.watermark, page.connection_id, page.evidence) == (
-        "50",
-        "2026-01-05T10:00:00+03:00",
-        3,
-        "live",
-    )
-    last = _read(_Service({"result": body["result"]}))
-    assert last.next_cursor is None
+    call = service.calls[0]
+    params = call["params"]
+    assert call["method_name"] == "crm.contact.list"
+    assert params["start"] == 50 and params["order[ID]"] == "ASC"
+    assert params["filter[>DATE_MODIFY]"] == "2026-01-01T00:00:00+03:00" and params["filter[TYPE_ID]"] == "CLIENT"
+    assert params["select[0]"] == "ID" and "select[]" not in params
+    assert all(not isinstance(v, (dict, list)) for v in params.values())
+    assert "UF_SECRET" not in page.items[0]
+    assert (page.next_cursor, page.watermark, page.seen) == ("50", None, "2026-01-05T10:00:00+03:00")
+    last = _read(_Service({"result": rows[:1]}), cursor="50", carry=page.seen)
+    assert last.next_cursor is None and last.watermark == "2026-01-05T10:00:00+03:00"
+
+
+def test_naive_watermark_does_not_crash_comparison():
+    rows = [{"ID": "1", "DATE_MODIFY": "2026-01-02T10:00:00+03:00"}]
+    page = _read(_Service({"result": rows}), since="2026-01-01T00:00:00")
+    assert page.watermark == "2026-01-02T10:00:00+03:00"
+
+
+def test_evidence_is_fixture_unless_the_real_adapter_claims_live():
+    body = {"result": []}
+    assert _read(_Service(body)).evidence == "fixture"
+    reader = CrmReader(_Service(body), gate=_OPEN, live=True)
+    page = asyncio.run(reader.read("deals.list", tenant_id=1, actor_id=2, connection_id=3))
+    assert page.evidence == "live"
+    both = CrmReader(_Service(body), gate=CrmReadGate(released=True, fixture_only=True), live=True)
+    assert asyncio.run(both.read("deals.list", tenant_id=1, actor_id=2, connection_id=3)).evidence == "fixture"
 
 
 def test_bad_cursor_watermark_and_missing_query_are_refused_before_any_call():
@@ -101,7 +113,7 @@ def test_bad_cursor_watermark_and_missing_query_are_refused_before_any_call():
 
 
 def test_get_and_task_shapes():
-    deal = _read(_Service({"result": {"ID": "7", "TITLE": "D"}}), op="deals.get", entity_id=7)
+    deal = _read(_Service({"result": {"ID": "7", "TITLE": "D", "UF_X": "s"}}), op="deals.get", entity_id=7)
     assert deal.items == ({"ID": "7", "TITLE": "D"},) and deal.next_cursor is None
     tasks = _read(_Service({"result": {"tasks": [{"id": "9"}]}, "next": 50}), op="external_tasks.list")
     assert tasks.items == ({"id": "9"},) and tasks.next_cursor == "50"
@@ -142,6 +154,7 @@ def test_crm_parameters_typed_defaults_and_refusals():
         {"connection": 0, "entity_kind": "contact"},
         {"connection": 3, "entity_kind": "contact", "token": "x"},
         {"connection": 3, "entity_kind": "contact", "dry_run": "no"},
+        {"connection": 3, "entity_kind": "contact", "watermark": "yesterday"},
     )
     for raw in bad:
         with pytest.raises(ParameterError):

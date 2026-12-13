@@ -14,7 +14,7 @@ a stored key that the parser would silently ignore is refused instead of lost.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from types import MappingProxyType
 from typing import Annotated, Any, Literal, Mapping
 from urllib.parse import urlsplit
@@ -405,6 +405,16 @@ class CrmReadParameters(ParameterBlock):
     dry_run: bool = True
     max_items: Annotated[int, Field(ge=1, le=1000)] = 200
 
+    @field_validator("watermark")
+    @classmethod
+    def check_watermark(cls, value):
+        if value is not None:
+            try:
+                datetime.fromisoformat(value)
+            except ValueError:
+                raise ValueError("invalid_step_parameters") from None
+        return value
+
     @field_validator("filter")
     @classmethod
     def bound_filter(cls, value):
@@ -469,7 +479,17 @@ _FIELDS = MappingProxyType(
             "web_data_boundary",
         ),
         "web.analyze": ("web_scenario_id", "web_targets"),
-        "crm.read": ("connection", "entity_kind", "filter", "field_mapping", "dedup_key", "destination", "dry_run"),
+        "crm.read": (
+            "connection",
+            "entity_kind",
+            "filter",
+            "watermark",
+            "field_mapping",
+            "dedup_key",
+            "destination",
+            "dry_run",
+            "max_items",
+        ),
     }
 )
 

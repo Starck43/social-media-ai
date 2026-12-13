@@ -59,6 +59,7 @@ async def tick() -> dict:
     """
     from app.models import Tenant
     from app.services.task_run_triggers import task_trigger_service
+    from app.tasks.maintenance import tick_maintenance
 
     # Tenant rows are global (not tenant-scoped), so this read needs no context.
     tenants = await Tenant.objects.filter(is_active=True)
@@ -72,6 +73,7 @@ async def tick() -> dict:
             # until migration explicitly transfers ownership.
             for run_pass in (
                 task_trigger_service.tick(tenant.id, now),
+                tick_maintenance(tenant.id, now, resolve_tz(tenant)),
                 tick_tenant(tenant.id, now=now, tz=resolve_tz(tenant)),
             ):
                 try:

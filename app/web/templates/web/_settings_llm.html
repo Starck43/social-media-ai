@@ -65,8 +65,9 @@
 
 {% macro last_probe() %}
 {% if model_probe_result %}
-<div class="llm-result {{ 'llm-warning' if not model_probe_result.ok }}" role="status">
-    {{ icon('circle-check' if model_probe_result.ok else 'alert') }}
+{% set ok = model_probe_result.ok|default(none) %}
+<div class="llm-result{{ ' llm-warning' if ok is false }}" role="status">
+    {{ icon('info' if ok is none else ('circle-check' if ok else 'alert')) }}
     <div>
         <b>{{ 'Запрос провайдеру' if model_probe_result.mode == 'real' else 'Локальная проверка' }}
             {% if model_probe_result.model_name|default(none) %}· {{ model_probe_result.model_name }}{% endif %}</b>

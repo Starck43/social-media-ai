@@ -592,10 +592,13 @@ def _chat_model_context(request: Request, policy: dict, options: list[dict] | No
     selected = getattr(tenant, "agent_model_id", None) if tenant is not None else None
     label = str(policy.get("model_display_name") or policy.get("model_name") or "")
     effective = next((item for item in options or [] if item["id"] == policy.get("model_id")), None)
+    effort = getattr(tenant, "agent_reasoning_effort", None) if selected else None
+    efforts = effective.get("efforts", {}) if effective and effective["id"] == selected else {}
     return {
         "label": label,
         "is_auto": selected is None,
-        "effort": getattr(tenant, "agent_reasoning_effort", None) if selected else None,
+        "effort": effort if effort in efforts else None,
+        "effort_label": efforts.get(effort),
         "id": policy.get("model_id"),
         "analyze": list(effective["analyze"]) if effective else [],
     }

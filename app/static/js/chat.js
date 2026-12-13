@@ -178,11 +178,15 @@ function chatApp() {
             filterModels() {
                 const query = this.modelQuery.trim().toLowerCase();
                 let visible = 0;
+                let firstMatch = null;
                 this.$root.querySelectorAll('[data-chat-model-option]').forEach((row) => {
                     const match = !query || (row.dataset.modelSearch || '').includes(query);
                     row.closest('li').hidden = !match;
-                    if (match) visible += 1;
+                    if (match) { firstMatch ??= row; visible += 1; }
                 });
+                if (!firstMatch) this.activeModel = null;
+                else if (query) this.previewModel(firstMatch.value);
+                else this.previewModel(this.currentChatModel?.id);
                 const empty = this.$root.querySelector('[data-chat-model-empty]');
                 if (empty) empty.hidden = visible > 0;
             },

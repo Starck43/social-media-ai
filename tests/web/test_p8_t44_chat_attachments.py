@@ -653,6 +653,9 @@ class TestMultimodalPayloadAndTemplateWiring:
                 ]
             )
         )
+        env.filters.update(templates.env.filters)
+        env.globals.update(templates.env.globals)
+        env.globals.update(user={"id": 1}, tenant={"id": 1}, request={"query_params": {}})
         tmpl = env.get_template("web/chat.html")
 
         # 1. With attachment_policy provided (production P8-T44 path)

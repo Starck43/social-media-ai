@@ -20,6 +20,8 @@ class Metadata:
     name: str = "Managed text"
     model_id: str = "managed-text"
     provider_name: str = "Deployment"
+    provider_format: str = "openai"
+    reasoning_efforts: str = "low,max"
     funding_class: str = "platform"
     capabilities: tuple = ("text",)
     is_default: bool = True
@@ -141,6 +143,7 @@ async def test_scoped_options_are_host_labeled_and_invitee_cannot_override_conte
                 "provider_name": "Deployment",
                 "description": "",
                 "analyze": ["text"],
+                "efforts": {"low": "Низкая", "max": "Максимальная"},
                 "is_default": True,
                 "is_effective_default": True,
             }

@@ -489,6 +489,9 @@
                 <div class="chat-composer-tools">
                     {% set _chat_model = chat_model if chat_model is defined and chat_model else {} %}
                     {% set _model_label = _chat_model.get('label') or 'Модель не выбрана' %}
+                    {% if _chat_model.get('effort_label') %}
+                    {% set _model_label = _model_label ~ ' · ' ~ _chat_model.effort_label %}
+                    {% endif %}
                     {% if can_select_chat_model | default(false) and chat_model_choices is defined and chat_model_choices %}
                     <details class="chat-model-picker" data-chat-model-picker>
                         <summary class="chat-model-trigger" title="Модель чата">

@@ -935,7 +935,7 @@ dialog.shell-right-panel.chat-task-drawer[open] {
     color: var(--color-text);
 }
 .chat-effort button:hover, .chat-effort button[aria-pressed="true"] {
-    background: var(--color-surface-hover);
+    background: var(--color-surface-secondary);
     border-color: currentColor;
 }
 @container (max-width: 460px) {

@@ -48,6 +48,9 @@ function chatApp() {
             awaitingConfirmation: Boolean(window.__chatAwaitingConfirmation),
             attachmentPolicy: window.__chatAttachmentPolicy || null,
             modelQuery: '',
+            chatModels: window.__chatModels || [],
+            currentChatModel: window.__chatModelCurrent || null,
+            activeModel: null,
             attachments: [],
             attachmentUploading: false,
             attachmentSeq: 0,
@@ -157,8 +160,19 @@ function chatApp() {
                 }
                 // Initialize messages from server-rendered data
                 this.messages = this.visibleMessages(window.__chatMessages || [])
+                // The detail pane starts on the model the composer currently shows.
+                this.activeModel = this.chatModels.find((m) => m.id === this.currentChatModel?.id) || this.chatModels[0] || null
                 // Scroll to bottom on page load
                 this.$nextTick(() => { this.scrollToBottom(); this.onScroll(); })
+            },
+
+            previewModel(id) {
+                // Hover or focus only previews a model in the detail pane; the
+                // selection itself is the button click that submits the form.
+                const key = id === null || id === undefined || id === '' ? null : String(id);
+                this.activeModel = key === null
+                    ? { id: null, name: 'Автовыбор', description: 'Модель по умолчанию, доступная этому пространству', analyze: [] }
+                    : this.chatModels.find((m) => String(m.id) === key) || null;
             },
 
             filterModels() {

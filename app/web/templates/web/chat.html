@@ -27,6 +27,10 @@
     window.__chatSavedCursor = {{ saved_cursor | default(none) | tojson }};
     window.__chatConversationTabs = {{ (conversation_tabs if conversation_tabs is defined else []) | tojson }};
     window.__chatSavedTask = {{ (saved_task if saved_task is defined else none) | tojson }};
+    // The model picker reads the same options the server rendered; the detail
+    // pane previews one without changing the selection.
+    window.__chatModels = {{ (chat_model_choices if chat_model_choices is defined else []) | tojson }};
+    window.__chatModelCurrent = {{ (chat_model if chat_model is defined else none) | tojson }};
 </script>
 
 <script src="https://cdn.jsdelivr.net/npm/marked@4.3.0/marked.min.js"></script>
@@ -493,34 +497,56 @@
                             {{ icon('chevron-down', 'chat-model-trigger-chevron') }}
                         </summary>
                         <div class="chat-model-popover" role="dialog" aria-label="Выбор модели чата">
-                            <label class="chat-model-search">
-                                {{ icon('search') }}
-                                <input type="search" placeholder="Поиск моделей…" aria-label="Поиск моделей" x-model="modelQuery" @input="$nextTick(() => filterModels())" @keydown.enter.prevent>
-                            </label>
-                            <ul class="chat-model-list">
-                                <li>
-                                    <label class="chat-model-option" data-chat-model-option data-model-search="автовыбор авто модель по умолчанию">
-                                        <input type="radio" name="model_id" value="" form="chat-model-form" {% if _chat_model.get('is_auto') %}checked{% endif %} @change="$el.form.requestSubmit()">
-                                        <span class="chat-model-option-body">
-                                            <span class="chat-model-option-name">Автовыбор</span>
-                                            <span class="chat-model-option-hint">Модель по умолчанию, доступная этому пространству</span>
-                                        </span>
+                            <div class="chat-model-picker-body">
+                                <div class="chat-model-picker-list">
+                                    <label class="chat-model-search">
+                                        {{ icon('search') }}
+                                        <input type="search" placeholder="Поиск моделей…" aria-label="Поиск моделей" x-model="modelQuery" @input="$nextTick(() => filterModels())" @keydown.enter.prevent>
                                     </label>
-                                </li>
-                                {% for opt in chat_model_choices %}
-                                <li>
-                                    <label class="chat-model-option" data-chat-model-option data-model-search="{{ (opt.name ~ ' ' ~ opt.model_id ~ ' ' ~ opt.provider_name)|lower }}">
-                                        <input type="radio" name="model_id" value="{{ opt.id }}" form="chat-model-form" {% if not _chat_model.get('is_auto') and opt.id == _chat_model.get('id') %}checked{% endif %} @change="$el.form.requestSubmit()">
-                                        <span class="chat-model-option-body">
-                                            <span class="chat-model-option-name">{{ opt.name or opt.label }}{% if opt.is_effective_default %} <span class="chat-model-option-default">по умолчанию</span>{% endif %}</span>
-                                            <span class="chat-model-option-hint">{{ opt.provider_name }}/{{ opt.model_id }}</span>
-                                        </span>
-                                        {{ model_caps(opt.analyze) }}
-                                    </label>
-                                </li>
-                                {% endfor %}
-                            </ul>
-                            <p class="chat-model-empty" data-chat-model-empty hidden>Ничего не найдено.</p>
+                                    <ul class="chat-model-list">
+                                        <li>
+                                            <button type="submit" form="chat-model-form" name="model_id" value=""
+                                                    class="chat-model-option{% if _chat_model.get('is_auto') %} is-current{% endif %}"
+                                                    data-chat-model-option data-model-search="автовыбор авто модель по умолчанию"
+                                                    @mouseenter="previewModel('')" @focus="previewModel('')">
+                                                <span class="chat-model-option-name">Автовыбор</span>
+                                            </button>
+                                        </li>
+                                        {% for opt in chat_model_choices %}
+                                        <li>
+                                            <button type="submit" form="chat-model-form" name="model_id" value="{{ opt.id }}"
+                                                    class="chat-model-option{% if not _chat_model.get('is_auto') and opt.id == _chat_model.get('id') %} is-current{% endif %}"
+                                                    data-chat-model-option data-model-search="{{ (opt.name ~ ' ' ~ opt.model_id ~ ' ' ~ opt.provider_name)|lower }}"
+                                                    @mouseenter="previewModel({{ opt.id }})" @focus="previewModel({{ opt.id }})">
+                                                <span class="chat-model-option-name">{{ opt.name or opt.label }}</span>
+                                                {{ model_caps(opt.analyze) }}
+                                            </button>
+                                        </li>
+                                        {% endfor %}
+                                    </ul>
+                                    <p class="chat-model-empty" data-chat-model-empty hidden>Ничего не найдено.</p>
+                                </div>
+                                <aside class="chat-model-detail" aria-live="polite" data-chat-model-detail>
+                                    {# Reasoning levels are deliberately absent: the catalog stores no
+                                       per-model reasoning metadata, and the scenario-scoped
+                                       ThinkingEffort is not a chat model setting. #}
+                                    <template x-if="activeModel">
+                                        <div class="chat-model-detail-inner">
+                                            <p class="chat-model-detail-name" x-text="activeModel.name"></p>
+                                            <p class="chat-model-detail-api" x-show="activeModel.provider_name"
+                                               x-text="(activeModel.provider_name || '') + (activeModel.model_id ? '/' + activeModel.model_id : '')"></p>
+                                            <p class="chat-model-detail-default" x-show="activeModel.is_effective_default">Модель по умолчанию</p>
+                                            <p class="chat-model-detail-desc" x-show="activeModel.description" x-text="activeModel.description"></p>
+                                            <div class="chat-model-detail-caps">
+                                                <span class="chat-model-cap" x-show="(activeModel.analyze || []).includes('text')" role="img" aria-label="Текст" title="Может анализировать текст">{{ icon('text') }}<span>Текст</span></span>
+                                                <span class="chat-model-cap" x-show="(activeModel.analyze || []).includes('image')" role="img" aria-label="Фото" title="Может анализировать фото">{{ icon('photo') }}<span>Фото</span></span>
+                                                <span class="chat-model-cap" x-show="(activeModel.analyze || []).includes('video')" role="img" aria-label="Видео" title="Может анализировать видео">{{ icon('video') }}<span>Видео</span></span>
+                                                <span class="chat-model-cap" x-show="(activeModel.analyze || []).includes('audio')" role="img" aria-label="Аудио" title="Может анализировать аудио">{{ icon('audio') }}<span>Аудио</span></span>
+                                            </div>
+                                        </div>
+                                    </template>
+                                </aside>
+                            </div>
                         </div>
                     </details>
                     {% else %}

@@ -291,8 +291,13 @@ def test_chat_model_picker_lists_models_with_capability_badges():
     assert "Автовыбор" in rendered
     assert "Выбор действует для всего пространства." not in rendered
     assert "chat-model-footer" not in rendered
-    assert 'form="chat-model-form"' in rendered and "$el.form.requestSubmit()" in rendered
-    assert 'aria-label="Фото"' in rendered and "<span>Фото</span>" not in rendered
+    assert 'form="chat-model-form"' in rendered
+    # No radio control in the list: the row itself submits, the trigger shows
+    # the current choice, and the detail pane previews a row on hover.
+    assert 'type="radio"' not in rendered
+    assert "data-chat-model-detail" in rendered
+    # List rows stay icon-only; the detail pane spells the capability out.
+    assert 'aria-label="Фото"' in rendered and "<span>Фото</span>" in rendered
     assert "chat:attachment-info:1:1" in rendered
 
 

@@ -149,7 +149,10 @@ async def test_vk_history_opt_in_replay_and_live_inbox_visibility(workspace):
                     )
         pending = await api.run_task(task.id, "vk-grant-revoked-after-admission")
 
-        racing = await api.run_task(task.id, "vk-grant-revoked-during-refresh")
+        # A second launch on the pending task would be skipped as an active run.
+        other = await api.create_task(WorkTaskCreate(title="Independent refresh"))
+        await api.publish_plan(PlanPublication(plan=plan, expected_version=other.version), other.id)
+        racing = await api.run_task(other.id, "vk-grant-revoked-during-refresh")
 
     async def rotate(**scope):
         async with async_session_maker() as session, session.begin():

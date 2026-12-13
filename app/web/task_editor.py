@@ -1498,10 +1498,26 @@ async def crm_plan(session, identity, form):
         overrides["dry_run"] = raw_dry in {"1", "true", "yes", "on"}
 
     if scenario is not None:
+        scenario_scope = scenario.scope if isinstance(scenario.scope, dict) else {}
+        scenario_crm = scenario_scope.get("crm") if isinstance(scenario_scope.get("crm"), dict) else {}
+        scenario_mode = str(scenario_scope.get("crm_mode") or "").strip().lower()
+        is_readonly_scenario = str(
+            scenario_crm.get("destination") or ""
+        ).strip().lower() == "preview" or scenario_mode in {"duplicates", "birthdays", "deals_digest"}
+        effective_overrides = dict(overrides)
+        if scenario_crm.get("entity_kind"):
+            effective_overrides.pop("entity_kind", None)
+        if is_readonly_scenario:
+            # Server-side lock: read-only R2 scenarios can never be diverted into contact_core writes
+            # even if the browser submits default form fields or unchecks crm_dry_run.
+            effective_overrides["destination"] = "preview"
+            effective_overrides["dry_run"] = True
+            if scenario_mode in {"birthdays", "deals_digest"} and scenario_crm.get("dedup_key"):
+                effective_overrides.pop("dedup_key", None)
         crm_params = crm_parameters_from_scenario(
             scenario,
             connection_id=selected[0].id,
-            overrides=overrides or None,
+            overrides=effective_overrides or None,
         )
     else:
         raw_params = {

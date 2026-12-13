@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 from typing import Any
 
@@ -89,6 +90,27 @@ def _clamp_int(raw: Any, default: int, *, low: int, high: int) -> int:
     except (TypeError, ValueError):
         return default
     return max(low, min(high, val))
+
+
+_CRM_SCOPE_KEYS = ("crm", "crm_mode", "greetings", "digest", "pii")
+
+
+def _extract_crm_scope(raw_scope: dict[str, Any] | None) -> dict[str, Any]:
+    """Keep neutral CRM template scope blocks without storing connection pins or plaintext PII flags."""
+    if not isinstance(raw_scope, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for key in _CRM_SCOPE_KEYS:
+        val = raw_scope.get(key)
+        if val is None:
+            continue
+        cloned = copy.deepcopy(val)
+        if key == "crm" and isinstance(cloned, dict):
+            cloned.pop("connection", None)
+        if key == "pii" and isinstance(cloned, dict):
+            cloned["plaintext_in_artifacts"] = False
+        out[key] = cloned
+    return out
 
 
 def _extract_visual_scope(scope: dict[str, Any] | None) -> dict[str, Any]:
@@ -836,7 +858,9 @@ def _draft_from_form(
     except ValueError:
         scope_raw = {}
 
-    if task_type != "social":
+    if task_type == "crm":
+        scope = _extract_crm_scope(scope_raw)
+    elif task_type != "social":
         scope = {}
     elif "visual_scope_present" in form:
         scope = ScenarioBuilder.build_scope_template(analysis_types)
@@ -1182,6 +1206,19 @@ async def scenario_create(
         add_flash(request, "error", "Введите название сценария")
         return RedirectResponse(back, status_code=302)
 
+    if draft.task_type == "crm" and "crm" not in (draft.scope or {}):
+        template_slug = str(form.get("template_slug", "") or "").strip()
+        if template_slug:
+            from app.services.ai.scenario_templates import expand_template_async
+
+            try:
+                tpl_draft = await expand_template_async(template_slug)
+            except ValueError:
+                tpl_draft = None
+            if tpl_draft is not None and tpl_draft.task_type == "crm":
+                crm_scope = _extract_crm_scope(tpl_draft.scope)
+                draft.scope = {**crm_scope, **(draft.scope or {})}
+
     raw_prompt = (draft.base_prompt or "").strip()
     composed_prompt, _used_llm = await compose_scenario_prompt(
         name=draft.name,
@@ -1303,6 +1340,13 @@ async def scenario_save(
         merged_scope["prompt_variables"] = draft.prompt_variables
         merged_scope.pop("focus_options", None)
         draft.scope = ScenarioBuilder.sanitize_scope(merged_scope, draft.analysis_types)
+    elif draft.task_type == "crm":
+        preserved_crm = {**_extract_crm_scope(scenario.scope), **_extract_crm_scope(draft.scope)}
+        draft.scope = {
+            **preserved_crm,
+            "prompt_variables": draft.prompt_variables,
+            **({"focus_options": draft.focus_options} if draft.focus_options else {}),
+        }
     else:
         draft.scope = {
             "prompt_variables": draft.prompt_variables,

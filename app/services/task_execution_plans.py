@@ -136,6 +136,25 @@ async def _active_scenarios(session, identity, plan, *, validate_types=False):
         for step in plan.steps
     ):
         raise ExecutionPlanError("scenario_unavailable")
+    if validate_types:
+        for step in plan.steps:
+            if step.operation != "crm.read" or step.scenario_id is None:
+                continue
+            scenario_scope = by_id[step.scenario_id].scope
+            if not isinstance(scenario_scope, dict):
+                continue
+            scenario_crm = scenario_scope.get("crm") if isinstance(scenario_scope.get("crm"), dict) else {}
+            scenario_mode = str(scenario_scope.get("crm_mode") or "").strip().lower()
+            is_readonly = str(scenario_crm.get("destination") or "").strip().lower() == "preview" or scenario_mode in {
+                "duplicates",
+                "birthdays",
+                "deals_digest",
+            }
+            crm_params = parse_step_parameters("crm.read", step.parameters)
+            if scenario_crm.get("entity_kind") and crm_params.entity_kind != scenario_crm["entity_kind"]:
+                raise ExecutionPlanError("invalid_step_parameters")
+            if is_readonly and (crm_params.destination != "preview" or not (crm_params.dry_run or plan.dry_run)):
+                raise ExecutionPlanError("invalid_step_parameters")
     return rows
 
 

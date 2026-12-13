@@ -9,6 +9,8 @@
     const stopButton = modal.querySelector("[data-task-run-stop]");
     const retryButton = modal.querySelector("[data-task-run-retry]");
     const noteEl = modal.querySelector("[data-task-run-note]");
+    const footerClose = modal.querySelector("[data-task-run-footer-close]");
+    const headerClose = modal.querySelector(".task-run-modal-close");
     const toasts = document.querySelector("[data-task-run-toasts]");
     const embeddedFooter = document.querySelector("[data-task-run-footer]");
     const efTitle = embeddedFooter?.querySelector("[data-task-run-ef-title]") || null;
@@ -70,8 +72,15 @@
             stopButton.textContent = watched?.cancelling ? "Останавливаем…" : "Остановить работу";
         }
         if (taskLink) taskLink.hidden = true;
+        const terminal = Boolean(watched?.terminal);
+        if (footerClose) footerClose.textContent = terminal ? "Закрыть" : "Свернуть";
+        if (headerClose) {
+            headerClose.setAttribute("aria-label", terminal ? "Закрыть окно запуска" : "Свернуть окно запуска");
+            headerClose.title = terminal ? "Закрыть" : "Свернуть";
+        }
         if (noteEl) {
-            noteEl.textContent = watched && !watched.terminal && watched.promptStop ? PROMPT_STOP_NOTE : DEFAULT_NOTE;
+            noteEl.hidden = terminal;
+            noteEl.textContent = watched && !terminal && watched.promptStop ? PROMPT_STOP_NOTE : DEFAULT_NOTE;
         }
     }
 

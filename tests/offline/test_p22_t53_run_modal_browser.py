@@ -145,6 +145,31 @@ def test_live_control_opens_progress_and_terminal_launch_gets_a_new_key(page):
     assert keys[0] != keys[1]
 
 
+def test_close_button_and_note_follow_run_lifecycle(page):
+    submit(page, 1)
+    page.wait_for_function(
+        "document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 running')"
+    )
+    footer = page.locator(".task-run-modal-foot")
+    assert footer.get_by_role("button", name="Свернуть").is_visible()
+    assert footer.locator("[data-task-run-note]").is_visible()
+
+    page.evaluate("runStates[10] = 'done'")
+    page.clock.run_for(3100)
+    page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 done')")
+    assert footer.get_by_role("button", name="Закрыть").is_visible()
+    assert not footer.locator("[data-task-run-note]").is_visible()
+    assert page.locator(".task-run-modal-close").get_attribute("aria-label") == "Закрыть окно запуска"
+    footer.get_by_role("button", name="Закрыть").click()
+    assert not page.locator("[data-task-run-modal]").evaluate("el => el.open")
+
+    submit(page, 1)
+    page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 11 running')")
+    assert footer.get_by_role("button", name="Свернуть").is_visible()
+    assert footer.locator("[data-task-run-note]").is_visible()
+    assert page.locator(".task-run-modal-close").get_attribute("aria-label") == "Свернуть окно запуска"
+
+
 def test_error_actions_live_in_the_footer_and_authorization_is_linked_in_the_body(page):
     page.evaluate("""() => {
             admissionError = {
@@ -306,6 +331,8 @@ def test_running_task_offers_stop_instead_of_open_and_cancels_run(page):
         "document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 cancelled')"
     )
     assert page.evaluate("calls.some(c => c.post && c.url.includes('/runs/10/cancel'))") is True
+    assert footer.get_by_role("button", name="Закрыть").is_visible()
+    assert not footer.locator("[data-task-run-note]").is_visible()
     assert "Запустить" in page.locator("[data-task-row='1'] .task-hub-row-actions").inner_text()
 
 

@@ -4,13 +4,23 @@
     const approved = new WeakSet();
     let pending = null;
 
-    function dismiss() {
+    function dismiss(result = false) {
         if (!pending) return;
-        const { focus, overflow } = pending;
+        const { focus, overflow, resolve } = pending;
         pending = null;
         if (dialog.open) dialog.close();
         document.body.style.overflow = overflow;
+        resolve?.(result);
         if (focus?.isConnected) focus.focus();
+    }
+
+    function openDialog({ title, message, label }) {
+        document.getElementById('ui-confirm-title').textContent = title || 'Подтвердить действие?';
+        document.getElementById('ui-confirm-message').textContent = message || '';
+        dialog.querySelector('[data-confirm-accept]').textContent = label || 'Подтвердить';
+        dialog.showModal();
+        document.body.style.overflow = 'hidden';
+        dialog.querySelector('[data-confirm-cancel]').focus();
     }
 
     // Capture before Alpine/HTMX submit handlers set busy state or issue requests.
@@ -30,20 +40,39 @@
             focus: submitter || document.activeElement,
             overflow: document.body.style.overflow,
         };
-        document.getElementById('ui-confirm-title').textContent = source.dataset.confirmTitle || 'Подтвердить действие?';
-        document.getElementById('ui-confirm-message').textContent = source.dataset.confirm;
-        dialog.querySelector('[data-confirm-accept]').textContent = source.dataset.confirmLabel || 'Подтвердить';
         try {
-            dialog.showModal();
-            document.body.style.overflow = 'hidden';
-            dialog.querySelector('[data-confirm-cancel]').focus();
+            openDialog({
+                title: source.dataset.confirmTitle,
+                message: source.dataset.confirm,
+                label: source.dataset.confirmLabel,
+            });
         } catch (error) {
             dismiss();
         }
     }, true);
 
+    // Programmatic twin of the form flow for click-driven actions (e.g. chat
+    // message deletion): resolves true only on explicit acceptance, false on
+    // cancel/Escape/backdrop or when the dialog is unavailable (fail closed).
+    globalThis.uiConfirm = ({ title, message, label } = {}) => new Promise((resolve) => {
+        if (!dialog || pending || typeof dialog.showModal !== 'function') {
+            resolve(false);
+            return;
+        }
+        pending = {
+            focus: document.activeElement,
+            overflow: document.body.style.overflow,
+            resolve,
+        };
+        try {
+            openDialog({ title, message, label });
+        } catch (error) {
+            dismiss();
+        }
+    });
+
     if (!dialog) return;
-    dialog.querySelector('[data-confirm-cancel]').addEventListener('click', dismiss);
+    dialog.querySelector('[data-confirm-cancel]').addEventListener('click', () => dismiss());
     dialog.addEventListener('cancel', (event) => {
         // Keep Escape inside this dialog, not an Alpine editor behind it.
         event.preventDefault();
@@ -70,8 +99,9 @@
     });
     dialog.querySelector('[data-confirm-accept]').addEventListener('click', () => {
         if (!pending) return;
-        const { form, submitter } = pending;
-        dismiss();
+        const { form, submitter, resolve } = pending;
+        dismiss(true);
+        if (resolve) return;
         if (!form.isConnected || (submitter && (!submitter.isConnected || submitter.disabled || submitter.form !== form))) return;
         // requestSubmit keeps validation, formaction, formnovalidate and button values.
         // This one-shot bypass is consumed synchronously by the replayed submit event.

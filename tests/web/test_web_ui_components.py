@@ -146,6 +146,9 @@ def test_chat_and_notification_presentation_contracts():
     assert 'class="chat-composer"' in chat and 'class="chat-suggestions"' in chat
     assert "message.role !== 'user' && message.id" in chat  # one delete action per side
     assert "requestConfirmation" in js and "confirm(" not in js and "alert(" not in js
+    # Chat confirmations go through the shared ui-confirm dialog, not an inline bar.
+    assert "uiConfirm" in js and "performConfirmation" not in js and "performConfirmation" not in chat
+    assert 'x-show="confirmation"' not in chat
     assert "(!rawText && !readyAtts.length) || this.pending" in js
     assert "safeMarkdown(html)" in js and "el.removeAttribute(attr.name)" in js
     notifications = Path("app/web/templates/web/_shell_notifications.html").read_text()

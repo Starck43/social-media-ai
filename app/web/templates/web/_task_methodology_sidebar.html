@@ -98,9 +98,9 @@
                     <form method="dialog" data-hide-version
                           data-confirm="Версия исчезнет только из вашего списка в этом браузере. История и запуски сохранятся. Вы сможете вернуть скрытые версии."
                           data-confirm-title="Скрыть версию v{{ rev.revision }}?" data-confirm-label="Скрыть">
-                        <button type="submit" class="shell-icon-button ui-button-danger-quiet" data-revision-hide
+                        <button type="submit" class="shell-icon-button" data-revision-hide
                                 title="Скрыть из истории в этом браузере" aria-label="Скрыть версию v{{ rev.revision }} из истории">
-                            {{ icon('trash') }}
+                            {{ icon('eye-off') }}
                         </button>
                     </form>
                     {% endif %}
@@ -108,7 +108,7 @@
                 </div>
             </div>
             {% endfor %}
-            <button type="button" class="ui-button ui-button-quiet" data-revision-reveal hidden>Вернуть скрытые версии</button>
+            <button type="button" class="task-rev-reveal" data-revision-reveal hidden>Вернуть скрытые версии</button>
         </div>
     </details>
 

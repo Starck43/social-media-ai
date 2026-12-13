@@ -406,7 +406,12 @@ async def test_existing_mail_plan_publishes_and_loads_unchanged_after_migration(
         assert admitted.resources[0].selection.path == "INBOX"
 
 
-async def test_multi_folder_stop_preserves_admitted_and_failed_sources_in_receipt(workspace, monkeypatch):
+@pytest.mark.parametrize(
+    ("http_status", "expected_error"), [(404, "folder_unavailable"), (401, "reauthorization_required")]
+)
+async def test_multi_folder_stop_preserves_admitted_and_failed_sources_in_receipt(
+    workspace, monkeypatch, http_status, expected_error
+):
     require_isolated_schema()
     y_id, y_pin = await _disk_connection(workspace, provider="yandex_disk", root="disk:/work")
     m_id, m_pin = await _disk_connection(workspace, provider="mailru_cloud", root="disk:/docs")
@@ -438,7 +443,7 @@ async def test_multi_folder_stop_preserves_admitted_and_failed_sources_in_receip
         monkeypatch,
         yandex_handler=lambda _req: httpx.Response(200, json=_yandex_json("/work", ("a.txt", "b.txt"))),
         mailru_xml_bytes=b"",
-        mailru_status=404,
+        mailru_status=http_status,
     )
     try:
         job = await JobManager.claim_job(receipt.job_id)
@@ -449,13 +454,22 @@ async def test_multi_folder_stop_preserves_admitted_and_failed_sources_in_receip
             run = await session.get(TaskRun, receipt.run_id)
             step_result = run.result["steps"]["list_disk"]
             assert step_result["status"] == "unavailable"
-            assert step_result["error"] == "folder_unavailable"
+            assert step_result["error"] == expected_error
             assert [
                 (s["provider"], s["status"], s["admitted"], s["pages"], s.get("error")) for s in step_result["sources"]
             ] == [
                 ("yandex_disk", "done", 2, 1, None),
-                ("mailru_cloud", "unavailable", 0, 0, "folder_unavailable"),
+                ("mailru_cloud", "unavailable", 0, 0, expected_error),
             ]
+        from app.services.workspace.task_hub import run_status
+
+        with workspace.scope():
+            status = await run_status(task.id, receipt.run_id)
+        if http_status == 401:
+            assert status["outcome"]["auth_provider"] == "mailru_cloud"
+            assert status["outcome"]["auth_url"].endswith("#conn-ws-mailru_cloud")
+        else:
+            assert "auth_url" not in status["outcome"]
     finally:
         await client.aclose()
 

@@ -613,6 +613,27 @@ async def test_run_status_route_returns_the_live_fragment(hub_client, monkeypatc
     assert data["ok"] is True and data["terminal"] is False
     assert "Сбор данных" in data["html"] and "40%" in data["html"]
 
+    assert "auth_provider" not in data and "auth_url" not in data
+    from types import SimpleNamespace
+
+    from app.services.task_run_outcomes import run_outcome
+
+    view.update(
+        status="failed",
+        terminal=True,
+        outcome=run_outcome(
+            SimpleNamespace(
+                status="failed", result={"code": "reauthorization_required", "auth_provider": "yandex_disk"}
+            )
+        ),
+    )
+    view["receipt"].update(status="failed", status_label="Ошибка", live=False)
+    status = (await hub_client.client.get("/tasks/7/runs/5/status")).json()
+    assert status["auth_provider"] == "yandex_disk"
+    assert status["auth_url"] == "/web/settings?tab=connections#conn-ws-yandex_disk"
+    assert status["auth_url"] in status["html"] and status["auth_label"] in status["html"]
+    assert "/connections/vk/authorize" not in status["html"]
+
 
 @pytest.mark.asyncio
 async def test_delete_confirmation_requires_explicit_consent(hub_client, monkeypatch):

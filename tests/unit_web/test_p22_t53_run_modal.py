@@ -200,3 +200,24 @@ def test_only_failed_auth_sources_choose_action():
     assert run_outcome(_run("failed", result))["auth_provider"] == "yandex_disk"
     entries.append({"provider": "bitrix24", "status": "unavailable", "error": "reauthorization_required"})
     assert run_outcome(_run("failed", result))["auth_url"] == "/web/settings?tab=connections"
+
+
+def test_participant_never_reconnects_someone_elses_account():
+    for run in (
+        _run("failed", {"code": "reauth_required", "auth_provider": "vk"}),
+        _run(
+            "done",
+            {
+                "coverage": "partial",
+                "steps": {
+                    "disk": {
+                        "sources": [
+                            {"status": "unavailable", "provider": "mailru_cloud", "error": "reauthorization_required"}
+                        ]
+                    }
+                },
+            },
+        ),
+    ):
+        assert "auth_url" in run_outcome(run)
+        assert not {"auth_provider", "auth_url", "auth_label"}.intersection(run_outcome(run, own_run=False))

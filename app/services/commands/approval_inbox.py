@@ -87,6 +87,7 @@ UNSUPPORTED_CAPABILITY_REASONS: dict[str, str] = {
     "comms.max.bot_send.v1": "transport executes only through the persistent outbox (P15-T05)",
     "commitment.create_task.v1": "commitments approve into canonical tasks through the P22-T15 workflow",
     "triage.create_task.v1": "triage proposals approve into canonical tasks through the P22-T25 workflow",
+    "external_task.transition.v1": "external tracker transitions execute through the P22-T11 adapter workflow",
 }
 
 # F3: the only target reference shape this inbox can verify against an owned row.

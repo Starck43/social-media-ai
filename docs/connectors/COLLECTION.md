@@ -825,10 +825,20 @@ collection, and a comment-enabled batch applies the text scope to the post
 **and its comments together** (thread level). Which posts are expanded for
 comments is decided by the author layer only: a post whose own text does not
 match can still carry the matching comment that made the task comment-enabled.
-A task-scoped query source is an explicit lane, never part of the "all active
-sources" shortcut; that fallback exclusion is still pending. Legacy rows staged
-before stage C keep a NULL
-status and still pass through the old analysis-time selection once.
+A task-scoped query source is an explicit lane. The worker excludes owned
+lanes from the all-active fallback. Removing the task releases and disables
+its lanes while retaining the source rows and their history. Legacy rows staged
+before stage C keep a NULL status and still pass through the old analysis-time
+selection once.
+
+A manual replay from Jobs uses the frozen source list. Admission and worker
+resolution require every source to remain active in the workspace with the
+same task ownership. For generated lanes, keep the original job and task
+reference until the replay finishes. The worker verifies its running attempt
+and both stored snapshots. A released lane cannot regain replay eligibility
+just by being reactivated. If the original job has expired or only a detached
+copy remains, review the current sources and create a fresh run from the task.
+Never automatically retry an uncertain outcome.
 
 #### Tracked users
 

@@ -364,3 +364,68 @@ async def test_schedule_admission_notification_dedup_and_revoked_dispatch(brief_
             select(NotificationDelivery).where(NotificationDelivery.notification_id == second_id)
         )
         assert delivered.state == "sent" and delivered.sent_at is not None
+
+
+async def test_brief_handoff_during_preview_preserves_window_for_current_schedule(brief_world, monkeypatch):
+    from app.jobs.job_handlers.social_brief import handle_social_brief
+    from app.services.social import brief_schedule
+
+    tenant_id, user_id = brief_world.tenants[0].id, brief_world.users[0].id
+    before = datetime(2026, 1, 5, tzinfo=UTC)
+    monkeypatch.setattr(settings, "SECRET_KEY", "brief-handoff-test")
+    monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://brief.example.test")
+    prepare = brief_schedule.prepare_dispatch
+
+    async def configure(local_time, channel):
+        with owner_scope(brief_world):
+            return await configure_schedule(
+                tenant_id,
+                user_id,
+                local_time=local_time,
+                timezone_name="UTC",
+                channel=channel,
+                notify_confirmed=channel == "telegram",
+                now=before,
+            )
+
+    async def execute(task):
+        token = task.payload["signed_config"]
+        payload = {
+            **task.payload,
+            "agent_task_id": task.id,
+            "scheduled_for": task.next_run_at.isoformat(),
+            "occurrence_token": brief_schedule.occurrence_token(tenant_id, task.id, token, task.next_run_at),
+        }
+        with tenant_scope(tenant_id):
+            return await handle_social_brief(payload, load_task=lambda task_id: AgentTask.objects.get(id=task_id))
+
+    old = await configure("07:05", "telegram")
+
+    async def reconfigure(*args, **kwargs):
+        prepared = await prepare(*args, **kwargs)
+        await configure("07:15", "inbox")
+        return prepared
+
+    with monkeypatch.context() as patch:
+        patch.setattr(brief_schedule, "prepare_dispatch", reconfigure)
+        assert await execute(old) == {"status": "skipped", "reason": "schedule_changed"}
+
+    async with async_session_maker() as session:
+        current = await session.get(AgentTask, old.id)
+        assert current.payload != old.payload
+        assert await session.scalar(select(Notification.id).where(Notification.tenant_id == tenant_id)) is None
+        assert (
+            await session.scalar(select(NotificationDelivery.id).where(NotificationDelivery.tenant_id == tenant_id))
+            is None
+        )
+
+    result = await execute(current)
+    assert result["status"] == "queued" and await execute(current) == result
+    async with async_session_maker() as session:
+        event = await session.get(Notification, result["notification_id"])
+        assert brief_schedule.report_window_from_message(event, task=current, user_id=user_id)
+        assert brief_schedule.report_window_from_message(event, task=old, user_id=user_id) is None
+        assert (
+            await session.scalar(select(NotificationDelivery.id).where(NotificationDelivery.tenant_id == tenant_id))
+            is None
+        )

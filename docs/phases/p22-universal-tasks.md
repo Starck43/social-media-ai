@@ -113,5 +113,5 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 79. [P22-T79 — Interactive model sidebar](../audit/p22/p22-t79.md) — **DONE 2026-12-13**. Accepted `be52576a`. In-place model checks, modal feedback and a single provider save.
 80. [P22-T80 — Task drawer: agent instructions and versions](../audit/p22/p22-t80.md) — **DONE 2026-12-13** (`a6e4647`, merged `d84138c7`; follow-up notes closed by #607 `d757caab`, merged `d951f30b`). Responsive task workspace, instruction history and measured run-phase progress; authenticated smoke remains a tracked caveat.
 81. [P22-T81 — Task run authorization recovery](../audit/p22/p22-t81.md) — **DONE 2026-12-14**. Accepted `b8a34bdd`, merged `1b050ee5`. The modal directs the run principal to the failed provider. Ambiguous failures open Connections.
-82. [P22-T82 — Operator job queue in SQLAdmin](../tasks/p22-t82.md). Retire the web queue and preserve isolated lifecycle controls alongside P22-T12.
+82. [P22-T82 — Operator job queue in SQLAdmin](../audit/p22/p22-t82.md) — **DONE 2026-12-14**. Accepted `f665f61d`, merged `b61ea79b`. Retired the user Jobs queue and moved redacted diagnostics and protected per-job controls into SQLAdmin.
 83. [P22-T83 — Embedded task chat layout and message deletion](../tasks/p22-t83.md). Fit the task tab and confirm message removal in the shared dialog.

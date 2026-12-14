@@ -752,3 +752,29 @@ async def test_transferred_alias_cannot_acquire_sources(drill, workspace, vk_sou
         await _move(tenant, task, rollback=True)
         assert await manager.add_sources(task, [source.id]) == 1
         assert await manager.get_sources(task) == [source.id]
+
+
+async def test_source_owner_stays_in_workspace_and_supports_normal_lane_changes(drill, workspace, vk_sources):
+    from app.models import Source
+    from app.types import SourceType
+
+    tenant, foreign = [t.id for t in workspace.tenants]
+    with workspace.scope():
+        owner = await _seed(tenant, "hourly-collect")
+        other = await _seed(foreign, "hourly-collect")
+        source = await Source.objects.get(id=vk_sources[0])
+        fields = dict(
+            platform_id=source.platform_id,
+            name="Synthetic lane",
+            external_id="synthetic-owner",
+            source_type=SourceType.SEARCH,
+            params={},
+        )
+        with pytest.raises(ValueError, match="workspace"):
+            await Source.objects.create(owner_task_id=other, **fields)
+        with pytest.raises(ValueError, match="workspace"):
+            await Source.objects.update_by_id(source.id, owner_task_id=other)
+        lane = await Source.objects.create(owner_task_id=owner, **fields)
+        assert lane.owner_task_id == owner
+        await Source.objects.update_by_id(source.id, owner_task_id=owner)
+        assert (await Source.objects.get(id=source.id)).owner_task_id == owner

@@ -14,11 +14,11 @@ from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.jobs.dispatcher import _execute_claimed
-from app.models import AgentTask, Job
+from app.models import AgentTask, Job, Source
 from app.models.billing.billing import PersonalBillingAccount
 from app.models.managers.job_manager import JobManager
 from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
-from app.models.planner import TaskPlanRevision, TaskRun, TaskTrigger
+from app.models.planner import TaskParticipant, TaskPlanRevision, TaskRun, TaskTrigger
 from app.services.billing.payer import (
     configure_current_personal_account,
     consent_current_user_as_task_payer,
@@ -147,6 +147,34 @@ async def test_reverse_before_first_tick_requires_matching_workspace_and_owner(d
             await reverse(schedule_id, expected_task_id=armed.task_id)
     with workspace.scope():
         assert await reverse(schedule_id, expected_task_id=armed.task_id) == armed.next_due_at
+        assert (await AgentTask.objects.get(id=schedule_id)).is_active
+
+
+async def test_ownership_and_source_changes_stop_transfer(drill, workspace, vk_sources, monkeypatch):
+    with workspace.scope():
+        schedule_id, expected = await _prepare(workspace, vk_sources[0])
+        with monkeypatch.context() as context:
+            context.setattr(settings, "PERSONAL_BILLING_ENABLED", False)
+            with pytest.raises(LegacyMappingConflict, match="stored_payer_required"):
+                await switch(schedule_id, **expected)
+        async with async_session_maker() as db, db.begin():
+            source = await db.get(Source, vk_sources[0])
+            source.is_active = False
+        with pytest.raises(ExecutionPlanError, match="resource_unavailable"):
+            await switch(schedule_id, **expected)
+        async with async_session_maker() as db, db.begin():
+            source = await db.get(Source, vk_sources[0])
+            source.is_active = True
+            db.add(
+                TaskParticipant(
+                    tenant_id=workspace.tenants[0].id,
+                    task_id=expected["expected_task_id"],
+                    user_id=workspace.other_user.id,
+                    role="watcher",
+                )
+            )
+        with pytest.raises(LegacyMappingConflict, match="standalone_required"):
+            await switch(schedule_id, **expected)
         assert (await AgentTask.objects.get(id=schedule_id)).is_active
 
 

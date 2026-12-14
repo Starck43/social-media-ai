@@ -2,13 +2,13 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models import AgentTask, Job, Source
 from app.models.managers.job_manager import JobManager
-from app.models.planner import LegacyTaskId, TaskPlanRevision, TaskRun, TaskTrigger
+from app.models.planner import LegacyTaskId, TaskLink, TaskParticipant, TaskPlanRevision, TaskRun, TaskTrigger
 from app.services.billing.payer import resolve_scheduled_task_payer
 from app.services.execution_plan_contracts import Binding, map_social_plan
 from app.services.planner.canonical_tasks import CreateTask, task_service
@@ -47,8 +47,17 @@ async def _locked(db, schedule_id):
         .filter_by(tenant_id=tenant, legacy_namespace="agent", legacy_id=schedule_id, resolution="mapped")
         .with_for_update()
     )
-    _require(row is not None and alias is not None and alias.details.get("attached") is False, "standalone_required")
+    _require(
+        row is not None and alias is not None and (alias.details or {}).get("attached") is False, "standalone_required"
+    )
     task = await task_service._task(db, alias.task_id, identity, lock=True)
+    other_alias = select(LegacyTaskId.id).where(LegacyTaskId.task_id == task.id, LegacyTaskId.id != alias.id)
+    linked_task = select(TaskLink.from_task_id).where(
+        or_(TaskLink.from_task_id == task.id, TaskLink.to_task_id == task.id)
+    )
+    participant = select(TaskParticipant.user_id).where(TaskParticipant.task_id == task.id)
+    for dependency in (other_alias, linked_task, participant):
+        _require(not await db.scalar(dependency.exists().select()), "standalone_required")
     links = await _agent_source_ids(db, row)
     _require(
         task.owner_user_id == task.assignee_id == actor
@@ -117,7 +126,9 @@ async def switch(schedule_id, *, expected_task_id, expected_version, expected_fi
             and row.is_active
             and row.next_run_at is not None
             and alias.source_fingerprint == expected_fingerprint
+            and type(expected_task_id) is int
             and task.id == expected_task_id
+            and type(expected_version) is int
             and task.version == expected_version
             and task.recurrence_source == "legacy_agent"
             and task.status == "todo"
@@ -129,6 +140,11 @@ async def switch(schedule_id, *, expected_task_id, expected_version, expected_fi
                 select(TaskPlanRevision.revision).filter_by(tenant_id=row.tenant_id, task_id=task.id).limit(1)
             ),
             "revision_exists",
+        )
+        defaults = _canonical_values_from_agent(row, task.owner_user_id)
+        _require(
+            all(getattr(task, key) == value for key, value in defaults.items() if key not in {"version", "series_id"}),
+            "mirror_drift",
         )
         plan = _plan(row, links)
         projection = await task_service.get(task.id, session=db)
@@ -163,6 +179,7 @@ async def reverse(schedule_id, *, expected_task_id):
             alias.details.get("execution_owner") == "task_trigger"
             and not row.is_active
             and row.next_run_at is None
+            and type(expected_task_id) is int
             and task.id == expected_task_id
             and task.version == alias.details.get("handoff_version")
             and task.recurrence_source == "planner"
@@ -182,7 +199,10 @@ async def reverse(schedule_id, *, expected_task_id):
             and trigger.timezone_name == plan.trigger.timezone,
             "trigger_drift",
         )
-        await execution_plan_service.load_for_admission(task.id, trigger.revision, session=db)
+        admission = await execution_plan_service.load_for_scheduled_admission(
+            task.id, trigger.revision, principal_id=task.owner_user_id, session=db
+        )
+        _require(admission.plan == plan, "plan_drift")
         due = datetime.fromisoformat(alias.details["first_due"])
         runs = list(
             await db.scalars(

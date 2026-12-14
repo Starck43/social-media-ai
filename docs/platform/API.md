@@ -1811,6 +1811,14 @@ Use `job_type=analyze`. Scheduled definitions generate reports without sending.
 `GET /api/v1/tasks/{task_id}/result?job_id={job_id}` returns permitted stage
 receipts and a bounded report preview.
 
+Treat the returned `task_url` as an opaque web link. A v1 schedule ID belongs
+to the `agent` namespace. Its link `/web/tasks/legacy/agent/{id}` resolves
+through the current workspace and the viewer's task visibility. An unavailable
+mapping leads to the task list. Never build a canonical card URL by substituting
+a schedule ID. Machine clients can resolve it with
+`GET /api/v2/tasks/legacy/agent/{id}`. Existing numeric v1 operations still
+address schedules.
+
 `POST /api/v1/tasks/{task_id}/runs/{job_id}/digest/send?confirmed=true` explicitly
 authorizes delivery of that retained generated report. Missing confirmation
 returns 400, revoked membership/rights 403, and unavailable or unconfirmed
@@ -1997,9 +2005,9 @@ The trailing-slash task list redirects to the hub. Historical agent-task
 `/web/tasks/{id}/edit` and `/web/tasks/?task_id={id}` links resolve the legacy
 namespace mapping before redirecting to the canonical editor; an unavailable
 mapping redirects to the hub. Retired task progress, old job-modal JSON,
-assignment-result forms are absent (404/405). Legacy mutation handlers are
-removed; unsupported operations remain subject to normal authorization and
-request validation.
+assignment-result forms are absent (404/405). The compatibility create form
+still posts to `/web/tasks`. Unsupported operations remain subject to normal
+authorization and request validation.
 The bare web aliases remain supported through the intentional dual mount.
 API v1/v2 task and source contracts are unchanged.
 

@@ -245,7 +245,7 @@ async def test_card_combines_summary_authorized_actions_and_receipts(monkeypatch
 
 
 def test_agent_card_link_preserves_the_legacy_surface_without_a_visible_mapping():
-    assert surface._agent_card_href(5, {}) == "/tasks/5"
+    assert surface._agent_card_href(5, {}) == "/web/tasks/legacy/agent/5"
 
 
 @pytest.mark.asyncio

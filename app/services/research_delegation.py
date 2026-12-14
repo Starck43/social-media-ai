@@ -35,6 +35,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Literal, Mapping
 
+from app.services.task_contracts import agent_task_url
 from app.services.task_pipeline import PipelineReviewRequired
 
 DELEGATION_WORKFLOW_VERSION = 1  # Accepted P20-T04 default; callers pin v1 for old receipts.
@@ -1229,7 +1230,7 @@ def project_delegated_run_for_workspace(
         "steps": projected_steps,
         "can_cancel": bool(can_cancel and is_active),
         "cancel_url": f"/chat/workspace/tasks/{task_id}/cancel" if (can_cancel and is_active) else None,
-        "task_url": f"/tasks/{task_id}",
+        "task_url": agent_task_url(task_id),
     }
 
 

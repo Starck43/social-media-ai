@@ -108,7 +108,7 @@
                     <span class="mt-1 flex flex-wrap items-center gap-1">
                         <span class="inline-block rounded-full bg-cyan-50 dark:bg-cyan-950 px-2 py-0.5 text-xs font-normal text-cyan-700 dark:text-cyan-400">Поиск задачи</span>
                         {% if lane_task and perms and perms.can('agenttask', 'view') %}
-                        <a href="/web/tasks/{{ lane_task.id }}"
+                        <a href="/web/tasks/legacy/agent/{{ lane_task.id }}"
                            class="text-xs text-slate-600 dark:text-slate-400 hover:text-cyan-700 dark:hover:text-cyan-400 hover:underline">«{{ lane_task.name|e }}»</a>
                         {% elif lane_task %}
                         <span class="text-xs text-slate-600 dark:text-slate-400">«{{ lane_task.name|e }}»</span>

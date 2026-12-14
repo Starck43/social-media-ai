@@ -6,6 +6,7 @@ from typing import Any
 
 from app.core.permissions import get_current_user, has_permission, require_permission
 from app.core.tenant_context import current_tenant_id, is_bypass
+from app.services.task_contracts import agent_task_url
 from app.types import ActionType
 
 PIPELINE_COUNT_KEYS = {
@@ -167,7 +168,7 @@ async def _task_definition(task: Any) -> dict[str, Any]:
         "active": task.is_active is True,
         "last_status": task.last_status,
         "cron": task.cron_expr,
-        "task_url": f"/tasks/{task.id}",
+        "task_url": agent_task_url(task.id),
         "plan": None,
         "plan_status": "legacy",
     }
@@ -242,7 +243,7 @@ async def task_result(task_id: int, *, job_id: int | None = None, limit: int = 5
     result: dict[str, Any] = {
         "task_id": task.id,
         "status": task.last_status,
-        "task_url": f"/tasks/{task.id}",
+        "task_url": agent_task_url(task.id),
         "job_id": job.id if job is not None else task.launch_job_id,
         "job_status": job.status if job is not None else "unavailable",
         "counts": {},

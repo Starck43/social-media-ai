@@ -717,3 +717,38 @@ async def test_receipt_must_match_the_admitted_job_creation_time(drill, workspac
             job.created_at -= timedelta(seconds=1)
             await db.flush()
             assert await previous_job(db, cursor) is None
+
+
+@pytest.mark.parametrize("operation", ["set", "add", "create", "update"])
+async def test_transferred_alias_cannot_acquire_sources(drill, workspace, vk_sources, operation):
+    from app.models import Source
+    from app.types import SourceType
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant)
+        await _move(tenant, task)
+        manager = AgentTaskManager()
+        source = await Source.objects.get(id=vk_sources[0])
+        before = await _inspect(tenant, task)
+        with pytest.raises(ValueError, match="maintenance"):
+            if operation == "set":
+                await manager.set_sources(task, [source.id])
+            elif operation == "add":
+                await manager.add_sources(task, [source.id])
+            elif operation == "create":
+                await Source.objects.create(
+                    platform_id=source.platform_id,
+                    name="Synthetic lane",
+                    external_id="synthetic-lane",
+                    source_type=SourceType.SEARCH,
+                    owner_task_id=task,
+                    params={},
+                )
+            else:
+                await Source.objects.update_by_id(source.id, owner_task_id=task)
+        assert await _inspect(tenant, task) == before
+        assert (await Source.objects.get(id=source.id)).owner_task_id is None
+        await _move(tenant, task, rollback=True)
+        assert await manager.add_sources(task, [source.id]) == 1
+        assert await manager.get_sources(task) == [source.id]

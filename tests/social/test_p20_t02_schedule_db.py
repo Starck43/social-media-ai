@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from cryptography.fernet import Fernet
 from sqlalchemy import String, cast, delete, select, text
 
 from app.core.access_catalog import workspace_grants
@@ -55,7 +56,8 @@ def owner_scope(world, *, user_index=0):
 
 
 @pytest.fixture
-async def brief_world(personal_world):
+async def brief_world(personal_world, monkeypatch):
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     world = personal_world
     tenant_id = world.tenants[0].id
     try:

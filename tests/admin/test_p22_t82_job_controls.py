@@ -168,6 +168,11 @@ async def test_queue_health_redaction_filters_and_noneditable_evidence():
             locked_at=datetime.now(timezone.utc) - timedelta(minutes=5),
             result={"progress": {"attempt": 1, "completed": 5, "total": 8, "items": []}},
         )
+        default = await client.get("/admin/job/list")
+        everything = await client.get("/admin/job/list?queue=all")
+        assert default.status_code == everything.status_code == 200
+        assert f'/details/{clean.id}"' not in default.text and f'/details/{clean.id}"' in everything.text
+        assert f'/details/{uncertain.id}"' in default.text and f'/details/{pending.id}"' in default.text
         active = await client.get("/admin/job/list?queue=active")
         history = await client.get("/admin/job/list?queue=history")
         assert active.status_code == history.status_code == 200

@@ -1597,6 +1597,14 @@ async def _render_create(
     options = await editor_options()
     values = _form_values(form)
     selected = list(form.getlist("source_ids") if hasattr(form, "getlist") else values.get("source_ids", []))
+    if form is None and task is None and context and context["kind"] == "timeline":
+        # Manual by default. Only an explicit change to correspondence opts into an account-wide task.
+        values.update(task_type="manual", mail_connection_ids=[])
+        if any(
+            row["id"] == context["connection_id"] and row.get("ready") and row.get("is_correspondence")
+            for row in options.get("connections", [])
+        ):
+            values["mail_connection_ids"] = [str(context["connection_id"])]
     source = next((source for source in options["sources"] if source["id"] == source_id), None)
     if source and not context:
         values.update(

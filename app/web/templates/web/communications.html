@@ -160,7 +160,11 @@
                         <a href="/web/communications?tab=inbox&thread_id={{ th.id }}&boundary={{ boundary | default('cloud') | urlencode }}&q={{ q | default('') | urlencode }}&channel={{ channel_filter | default('') | urlencode }}&triage_category={{ triage_category_filter | default('') | urlencode }}{% if before_id %}&before_id={{ before_id }}{% endif %}{% if contact_id_filter %}&contact_id={{ contact_id_filter }}{% endif %}{% if is_read_filter is not none %}&is_read={{ 'true' if is_read_filter else 'false' }}{% endif %}{% if is_archived_filter %}&is_archived=true{% endif %}" class="underline">{{ th.subject or th.thread_key }}</a>
                     </h3>
                     {% if th.contact_display_name %}
-                    <p class="ui-muted">Контакт: {{ th.contact_display_name }}</p>
+                    <p class="ui-muted">Контакт: {{ th.contact_display_name }}
+                        {% if th.contact_id and perms and perms.can('contact', 'view') %}
+                        <a class="underline" href="/web/communications/contacts/{{ th.contact_id }}">Переписка контакта</a>
+                        {% endif %}
+                    </p>
                     {% endif %}
                     {% if th.participants %}
                     <p class="ui-muted font-mono">{{ th.participants | join(', ') }}</p>
@@ -208,7 +212,7 @@
             <p class="ui-muted text-sm">Здесь доступны только метаданные. Текст и вложения хранятся в исходном сервисе.</p>
             <div class="space-y-2" data-thread-messages>
                 {% for msg in selected_thread_detail.messages %}
-                <article class="rounded border border-slate-800 p-3 text-xs space-y-1" data-unified-message="{{ msg.id }}">
+                <article id="message-{{ msg.id }}" class="rounded border border-slate-800 p-3 text-xs space-y-1" data-unified-message="{{ msg.id }}">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <span class="font-medium {{ msg.channel_badge }}" data-channel-badge="{{ msg.channel }}">{{ msg.channel_label }} · {{ msg.direction }}</span>
                         <span class="ui-muted font-mono">{{ msg.sent_at }}</span>

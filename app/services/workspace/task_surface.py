@@ -470,13 +470,23 @@ async def apply_result(agent_id, job_id, expected_version, *, operation, annotat
 async def quick_origin(*, origin=None, origin_id=None, boundary="cloud", thread_id=None, session=None):
     if origin is None and origin_id is None:
         return None
-    if origin not in {"message", "document", "case"} or not _positive(origin_id):
+    if origin not in {"message", "timeline", "document", "case"} or not _positive(origin_id):
         raise ValueError("invalid_origin")
     if session is None:
         async with async_session_maker() as owned, owned.begin():
             return await quick_origin(
                 origin=origin, origin_id=origin_id, boundary=boundary, thread_id=thread_id, session=owned
             )
+    if origin == "timeline":
+        from app.models.managers.contact_manager import ContactUnavailable
+        from app.services.communications.contact_timeline import timeline_origin
+
+        if not _positive(thread_id):
+            raise ValueError("thread_required")
+        try:
+            return await timeline_origin(session, origin_id, thread_id)
+        except ContactUnavailable:
+            raise PlannerUnavailable("origin_unavailable") from None
     if origin == "case":
         from app.services.cases.handoff import resolve_case_origin
 

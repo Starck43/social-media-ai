@@ -1,0 +1,41 @@
+{% extends "web/base.html" %}
+{% block title %}Переписка контакта · {{ timeline.contact_id }}{% endblock %}
+{% block page_heading %}Переписка контакта{% endblock %}
+{% block content %}
+<section class="ui-card space-y-4" aria-labelledby="timeline-heading">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 class="text-lg font-semibold" id="timeline-heading">Контакт №{{ timeline.contact_id }}</h2>
+        <a class="ui-control text-sm" href="/web/communications">Все переписки</a>
+    </div>
+    <p class="ui-muted text-sm">История неполная. Только сведения о личных сообщениях из доступных аккаунтов.
+        Группы и неоднозначные совпадения остаются в отдельных цепочках.</p>
+    <ol class="divide-y divide-slate-200 dark:divide-slate-700" aria-label="Сообщения по времени">
+    {% for msg in timeline['items'] %}
+        <li class="py-4 space-y-2 break-words" style="overflow-wrap:anywhere">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                <strong>{{ msg.channel_label }} · {{ msg.provider_id }}</strong>
+                <span>{{ msg.account_label }} №{{ msg.connection_id }}</span>
+                <time class="ui-muted" datetime="{{ msg.sent_at.isoformat() }}">{{ msg.sent_at.strftime('%d.%m.%Y %H:%M %z') }}</time>
+            </div>
+            <p>{{ 'Получено' if msg.direction == 'inbound' else 'Отправлено' }}{% if msg.subject %} · {{ msg.subject }}{% endif %}</p>
+            <div class="flex flex-wrap items-center gap-3 text-sm">
+                <a class="underline" href="{{ msg.thread_href }}">Цепочка №{{ msg.thread_id }}</a>
+                {% if msg.is_unavailable %}<span class="ui-muted">Оригинал недоступен</span>
+                {% else %}
+                {% if msg.original_url %}<a class="underline" href="{{ msg.original_url }}" rel="noreferrer">Оригинал</a>{% endif %}
+                {% if perms and perms.can('plannertask', 'create') %}
+                <a class="ui-control text-sm" href="/web/tasks/new?origin=timeline&amp;origin_id={{ msg.id }}&amp;thread_id={{ msg.thread_id }}">Создать задачу</a>
+                {% endif %}
+                {% endif %}
+            </div>
+        </li>
+    {% else %}
+        <li class="py-4 ui-muted">На этой странице нет подтверждённых личных сообщений.</li>
+    {% endfor %}
+    </ol>
+    <nav class="flex flex-wrap gap-3" aria-label="Страницы переписки">
+        {% if timeline.next_cursor %}<a class="ui-control" href="?cursor={{ timeline.next_cursor | urlencode }}">Более ранние</a>{% endif %}
+        <a class="ui-control" href="/web/communications/contacts/{{ timeline.contact_id }}">Последние сообщения</a>
+    </nav>
+</section>
+{% endblock %}

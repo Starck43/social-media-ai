@@ -2,6 +2,18 @@
 {% extends "web/base.html" %}
 {% block title %}Источники — Мониторинг{% endblock %}
 {% block page_heading %}Источники{% endblock %}
+{% block extra_head %}
+<style>
+    /* Keep wide source metadata inside the keyboard-scrollable region,
+       independently of utility CSS and inherited shell wrapping. */
+    .source-list-scroll { min-width: 0; max-width: 100%; overflow-x: auto; }
+    .source-list-scroll table { width: 100%; min-width: 58rem; }
+    .source-list-scroll th { white-space: nowrap; overflow-wrap: normal; word-break: normal; }
+    .source-list-scroll td { overflow-wrap: break-word; word-break: normal; }
+    .source-list-scroll td:first-child { min-width: 13rem; }
+    .source-list-scroll td:nth-child(3) { min-width: 8rem; max-width: 16rem; overflow-wrap: anywhere; }
+</style>
+{% endblock %}
 {% block content %}
 <div>
     <p class="mb-4 text-sm text-slate-600 dark:text-slate-400">Источники — данные для анализа. Подключите источник, выберите методику в сценарии и задайте расписание в задаче.
@@ -70,7 +82,8 @@
     </div>
 
     {% if sources %}
-    <div class="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50">
+    <div class="source-list-scroll rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50"
+         role="region" aria-label="Таблица источников" tabindex="0">
         <table class="w-full text-sm">
             <thead
                 class="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-left text-xs uppercase tracking-wider text-slate-600 dark:text-slate-400">

@@ -103,6 +103,37 @@ async def test_runtime_stages_only_server_generated_review(monkeypatch):
     assert staged["args"] == {"source_id": 7, "confirmation": token}
     session.state["pending_confirmation"] = staged
     assert "повторно не создано" in (await dispatch(source_id=7))[0]
+    # The model, user-facing reply and persisted transcript all see only
+    # source ID and impact. "Show data" must not consume or rewrite the grant.
+    from app.models.managers.agent_session_manager import agent_sessions
+
+    session.append = AsyncMock()
+    session.touch = AsyncMock()
+    monkeypatch.setattr(agent_sessions, "get_or_create", AsyncMock(return_value=session))
+    monkeypatch.setattr(runtime, "tenant_daily_cost_limit", AsyncMock(return_value=None))
+    inbound = SimpleNamespace(text="покажи данные", channel="web", chat_id="chat")
+    resolution = SimpleNamespace(tenant_id=5, onboarded=False)
+    with tenant_scope(5):
+        rendered = await runtime._handle_authorized_turn(inbound, resolution, identity)
+    assert '"source_id": 7' in rendered and "приостановленных задач: 2" in rendered
+    if token in rendered or token in str(session.append.await_args_list):
+        pytest.fail("private review escaped into the transcript", pytrace=False)
+    session.append.assert_any_await("assistant", rendered)
+    session.touch.assert_awaited_once()
+    assert session.state["pending_confirmation"] is staged and staged["args"]["confirmation"] == token
+    assert runtime._format_tool_result("source_delete", staged["args"]) == '{\n  "source_id": 7\n}'
+    unsafe_call = {"name": "source_delete", "id": "call-1", "arguments": dict(staged["args"], nested={"review": token})}
+    public_call = runtime._transcript_call(unsafe_call)
+    assert public_call["arguments"] == {"source_id": 7}
+    assert unsafe_call["arguments"]["confirmation"] == token
+    assert runtime._format_tool_result("source_delete", {"source_id": [token]}) == "{}"
+    assert runtime._format_tool_result("source_delete", token) == "{}"
+    with tenant_scope(5):
+        offered = next(
+            item["function"] for item in runtime.tool_specs_for(identity) if item["function"]["name"] == "source_delete"
+        )
+    assert set(offered["parameters"]["properties"]) == {"source_id"}
+    assert "confirmation" in runtime.TOOL_REGISTRY["source_delete"].parameters["properties"]
     snapshot.return_value = {"error": "Занят"}
     assert (await dispatch(source_id=7)) == ("Занят", True)
     stage.assert_awaited_once()
@@ -135,3 +166,62 @@ def test_legacy_task_names_and_ids_are_not_in_the_review():
     detail = blocked_message(block)
     assert "Активных задач: 1" in detail and "останутся: 1" in detail
     assert all(private not in detail for private in ("secret", "hidden", "12345", "6789"))
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_source_table_headers_fit_one_line_in_the_local_scroll_region(width, theme):
+    """Layout smoke with project Jinja + WeasyPrint; no network, not Chromium."""
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
+    from weasyprint import HTML
+
+    root = Path(__file__).resolve().parents[2]
+    base = """<!doctype html><html class="{{ theme }}"><head><style>
+    @page { size: {{ width }}px 1500px; margin: 0 }
+    body { margin: 0; font: 14px sans-serif; overflow-wrap: anywhere }
+    main { padding-inline: 16px; }
+    table { border-collapse: collapse; width: 100% }
+    th,td { padding: 12px 16px }
+    th { text-transform: uppercase; font: 12px sans-serif; letter-spacing: 0.6px }
+    </style>{% block extra_head %}{% endblock %}</head><body>
+    <main>{% block content %}{% endblock %}</main></body></html>"""
+    env = Environment(
+        loader=ChoiceLoader([DictLoader({"web/base.html": base}), FileSystemLoader(root / "app/web/templates")]),
+        autoescape=True,
+    )
+    env.filters["human_dt"] = lambda value, tz=None: "15.12.2026"
+    env.filters["ui_label"] = str
+    template = env.get_template("web/sources.html")
+    source = SimpleNamespace(
+        id=7,
+        name="Обычный источник",
+        platform={"name": "ВКонтакте"},
+        external_id="vk123456",
+        source_type={"display_name": "Пользователь"},
+        is_active=True,
+        created_at=None,
+        owner_task_id=None,
+    )
+    page = template.render(width=width, theme=theme, sources=[source], source_connections={}, _tz="UTC")
+
+    def offline(*args, **kwargs):
+        raise AssertionError("Remote layout resources not allowed")
+
+    doc = HTML(string=page, url_fetcher=offline).render()
+    assert len(doc.pages) == 1
+    boxes = list(doc.pages[0]._page_box.descendants())
+    region = next(
+        box for box in boxes if box.element is not None and box.element.get("aria-label") == "Таблица источников"
+    )
+    assert region.width <= width
+    header = next(box for box in boxes if box.element_tag == "thead")
+    assert header.height < 50
+    headings = [box.text for box in boxes if box.element_tag == "th" and hasattr(box, "text")]
+    assert len(headings) == 7 and headings[0].lower() == "название"
+    table = next(box for box in boxes if box.element_tag == "table")
+    assert table.width >= 58 * 16
+    assert (table.width > region.width) == (width == 390)
+    assert "overflow-x: auto" in page and 'tabindex="0"' in page

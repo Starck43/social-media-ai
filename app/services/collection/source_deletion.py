@@ -94,6 +94,7 @@ class SourceDeletion:
 
 async def plan_source_ids(session: AsyncSession, tenant_id: int, source_ids: list[int]) -> set[int]:
     """Protect current plans, pinned schedules and unfinished runs. Never expose private task IDs."""
+    from app.models import Source
     from app.models.planner import TaskPlanBinding, TaskPlanRevision, TaskRun, TaskTrigger
 
     binding = TaskPlanBinding
@@ -118,7 +119,11 @@ async def plan_source_ids(session: AsyncSession, tenant_id: int, source_ids: lis
             references(TaskRun, TaskRun.revision == binding.revision, TaskRun.status.in_(("pending", "running"))),
         ),
     )
-    return set(await session.scalars(query))
+    # An owner is a dependency even before its first plan; reveal only source IDs.
+    owned = select(Source.id).where(
+        Source.tenant_id == tenant_id, Source.id.in_(source_ids), Source.owner_card_id.is_not(None)
+    )
+    return set(await session.scalars(query.union(owned)))
 
 
 async def delete_source(

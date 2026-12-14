@@ -178,7 +178,7 @@ python -m cli.main worktasks --tenant owner --user 3 preview 42 --plan plan.json
 python -m cli.main worktasks --tenant owner --user 3 publish 42 --version 2 --plan plan.json
 python -m cli.main worktasks --tenant owner --user 3 results 17
 python -m cli.main worktasks --tenant owner --user 3 task-results 42 --limit 20 --posts
-python -m cli.main worktasks --tenant owner --user 3 run 42 --request-key call-1    # repeat returns the same receipt
+python -m cli.main worktasks --tenant owner --user 3 run 42 --expected-revision 3 --request-key call-1
 python -m cli.main worktasks --tenant owner --user 3 runs 42
 python -m cli.main worktasks --tenant owner --user 3 cancel-run 42 17
 python -m cli.main worktasks --tenant owner --user 3 pause 42 --version 3 --comment "Ждём ответ"
@@ -189,6 +189,11 @@ python -m cli.main worktasks --tenant owner --user 3 delete-results 42 --kind an
 python -m cli.main worktasks --tenant owner --user 3 decide 42 --reference local:7 --outcome accepted --preview
 python -m cli.main worktasks --tenant owner --user 3 resolve planner 118
 ```
+
+`worktasks run` accepts the plan revision from publication or plan inspection
+as `--expected-revision`. Without it the command uses the latest published plan.
+Retry with the same revision, actor and request key to read the original receipt
+even after another publication. A new request for an outdated revision fails.
 
 `worktasks edit` accepts all `UpdateTask` and `TaskReschedule` fields (`--title`, `--description`,
 `--priority`, `--status`, `--visibility`, `--category`, `--tags`, `--assignee-id`, `--contact-id`,

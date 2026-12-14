@@ -601,7 +601,9 @@ async def _ensure_thread_and_sync_flags(
         target_msg.is_read = True
         if target_msg.direction == "inbound":
             thread.unread_count = max(0, int(thread.unread_count or 0) - 1)
-    if target_msg.unavailable_at is not None:
+    # Telegram message IDs are never reassigned within a chat. A duplicate
+    # delivery, delayed edit or history replay cannot undo a native deletion.
+    if target_msg.unavailable_at is not None and item.channel != "telegram":
         target_msg.unavailable_at = None
     await session.flush()
     return thread
@@ -818,17 +820,8 @@ async def ingest_telegram_update(
     connection_id: int,
     update: dict[str, Any],
     direction: str = "inbound",
-    history_chat_id: int | None = None,
 ) -> IngestResult | None:
     """Ingest a Telegram Bot API update metadata envelope (D3: text is hashed only, never stored)."""
-    if history_chat_id is not None:
-        message = update.get("message") or {}
-        if (
-            "deleted_message" in update
-            or (message.get("chat") or {}).get("id") != history_chat_id
-            or message.get("is_deleted")
-        ):
-            raise CommunicationIngestError("Unexpected history envelope")
     deleted = update.get("deleted_message")
     if isinstance(deleted, dict):
         del_chat = deleted.get("chat") if isinstance(deleted.get("chat"), dict) else {}
@@ -887,9 +880,7 @@ async def ingest_telegram_update(
     envelope = IngestMessageInput(
         connection_id=connection_id,
         channel="telegram",
-        original_id=(
-            f"tg-history:{chat_id}:{message_id}" if history_chat_id is not None else f"{chat_id}:{message_id}"
-        ),
+        original_id=f"{chat_id}:{message_id}",
         direction=direction,
         sent_at=sent_at,
         received_at=datetime.now(timezone.utc),

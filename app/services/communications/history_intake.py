@@ -17,6 +17,7 @@ from app.services.communications.ingest import ingest_telegram_update
 from app.types import ActionType
 
 PAGE_LIMIT = 100
+JOURNAL_LIMIT = 1000
 
 
 class HistoryUnavailable(PermissionError):
@@ -119,6 +120,26 @@ def history_reader_scope(*, telegram=None, imap=None):
         _readers.reset(token)
 
 
+def bot_membership(row, binding):
+    """Bounded local row IDs attested by this grant, separate from the provider message key."""
+    checkpoint = row.config.get("history_cursor", {})
+    if not isinstance(checkpoint, dict):
+        raise HistoryUnavailable()
+    if checkpoint.get("binding") != binding.digest:
+        return [], False
+    ids = checkpoint.get("message_ids", [])
+    truncated = checkpoint.get("truncated", False)
+    if (
+        not isinstance(ids, list)
+        or len(ids) > JOURNAL_LIMIT
+        or any(type(mid) is not int or mid <= 0 for mid in ids)
+        or len(set(ids)) != len(ids)
+        or type(truncated) is not bool
+    ):
+        raise HistoryUnavailable()
+    return list(ids), truncated
+
+
 def validate_page(page, *, chat_id, after, end):
     if (
         not isinstance(page, BotPage)
@@ -189,11 +210,11 @@ async def refresh_history(session, row, binding, *, end):
             end=end,
         )
         next_cursor = validate_page(page, chat_id=binding.chat_id, after=after, end=end)
+        ids, truncated = bot_membership(row, binding)
         for item in page.items:
-            await ingest_telegram_update(
+            result = await ingest_telegram_update(
                 session,
                 connection_id=row.id,
-                history_chat_id=binding.chat_id,
                 update={
                     "message": {
                         "message_id": item.message_id,
@@ -204,9 +225,19 @@ async def refresh_history(session, row, binding, *, end):
                 },
                 direction="outbound" if item.outgoing else "inbound",
             )
+            if result is None:
+                raise HistoryUnavailable()
+            if result.message.unavailable_at is None and result.message.id not in ids:
+                ids.append(result.message.id)
         row.config = {
             **row.config,
-            "history_cursor": {"account": binding.account_pin, "binding": binding.digest, "after": next_cursor},
+            "history_cursor": {
+                "account": binding.account_pin,
+                "binding": binding.digest,
+                "after": next_cursor,
+                "message_ids": ids[-JOURNAL_LIMIT:],
+                "truncated": truncated or len(ids) > JOURNAL_LIMIT,
+            },
         }
         await session.flush()
         return "refreshed" if page.complete else "partial"

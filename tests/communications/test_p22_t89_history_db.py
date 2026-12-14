@@ -100,6 +100,20 @@ async def test_selected_accounts_real_job_cursor_replay_and_revocation(workspace
                 },
             )
             unrelated_id = unrelated.message.id
+            native = {
+                "chat": {"id": -91},
+                "message_id": 1,
+                "date": int(instant.timestamp()),
+                "from": {"id": 17},
+                "text": "synthetic native body",
+            }
+            first_live = await ingest_telegram_update(session, connection_id=a, update={"message": native})
+            first_id = first_live.message.id
+            original_hash = first_live.message.content_hash
+            same_chat = await ingest_telegram_update(
+                session, connection_id=a, update={"message": {**native, "message_id": 99}}
+            )
+            outside_id = same_chat.message.id
             step = Step(
                 name="read", operation="messages.read_connected", account_scope="selected", connection_ids=(a, b, mail)
             )
@@ -148,7 +162,24 @@ async def test_selected_accounts_real_job_cursor_replay_and_revocation(workspace
             with workspace.scope():
                 result = await api.run_results(admitted.run_id)
                 refs = [ref["id"] for group in result["items"] for ref in group["messages"]]
-                assert unrelated_id not in refs and len(set(refs)) == len(refs) == (3 if index == 0 else 5)
+                assert unrelated_id not in refs and outside_id not in refs and first_id in refs
+                assert len(set(refs)) == len(refs) == (3 if index == 0 else 5)
+                assert "synthetic native body" not in repr(result)
+                if index == 0:
+                    async with async_session_maker() as session, session.begin():
+                        before = await session.get(UnifiedMessage, first_id)
+                        assert before.content_hash == original_hash
+                        native_after = await ingest_telegram_update(
+                            session, connection_id=b, update={"message": native}
+                        )
+                        assert not native_after.created and native_after.message.id != first_id
+                        second_id = native_after.message.id
+                        assert native_after.thread.message_count == 1
+                        edited = await ingest_telegram_update(
+                            session, connection_id=a, update={"edited_message": {**native, "text": "edited"}}
+                        )
+                        assert not edited.created and edited.message.id == first_id
+                        assert edited.thread.message_count == 2
                 by_id = {s["connection_id"]: s for s in result["sources"]}
                 assert by_id[mail]["history_progress"] == "partial"
                 assert by_id[a]["refresh"] == ("reader_required" if index == 0 else "refreshed")
@@ -157,23 +188,44 @@ async def test_selected_accounts_real_job_cursor_replay_and_revocation(workspace
         stored = list(
             await session.scalars(select(UnifiedMessage).where(UnifiedMessage.connection_id.in_([a, b, mail])))
         )
-        assert len(stored) == 6
+        assert len(stored) == 7
         for cid in (a, b):
             assert {
                 (m.original_id, m.direction, m.sent_at)
                 for m in stored
-                if m.connection_id == cid and m.id != unrelated_id
+                if m.connection_id == cid and m.id not in (unrelated_id, outside_id)
             } == {
-                ("tg-history:-91:1", "inbound", instant),
-                ("tg-history:-91:2", "outbound", instant),
+                ("-91:1", "inbound", instant),
+                ("-91:2", "outbound", instant),
             }
         mail_row = await session.get(WorkspaceConnection, mail)
         assert mail_row.config["imap_folders"] == ["INBOX", "Archive", "Sent"]
         assert mail_row.config["imap_sync_state"]["INBOX"]["last_uid"] == 1
+        with workspace.scope():
+            await ingest_telegram_update(session, connection_id=a, update={"deleted_message": native})
+            assert (await session.get(UnifiedMessage, first_id)).unavailable_at
+            assert not (await session.get(UnifiedMessage, second_id)).unavailable_at
+        first = await session.get(WorkspaceConnection, a)
+        first.config = {**first.config, "history_cursor": {}}
+    with workspace.scope():
+        replay = await api.run_results(admitted.run_id)
+        visible = {ref["id"] for group in replay["items"] for ref in group["messages"]}
+        assert first_id not in visible and second_id in visible
+    with history_reader_scope(telegram=bot):
+        with workspace.scope():
+            repeated = await api.run_task(task.id, "history-intake-rewind")
+        job = await JobManager.claim_job(repeated.job_id)
+        assert job is not None and (await _execute_claimed(job))["status"] == "done"
+        with workspace.scope():
+            resumed = await api.run_results(repeated.run_id)
+            visible = {ref["id"] for group in resumed["items"] for ref in group["messages"]}
+            assert first_id not in visible and second_id in visible and outside_id not in visible
+    async with async_session_maker() as session, session.begin():
+        assert (await session.get(UnifiedMessage, first_id)).unavailable_at
         first = await session.get(WorkspaceConnection, a)
         first.config = {**first.config, "history_intake": {**first.config["history_intake"], "grant_id": str(uuid4())}}
         (await session.get(WorkspaceConnection, b)).is_active = False
-        mail_row.account_key = "reconnected@example.invalid"
+        (await session.get(WorkspaceConnection, mail)).account_key = "reconnected@example.invalid"
     with workspace.scope():
         replay = await api.run_results(admitted.run_id)
         assert replay["items"] == [] and replay["sources"] == []

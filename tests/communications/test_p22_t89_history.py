@@ -146,8 +146,8 @@ async def test_bot_page_replay_fencing_and_provenance(monkeypatch):
             for call in reader.await_args_list
         )
         assert [(m.connection_id, m.original_id, m.direction, m.sent_at) for m in db.messages] == [
-            (1, "tg-history:-1234:1", "inbound", item().sent_at),
-            (1, "tg-history:-1234:2", "outbound", item().sent_at),
+            (1, "-1234:1", "inbound", item().sent_at),
+            (1, "-1234:2", "outbound", item().sent_at),
         ]
         monkeypatch.setattr(history, "get_current_user", lambda: SimpleNamespace(id=8))
         with pytest.raises(history.HistoryUnavailable):
@@ -245,6 +245,7 @@ async def test_runtime_bounded_rows_rechecks_grant_and_never_uses_unrelated_chat
     )
     session = SimpleNamespace(scalars=AsyncMock(return_value=[row]))
     accounts = await correspondence.account_scope(session, 1, 7, step)
+    row.config["history_cursor"] = {"binding": accounts[0]["history_pin"], "message_ids": [1, 2], "after": 2}
     snapshot = {"correspondence_accounts": {"read": accounts}}
     stored = SimpleNamespace(admitted_inputs_encrypted=encrypt_pii(json.dumps(snapshot)))
     context = SimpleNamespace(
@@ -257,7 +258,8 @@ async def test_runtime_bounded_rows_rechecks_grant_and_never_uses_unrelated_chat
     output = await correspondence.read_connected(session, context, step, {}, ())
     assert output.output == [[row.id, 2, 10]] and output.coverage[0]["history_progress"] == "partial"
     sql = session.scalars.await_args.args[0].compile()
-    assert "tg-history:-1234:" in sql.params.values()
+    assert "-1234:" in sql.params.values() and [1, 2] in sql.params.values()
+    assert "subject_encrypted" not in str(sql) and "content_hash" not in str(sql)
     row.config["history_intake"]["grant_id"] = str(uuid4())
     denied = await correspondence.read_connected(session, context, step, {}, ())
     assert not denied.output and denied.coverage[0]["status"] == "unavailable" and session.scalars.await_count == 1
@@ -314,3 +316,97 @@ def test_mail_picker_only_renders_eligible_accounts_and_keeps_multiselect():
     assert "synthetic-4" not in html and 'value="1" checked' not in html
     assert 'value="2" checked' in html and 'value="3" checked' in html
     assert html.count('class="sc-choice-circle"') == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("history_first", [False, True])
+async def test_bot_live_history_one_identity_edits_deletes_and_counters(history_first):
+    from app.services.communications.ingest import ingest_telegram_update
+
+    session = _Session()
+    row, other = connection(), connection(2)
+    session.add(row)
+    session.add(other)
+    native = {
+        "chat": {"id": -1234},
+        "message_id": 1,
+        "from": {"id": 22},
+        "date": int(item().sent_at.timestamp()),
+        "text": "synthetic private body",
+    }
+
+    async def live(conn, kind="message"):
+        return await ingest_telegram_update(session, connection_id=conn.id, update={kind: native})
+
+    binding = history.history_binding(row)
+    reader = AsyncMock(
+        side_effect=[
+            history.BotPage((item(),), False),
+            history.BotPage((item(2),), True),
+            history.BotPage((item(), item(2)), True),
+        ]
+    )
+    with tenant_scope(1), history.history_reader_scope(telegram=reader):
+        separate = await live(other)
+        if not history_first:
+            first = await live(row)
+            digest = first.message.content_hash
+        assert await history.refresh_history(session, row, binding, end=END) == "partial"
+        if history_first:
+            first = await live(row)
+            assert not first.created
+        else:
+            assert first.message.content_hash == digest
+        assert len(session.messages) == 2 and len(session.threads) == 2
+        assert history.bot_membership(row, binding) == ([first.message.id], False)
+        assert first.message.id != separate.message.id
+        assert first.message.original_id == separate.message.original_id == "-1234:1"
+        assert first.thread.message_count == 1 and first.thread.unread_count == 1
+        native["text"] = "synthetic edited body"
+        edit = await live(row, "edited_message")
+        assert edit.message.id == first.message.id and not edit.created
+        assert await history.refresh_history(session, row, binding, end=END) == "refreshed"
+        assert first.thread.message_count == 2 and first.thread.unread_count == 1
+        assert len(session.messages) == 3
+        assert await live(row, "deleted_message") is None
+        assert first.message.unavailable_at and not separate.message.unavailable_at
+        row.config = {**row.config, "history_cursor": {}}
+        assert await history.refresh_history(session, row, binding, end=END) == "refreshed"
+        assert first.message.unavailable_at and not separate.message.unavailable_at
+        assert first.thread.message_count == 2 and first.thread.unread_count == 1
+        assert len(session.messages) == 3 and reader.await_count == 3
+        delayed = await live(row, "edited_message")
+        assert not delayed.created and delayed.message.unavailable_at and delayed.message.id == first.message.id
+        assert "synthetic" not in repr(row.config["history_cursor"])
+        assert history.bot_membership(row, binding) == ([session.messages[-1].id], False)
+        assert not first.message.id in row.config["history_cursor"]["message_ids"]
+
+
+def test_membership_is_grant_bound_and_fails_closed():
+    row = connection()
+    binding = history.history_binding(row)
+    row.config["history_cursor"] = {"binding": binding.digest, "message_ids": [41, 42], "truncated": True}
+    assert history.bot_membership(row, binding) == ([41, 42], True)
+    row.config["history_intake"]["grant_id"] = str(uuid4())
+    assert history.bot_membership(row, history.history_binding(row)) == ([], False)
+    for invalid in ([True], [1, 1], [0], list(range(1, history.JOURNAL_LIMIT + 2))):
+        row.config["history_cursor"]["message_ids"] = invalid
+        with pytest.raises(history.HistoryUnavailable):
+            history.bot_membership(row, binding)
+
+
+@pytest.mark.asyncio
+async def test_bot_projection_rolls_but_cursor_keeps_progress(monkeypatch):
+    monkeypatch.setattr(history, "JOURNAL_LIMIT", 1)
+    session = _Session()
+    row = connection()
+    session.add(row)
+    binding = history.history_binding(row)
+    reader = AsyncMock(side_effect=[history.BotPage((item(),), False), history.BotPage((item(2),), True)])
+    with tenant_scope(1), history.history_reader_scope(telegram=reader):
+        await history.refresh_history(session, row, binding, end=END)
+        assert history.bot_membership(row, binding) == ([session.messages[0].id], False)
+        await history.refresh_history(session, row, binding, end=END)
+        assert history.bot_membership(row, binding) == ([session.messages[1].id], True)
+    assert row.config["history_cursor"]["after"] == 2
+    assert len(session.messages) == 2

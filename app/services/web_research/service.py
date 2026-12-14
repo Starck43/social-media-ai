@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from app.core.outbound import Resolver, StaticPolicy, default_dns_resolver
 from app.core.tenant_context import current_tenant_id
 from app.services.web_research.contracts import (
     RESEARCH_PRESETS,
     STUB_SEARCH_MARKER,
+    UNTRUSTED_PAGE_MARKER,
     CitationItemOut,
     PageSnapshotOut,
     ProviderCapabilityConfig,
@@ -30,8 +32,10 @@ from app.services.web_research.fetcher import (
     HttpTransport,
     build_stub_search_hits,
     fetch_public_page,
+    sanitize_and_extract_page,
     validate_public_url,
 )
+from app.services.web_research_bounds import DEFAULT_TIMEOUT_SECONDS
 
 YandexSearchRunner = Callable[[str, int], Awaitable[list[dict[str, str]]]]
 
@@ -197,21 +201,12 @@ class WebResearchService:
         self._tenant_snapshots: dict[int, list[dict[str, Any]]] = {}
         self._next_local_id: int = 1
 
-    def _resolved_capability(
-        self,
-        *,
-        chromium_engine: ChromiumUnderHoodEngine | None = None,
-        yandex_runner: YandexSearchRunner | None = None,
-    ):
-        engine = chromium_engine or self.chromium_engine
-        active_yandex = yandex_runner if yandex_runner is not None else self.yandex_runner
-        # Injected runners are test seams, not activation approval. O-5 keeps
-        # production on the stub until a separately reviewed provider/pilot.
-        has_chromium_runner = False
+    def _resolved_capability(self, yandex_runner: YandexSearchRunner | None = None):
+        # O-5: no browser pilot, even if a test runner was injected.
         return resolve_search_capability(
             self.capability_config,
-            has_yandex_runner=active_yandex is not None,
-            has_chromium_runner=has_chromium_runner,
+            has_yandex_runner=callable(yandex_runner if yandex_runner is not None else self.yandex_runner),
+            has_chromium_runner=False,
         )
 
     async def _authorize_and_consume_durable(
@@ -252,6 +247,7 @@ class WebResearchService:
             preferred_provider=cap.preferred_provider,
             default_under_hood=cap.default_under_hood,
             yandex_configured=cap.yandex_configured,
+            yandex_state=cap.yandex_state,
             yandex_live_enabled=cap.yandex_live_enabled,
             chromium_default_active=cap.chromium_default_active,
             is_live_capable=cap.is_live_capable,
@@ -299,6 +295,7 @@ class WebResearchService:
             preferred_provider=cap.preferred_provider,
             default_under_hood=cap.default_under_hood,
             yandex_configured=cap.yandex_configured,
+            yandex_state=cap.yandex_state,
             yandex_live_enabled=cap.yandex_live_enabled,
             chromium_default_active=cap.chromium_default_active,
             is_live_capable=cap.is_live_capable,
@@ -539,57 +536,79 @@ class WebResearchService:
 
     async def _execute_search(
         self,
-        query: str,
+        req: WebSearchRequest,
         *,
-        requested_provider: SearchProviderKind | str,
-        max_results: int,
+        policy: StaticPolicy,
         resolver: Resolver,
-        chromium_engine: ChromiumUnderHoodEngine,
         yandex_runner: YandexSearchRunner | None,
-    ) -> tuple[list[SearchHitOut], SearchProviderKind, bool, bool]:
-        """Return `(hits, provider_used, chromium_used_under_hood, is_stub)`."""
-        cap = self._resolved_capability(chromium_engine=chromium_engine, yandex_runner=yandex_runner)
+    ) -> tuple[SearchProviderKind, list[SearchHitOut], int]:
+        """Return provider, discovery candidates and the number discarded, never page evidence."""
+        cap = self._resolved_capability(yandex_runner)
+        if req.provider == "stub" or (
+            req.provider == "auto" and not cap.is_live_capable and self.capability_config.allow_stub_fallback
+        ):
+            return "stub", build_stub_search_hits(req.query, max_results=req.max_results), 0
+        if req.provider == "chromium_headless":
+            raise WebResearchRefusal("provider_disabled")
+        if not cap.yandex_live_enabled or yandex_runner is None:
+            raise WebResearchRefusal(f"provider_{cap.yandex_state}")
 
-        if requested_provider == "stub":
-            hits = build_stub_search_hits(query, max_results=max_results, provider="stub")
-            return hits, "stub", False, True
-
-        chosen: SearchProviderKind = (
-            cap.preferred_provider if requested_provider == "auto" else requested_provider  # type: ignore[assignment]
-        )
-
-        if chosen == "yandex_search_api":
-            if cap.yandex_configured and cap.yandex_live_enabled and yandex_runner is not None:
-                raw_hits = await yandex_runner(query, max_results)
-                hits = []
-                for idx, item in enumerate(raw_hits[:max_results], start=1):
-                    canonical_url, _ = validate_public_url(str(item.get("url") or ""), resolver=resolver)
-                    hits.append(
-                        SearchHitOut(
-                            rank=idx,
-                            title=str(item.get("title") or canonical_url)[:240],
-                            url=canonical_url,
-                            snippet=str(item.get("snippet") or "")[:400],
-                            provider="yandex_search_api",
-                            is_stub=False,
-                            stub_badge="",
-                        )
-                    )
-                return hits, "yandex_search_api", False, False
-            chosen = "chromium_headless" if getattr(chromium_engine, "_search_runner", None) is not None else "stub"
-
-        if chosen == "chromium_headless":
-            hits, is_stub = await chromium_engine.search(
-                query,
-                max_results=max_results,
-                resolver=resolver,
+        # The runner takes only query + bound. Credentials, provider errors and
+        # payloads must not cross this boundary into tool or API diagnostics.
+        try:
+            async with asyncio.timeout(DEFAULT_TIMEOUT_SECONDS):
+                rows = await yandex_runner(req.query, req.max_results)
+        except WebResearchRefusal as exc:
+            code = (
+                exc.code
+                if exc.code in {"rate_limited", "budget_exhausted", "permission_denied"}
+                else "provider_unavailable"
             )
-            if is_stub:
-                return hits, "stub", False, True
-            return hits, "chromium_headless", True, False
+            raise WebResearchRefusal(code) from None
+        except Exception:
+            raise WebResearchRefusal("provider_unavailable") from None
+        if not isinstance(rows, list):
+            raise WebResearchRefusal("provider_unavailable")
 
-        hits = build_stub_search_hits(query, max_results=max_results, provider="stub")
-        return hits, "stub", False, True
+        hits = []
+        seen = set()
+        discarded = 0
+        for row in rows[: req.max_results]:
+            if (
+                not isinstance(row, dict)
+                or row.get("is_stub")
+                or row.get("stub_badge")
+                or row.get("provider", "yandex_search_api") != "yandex_search_api"
+                or any(
+                    not isinstance(row.get(k, ""), str) or STUB_SEARCH_MARKER in row.get(k, "")
+                    for k in ("title", "snippet", "url")
+                )
+            ):
+                discarded += 1
+                continue
+            try:
+                url, _ = validate_public_url(row.get("url", ""), policy=policy, resolver=resolver)
+                parts = urlsplit(url)
+                port = parts.port or (443 if parts.scheme == "https" else 80)
+                key = (parts.scheme, parts.hostname, port, parts.path, parts.query)
+                if key in seen:
+                    continue
+                title = sanitize_and_extract_page(row.get("title", "")[:240], content_type="text/plain")["excerpt"]
+                snippet = sanitize_and_extract_page(row.get("snippet", "")[:400], content_type="text/plain")["excerpt"]
+            except (WebResearchRefusal, ValueError):
+                discarded += 1
+                continue
+            seen.add(key)
+            hits.append(
+                SearchHitOut(
+                    rank=len(hits) + 1,
+                    title=(title or url)[:240],
+                    url=url,
+                    snippet=f"{UNTRUSTED_PAGE_MARKER} {snippet}"[:400],
+                    provider="yandex_search_api",
+                )
+            )
+        return "yandex_search_api", hits, discarded
 
     async def research(
         self,
@@ -612,6 +631,8 @@ class WebResearchService:
         req = data if isinstance(data, WebSearchRequest) else WebSearchRequest.model_validate(data)
         cfg_budget = budget or self.budget_tracker.default_budget
 
+        if cfg_budget.max_searches_per_run < 1:
+            raise WebResearchRefusal("budget_exhausted")
         if require_durable and session is not None:
             raise WebResearchRefusal("quota_state_unavailable")
         if require_durable:
@@ -628,20 +649,18 @@ class WebResearchService:
         else:
             budget_state = await self._consume_budget(tid, account_key, cost=1, budget=cfg_budget)
         engine = chromium_engine or self.chromium_engine
-        active_yandex = yandex_runner or self.yandex_runner
-
-        hits, provider_used, chromium_under_hood, search_is_stub = await self._execute_search(
-            req.query,
-            requested_provider=req.provider,
-            max_results=req.max_results,
+        provider_used, hits, discarded = await self._execute_search(
+            req,
+            policy=policy,
             resolver=resolver,
-            chromium_engine=engine,
-            yandex_runner=active_yandex,
+            yandex_runner=yandex_runner if yandex_runner is not None else self.yandex_runner,
         )
+        search_is_stub = provider_used == "stub"
 
-        urls_to_fetch: list[str] = list(req.target_urls[: cfg_budget.max_fetches_per_run])
+        fetch_limit = max(0, cfg_budget.max_fetches_per_run)
+        urls_to_fetch = req.target_urls[:fetch_limit]
         if not urls_to_fetch and not search_is_stub and req.fetch_top_n > 0:
-            urls_to_fetch = [hit.url for hit in hits[: min(req.fetch_top_n, cfg_budget.max_fetches_per_run)]]
+            urls_to_fetch = [hit.url for hit in hits[: min(req.fetch_top_n, fetch_limit)]]
 
         pages: list[PageSnapshotOut] = []
         refusals: list[dict[str, str]] = []
@@ -739,6 +758,12 @@ class WebResearchService:
                 cited_count += 1
             citation_coverage = round(cited_count / len(pages), 4) if pages else 0.0
 
+        if discarded:
+            summary_lines.append(f"Часть поисковых результатов отклонена: {discarded}.")
+        if not search_is_stub and not pages:
+            summary_lines.append(
+                "Найденные ссылки не подтверждены чтением страниц." if hits else "Нет доступных результатов поиска."
+            )
         if refusals:
             summary_lines.append(
                 "Отклонённые адреса: " + "; ".join(f"{r['url']} ({r['code']}: {r['message']})" for r in refusals)
@@ -757,7 +782,11 @@ class WebResearchService:
             preset_title=preset_meta["title"],
             provider_used=provider_used,
             default_under_hood="chromium_headless",
-            chromium_used_under_hood=chromium_under_hood,
+            chromium_used_under_hood=False,
+            discovery_state=(
+                "stub" if search_is_stub else "partial" if refusals or discarded else "complete" if hits else "empty"
+            ),
+            discarded_hits=discarded,
             is_stub=overall_is_stub,
             stub_warning=stub_warning,
             search_hits=hits,

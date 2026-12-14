@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -18,6 +18,7 @@ from app.services.web_research_bounds import (
 )
 
 SearchProviderKind = Literal["yandex_search_api", "chromium_headless", "stub"]
+YandexState = Literal["disabled", "unconfigured", "ready"]
 FetchModeKind = Literal["http_plain", "chromium_read_only"]
 ResearchPresetKind = Literal["general_search", "site_brief", "fact_check", "task_delegation"]
 
@@ -82,6 +83,8 @@ _REFUSAL_MESSAGES: dict[str, str] = {
     "permission_denied": "Недостаточно прав для выполнения веб-исследования в текущем пространстве.",
     "invalid_url": "Указан некорректный или неподдерживаемый URL (разрешены только публичные http/https адреса).",
     "invalid_query": "Поисковый запрос пуст или содержит недопустимые символы.",
+    "provider_disabled": "Провайдер веб-поиска отключён. Поиск не выполнялся.",
+    "provider_unconfigured": "Провайдер веб-поиска не настроен. Поиск не выполнялся.",
     "provider_unavailable": "Источник веб-исследования временно недоступен.",
     "quota_state_unavailable": "Состояние квот веб-исследования недоступно: выполнение запроса отклонено политикой безопасности.",
 }
@@ -101,8 +104,8 @@ class WebResearchRefusal(RuntimeError):
 class ProviderCapabilityConfig:
     """Configuration state for search and public page fetching."""
 
-    yandex_api_key: str = ""
-    yandex_folder_id: str = ""
+    yandex_api_key: str = field(default="", repr=False)
+    yandex_folder_id: str = field(default="", repr=False)
     yandex_live_enabled: bool = False
     chromium_enabled: bool = True
     chromium_live_enabled: bool = False
@@ -117,6 +120,7 @@ class ResolvedSearchCapability:
     preferred_provider: SearchProviderKind
     default_under_hood: SearchProviderKind
     yandex_configured: bool
+    yandex_state: YandexState
     yandex_live_enabled: bool
     chromium_default_active: bool
     is_live_capable: bool
@@ -133,26 +137,25 @@ def resolve_search_capability(
     """Resolve truthful search capability under O-5: stub by default unless an approved live runner is active."""
     cfg = config or ProviderCapabilityConfig()
     yandex_ready = bool(cfg.yandex_api_key.strip() and cfg.yandex_folder_id.strip())
-    if yandex_ready and cfg.yandex_live_enabled and (has_yandex_runner is not False):
+    if yandex_ready and cfg.yandex_live_enabled is True and has_yandex_runner is True:
         return ResolvedSearchCapability(
             preferred_provider="yandex_search_api",
             default_under_hood="chromium_headless",
             yandex_configured=True,
+            yandex_state="ready",
             yandex_live_enabled=True,
             chromium_default_active=False,
             is_live_capable=True,
             label="Yandex Search API",
             note="Используется подключённый Yandex Search API с контролем квот и безопасным чтением страниц.",
         )
-    if (
-        cfg.chromium_enabled
-        and (cfg.chromium_live_enabled or has_chromium_runner is True)
-        and (has_chromium_runner is not False)
-    ):
+    state: YandexState = "unconfigured" if cfg.yandex_live_enabled is True else "disabled"
+    if cfg.chromium_enabled and cfg.chromium_live_enabled is True and has_chromium_runner is True:
         return ResolvedSearchCapability(
             preferred_provider="chromium_headless",
             default_under_hood="chromium_headless",
             yandex_configured=yandex_ready,
+            yandex_state=state,
             yandex_live_enabled=False,
             chromium_default_active=True,
             is_live_capable=True,
@@ -162,19 +165,25 @@ def resolve_search_capability(
                 "read-only Chromium и прямой безопасный HTTP-фетчер публичных страниц."
             ),
         )
+    if not cfg.allow_stub_fallback:
+        label = "Веб-поиск недоступен"
+        note = _REFUSAL_MESSAGES[f"provider_{state}"]
+    else:
+        label = "Stub (тестовая заглушка O-5; живой поиск и браузер P20-T05 не активированы)"
+        note = (
+            "Поиск работает в режиме явно помеченной тестовой заглушки (stub), а чтение публичных страниц выполняется "
+            "по прямому HTTP с привязкой проверенного IP."
+        )
     return ResolvedSearchCapability(
         preferred_provider="stub",
         default_under_hood="chromium_headless",
         yandex_configured=yandex_ready,
+        yandex_state=state,
         yandex_live_enabled=False,
         chromium_default_active=False,
         is_live_capable=False,
-        label="Stub (тестовая заглушка O-5; живой поиск и браузер P20-T05 не активированы)",
-        note=(
-            "По решению владельца O-5 живой поиск (Yandex Search API) и браузерный пилот (P20-T05) не активированы: "
-            "поиск работает в режиме явно помеченной тестовой заглушки (stub), а чтение публичных страниц выполняется "
-            "по прямому HTTP с привязкой проверенного IP."
-        ),
+        label=label,
+        note=note,
     )
 
 
@@ -529,6 +538,8 @@ class WebResearchRunOut(BaseModel):
     preset: ResearchPresetKind
     preset_title: str
     provider_used: SearchProviderKind
+    discovery_state: Literal["stub", "empty", "complete", "partial"]
+    discarded_hits: int = 0
     default_under_hood: SearchProviderKind
     chromium_used_under_hood: bool
     is_stub: bool
@@ -549,6 +560,7 @@ class WebResearchStatusOut(BaseModel):
     preferred_provider: SearchProviderKind
     default_under_hood: SearchProviderKind
     yandex_configured: bool
+    yandex_state: YandexState
     yandex_live_enabled: bool
     chromium_default_active: bool
     is_live_capable: bool

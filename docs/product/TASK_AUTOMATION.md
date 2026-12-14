@@ -353,6 +353,9 @@ Nothing is removed in this card. The transition, if the owner approves a reducti
    compatibility projection, schedule admission and lifecycle updates. Transferred system schedules use
    maintenance cursors with inactive aliases. The scheduler receipt identifies the original schedule
    for memory payer checks. Preserve the latest queue receipt across ordinary history cleanup.
+   A first run requires both the last job ID and last run time to be null. Polling and payer checks require
+   one matching scheduler admission at job creation and the expected payload. Before reversal,
+   check the whole admission history for that job and stop on missing or ambiguous evidence.
    The admin queue opens on active and problem jobs. Full history is selectable. By default, successful
    empty reminder, outbox, approval, calendar and email polls expire after five minutes on the next
    cleanup pass. Explicit history policies take precedence. Audit retention follows the workspace plan.

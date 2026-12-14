@@ -382,6 +382,7 @@ async def test_p22_t23_catalog_only_social_provider_pins_the_account_and_source(
             task_capabilities.ResourceKind.SOCIAL_SOURCE,
             "synthetic_handler",
             "oauth2",
+            task_ports=(task_capabilities.TaskPort(task_capabilities.TaskKind.SOCIAL, "social.cached"),),
             # Use a platform already provisioned in the DB enum; the
             # synthetic provider is independent of the VK credential route.
             platform_type=PlatformType.VK,

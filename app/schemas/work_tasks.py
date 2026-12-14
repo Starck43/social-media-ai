@@ -22,6 +22,36 @@ WorkTaskVersion = TaskVersion
 WorkTaskDeleted = DeletedOut
 
 
+class TaskSourcePort(BusinessSchema):
+    provider: str
+    capability: str
+    operation: str
+    resource_kind: str
+    direction: Literal["read"]
+
+
+class TaskSourceBinding(BusinessSchema):
+    resource_id: StrictInt
+    capability: str
+    path: str | None = None
+    credential_pin: dict
+
+
+class TaskSourceChoice(BusinessSchema):
+    label: str
+    provider: str
+    resource_kind: str
+    operations: list[str]
+    binding: TaskSourceBinding
+
+
+class TaskSourceList(BusinessSchema):
+    task_kind: str
+    capabilities: list[TaskSourcePort]
+    sources: list[TaskSourceChoice]
+    truncated: bool
+
+
 class WorkTaskListItem(CanonicalTaskOut):
     """Canonical task plus optional server-computed filter/schedule annotations."""
 

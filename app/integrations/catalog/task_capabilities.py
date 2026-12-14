@@ -12,6 +12,29 @@ class Direction(StrEnum):
     WRITE = "write"
 
 
+class TaskKind(StrEnum):
+    """What the person wants to do, distinct from a scenario or connector type."""
+
+    MANUAL = "manual"
+    SOCIAL = "social"
+    MAIL = "mail"
+    DOCUMENTS = "documents"
+    CRM = "crm"
+    WEB = "web"
+
+
+@dataclass(frozen=True)
+class TaskPort:
+    kind: TaskKind
+    operation: str
+
+
+_SOCIAL = (TaskPort(TaskKind.SOCIAL, "social.collect"), TaskPort(TaskKind.SOCIAL, "social.cached"))
+_MAIL = (TaskPort(TaskKind.MAIL, "mail.read_headers"),)
+_DISK = (TaskPort(TaskKind.DOCUMENTS, "disk.list_folder"),)
+_CRM = (TaskPort(TaskKind.CRM, "crm.read"),)
+
+
 class ResourceKind(StrEnum):
     MAIL_FOLDER = "mail_folder"
     DISK_FOLDER = "disk_folder"
@@ -41,11 +64,27 @@ class Capability:
     platform_type: PlatformType | None = None
     dynamic_social_scope: bool = False
     capability: str | None = None
+    # Opt in per operation. Setup, a handler, or a matching resource kind
+    # alone never make a connector a source for an execution plan.
+    task_ports: tuple[TaskPort, ...] = ()
+
+    def supports(
+        self, operation: str, resource_kind: ResourceKind, direction: Direction, *, task_kind: TaskKind | None = None
+    ) -> bool:
+        return bool(
+            self.handler
+            and self.kind == resource_kind
+            and self.direction == direction
+            and any(
+                port.operation == operation and (task_kind is None or port.kind == task_kind)
+                for port in self.task_ports
+            )
+        )
 
 
 def _crm_read() -> Capability:
     """CRM read over a verified connection (`crm_read` runtime handler; fail-closed gate enforces release)."""
-    return Capability("bitrix24", ResourceKind.CRM, "crm_read", pin_kind=PinKind.CONNECTION)
+    return Capability("bitrix24", ResourceKind.CRM, "crm_read", pin_kind=PinKind.CONNECTION, task_ports=_CRM)
 
 
 CAPABILITIES = MappingProxyType(
@@ -62,15 +101,23 @@ CAPABILITIES = MappingProxyType(
         "external_task.transition.v1": Capability(
             "bitrix24", ResourceKind.CRM, None, direction=Direction.WRITE, pin_kind=PinKind.CONNECTION
         ),
-        "mailru_mail.headers.read": Capability("mailru_mail", ResourceKind.MAIL_FOLDER, "imap_sync", "app_password"),
-        "yandex_mail.headers.read": Capability("yandex_mail", ResourceKind.MAIL_FOLDER, "imap_sync", "app_password"),
-        "gmail.headers.read": Capability("gmail", ResourceKind.MAIL_FOLDER, "imap_sync", "app_password"),
-        "custom_mail.headers.read": Capability("custom_mail", ResourceKind.MAIL_FOLDER, "imap_sync", "app_password"),
+        "mailru_mail.headers.read": Capability(
+            "mailru_mail", ResourceKind.MAIL_FOLDER, "imap_sync", "app_password", task_ports=_MAIL
+        ),
+        "yandex_mail.headers.read": Capability(
+            "yandex_mail", ResourceKind.MAIL_FOLDER, "imap_sync", "app_password", task_ports=_MAIL
+        ),
+        "gmail.headers.read": Capability(
+            "gmail", ResourceKind.MAIL_FOLDER, "imap_sync", "app_password", task_ports=_MAIL
+        ),
+        "custom_mail.headers.read": Capability(
+            "custom_mail", ResourceKind.MAIL_FOLDER, "imap_sync", "app_password", task_ports=_MAIL
+        ),
         "yandex_disk.folders.list": Capability(
-            "yandex_disk", ResourceKind.DISK_FOLDER, "list_owned_folder", "oauth_token"
+            "yandex_disk", ResourceKind.DISK_FOLDER, "list_owned_folder", "oauth_token", task_ports=_DISK
         ),
         "mailru_cloud.folders.list": Capability(
-            "mailru_cloud", ResourceKind.DISK_FOLDER, "list_owned_folder", "webdav_password"
+            "mailru_cloud", ResourceKind.DISK_FOLDER, "list_owned_folder", "webdav_password", task_ports=_DISK
         ),
         "local_gateway.search": Capability(
             "local_gateway", ResourceKind.PAIRED_ROOT, "connector_gateway", pin_kind=PinKind.PATH_ONLY
@@ -81,6 +128,7 @@ CAPABILITIES = MappingProxyType(
             "social_collection",
             installation_keys=("VK_SERVICE_KEY",),
             pin_kind=PinKind.VK_CREDENTIAL,
+            task_ports=_SOCIAL,
             platform_type=PlatformType.VK,
             dynamic_social_scope=True,
             capability="connector.vk.read",
@@ -91,6 +139,7 @@ CAPABILITIES = MappingProxyType(
             "social_collection",
             installation_keys=("VK_SERVICE_KEY",),
             pin_kind=PinKind.VK_CREDENTIAL,
+            task_ports=_SOCIAL,
             platform_type=PlatformType.VK,
             dynamic_social_scope=False,
             capability="connector.vk.search",
@@ -101,6 +150,7 @@ CAPABILITIES = MappingProxyType(
             "social_collection",
             "session",
             pin_kind=PinKind.GRANT,
+            task_ports=_SOCIAL,
             platform_type=PlatformType.TELEGRAM,
             dynamic_social_scope=True,
             capability="connector.telegram.read",
@@ -147,6 +197,16 @@ def connector_product_capabilities(platform: str) -> tuple[str, ...]:
     return tuple(seen)
 
 
+def task_source_ports(kind: TaskKind, direction: Direction = Direction.READ):
+    """Declared ports, not account discovery, execution grants, or a second registry."""
+    return tuple(
+        (key, capability, port.operation)
+        for key, capability in CAPABILITIES.items()
+        for port in capability.task_ports
+        if port.kind == kind and capability.supports(port.operation, capability.kind, direction, task_kind=kind)
+    )
+
+
 def dynamic_social_capabilities():
     """Capabilities supported by the legacy all-authorized social plan."""
     return {
@@ -156,6 +216,5 @@ def dynamic_social_capabilities():
         and capability.pin_kind in {PinKind.VK_CREDENTIAL, PinKind.GRANT}
         and capability.kind == ResourceKind.SOCIAL_SOURCE
         and capability.platform_type is not None
-        and capability.handler is not None
-        and capability.direction == Direction.READ
+        and capability.supports("social.collect", ResourceKind.SOCIAL_SOURCE, Direction.READ, task_kind=TaskKind.SOCIAL)
     }

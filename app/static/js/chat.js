@@ -784,7 +784,9 @@ function chatApp() {
                 return typeof ask === 'function' ? ask({ title, message, label }) : false;
             },
             async requestConfirmation(kind, id = null) {
-                if (this.pending) return;
+                if (this.pending || this.conversationLoading || this.conversation?.available === false) return;
+                const conversation = this.conversationParam();
+                const generation = this.conversationRequest;
                 const texts = {
                     clear: {
                         title: 'Очистить историю диалога?',
@@ -797,9 +799,18 @@ function chatApp() {
                         label: 'Удалить',
                     },
                 }[kind];
-                if (!texts || !await this.confirmViaDialog(texts)) return;
-                if (kind === 'clear') this.clearHistory();
-                else this.deleteMessage(id);
+                if (!texts) return;
+                if (typeof globalThis.uiConfirm !== 'function') {
+                    this.notice = 'Не удалось открыть подтверждение. Обновите страницу и повторите попытку.';
+                    return;
+                }
+                if (await this.confirmViaDialog(texts) !== true) return;
+                if (generation !== this.conversationRequest || conversation !== this.conversationParam()
+                    || this.pending || this.conversationLoading || this.conversation?.available === false) return;
+                if (kind === 'clear') return this.clearHistory();
+                if (kind === 'delete' && Number.isSafeInteger(id) && this.messages.some(m => m.id === id)) {
+                    return this.deleteMessage(id);
+                }
             },
             isLast(message) { return this.messages.at(-1)?.id === message.id },
             thinkingLabel() {
@@ -1314,6 +1325,12 @@ ${text}`
 
             scrollToBottom() {
                 const scroller = this.scrollContainer();
+                // The embedded composer is outside the scrolling transcript. Calling
+                // scrollIntoView on it would move the entire task page instead.
+                if (this.isEmbedded && this.$refs.messages) {
+                    this.$refs.messages.scrollTop = this.$refs.messages.scrollHeight;
+                    return;
+                }
                 const target = this.$refs.form || this.$refs.end;
                 if (target && target.scrollIntoView) {
                     target.scrollIntoView({ behavior: "smooth", block: "end" });

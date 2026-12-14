@@ -2,7 +2,7 @@
 
 import httpx
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 
 from app.agent.toolset import tasks, work_tasks
 from app.api.v1.endpoints import tasks as schedules
@@ -10,10 +10,12 @@ from app.api.v2 import tasks as cards
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.core.permissions import permission_scope
+from app.core.permissions import get_current_user, permission_scope
+from app.core.tenant_context import current_tenant_id
 from app.models import AgentTask
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.legacy_migration import compatibility_writer
+from app.services.user.auth import get_authenticated_user
 from app.web import task_routes, task_surface
 from scripts.rehearse_task_fence import _check_target
 
@@ -28,6 +30,17 @@ async def test_colliding_agent_links_require_visible_alias(workspace):
     async with async_session_maker() as db:
         await _check_target(db)
     app = FastAPI()
+
+    # Supply authenticated identity only. Keep route grants and DB membership checks.
+    @app.middleware("http")
+    async def scoped_identity(request, call_next):
+        request.state.api_user = get_current_user()
+        request.state.tenant_id = current_tenant_id()
+        return await call_next(request)
+
+    app.dependency_overrides[get_authenticated_user] = get_current_user
+    app.include_router(schedules.router, prefix="/api/v1/tasks")
+    app.include_router(cards.router, prefix="/api/v2")
     app.include_router(task_surface.router, prefix="/web")
     app.include_router(task_routes.router, prefix="/web")
     with workspace.scope():
@@ -50,31 +63,33 @@ async def test_colliding_agent_links_require_visible_alias(workspace):
             mirror = await compatibility_writer.agent(db, mapped, owner_user_id=workspace.user.id)
 
         assert mirror.id not in (native.id, unmapped.id)
-        page = await schedules.list_tasks(limit=1, offset=1, _user=workspace.user)
-        assert [row.id for row in page] == [orphan.id]
         legacy = await tasks.task_list()
         assert [row["id"] for row in legacy] == [mapped.id, orphan.id]
         url = legacy[0]["task_url"]
         assert url == f"/web/tasks/legacy/agent/{mapped.id}"
         assert (await tasks.task_get(mapped.id))["task_url"] == url
-        assert (await schedules.get_task_result(mapped.id, job_id=None, limit=1, _user=workspace.user))[
-            "task_url"
-        ] == url
-        assert (await cards.resolve_legacy("agent", mapped.id))["task"].id == mirror.id
         assert (await work_tasks.work_task_resolve_legacy("agent", mapped.id))["task"]["id"] == mirror.id
 
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            page = await client.get("/api/v1/tasks?limit=1&offset=1")
+            assert [row["id"] for row in page.json()] == [orphan.id]
+            result = await client.get(f"/api/v1/tasks/{mapped.id}/result")
+            assert result.json()["task_url"] == url
+            alias = await client.get(f"/api/v2/tasks/legacy/agent/{mapped.id}")
+            assert alias.json()["task"]["id"] == mirror.id
             response = await client.get(url)
             assert response.status_code == 302 and response.headers["location"] == f"/web/tasks/{mirror.id}"
             assert "no-store" in response.headers["cache-control"]
+
+            embedded = await client.get(url + "?embedded=1&edit=1")
+            assert embedded.headers["location"] == f"/web/tasks/{mirror.id}?embedded=1"
 
             async def unavailable(row):
                 response = await client.get(row["task_url"])
                 assert response.status_code == 303 and response.headers["location"] == "/web/tasks"
                 assert "no-store" in response.headers["cache-control"]
-                with pytest.raises(HTTPException) as error:
-                    await cards.resolve_legacy("agent", row["id"])
-                assert error.value.status_code == 404
+                alias = await client.get(f"/api/v2/tasks/legacy/agent/{row['id']}")
+                assert alias.status_code == 404
                 assert (await work_tasks.work_task_resolve_legacy("agent", row["id"]))[
                     "code"
                 ] == "work_task_unavailable"
@@ -83,4 +98,5 @@ async def test_colliding_agent_links_require_visible_alias(workspace):
             with workspace.scope(1):
                 await unavailable(legacy[0])
             with permission_scope(workspace.other_user, member_grants=workspace_grants("viewer")):
+                assert (await client.get("/api/v1/tasks")).status_code == 403
                 await unavailable(legacy[0])

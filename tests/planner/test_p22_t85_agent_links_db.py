@@ -1,5 +1,7 @@
 """Compare legacy entry points against canonical resolution on colliding IDs."""
 
+from datetime import datetime, timezone
+
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -12,7 +14,7 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, permission_scope
 from app.core.tenant_context import current_tenant_id
-from app.models import AgentTask
+from app.models import AgentTask, Job
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.legacy_migration import compatibility_writer
 from app.services.user.auth import get_authenticated_user
@@ -124,6 +126,16 @@ async def test_mutations_and_results_stay_in_the_reviewed_namespace(workspace):
             db.add(schedule)
             await db.flush()
             mirror = await compatibility_writer.agent(db, schedule, owner_user_id=workspace.user.id)
+            job = Job(
+                tenant_id=schedule.tenant_id,
+                agent_task_id=schedule.id,
+                job_type="collect",
+                status="done",
+                run_at=datetime.now(timezone.utc),
+                result={"collected": 3},
+            )
+            db.add(job)
+            await db.flush()
 
         assert mirror.id != card.id
         old = f"/api/v1/tasks/{schedule.id}"
@@ -136,10 +148,16 @@ async def test_mutations_and_results_stay_in_the_reviewed_namespace(workspace):
             assert not (await AgentTask.objects.get(id=schedule.id)).is_active
             assert (await client.patch(old + "/pause?resume=true")).status_code == 200
             assert (await AgentTask.objects.get(id=schedule.id)).is_active
+            projected = await work_tasks.work_task_get(mirror.id)
+            refusal = await work_tasks.work_task_pause(mirror.id, projected["version"], "Legacy schedule")
+            assert refusal["code"] == "work_task_stale"
+            assert (await AgentTask.objects.get(id=schedule.id)).is_active
             assert (await tasks.task_pause(name))["status"] == "paused"
             assert not (await AgentTask.objects.get(id=schedule.id)).is_active
             assert (await task_service.get(card.id)).version == card.version
             result = await tasks.task_result(schedule.id)
+            assert result["job_id"] == job.id and result["job_status"] == "done"
+            assert (await tasks.task_result(schedule.id, job_id=job.id)) == result
             assert result["task_url"] == f"/web/tasks/legacy/agent/{schedule.id}"
             assert (await client.get(old + "/result")).json() == result
             with workspace.scope(1):
@@ -151,7 +169,7 @@ async def test_mutations_and_results_stay_in_the_reviewed_namespace(workspace):
             response = await client.post(new + "/pause", json=pause)
             assert response.status_code == 200 and response.json()["version"] == card.version + 1
             assert (await client.post(new + "/pause", json=pause)).status_code == 409
-            assert "error" in await work_tasks.work_task_pause(card.id, card.version, "Stale")
+            assert (await work_tasks.work_task_pause(card.id, card.version, "Stale"))["code"] == "work_task_stale"
             stale = {"scope": "occurrence", "confirmation": preview["confirmation"]}
             assert (await client.post(new + "/delete", json=stale)).status_code == 409
             refreshed = await client.post(new + "/delete/preview", json={"scope": "occurrence"})

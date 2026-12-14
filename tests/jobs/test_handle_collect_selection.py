@@ -67,6 +67,9 @@ def env(monkeypatch):
     )
     task = SimpleNamespace(id=5, payload={}, tenant_id=1, agent_scenario=None, trigger_config=None)
 
+    # This fixture tests selection without SQL. The entitlement suite exercises
+    # refusals and the ordering of admission relative to provider calls.
+    monkeypatch.setattr("app.models.managers.entitlement_manager.EntitlementManager.admit_execution", AsyncMock())
     monkeypatch.setattr(module, "_load_task", AsyncMock(return_value=task))
     monkeypatch.setattr(module, "_resolve_sources", AsyncMock(return_value=[source]))
     # `ContentCollector()` внутри обработчика — тот же двойник.

@@ -227,3 +227,90 @@ async def test_explicit_multiselect_draft_reopen_and_no_empty_default(monkeypatc
             await task_editor.mail_plan(object(), (1, 7, "owner"), {"mail_connection_ids": raw})
     with pytest.raises(ValueError, match="mail_connection_required"):
         await task_editor.mail_plan(object(), (1, 7, "owner"), FormData([("task_type", "mail")]))
+
+
+@pytest.mark.asyncio
+async def test_runtime_bounded_rows_rechecks_grant_and_never_uses_unrelated_chat(monkeypatch):
+    from app.models.managers import unified_message_manager
+    from app.services.execution_plan_contracts import Step
+
+    monkeypatch.setattr(unified_message_manager, "require_message_permission", lambda action: 1)
+    row = connection()
+    step = Step(
+        name="read",
+        operation="messages.read_connected",
+        account_scope="selected",
+        connection_ids=(row.id,),
+        max_items=1,
+    )
+    session = SimpleNamespace(scalars=AsyncMock(return_value=[row]))
+    accounts = await correspondence.account_scope(session, 1, 7, step)
+    snapshot = {"correspondence_accounts": {"read": accounts}}
+    stored = SimpleNamespace(admitted_inputs_encrypted=encrypt_pii(json.dumps(snapshot)))
+    context = SimpleNamespace(
+        tenant_id=1, principal_id=7, run_id=1, effective_at=END, plan=SimpleNamespace(dry_run=False)
+    )
+    session.scalar = AsyncMock(side_effect=[stored, row, stored, row])
+    session.scalars = AsyncMock(
+        return_value=[SimpleNamespace(id=n, connection_id=row.id, thread_id=10) for n in (2, 1)]
+    )
+    output = await correspondence.read_connected(session, context, step, {}, ())
+    assert output.output == [[row.id, 2, 10]] and output.coverage[0]["history_progress"] == "partial"
+    sql = session.scalars.await_args.args[0].compile()
+    assert "tg-history:-1234:" in sql.params.values()
+    row.config["history_intake"]["grant_id"] = str(uuid4())
+    denied = await correspondence.read_connected(session, context, step, {}, ())
+    assert not denied.output and denied.coverage[0]["status"] == "unavailable" and session.scalars.await_count == 1
+    session.scalars = AsyncMock(return_value=[row])
+    assert await correspondence.permitted_accounts(session, snapshot, 1, 7) == set()
+
+
+def test_folder_scope_cannot_widen_policy_or_switch_account():
+    row = connection(mail=True)
+    row.config["history_intake"]["folders"] = ["Other"]
+    with pytest.raises(history.HistoryUnavailable):
+        history.history_binding(row)
+    row.config["history_intake"]["folders"] = ["INBOX"]
+    row.config["account_login"] = "other@example.invalid"
+    with pytest.raises(history.HistoryUnavailable):
+        history.history_binding(row)
+
+
+@pytest.mark.parametrize("mail", [True, False])
+def test_revoking_or_reassigning_a_journal_never_restores_legacy_access(mail):
+    row = connection(mail=mail)
+    binding = history.history_binding(row)
+    row.config["history_cursor"] = {"account": binding.account_pin, "binding": binding.digest}
+    consent = row.config.pop("history_intake")
+    with pytest.raises(history.HistoryUnavailable):
+        history.history_binding(row)
+    row.account_key = "new@example.invalid"
+    row.config["history_intake"] = {**consent, "account_key": row.account_key}
+    with pytest.raises(history.HistoryUnavailable):
+        history.history_binding(row)
+
+
+def test_mail_picker_only_renders_eligible_accounts_and_keeps_multiselect():
+    from app.web.deps import templates
+
+    env = templates.env
+    raw = env.loader.get_source(env, "web/_task_editor_automation.html")[0]
+    start = raw.index('<section data-task-step="mail"')
+    panel = raw[start : raw.index("</section>", start)]
+    html = env.from_string(panel).render(
+        current_scenario_id="",
+        task_type="mail",
+        step_header=lambda *_: "",
+        back_step=lambda *_: "",
+        values={"mail_connection_ids": ["2", "3"]},
+        automation={
+            "connections": [
+                {"id": cid, "is_correspondence": cid != 4, "label": f"user-{cid}", "account_key": f"synthetic-{cid}"}
+                for cid in range(1, 5)
+            ]
+        },
+    )
+    assert html.count('name="mail_connection_ids"') == 3
+    assert "synthetic-4" not in html and 'value="1" checked' not in html
+    assert 'value="2" checked' in html and 'value="3" checked' in html
+    assert html.count('class="sc-choice-circle"') == 3

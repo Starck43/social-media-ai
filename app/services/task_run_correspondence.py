@@ -43,6 +43,8 @@ async def account_scope(session, tenant_id, principal_id, step):
         ),
     )
     if step.account_scope == "selected":
+        if len(step.connection_ids) > 100:
+            raise ExecutionPlanError("invalid_account_scope")
         query = query.where(WorkspaceConnection.id.in_(step.connection_ids))
     rows = await session.scalars(query.order_by(WorkspaceConnection.id).execution_options(populate_existing=True))
     accounts = []
@@ -256,15 +258,13 @@ async def read_connected(session, context, step, inputs, resources):
         start_at = datetime.combine(start, time.min, tzinfo=timezone.utc)
         end_at = min(end_at, datetime.combine(end, time.max, tzinfo=timezone.utc))
     for saved in accounts:
-        connection = await session.scalar(
-            select(WorkspaceConnection)
-            .where(
-                WorkspaceConnection.id == saved["id"],
-                *eligible_connection(context.tenant_id, context.principal_id),
-            )
-            .with_for_update()
-            .execution_options(populate_existing=True)
+        lookup = select(WorkspaceConnection).where(
+            WorkspaceConnection.id == saved["id"],
+            *eligible_connection(context.tenant_id, context.principal_id),
         )
+        if saved.get("history_pin"):
+            lookup = lookup.with_for_update()
+        connection = await session.scalar(lookup.execution_options(populate_existing=True))
         if (
             connection is None
             or connection.state != "verified"
@@ -353,25 +353,39 @@ async def read_connected(session, context, step, inputs, resources):
             query = query.where(UnifiedMessage.channel == "vk")
         if start_at is not None:
             query = query.where(UnifiedMessage.sent_at >= start_at)
-        # Read all pages in the admitted window. The worker checkpoint size is
-        # an explicit bounded failure, never a silently truncated source list.
-        last_id = 0
-        count = 0
-        while True:
-            rows = list(
+        # A journal is a bounded latest-metadata view, independent of its persistent fetch cursor.
+        # Legacy metadata reads retain their original all-pages contract.
+        if binding:
+            limit = parameters.max_items or 1000
+            latest = list(
                 await session.scalars(
-                    query.where(UnifiedMessage.id > last_id)
-                    .order_by(UnifiedMessage.id)
-                    .limit(parameters.max_items or 100)
+                    query.order_by(UnifiedMessage.sent_at.desc(), UnifiedMessage.id.desc()).limit(limit + 1)
                 )
             )
-            if not rows:
-                break
-            output.extend([[row.connection_id, row.id, row.thread_id] for row in rows])
+            if len(latest) > limit:
+                refresh = "partial"
+            count = min(limit, len(latest))
+            output.extend([[row.connection_id, row.id, row.thread_id] for row in reversed(latest[:limit])])
             if len(json.dumps(output).encode()) > MAX_CHECKPOINT_BYTES:
                 raise TaskRunStopped("task_checkpoint_limit")
-            count += len(rows)
-            last_id = rows[-1].id
+        else:
+            count = 0
+            last_id = 0
+            while True:
+                rows = list(
+                    await session.scalars(
+                        query.where(UnifiedMessage.id > last_id)
+                        .order_by(UnifiedMessage.id)
+                        .limit(parameters.max_items or 100)
+                    )
+                )
+                if not rows:
+                    break
+                output.extend([[row.connection_id, row.id, row.thread_id] for row in rows])
+                if len(json.dumps(output).encode()) > MAX_CHECKPOINT_BYTES:
+                    raise TaskRunStopped("task_checkpoint_limit")
+                count += len(rows)
+                last_id = rows[-1].id
         coverage.append(
             {
                 "connection_id": connection.id,

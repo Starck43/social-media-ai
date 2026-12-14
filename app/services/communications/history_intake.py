@@ -54,7 +54,12 @@ class HistoryBinding:
 def history_binding(row) -> HistoryBinding | None:
     """A server-owned consent record, never inferred from provider, sender or a task parameter."""
     config = getattr(row, "config", None)
-    if not isinstance(config, dict) or "history_intake" not in config:
+    if not isinstance(config, dict):
+        return None
+    if "history_intake" not in config:
+        if "history_cursor" in config:
+            # Dropping consent must not turn a journal into a legacy all-accounts source.
+            raise HistoryUnavailable()
         return None
     consent = config["history_intake"]
     if (
@@ -72,6 +77,9 @@ def history_binding(row) -> HistoryBinding | None:
         if not isinstance(grant, str) or str(UUID(grant)) != grant:
             raise HistoryUnavailable()
         pin = WorkspaceAccountPin.from_connection(row).digest
+        marker = config.get("history_cursor", {})
+        if not isinstance(marker, dict) or marker.get("account", pin) != pin:
+            raise HistoryUnavailable()
         if row.provider_id == "telegram" and row.auth_method == "bot_token":
             chat = consent.get("chat_id")
             if (
@@ -159,6 +167,9 @@ async def refresh_history(session, row, binding, *, end):
                 )
             except ImapSyncError as exc:
                 raise HistoryUnavailable() from exc
+            # P15 keeps the actual per-folder watermarks in imap_sync_state.
+            row.config = {**row.config, "history_cursor": {"account": binding.account_pin, "binding": binding.digest}}
+            await session.flush()
             return "partial" if any(item["batch_incomplete"] for item in result["folders"]) else "refreshed"
         checkpoint = row.config.get("history_cursor", {})
         if not isinstance(checkpoint, dict):
@@ -193,6 +204,9 @@ async def refresh_history(session, row, binding, *, end):
                 },
                 direction="outbound" if item.outgoing else "inbound",
             )
-        row.config = {**row.config, "history_cursor": {"binding": binding.digest, "after": next_cursor}}
+        row.config = {
+            **row.config,
+            "history_cursor": {"account": binding.account_pin, "binding": binding.digest, "after": next_cursor},
+        }
         await session.flush()
         return "refreshed" if page.complete else "partial"

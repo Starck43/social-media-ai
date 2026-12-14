@@ -448,7 +448,7 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         from app.core.database import async_session_maker
         from app.core.permissions import get_current_user
         from app.core.tenant_context import TenantContextError, current_tenant_id, is_bypass
-        from app.jobs.replay_policy import replay_block_reason
+        from app.jobs.replay_policy import replay_block_reason, require_replay_sources
         from app.jobs.source_activity import SOURCE_JOB_TYPES, source_conflict
         from app.models.collection.source import Source
         from app.models.scheduling.job import Job as JobModel
@@ -516,17 +516,15 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
                         raise ValueError(
                             "У задачи настроено внешнее действие. Проверьте результат и запустите её со страницы задачи."
                         )
-                    existing_sources = set(
-                        (
-                            await session.execute(
-                                select(Source.id).where(Source.tenant_id == tenant_id, Source.id.in_(source_ids))
-                            )
+                    rows = (
+                        await session.execute(
+                            select(Source.id, Source.owner_task_id, Source.is_active)
+                            .where(Source.tenant_id == tenant_id, Source.id.in_(source_ids))
+                            .order_by(Source.id)
+                            .with_for_update(read=True)
                         )
-                        .scalars()
-                        .all()
-                    )
-                    if existing_sources != set(source_ids):
-                        raise ValueError("Источник прошлого запуска больше недоступен в этом пространстве.")
+                    ).all()
+                    require_replay_sources(snapshot, rows, original_task_id=parent.agent_task_id)
                     payload["source_ids"] = list(source_ids)
                     jobs, task_sources, active = await self._source_activity_context(session, tenant_id)
                     if source_conflict(payload, None, jobs, task_sources, active) is not None:

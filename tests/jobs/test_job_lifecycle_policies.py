@@ -10,6 +10,7 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
 
@@ -58,16 +59,18 @@ def test_retention_defaults_and_valid_override():
     assert retention_cutoff(now, "failed", configured) == now - timedelta(hours=72)
 
 
-def test_automatic_delete_sql_is_tenant_terminal_and_review_scoped():
+@pytest.mark.parametrize("has_cursors", [False, True])
+def test_automatic_delete_sql_is_tenant_terminal_and_review_scoped(has_cursors):
     from app.jobs.lifecycle import Job
 
     cutoff = datetime(2026, 10, 18, tzinfo=timezone.utc)
     sql = str(
         select(Job.id)
-        .where(*_retention_delete_criteria(tenant_id=17, status="failed", cutoff=cutoff))
+        .where(*_retention_delete_criteria(tenant_id=17, status="failed", cutoff=cutoff, has_cursors=has_cursors))
         .compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
     ).lower()
     assert "tenant_id" in sql and "finished_at" in sql and "status" in sql
+    assert ("maintenance_schedules" in sql) is has_cursors
     assert "outcome unconfirmed" in sql
     assert "partial_delivery_requires_review" in sql
     assert "digest_run_in_progress_requires_review" in sql
@@ -266,3 +269,17 @@ def test_web_prune_payload_roundtrip_and_history_clear_guards():
     assert "needs_review" in sql and "review_required" in sql
     assert "partial_delivery_requires_review" in sql
     assert "digest_run_in_progress_requires_review" in sql
+
+
+def test_generated_source_replay_needs_original_persisted_task():
+    job = _job()
+    frozen = job.payload["_effective_snapshot"]
+    frozen.update(task_id=3, generated_source_ids=[4])
+    assert can_replay(job)
+    for malformed in ([4, 4], [9], None, ["4"]):
+        frozen["generated_source_ids"] = malformed
+        assert not can_replay(job)
+    frozen["generated_source_ids"] = [4]
+    job.agent_task_id = None
+    job.payload["retry_of_task_id"] = 3
+    assert not can_replay(job)

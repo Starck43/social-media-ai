@@ -63,10 +63,14 @@ def env(monkeypatch):
         # The fields the run's evidence step reads to classify the lane a
         # source reports under: a group wall reports the wall lane.
         source_type=SourceType.GROUP,
+        platform_id=1,
         platform=SimpleNamespace(platform_type="vk"),
     )
     task = SimpleNamespace(id=5, payload={}, tenant_id=1, agent_scenario=None, trigger_config=None)
 
+    # This fixture tests selection without SQL. The entitlement suite exercises
+    # refusals and the ordering of admission relative to provider calls.
+    monkeypatch.setattr("app.models.managers.entitlement_manager.EntitlementManager.admit_execution", AsyncMock())
     monkeypatch.setattr(module, "_load_task", AsyncMock(return_value=task))
     monkeypatch.setattr(module, "_resolve_sources", AsyncMock(return_value=[source]))
     # `ContentCollector()` внутри обработчика — тот же двойник.

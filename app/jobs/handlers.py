@@ -208,6 +208,44 @@ async def _load_task(task_id: int | None):
     return None
 
 
+async def _replay_lane_owner(payload, snapshot):
+    """Only a live replay of the original persisted job can still use its private lanes."""
+    from sqlalchemy import select
+
+    from app.core.database import async_session_maker
+    from app.core.tenant_context import current_tenant_id, is_bypass
+    from app.jobs.progress import current_claim
+    from app.models import Job
+    from app.models.managers.job_manager import JobManager
+
+    claim = current_claim()
+    parent_id = payload["retry_of_job_id"]
+    if (
+        claim is None
+        or is_bypass()
+        or claim.tenant_id != current_tenant_id()
+        or claim.agent_task_id is not None
+        or claim.job_type not in {"collect", "analyze"}
+        or type(parent_id) is not int
+        or parent_id <= 0
+    ):
+        return None
+    async with async_session_maker() as db:
+        child = await db.scalar(select(Job).where(Job.status == "running", *JobManager._claim_predicates(Job, claim)))
+        if (
+            child is None
+            or child.payload.get("retry_of_job_id") != parent_id
+            or child.payload.get("_effective_snapshot") != snapshot
+        ):
+            return None
+        parent = await db.scalar(
+            select(Job).filter_by(id=parent_id, tenant_id=claim.tenant_id, job_type=claim.job_type)
+        )
+        if parent is None or parent.payload.get("_effective_snapshot") != snapshot:
+            return None
+        return parent.agent_task_id
+
+
 async def _resolve_sources(
     task,
     payload: dict[str, Any] | None = None,
@@ -275,6 +313,32 @@ async def _resolve_sources(
         # another task's "all active sources" shortcut (or a taskless run).
         return list(await Source.objects.filter(is_active=True, owner_task_id__isnull=True).select_related("platform"))
 
+    if payload and "retry_of_job_id" in payload:
+        from app.jobs.replay_policy import require_replay_sources
+
+        snapshot = _effective_replay_snapshot(payload)
+        if snapshot is None:
+            raise ValueError("invalid_source_replay")
+        frozen = snapshot["task_payload"]
+        ids = frozen["source_ids"]
+        if payload.get("source_ids") != ids:
+            raise ValueError("invalid_source_replay")
+        rows = list(await Source.objects.filter(id__in=ids).select_related("platform"))
+        owner = await _replay_lane_owner(payload, snapshot) if snapshot.get("generated_source_ids") else None
+        require_replay_sources(snapshot, rows, original_task_id=owner)
+        plan = frozen.get("task_plan")
+        if isinstance(plan, dict) and plan.get("source_scope") in {"selected", "discovery", "all"}:
+            platforms = _task_plan_platforms(plan)
+            if not platforms or any(not _source_in_task_platform_scope(row, platforms) for row in rows):
+                raise ValueError("invalid_source_replay")
+            if plan["source_scope"] == "selected":
+                selected = plan.get("source_ids")
+                if not isinstance(selected, list) or any(
+                    type(value) is not int or value not in ids for value in selected
+                ):
+                    raise ValueError("invalid_source_replay")
+        return rows
+
     source_ids = (payload or {}).get("source_ids") or []
     plan = (payload or {}).get("task_plan")
     scope = plan.get("source_scope") if isinstance(plan, dict) else None
@@ -282,9 +346,7 @@ async def _resolve_sources(
         platforms = _task_plan_platforms(plan)
         if platforms is None:
             return []
-        # A detached replay has no task relationship to re-resolve. Its source
-        # IDs were captured by admission; do not widen them using today's task
-        # links, generated lanes, or workspace sources.
+        # Direct taskless plans can add sources discovered during this run.
         allowed_ids = {value for value in source_ids if type(value) is int and value > 0}
         if scope == "selected":
             selected = plan.get("source_ids")

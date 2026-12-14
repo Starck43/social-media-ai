@@ -453,3 +453,61 @@ async def test_mixed_workspace_rollout_preserves_held_receipts_and_restores_auth
         for task in sources.values():
             assert not (await _inspect(tenant, task))["enabled"]
         assert await receipts() == before
+
+
+async def test_read_only_schedule_review(drill, workspace):
+    import json
+
+    from app.jobs.recovery_policy import OUTCOME_UNCONFIRMED_PREFIX
+    from scripts.inspect_legacy_tasks import schedule_review
+
+    tenant, foreign = [t.id for t in workspace.tenants]
+    with workspace.scope():
+        await _seed(foreign, "hourly-learn")
+        held = await _seed(tenant, "calendar-sync")
+        active = await _seed(tenant, "hourly-learn")
+        moved = await _seed(tenant)
+        await _move(tenant, moved)
+        await _seed(tenant, "weekly-reflect")
+        await _seed(tenant, "comms-email-sync", payload={"private": "do-not-export"})
+        await _seed(tenant, "hourly-collect", is_active=False)
+        await _seed(tenant, "daily-analyze")
+        async with async_session_maker() as db, db.begin():
+            for task, status, error in (
+                (held, "failed", OUTCOME_UNCONFIRMED_PREFIX + "do-not-export"),
+                (held, "failed", "confirmed"),
+                (active, "pending", None),
+            ):
+                db.add(
+                    Job(
+                        tenant_id=tenant,
+                        agent_task_id=task,
+                        job_type=DEFAULT_TASKS["calendar-sync" if task == held else "hourly-learn"][1],
+                        run_at=NOW,
+                        status=status,
+                        error=error,
+                    )
+                )
+        before = await _inspect(tenant, held)
+        with pytest.raises(ValueError, match="scope"):
+            await schedule_review(foreign)
+        report = await schedule_review(tenant)
+        assert report == await schedule_review(tenant)
+        assert await _inspect(tenant, held) == before
+        assert "watermark" not in json.dumps(report) and "do-not-export" not in json.dumps(report)
+        assert report["missing"] == sorted(
+            {"comms-outbox-dispatch", "planner-reminders-dispatch", "document-approvals-expire"}
+        )
+        rows = {r["name"]: r for r in report["schedules"]}
+        assert rows["calendar-sync"]["unconfirmed"] == 1
+        assert rows["hourly-learn"]["unconfirmed"] == 0
+        assert {k: v["decision"] for k, v in rows.items()} == {
+            "calendar-sync": "hold_unconfirmed",
+            "hourly-learn": "hold_in_flight",
+            "weekly-reflect": "review_transfer",
+            "planner-events-daily": "maintenance",
+            "comms-email-sync": "hold_mismatch",
+            "daily-analyze": "review_park",
+            "hourly-collect": "keep_paused",
+        }
+        await _move(tenant, moved, rollback=True)

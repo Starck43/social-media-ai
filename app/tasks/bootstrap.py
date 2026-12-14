@@ -1,19 +1,14 @@
-"""Bootstrap: create default agent tasks (idempotent).
+"""Provision missing workspace defaults at runtime startup, preserving existing owners."""
 
-Agent tasks are tenant-owned, so defaults exist per workspace: the bootstrap
-tenant gets them at startup, and every newly onboarded tenant gets its own set
-(right after the invite is redeemed).
-"""
+from sqlalchemy import select
 
-import logging
-
+from app.core.database import async_session_maker
 from app.core.permissions import service_permission_scope
-from app.core.tenant_context import tenant_scope
-from app.models import AgentTask
+from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
+from app.models import AgentTask, Tenant
 from app.models.managers.agent_task_manager import AgentTaskManager
+from app.models.scheduling.agent_task import MaintenanceSchedule
 from app.tasks.cron import next_run_at, resolve_tz
-
-logger = logging.getLogger(__name__)
 
 tasks = AgentTaskManager()
 
@@ -42,39 +37,62 @@ async def ensure_default_tasks(tenant_id: int) -> int:
 
     Must be called inside `tenant_scope(tenant_id)`.
     """
-    from app.models import Tenant
+    from app.tasks.maintenance import check_guards, definition_hash, has_maintenance_schedules
 
-    # The workspace zone, not the global default: a default task scheduled in the
-    # wrong zone would fire hours off for every non-default workspace, and the
-    # runner would then keep re-advancing it in the global zone.
-    tenant = await Tenant.objects.get(id=tenant_id)
-    tz = resolve_tz(tenant)
-    created = 0
-    for name, (cron_expr, job_type, payload) in DEFAULT_TASKS.items():
-        existing = await AgentTask.objects.get(name=name)
-        if existing:
-            continue
-        if not tasks.validate_cron(cron_expr):
-            logger.error(f"Default task {name!r}: invalid cron {cron_expr!r}")
-            continue
-        with service_permission_scope("agenttask", "create"):
-            await tasks.create(
-                name=name,
-                cron_expr=cron_expr,
-                job_type=job_type,
-                payload=payload,
-                is_active=True,
-                next_run_at=next_run_at(cron_expr, tz),
+    if type(tenant_id) is not int or tenant_id <= 0 or current_tenant_id() != tenant_id or is_bypass():
+        raise PermissionError("Default schedules require the owning workspace")
+    async with async_session_maker() as db, db.begin():
+        workspace = await db.scalar(select(Tenant).where(Tenant.id == tenant_id).with_for_update(key_share=True))
+        if workspace is None or not workspace.is_active:
+            return 0
+        existing = await db.scalars(
+            select(AgentTask.name).where(AgentTask.tenant_id == tenant_id, AgentTask.name.in_(tuple(DEFAULT_TASKS)))
+        )
+        missing = DEFAULT_TASKS.keys() - set(existing)
+        if not missing:
+            return 0
+
+        maintenance = await has_maintenance_schedules(db)
+        if maintenance:
+            await check_guards(db)
+            orphan = await db.scalar(
+                select(MaintenanceSchedule.legacy_id).where(
+                    MaintenanceSchedule.tenant_id == tenant_id, MaintenanceSchedule.name.in_(missing)
+                )
             )
-        created += 1
-        logger.info(f"Created default task {name!r} ({cron_expr}, {job_type})")
-    return created
+            if orphan is not None:
+                raise RuntimeError("Maintenance cursor missing its identity alias")
+        tz = resolve_tz(workspace)
+        for name, (cron_expr, job_type, payload) in DEFAULT_TASKS.items():
+            if name not in missing:
+                continue
+            due = next_run_at(cron_expr, tz)
+            with service_permission_scope("agenttask", "create"):
+                alias = await tasks.create(
+                    session=db,
+                    name=name,
+                    cron_expr=cron_expr,
+                    job_type=job_type,
+                    payload=payload,
+                    is_active=not maintenance,
+                    next_run_at=None if maintenance else due,
+                )
+            if maintenance:
+                db.add(
+                    MaintenanceSchedule(
+                        tenant_id=tenant_id,
+                        legacy_id=alias.id,
+                        name=name,
+                        definition_hash=definition_hash(name),
+                        enabled=True,
+                        next_run_at=due,
+                    )
+                )
+        return len(missing)
 
 
 async def ensure_all_default_tasks() -> dict[str, int]:
     """Run the bootstrap for every active workspace (startup path)."""
-    from app.models import Tenant
-
     result: dict[str, int] = {}
     for tenant in await Tenant.objects.filter(is_active=True):
         with tenant_scope(tenant.id):

@@ -632,3 +632,30 @@ async def test_empty_polls_expire_but_latest_receipt_protects_next_tick(drill, w
             assert await db.get(Job, ids[1]) is not None
         assert await cleanup_terminal_job_history(tenant_id=tenant, now=finished + timedelta(days=2)) == 1
         assert (await tick_maintenance(tenant, NOW + timedelta(days=3), ZONE))["enqueued"] == 1
+
+
+async def test_new_defaults_have_one_maintenance_owner_under_concurrent_startup(drill, workspace):
+    from app.models.scheduling.agent_task import MaintenanceSchedule
+    from app.tasks.maintenance import SYSTEM_NAMES, definition_hash, tick_maintenance
+
+    tenant, foreign = [t.id for t in workspace.tenants]
+    with workspace.scope():
+        with pytest.raises(PermissionError):
+            await ensure_default_tasks(foreign)
+        created = await asyncio.gather(ensure_default_tasks(tenant), ensure_default_tasks(tenant))
+        assert sorted(created) == [0, len(SYSTEM_NAMES)]
+        async with async_session_maker() as db:
+            aliases = (await db.scalars(select(AgentTask).where(AgentTask.tenant_id == tenant))).all()
+            cursors = (
+                await db.scalars(select(MaintenanceSchedule).where(MaintenanceSchedule.tenant_id == tenant))
+            ).all()
+            assert len(aliases) == len(cursors) == len(SYSTEM_NAMES)
+            assert all(not a.is_active and a.next_run_at is None for a in aliases)
+            assert {(a.id, a.name) for a in aliases} == {(c.legacy_id, c.name) for c in cursors}
+            assert {c.name for c in cursors} == SYSTEM_NAMES
+            assert all(c.enabled and c.definition_hash == definition_hash(c.name) for c in cursors)
+            due = max(c.next_run_at for c in cursors)
+        assert (await tick_tenant(tenant, due, ZONE))["enqueued"] == 0
+        assert (await tick_maintenance(tenant, due, ZONE))["enqueued"] == len(SYSTEM_NAMES)
+        assert (await tick_maintenance(tenant, due, ZONE))["enqueued"] == 0
+        assert await ensure_default_tasks(tenant) == 0

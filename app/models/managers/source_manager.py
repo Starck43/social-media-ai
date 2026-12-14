@@ -72,6 +72,15 @@ class SourceManager(BaseManager["Source"]):
     async def create(self, *args: Any, session: AsyncSession | None = None, **kwargs: Any) -> "Source":
         if type(kwargs.get("params")) is dict and "telegram_authorization" in kwargs["params"]:
             raise PermissionError("telegram_source_picker_required")
+        if kwargs.get("owner_task_id") is not None:
+            from .agent_task_manager import AgentTaskManager
+
+            async with self._get_owned_session(session) as db:
+                stamped = await self._apply_tenant(db, dict(kwargs))
+                owner = await AgentTaskManager().lock_source_target(db, stamped["owner_task_id"])
+                if owner is None or owner.tenant_id != stamped["tenant_id"]:
+                    raise ValueError("Source owner is unavailable in this workspace")
+                return await super().create(*args, session=db, **stamped)
         if session is not None:
             return await super().create(*args, session=session, **kwargs)
         return await super().create(*args, **kwargs)
@@ -81,6 +90,14 @@ class SourceManager(BaseManager["Source"]):
     async def update_by_id(
         self, instance_id: int, *args: Any, session: AsyncSession | None = None, **kwargs: Any
     ) -> Optional["Source"]:
+        owner = None
+        if kwargs.get("owner_task_id") is not None:
+            from .agent_task_manager import AgentTaskManager
+
+            # Follow admission lock order: workspace, task, then source.
+            owner = await AgentTaskManager().lock_source_target(session, kwargs["owner_task_id"])
+            if owner is None:
+                raise ValueError("Source owner is unavailable in this workspace")
         # Lock the fresh scoped row, not a form's stale JSON copy. The dedicated
         # picker writes in its own stronger account/grant/source transaction.
         row = (
@@ -93,6 +110,8 @@ class SourceManager(BaseManager["Source"]):
         ).scalar_one_or_none()
         if row is None:
             return None
+        if owner is not None and owner.tenant_id != row.tenant_id:
+            raise ValueError("Source owner is unavailable in this workspace")
         _protect_telegram_binding(row, kwargs)
         return await super().update_by_id(instance_id, *args, session=session, **kwargs)
 

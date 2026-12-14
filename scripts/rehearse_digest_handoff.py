@@ -62,7 +62,8 @@ async def _locked(db, sid):
     return sub, alias, cursor
 
 
-async def _reconcile(db, sub, job_id):
+async def _reconcile(db, sub, cursor):
+    job_id = cursor.drill_job
     # A queue success by itself does not prove delivery, even for an old run.
     busy = await db.scalar(select(Job.id).where(Job.agent_task_id == sub.schedule_id, Job.status != "done").limit(1))
     _require(busy is None, "drain_required")
@@ -108,6 +109,28 @@ async def _reconcile(db, sub, job_id):
             .with_for_update()
         )
         _require(job is not None and isinstance(job.result, dict), "missing_job")
+        events = (
+            await db.scalars(
+                select(ActionAuditEvent).filter_by(
+                    tenant_id=sub.tenant_id, job_id=job_id, action="scheduling.task_admit"
+                )
+            )
+        ).all()
+        _require(
+            job.initiated_by_user_id is None
+            and job.task_run_id is None
+            and len(events) == 1
+            and events[0].actor_kind == "scheduler"
+            and events[0].resource_kind == "agent_task"
+            and events[0].resource_id == str(sub.schedule_id)
+            and events[0].outcome == "succeeded",
+            "missing_admission",
+        )
+        zone = resolve_tz(await db.get(Tenant, sub.tenant_id))
+        _require(
+            cursor.drill_due == next_run_at(subscriptions.PRESETS[sub.period], zone, after=job.run_at),
+            "occurrence_mismatch",
+        )
         batch_id = job.result.get("batch_id")
         _require(
             type(batch_id) is int and batch_id in settled and settled[batch_id] == job.result.get("status"),
@@ -125,7 +148,7 @@ async def transfer(sid, *, reverse=False):
         sub, alias, cursor = await _locked(db, sid)
         _require(identity[:2] == (sub.tenant_id, sub.creator_id), "owner_required")
         _require(cursor.drill_fenced is reverse, "wrong_owner")
-        await _reconcile(db, sub, cursor.drill_job)
+        await _reconcile(db, sub, cursor)
         due = cursor.drill_due if reverse else alias.next_run_at
         await db.execute(
             text(
@@ -151,7 +174,7 @@ async def admit(sid, observed_due):
         now = datetime.now(timezone.utc)
         if not cursor.drill_fenced or cursor.drill_due != observed_due or cursor.drill_due > now:
             return None
-        await _reconcile(db, sub, cursor.drill_job)
+        await _reconcile(db, sub, cursor)
         zone = resolve_tz(await db.get(Tenant, sub.tenant_id))
         due = next_run_at(subscriptions.PRESETS[sub.period], zone, after=now)
         job = await JobManager().enqueue(subscriptions.JOB_TYPE, agent_task_id=alias.id, run_at=now, session=db)

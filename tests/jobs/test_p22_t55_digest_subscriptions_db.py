@@ -584,10 +584,12 @@ async def cursor_drill(workspace):
 async def test_cursor_drill_single_admission_and_reverse_after_send(workspace, vk_sources, delivery, cursor_drill):
     import asyncio
 
+    from sqlalchemy import text
     from sqlalchemy.exc import IntegrityError
 
     from app.models import Tenant
     from app.models.audit.action_audit_event import ActionAuditEvent
+    from app.services.digest.checkpoints import CheckpointError
     from app.tasks.cron import next_run_at, resolve_tz
 
     prepared = await prepare(workspace, vk_sources)
@@ -596,6 +598,9 @@ async def test_cursor_drill_single_admission_and_reverse_after_send(workspace, v
     async with async_session_maker() as db, db.begin():
         (await db.get(AgentTask, prepared.schedule_id)).next_run_at = due
         zone = resolve_tz(await db.get(Tenant, tenant))
+    with workspace.scope(grants=workspace_grants("owner") - {("agenttask", ActionType.UPDATE)}):
+        with pytest.raises(PermissionError, match="handoff_denied"):
+            await cursor_drill.transfer(prepared.sid)
     with workspace.scope():
         assert await cursor_drill.transfer(prepared.sid) == due
     with pytest.raises(IntegrityError):
@@ -621,6 +626,22 @@ async def test_cursor_drill_single_admission_and_reverse_after_send(workspace, v
         audit = (await db.scalars(select(ActionAuditEvent).filter_by(tenant_id=tenant, job_id=job_id))).one()
         assert audit.actor_kind == "scheduler" and audit.resource_id == str(prepared.schedule_id)
         advanced = next_run_at(module.PRESETS["day"], zone, after=job.run_at)
+    async with async_session_maker() as db, db.begin():
+        batch = await db.get(DigestSubscriptionBatch, job.result["batch_id"])
+        generation = batch.generation
+        batch.generation = "0" * 32
+    with workspace.scope():
+        with pytest.raises(CheckpointError):
+            await cursor_drill.transfer(prepared.sid, reverse=True)
+    async with async_session_maker() as db, db.begin():
+        (await db.get(DigestSubscriptionBatch, job.result["batch_id"])).generation = generation
+        update_due = text("UPDATE t12_drill.digest_subscriptions SET drill_due=:due WHERE id=:sid")
+        await db.execute(update_due, {"due": due, "sid": prepared.sid})
+    with workspace.scope():
+        with pytest.raises(RuntimeError, match="occurrence_mismatch"):
+            await cursor_drill.transfer(prepared.sid, reverse=True)
+    async with async_session_maker() as db, db.begin():
+        await db.execute(update_due, {"due": advanced, "sid": prepared.sid})
     with workspace.scope():
         assert await cursor_drill.transfer(prepared.sid, reverse=True) == advanced
     with tenant_scope(tenant):

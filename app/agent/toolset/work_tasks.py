@@ -321,17 +321,18 @@ def _receipt_dict(result) -> dict[str, Any]:
     }
 
 
-async def work_task_run(task_id: int, request_key: str) -> dict:
+async def work_task_run(task_id: int, request_key: str, expected_revision: int | None = None) -> dict:
     from app.services.task_execution_plans import execution_plan_service
     from app.services.task_run_admission import task_run_service
 
     async def admit():
-        reference = await execution_plan_service.get_reference(task_id)
-        if reference is None:
-            raise PlannerConflict("stale_version")
-        return await task_run_service.admit_manual(
-            task_id, expected_revision=reference.revision, request_key=request_key
-        )
+        revision = expected_revision
+        if revision is None:
+            reference = await execution_plan_service.get_reference(task_id)
+            if reference is None:
+                raise PlannerConflict("stale_version")
+            revision = reference.revision
+        return await task_run_service.admit_manual(task_id, expected_revision=revision, request_key=request_key)
 
     result = await _call(admit())
     if _failed(result):
@@ -722,10 +723,10 @@ def register_work_task_tools() -> None:
         (
             "work_task_run",
             work_task_run,
-            "Запустить текущую опубликованную ревизию вручную; повтор ключа возвращает тот же чек.",
+            "Запустить вручную. Передай expected_revision из подтверждённого плана. Повтор ключа возвращает тот же чек.",
             WRITE,
             True,
-            {"task_id": integer, "request_key": {"type": "string"}},
+            {"task_id": integer, "request_key": {"type": "string"}, "expected_revision": integer},
             ["task_id", "request_key"],
         ),
         (

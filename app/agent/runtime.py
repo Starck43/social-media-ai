@@ -505,7 +505,10 @@ def _human_confirmation(name: str, args: dict) -> str:
             f"{'включить' if a.get('enabled') is True else 'отключить'} расписание задачи №{a.get('task_id')} "
             f"для версии плана №{a.get('revision')}"
         ),
-        "work_task_run": lambda a: f"запустить задачу №{a.get('task_id')} сейчас",
+        "work_task_run": lambda a: (
+            f"запустить задачу №{a.get('task_id')} сейчас"
+            + (f" по версии плана №{a['expected_revision']}" if a.get("expected_revision") is not None else "")
+        ),
         "work_task_pause": lambda a: f"приостановить задачу №{a.get('task_id')}",
         "work_task_cancel_run": lambda a: f"остановить запуск №{a.get('run_id')} задачи №{a.get('task_id')}",
         "work_task_delete_results": lambda a: f"удалить результаты ({a.get('kind')}) задачи №{a.get('task_id')}",

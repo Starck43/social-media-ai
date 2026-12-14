@@ -108,3 +108,24 @@ async def test_cli_and_api_preserve_the_same_expanded_plan(workspace, vk_sources
     await asyncio.to_thread(cli.preview_cmd, card["id"], str(path))
     assert json.loads(capsys.readouterr().out) == response
     await _empty(workspace.tenants[0].id, TaskPlanRevision, TaskTrigger)
+
+
+async def test_manual_confirmation_cannot_follow_a_republished_plan(workspace, vk_sources, card):
+    tenant = workspace.tenants[0].id
+    task_id = card["id"]
+    draft = _draft(vk_sources[0])
+    draft["social_plan"]["trigger"] = {"type": "once"}
+    preview = await tools.work_task_preview(task_id, draft)
+    initial = await tools.work_task_publish(task_id, card["version"], preview["execution_plan"])
+    draft["social_plan"]["collection"]["limit"] = 10
+    replacement = await tools.work_task_preview(task_id, draft)
+    current = await tools.work_task_publish(task_id, initial["task_version"], replacement["execution_plan"])
+    assert "error" in await tools.work_task_run(task_id, "stale", expected_revision=initial["revision"])
+    await _empty(tenant, TaskTrigger)
+    receipt = await tools.work_task_run(task_id, "confirmed", expected_revision=current["revision"])
+    replay = await tools.work_task_run(task_id, "confirmed", expected_revision=current["revision"])
+    assert replay["replayed"] and replay["run_id"] == receipt["run_id"]
+    async with async_session_maker() as db:
+        job = (await db.scalars(select(Job).filter_by(tenant_id=tenant))).one()
+        assert job.task_run_id == receipt["run_id"] and job.agent_task_id is None
+        assert not await db.scalar(select(AgentTask.id).filter_by(tenant_id=tenant))

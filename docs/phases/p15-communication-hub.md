@@ -7,11 +7,17 @@ Owner estimate (TZ): 5–6 weeks — not a repository commitment.
 
 **Goal:** Combine conversations from Telegram, MAX and email into one inbox per contact, reconcile identities, recommend the right channel and send approved, scheduled, multi-channel messages with delivery tracking.
 
-## Baseline: done and arriving
+## Current baseline
 
-- In `dev`: `/app/communications` and `/app/followups` workspaces with a pure outbox state machine, approval binding and quiet hours (P12-T04, P12-T09); Telegram/MAX channel transports and listener; email connections with IMAP login check only (P12-T08); P9 Telegram channel-post capability; evidence drawer and chat handoff (P12-T06).
-- Arriving via open PRs: P12-T14 ([PR #308](https://github.com/Starck43/social-media-ai/pull/308)) keeps personal Telegram runtime OFF; personal Telegram ingestion waits for it.
-- Missing: message persistence, email sync/SMTP, identity reconciliation, persistent outbox and senders.
+The [inbox stack](../audit/p15/p15-stack.md#acceptance--9fe76fe3-2026-11-05)
+landed IMAP incremental sync, message storage, identity reconciliation and the
+inbox. Existing Telegram/MAX ingestion seams are not proof of authorized history
+coverage. Keep the approved reply/outbox separate from read-only task intake.
+
+Follow [P22-T89](../tasks/p22-t89.md) for missing source intake and
+[P22-T90](../tasks/p22-t90.md) for the combined contact timeline and task context.
+Do not start a parallel rebuild of P15-T01–T04; live personal VK remains under
+[P22-T84](../tasks/p22-t84.md).
 
 ## Adapted requirements
 
@@ -39,15 +45,15 @@ TZ criteria: contacts merged by email/phone (T03); chronological per-contact vie
 
 ## Plan
 
-1. P15-T01 — Email connector: IMAP incremental read sync · `P3` · `C4` · depends: [P13-T03 accepted](../audit/p13/p13-t03.md), [P13-T07 accepted](../audit/p13/p13-t07.md)
-2. P15-T02 — Unified message store and channel ingestion (Telegram, MAX, email) · `P3` · `C4` · depends: [P13-T07 accepted](../audit/p13/p13-t07.md), P12-T14 integrated (Telegram personal runtime gates)
-3. P15-T03 — Identity reconciliation: suggestions, manual merge and unmerge · `P3` · `C4` · depends: P15-T02, [P14-T03 accepted](../audit/p13/p13-t04-p14-t04-business-crm.md) (CRM duplicate candidates, optional)
-4. P15-T04 — Unified inbox: threads, filters, search and read state · `P3` · `C4` · depends: P15-T02, P15-T03
+1. P15-T01 — IMAP incremental read sync; [accepted in the inbox stack](../audit/p15/p15-stack.md).
+2. P15-T02 — Unified message store and ingestion; [accepted in the inbox stack](../audit/p15/p15-stack.md). This does not certify every live channel.
+3. P15-T03 — Identity reconciliation and manual merge/unmerge; [accepted in the inbox stack](../audit/p15/p15-stack.md).
+4. P15-T04 — Unified inbox, filters and read state; [accepted in the inbox stack](../audit/p15/p15-stack.md). Cross-account contact pagination remains T90 work.
 5. [P15-T06 accepted](../audit/p15/p15-t06.md) — **DONE 2026-11-07**, source `b9eb76d5f0a3c12a6349ec6d2a94de756f413ef5`: default-off customer SMTP and private bot senders, honest outcomes and guarded package validation.
 6. P15-T05 — Persistent outbox, scheduling and delivery tracking — **accepted 2026-11-06** ([audit](../audit/p15/p15-t05-0141.md), revision `0141`) · `P3` · `C4`
 7. ~~P15-T07 — Channel recommendation with confidence score~~ **DONE 2026-11-08**, accepted source `8afafd93`, PR #438 — [audit](../audit/p15/p15-t07.md)
-8. P15-T08 — Reply from the unified interface ([../audit/p15-t08.md](../audit/p15/p15-t08.md)) · `P3` · `C3` · depends: P15-T04, P15-T05 accepted, [P15-T06](../audit/p15/p15-t06.md)
-9. P15-T09 — Register D14 `comms.outbox` in the central permission catalog and presets · `P3` · `C2` · depends: P15-T05 accepted, [P15-T06](../audit/p15/p15-t06.md)
+8. [P15-T08 accepted](../audit/p15/p15-t08.md) — Reply from the unified interface with provenance and separate outbox authorization.
+9. [P15-T09 accepted](../audit/p16/p16-t01-p15-t09.md) — D14 outbox permission catalog and presets.
 
 10. P15-T11 — Restore the red channels test suite · `P2` · `C2` — **DONE 2026-11-07**, PR #429 (`57de19ea`); two FloodWait reds stay by owner decision and move to P15-T12
 

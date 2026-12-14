@@ -38,13 +38,16 @@ TZ criteria: tasks with deadlines/priorities (T01); reminders 1 day/week ahead (
 
 ## Plan
 
-1. P16-T01 — Planner tasks: model, CRUD, subtasks and recurrence · `P3` · `C4` · depends: [P13-T05 accepted](../audit/p13/p13-t05.md), [P13-T07 accepted](../audit/p13/p13-t07.md) (contact link)
-2. P16-T02 — Reminders, snooze and multi-channel notifications · `P3` · `C3` · depends: P16-T01 accepted
+1. [P16-T01 accepted](../audit/p16/p16-t01-p15-t09.md#p16-t01) — Planner model, CRUD, subtasks and recurrence.
+2. [P16-T02 accepted](../audit/p16/p16-t02.md) — Durable reminders, snooze and multi-channel notifications.
 3. P16-T03 — Calendar connections and Google Calendar two-way sync · `P3` · `C5` · [accepted 2026-11-09](../audit/p16/p16-t03.md), source `dd7571ebf940c6e2eecb2e3903373ec13858dcee`
 4. P16-T04 — Yandex Calendar two-way sync over CalDAV · `P3` · `C4` · [accepted 2026-11-09](../audit/p16/p16-t04.md), source `dd7571ebf940c6e2eecb2e3903373ec13858dcee`
-5. P16-T05 — Event planning: birthday tasks and templates · `P3` · `C3` · depends: P16-T01 accepted, [P14-T04 accepted](../audit/p13/p13-t04-p14-t04-business-crm.md)
+5. [P16-T05 accepted](../audit/p16/p16-t05.md) — Birthday tasks and event templates.
 6. [P16-T06](../audit/p16/p16-t06.md) — scheduled agent job failures repaired (calendar payload boundary, scoped payer fallback/skip, truthful diagnostics), analytics task links honest (verified canonical links or labels, evidence text backfill), public residue inventoried and owner-approved cleanup executed · DONE 2026-12-09, accepted `a56f7536`, merged `5475db82`
 7. [P16-T07](../audit/p16/p16-t07.md) — honest run counters (newly staged vs returned records, readable analysis-failure phase text) · DONE 2026-12-10, accepted `f1ac651e`, merged `96d7bc70`
+
+[P22-T93](../tasks/p22-t93.md) adds typed read selection for tasks; it does not
+replace these planner services or change calendar synchronization authority.
 
 ## Dependencies and gates
 

@@ -10,7 +10,11 @@ Owner estimate (TZ): 4–5 weeks — not a repository commitment.
 ## Baseline: done and arriving
 
 - In `dev`: `knowledge_documents` and `document_revisions` with content hash, versions, status and approval invalidation on edit; tenant-isolated evidence and chat handoff (P12-T03, P12-T11, migration 0122); case approvals bound to document hash (P12-T05).
-- Arriving via open PRs: private file storage (P12-T12, [PR #327](https://github.com/Starck43/social-media-ai/pull/327)) for binary originals.
+- The [file-workspace increment](../audit/p12/p12-t12-increment.md) is integrated;
+  [P12-T12](../tasks/p12-t12.md) still owns exact-version and activation gates.
+- [P22-T91](../tasks/p22-t91.md) adds only missing built-in draft operations;
+  [P22-T92](../tasks/p22-t92.md) joins permitted inputs to page and task entry
+  points. Do not reopen versions, approvals, export or metadata search.
 
 ## Adapted requirements
 
@@ -40,10 +44,10 @@ TZ criteria: AI letters from context (T02); templates (T02); every version saved
 
 1. [P19-T01 accepted](../audit/p19/p19-t01.md) — **DONE 2026-11-07**: document types, links, templates, CRUD/API/UI and atomic revision-bound transitions; accepted `b2d8931174f7736afd50e0ffa75d629de20fcdd2`.
 2. [P19-T02 accepted](../audit/p19/p19-t02.md) — **DONE 2026-11-11**: typed LLM drafting, authorized case/CRM context, conservative citations, review flags and fresh snapshot validation; accepted `a1ad63ba80d884c4cdf43b6b6f51af366a2d9a0c`, merge `6a138c70076863fde130a2bc16bbbb24094515c2` ([#463](https://github.com/Starck43/social-media-ai/pull/463)).
-3. P19-T03 — Version history, diff and restore · `P3` · `C3` · depends: [P19-T01](../audit/p19/p19-t01.md)
-4. P19-T04 — Document approval workflow bound to an immutable revision hash · `P3` · `C4` · depends: [P19-T01](../audit/p19/p19-t01.md), [P13-T04 accepted](../audit/p13/p13-t04-p14-t04-business-crm.md)
+3. [P19-T03 accepted](../audit/p19/p19-t03.md) — Version history, diff and restore; preserve the local-only boundary.
+4. [P19-T04 accepted](../audit/p19/p19-t04.md) — Approval bound to an immutable document revision hash.
 5. [P19-T05 accepted](../audit/p19/p19-t05.md) — **DONE 2026-11-11**: DOCX/PDF export, approved email attachments, atomic idempotent scheduling and durable delivered-revision provenance; accepted `e7c6e7a64459c14340f2a0d241b62f2a0d329bb8`, merge `fef205340cb06b98e3357d21b7300ac792c1a795` ([#465](https://github.com/Starck43/social-media-ai/pull/465)).
-6. P19-T06 — Document search · `P3` · `C2` · depends: [P19-T01](../audit/p19/p19-t01.md)
+6. [P19-T06 accepted](../audit/p19/p19-t06.md) — Metadata-only search; no document-body index under D3.
 7. [P19-T07 accepted](../audit/p19/p19-t07.md) — **DONE 2026-11-09**: `app/services/knowledge` to the 80% coverage gate; accepted `66d356e3`, package coverage 78.08% → 85.63%, test-only. Its finding — the `retrieval.py` boundary predicate contradicting its docstring — is registered as [../audit/p19-t09.md](../audit/p19/p19-t09.md).
 
 ## Dependencies and gates

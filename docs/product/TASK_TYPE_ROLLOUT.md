@@ -31,6 +31,17 @@ original/source provenance and admitted plan revisions with result references.
 | Planner, calendar and external work/CRM | Existing planner and provider-specific contracts, not uniform resource selection. Some read paths are fixtures or separately gated. | [T93](../tasks/p22-t93.md) typed read resources |
 | Remaining menu and media | Sidebar exposes Today, Analytics, Digests, Scenarios and Cases; route presence does not imply the complete agent journey. The model catalog can describe image-generation capability, not a shipped task action. | [T94](../tasks/p22-t94.md) Cases and route audit; [T95](../tasks/p22-t95.md) image drafts |
 
+## Disposition of earlier work
+
+| Earlier work | Decision |
+| --- | --- |
+| [P15-T01–T04](../audit/p15/p15-stack.md), [T08](../audit/p15/p15-t08.md), [T09](../audit/p16/p16-t01-p15-t09.md) | Reuse the accepted inbox, IMAP, identity and permissions. T89 owns missing bounded read intake and folder/replay regressions; T90 owns the combined contact projection. Approved reply and provider writes remain separate. |
+| [P19 document plan](../phases/p19-document-management.md#plan) | Reuse revision history, diff, restore, revision-bound approvals and metadata search. T91/T92 cover new operations and access to them, not document-body indexing or reimplementation of accepted features. |
+| [P16 planner plan](../phases/p16-planner-calendar.md#plan), [P22-T85](../tasks/p22-t85.md) | Reuse the planner and calendar read contracts in T93. T85 independently owns retained run evidence and legacy retirement; new connectors do not justify freeze or replay. |
+| [P12-T12](../tasks/p12-t12.md), [P8-T34](../audit/p8/p8-t34.md), [Q-19](../tasks/q-19.md), [Q-22](../tasks/q-22.md) | Keep separate for exact bytes, activation, real-device and native-platform evidence. T91/T92 can ship on already permitted inputs without waiting on those gates. No remote write or new byte authority. |
+| [P22-T84](../tasks/p22-t84.md), [P20-T05](../tasks/p20-t05.md) | Keep the owner's live VK and browser deferrals, without making either a prerequisite for the fixture-backed contact and public HTTP journeys. |
+| [P14-T08](../tasks/p14-t08.md), [Jira/Slack live caveat](../audit/p22/p22-t13.md#residual-note-recorded-as-a-tracked-caveat), [CRM R3-live caveat](../audit/p22/p22-t75-r3-mock.md#tracked-caveats-resume-owners-r3-live-gate) | Do not merge on-premise setup, real-provider validation or upstream writes into T93. It owns supported read selection only. |
+
 ## Delivery and release boundaries
 
 1. Start the typed provider compatibility projection and provider-ready public

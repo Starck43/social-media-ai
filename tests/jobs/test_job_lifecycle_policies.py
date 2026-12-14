@@ -269,3 +269,17 @@ def test_web_prune_payload_roundtrip_and_history_clear_guards():
     assert "needs_review" in sql and "review_required" in sql
     assert "partial_delivery_requires_review" in sql
     assert "digest_run_in_progress_requires_review" in sql
+
+
+def test_generated_source_replay_needs_original_persisted_task():
+    job = _job()
+    frozen = job.payload["_effective_snapshot"]
+    frozen.update(task_id=3, generated_source_ids=[4])
+    assert can_replay(job)
+    for malformed in ([4, 4], [9], None, ["4"]):
+        frozen["generated_source_ids"] = malformed
+        assert not can_replay(job)
+    frozen["generated_source_ids"] = [4]
+    job.agent_task_id = None
+    job.payload["retry_of_task_id"] = 3
+    assert not can_replay(job)

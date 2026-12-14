@@ -46,7 +46,8 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 - [P2-T09](docs/tasks/p2-t09.md) production billing verification — **TODO** (gate: production activation/cutover; not claimable before it) · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) File workspace: residual slices S1 (lifecycle), S2 (typed actions), and S4 (measurement harness) delivered; remaining scope stays gated (S3 version freshness, P8-T34 byte authority, local-only execution with P18, activation, D21 mutations) — **TODO** (gate: owner activation / reviewed provider capability / consumer contract request; not claimable before it; S1/S2 delivered 2026-11-19, S4 delivered 2026-11-21, increment accepted 2026-11-03 `6433ae6a`/`48caea61`) · unassigned · — · [residual slices](docs/tasks/p12-t12.md#residual-slices-unblock-or-owner-prioritize-first) · [increment audit](docs/audit/p12/p12-t12-increment.md) · `P2` · `C5`
-- [P22-T12](docs/tasks/p22-t12.md) Workspace cutover, reconciliation and legacy retirement — **IN_PROGRESS** · Codex · `codex resume 01a2707e-70bb-77a2-9f98-ce6147e0bad5` · `P2` · `C5`
+- [P22-T12](docs/tasks/p22-t12.md) Workspace cutover, reconciliation and legacy retirement — **READY** · Codex · `codex resume 01a2707e-70bb-77a2-9f98-ce6147e0bad5` · `P2` · `C5`
+- [P22-T85](docs/tasks/p22-t85.md) Retained schedule evidence and final AgentTask retirement — **TODO** (gate: independent outcomes or staged-item disposition) · unassigned · — · `P2` · `C4`
 
 Registered tooling follow-ups (not phase work; repo-level hygiene):
 
@@ -56,6 +57,7 @@ Business modules P13–P19 ([adapted TZ and review](docs/product/BUSINESS_MODULE
 
 ## Deferred by explicit owner decision
 
+- [P22-T84](docs/tasks/p22-t84.md) Personal VK history and cross-account correspondence verification — **DEFERRED** (owner, 2026-12-14, resume after VK method access and consent) · product-owner · `codex resume 01a2707e-70bb-77a2-9f98-ce6147e0bad5` · `P2` · `C3`
 - [P2-T08](docs/tasks/p2-t08.md) corporate/shared billing accounts — **DEFERRED** · product-owner · `codex resume 01a17835-5608-7112-9a99-af8b09ba405c` · `P3` · `C4`
 - [Q-12](docs/tasks/q-12.md) Self-service email password recovery for the public phase — **DEFERRED** · product-owner · pre-production: email confirmation first, then recovery · `P3` · `C4`
 - [P14-T08](docs/tasks/p14-t08.md) Bitrix24 on-premise authorization form on top of the P14-T09 seam — **DEFERRED** (owner, 2026-11-04: no on-premise customer; resumes with P14-T09) · `P2` · `C3`

@@ -36,6 +36,22 @@ from dataclasses import dataclass
 # Every ``{s}`` is the target schema, quoted once at render time. It appears
 # only in table references: NEW/OLD rows and keywords are never qualified.
 GUARD_FUNCTIONS: dict[str, str] = {
+    "preserve_source_lane": """BEGIN
+    IF TG_OP = 'UPDATE' AND OLD.lane_private THEN
+        IF (NEW.owner_task_id IS NOT NULL AND NEW.owner_task_id IS DISTINCT FROM OLD.owner_task_id)
+            OR (NEW.owner_card_id IS NOT NULL AND NEW.owner_card_id IS DISTINCT FROM OLD.owner_card_id) THEN
+            RAISE EXCEPTION 'source lane cannot be reassigned' USING ERRCODE = '23514';
+        END IF;
+        NEW.lane_private := TRUE;
+    END IF;
+    IF NEW.owner_card_id IS NOT NULL OR NEW.owner_task_id IS NOT NULL THEN
+        NEW.lane_private := TRUE;
+    END IF;
+    IF NEW.lane_private AND NEW.owner_task_id IS NULL THEN
+        NEW.is_active := FALSE;
+    END IF;
+    RETURN NEW;
+END;""",
     "fence_maintenance_schedule": """BEGIN
             IF TG_TABLE_NAME = 'agent_tasks' THEN
                 IF EXISTS (SELECT FROM {s}.maintenance_schedules WHERE legacy_id = OLD.id)
@@ -972,6 +988,13 @@ GUARD_TRIGGERS: tuple[GuardTrigger, ...] = (
         function="guard_task_binding",
         events=("INSERT", "UPDATE"),
         columns=("tenant_id", "owner_task_id"),
+    ),
+    GuardTrigger(
+        "sources",
+        "preserve_source_lane",
+        "preserve_source_lane",
+        ("INSERT", "UPDATE"),
+        columns=("owner_task_id", "owner_card_id", "lane_private", "is_active"),
     ),
     GuardTrigger(
         table="agent_scenarios",

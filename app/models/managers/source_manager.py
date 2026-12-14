@@ -70,6 +70,8 @@ class SourceManager(BaseManager["Source"]):
 
     @require_permission("source", ActionType.CREATE)
     async def create(self, *args: Any, session: AsyncSession | None = None, **kwargs: Any) -> "Source":
+        if "owner_card_id" in kwargs or "lane_private" in kwargs:
+            raise PermissionError("source_lane_ownership_reserved")
         if type(kwargs.get("params")) is dict and "telegram_authorization" in kwargs["params"]:
             raise PermissionError("telegram_source_picker_required")
         if kwargs.get("owner_task_id") is not None:
@@ -90,6 +92,8 @@ class SourceManager(BaseManager["Source"]):
     async def update_by_id(
         self, instance_id: int, *args: Any, session: AsyncSession | None = None, **kwargs: Any
     ) -> Optional["Source"]:
+        if "owner_card_id" in kwargs or "lane_private" in kwargs:
+            raise PermissionError("source_lane_ownership_reserved")
         owner = None
         if kwargs.get("owner_task_id") is not None:
             from .agent_task_manager import AgentTaskManager
@@ -112,6 +116,12 @@ class SourceManager(BaseManager["Source"]):
             return None
         if owner is not None and owner.tenant_id != row.tenant_id:
             raise ValueError("Source owner is unavailable in this workspace")
+        if row.lane_private:
+            if owner is not None and owner.id != row.owner_task_id:
+                raise ValueError("A private source cannot be reassigned")
+            if kwargs.get("owner_task_id", row.owner_task_id) is None:
+                # Match the database guard in the instance returned to the caller.
+                kwargs["is_active"] = False
         _protect_telegram_binding(row, kwargs)
         return await super().update_by_id(instance_id, *args, session=session, **kwargs)
 

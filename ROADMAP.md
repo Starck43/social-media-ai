@@ -36,6 +36,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 ### Priority P0
 
 - [P22-T85](docs/tasks/p22-t85.md) Final AgentTask retirement and coordinated cutover — **IN_PROGRESS** (56 schedules and bootstrap switched. API, digest, brief and source parity pending. Drain before switch or rollback, no uncertain replay or ID reuse with live claims) · Astra · Dot / AgentTask retirement 2026-12-14 12:45 MSK (`Sentinel_578510a59f648191bb49cec0eaae261a`) · `P0` · `C5`
+- [P22-T102](docs/tasks/p22-t102.md) Source catalog, checks and agent entry points — **IN_PROGRESS** · Codex · `01a275c5-31f1-7ad1-a17d-4619d7d9b57d` · `P1` · `C4`
 - [P22-T96](docs/tasks/p22-t96.md) Source isolation and independent lifetime — **IN_PROGRESS** · Astra · Dot / AgentTask retirement 2026-12-14 12:45 MSK (`Sentinel_578510a59f648191bb49cec0eaae261a`) · `P0` · `C5`
 - [P22-T97](docs/tasks/p22-t97.md) Independent maintenance identity and bounded dispatch — **TODO** · unassigned · `P0` · `C5`
 - [P22-T98](docs/tasks/p22-t98.md) Subscription schedules and signed morning briefs — **TODO** · unassigned · `P0` · `C5`
@@ -60,7 +61,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P22-T91](docs/tasks/p22-t91.md) Built-in document operations on permitted inputs — **IN_PROGRESS** · Astra · Dot / task kinds and sources 2026-12-14 04:07 MSK (`Sentinel_cc10ed5ca4788191973681f0be1d513e`) · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C3`
 - [P22-T92](docs/tasks/p22-t92.md) Documents, Files and Knowledge task entry points — **TODO** (after T86, T91) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
 - [P22-T93](docs/tasks/p22-t93.md) Authorized work and calendar sources for task types — **TODO** (after T86) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
-- [P22-T95](docs/tasks/p22-t95.md) Image generation as a typed draft artifact operation — **IN_PROGRESS** · @Starck43 · remote-lane-p22-t95 · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C3`
 
 Registered tooling follow-ups (not phase work; repo-level hygiene):
 
@@ -185,8 +185,9 @@ an open row. Caveats already tracked by open rows (e.g. P18 gates via Q-19/Q-22,
 P12-T12 residual slices, P2-T09 production verification) are not duplicated here.
 
 - **P22-T86**: reconcile the two pre-existing operation-manifest parity failures at the next T07 parity change · [audit](docs/audit/p22/p22-t86.md).
+- **P22-T95**: post-PR-#644 wiring of the image-draft seams into `task_run_worker.py`/`app/agent/toolset/`/`task_results.py`, and live provider activation / real workspace upload / publication approval flows, remain fail-closed until separately authorized · [audit](docs/audit/p22/p22-t95.md).
 
-- **P22-T94**: registered follow-ups `P22-T94-F1`–`F6` (nav/mobile parity, persisted Cases comparison & approval workflow, Today/Analytics/Digests/Scenarios follow-ups) remain unimplemented · [audit](docs/audit/p22/p22-t94.md)
+- **P22-T94**: `P22-T94-F2`–`F6` remain open (persisted Cases comparison and approvals, Today, Analytics, Digests and Scenarios) · [follow-ups](docs/archive/tasks/p22-t94.md#registered-follow-ups) · [F1 accepted](docs/audit/p22/p22-t94-f1.md)
 
 - **P22-T82** owner-local billing operator-signal smoke after removal of the Jobs fallback remains unrun; scoped billing tests passed · [audit](docs/audit/p22/p22-t82.md#limitations)
 - **P2-T16** subscription lifecycle not delivered (sandbox checkout, verified

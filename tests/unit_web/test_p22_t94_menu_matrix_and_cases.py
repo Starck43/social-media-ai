@@ -278,7 +278,7 @@ def test_in_scope_routes_exist_in_web_router_and_no_agenttask_in_cases():
 
 
 def test_p22_t94_card_records_menu_matrix_and_followups():
-    card = (ROOT / "docs/tasks/p22-t94.md").read_text(encoding="utf-8")
+    card = (ROOT / "docs/archive/tasks/p22-t94.md").read_text(encoding="utf-8")
     for token in (
         "## Menu and route gap matrix",
         "**Today**",

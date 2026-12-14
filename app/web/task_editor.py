@@ -183,9 +183,7 @@ async def _sources(session, identity, ids=None):
         select(Source, Platform.platform_type)
         .join(Platform)
         .where(
-            Source.tenant_id == identity[0],
-            Source.is_active.is_(True),
-            Source.owner_task_id.is_(None),
+            Source.available_for_task_binding(identity[0]),
             or_(Source.owner_user_id == identity[1], Source.owner_user_id.is_(None)),
             Platform.is_active.is_(True),
             Platform.platform_type.in_(providers),

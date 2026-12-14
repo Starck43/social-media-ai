@@ -99,9 +99,7 @@ async def _social_issue(session, tenant_id, actor_id, capability, selection, *, 
         .join(Platform)
         .where(
             Source.id == selection.resource_id,
-            Source.tenant_id == tenant_id,
-            Source.is_active.is_(True),
-            Source.owner_task_id.is_(None),
+            Source.available_for_task_binding(tenant_id),
             Platform.platform_type == capability.platform_type,
             Platform.is_active.is_(True),
         )

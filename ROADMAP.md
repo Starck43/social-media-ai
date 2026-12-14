@@ -188,10 +188,6 @@ P12-T12 residual slices, P2-T09 production verification) are not duplicated here
 
 - **P22-T86**: reconcile the two pre-existing operation-manifest parity failures at the next T07 parity change · [audit](docs/audit/p22/p22-t86.md).
 
-- **P22-T80** #610 verified authenticated entry points and revision history.
-  Remaining smoke: successful shared-scenario/settings saves, list-drawer
-  chat-launcher clearance on the owner's runtime, and run/job tenant join ·
-  [audit](docs/audit/p22/p22-t80.md#retained-follow-up)
 - **P22-T82** owner-local billing operator-signal smoke after removal of the Jobs fallback remains unrun; scoped billing tests passed · [audit](docs/audit/p22/p22-t82.md#limitations)
 - **P2-T16** subscription lifecycle not delivered (sandbox checkout, verified
   activation, cancellation/expiry/renewal/downgrade, webhook

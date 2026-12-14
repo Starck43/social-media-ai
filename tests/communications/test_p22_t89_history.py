@@ -1,0 +1,229 @@
+"""Synthetic, no-socket contracts for explicit correspondence intake."""
+
+import json
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from cryptography.fernet import Fernet
+from starlette.datastructures import FormData
+
+from app.core.config import settings
+from app.core.pii import encrypt_pii
+from app.core.tenant_context import tenant_scope
+from app.integrations.catalog import CATALOG_VERSION
+from app.integrations.email.imap_sync import ImapSyncService
+from app.models import WorkspaceConnection
+from app.models.integrations import WorkspaceConnectionSecret
+from app.services import task_run_correspondence as correspondence
+from app.services.communications import history_intake as history
+from app.services.task_editor_drafts import clean_fields
+from app.utils.crypto import encrypt_secret
+from app.web import task_editor
+from tests.integrations.test_p15_t01_imap_unit import _FakeImapServerClient, _InMemoryImapDbSession
+
+__source_only__ = True
+END = datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def synthetic(monkeypatch):
+    for name in ("PII_ENCRYPTION_KEYS", "PII_INDEX_KEY", "CREDENTIALS_KEY"):
+        monkeypatch.setattr(settings, name, Fernet.generate_key().decode())
+    monkeypatch.setattr(history, "get_current_user", lambda: SimpleNamespace(id=7))
+    monkeypatch.setattr(history, "require_message_permission", lambda action: 1)
+
+
+class _Session(_InMemoryImapDbSession):
+    @asynccontextmanager
+    async def begin_nested(self):
+        savepoint = super().begin_nested()
+        try:
+            yield savepoint
+        except BaseException:
+            await savepoint.rollback()
+            raise
+        else:
+            await savepoint.commit()
+
+
+def connection(cid=1, *, mail=False):
+    key = f"synthetic{cid}@example.invalid"
+    consent = {"grant_id": str(uuid4()), "owner_user_id": 7, "account_key": key, "active": True}
+    config = {"history_intake": consent}
+    if mail:
+        config["imap_folders"] = ["INBOX", "Archive", "Sent"]
+        consent["folders"] = ["INBOX", "Archive"]
+    else:
+        consent["chat_id"] = -1234
+    return WorkspaceConnection(
+        id=cid,
+        tenant_id=1,
+        owner_user_id=7,
+        account_key=key,
+        config=config,
+        state="verified",
+        is_active=True,
+        platform="email" if mail else "telegram",
+        provider_id="mailru_mail" if mail else "telegram",
+        auth_method="app_password" if mail else "bot_token",
+        schema_version=CATALOG_VERSION,
+        label="test",
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"chat_id": True},
+        {"chat_id": 0},
+        {"account_key": "other"},
+        {"active": False},
+        {"owner_user_id": 8},
+        {"grant_id": "bad"},
+    ],
+)
+def test_no_implicit_authority(change):
+    row = connection()
+    row.config["history_intake"].update(change)
+    with pytest.raises(history.HistoryUnavailable):
+        history.history_binding(row)
+    row.config = {}
+    assert history.history_binding(row) is None
+
+
+def item(mid=1, chat=-1234):
+    return history.BotEnvelope(chat, mid, 22, END - timedelta(minutes=1), mid == 2)
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        (item(2), item(1)),
+        (item(1), item(1)),
+        (item(chat=-999),),
+        (item(0),),
+        (),
+        ({"text": "no"},),
+        tuple(item(i) for i in range(1, 102)),
+    ],
+)
+def test_reject_entire_untrusted_page(items):
+    with pytest.raises(history.HistoryUnavailable):
+        history.validate_page(history.BotPage(items, False), chat_id=-1234, after=0, end=END)
+
+
+@pytest.mark.asyncio
+async def test_bot_page_replay_fencing_and_provenance(monkeypatch):
+    db = _Session()
+    row = connection()
+    db.add(row)
+    binding = history.history_binding(row)
+    assert await history.refresh_history(db, row, binding, end=END) == "reader_required"
+    reader = AsyncMock(
+        side_effect=[
+            history.BotPage((item(),), False),
+            history.BotPage((item(2), item(3, -22)), True),
+            history.BotPage((item(2),), True),
+            history.BotPage((item(), item(2)), True),
+        ]
+    )
+    with tenant_scope(1), history.history_reader_scope(telegram=reader):
+        assert await history.refresh_history(db, row, binding, end=END) == "partial"
+        assert row.config["history_cursor"]["after"] == 1
+        with pytest.raises(history.HistoryUnavailable):
+            await history.refresh_history(db, row, binding, end=END)
+        assert len(db.messages) == 1 and row.config["history_cursor"]["after"] == 1
+        assert await history.refresh_history(db, row, binding, end=END) == "refreshed"
+        row.config = {**row.config, "history_cursor": {}}
+        assert await history.refresh_history(db, row, binding, end=END) == "refreshed"
+        assert [call.kwargs["after"] for call in reader.await_args_list] == [0, 1, 1, 0]
+        assert all(
+            call.kwargs["chat_id"] == -1234 and call.kwargs["connection_id"] == row.id
+            for call in reader.await_args_list
+        )
+        assert [(m.connection_id, m.original_id, m.direction, m.sent_at) for m in db.messages] == [
+            (1, "tg-history:-1234:1", "inbound", item().sent_at),
+            (1, "tg-history:-1234:2", "outbound", item().sent_at),
+        ]
+        monkeypatch.setattr(history, "get_current_user", lambda: SimpleNamespace(id=8))
+        with pytest.raises(history.HistoryUnavailable):
+            await history.refresh_history(db, row, binding, end=END)
+        assert reader.await_count == 4
+
+
+@pytest.mark.asyncio
+async def test_imap_bounded_resume_empty_later_folder_failure_and_policy(monkeypatch):
+    db = _Session()
+    row = connection(mail=True)
+    db.add(row)
+    db.add(WorkspaceConnectionSecret(connection_id=row.id, secret_encrypted=encrypt_secret("synthetic")))
+    binding = history.history_binding(row)
+    headers = b"From: sender@example.invalid\r\nTo: synthetic1@example.invalid\r\nDate: Wed, 04 Nov 2026 10:00:00 +0000\r\n\r\n"
+    folders = {
+        "INBOX": {"uidvalidity": 11, "messages": {1: (b"", headers), 2: (b"", headers)}},
+        "Archive": {"uidvalidity": 12, "messages": {}},
+    }
+    service = ImapSyncService(client_factory=lambda *_: _FakeImapServerClient(folders))
+    monkeypatch.setattr(history, "PAGE_LIMIT", 1)
+    with tenant_scope(1), history.history_reader_scope(imap=service):
+        assert await history.refresh_history(db, row, binding, end=END) == "partial"
+        assert row.config["imap_sync_state"]["INBOX"]["last_uid"] == 1
+        await history.refresh_history(db, row, binding, end=END)
+        assert row.config["imap_sync_state"]["INBOX"]["last_uid"] == 2
+        folders["Archive"]["messages"] = {4: (b"", headers)}
+        assert await history.refresh_history(db, row, binding, end=END) == "refreshed"
+        await history.refresh_history(db, row, binding, end=END)
+        assert {m.original_id for m in db.messages} == {"INBOX:11:1", "INBOX:11:2", "Archive:12:4"}
+        assert len(db.messages) == 3
+        assert row.config["imap_folders"] == ["INBOX", "Archive", "Sent"]
+
+        class Failed(_FakeImapServerClient):
+            def uid(self, cmd, *args):
+                if cmd == "SEARCH":
+                    return "NO", [b""]
+                raise AssertionError("no fetch after failed SEARCH")
+
+        folders["INBOX"]["uidvalidity"] = 22
+        failed = ImapSyncService(client_factory=lambda *_: Failed(folders))
+        with history.history_reader_scope(imap=failed):
+            assert await history.refresh_history(db, row, binding, end=END) == "partial"
+        assert all(m.unavailable_at is None for m in db.messages)
+        assert row.config["imap_sync_state"]["INBOX"]["uidvalidity_reset_pending"]
+        await history.refresh_history(db, row, binding, end=END)
+        assert row.config["imap_sync_state"]["INBOX"]["last_uid"] == 1
+        await history.refresh_history(db, row, binding, end=END)
+        assert row.config["imap_sync_state"]["INBOX"]["last_uid"] == 2
+        assert not row.config["imap_sync_state"]["INBOX"].get("uidvalidity_reset_pending")
+
+
+@pytest.mark.asyncio
+async def test_explicit_multiselect_draft_reopen_and_no_empty_default(monkeypatch):
+    monkeypatch.setattr(task_editor, "_allowed", lambda *_: True)
+    scope = AsyncMock(return_value=[{"id": 11}, {"id": 22}])
+    monkeypatch.setattr(correspondence, "account_scope", scope)
+    form = FormData(
+        [
+            ("task_type", "mail"),
+            ("mail_select", "selected"),
+            ("mail_connection_ids", "11"),
+            ("mail_connection_ids", "22"),
+        ]
+    )
+    draft = clean_fields(form)
+    assert draft["mail_connection_ids"] == ["11", "22"]
+    plan, _ = await task_editor.mail_plan(object(), (1, 7, "owner"), draft)
+    assert plan["steps"][0]["account_scope"] == "selected"
+    assert scope.await_args.args[-1].connection_ids == (11, 22)
+    stored = SimpleNamespace(
+        definition_encrypted=encrypt_pii(json.dumps({"plan": plan, "methodology": {"scenarios": {}}}))
+    )
+    assert task_editor._decode_editor_plan(stored)["mail_connection_ids"] == ["11", "22"]
+    for raw in ([], ["1", "1"], ["-1"], ["12.0"], ["9" * 20]):
+        with pytest.raises(ValueError, match="mail_connection_required"):
+            await task_editor.mail_plan(object(), (1, 7, "owner"), {"mail_connection_ids": raw})
+    with pytest.raises(ValueError, match="mail_connection_required"):
+        await task_editor.mail_plan(object(), (1, 7, "owner"), FormData([("task_type", "mail")]))

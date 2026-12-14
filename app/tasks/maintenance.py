@@ -40,6 +40,13 @@ def definition_hash(name):
     return hashlib.sha256(json.dumps([name, *DEFAULT_TASKS[name]], sort_keys=True).encode()).hexdigest()
 
 
+async def has_maintenance_schedules(db):
+    return await db.scalar(
+        text("SELECT to_regclass(format('%I.maintenance_schedules', CAST(:schema AS text))) IS NOT NULL"),
+        {"schema": settings.DB_SCHEMA},
+    )
+
+
 async def check_guards(db):
     guards = await db.scalar(
         text("""
@@ -74,6 +81,7 @@ async def previous_job(db, cursor):
                 ActionAuditEvent.tenant_id == cursor.tenant_id,
                 ActionAuditEvent.action == "scheduling.task_admit",
                 ActionAuditEvent.actor_kind == "scheduler",
+                ActionAuditEvent.resource_kind == "agent_task",
                 ActionAuditEvent.resource_id == str(cursor.legacy_id),
                 ActionAuditEvent.outcome == "succeeded",
             )
@@ -151,10 +159,7 @@ async def tick_maintenance(tenant_id, now, zone):
         raise PermissionError("maintenance requires the owning workspace")
     stats = {"due": 0, "enqueued": 0, "failed": 0}
     async with async_session_maker() as db:
-        if not await db.scalar(
-            text("SELECT to_regclass(format('%I.maintenance_schedules', CAST(:schema AS text))) IS NOT NULL"),
-            {"schema": settings.DB_SCHEMA},
-        ):
+        if not await has_maintenance_schedules(db):
             return stats
         due = (
             await db.execute(
@@ -174,3 +179,51 @@ async def tick_maintenance(tenant_id, now, zone):
             logger.exception("maintenance admission failed tenant_id=%s legacy_id=%s", tenant_id, legacy_id)
             stats["failed"] += 1
     return stats
+
+
+async def memory_schedule_id(job):
+    """Recover the original payer lookup key only for a live scheduler claim."""
+    from app.jobs.claim_outcomes import JobClaim
+
+    if (
+        job.job_type not in {"learn", "reflect"}
+        or job.initiated_by_user_id is not None
+        or job.agent_task_id is not None
+        or current_tenant_id() != job.tenant_id
+        or is_bypass()
+        or job.status != "running"
+    ):
+        return None
+    async with async_session_maker() as db:
+        if not await has_maintenance_schedules(db):
+            return None
+        schedule = (
+            await db.scalars(
+                select(MaintenanceSchedule)
+                .join(AgentTask, AgentTask.id == MaintenanceSchedule.legacy_id)
+                .join(Tenant, Tenant.id == MaintenanceSchedule.tenant_id)
+                .where(
+                    Tenant.is_active.is_(True),
+                    MaintenanceSchedule.tenant_id == job.tenant_id,
+                    MaintenanceSchedule.enabled.is_(True),
+                    MaintenanceSchedule.last_job_id == job.id,
+                    MaintenanceSchedule.name.in_(("hourly-learn", "weekly-reflect")),
+                    AgentTask.tenant_id == job.tenant_id,
+                    AgentTask.name == MaintenanceSchedule.name,
+                    AgentTask.is_active.is_(False),
+                    AgentTask.next_run_at.is_(None),
+                )
+            )
+        ).one_or_none()
+        if schedule is None or schedule.definition_hash != definition_hash(schedule.name):
+            return None
+        stored = await previous_job(db, schedule)
+        if (
+            stored is None
+            or stored.status != "running"
+            or JobClaim.capture(stored) != JobClaim.capture(job)
+            or stored.payload != DEFAULT_TASKS[schedule.name][2]
+            or stored.payload != job.payload
+        ):
+            return None
+        return schedule.legacy_id

@@ -39,11 +39,9 @@ class JobLifecycleReplayDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 )
             )
         self.own, self.other = self.tenants
-        self.platform = await Platform.objects.create(
-            name=f"joblife-{uuid4().hex[:12]}",
-            platform_type=PlatformType.VK,
-            base_url="https://example.invalid",
-        )
+        self.platform = await Platform.objects.filter(platform_type=PlatformType.VK).first()
+        if self.platform is None:
+            raise RuntimeError("test schema must contain the seeded VK platform")
         platform_user_role = await PlatformRole.objects.filter(codename="user").first()
         if platform_user_role is None:
             raise RuntimeError("test schema must contain the seeded platform user role")

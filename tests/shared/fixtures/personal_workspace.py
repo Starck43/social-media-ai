@@ -28,8 +28,13 @@ async def personal_world():
                         is_active=True,
                     )
                 )
-            for i in range(2):
-                tenants.append(await Tenant.objects.create(slug=f"{tag}-{i}", name=f"synthetic {tag} {i}"))
+            # Migration 0155 requires a holder; use each workspace's synthetic owner below.
+            for i, holder in enumerate((users[0], users[2])):
+                tenants.append(
+                    await Tenant.objects.create(
+                        slug=f"{tag}-{i}", name=f"synthetic {tag} {i}", plan_holder_user_id=holder.id
+                    )
+                )
             for ui, ti, role in ((0, 0, "owner"), (0, 1, "manager"), (1, 0, "owner"), (2, 1, "owner")):
                 memberships.append(
                     await TenantUser.objects.create(

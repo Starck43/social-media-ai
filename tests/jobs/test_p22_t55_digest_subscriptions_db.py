@@ -695,3 +695,18 @@ async def test_cursor_drill_requires_receipt_before_first_transfer(workspace, vk
         assert await cursor_drill.transfer(prepared.sid) == due
         assert await cursor_drill.transfer(prepared.sid, reverse=True) == due
     delivery.send.assert_awaited_once()
+
+
+@pytest.mark.parametrize("field,value", [("dry_run", True), ("trigger_config", {"threshold": 1})])
+async def test_cursor_drill_rejects_modified_preset(workspace, vk_sources, cursor_drill, field, value):
+    prepared = await prepare(workspace, vk_sources)
+    async with async_session_maker() as db, db.begin():
+        alias = await db.get(AgentTask, prepared.schedule_id)
+        setattr(alias, field, value)
+        due = alias.next_run_at
+    with workspace.scope():
+        with pytest.raises(RuntimeError, match="schedule_mismatch"):
+            await cursor_drill.transfer(prepared.sid)
+    async with async_session_maker() as db:
+        alias = await db.get(AgentTask, prepared.schedule_id)
+        assert alias.is_active and alias.next_run_at == due

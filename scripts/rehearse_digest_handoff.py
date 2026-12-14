@@ -40,7 +40,14 @@ async def _locked(db, sid):
         and alias.payload == {}
         and alias.agent_scenario_id is None
         and alias.trigger_type is None
-        and alias.action_type is None,
+        and alias.action_type is None
+        and alias.trigger_config == {}
+        and not alias.dry_run
+        and alias.launch_key is None
+        and alias.launch_fingerprint is None
+        and alias.launch_job_id is None
+        and alias.rate_limit_per_hour is None
+        and alias.cooldown_seconds is None,
         "schedule_mismatch",
     )
     cursor = (
@@ -63,10 +70,14 @@ async def _locked(db, sid):
 
 
 async def _reconcile(db, sub, cursor):
-    job_id = cursor.drill_job
-    # A queue success by itself does not prove delivery, even for an old run.
-    busy = await db.scalar(select(Job.id).where(Job.agent_task_id == sub.schedule_id, Job.status != "done").limit(1))
-    _require(busy is None, "drain_required")
+    # Also validate retained jobs from before the first transfer, when
+    # drill_job is still null. Manual or unaudited histories need separate review.
+    jobs = (
+        await db.scalars(select(Job).filter_by(agent_task_id=sub.schedule_id).order_by(Job.id).with_for_update())
+    ).all()
+    _require(all(job.status == "done" for job in jobs), "drain_required")
+    if cursor.drill_job is not None:
+        _require(jobs and jobs[-1].id == cursor.drill_job, "missing_job")
     batches = await db.scalars(
         select(DigestSubscriptionBatch).filter_by(tenant_id=sub.tenant_id, subscription_id=sub.id).with_for_update()
     )
@@ -96,23 +107,15 @@ async def _reconcile(db, sub, cursor):
             _require(summarize_delivery(state)["status"] == "sent", "unconfirmed_delivery")
         settled[batch.id] = batch.status
     _require(not sub.last_error, "subscription_error")
-    if job_id is not None:
-        job = await db.scalar(
-            select(Job)
-            .filter_by(
-                id=job_id,
-                tenant_id=sub.tenant_id,
-                agent_task_id=sub.schedule_id,
-                job_type=subscriptions.JOB_TYPE,
-                status="done",
-            )
-            .with_for_update()
+    for job in jobs:
+        _require(
+            job.tenant_id == sub.tenant_id and job.job_type == subscriptions.JOB_TYPE and isinstance(job.result, dict),
+            "missing_job",
         )
-        _require(job is not None and isinstance(job.result, dict), "missing_job")
         events = (
             await db.scalars(
                 select(ActionAuditEvent).filter_by(
-                    tenant_id=sub.tenant_id, job_id=job_id, action="scheduling.task_admit"
+                    tenant_id=sub.tenant_id, job_id=job.id, action="scheduling.task_admit"
                 )
             )
         ).all()
@@ -126,11 +129,12 @@ async def _reconcile(db, sub, cursor):
             and events[0].outcome == "succeeded",
             "missing_admission",
         )
-        zone = resolve_tz(await db.get(Tenant, sub.tenant_id))
-        _require(
-            cursor.drill_due == next_run_at(subscriptions.PRESETS[sub.period], zone, after=job.run_at),
-            "occurrence_mismatch",
-        )
+        if job.id == cursor.drill_job:
+            zone = resolve_tz(await db.get(Tenant, sub.tenant_id))
+            _require(
+                cursor.drill_due == next_run_at(subscriptions.PRESETS[sub.period], zone, after=job.run_at),
+                "occurrence_mismatch",
+            )
         batch_id = job.result.get("batch_id")
         _require(
             type(batch_id) is int and batch_id in settled and settled[batch_id] == job.result.get("status"),

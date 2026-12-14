@@ -116,7 +116,11 @@ async def _switch(workspace, source_id):
 
 async def test_stale_legacy_writer_cannot_resume_transferred_collect(drill, workspace, vk_sources):
     with workspace.scope():
-        schedule_id, _, _ = await _switch(workspace, vk_sources[0])
+        schedule_id, armed, _ = await _switch(workspace, vk_sources[0])
+        with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
+            await AgentTask.objects._admit_task_run(
+                schedule_id, now=armed.next_due_at, initiated_by_user_id=workspace.user.id, timezone_name="UTC"
+            )
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
             await AgentTask.objects.update_by_id(schedule_id, is_active=True)
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
@@ -143,7 +147,9 @@ async def test_collect_new_only_execution_and_reversal(drill, workspace, vk_sour
         assert run.occurrence_at == armed.next_due_at and run.principal_id == workspace.user.id
         job = (await db.scalars(select(Job).filter_by(tenant_id=tenant))).one()
         assert job.task_run_id == run.id and job.agent_task_id is None
-    outcome = await _execute_claimed(await JobManager.claim_job(job.id))
+    claimed = await JobManager.claim_job(job.id, now=armed.next_due_at)
+    assert claimed is not None
+    outcome = await _execute_claimed(claimed)
     assert outcome["status"] == "done"
     collect.assert_awaited_once()
     assert collect.await_args.args[0].id == vk_sources[0]

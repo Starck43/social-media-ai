@@ -174,3 +174,49 @@ async def tick_maintenance(tenant_id, now, zone):
             logger.exception("maintenance admission failed tenant_id=%s legacy_id=%s", tenant_id, legacy_id)
             stats["failed"] += 1
     return stats
+
+
+async def memory_schedule_id(job):
+    """Recover the original payer lookup key only for a live scheduler claim."""
+    from app.jobs.claim_outcomes import JobClaim
+
+    if (
+        job.job_type not in {"learn", "reflect"}
+        or job.initiated_by_user_id is not None
+        or job.agent_task_id is not None
+        or current_tenant_id() != job.tenant_id
+        or is_bypass()
+        or job.status != "running"
+    ):
+        return None
+    async with async_session_maker() as db:
+        schedule = (
+            await db.scalars(
+                select(MaintenanceSchedule)
+                .join(AgentTask, AgentTask.id == MaintenanceSchedule.legacy_id)
+                .join(Tenant, Tenant.id == MaintenanceSchedule.tenant_id)
+                .where(
+                    Tenant.is_active.is_(True),
+                    MaintenanceSchedule.tenant_id == job.tenant_id,
+                    MaintenanceSchedule.enabled.is_(True),
+                    MaintenanceSchedule.last_job_id == job.id,
+                    MaintenanceSchedule.name.in_(("hourly-learn", "weekly-reflect")),
+                    AgentTask.tenant_id == job.tenant_id,
+                    AgentTask.name == MaintenanceSchedule.name,
+                    AgentTask.is_active.is_(False),
+                    AgentTask.next_run_at.is_(None),
+                )
+            )
+        ).one_or_none()
+        if schedule is None or schedule.definition_hash != definition_hash(schedule.name):
+            return None
+        stored = await previous_job(db, schedule)
+        if (
+            stored is None
+            or stored.status != "running"
+            or JobClaim.capture(stored) != JobClaim.capture(job)
+            or stored.payload != DEFAULT_TASKS[schedule.name][2]
+            or stored.payload != job.payload
+        ):
+            return None
+        return schedule.legacy_id

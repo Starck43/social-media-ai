@@ -573,7 +573,37 @@
         form.addEventListener("invalid", (event) => {
             showStep(event.target.closest("[data-task-step]")?.dataset.taskStep || "main", false);
         }, true);
+        // Native navigation serializes only successful controls. Lock repeat
+        // submits immediately, but never disable the button before intent=publish
+        // has entered the POST. Draft FormData snapshots have no submitter.
+        let webPublish = null;
+        form.addEventListener("formdata", ({formData}) => {
+            if (!webPublish || webPublish.event.defaultPrevented || webPublish.label ||
+                formData.get("intent") !== "publish") return;
+            const button = webPublish.event.submitter;
+            webPublish.label = button.querySelector("span") || button;
+            webPublish.text = webPublish.label.textContent;
+            button.disabled = true;
+            button.setAttribute("aria-busy", "true");
+            webPublish.label.textContent = "Сохранение…";
+        });
+        function releaseWebPublish() {
+            if (webPublish?.label) {
+                const button = webPublish.event.submitter;
+                webPublish.label.textContent = webPublish.text;
+                button.removeAttribute("aria-busy");
+                button.disabled = false;
+            }
+            webPublish = null;
+        }
+        // A 422 renders a new document. Restore this one on cancellation or back.
+        window.addEventListener("pageshow", releaseWebPublish);
+        window.navigation?.addEventListener("navigateerror", releaseWebPublish);
         form.addEventListener("submit", async (event) => {
+            if (webPublish && !webPublish.event.defaultPrevented) {
+                event.preventDefault();
+                return;
+            }
             if (event.submitter?.value === "delegate") {
                 event.preventDefault();
                 if (time?.value && !date.value) {
@@ -694,6 +724,9 @@
                 event.preventDefault();
                 showStep("timing");
                 validateDeadline();
+            } else if (value("task_type") === "web" && event.submitter?.value === "publish" &&
+                !event.submitter.disabled && !event.defaultPrevented) {
+                webPublish = {event};
             }
         });
         for (const input of [date, time]) {

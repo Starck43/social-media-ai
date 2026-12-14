@@ -1,7 +1,10 @@
-"""Exercise native editor navigation using delayed, fully intercepted browser responses."""
+"""Exercise native editor navigation using delayed loopback responses."""
 
 import time
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 from urllib.parse import parse_qs
 
 import pytest
@@ -40,32 +43,66 @@ def _editor():
     )
 
 
-def test_native_web_publish_pending_error_and_success():
+@contextmanager
+def _editor_server():
+    """Let Chromium follow a real redirect: page.route intercepts only the first URL."""
     html = _editor()
-    posts, errors = [], []
+    posts, receipts = [], []
 
-    def respond(route):
-        req = route.request
-        if req.url == "https://editor.test/new":
-            if req.method == "POST":
-                data = parse_qs(req.post_data or "", keep_blank_values=True)
-                posts.append(data)
-                time.sleep(0.9)  # Probe inside the pending document, not after navigation.
-                if data.get("web_urls", [""])[0]:
-                    return route.fulfill(status=303, headers={"location": "/saved"})
-                return route.fulfill(status=422, content_type="text/html", body=html + '<p role="alert">Retry</p>')
-            return route.fulfill(content_type="text/html", body=html)
-        if req.url == "https://editor.test/saved":
-            return route.fulfill(content_type="text/html", body="<h1>Saved</h1>")
-        return route.abort()
+    class Editor(BaseHTTPRequestHandler):
+        def reply(self, status, body="", *, location=None):
+            content = body.encode()
+            self.send_response(status)
+            if location:
+                self.send_header("Location", location)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
 
-    with sync_playwright() as pw:
+        def do_GET(self):
+            if self.path == "/new":
+                self.reply(200, html)
+            elif self.path == "/saved":
+                receipts.append(self.path)
+                self.reply(200, "<h1>Saved</h1>")
+            else:
+                self.send_error(404)
+
+        def do_POST(self):
+            if self.path != "/new":
+                self.send_error(404)
+                return
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            data = parse_qs(body.decode(), keep_blank_values=True)
+            posts.append(data)
+            time.sleep(0.9)  # Probe inside the pending document, not after navigation.
+            if data.get("web_urls", [""])[0]:
+                self.reply(303, location="/saved")
+            else:
+                self.reply(422, html + '<p role="alert">Retry</p>')
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Editor) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}", posts, receipts
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_native_web_publish_pending_error_and_success():
+    errors = []
+    with _editor_server() as (origin, posts, receipts), sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         page = browser.new_page(viewport={"width": 390, "height": 844})
         page.set_default_timeout(6000)
         page.on("pageerror", lambda exc: errors.append(str(exc)))
-        page.route("**/*", respond)
-        page.goto("https://editor.test/new")
+        page.route(
+            "**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/") else route.abort()
+        )
+        page.goto(origin + "/new")
         save = page.locator('[data-task-step="schedule"] button[name="intent"]')
         # A later form handler can veto navigation; never leave its button locked.
         save.evaluate("b => b.form.addEventListener('submit', e => e.preventDefault(), {once:true})")
@@ -99,7 +136,9 @@ def test_native_web_publish_pending_error_and_success():
                 page.get_by_text("Retry", exact=True).wait_for()
                 assert save.is_enabled() and save.get_attribute("aria-busy") is None
             else:
+                assert response.value.headers["location"] == "/saved"
                 page.get_by_text("Saved", exact=True).wait_for()
+                assert page.url == origin + "/saved" and receipts == ["/saved"]
             assert page.evaluate("JSON.parse(sessionStorage.getItem('pending'))") == [True, True, "true", True]
             page.evaluate("sessionStorage.removeItem('pending')")
         assert len(posts) == 2 and not errors

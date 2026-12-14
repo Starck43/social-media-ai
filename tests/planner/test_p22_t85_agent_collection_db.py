@@ -1,0 +1,84 @@
+"""A selected collection is authored and armed without a legacy scheduler row."""
+
+import json
+
+import pytest
+from sqlalchemy import select
+
+from app.agent.toolset import work_tasks as tools
+from app.core.database import async_session_maker
+from app.models import AgentTask, Job, Source
+from app.models.planner import LegacyTaskId, TaskPlanRevision, TaskRun, TaskTrigger
+from app.services.execution_plan_contracts import parse_execution_plan
+from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
+
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+
+
+@pytest.fixture
+async def card(workspace):
+    with workspace.scope():
+        created = await tools.work_task_create({"title": "Synthetic collection"})
+        yield created
+    await purge_tenant_audit_events(workspace.tenants[0].id)
+
+
+def _draft(source_id):
+    return {
+        "social_plan": {
+            "platforms": ["vk"],
+            "source_scope": "selected",
+            "source_ids": [source_id],
+            "vk_access": {"mode": "api"},
+            "window": {"type": "rolling", "days": 7},
+            "collection": {"content_types": ["posts"], "limit": 25, "queries": ["synthetic"]},
+            "trigger": {"type": "schedule", "cron": "0 9 * * *", "timezone": "Europe/Kirov"},
+        }
+    }
+
+
+async def _empty(tenant, *models):
+    async with async_session_maker() as session:
+        for model in (AgentTask, LegacyTaskId, Job, TaskRun, *models):
+            assert (await session.scalar(select(model).filter_by(tenant_id=tenant).limit(1))) is None
+
+
+async def test_preview_publish_and_arm_are_three_distinct_commands(workspace, vk_sources, card):
+    tenant = workspace.tenants[0].id
+    task_id = card["id"]
+    draft = _draft(vk_sources[0])
+    preview = await tools.work_task_preview(task_id, draft)
+    assert preview.get("runnable") is True, preview
+    assert preview["scheduled"] and not preview["payer_required"]
+    assert preview["operations"] == ["social.collect"]
+    raw = preview["execution_plan"]
+    plan = parse_execution_plan(json.dumps(raw))
+    assert plan.social_plan["window"] == draft["social_plan"]["window"]
+    assert plan.social_plan["collection"]["queries"] == ["synthetic"]
+    assert plan.bindings[0].resource_id == vk_sources[0]
+    assert plan.bindings[0].selection().vk_access.mode == "api"
+    assert not plan.pay_with_own_account
+    assert "execution_plan" not in await tools.work_task_preview(task_id, raw)
+    assert "error" in await tools.work_task_publish(task_id, card["version"], draft)
+    await _empty(tenant, TaskPlanRevision, TaskTrigger)
+    saved = await tools.work_task_publish(task_id, preview["task_version"], raw)
+    assert saved["revision"] == 1
+    await _empty(tenant, TaskTrigger)
+    armed = await tools.work_task_schedule(task_id, True, saved["revision"], saved["task_version"])
+    assert armed["enabled"] and armed["timezone_name"] == "Europe/Kirov"
+    assert armed["cron_expression"] == "0 9 * * *" and armed["next_due_at"]
+    await _empty(tenant)
+    paused = await tools.work_task_schedule(task_id, False, saved["revision"], armed["task_version"])
+    assert not paused["enabled"] and paused["next_due_at"] is None
+
+
+async def test_compact_preview_refuses_foreign_sources_and_rechecks_at_publish(workspace, vk_sources, card):
+    task_id = card["id"]
+    assert "error" in await tools.work_task_preview(task_id, _draft(vk_sources[1]))
+    preview = await tools.work_task_preview(task_id, _draft(vk_sources[0]))
+    assert "execution_plan" in preview, preview
+    async with async_session_maker() as db, db.begin():
+        (await db.get(Source, vk_sources[0])).is_active = False
+    assert "error" in await tools.work_task_publish(task_id, card["version"], preview["execution_plan"])
+    await _empty(workspace.tenants[0].id, TaskPlanRevision, TaskTrigger)

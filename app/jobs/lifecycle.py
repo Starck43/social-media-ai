@@ -209,6 +209,14 @@ async def cleanup_terminal_job_history(
                             break
                         if count == 0:
                             break
+                # Bound audit work independently of the shorter queue retention window.
+                if has_cursors:
+                    try:
+                        await ActionAuditEvent.objects.delete_expired(now=now, retired_schedules_only=True)
+                    except Exception as error:
+                        logger.warning(
+                            "scheduler_audit_retention_failed tenant_id=%s error=%s", tenant.id, type(error).__name__
+                        )
     return deleted_total
 
 

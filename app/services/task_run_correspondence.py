@@ -1,19 +1,28 @@
 """Pin connected correspondence accounts and read their permitted saved metadata.
 
-A saved-metadata read never claims a successful refresh. VK can refresh only
-through an authorized metadata reader and a pinned grant.
+A saved-metadata read never claims a successful refresh. An intake reader
+requires a verified account, an explicit selection and a pinned grant.
 """
 
 import json
 from datetime import datetime, time, timezone
+from types import SimpleNamespace
 
 from sqlalchemy import Integer, any_, cast, exists, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.orm import load_only
 
 from app.integrations.catalog import PROVIDERS
 from app.integrations.task_resources import WorkspaceAccountPin
 from app.models import ContactIdentity, WorkspaceConnection
 from app.models.communications.message import MessageThread, UnifiedMessage
+from app.services.communications.history_intake import (
+    JOURNAL_LIMIT,
+    HistoryUnavailable,
+    bot_membership,
+    history_binding,
+    refresh_history,
+)
 from app.services.communications.vk_history import (
     MAX_VK_HISTORY_ITEMS,
     VKHistoryUnavailable,
@@ -23,15 +32,14 @@ from app.services.communications.vk_history import (
 )
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.task_parameters import parse_step_parameters
+from app.services.task_source_eligibility import eligible_connection
 from app.types import ActionType
 
 
 async def account_scope(session, tenant_id, principal_id, step):
     providers = {provider.id for provider in PROVIDERS.values() if provider.correspondence}
     query = select(WorkspaceConnection).where(
-        WorkspaceConnection.tenant_id == tenant_id,
-        WorkspaceConnection.owner_user_id == principal_id,
-        WorkspaceConnection.is_active.is_(True),
+        *eligible_connection(tenant_id, principal_id),
         or_(
             WorkspaceConnection.provider_id.in_(providers),
             exists(
@@ -43,24 +51,36 @@ async def account_scope(session, tenant_id, principal_id, step):
         ),
     )
     if step.account_scope == "selected":
+        if len(step.connection_ids) > 100:
+            raise ExecutionPlanError("invalid_account_scope")
         query = query.where(WorkspaceConnection.id.in_(step.connection_ids))
-    rows = list(await session.scalars(query.order_by(WorkspaceConnection.id)))
-    if step.account_scope == "selected" and {row.id for row in rows} != set(step.connection_ids):
+    rows = await session.scalars(query.order_by(WorkspaceConnection.id).execution_options(populate_existing=True))
+    accounts = []
+    for row in rows:
+        try:
+            binding = history_binding(row)
+        except HistoryUnavailable:
+            continue
+        if binding and step.account_scope != "selected":
+            # Never auto-enrol a consent-scoped journal in a legacy all-connected task.
+            continue
+        accounts.append(
+            {
+                "id": row.id,
+                "pin": WorkspaceAccountPin.from_connection(row).digest,
+                **({"vk_history_grant": grant} if (grant := vk_history_grant(row)) else {}),
+                **({"history_pin": binding.digest} if binding else {}),
+            }
+        )
+    if step.account_scope == "selected" and {item["id"] for item in accounts} != set(step.connection_ids):
         raise ExecutionPlanError("resource_unavailable")
-    return [
-        {
-            "id": row.id,
-            "pin": WorkspaceAccountPin.from_connection(row).digest,
-            **({"vk_history_grant": grant} if (grant := vk_history_grant(row)) else {}),
-        }
-        for row in rows
-    ]
+    return accounts
 
 
 async def permitted_accounts(session, snapshot, tenant_id, actor_id):
     """Keep only currently usable account identities pinned at admission."""
     pins = {
-        (account["id"], account["pin"], account.get("vk_history_grant"))
+        (account["id"], account["pin"], account.get("vk_history_grant"), account.get("history_pin"))
         for accounts in snapshot.get("correspondence_accounts", {}).values()
         for account in accounts
     }
@@ -69,19 +89,25 @@ async def permitted_accounts(session, snapshot, tenant_id, actor_id):
     connections = await session.scalars(
         select(WorkspaceConnection)
         .where(
-            WorkspaceConnection.tenant_id == tenant_id,
-            WorkspaceConnection.owner_user_id == actor_id,
-            WorkspaceConnection.is_active.is_(True),
-            WorkspaceConnection.state == "verified",
-            WorkspaceConnection.id == any_(cast(sorted({account_id for account_id, _, _ in pins}), ARRAY(Integer))),
+            *eligible_connection(tenant_id, actor_id),
+            WorkspaceConnection.id == any_(cast(sorted({pin[0] for pin in pins}), ARRAY(Integer))),
         )
         .execution_options(populate_existing=True)
     )
-    return {
-        row.id
-        for row in connections
-        if (row.id, WorkspaceAccountPin.from_connection(row).digest, vk_history_grant(row)) in pins
-    }
+    allowed = set()
+    for row in connections:
+        try:
+            binding = history_binding(row)
+        except HistoryUnavailable:
+            continue
+        if (
+            row.id,
+            WorkspaceAccountPin.from_connection(row).digest,
+            vk_history_grant(row),
+            binding.digest if binding else None,
+        ) in pins:
+            allowed.add(row.id)
+    return allowed
 
 
 def _visible_vk_messages(actor_id):
@@ -240,16 +266,13 @@ async def read_connected(session, context, step, inputs, resources):
         start_at = datetime.combine(start, time.min, tzinfo=timezone.utc)
         end_at = min(end_at, datetime.combine(end, time.max, tzinfo=timezone.utc))
     for saved in accounts:
-        connection = await session.scalar(
-            select(WorkspaceConnection)
-            .where(
-                WorkspaceConnection.id == saved["id"],
-                WorkspaceConnection.tenant_id == context.tenant_id,
-                WorkspaceConnection.owner_user_id == context.principal_id,
-                WorkspaceConnection.is_active.is_(True),
-            )
-            .execution_options(populate_existing=True)
+        lookup = select(WorkspaceConnection).where(
+            WorkspaceConnection.id == saved["id"],
+            *eligible_connection(context.tenant_id, context.principal_id),
         )
+        if saved.get("history_pin"):
+            lookup = lookup.with_for_update()
+        connection = await session.scalar(lookup.execution_options(populate_existing=True))
         if (
             connection is None
             or connection.state != "verified"
@@ -258,6 +281,23 @@ async def read_connected(session, context, step, inputs, resources):
             coverage.append({"connection_id": saved["id"], "count": 0, "status": "unavailable"})
             continue
         refresh = "reader_required"
+        member_ids = []
+        try:
+            binding = history_binding(connection)
+            if (binding.digest if binding else None) != saved.get("history_pin"):
+                raise HistoryUnavailable()
+            if binding:
+                if step.account_scope != "selected" or connection.id not in step.connection_ids:
+                    raise HistoryUnavailable()
+                if not context.plan.dry_run:
+                    refresh = await refresh_history(session, connection, binding, end=end_at)
+                if binding.chat_id is not None:
+                    member_ids, truncated = bot_membership(connection, binding)
+                    if truncated:
+                        refresh = "partial"
+        except (PermissionError, OSError):
+            coverage.append({"connection_id": saved["id"], "count": 0, "status": "unavailable"})
+            continue
         if connection.provider_id == "vk":
             grant = vk_history_grant(connection)
             if grant != saved.get("vk_history_grant"):
@@ -295,43 +335,78 @@ async def read_connected(session, context, step, inputs, resources):
                     coverage.append({"connection_id": connection.id, "count": 0, "status": "unavailable"})
                     continue
                 refresh = "refreshed"
-        query = select(UnifiedMessage).where(
-            UnifiedMessage.tenant_id == context.tenant_id,
-            UnifiedMessage.connection_id == connection.id,
-            UnifiedMessage.is_hidden.is_(False),
-            UnifiedMessage.unavailable_at.is_(None),
-            UnifiedMessage.sent_at <= end_at,
-            _visible_vk_messages(context.principal_id),
+        query = (
+            select(UnifiedMessage)
+            .options(load_only(UnifiedMessage.id, UnifiedMessage.connection_id, UnifiedMessage.thread_id))
+            .where(
+                UnifiedMessage.tenant_id == context.tenant_id,
+                UnifiedMessage.connection_id == connection.id,
+                UnifiedMessage.is_hidden.is_(False),
+                UnifiedMessage.unavailable_at.is_(None),
+                UnifiedMessage.sent_at <= end_at,
+                _visible_vk_messages(context.principal_id),
+            )
         )
+        if binding and binding.chat_id is not None:
+            query = query.where(
+                UnifiedMessage.channel == "telegram",
+                UnifiedMessage.original_id.startswith(f"{binding.chat_id}:"),
+                UnifiedMessage.id == any_(cast(member_ids, ARRAY(Integer))),
+            )
+        elif binding:
+            query = query.where(
+                UnifiedMessage.channel == "email",
+                or_(
+                    *(
+                        UnifiedMessage.original_id.startswith(folder + ":", autoescape=True)
+                        for folder in binding.folders
+                    )
+                ),
+            )
         if connection.provider_id == "vk":
             query = query.where(UnifiedMessage.channel == "vk")
         if start_at is not None:
             query = query.where(UnifiedMessage.sent_at >= start_at)
-        # Read all pages in the admitted window. The worker checkpoint size is
-        # an explicit bounded failure, never a silently truncated source list.
-        last_id = 0
-        count = 0
-        while True:
-            rows = list(
+        # A journal is a bounded latest-metadata view, independent of its persistent fetch cursor.
+        # Legacy metadata reads retain their original all-pages contract.
+        if binding:
+            limit = parameters.max_items or JOURNAL_LIMIT
+            latest = list(
                 await session.scalars(
-                    query.where(UnifiedMessage.id > last_id)
-                    .order_by(UnifiedMessage.id)
-                    .limit(parameters.max_items or 100)
+                    query.order_by(UnifiedMessage.sent_at.desc(), UnifiedMessage.id.desc()).limit(limit + 1)
                 )
             )
-            if not rows:
-                break
-            output.extend([[row.connection_id, row.id, row.thread_id] for row in rows])
+            if len(latest) > limit:
+                refresh = "partial"
+            count = min(limit, len(latest))
+            output.extend([[row.connection_id, row.id, row.thread_id] for row in reversed(latest[:limit])])
             if len(json.dumps(output).encode()) > MAX_CHECKPOINT_BYTES:
                 raise TaskRunStopped("task_checkpoint_limit")
-            count += len(rows)
-            last_id = rows[-1].id
+        else:
+            count = 0
+            last_id = 0
+            while True:
+                rows = list(
+                    await session.scalars(
+                        query.where(UnifiedMessage.id > last_id)
+                        .order_by(UnifiedMessage.id)
+                        .limit(parameters.max_items or 100)
+                    )
+                )
+                if not rows:
+                    break
+                output.extend([[row.connection_id, row.id, row.thread_id] for row in rows])
+                if len(json.dumps(output).encode()) > MAX_CHECKPOINT_BYTES:
+                    raise TaskRunStopped("task_checkpoint_limit")
+                count += len(rows)
+                last_id = rows[-1].id
         coverage.append(
             {
                 "connection_id": connection.id,
                 "count": count,
                 "status": "stored_metadata",
-                "refresh": refresh,
+                "refresh": "reader_required" if refresh == "partial" else refresh,
+                **({"history_progress": "partial"} if refresh == "partial" else {}),
             }
         )
     return StepOutput(output, len(output), coverage=tuple(coverage))
@@ -474,11 +549,42 @@ async def triage_messages(session, context, step, inputs, resources):
                 )
             ).all()
         }
+        # A thread can contain messages not attested by intake (including native
+        # updates from the same chat). A triage step must not expand the saved
+        # group IDs back into all messages of that thread.
+        scoped = {
+            account["id"]
+            for accounts in snapshot.get("correspondence_accounts", {}).values()
+            for account in accounts
+            if account.get("history_pin") and account["id"] in conn_ids
+        }
+        projection = []
+        if scoped:
+            result = await session.scalar(
+                select(TaskRun.result).where(TaskRun.id == context.run_id, TaskRun.tenant_id == context.tenant_id)
+            )
+            artifacts = (result or {}).get("artifacts", {})
+            group_ids = sorted(
+                {
+                    mid
+                    for name in step.inputs.get("threads", ())
+                    for group in artifacts.get(name, ())
+                    if group.get("kind") == "message_group"
+                    for mid in group.get("message_ids", ())
+                }
+            )
+            projection.append(
+                or_(
+                    UnifiedMessage.connection_id.not_in(scoped),
+                    UnifiedMessage.id == any_(cast(group_ids, ARRAY(Integer))),
+                )
+            )
         msg_rows = list(
             (
                 await session.scalars(
                     select(UnifiedMessage)
                     .where(
+                        *projection,
                         UnifiedMessage.tenant_id == context.tenant_id,
                         UnifiedMessage.connection_id == any_(cast(conn_ids, ARRAY(Integer))),
                         UnifiedMessage.thread_id == any_(cast(thread_ids, ARRAY(Integer))),
@@ -545,6 +651,25 @@ async def triage_messages(session, context, step, inputs, resources):
                 else None
             )
             thread_messages = msgs_by_thread.get((cid, tid), ())
+            if cid in scoped:
+                if not thread_messages:
+                    continue
+                # Do not use global thread counts, latest activity or subject
+                # from an unrelated native message in a scoped history brief.
+                thread = SimpleNamespace(
+                    tenant_id=context.tenant_id,
+                    connection_id=cid,
+                    id=tid,
+                    channel=thread.channel,
+                    contact_id=thread_messages[-1].contact_id,
+                    message_count=len(thread_messages),
+                    unread_count=sum(m.direction == "inbound" and not m.is_read for m in thread_messages),
+                    last_message_at=thread_messages[-1].sent_at,
+                    subject_encrypted=thread_messages[-1].subject_encrypted,
+                    data_boundary=getattr(thread, "data_boundary", None),
+                    unavailable_at=getattr(thread, "unavailable_at", None),
+                )
+                contact_name = None
             baseline_res = triage_thread_record(
                 thread,
                 tenant_id=context.tenant_id,

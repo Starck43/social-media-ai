@@ -601,7 +601,9 @@ async def _ensure_thread_and_sync_flags(
         target_msg.is_read = True
         if target_msg.direction == "inbound":
             thread.unread_count = max(0, int(thread.unread_count or 0) - 1)
-    if target_msg.unavailable_at is not None:
+    # Telegram message IDs are never reassigned within a chat. A duplicate
+    # delivery, delayed edit or history replay cannot undo a native deletion.
+    if target_msg.unavailable_at is not None and item.channel != "telegram":
         target_msg.unavailable_at = None
     await session.flush()
     return thread

@@ -24,6 +24,7 @@ from app.services.planner.legacy_migration import (
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_execution_plans import _permits, execution_plan_service
 from app.services.task_plans import TaskPlanError, apply_parsed_task_plan, read_saved_task_plan
+from app.services.task_run_admission import CANONICAL_JOB_TYPE
 from app.services.task_run_triggers import task_trigger_service
 from app.tasks.cron import next_run_at
 from app.types import ActionType
@@ -217,29 +218,75 @@ async def switch(schedule_id, *, expected_task_id, expected_version, expected_fi
         return armed
 
 
+def _count(value):
+    return type(value) is int and value >= 0
+
+
+def _matches_collected(artifacts, returned):
+    """The worker stores references only for returned rows, not for staged rows."""
+    if not any(returned.values()):
+        return artifacts == {}
+    if not isinstance(artifacts, dict) or set(artifacts) != {"read_posts"}:
+        return False
+    refs = artifacts["read_posts"]
+    if not isinstance(refs, list) or len(refs) != sum(returned.values()):
+        return False
+    seen = set()
+    counts = dict.fromkeys(returned, 0)
+    for ref in refs:
+        if not isinstance(ref, dict) or set(ref) != {"kind", "id", "source_ids"} or ref["kind"] != "collected":
+            return False
+        key, ids = ref["id"], ref["source_ids"]
+        if type(key) is not int or key <= 0 or key in seen:
+            return False
+        if not isinstance(ids, list) or len(ids) != 1 or type(ids[0]) is not int or ids[0] not in counts:
+            return False
+        seen.add(key)
+        counts[ids[0]] += 1
+    return counts == returned
+
+
 def _complete_read(result, links):
-    """A done job can still have partial coverage. Never infer a missing source receipt."""
-    if not isinstance(result, dict) or result.get("coverage") != "complete":
+    """Require one staging report and one successful read per selected source."""
+    if (
+        not isinstance(result, dict)
+        or result.get("coverage") != "complete"
+        or set(result) - {"steps", "coverage", "artifacts"}
+    ):
         return False
     steps = result.get("steps")
     if not isinstance(steps, dict) or set(steps) != {"read_posts"}:
         return False
     read = steps["read_posts"]
-    if not isinstance(read, dict) or read.get("status") != "done":
+    if not isinstance(read, dict) or set(read) != {"status", "count", "sources"} or read["status"] != "done":
         return False
-    sources = read.get("sources")
+    if not _count(read["count"]) or not isinstance(read["sources"], list):
+        return False
+    if not links or any(type(key) is not int or key <= 0 for key in links) or len(set(links)) != len(links):
+        return False
+
+    # _read_sources reports new staging; read_posts adds the selected count.
+    # A deduplicated item can be selected without having been newly staged.
+    staged, returned = set(), {}
+    for part in read["sources"]:
+        if not isinstance(part, dict) or type(part.get("source_id")) is not int or part["source_id"] not in links:
+            return False
+        key = part["source_id"]
+        if set(part) == {"source_id", "staged_items"} and _count(part["staged_items"]) and key not in staged:
+            staged.add(key)
+        elif (
+            set(part) == {"source_id", "status", "count"}
+            and part["status"] == "done"
+            and _count(part["count"])
+            and key not in returned
+        ):
+            returned[key] = part["count"]
+        else:
+            return False
     return (
-        isinstance(sources, list)
-        and len(sources) == len(links)
-        and all(
-            isinstance(item, dict)
-            and type(item.get("source_id")) is int
-            and type(item.get("staged_items")) is int
-            and item["staged_items"] >= 0
-            and "status" not in item
-            for item in sources
-        )
-        and sorted(item["source_id"] for item in sources) == links
+        staged == returned.keys() == set(links)
+        and sum(returned.values()) == read["count"]
+        and _matches_collected(result.get("artifacts", {}), returned)
     )
 
 
@@ -291,11 +338,16 @@ async def reverse(schedule_id, *, expected_task_id):
                 and run.trigger_id == trigger.id
                 and run.revision == trigger.revision
                 and run.principal_id == trigger.principal_id
-                and run.occurrence_at == due
+                and run.occurrence_at == run.effective_at == due
                 and job is not None
                 and job.tenant_id == row.tenant_id
                 and job.task_run_id == run.id
-                and job.status == "done",
+                and job.status == "done"
+                and job.job_type == CANONICAL_JOB_TYPE
+                and job.agent_task_id is None
+                and job.initiated_by_user_id == run.principal_id
+                and job.error is None
+                and job.result == {"status": "done", "coverage": "complete"},
                 "unsettled_occurrence",
             )
             due = next_run_at(row.cron_expr, trigger.timezone_name, after=due)

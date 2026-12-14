@@ -199,15 +199,26 @@
 </section>
 
 <section data-task-step="mail" class="task-editor-step">
-    {{ step_header("Какие письма и сообщения собрать?", "Используются все подключённые аккаунты с группировкой по отправителю.") }}
-    <p class="task-editor-step-copy">Подтверждённые личности объединяются между каналами; неизвестные отправители остаются отдельно.</p>
-    <ul class="task-editor-source-list">
-        {% for connection in automation.get('connections', []) %}
-        {% if connection.platform in ['email', 'vk', 'telegram', 'max'] %}
-        <li>{{ connection.label }} · {{ 'Подключён' if connection.ready else 'Требует проверки подключения' }}</li>
-        {% endif %}
-        {% endfor %}
-    </ul>
+    {{ step_header("Какие письма и сообщения собрать?", "Выберите аккаунты. Новые подключения не добавятся автоматически.") }}
+    <p class="task-editor-step-copy">Сохраняются только данные об отправителях и сообщениях, без текста переписки. Без разрешённого чтения истории доступны лишь ранее собранные данные.</p>
+    <input type="hidden" name="mail_select" value="selected">
+    {% set raw_mail_ids = values.getlist('mail_connection_ids') if values.getlist is defined else (values.get('mail_connection_ids') or []) %}
+    {% if raw_mail_ids is string %}{% set raw_mail_ids = [raw_mail_ids] %}{% endif %}
+    {% set selected_mail_ids = raw_mail_ids | map('string') | list %}
+    <fieldset class="task-editor-clean-fieldset">
+        <legend class="task-editor-label">Почта и мессенджеры</legend>
+        <ul class="task-editor-source-list">
+            {% for connection in automation.get('connections', []) if connection.is_correspondence %}
+            {% if choice_check is undefined %}{% from "web/_macros.html" import choice_check %}{% endif %}
+            <li><label class="task-editor-choice">
+                <input type="checkbox" name="mail_connection_ids" value="{{ connection.id }}" {% if connection.id|string in selected_mail_ids %}checked{% endif %}>{{ choice_check() }}
+                <span>{{ connection.label }} · {{ connection.account_key }}</span>
+            </label></li>
+            {% else %}
+            <li>Нет доступных аккаунтов для чтения переписки.</li>
+            {% endfor %}
+        </ul>
+    </fieldset>
     <div class="task-editor-inline-actions">
         <a class="task-editor-back-link" href="/settings?tab=connections" target="_blank" rel="noopener">Подключить почту или мессенджер ↗</a>
     </div>

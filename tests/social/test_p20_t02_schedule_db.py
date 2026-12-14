@@ -294,7 +294,11 @@ async def test_schedule_admission_notification_dedup_and_revoked_dispatch(brief_
             task_config_token=token,
             scheduled_for=occurrence,
         )
+    from scripts.inspect_legacy_tasks import inventory
+
     assert first_id == repeated_id
+    row = next(item for item in await inventory(tenant_id) if item["id"] == task.id)
+    assert row["brief_events"] == row["brief_unresolved_deliveries"] == 1
 
     async with async_session_maker() as session:
         event_count = await session.scalar(select(Notification.id).where(Notification.id == first_id).limit(1))
@@ -366,6 +370,9 @@ async def test_schedule_admission_notification_dedup_and_revoked_dispatch(brief_
             select(NotificationDelivery).where(NotificationDelivery.notification_id == second_id)
         )
         assert delivered.state == "sent" and delivered.sent_at is not None
+
+    row = next(item for item in await inventory(tenant_id) if item["id"] == task.id)
+    assert row["brief_events"] == 2 and row["brief_unresolved_deliveries"] == 0
 
 
 async def test_brief_handoff_during_preview_preserves_window_for_current_schedule(brief_world, monkeypatch):

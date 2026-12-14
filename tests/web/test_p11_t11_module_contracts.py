@@ -29,6 +29,7 @@ def test_task_router_has_stable_methods_paths_and_handler_order():
         ("GET", "/tasks/vk-search-categories", "web_vk_search_categories"),
         ("GET", "/tasks/", "legacy_tasks_list"),
         ("GET", "/tasks/{task_id}/edit", "legacy_task_edit"),
+        ("GET", "/tasks/legacy/agent/{task_id}", "legacy_agent_card"),
     ]
     actual = [
         (method, route.path, route.endpoint.__name__)
@@ -36,7 +37,7 @@ def test_task_router_has_stable_methods_paths_and_handler_order():
         for method in sorted(route.methods or ())
     ]
     assert actual == expected
-    assert len({endpoint for _, _, endpoint in expected}) == 5
+    assert len({endpoint for _, _, endpoint in expected}) == 6
 
 
 def test_route_modules_register_into_the_facade_router_once():

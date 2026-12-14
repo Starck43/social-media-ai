@@ -25,6 +25,7 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.integrations.catalog import PROVIDERS, WORKSPACE_PROVIDER_IDS
+from app.services.task_contracts import agent_task_url
 
 logger = logging.getLogger(__name__)
 
@@ -1305,7 +1306,7 @@ class TodayProjection:
                             ),
                             "status_label": "Ожидает запуска" if is_due else "По расписанию",
                             "action_label": "Открыть →",
-                            "href": f"/tasks/{tid}",
+                            "href": agent_task_url(tid),
                             "chat_url": "/chat?"
                             + urlencode({"context_type": "task", "context_id": str(tid), "boundary": "cloud"}),
                             "created_at": _iso_or_empty(next_run),

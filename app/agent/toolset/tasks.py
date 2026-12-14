@@ -7,7 +7,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.agent.tools import tool
-from app.services.task_contracts import TaskLaunchArguments, task_launch_tool_error
+from app.services.task_contracts import TaskLaunchArguments, agent_task_url, task_launch_tool_error
 
 
 def _get_job_types() -> tuple[str, ...]:
@@ -102,7 +102,7 @@ async def task_list() -> list[dict[str, Any]]:
         {
             "name": t.name,
             "id": t.id,
-            "task_url": f"/tasks/{t.id}",
+            "task_url": agent_task_url(t.id),
             "cron": t.cron_expr,
             "job_type": t.job_type,
             "active": t.is_active,
@@ -423,7 +423,7 @@ async def task_add(
     result: dict[str, Any] = {
         "status": "created",
         "id": task.id,
-        "task_url": f"/tasks/{task.id}",
+        "task_url": agent_task_url(task.id),
         "name": task.name,
         "next_run_at": (
             task.next_run_at.astimezone(ZoneInfo(tz)).strftime("%d.%m.%Y %H:%M") if task.next_run_at else None
@@ -832,7 +832,7 @@ async def task_update(
             changes: dict[str, Any] = {
                 "status": "updated",
                 "id": task.id,
-                "task_url": f"/tasks/{task.id}",
+                "task_url": agent_task_url(task.id),
                 "name": task.name,
             }
             if job_type:

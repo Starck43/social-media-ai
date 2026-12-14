@@ -227,7 +227,7 @@ async def test_selected_task_uses_canonical_readers_and_projects_safe_snapshot(m
 
     assert response.status_code == 200
     body = json.loads(response.body)
-    assert body["task_url"] == "/tasks/44"
+    assert body["task_url"] == "/web/tasks/legacy/agent/44"
     assert body["plan"] == {
         "goal": "Research market",
         "platforms": ["vk"],

@@ -8,18 +8,25 @@ from app.agent.toolset import tasks, work_tasks
 from app.api.v1.endpoints import tasks as schedules
 from app.api.v2 import tasks as cards
 from app.core.access_catalog import workspace_grants
+from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.models import AgentTask
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.legacy_migration import compatibility_writer
 from app.web import task_routes, task_surface
+from scripts.rehearse_task_fence import _check_target
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
 async def test_colliding_agent_links_require_visible_alias(workspace):
+    # Force sequence collisions only on a disposable socket-only cluster.
+    if settings.DB_SCHEMA != "t12_drill":
+        pytest.skip("explicit schedule IDs require the private t12_drill cluster")
+    async with async_session_maker() as db:
+        await _check_target(db)
     app = FastAPI()
     app.include_router(task_surface.router, prefix="/web")
     app.include_router(task_routes.router, prefix="/web")

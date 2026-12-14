@@ -538,3 +538,32 @@ async def test_staged_content_blocks_analysis_park_even_after_review(drill, work
         report = await schedule_review(tenant)
         assert report["schedules"][0]["decision"] == "hold_staged"
         assert report["schedules"][0]["staged"] == 1
+
+
+async def test_review_distinguishes_unseen_admitted_and_drifted_cursor(drill, workspace):
+    from app.models.scheduling.agent_task import MaintenanceSchedule
+    from app.tasks.cron import resolve_tz
+    from app.tasks.maintenance import tick_maintenance
+    from scripts.inspect_legacy_tasks import schedule_review
+
+    tenant = workspace.tenants[0].id
+
+    async def evidence():
+        return (await schedule_review(tenant))["schedules"][0]["receipt"]
+
+    with workspace.scope():
+        task = await _seed(tenant)
+        await _move(tenant, task)
+        assert await evidence() == "awaiting_first_run"
+        assert (await tick_maintenance(tenant, NOW, resolve_tz(workspace.tenants[0])))["enqueued"] == 1
+        assert await evidence() == "pending"
+        async with async_session_maker() as db, db.begin():
+            cursor = await db.get(MaintenanceSchedule, task)
+            expected = cursor.next_run_at
+            cursor.next_run_at += timedelta(minutes=1)
+        assert await evidence() == "occurrence_mismatch"
+        async with async_session_maker() as db, db.begin():
+            cursor = await db.get(MaintenanceSchedule, task)
+            cursor.next_run_at = expected
+            cursor.last_run_at = None
+        assert await evidence() == "receipt_mismatch"

@@ -70,7 +70,11 @@ def page(browser):
             else (
                 route.fulfill(content_type="text/html", body="VK authorization")
                 if route.request.url == "http://task.test/connections/vk/authorize"
-                else route.abort()
+                else (
+                    route.fulfill(content_type="text/html", body="Task results")
+                    if route.request.url in {"http://task.test/web/tasks/1/results", "http://task.test/web/tasks/2/results"}
+                    else route.abort()
+                )
             )
         ),
     )
@@ -89,6 +93,7 @@ def page(browser):
         window.failPoll = false;
         window.admissionStatus = 'pending';
         window.admissionError = null;
+        window.partialRun = false;
         window.fetch = async (url, options = {}) => {
             const post = options.method === 'POST';
             const id = Number(String(url).match(/tasks\/(\d+)/)[1]);
@@ -121,7 +126,7 @@ def page(browser):
             return new Response(JSON.stringify({ok: true, run_id: runId, title: `Run ${runId}`, status,
                 terminal, can_cancel: !terminal, cancel_url: `/web/tasks/${id}/runs/${runId}/cancel`,
                 status_label: status === 'cancelled' ? 'Отменён' : status,
-                tone: status === 'done' ? 'ok' : (status === 'cancelled' ? 'quiet' : 'live'),
+                tone: status === 'done' ? (window.partialRun ? 'warning' : 'ok') : (status === 'cancelled' ? 'quiet' : 'live'),
                 outcome_title: status === 'cancelled' ? 'Отменён' : `finished ${runId}`, outcome_message: 'confirmed',
                 task_url: `/web/tasks/${id}`,
                 combined_progress: window.combinedProgress || null,
@@ -231,6 +236,49 @@ def test_close_button_and_note_follow_run_lifecycle(page):
     assert footer.get_by_role("button", name="Свернуть").is_visible()
     assert footer.locator("[data-task-run-note]").is_visible()
     assert page.locator(".task-run-modal-close").get_attribute("aria-label") == "Свернуть окно запуска"
+
+
+def test_completed_run_offers_standalone_results_and_resets_for_next_run(page):
+    submit(page, 1)
+    page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 running')")
+    footer = page.locator(".task-run-modal-foot")
+    assert footer.get_by_role("link", name="Посмотреть результат").count() == 0
+
+    page.evaluate("runStates[10] = 'done'")
+    page.clock.run_for(3100)
+    page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 done')")
+    results = footer.get_by_role("link", name="Посмотреть результат")
+    assert results.is_visible()
+    assert results.get_attribute("href") == "/web/tasks/1/results"
+    assert footer.get_by_role("button", name="Закрыть").is_visible()
+
+    close(page)
+    submit(page, 2)
+    page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 20 running')")
+    assert footer.get_by_role("link", name="Посмотреть результат").count() == 0
+    page.evaluate("runStates[20] = 'done'")
+    page.clock.run_for(3100)
+    page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 20 done')")
+    results = footer.get_by_role("link", name="Посмотреть результат")
+    assert results.get_attribute("href") == "/web/tasks/2/results"
+    results.click()
+    page.wait_for_url("http://task.test/web/tasks/2/results")
+
+
+def test_partially_completed_run_offers_results(page):
+    page.evaluate("runStates[10] = 'done'; partialRun = true")
+    submit(page, 1)
+    page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 done')")
+    assert page.locator(".task-run-modal-foot").get_by_role(
+        "link", name="Посмотреть результат"
+    ).get_attribute("href") == "/web/tasks/1/results"
+
+
+def test_unsuccessful_terminal_run_does_not_offer_results(page):
+    page.evaluate("runStates[10] = 'failed'")
+    submit(page, 1)
+    page.wait_for_function("document.querySelector('[data-task-run-modal-body]').textContent.includes('run 10 failed')")
+    assert page.locator(".task-run-modal-foot").get_by_role("link", name="Посмотреть результат").count() == 0
 
 
 def test_error_actions_live_in_the_footer_and_authorization_is_linked_in_the_body(page):

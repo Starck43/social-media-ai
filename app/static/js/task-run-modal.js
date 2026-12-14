@@ -6,6 +6,7 @@
     const body = modal.querySelector("[data-task-run-modal-body]");
     const title = modal.querySelector("[data-task-run-modal-title]");
     const taskLink = modal.querySelector("[data-task-run-task-link]");
+    const resultsLink = modal.querySelector("[data-task-run-results]");
     const stopButton = modal.querySelector("[data-task-run-stop]");
     const retryButton = modal.querySelector("[data-task-run-retry]");
     const noteEl = modal.querySelector("[data-task-run-note]");
@@ -75,6 +76,13 @@
             stopButton.textContent = watched?.cancelling ? "Останавливаем…" : "Остановить работу";
         }
         if (taskLink) taskLink.hidden = true;
+        if (resultsLink) {
+            const taskPath = String(watched?.taskUrl || "").match(/^\/web\/tasks\/[1-9]\d*\/?$/);
+            const showResults = Boolean(watched?.data?.terminal && watched.data.status === "done" && taskPath);
+            resultsLink.hidden = !showResults;
+            if (showResults) resultsLink.href = `${taskPath[0].replace(/\/$/, "")}/results`;
+            else resultsLink.removeAttribute("href");
+        }
         if (footerClose) footerClose.textContent = active ? "Свернуть" : "Закрыть";
         if (headerClose) {
             headerClose.setAttribute("aria-label", active ? "Свернуть окно запуска" : "Закрыть окно запуска");

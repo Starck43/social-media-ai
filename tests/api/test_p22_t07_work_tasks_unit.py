@@ -52,6 +52,11 @@ EXPECTED = {
     ("POST", "/tasks/{task_id}/decisions"),
     ("GET", "/tasks/legacy/{namespace}/{legacy_id}"),
     ("GET", "/tasks/run-window"),
+    ("GET", "/tasks/{task_id}/plan"),
+    ("GET", "/tasks/{task_id}/results"),
+    ("POST", "/tasks/{task_id}/pause"),
+    ("POST", "/tasks/{task_id}/runs/{run_id}/cancel"),
+    ("POST", "/tasks/{task_id}/results/delete"),
 }
 
 

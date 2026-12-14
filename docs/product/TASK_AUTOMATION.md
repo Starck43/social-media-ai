@@ -181,6 +181,12 @@ for the kinds `TaskPlan` does not cover (`_PLATFORMS = {"vk", "telegram"}`), kee
 reusing `TaskPlan`/`CollectionIntent` verbatim through `social_plan`, and validates everything with the
 existing `parse_execution_plan`. No second validator, no second social plan parser.
 
+### Selected VK collection preview
+
+Use a canonical task ID. The agent's `work_task_preview`, CLI `worktasks preview --plan` file and v2 `POST /tasks/{task_id}/plan/preview` plan field accept a draft containing only `social_plan`. Supply selected source IDs, the checked VK access selection, an explicit window and a once or scheduled trigger. A schedule needs a timezone. The standard mapper derives a read binding per selected source. A scenario ID adds analysis after collection. The draft never opts into personal payment.
+
+The preview returns the full `execution_plan` after the ordinary resource checks. Respect `runnable` and `unavailable_reasons`. Obtain explicit payment consent where required and preview any changed graph again. Publish the full graph with the reviewed task version. A fresh publication neither enqueues work nor arms a schedule. Enable the returned revision separately using its new task version. For an immediate agent launch pass `expected_revision` with the request key to bind the confirmation to that revision. Existing calls without a revision continue to resolve the current plan. Keep existing execution graphs for other providers and discovery.
+
 ### Legacy payload → typed parameters, without loss
 
 The card requires reading existing unversioned payloads without dropping data. The delivery path is

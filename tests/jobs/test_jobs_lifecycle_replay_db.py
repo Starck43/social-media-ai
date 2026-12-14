@@ -290,16 +290,47 @@ class JobLifecycleReplayDatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await Job.objects.count(), 1)
 
     async def test_queued_replay_cannot_read_lane_released_after_admission(self):
+        from app.jobs import progress
+        from app.jobs.claim_outcomes import JobClaim
         from app.jobs.handlers import _resolve_sources
 
         task, parent = await self._owned_replay_parent()
         with tenant_scope(self.own.id), permission_scope(self.user, is_owner=True):
             replay = await JobManager().enqueue_replay(parent.id, initiated_by_user_id=self.user.id)
-        with tenant_scope(bypass=True):
-            self.assertTrue(await AgentTask.objects.delete_by_id(task.id))
+        claimed = await JobManager.claim_job(replay.id)
         with tenant_scope(self.own.id):
             with self.assertRaises(ValueError):
                 await _resolve_sources(None, replay.payload)
+            token = progress.bind(progress.ProgressSession(JobClaim.capture(claimed)))
+            try:
+                rows = await _resolve_sources(None, replay.payload)
+                self.assertEqual([row.id for row in rows], [self.source.id])
+                with self.assertRaises(ValueError):
+                    await _resolve_sources(None, dict(replay.payload, source_ids=[]))
+                with tenant_scope(bypass=True):
+                    self.assertTrue(await AgentTask.objects.delete_by_id(task.id))
+                with self.assertRaises(ValueError):
+                    await _resolve_sources(None, replay.payload)
+            finally:
+                progress.unbind(token)
+
+    async def test_replay_refuses_ordinary_source_that_now_belongs_to_a_task(self):
+        task = await self.create_task(job_type="collect")
+        frozen = {
+            "version": 1,
+            "task_payload": {
+                "source_ids": [self.source.id],
+                "cli_dates": {"start_date": "2026-01-01", "end_date": "2026-02-01"},
+            },
+        }
+        parent = await self.create_job(
+            self.own, job_type="collect", payload={"source_ids": [self.source.id], "_effective_snapshot": frozen}
+        )
+        with tenant_scope(bypass=True):
+            await Source.objects.update_by_id(self.source.id, owner_task_id=task.id)
+        with tenant_scope(self.own.id), permission_scope(self.user, is_owner=True):
+            with self.assertRaises(ValueError):
+                await JobManager().enqueue_replay(parent.id, initiated_by_user_id=self.user.id)
 
     async def test_replay_refuses_occupied_source_and_wrong_actor(self):
         task = await self.create_task(job_type="analyze", payload={}, sources=[self.source])

@@ -76,3 +76,29 @@ def replay_block_reason(job: Any) -> str | None:
 
 def can_replay(job: Any) -> bool:
     return replay_block_reason(job) is None
+
+
+def require_replay_sources(snapshot: dict, rows, *, original_task_id: int | None) -> None:
+    """Compare every active source to its admission-time ownership, without widening the set."""
+    expected = set(snapshot["task_payload"]["source_ids"])
+    generated = snapshot.get("generated_source_ids", [])
+    if (
+        not isinstance(generated, list)
+        or any(type(value) is not int or value not in expected for value in generated)
+        or len(set(generated)) != len(generated)
+        or (
+            generated
+            and (
+                type(original_task_id) is not int
+                or original_task_id <= 0
+                or type(snapshot.get("task_id")) is not int
+                or snapshot["task_id"] != original_task_id
+            )
+        )
+    ):
+        raise ValueError("Не удалось подтвердить принадлежность источников прежней задаче.")
+    owned = set(generated)
+    if {row.id for row in rows} != expected or any(
+        not row.is_active or row.owner_task_id != (original_task_id if row.id in owned else None) for row in rows
+    ):
+        raise ValueError("Источник прошлого запуска больше недоступен в этом пространстве.")

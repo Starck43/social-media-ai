@@ -327,6 +327,8 @@ class ExecutionPlan(Contract):
                 capability = task_capabilities.CAPABILITIES[binding.capability]
                 if selection.kind != operation.resource_kind or capability.direction != Direction.READ:
                     raise ExecutionPlanError("invalid_resource_direction")
+                if not capability.supports(step.operation, selection.kind, Direction.READ):
+                    raise ExecutionPlanError("unsupported_capability")
                 used.add(name)
             producers[step.name] = operation.output
             producer_steps[step.name] = step

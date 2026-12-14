@@ -197,6 +197,45 @@ class DocumentConflict(ValueError):
     """Stale revision or invalid transition."""
 
 
+def compare_document_text(before: dict, after: dict, *, granularity: str = "line") -> dict:
+    """Compare two explicit copies in memory. No lookup, markup rendering, model or write.
+
+    Return only changed text; the consumer must render it as plain data. Reject
+    over-budget results as a whole rather than present a partial comparison.
+    """
+    from app.services.knowledge.document_contracts import DraftComparison
+    from app.services.knowledge.versions import diff_text
+
+    request = DraftComparison.model_validate(
+        {"before": before, "after": after, "granularity": granularity}, strict=True
+    )
+
+    def provenance(source):
+        digest = compute_content_hash(source.text)
+        if source.expected_hash is not None and digest != source.expected_hash:
+            raise DocumentConflict("draft_changed")
+        return {"label": source.label, "format": source.format, "content_hash": digest}
+
+    left, right = provenance(request.before), provenance(request.after)
+    changes = []
+    for part in diff_text(request.before.text, request.after.text, request.granularity):
+        if part.operation == "equal":
+            continue
+        # SequenceMatcher coalesces adjacent replacements. Split only when
+        # both blocks have the same number of lines; never invent alignment.
+        if request.granularity == "line" and part.operation == "replace":
+            old, new = part.before.splitlines(keepends=True), part.after.splitlines(keepends=True)
+            if len(old) == len(new):
+                if len(changes) + len(old) > 128:
+                    raise ValueError("comparison_too_large")
+                changes.extend({"operation": "replace", "before": a, "after": b} for a, b in zip(old, new, strict=True))
+                continue
+        if len(changes) >= 128:
+            raise ValueError("comparison_too_large")
+        changes.append(part.model_dump())
+    return {"before": left, "after": right, "granularity": request.granularity, "changes": changes}
+
+
 def _project(doc, revision):
     from app.services.knowledge.document_contracts import DocumentOut
 

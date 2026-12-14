@@ -6,7 +6,7 @@ from alembic import context, op
 from app.core.config import settings
 from migrations.bridges.p22t96_ownership import inventory, reviewed_private_ids
 
-revision = "p22t96_private_lanes"
+revision = "0176"
 down_revision = "0175"
 branch_labels = None
 depends_on = None

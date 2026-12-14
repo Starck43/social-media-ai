@@ -122,8 +122,8 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 
 [Rollout and evidence boundaries](../product/TASK_TYPE_ROLLOUT.md). The queue owns status and priority; parallel first increments must use disjoint paths. Existing rollout and live-account gates remain separate.
 
-86. [P22-T86 — Typed task kinds and source eligibility](../tasks/p22-t86.md).
-87. [P22-T87 — Provider-ready public web discovery (O-5 off by default)](../tasks/p22-t87.md).
+86. [P22-T86 — Typed task kinds and source eligibility](../audit/p22/p22-t86.md). **DONE** (2026-12-14).
+87. [P22-T87 — Provider-ready public web discovery (O-5 off by default)](../audit/p22/p22-t87.md). **DONE** (2026-12-14).
 88. [P22-T88 — Web research as a selectable task source](../tasks/p22-t88.md). Depends on T86, T87.
 89. [P22-T89 — Read-only messenger and mail history intake](../tasks/p22-t89.md). Depends on T86.
 90. [P22-T90 — Channel-aware correspondence timeline and task context](../tasks/p22-t90.md). Depends on T86, T89.

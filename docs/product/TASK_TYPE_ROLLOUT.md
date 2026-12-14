@@ -26,8 +26,8 @@ original/source provenance and admitted plan revisions with result references.
 
 | Area | Present (not a live-activation claim) | Rollout |
 | --- | --- | --- |
-| Social monitoring | Canonical collection and results, including platform search and typed scenario flow. Preserve behavior; VK global search is not public Internet search. | [T86](../tasks/p22-t86.md) compatibility only |
-| Web research | Public URL fetch, chat/API tools, evidence limits and task steps. Public query discovery in the canonical task runner uses a stub; it is not live evidence. | [T87](../tasks/p22-t87.md) provider boundary → [T88](../tasks/p22-t88.md) task journey |
+| Social monitoring | Canonical collection and results, including platform search and typed scenario flow. Preserve behavior; VK global search is not public Internet search. | [T86](../audit/p22/p22-t86.md) compatibility only |
+| Web research | Public URL fetch, chat/API tools, evidence limits and task steps. Public query discovery in the canonical task runner uses a stub; it is not live evidence. | [T87](../audit/p22/p22-t87.md) provider boundary → [T88](../tasks/p22-t88.md) task journey |
 | Correspondence and contacts | Existing inbox, owned connections, IMAP sync, ingestion, identity merge and triage. The contact-messages API already exists; task/source selection, coverage and bounded contact pagination are incomplete. | [T89](../tasks/p22-t89.md) source intake → [T90](../tasks/p22-t90.md) unified contact timeline |
 | Documents, files and knowledge | Existing document versions and diff tools, file workspace and knowledge surfaces with distinct byte/permission gates. Files is in navigation even when its catalog flag is off. | [T91](../tasks/p22-t91.md) baseline draft operations → [T92](../tasks/p22-t92.md) page/task reuse |
 | Planner, calendar and external work/CRM | Existing planner and provider-specific contracts, not uniform resource selection. Some read paths are fixtures or separately gated. | [T93](../tasks/p22-t93.md) typed read resources |

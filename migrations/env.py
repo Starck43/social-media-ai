@@ -123,7 +123,7 @@ def on_version_apply(
         # Private maintenance cursors confer no generic model grants.
         "0175",
         # Source lane lifetime adds no resources or permissions.
-        "p22t96_private_lanes",
+        "0176",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

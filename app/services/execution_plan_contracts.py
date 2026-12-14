@@ -365,8 +365,8 @@ def parse_preview_plan(raw_json: str) -> tuple[ExecutionPlan, bool]:
             or social.source_scope != "selected"
             or social.vk_access is None
             or social.pipeline is not None
-            or social.window is None
-            or "trigger" not in raw
+            or not isinstance(raw.get("window"), dict)
+            or not isinstance(raw.get("trigger"), dict)
             or (social.trigger.type == "schedule" and not social.trigger.timezone)
             or len(social.source_ids) != len(raw["source_ids"])
             or _unexpected_paths(raw, task_plan_block(social))

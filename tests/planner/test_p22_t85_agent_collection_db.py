@@ -32,7 +32,7 @@ def _draft(source_id):
             "source_ids": [source_id],
             "vk_access": {"mode": "api"},
             "window": {"type": "rolling", "days": 7},
-            "collection": {"content_types": ["posts"], "limit": 25, "queries": ["synthetic"]},
+            "collection": {"content_types": ["posts"], "limit": 25},
             "trigger": {"type": "schedule", "cron": "0 9 * * *", "timezone": "Europe/Kirov"},
         }
     }
@@ -55,7 +55,7 @@ async def test_preview_publish_and_arm_are_three_distinct_commands(workspace, vk
     raw = preview["execution_plan"]
     plan = parse_execution_plan(json.dumps(raw))
     assert plan.social_plan["window"] == draft["social_plan"]["window"]
-    assert plan.social_plan["collection"]["queries"] == ["synthetic"]
+    assert plan.social_plan["collection"]["limit"] == 25
     assert plan.bindings[0].resource_id == vk_sources[0]
     assert plan.bindings[0].selection().vk_access.mode == "api"
     assert not plan.pay_with_own_account
@@ -76,6 +76,10 @@ async def test_preview_publish_and_arm_are_three_distinct_commands(workspace, vk
 async def test_compact_preview_refuses_foreign_sources_and_rechecks_at_publish(workspace, vk_sources, card):
     task_id = card["id"]
     assert "error" in await tools.work_task_preview(task_id, _draft(vk_sources[1]))
+    search = _draft(vk_sources[0])
+    search["social_plan"]["collection"]["queries"] = ["synthetic"]
+    # The fixture has wall.get access but no newsfeed.search grant.
+    assert "error" in await tools.work_task_preview(task_id, search)
     preview = await tools.work_task_preview(task_id, _draft(vk_sources[0]))
     assert "execution_plan" in preview, preview
     async with async_session_maker() as db, db.begin():

@@ -1,6 +1,6 @@
 # Creating and automating a task
 
-Both the task hub and social collection editor create the existing canonical [Task](../../app/models/planner/canonical_task.py) in `tasks`. Saving requires a title. Scheduling and running are separate commands. Migrate callers of [AgentTask](../../app/models/scheduling/agent_task.py) to task, plan and trigger commands, then retire `agent_tasks` under T12. A direct table rename would collide with `tasks`. Add no parallel writers or new legacy payload fields.
+Both the task hub and social collection editor create the existing canonical [Task](../../app/models/planner/canonical_task.py) in `tasks`. Saving requires a title. Scheduling and running are separate commands. Migrate callers of [AgentTask](../../app/models/scheduling/agent_task.py) to task, plan and trigger commands, then verify remaining retirement gates under [P22-T85](../tasks/p22-t85.md). A direct table rename would collide with `tasks`. Add no parallel writers or new legacy payload fields.
 
 ## Resources and execution
 
@@ -197,7 +197,7 @@ one mapper, `map_social_plan`, which already refuses a mismatch (`legacy_selecti
 | `brands`, `competitors`, `hashtags`, `influencer_names`, `topic_list` | the pinned scenario's targets |
 | `period`, `group_by`, `time_breakdown` | digest step parameters |
 | `mode`, `success_hours`, `failure_hours` | retention policy of a prune job — an operator job, not a task plan |
-| `kind`, `pending_setup` (social brief) | trigger/action guarded legacy row — keeps its own semantics until T12 |
+| `kind`, `pending_setup` (social brief) | trigger/action guarded legacy row — keeps its own semantics until final parity under P22-T85 |
 
 A row with no `task_plan` is a legacy row and keeps its own behaviour; T22 must not fabricate a plan
 for it (`read_saved_task_plan` returns `None` deliberately).
@@ -224,7 +224,7 @@ alternative and is the second decision below.
 `POST /app/tasks` and its 67 fields are **not** deleted by this card. It remains the compatibility
 writer the way `compatibility_writer.agent` already works: the new editor creates a canonical `Task`
 and publishes a revision, and it never creates a parallel `AgentTask` row for the same work. The
-route's retirement is T12's decision, after parity and single-dispatch verification.
+route's retirement remains with P22-T85, after parity and single-dispatch verification.
 
 ## Adding a new source: five pieces
 
@@ -342,7 +342,7 @@ Nothing is removed in this card. The transition, if the owner approves a reducti
    create route) and by the compatibility writer
    (`app/services/planner/legacy_migration.py`, `compatibility_writer.agent`), which keeps aliases
    consistent inside the same transaction.
-3. **Freeze.** After T12 parity — every automation reachable through the canonical publisher,
+3. **Freeze.** After full parity under [P22-T85](../tasks/p22-t85.md) — every automation reachable through the canonical publisher,
    schedules reconciled, single-dispatch verified — the legacy crons stop. Only then may a
    migration drop or freeze columns, and that needs explicit owner approval plus a tested rollback
    (re-enable the legacy writers from the alias map, restore `cron_expr` from `task_triggers`).
@@ -354,13 +354,13 @@ Nothing is removed in this card. The transition, if the owner approves a reducti
 `Source` and `Platform` semantics; `CollectedItem`'s write-ahead contract; `UnifiedMessage` upserts;
 `compatibility_writer` aliases; the VK and Telegram adapters; `docs/connectors/CONNECTOR_JOB_EXTENSION_SPEC.md`
 (`SOCIAL_SOURCE`/`MAIL_FOLDER` remain the only kinds that bind until an operation exists for
-another one); the planner reminder and recurrence services; existing `AgentTask` writers until T12.
+another one); the planner reminder and recurrence services; existing `AgentTask` writers until final parity under P22-T85.
 
 ## Decisions the owner must make
 
 **Resolved 2026-11-29: all five accepted as recommended** ((1) approved, (2a) settings inside the plan
 revision, (3a) no persisted draft before publication, (4a) disk folder next, (5a) freeze `AgentTask`
-after T12 parity, no deletion). The choice text is kept so the reasoning stays readable.
+after P22-T85 parity, no deletion). The choice text is kept so the reasoning stays readable.
 
 Each item states the choice, both ways, and the recommendation. "Default if you say nothing" is the
 proposed way, so silence never blocks the card.
@@ -384,7 +384,7 @@ proposed way, so silence never blocks the card.
    **Recommended: (a)**, because collection without a portal workflow is the smallest honest step
    and it proves the source plugin rule with real data. *Default: nothing is scheduled; the card
    stays out of scope.*
-5. **Whether to retire `agent_tasks` at all.** (a) Freeze it after T12 confirms parity — no new
+5. **Whether to retire `agent_tasks` at all.** (a) Freeze it after P22-T85 confirms parity — no new
    columns, no new writers, old rows keep running until they are migrated. (b) Leave it as a
    permanent second scheduler. **Recommended: (a)**, and only after parity evidence — deleting
    columns is a separate, separately approved migration with a tested way back. *Default: (a)
@@ -398,4 +398,4 @@ existing file catalog as its sink. T23 owns the
 generic credential pin and the fail-closed provider dispatch. T24 owns preview/publication and the
 social runtime. T10 owns correspondence readers and `messages.store_groups`. T25/T26 add steps and
 priority rules as plan-level data, not new task fields. T27 fills `PLAN_CATALOG` so a plan actually
-gates a connector. T12 owns cutover and legacy retirement.
+gates a connector. [P22-T12](../audit/p22/p22-t12.md) covered the local cutover. P22-T85 tracks remaining legacy retirement.

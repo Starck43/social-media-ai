@@ -646,7 +646,7 @@ Consequences worth knowing before changing this code:
 `analyze_inline` defaults to **false** for a `collect` job — the raw batch stays
 staged until an explicitly configured analysis consumes it. Workspace startup and
 onboarding provision no collection or analysis schedule. Existing schedules keep
-their state until individually reviewed. The [retirement drill](../tasks/p22-t12.md)
+their state until individually reviewed. The [retirement drill](../archive/tasks/p22-t12.md)
 refuses to pause the old daily analysis while any workspace rows remain in
 `collected_items`, including rows at the retry limit. Review their disposition
 before stopping the consumer. Never delete raw items to clear the check.

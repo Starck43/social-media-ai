@@ -106,7 +106,7 @@ is unchanged.
 
 Each row describes **child → parent**. Check current declarations under
 `app/models/<domain>/` and inherited tenant keys in `app/models/base.py`.
-For a workspace retirement use the [task inventory and rehearsal](../tasks/p22-t12.md)
+For a workspace retirement use the [task inventory and rehearsal](../archive/tasks/p22-t12.md)
 and verify the target catalog. The older table below covers only part of the schema.
 For example, the canonical `task_bindings.source_id` FK uses SET NULL. The
 [application checks](../platform/API.md#delete-source) run before that FK can fire.

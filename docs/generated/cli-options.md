@@ -213,6 +213,7 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main sources add | --query | option | str | no | null |
 | python -m cli.main sources add | --mode | option | str | no | "auto" |
 | python -m cli.main sources delete | source_id | argument | int range | yes | null |
+| python -m cli.main sources delete | --review | option | str | no | "" |
 | python -m cli.main sources delete | --confirm | option | boolean | no | false |
 | python -m cli.main sources disable | source_id | argument | int range | yes | null |
 | python -m cli.main sources enable | source_id | argument | int range | yes | null |

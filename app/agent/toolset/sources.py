@@ -396,25 +396,42 @@ async def source_enable(source_id: int) -> dict:
     required_permission="collection.source.delete",
     parameters={
         "type": "object",
-        "properties": {"source_id": {"type": "integer", "minimum": 1, "description": "ID источника"}},
+        "properties": {
+            "source_id": {"type": "integer", "minimum": 1, "description": "ID источника"},
+            "confirmation": {"type": "string", "description": "Служебное поле. Не передавайте его в запросе."},
+        },
         "required": ["source_id"],
     },
 )
-async def source_delete(source_id: int) -> dict:
+async def source_delete(source_id: int, confirmation: str = "") -> dict:
+    # A missing or legacy confirmation must never enter preview mode.
+    return await _source_action(source_id, confirmation or "")
+
+
+async def preview_source_delete(source_id: int) -> dict:
+    return await _source_action(source_id, None)
+
+
+async def _source_action(source_id: int, confirmation: str | None) -> dict:
     from app.core.database import async_session_maker
     from app.core.tenant_context import current_tenant_id, is_bypass
-    from app.services.collection.source_deletion import SourceDeleteBlocked, SourceDeleteScopeError, delete_source
+    from app.services.collection.source_delete_review import Review, blocked_message, reviewed_source_delete
+    from app.services.collection.source_deletion import SourceDeleteBlocked, SourceDeleteScopeError
 
     tenant_id = current_tenant_id()
     if is_bypass() or not tenant_id:
         raise PermissionError("Workspace required")
     try:
         async with async_session_maker() as session, session.begin():
-            result = await delete_source(session, source_id=source_id, tenant_id=tenant_id)
+            result = await reviewed_source_delete(
+                session, source_id=source_id, tenant_id=tenant_id, confirmation=confirmation
+            )
     except SourceDeleteScopeError:
         return {"error": "Не удалось проверить связи источника", "code": SourceDeleteScopeError.code}
     if result is None:
         return {"error": "Источник не найден", "code": "source_not_found"}
     if isinstance(result, SourceDeleteBlocked):
-        return {"error": "Источник используется задачей. Сначала измените её настройки.", "code": result.reason}
+        return {"error": blocked_message(result), "code": result.reason}
+    if isinstance(result, Review):
+        return {"source_id": source_id, "message": result.message(), "confirmation": result.sign()}
     return {"status": "deleted", "source_id": result.source_id}

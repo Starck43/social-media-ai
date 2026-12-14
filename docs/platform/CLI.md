@@ -826,9 +826,14 @@ python -m cli.main sources --tenant owner --user 2 disable 42
 ```
 
 To remove a source and its analytics permanently, first verify its workspace and ID with
-`list --all`. Only then run
-`python -m cli.main sources --tenant "$TENANT" --user "$USER_ID" delete "$SOURCE_ID" --confirm`.
-This requires `collection.source.delete`. The [source removal rules](API.md#delete-source)
+`list --all`. Run
+`python -m cli.main sources --tenant "$TENANT" --user "$USER_ID" delete "$SOURCE_ID"`.
+The non-mutating response has exit 1 and either a hold reason, or
+`confirmation_required`, an impact summary and a signed `confirmation` value.
+Review the counts. Only if they match the intended action, repeat **the same
+command** with `--confirm --review "$CONFIRMATION"` within ten minutes.
+Do not log the review. A missing, changed or stale review does not delete anything.
+This requires current workspace membership, `collection.source.view` and `collection.source.delete`. The [source removal rules](API.md#delete-source)
 also apply to the CLI. Use `disable` to keep the data and stop collection.
 
 ---

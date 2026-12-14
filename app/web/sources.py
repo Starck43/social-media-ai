@@ -22,7 +22,7 @@ from contextlib import nullcontext
 from typing import Any
 
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import func
 
 from app.models.collection.collected_item import CollectedItem
@@ -38,7 +38,6 @@ from .deps import (
     guard_web,
     human_datetime,
     perms_can,
-    plural,
     render,
     safe_next,
     tenant_filter_context,
@@ -182,15 +181,15 @@ async def _delete_blockers(sources: list[Any], lane_tasks: dict[int, Any]) -> di
         ids_by_tenant.setdefault(int(source.tenant_id), []).append(int(source.id))
 
     from app.core.database import async_session_maker
-    from app.services.collection.source_deletion import plan_source_ids
+    from app.services.collection.source_deletion import plan_source_counts
 
-    in_plan: set[int] = set()
+    in_plan: dict[int, int] = {}
     dependencies_by_source: dict[int, list[Any]] = {}
     for tenant_id, ids in ids_by_tenant.items():
         with tenant_scope(tenant_id):
             dependencies_by_source.update(await AgentTaskManager().delete_blockers_for_sources(ids, tenant_id))
             async with async_session_maker() as session:
-                in_plan.update(await plan_source_ids(session, tenant_id, ids))
+                in_plan.update(await plan_source_counts(session, tenant_id, ids))
 
     blockers: dict[int, str] = {}
     for source in sources:
@@ -207,7 +206,9 @@ async def _delete_blockers(sources: list[Any], lane_tasks: dict[int, Any]) -> di
         if owner is not None and owner.is_active:
             active_tasks = [owner, *[task for task in active_tasks if task.id != owner.id]]
 
-        reasons = [_PLAN_BLOCKER] if source.id in in_plan else []
+        reasons = [f"{_PLAN_BLOCKER} Зависимых задач: {in_plan[source.id]}."] if source.id in in_plan else []
+        if getattr(source, "lane_private", False) and source.owner_task_id is None and source.id not in in_plan:
+            reasons.append("Источник изолирован. Удаление недоступно.")
         if active_tasks:
             named = ", ".join(f"№{task.id} «{task.name}»" for task in active_tasks)
             action = "удалите источник в настройках задачи"
@@ -297,7 +298,7 @@ async def _sources_overview(
     # explains why a source nobody added is on the page.
     lane_tasks: dict[int, Any] = {}
     lane_task_ids = sorted({source.owner_task_id for source in sources if source.owner_task_id})
-    if lane_task_ids:
+    if lane_task_ids and perms_can(request, "agenttask", "view"):
         from app.models.managers.agent_task_manager import AgentTaskManager
 
         if is_superuser:
@@ -308,6 +309,10 @@ async def _sources_overview(
         lane_tasks = {task.id: task for task in owners}
 
     delete_blockers = await _delete_blockers(sources, lane_tasks)
+    if not perms_can(request, "agenttask", "view"):
+        delete_blockers = {
+            sid: "Удаление недоступно: источник связан с задачей или изолирован." for sid in delete_blockers
+        }
 
     return {
         "sources": sources,
@@ -624,6 +629,8 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
         if owner_task is not None:
             lane_tasks[owner_task.id] = owner_task
     delete_blocker = (await _delete_blockers([source], lane_tasks)).get(source.id)
+    if delete_blocker and not can_view_tasks:
+        delete_blocker = "Удаление недоступно: источник связан с задачей или изолирован."
     is_ready, readiness_hint = await _readiness(
         source,
         readiness_tasks if can_view_tasks else None,
@@ -932,6 +939,37 @@ async def source_delete_unprocessed(
     return RedirectResponse(back, status_code=302)
 
 
+@router.post("/{source_id}/delete-review")
+async def source_delete_review(
+    request: Request,
+    source_id: int,
+    token: str = Form("", alias="_csrf"),
+    tenant_id: int | None = Form(default=None),
+):
+    from app.core.database import async_session_maker
+    from app.core.tenant_context import tenant_scope
+    from app.services.collection.source_delete_review import blocked_message, reviewed_source_delete
+    from app.services.collection.source_deletion import SourceDeleteBlocked, SourceDeleteScopeError
+
+    headers = {"Cache-Control": "no-store"}
+    if not ensure_csrf(request, token) or guard_web(request, "source", "delete", back="/sources") is not None:
+        return JSONResponse({"error": "Обновите страницу и проверьте доступ."}, status_code=403, headers=headers)
+    tenant = action_tenant_id(request, tenant_id)
+    try:
+        with tenant_scope(tenant):
+            async with async_session_maker() as session, session.begin():
+                result = await reviewed_source_delete(session, source_id=source_id, tenant_id=tenant)
+    except (PermissionError, SourceDeleteScopeError):
+        return JSONResponse(
+            {"error": "Не удалось проверить доступ и связи источника."}, status_code=403, headers=headers
+        )
+    if result is None:
+        return JSONResponse({"error": "Источник не найден"}, status_code=404, headers=headers)
+    if isinstance(result, SourceDeleteBlocked):
+        return JSONResponse({"error": blocked_message(result)}, status_code=409, headers=headers)
+    return JSONResponse({"message": result.message(), "confirmation": result.sign()}, headers=headers)
+
+
 @router.post("/{source_id}/delete")
 async def source_delete(
     request: Request,
@@ -939,6 +977,7 @@ async def source_delete(
     token: str = Form("", alias="_csrf"),
     tenant_id: int | None = Form(default=None),
     return_to: str = Form(""),
+    confirmation: str = Form(""),
 ):
     list_back = _safe_source_return(return_to, "/sources")
     detail_back = _safe_source_return(return_to, f"/sources/{source_id}")
@@ -954,25 +993,19 @@ async def source_delete(
 
     from app.core.database import new_session
     from app.core.tenant_context import tenant_scope
-    from app.services.collection.source_deletion import SourceDeleteBlocked, SourceDeleteScopeError, delete_source
+    from app.services.collection.source_delete_review import blocked_message, reviewed_source_delete
+    from app.services.collection.source_deletion import SourceDeleteBlocked, SourceDeleteScopeError
 
     session = new_session()
     try:
         with tenant_scope(tenant_id):
             async with session.begin():
-                source = await Source.objects.get(id=source_id, tenant_id=tenant_id, session=session)
-                if source is None:
-                    add_flash(request, "error", "Источник не найден")
-                    return RedirectResponse(list_back, status_code=302)
-
-                # An orphan lane may be deleted once nothing reads it. A paused
-                # task's final explicit link is not an orphan: resume would
-                # otherwise widen the task to every active workspace source.
-                # `sources.analytics` is delete-orphan, so the analysis rows go
-                # with it. The service refuses while an active task still reads
-                # the source, or while a paused task would lose its last explicit
-                # one, so the scope is removed inside the task instead.
-                removal = await delete_source(session, source_id=source_id, tenant_id=tenant_id)
+                removal = await reviewed_source_delete(
+                    session, source_id=source_id, tenant_id=tenant_id, confirmation=confirmation
+                )
+    except PermissionError:
+        add_flash(request, "error", "Проверьте доступ к источнику.")
+        return RedirectResponse(list_back, status_code=302)
     except SourceDeleteScopeError:
         add_flash(
             request,
@@ -984,6 +1017,11 @@ async def source_delete(
         await session.close()
 
     if isinstance(removal, SourceDeleteBlocked):
+        if removal.blocking_tasks and not perms_can(request, "agenttask", "view"):
+            add_flash(request, "error", blocked_message(removal))
+            return RedirectResponse(detail_back, status_code=302)
+        if removal.hold:
+            add_flash(request, "error", blocked_message(removal))
         if removal.in_task_plan:
             add_flash(request, "error", _PLAN_BLOCKER)
         if removal.active_tasks:

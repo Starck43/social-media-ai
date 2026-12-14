@@ -315,8 +315,13 @@ for the fresh RuntimeIdentity (PR #22 and later tenancy follow-ups).
 
 `source_disable` stops collection and keeps the source. `source_delete(source_id)`
 permanently removes the source and its analytics after an explicit one-use
-confirmation. It requires `collection.source.delete` and uses the same dependency
-checks as the web and CLI. Removing a legacy task through the task manager
+confirmation. The runtime accepts only the source ID from the model. It
+previews dependency and cascade counts before staging a one-use action,
+then binds a server-generated review to that intent. Held sources cannot
+be staged. A changed actor, role, source, dependency snapshot or expired
+review (ten minutes) requires a fresh review. The agent cannot supply its
+own confirmation. This requires current membership, `collection.source.view`
+and `collection.source.delete`, using the same dependency checks as Web and CLI. Removing a legacy task through the task manager
 retains its search sources in the workspace with collection disabled.
 
 Поиск нового источника: `sources_search(platform="vk", query="дизайн интерьера", kind="group", city="Киров")`

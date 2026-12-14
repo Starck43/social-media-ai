@@ -193,8 +193,10 @@
                     </button>
                     {% else %}
                     <form method="post" action="/web/sources/{{ source.id }}/delete"
+                          data-source-review="/web/sources/{{ source.id }}/delete-review"
                           data-confirm="«{{ source.name|e }}» будет удалён безвозвратно вместе с его аналитикой."
                           data-confirm-title="Удалить источник?" data-confirm-label="Удалить навсегда">
+                        <input type="hidden" name="confirmation" value="">
                         <input type="hidden" name="_csrf" value="{{ csrf }}">
                         {{ tenant_field(is_superuser, filter_tenant_id) }}
                         <button type="submit" title="Удалить источник" aria-label="Удалить источник {{ source.name|e }}"

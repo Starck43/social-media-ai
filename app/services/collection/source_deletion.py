@@ -22,6 +22,10 @@ The caller owns the transaction and the permission check.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from app.models import Source
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -58,10 +62,14 @@ class SourceDeleteBlocked:
     active_tasks: tuple[TaskRef, ...] = ()
     last_source_tasks: tuple[TaskRef, ...] = ()
     in_task_plan: bool = False
+    hold: str | None = None
+    plan_count: int = 0
 
     @property
     def reason(self) -> str:
         """Stable API reason, with active readers taking precedence."""
+        if self.hold:
+            return self.hold
         if self.in_task_plan:
             return "source_in_task_plan"
         return "source_in_active_task" if self.active_tasks else "source_is_last_task_source"
@@ -92,7 +100,7 @@ class SourceDeletion:
     paused_tasks: tuple[TaskRef, ...] = ()
 
 
-async def plan_source_ids(session: AsyncSession, tenant_id: int, source_ids: list[int]) -> set[int]:
+def _plan_dependencies(tenant_id: int, source_ids: list[int]):
     """Protect current plans, pinned schedules and unfinished runs. Never expose private task IDs."""
     from app.models import Source
     from app.models.planner import TaskPlanBinding, TaskPlanRevision, TaskRun, TaskTrigger
@@ -110,50 +118,74 @@ async def plan_source_ids(session: AsyncSession, tenant_id: int, source_ids: lis
             .exists()
         )
 
-    query = select(binding.source_id).where(
+    query = select(binding.source_id, binding.task_id).where(
         binding.tenant_id == tenant_id,
         binding.source_id.in_(source_ids),
         or_(
             ~references(TaskPlanRevision, TaskPlanRevision.revision > binding.revision),
             references(TaskTrigger, TaskTrigger.revision == binding.revision),
-            references(TaskRun, TaskRun.revision == binding.revision, TaskRun.status.in_(("pending", "running"))),
+            references(
+                TaskRun, TaskRun.revision == binding.revision, TaskRun.status.in_(("pending", "running", "unknown"))
+            ),
         ),
     )
     # An owner is a dependency even before its first plan; reveal only source IDs.
-    owned = select(Source.id).where(
+    owned = select(Source.id, Source.owner_card_id).where(
         Source.tenant_id == tenant_id, Source.id.in_(source_ids), Source.owner_card_id.is_not(None)
     )
-    return set(await session.scalars(query.union(owned)))
+    return query.union(owned)
+
+
+async def plan_source_counts(session: AsyncSession, tenant_id: int, source_ids: list[int]) -> dict[int, int]:
+    readers = _plan_dependencies(tenant_id, source_ids).subquery()
+    return dict((await session.execute(select(readers.c.source_id, func.count()).group_by(readers.c.source_id))).all())
+
+
+async def plan_source_ids(session: AsyncSession, tenant_id: int, source_ids: list[int]) -> set[int]:
+    return set(await plan_source_counts(session, tenant_id, source_ids))
+
+
+@dataclass(frozen=True)
+class _Candidate:
+    source: Source
+    links: tuple
+    owner: int | None
 
 
 async def delete_source(
     session: AsyncSession, *, source_id: int, tenant_id: int
 ) -> SourceDeletion | SourceDeleteBlocked | None:
-    """Delete one workspace source, unless a linked task still depends on it.
+    """Existing service/API contract. Interactive surfaces must use reviewed_source_delete."""
+    await _admit(session, source_id, tenant_id)
+    result = await _inspect_source(session, source_id=source_id, tenant_id=tenant_id)
+    if not isinstance(result, _Candidate):
+        return result
+    return await _remove(session, result)
 
-    Returns `None` when the source is not in this workspace (nothing written —
-    the caller reports "not found" instead of inventing a delete) and
-    `SourceDeleteBlocked` when an active task links it or an inactive task
-    would lose its last explicit source (nothing written, the caller names the
-    tasks). The task decision is made under the same locks as the deletion: the
-    source row is locked, then the linked task rows, so a concurrent task edit
-    or a second delete cannot interleave between "count the remaining links"
-    and the refusal.
-    """
+
+async def _admit(session: AsyncSession, source_id: int, tenant_id: int):
+    from app.models.managers.job_manager import JobManager
+
     if type(source_id) is not int or source_id <= 0 or type(tenant_id) is not int or tenant_id <= 0:
         raise ValueError("source_scope_invalid")
+    # Keep the plan holder and workspace ahead of any membership, source or task locks.
+    await JobManager.lock_source_admission(session, tenant_id)
 
+
+async def _inspect_source(
+    session: AsyncSession, *, source_id: int, tenant_id: int
+) -> _Candidate | SourceDeleteBlocked | None:
+    """Under the admission gate, lock the source and its linked readers in that order. Never write here."""
     from app.models import AgentTask, Source
     from app.models.managers.job_manager import JobManager
     from app.models.scheduling.agent_task import agent_task_sources
 
-    # Serialize with source-job admission: a collect/analyze occurrence admitted
-    # for this source must be on one side of the delete, not in the middle of it.
-    await JobManager.lock_source_admission(session, tenant_id)
-
     source = (
         await session.execute(
-            select(Source).where(Source.id == source_id, Source.tenant_id == tenant_id).with_for_update()
+            select(Source)
+            .where(Source.id == source_id, Source.tenant_id == tenant_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if source is None:
@@ -189,6 +221,7 @@ async def delete_source(
                     .where(AgentTask.id.in_(task_ids), AgentTask.tenant_id == tenant_id)
                     .order_by(AgentTask.id)
                     .with_for_update()
+                    .execution_options(populate_existing=True)
                 )
             )
             .scalars()
@@ -238,9 +271,43 @@ async def delete_source(
             last_source_tasks=tuple(last_source),
         )
 
-    if await plan_source_ids(session, tenant_id, [source_id]):
-        return SourceDeleteBlocked(source_id=source_id, name=source.name, in_task_plan=True)
+    plan_count = (await plan_source_counts(session, tenant_id, [source_id])).get(source_id, 0)
+    if plan_count:
+        return SourceDeleteBlocked(source_id, source.name, in_task_plan=True, plan_count=plan_count)
+    if source.lane_private and source.owner_task_id is None:
+        return SourceDeleteBlocked(source_id, source.name, hold="source_quarantined")
+    from app.jobs.source_activity import job_source_ids
 
+    jobs, readers, active_sources = await JobManager._source_activity_context(session, tenant_id)
+    if any(source_id in job_source_ids(job.payload, job.agent_task_id, readers, active_sources) for job in jobs):
+        return SourceDeleteBlocked(source_id, source.name, hold="source_in_job")
+    if await _retained(session, tenant_id, source_id):
+        return SourceDeleteBlocked(source_id, source.name, hold="source_retained_evidence")
+    # Preserve the identity of every link, not only the number of readers.
+    # This compatibility detail stays behind the existing legacy reader.
+    links = agent_task_sources.c
+    affected = (
+        list(
+            (
+                await session.execute(
+                    select(links.agent_task_id, links.source_id)
+                    .where(links.agent_task_id.in_(linked_ids))
+                    .order_by(links.agent_task_id, links.source_id)
+                    .with_for_update()
+                )
+            ).tuples()
+        )
+        if linked_ids
+        else []
+    )
+    if source.owner_task_id is not None and source.owner_task_id not in linked_ids:
+        affected.append((source.owner_task_id, None))
+    return _Candidate(source, tuple(map(tuple, affected)), source.owner_task_id)
+
+
+async def _remove(session: AsyncSession, candidate: _Candidate) -> SourceDeletion:
+    source = candidate.source
+    source_id = source.id
     name = source.name
     # The row goes; `sources.analytics` and the m2m rows are `passive_deletes`,
     # so PostgreSQL removes them by FK cascade rather than the ORM loading them.
@@ -248,3 +315,81 @@ async def delete_source(
     await session.flush()
 
     return SourceDeletion(source_id=source_id, name=name)
+
+
+async def _retained(session: AsyncSession, tenant: int, source_id: int) -> bool:
+    """FK SET NULL alone cannot preserve a cited result's read-time authorization."""
+    import json
+
+    from sqlalchemy import cast
+    from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
+
+    from app.core.pii import PIIError, decrypt_pii
+    from app.integrations.catalog.task_capabilities import ResourceKind
+    from app.models import AIAnalytics, BotAction
+    from app.models.notifications.digest_subscription import DigestSubscriptionBatch
+    from app.models.planner import TaskPlanBinding, TaskRun
+    from app.services.task_execution_plans import admitted_selection
+
+    # Active all-active/picker runs can have a frozen source with no binding FK.
+    admissions = await session.scalars(
+        select(TaskRun.admitted_inputs_encrypted).where(
+            TaskRun.tenant_id == tenant, TaskRun.status.in_(("pending", "running", "unknown"))
+        )
+    )
+    for data in admissions:
+        try:
+            snapshot = json.loads(decrypt_pii(data))
+            resources = snapshot.get("resources", [])
+            if not isinstance(resources, list):
+                return True
+            for item in resources:
+                selection = admitted_selection(item["selection"])
+                if selection.kind == ResourceKind.SOCIAL_SOURCE and selection.resource_id == source_id:
+                    return True
+        except (PIIError, ValueError, TypeError, KeyError, AttributeError):
+            return True
+
+    # Test stored artifacts in PostgreSQL, not by bringing all tenant history
+    # (or encrypted provider inputs for completed runs) into the application.
+    def artifact_ids(path):
+        return func.jsonb_path_query_array(cast(TaskRun.result, JSONB), cast(path, JSONPATH), type_=JSONB)
+
+    linked_run = (
+        select(TaskPlanBinding.task_id)
+        .where(
+            TaskPlanBinding.tenant_id == tenant,
+            TaskPlanBinding.task_id == TaskRun.task_id,
+            TaskPlanBinding.revision == TaskRun.revision,
+            TaskPlanBinding.source_id == source_id,
+        )
+        .exists()
+    )
+    analysis = select(AIAnalytics.id).where(AIAnalytics.tenant_id == tenant, AIAnalytics.source_id == source_id)
+    cited_analysis = (
+        analysis.where(
+            artifact_ids('$.artifacts.*[*] ? (@.kind == "analysis").id').contains(
+                func.jsonb_build_array(AIAnalytics.id, type_=JSONB)
+            )
+        )
+        .correlate(TaskRun)
+        .exists()
+    )
+    run = select(TaskRun.id).where(
+        TaskRun.tenant_id == tenant,
+        or_(linked_run, artifact_ids("$.artifacts.*[*].source_ids[*]").contains([source_id]), cited_analysis),
+    )
+    action = select(BotAction.id).where(
+        BotAction.tenant_id == tenant, or_(BotAction.source_id == source_id, BotAction.analytics_id.in_(analysis))
+    )
+    batch = select(DigestSubscriptionBatch.id).where(
+        DigestSubscriptionBatch.tenant_id == tenant,
+        analysis.where(
+            cast(DigestSubscriptionBatch.analysis_ids, JSONB).contains(
+                func.jsonb_build_array(AIAnalytics.id, type_=JSONB)
+            )
+        )
+        .correlate(DigestSubscriptionBatch)
+        .exists(),
+    )
+    return bool(await session.scalar(select(or_(run.exists(), action.exists(), batch.exists()))))

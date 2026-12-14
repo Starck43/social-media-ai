@@ -110,11 +110,30 @@ def disable_cmd(source_id: int = typer.Argument(..., min=1)):
 @app.command("delete")
 def delete_cmd(
     source_id: int = typer.Argument(..., min=1),
+    review: str = typer.Option(
+        "", "--review", help="Snapshot from the preceding delete preview (valid for ten minutes)"
+    ),
     confirm: bool = typer.Option(False, "--confirm", help="Permanently delete the source and its analytics"),
 ):
     """Delete an unused workspace source and its analytics. To stop collection, use disable."""
     from app.agent.toolset import sources as tool
 
-    if not confirm:
-        raise typer.BadParameter("Pass --confirm to permanently delete the source and its analytics")
-    _run(lambda: tool.source_delete(source_id), required_permission="collection.source.delete")
+    async def action():
+        if confirm:
+            return await tool.source_delete(source_id, confirmation=review)
+        result = await tool.preview_source_delete(source_id)
+        if "error" not in result:
+            result.update(
+                code="confirmation_required",
+                error="Проверьте последствия и повторите с --confirm --review TOKEN. Источник и аналитика будут удалены безвозвратно.",
+            )
+        return result
+
+    # Keep the signed review on a single line even on narrow terminals.
+    run_as_workspace_member(
+        _SCOPE["tenant"],
+        _SCOPE["user"],
+        action,
+        required_permission="collection.source.delete",
+        console=Console(width=4096),
+    )

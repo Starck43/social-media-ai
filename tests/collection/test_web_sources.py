@@ -22,10 +22,9 @@ from httpx import ASGITransport, AsyncClient
 
 from app.core.tenant_context import tenant_scope
 from app.main import create_application
-from app.models import AIAnalytics, Job, Platform, Role, Source, User
+from app.models import Platform, Role, Source, User
 from app.models.managers.tenant_manager import TenantUserManager, tenants
 from app.types import PlatformRoleType, WorkspaceRoleType
-from app.web.sources import COLLECTION_MODES
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 DENIED = "Недостаточно прав для этого действия"
@@ -318,7 +317,13 @@ async def test_delete_removes_a_workspace_source_and_lands_on_the_list():
         assert ">Удалить</button>" not in re.sub(r"\s+", "", delete_form.group(0))
 
         token = await _csrf(client, f"/sources/{source.id}")
-        resp = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
+        refused = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
+        assert "подтвердите удаление заново" in refused.text
+        preview = await client.post(f"/sources/{source.id}/delete-review", data={"_csrf": token})
+        assert preview.status_code == 200 and preview.headers["cache-control"] == "no-store"
+        resp = await client.post(
+            f"/sources/{source.id}/delete", data={"_csrf": token, "confirmation": preview.json()["confirmation"]}
+        )
         assert resp.status_code == 200
         assert str(resp.url).endswith("/sources")
         assert "удалён вместе с его аналитикой" in resp.text
@@ -640,7 +645,13 @@ async def test_a_paused_orphan_lane_keeps_enabled_delete_controls():
         assert f'action="/web/sources/{source.id}/delete"' in detail.text
 
         token = await _csrf(client, f"/sources/{source.id}")
-        response = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
+        refused = await client.post(f"/sources/{source.id}/delete", data={"_csrf": token})
+        assert "подтвердите удаление заново" in refused.text
+        preview = await client.post(f"/sources/{source.id}/delete-review", data={"_csrf": token})
+        assert preview.status_code == 200 and preview.headers["cache-control"] == "no-store"
+        response = await client.post(
+            f"/sources/{source.id}/delete", data={"_csrf": token, "confirmation": preview.json()["confirmation"]}
+        )
         assert response.status_code == 200
         assert str(response.url).endswith("/sources")
         assert "удалён вместе с его аналитикой" in response.text

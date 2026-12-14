@@ -14,7 +14,10 @@
         if (focus?.isConnected) focus.focus();
     }
 
-    function openDialog({ title, message, label }) {
+    function openDialog({ title, message, label, blocked = false }) {
+        const accept = dialog.querySelector('[data-confirm-accept]');
+        accept.hidden = blocked;
+        accept.disabled = blocked;
         document.getElementById('ui-confirm-title').textContent = title || 'Подтвердить действие?';
         document.getElementById('ui-confirm-message').textContent = message || '';
         dialog.querySelector('[data-confirm-accept]').textContent = label || 'Подтвердить';
@@ -24,7 +27,7 @@
     }
 
     // Capture before Alpine/HTMX submit handlers set busy state or issue requests.
-    document.addEventListener('submit', (event) => {
+    document.addEventListener('submit', async (event) => {
         const form = event.target;
         if (!(form instanceof HTMLFormElement)) return;
         if (approved.delete(form)) return;
@@ -40,13 +43,44 @@
             focus: submitter || document.activeElement,
             overflow: document.body.style.overflow,
         };
+        const active = pending;
         try {
+            let message = source.dataset.confirm;
+            if (source.hasAttribute('data-source-review')) {
+                const input = form.elements.namedItem('confirmation');
+                const url = new URL(source.dataset.sourceReview, location.href);
+                if (!input || url.origin !== location.origin) throw new Error();
+                input.value = '';
+                const response = await fetch(url, {
+                    method: 'POST', credentials: 'same-origin', cache: 'no-store',
+                    body: new FormData(form), redirect: 'error',
+                });
+                const review = await response.json();
+                if (pending !== active) return;
+                if (!form.isConnected) return dismiss();
+                if (!response.ok || !review.confirmation || !review.message) {
+                    return openDialog({
+                        title: 'Удаление недоступно',
+                        message: review.error || 'Обновите страницу и повторите проверку.',
+                        blocked: true,
+                    });
+                }
+                active.confirmation = review.confirmation;
+                message += ' ' + review.message;
+            }
             openDialog({
                 title: source.dataset.confirmTitle,
-                message: source.dataset.confirm,
+                message,
                 label: source.dataset.confirmLabel,
             });
         } catch (error) {
+            if (pending !== active) return;
+            if (source.hasAttribute('data-source-review') && form.isConnected && !dialog.open) {
+                try {
+                    return openDialog({ title: 'Удаление недоступно',
+                        message: 'Не удалось проверить связи источника. Повторите попытку.', blocked: true });
+                } catch (_) { /* unavailable dialog: never submit */ }
+            }
             dismiss();
         }
     }, true);
@@ -98,19 +132,23 @@
             event.clientY < rect.top || event.clientY > rect.bottom) dismiss();
     });
     dialog.querySelector('[data-confirm-accept]').addEventListener('click', () => {
-        if (!pending) return;
-        const { form, submitter, resolve } = pending;
+        if (!pending || !dialog.open || dialog.querySelector('[data-confirm-accept]').disabled) return;
+        const { form, submitter, resolve, confirmation } = pending;
         dismiss(true);
         if (resolve) return;
         if (!form.isConnected || (submitter && (!submitter.isConnected || submitter.disabled || submitter.form !== form))) return;
         // requestSubmit keeps validation, formaction, formnovalidate and button values.
         // This one-shot bypass is consumed synchronously by the replayed submit event.
+        const input = confirmation && form.elements.namedItem('confirmation');
+        if (confirmation && !input) return;
+        if (input) input.value = confirmation;
         approved.add(form);
         try {
             if (submitter) form.requestSubmit(submitter);
             else form.requestSubmit();
         } finally {
             approved.delete(form);
+            if (input) input.value = '';
         }
     });
 })();

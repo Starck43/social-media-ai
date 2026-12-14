@@ -111,6 +111,12 @@ async def test_agent_source_delete_requires_exact_confirmation_and_permission(wo
         assert json.loads(await tools.execute("source_delete", own))["code"] == "confirmation_required"
         with confirmed_dispatch_scope(identity, spec, foreign):
             assert json.loads(await tools.execute("source_delete", foreign))["code"] == "source_not_found"
+        from app.agent.toolset.sources import preview_source_delete
+
+        with confirmed_dispatch_scope(identity, spec, own):
+            assert json.loads(await tools.execute("source_delete", own))["code"] == "source_delete_review_required"
+        preview = await preview_source_delete(own["source_id"])
+        own["confirmation"] = preview["confirmation"]
         with confirmed_dispatch_scope(identity, spec, own):
             assert json.loads(await tools.execute("source_delete", foreign))["code"] == "confirmation_required"
             assert json.loads(await tools.execute("source_delete", own))["status"] == "deleted"
@@ -128,11 +134,14 @@ async def test_cli_source_delete_checks_member_and_confirmation(workspace, vk_so
             ["--tenant", str(workspace.tenants[0].id), "--user", str(user.id), "delete", str(vk_sources[0]), *args],
         )
 
-    assert (await invoke(workspace.user)).exit_code != 0
+    preview = await invoke(workspace.user)
+    assert preview.exit_code != 0
+    assert json.loads(preview.stdout)["code"] == "confirmation_required"
+    assert (await invoke(workspace.user, "--confirm")).exit_code == 1
     assert (await invoke(workspace.other_user, "--confirm")).exit_code == 1
     with workspace.scope():
         assert await Source.objects.get(id=vk_sources[0])
-    result = await invoke(workspace.user, "--confirm")
+    result = await invoke(workspace.user, "--confirm", "--review", json.loads(preview.stdout)["confirmation"])
     assert result.exit_code == 0, (result.stdout, result.exception)
     assert json.loads(result.stdout)["status"] == "deleted"
     with workspace.scope():

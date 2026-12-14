@@ -146,3 +146,40 @@ class TemplateUpdate(TemplateCreate):
 
 class TemplateVersion(BusinessSchema):
     expected_updated_at: AwareDatetime
+
+
+class ComparisonDraft(BusinessSchema):
+    """Inline content only. A digest pins a supplied copy; it never grants a read."""
+
+    label: str = Field(min_length=1, max_length=100)
+    format: Literal["text", "markdown"]
+    text: str = Field(min_length=1, max_length=8192, repr=False)
+    expected_hash: str | None = Field(default=None, pattern=r"^sha256:[a-f0-9]{64}$")
+
+    @field_validator("label")
+    @classmethod
+    def printable_label(cls, value):
+        if not value.isprintable() or not value.strip():
+            raise ValueError("invalid_draft_label")
+        return value.strip()
+
+    @field_validator("text")
+    @classmethod
+    def bounded_text(cls, value):
+        if not value.strip() or len(value.encode("utf-8")) > 16_384:
+            raise ValueError("invalid_draft_text")
+        if any(c < " " and c not in "\r\n\t" for c in value):
+            raise ValueError("invalid_draft_text")
+        return value
+
+
+class DraftComparison(BusinessSchema):
+    before: ComparisonDraft
+    after: ComparisonDraft
+    granularity: Literal["line", "word"] = "line"
+
+    @model_validator(mode="after")
+    def distinct_labels(self):
+        if self.before.label.casefold() == self.after.label.casefold():
+            raise ValueError("indistinguishable_draft_labels")
+        return self

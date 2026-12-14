@@ -1,29 +1,40 @@
-"""PostgreSQL DB-backed integration tests for P22-T94 Cases vertical slice.
+"""PostgreSQL DB integration checks for P22-T94 Cases authorized handoff slice.
 
-Intended to run against a disposable, socket-only PostgreSQL database in local audit.
+Runs against a disposable, isolated PostgreSQL test schema (`test_schema`).
 Tests real tenant isolation, ACL visibility, `quick_origin(origin='case')`, canonical `Task` creation,
-`TaskRun` result linkage, linked `KnowledgeDocument`, and unauthorized 403 denial.
+`TaskRun` result linkage, linked `KnowledgeDocument`, and fail-closed denial.
 """
 
 from __future__ import annotations
 
+import base64
+import os
 import secrets
+from datetime import datetime, timezone
 
 import pytest
+from cryptography.fernet import Fernet
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import KnowledgeDocument, KnowledgeSnippet, Tenant, TenantUser, User, WorkspaceRole
-from app.models.planner import TaskRun
+from app.models import KnowledgeDocument, KnowledgeSnippet, Role, Tenant, TenantUser, User, WorkspaceRole
+from app.models.planner import TaskPlanRevision, TaskRun
 from app.services.cases.handoff import linked_outputs_for_cases, resolve_case_origin
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.workspace import task_hub
 from app.services.workspace.task_surface import quick_origin
 from app.types import PlatformRoleType
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.tenancy]
+
+
+@pytest.fixture(autouse=True)
+def _pii_keys(monkeypatch):
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
+    monkeypatch.setattr(settings, "PII_INDEX_KEY", base64.urlsafe_b64encode(os.urandom(32)).decode())
 
 
 class _PermsView:
@@ -41,8 +52,10 @@ async def _seed_workspace(session, *, prefix: str):
     session.add(tenant)
     await session.flush()
 
+    user_role = await session.scalar(select(Role).where(Role.codename == PlatformRoleType.USER.value))
     owner_role = await session.scalar(select(WorkspaceRole).where(WorkspaceRole.codename == "owner"))
     viewer_role = await session.scalar(select(WorkspaceRole).where(WorkspaceRole.codename == "viewer"))
+    assert user_role is not None
     assert owner_role is not None and viewer_role is not None
 
     owner = User(
@@ -50,16 +63,17 @@ async def _seed_workspace(session, *, prefix: str):
         email=f"own_{secrets.token_hex(4)}@example.test",
         hashed_password="x",
         is_active=True,
-        platform_role=PlatformRoleType.USER.value,
+        role_id=user_role.id,
     )
     session.add(owner)
     await session.flush()
 
     membership = TenantUser(
         tenant_id=tenant.id,
+        channel="web",
+        external_user_id=str(owner.id),
         user_id=owner.id,
         role_id=owner_role.id,
-        is_owner=True,
         is_active=True,
     )
     session.add(membership)
@@ -135,11 +149,27 @@ async def test_cases_evidence_to_canonical_task_and_result_link_db():
             )
             assert f"/web/cases?boundary=cloud#case-{case_snippet.id}" in created.description
 
+            now = datetime.now(timezone.utc)
+            session.add(
+                TaskPlanRevision(
+                    tenant_id=tenant_a.id,
+                    task_id=created.id,
+                    revision=1,
+                    definition_encrypted="fixture",
+                )
+            )
+            await session.flush()
+
             run = TaskRun(
                 tenant_id=tenant_a.id,
                 task_id=created.id,
+                revision=1,
                 manual_actor_id=owner_a.id,
+                principal_id=owner_a.id,
                 request_key=f"p22t94-{secrets.token_hex(6)}",
+                fingerprint="p22t94-fixture",
+                effective_at=now,
+                admitted_inputs_encrypted="fixture",
                 status="done",
             )
             session.add(run)
@@ -171,6 +201,11 @@ async def test_cases_evidence_to_canonical_task_and_result_link_db():
             )
             assert denied_outputs["tasks_access_state"] == "denied"
             assert denied_outputs["tasks_by_case"][case_snippet.id] == []
+
+        # Fail-closed denial when caller lacks botaction.view in same tenant
+        with tenant_scope(tenant_a.id), permission_scope(owner_a, member_grants=frozenset({("source", "view")})):
+            with pytest.raises(PermissionError, match="case_origin_denied"):
+                await resolve_case_origin(case_snippet.id, boundary="cloud", session=session)
 
         # Cross-tenant isolation: tenant B cannot resolve tenant A's case
         with tenant_scope(tenant_b.id), permission_scope(owner_b, is_owner=True):

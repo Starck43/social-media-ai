@@ -544,3 +544,104 @@ async def test_lost_digest_attempt_cannot_write_failure_on_the_successor(workspa
             assert batch.status == "pending" and batch.error is None
             assert (await session.get(DigestRun, batch.run_id)).error is None
     delivery.send.assert_not_awaited()
+
+
+@pytest.fixture
+async def cursor_drill(workspace):
+    from sqlalchemy import text
+
+    from app.core.config import settings
+    from scripts import rehearse_digest_handoff as drill
+    from scripts.rehearse_task_fence import _check_target
+
+    if settings.DB_SCHEMA != "t12_drill":
+        pytest.skip("private socket-only subscription cursor rehearsal")
+    async with async_session_maker() as db, db.begin():
+        await _check_target(db)
+        await db.execute(
+            text(
+                "ALTER TABLE t12_drill.agent_tasks ADD COLUMN drill_fenced boolean NOT NULL DEFAULT false "
+                "CHECK (NOT drill_fenced OR (NOT is_active AND next_run_at IS NULL))"
+            )
+        )
+        await db.execute(
+            text(
+                "ALTER TABLE t12_drill.digest_subscriptions ADD COLUMN drill_due timestamptz, "
+                "ADD COLUMN drill_job integer REFERENCES t12_drill.jobs(id)"
+            )
+        )
+    try:
+        yield drill
+    finally:
+        async with async_session_maker() as db, db.begin():
+            await _check_target(db)
+            await db.execute(
+                text("ALTER TABLE t12_drill.digest_subscriptions DROP COLUMN drill_job, DROP COLUMN drill_due")
+            )
+            await db.execute(text("ALTER TABLE t12_drill.agent_tasks DROP COLUMN drill_fenced"))
+
+
+async def test_cursor_drill_single_admission_and_reverse_after_send(workspace, vk_sources, delivery, cursor_drill):
+    import asyncio
+
+    from sqlalchemy.exc import IntegrityError
+
+    from app.models import Tenant
+    from app.models.audit.action_audit_event import ActionAuditEvent
+    from app.tasks.cron import next_run_at, resolve_tz
+
+    prepared = await prepare(workspace, vk_sources)
+    tenant = workspace.tenants[0].id
+    due = datetime.now(timezone.utc) - timedelta(minutes=1)
+    async with async_session_maker() as db, db.begin():
+        (await db.get(AgentTask, prepared.schedule_id)).next_run_at = due
+        zone = resolve_tz(await db.get(Tenant, tenant))
+    with workspace.scope():
+        assert await cursor_drill.transfer(prepared.sid) == due
+    with pytest.raises(IntegrityError):
+        async with async_session_maker() as db, db.begin():
+            (await db.get(AgentTask, prepared.schedule_id)).is_active = True
+    with tenant_scope(workspace.tenants[1].id):
+        with pytest.raises(RuntimeError, match="active_subscription_required"):
+            await cursor_drill.admit(prepared.sid, due)
+    with tenant_scope(tenant):
+        first, second, old = await asyncio.gather(
+            cursor_drill.admit(prepared.sid, due), cursor_drill.admit(prepared.sid, due), tick_tenant(tenant, tz=zone)
+        )
+        assert old["enqueued"] == 0
+        (job_id,) = [value for value in (first, second) if value is not None]
+    with workspace.scope():
+        with pytest.raises(RuntimeError, match="drain_required"):
+            await cursor_drill.transfer(prepared.sid, reverse=True)
+    await _execute_claimed(await JobManager.claim_job(job_id))
+    async with async_session_maker() as db:
+        job = await db.get(Job, job_id)
+        assert job.status == "done" and job.result["status"] == "sent"
+        assert (await db.scalars(select(Job.id).filter_by(tenant_id=tenant))).one() == job_id
+        audit = (await db.scalars(select(ActionAuditEvent).filter_by(tenant_id=tenant, job_id=job_id))).one()
+        assert audit.actor_kind == "scheduler" and audit.resource_id == str(prepared.schedule_id)
+        advanced = next_run_at(module.PRESETS["day"], zone, after=job.run_at)
+    with workspace.scope():
+        assert await cursor_drill.transfer(prepared.sid, reverse=True) == advanced
+    with tenant_scope(tenant):
+        assert await cursor_drill.admit(prepared.sid, advanced) is None
+        assert (await tick_tenant(tenant, now=job.run_at, tz=zone))["enqueued"] == 0
+    async with async_session_maker() as db:
+        alias = await db.get(AgentTask, prepared.schedule_id)
+        assert alias.is_active and alias.next_run_at == advanced > due
+    assert (await execute(workspace, prepared))["status"] == "sent"
+    delivery.send.assert_awaited_once()
+    delivery.summary.assert_awaited_once()
+
+
+async def test_cursor_drill_refuses_uncertain_history(workspace, vk_sources, delivery, cursor_drill):
+    prepared = await prepare(workspace, vk_sources)
+    delivery.send.return_value = {"outcome": "uncertain"}
+    await execute(workspace, prepared)
+    with workspace.scope():
+        with pytest.raises(RuntimeError, match="unresolved_batch|drain_required"):
+            await cursor_drill.transfer(prepared.sid)
+    async with async_session_maker() as db:
+        alias = await db.get(AgentTask, prepared.schedule_id)
+        assert alias.is_active and alias.next_run_at is not None
+    delivery.send.assert_awaited_once()

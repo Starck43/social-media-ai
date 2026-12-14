@@ -433,6 +433,26 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         if identity is None:
             raise ValueError("Scenario is unavailable in this workspace")
 
+    async def lock_source_target(self, session: "AsyncSession", task_id: int):
+        """Keep both kinds of source relation out of transferred identity aliases."""
+        from sqlalchemy import select
+
+        from app.tasks.maintenance import has_maintenance_schedules
+
+        from ..scheduling.agent_task import MaintenanceSchedule
+
+        if type(task_id) is not int or task_id <= 0:
+            raise ValueError("Invalid task ID")
+        task = await self._lock_task_for_mutation(session, task_id)
+        if task is not None and await has_maintenance_schedules(session):
+            if await session.scalar(
+                select(MaintenanceSchedule.legacy_id).where(
+                    MaintenanceSchedule.tenant_id == task.tenant_id, MaintenanceSchedule.legacy_id == task_id
+                )
+            ):
+                raise ValueError("A maintenance schedule cannot own or link sources")
+        return task
+
     async def _mutate_task_sources(
         self,
         task_id: int,
@@ -458,7 +478,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         if not replace and not values:
             return 0
         async with self._get_owned_session(session) as db:
-            task = await self._lock_task_for_mutation(db, task_id)
+            task = await self.lock_source_target(db, task_id)
             if task is None:
                 return 0
             sources = (

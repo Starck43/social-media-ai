@@ -824,3 +824,36 @@ async def test_incomplete_maintenance_receipt_blocks_new_tick_and_rollback(drill
             assert (await db.get(MaintenanceSchedule, task)).next_run_at == due
             assert not (await db.get(AgentTask, task)).is_active
             assert (await db.scalars(select(Job.id).filter_by(tenant_id=tenant))).one() == job_id
+
+
+async def test_later_admission_blocks_operator_restore(drill, workspace):
+    from app.jobs.claim_outcomes import JobClaim
+    from app.tasks.maintenance import tick_maintenance
+    from scripts.inspect_legacy_tasks import schedule_review
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant)
+        await _move(tenant, task)
+        assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 1
+        job_id = (await _inspect(tenant, task))["last_job_id"]
+        claimed = await JobManager().claim_job(job_id, now=NOW)
+        await JobManager().mark_done(job_id, {}, claim=JobClaim.capture(claimed))
+        expected = (await _inspect(tenant, task))["watermark"]
+        async with async_session_maker() as db, db.begin():
+            await ActionAuditEvent.objects.record_success(
+                session=db,
+                actor_kind="scheduler",
+                actor_id="scheduler",
+                action="scheduling.task_admit",
+                resource_kind="agent_task",
+                resource_id=task,
+                job_id=job_id,
+            )
+        review = (await schedule_review(tenant))["schedules"][0]
+        assert review["decision"] == "hold_receipt" and review["receipt"] == "receipt_mismatch"
+        with pytest.raises(ValueError, match="schedule changed"):
+            await _move(tenant, task, rollback=True, expected=expected)
+        with pytest.raises(ValueError, match="schedule busy"):
+            await _move(tenant, task, rollback=True)
+        assert (await _inspect(tenant, task))["owner"] == "maintenance"

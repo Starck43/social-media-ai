@@ -88,8 +88,8 @@ async def test_viewer_sees_only_viewable_sections_and_a_reason_on_direct_access(
         async with await _client() as c:
             owner, tenant_id = await _register(c, "NavOwn")
             page = await c.get("/settings")
-            # Sources is a setup surface, not a sidebar entry (nav.py); its
-            # access is asserted by direct visit below.
+            assert "/web/sources" not in _sidebar_links(page.text)
+            assert 'href="/web/settings?tab=sources"' in page.text
             for href in ("/web/scenarios", "/web/tasks", "/web/analytics", "/web/digests"):
                 assert href in _sidebar_links(page.text), f"owner misses {href}"
             assert (await c.get("/web/scenarios")).status_code == 200

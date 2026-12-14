@@ -60,7 +60,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P22-T91](docs/tasks/p22-t91.md) Built-in document operations on permitted inputs — **IN_PROGRESS** · Astra · Dot / task kinds and sources 2026-12-14 04:07 MSK (`Sentinel_cc10ed5ca4788191973681f0be1d513e`) · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C3`
 - [P22-T92](docs/tasks/p22-t92.md) Documents, Files and Knowledge task entry points — **TODO** (after T86, T91) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
 - [P22-T93](docs/tasks/p22-t93.md) Authorized work and calendar sources for task types — **TODO** (after T86) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
-- [P22-T94](docs/tasks/p22-t94.md) Remaining menu journeys: explicit ready and unavailable states — **IN_PROGRESS** · @Starck43 · remote-lane-p22-t94 · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C3`
 - [P22-T95](docs/tasks/p22-t95.md) Image generation as a typed draft artifact operation — **IN_PROGRESS** · @Starck43 · remote-lane-p22-t95 · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C3`
 
 Registered tooling follow-ups (not phase work; repo-level hygiene):
@@ -186,6 +185,8 @@ an open row. Caveats already tracked by open rows (e.g. P18 gates via Q-19/Q-22,
 P12-T12 residual slices, P2-T09 production verification) are not duplicated here.
 
 - **P22-T86**: reconcile the two pre-existing operation-manifest parity failures at the next T07 parity change · [audit](docs/audit/p22/p22-t86.md).
+
+- **P22-T94**: registered follow-ups `P22-T94-F1`–`F6` (nav/mobile parity, persisted Cases comparison & approval workflow, Today/Analytics/Digests/Scenarios follow-ups) remain unimplemented; four stale expectations in `tests/security/test_workspace_nav_access.py` fail identically on base `40573e80` and the accepted revision (pre-existing, not a T94 regression) · [audit](docs/audit/p22/p22-t94.md)
 
 - **P22-T82** owner-local billing operator-signal smoke after removal of the Jobs fallback remains unrun; scoped billing tests passed · [audit](docs/audit/p22/p22-t82.md#limitations)
 - **P2-T16** subscription lifecycle not delivered (sandbox checkout, verified

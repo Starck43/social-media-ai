@@ -337,11 +337,14 @@ Nothing is removed in this card. The transition, if the owner approves a reducti
 
 1. **Expand (already done).** Canonical tables exist beside `agent_tasks`; `legacy_task_ids`
    carries the alias namespace. No JSON column changes and no data copy.
-2. **Single writer per surface.** New surfaces write `Task` + revision + trigger only. `AgentTask`
-   is written only by the two legacy writers that remain (`brief_schedule.py:315`, the analysis
-   create route) and by the compatibility writer
-   (`app/services/planner/legacy_migration.py`, `compatibility_writer.agent`), which keeps aliases
-   consistent inside the same transaction.
+2. **Single writer per surface.** New canonical surfaces publish revisions and triggers.
+   Existing writers include workspace bootstrap, digest subscriptions, social briefs, analysis creation,
+   compatibility projection, schedule admission and lifecycle updates. Transferred system schedules use
+   maintenance cursors with inactive aliases. The scheduler receipt identifies the original schedule
+   for memory payer checks. Preserve the latest queue receipt across ordinary history cleanup.
+   The admin queue opens on active and problem jobs. Full history is selectable. By default, successful
+   empty reminder, outbox, approval, calendar and email polls expire after five minutes on the next
+   cleanup pass. Explicit history policies take precedence. Audit retention is separate.
 3. **Freeze.** After full parity under [P22-T85](../tasks/p22-t85.md) — every automation reachable through the canonical publisher,
    schedules reconciled, single-dispatch verified — the legacy crons stop. Only then may a
    migration drop or freeze columns, and that needs explicit owner approval plus a tested rollback

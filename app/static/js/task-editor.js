@@ -354,9 +354,9 @@
             for (const box of form.querySelectorAll("[data-digest-field], [data-digest-note]")) box.hidden = isWeb;
             const digestInput = field("digest_period");
             if (digestInput && isWeb) digestInput.value = "no";
-            const webMode = value("web_mode") || "query";
+            const webMode = value("web_mode") || "global";
             for (const box of form.querySelectorAll("[data-web-query]")) box.hidden = webMode === "urls";
-            for (const box of form.querySelectorAll("[data-web-urls]")) box.hidden = webMode === "query";
+            for (const box of form.querySelectorAll("[data-web-urls]")) box.hidden = ["global", "query"].includes(webMode);
             const scenario = Boolean(value("scenario_id"));
             const noScenarioNote = form.querySelector("[data-no-scenario-note]");
             if (noScenarioNote) noScenarioNote.hidden = scenario;

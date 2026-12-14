@@ -209,6 +209,13 @@ class WebResearchService:
             has_chromium_runner=False,
         )
 
+    def task_search_provider(self) -> SearchProviderKind:
+        """Resolve public discovery now; never upgrade an unavailable task to a stub or browser."""
+        capability = self._resolved_capability()
+        if not capability.is_live_capable or capability.preferred_provider != "yandex_search_api":
+            raise WebResearchRefusal(f"provider_{capability.yandex_state}")
+        return capability.preferred_provider
+
     async def _authorize_and_consume_durable(
         self,
         tenant_id: int,

@@ -410,7 +410,10 @@ def register_work_task_tools() -> None:
         "description": (
             "План выполнения v1: version=1, bindings ([{name, capability из work_task_sources, resource_id, credential_pin, path}]), "
             "steps ([{name, operation (для источника см. work_task_sources), bindings, inputs, scenario_id, parameters}]), "
-            "trigger ({type: 'once'|'schedule', cron, timezone}), dry_run, pay_with_own_account."
+            "trigger ({type: 'once'|'schedule', cron, timezone}), dry_run, pay_with_own_account. "
+            "Для интернета проверьте work_task_sources('web').public_search, не создавайте социальную привязку. "
+            "web.search (parameters: source=global_web, query, max_results, fetch_top_n) → web.fetch → web.analyze; "
+            "свяжите шаги inputs.pages по имени. Для анализа либо parameters.method=brief_v1, либо scenario_id."
         ),
         "properties": {
             "version": {"type": "integer", "enum": [1]},
@@ -574,7 +577,7 @@ def register_work_task_tools() -> None:
         (
             "work_task_read_results",
             work_task_read_results,
-            "Прочитать выводы анализа, темы, тональность, ссылки (post_evidence), собранные посты и дайджесты задачи для собственного анализа.",
+            "Прочитать выводы анализа, темы, тональность, ссылки (post_evidence), собранные посты, дайджесты и web_research с цитатами и ограничениями покрытия.",
             READ,
             False,
             {

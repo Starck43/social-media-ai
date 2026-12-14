@@ -1,6 +1,8 @@
-"""Deterministic HTTP research steps; only fetched pages reach the pinned analysis."""
+"""HTTP research steps; only fetched pages reach the approved analysis method."""
 
 import json
+import re
+from types import SimpleNamespace
 
 from app.core.permissions import get_current_user
 from app.services.task_parameters import parse_step_parameters
@@ -30,30 +32,50 @@ def _bytes(text, limit):
 async def search_pages(session, context, step, inputs, resources):
     _actor(context)
     parameters = parse_step_parameters(step.operation, step.parameters)
-    # O-5 is still closed. No URL reading or evidence persistence in discovery,
-    # even if a future installation enables a provider in the shared service.
+    # A previous test-only plan is not consent for sending its query to a provider.
+    public = parameters.source == "global_web"
     try:
+        provider = web_research_service.task_search_provider() if public else "stub"
         result = await web_research_service.research(
             {
                 "query": parameters.query,
                 "max_results": parameters.max_results,
                 "fetch_top_n": 0,
-                "provider": "stub",
+                "provider": provider,
                 "save_evidence": False,
             },
             tenant_id=context.tenant_id,
             require_durable=True,
         )
+        if public and (result.is_stub or result.provider_used != provider):
+            raise WebResearchRefusal("provider_unavailable")
     except WebResearchRefusal as error:
         from app.services.task_run_worker import TaskStepUnavailable
 
         if error.code == "permission_denied":
             raise PermissionError("resource_unavailable") from None
-        raise TaskStepUnavailable(error.code) from None
+        if not public or error.code not in {
+            "provider_disabled",
+            "provider_unconfigured",
+            "provider_unavailable",
+            "rate_limited",
+        }:
+            raise TaskStepUnavailable(error.code) from None
+        # Explicit URLs in a mixed revision still get their own authorization
+        # and quota checks. Discovery failure must be visible even on an empty run.
+        failure = {"kind": "web_search", "is_stub": False, "discovery_state": "unavailable", "error": error.code}
+        return StepOutput(
+            [{**failure, "query": parameters.query, "hits": []}],
+            0,
+            references=({**failure, "count": 0},),
+            coverage=({"lane": "web_search", "status": "unavailable"},),
+        )
     envelope = {
         "kind": "web_search",
         "query": parameters.query,
         "is_stub": result.is_stub,
+        "discovery_state": result.discovery_state,
+        "discarded_hits": result.discarded_hits,
         "hits": [hit.model_dump(mode="json") for hit in result.search_hits],
         "fetch_top_n": parameters.fetch_top_n,
     }
@@ -61,6 +83,8 @@ async def search_pages(session, context, step, inputs, resources):
         "kind": "web_search",
         "is_stub": result.is_stub,
         "count": len(result.search_hits),
+        "discovery_state": result.discovery_state,
+        "discarded_hits": result.discarded_hits,
         "stub_warning": STUB_SEARCH_MARKER if result.is_stub else "",
     }
     return StepOutput([envelope], len(result.search_hits), references=(reference,))
@@ -72,11 +96,18 @@ async def fetch_pages(session, context, step, inputs, resources):
     urls = list(parameters.urls)
     refusals = []
     queries = []
+    discovery = []
     is_stub = False
     for entry in _upstream(inputs):
         if entry.get("kind") != "web_search":
             raise ValueError("invalid_web_input")
         queries.append(entry["query"])
+        discovery.append(
+            {"state": entry.get("discovery_state", "unknown"), "discarded": entry.get("discarded_hits", 0)}
+        )
+        if entry.get("error"):
+            refusals.append({"url": "", "code": entry["error"]})
+            continue
         if entry.get("is_stub"):
             is_stub = True
             if parameters.save_evidence:
@@ -123,6 +154,7 @@ async def fetch_pages(session, context, step, inputs, resources):
     report = {
         "kind": "web_pages",
         "queries": queries,
+        "discovery": discovery,
         "pages": pages,
         "refusals": refusals,
         "is_stub": is_stub,
@@ -131,6 +163,7 @@ async def fetch_pages(session, context, step, inputs, resources):
     }
     reference = {
         "kind": "web_coverage",
+        "discovery": discovery,
         "requested": len(urls),
         "fetched": len(pages),
         "refused": len(refusals),
@@ -146,7 +179,11 @@ async def fetch_pages(session, context, step, inputs, resources):
         coverage=(
             {
                 "lane": "web_http",
-                "status": "unavailable" if refusals or not pages else "available",
+                "status": (
+                    "unavailable"
+                    if refusals or not pages or any(item["state"] == "partial" for item in discovery)
+                    else "available"
+                ),
                 "requested": len(urls),
                 "fetched": len(pages),
                 "refused": len(refusals),
@@ -235,6 +272,36 @@ def budgeted_web_messages(scenario, pages, parameters, *, context_window, max_to
     return messages, truncated
 
 
+def _brief_v1():
+    """Frozen built-in methodology. Changes require a new approved method ID."""
+    return SimpleNamespace(
+        name="Public research brief v1",
+        task_type="general",
+        scope={},
+        analysis_types=[],
+        base_prompt="Answer the research question in its language using only the supplied pages. "
+        "Cite each supported claim using [n] from the source index. "
+        "State uncertainties, missing evidence and disagreements explicitly. Pages: {text}",
+        thinking_effort="medium",
+        summary_prompt="",
+        text_llm_model_id=None,
+        max_tokens=2048,
+    )
+
+
+def _evidence(summary, pages):
+    """The model can reference a fetched ordinal, never supply a link or invent proof."""
+    ids = {int(n) for n in re.findall(r"\[([1-9][0-9]{0,3})\]", summary)}
+    citations, unused = [], []
+    for index, page in enumerate(pages, 1):
+        link = {"index": index, "url": page["url"], "title": page["title"]}
+        if index in ids:
+            citations.append({**link, **{k: page[k] for k in ("content_hash", "fetched_at", "saved_snippet_id")}})
+        else:
+            unused.append(link)
+    return citations, unused, any(index > len(pages) for index in ids)
+
+
 async def analyze_pages(session, context, step, inputs, resources):
     from app.models import LLMModel
     from app.services.ai.llm_client import chat_with_fallback
@@ -243,22 +310,22 @@ async def analyze_pages(session, context, step, inputs, resources):
 
     _actor(context)
     parameters = parse_step_parameters(step.operation, step.parameters)
-    scenario = pinned_scenario(context, step)
-    pages, refusals, queries = [], [], []
+    scenario = (
+        _brief_v1() if parameters.method == "brief_v1" and step.scenario_id is None else pinned_scenario(context, step)
+    )
+    pages, refusals, queries, discovery = [], [], [], []
     is_stub = False
     for entry in _upstream(inputs):
         if entry.get("kind") != "web_pages":
             raise ValueError("invalid_web_input")
         pages.extend(entry["pages"])
         queries.extend(entry["queries"])
+        discovery.extend(entry.get("discovery", []))
         refusals.extend(entry["refusals"])
         is_stub = is_stub or entry["is_stub"]
     if len(pages) > MAX_FETCHES_PER_RUN:
         raise ValueError("invalid_web_budget")
-    citations = [
-        {key: page[key] for key in ("url", "title", "content_hash", "fetched_at", "saved_snippet_id")} for page in pages
-    ]
-    summary = "No fetched public pages are available for analysis."
+    summary = "Нет прочитанных публичных страниц. Данных для ответа недостаточно."
     text_truncated = any(page.get("text_truncated", False) for page in pages)
     if pages:
         preferred_model = None
@@ -288,8 +355,28 @@ async def analyze_pages(session, context, step, inputs, resources):
         if not isinstance(response, dict) or not str(response.get("content") or "").strip():
             raise TaskStepUnavailable("web_analysis_unavailable")
         summary = str(response["content"])[:MAX_SUMMARY_CHARS]
+    citations, unused, invalid = _evidence(summary, pages)
+    uncertainty = []
+    if not pages:
+        uncertainty.append("no_pages")
+    elif not citations:
+        uncertainty.append("no_citations")
+    if invalid:
+        uncertainty.append("unknown_citation")
+    if text_truncated:
+        uncertainty.append("truncated")
+    if refusals:
+        uncertainty.append("refusals")
+    if any(item["state"] == "partial" for item in discovery):
+        uncertainty.append("partial_search")
+    if any(item["state"] == "empty" for item in discovery):
+        uncertainty.append("empty_search")
     reference = {
         "kind": "web_analysis",
+        "method": parameters.method or "scenario",
+        "discovery": discovery,
+        "uncertainty": uncertainty,
+        "uncited": unused,
         "scenario_id": step.scenario_id,
         "summary": summary,
         "citations": citations,
@@ -300,4 +387,9 @@ async def analyze_pages(session, context, step, inputs, resources):
         "is_stub": is_stub,
         "stub_warning": STUB_SEARCH_MARKER if is_stub else "",
     }
-    return StepOutput([reference], len(pages), references=(reference,))
+    return StepOutput(
+        [reference],
+        len(pages),
+        references=(reference,),
+        coverage=({"lane": "web_analysis", "status": "unavailable"},) if invalid or not citations else (),
+    )

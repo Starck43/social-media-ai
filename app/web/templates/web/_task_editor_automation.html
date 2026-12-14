@@ -1,5 +1,6 @@
 {% from "web/_task_schedule_fields.html" import legacy_schedule_block %}
 {% from "web/_pickers.html" import popover_select %}
+{% from "web/_macros.html" import choice_check %}
 {% macro step_header(title, subtitle="") %}
 <header class="task-editor-step-head">
     <h2 tabindex="-1">{{ title }}</h2>
@@ -104,7 +105,7 @@
             <input type="radio" name="task_type" value="web" {% if task_type == "web" %}checked{% endif %}>
             <span class="task-editor-choice-body">
                 <span class="task-editor-choice-title">Веб-исследование</span>
-                <span class="task-editor-choice-desc">Чтение публичных страниц и анализ по выбранному сценарию с источниками.</span>
+                <span class="task-editor-choice-desc">Поиск в интернете или чтение ссылок. Краткий ответ с источниками или свой сценарий.</span>
             </span>
         </label>
         {% if automation.get('has_crm_connection') or task_type == 'crm' %}
@@ -124,15 +125,19 @@
 </section>
 
 <section data-task-step="web" class="task-editor-step">
-    {{ step_header("Что исследовать в интернете?", "Задача читает заданные публичные страницы и анализирует их по сценарию.") }}
-    <p class="task-editor-meta">Поиск работает в тестовом режиме. Тестовые результаты отмечаются и не используются как источники. Для исследования укажите ссылки.</p>
-    <label class="task-editor-label">Способ сбора
-        <select class="ui-control task-editor-input" name="web_mode">
-            {% for mode, label in [('query', 'Поисковый запрос'), ('urls', 'Ссылки на страницы'), ('both', 'Запрос и ссылки')] %}
-            <option value="{{ mode }}" {% if values.get('web_mode', 'query') == mode %}selected{% endif %}>{{ label }}</option>
-            {% endfor %}
-        </select>
-    </label>
+    {{ step_header("Что исследовать в интернете?", "Поиск по открытым страницам интернета, не по публикациям в соцсетях.") }}
+    {% set search = automation.get('public_search') or {} %}
+    {% set mode = values.get('web_mode') or ('global' if search.get('available') else 'urls') %}
+    {% set choices = [('global', 'Global Web Search', 'Поисковый запрос'), ('urls', 'Ссылки на страницы', 'Без поискового сервиса'), ('global_and_urls', 'Global Web Search и ссылки', 'До пяти страниц суммарно')] %}
+    {% if mode in ['query', 'both'] %}
+        {% set choices = choices + [(mode, 'Тестовый поиск' if mode == 'query' else 'Тестовый поиск и ссылки', 'Прежняя версия, без поиска в интернете')] %}
+    {% endif %}
+    <div class="task-editor-label">Источник
+        {{ popover_select('web_mode', 'task-web-mode', choices, mode, allow_empty=false, label='Источник исследования') }}
+    </div>
+    {% if not search.get('available') %}
+    <p class="task-editor-meta" role="status">Поиск {% if search.get('state') == 'unconfigured' %}не настроен{% else %}отключён{% endif %}. Чтобы исследовать страницы без поиска, выберите «Ссылки на страницы».</p>
+    {% endif %}
     <div data-web-query>
         <label class="task-editor-label">Поисковый запрос
             <input class="ui-control task-editor-input" name="web_query" maxlength="400" value="{{ values.get('web_query', '') }}">
@@ -140,8 +145,8 @@
         <label class="task-editor-label">Результатов поиска (1–5)
             <input class="ui-control task-editor-input" type="number" name="web_max_results" min="1" max="5" value="{{ values.get('web_max_results', '3') }}">
         </label>
-        <label class="task-editor-label">Страниц из поиска (0–5)
-            <input class="ui-control task-editor-input" type="number" name="web_fetch_top_n" min="0" max="5" value="{{ values.get('web_fetch_top_n', '2') }}">
+        <label class="task-editor-label">Страниц из поиска (1–5)
+            <input class="ui-control task-editor-input" type="number" name="web_fetch_top_n" min="{{ 0 if mode in ['query', 'both'] else 1 }}" max="5" value="{{ values.get('web_fetch_top_n', '2') }}">
         </label>
     </div>
     <label class="task-editor-label" data-web-urls>Ссылки (до 5, по одной на строку)
@@ -156,7 +161,7 @@
             <input class="ui-control task-editor-input" type="number" name="web_timeout_seconds" min="1" max="20" step="0.1" value="{{ values.get('web_timeout_seconds', '10') }}">
         </label>
     </details>
-    <label class="task-editor-choice"><input type="checkbox" name="web_save_evidence" value="yes" {% if values.get('web_save_evidence') %}checked{% endif %}> Сохранять страницы в базе знаний</label>
+    <label class="task-editor-choice"><input type="checkbox" name="web_save_evidence" value="yes" {% if values.get('web_save_evidence') %}checked{% endif %}>{{ choice_check() }} Сохранять страницы в базе знаний</label>
     <label class="task-editor-label">Граница данных
         <select class="ui-control task-editor-input" name="web_data_boundary">
             {% for key, label in [('local_only', 'Только локально'), ('company', 'Внутри компании'), ('cloud', 'Облачная обработка')] %}
@@ -168,7 +173,7 @@
     {% set scenario_types = automation.get('scenario_task_types') or {} %}
     <label class="task-editor-label">Сценарий анализа
         <select class="ui-control task-editor-input" name="web_scenario_id">
-            <option value="">Выберите сценарий</option>
+            <option value="">Краткий ответ, ссылки и ограничения</option>
             {% set active_scenario_ids = automation.get('scenarios', []) | map(attribute=0) | map('string') | list %}
             {% if current_web_scenario and current_web_scenario not in active_scenario_ids %}
             <option value="{{ current_web_scenario }}" selected>Сценарий #{{ current_web_scenario }} недоступен</option>

@@ -321,6 +321,12 @@ def _clean_web_urls(urls: list[str]) -> list[str]:
     return result
 
 
+class WebAnalysisParameters(AnalysisParameters):
+    """Only opt-in, explicitly versioned built-ins may omit a scenario pin."""
+
+    method: Literal["brief_v1"] | None = None
+
+
 class WebSearchParameters(ParameterBlock):
     """Discovery bounds for ``web.search``: a query and how many hits it may return.
 
@@ -328,6 +334,8 @@ class WebSearchParameters(ParameterBlock):
     a permission for this step to read a page: canonical search never fetches.
     """
 
+    # Absent on previously approved, test-only discovery revisions.
+    source: Literal["global_web"] | None = None
     query: str = Field(min_length=1, max_length=MAX_WEB_QUERY)
     max_results: Annotated[int, Field(ge=1, le=MAX_WEB_RESULTS)] = 3
     fetch_top_n: Annotated[int, Field(ge=0, le=MAX_WEB_RESULTS)] = 2
@@ -340,7 +348,7 @@ class WebSearchParameters(ParameterBlock):
     @model_validator(mode="after")
     def check_fetch_bound(self):
         # More candidates than hits can never be satisfied; refuse it at authoring.
-        if self.fetch_top_n > self.max_results:
+        if self.fetch_top_n > self.max_results or (self.source and not self.fetch_top_n):
             raise ValueError("invalid_step_parameters")
         return self
 
@@ -451,7 +459,7 @@ PARAMETER_MODELS = MappingProxyType(
         "disk.list_folder": DiskReadParameters,
         "web.search": WebSearchParameters,
         "web.fetch": WebFetchParameters,
-        "web.analyze": AnalysisParameters,
+        "web.analyze": WebAnalysisParameters,
         "crm.read": CrmReadParameters,
     }
 )

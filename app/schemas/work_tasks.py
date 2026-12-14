@@ -45,7 +45,16 @@ class TaskSourceChoice(BusinessSchema):
     binding: TaskSourceBinding
 
 
+class PublicSearchChoice(BusinessSchema):
+    label: str
+    operation: Literal["web.search"]
+    parameters: dict[str, Literal["global_web"]]
+    available: bool
+    state: Literal["ready", "disabled", "unconfigured"]
+
+
 class TaskSourceList(BusinessSchema):
+    public_search: PublicSearchChoice | None = None
     task_kind: str
     capabilities: list[TaskSourcePort]
     sources: list[TaskSourceChoice]
@@ -357,6 +366,7 @@ class TaskResultsDataOut(BusinessSchema):
     mode: str = Field(min_length=1, max_length=32)
     scenario_name: str = Field(default="", max_length=200)
     has_denied_artifacts: bool = False
+    web_research: list[dict] = Field(default_factory=list)
     analyses: list[dict] = Field(default_factory=list)
     collected_posts: list[dict] = Field(default_factory=list)
     digests: list[dict] = Field(default_factory=list)

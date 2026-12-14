@@ -187,6 +187,27 @@ async def _connection_choices(session, identity, ports):
     return items, len(rows) > MAX_CHOICES
 
 
+def public_search_choice(identity):
+    """Non-account discovery input, never a credential or execution authority."""
+    from app.services.task_execution_plans import _permits
+    from app.services.web_research import WebResearchRefusal, web_research_service
+
+    if not _permits(identity, "source", ActionType.VIEW):
+        return None
+    try:
+        web_research_service.task_search_provider()
+        state = "ready"
+    except WebResearchRefusal as exc:
+        state = "unconfigured" if exc.code == "provider_unconfigured" else "disabled"
+    return {
+        "label": "Global Web Search",
+        "operation": "web.search",
+        "parameters": {"source": "global_web"},
+        "available": state == "ready",
+        "state": state,
+    }
+
+
 async def eligible_sources(task_kind: str):
     """Project explicit binding choices, not implicit account reads or provider readiness."""
     from app.integrations.bitrix24.crm_read import resolve_gate
@@ -199,6 +220,11 @@ async def eligible_sources(task_kind: str):
         if not has_permission(actor, "plannertask", ActionType.VIEW):
             raise PermissionError("task_view_denied")
         result = {"task_kind": kind.value, "capabilities": [], "sources": [], "truncated": False}
+        if kind == TaskKind.WEB:
+            choice = public_search_choice(identity)
+            if choice is None:
+                raise PermissionError("source_view_denied")
+            return {**result, "public_search": choice}
         if not ports:
             # Manual tasks have no source. Web discovery remains a plan input,
             # never a fake account or a permission to perform live research.

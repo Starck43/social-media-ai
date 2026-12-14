@@ -116,12 +116,14 @@ async def task_results_data(
                 raise ValueError("run_unavailable")
         payload = await build_task_results_payload(session, identity, row, sort="desc")
 
+    raw_web = payload.get("web_research") or []
     raw_conclusions = payload.get("conclusions") or []
     raw_digests = payload.get("digests") or []
     raw_collected = payload.get("collected_items") or []
     raw_unanalyzed = payload.get("unanalyzed_items") or []
 
     if run_id is not None:
+        raw_web = [entry for entry in raw_web if entry.get("run_id") == run_id]
         raw_conclusions = [c for c in raw_conclusions if c.get("run_id") == run_id]
         raw_digests = [d for d in raw_digests if d.get("run_id") == run_id]
         raw_collected = [p for p in raw_collected if p.get("run_id") == run_id]
@@ -211,6 +213,7 @@ async def task_results_data(
             "mode": str(payload.get("mode") or "empty"),
             "scenario_name": _clip_text(task_meta.get("scenario_name"), 200) or "",
             "has_denied_artifacts": bool(payload.get("has_denied_artifacts")),
+            "web_research": raw_web[:limit],
             "analyses": analyses,
             "collected_posts": all_posts[:limit] if include_posts else [],
             "digests": digests,

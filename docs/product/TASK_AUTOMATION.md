@@ -221,8 +221,11 @@ alternative and is the second decision below.
 
 ### The legacy create route
 
-`POST /app/tasks` and its 67 fields are **not** deleted by this card. It remains the compatibility
-writer the way `compatibility_writer.agent` already works: the new editor creates a canonical `Task`
+`POST /web/tasks` (also mounted at `/tasks`) remains the 67-field compatibility writer.
+The old `/app/tasks` prefix returns a 301 redirect. Send forms directly to the mounted
+route. Schedule links use `/web/tasks/legacy/agent/{id}` so an unrelated canonical
+card with the same number is never selected by a new schedule link.
+The new editor creates a canonical `Task`
 and publishes a revision, and it never creates a parallel `AgentTask` row for the same work. The
 route's retirement remains with P22-T85, after parity and single-dispatch verification.
 
@@ -270,7 +273,7 @@ Each example states the editor steps, the typed parameters, the plan steps and t
 - Steps: title → «Срок и важность» → save. Nothing else is shown; no automation branch appears.
 - Writes: `Task` (+ `task_participants` when shared, + planner reminder when a deadline is set).
 - Parameters: none. Plan: none. Trigger: none. Sink: none.
-- Works today: yes, through the canonical card of T08; `POST /app/tasks` is not involved.
+- Works today: yes, through the canonical card of T08 without calling `POST /web/tasks`.
 
 ### 2. Mailbox filter — «Разобрать почту по отправителям, по понедельникам»
 

@@ -39,6 +39,7 @@ FIELDS = frozenset("""
     web_timeout_seconds web_save_evidence web_data_boundary web_scenario_id web_target_brands web_target_competitors web_target_hashtags web_target_influencer_names web_target_keywords_list web_target_topic_list web_result_hint
     crm_connection_ids crm_scenario_id crm_entity_kind crm_dedup_key crm_destination crm_dry_run crm_dry_run_present
     crm_max_items crm_watermark
+    mail_connection_ids mail_scenario_id mail_select
     schedule_type schedule_time schedule_cron cron_expr schedule_timezone digest_period usernames last_error
     """.split())
 
@@ -67,6 +68,8 @@ def clean_fields(form):
         raise ValueError("invalid_editor_draft")
     raw_fields = {key: form[key] for key in sorted(FIELDS) if key in form}
     if hasattr(form, "getlist"):
+        if "mail_connection_ids" in form:
+            raw_fields["mail_connection_ids"] = form.getlist("mail_connection_ids")
         if "source_ids" in form:
             raw_fields["source_ids"] = form.getlist("source_ids")
         if "source_types" in form:

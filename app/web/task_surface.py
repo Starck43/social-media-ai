@@ -103,6 +103,7 @@ def _form_values(form) -> dict:
         "collaborator_ids",
         "collection_content_types",
         "collection_engagement_types",
+        "mail_connection_ids",
     }
     values: dict = {}
     for key in form.keys():
@@ -553,6 +554,7 @@ async def task_hub_edit(
             "collection_content_types",
             "collection_engagement_types",
             "crm_connection_ids",
+            "mail_connection_ids",
         ),
     )
     from app.core.database import async_session_maker
@@ -1116,6 +1118,7 @@ async def task_automation_draft(request: Request, task_id: int = Path(gt=0)):
             "collection_content_types",
             "collection_engagement_types",
             "crm_connection_ids",
+            "mail_connection_ids",
         ),
     )
     task, _ = await _editor_target(load_editor_task(task_id))
@@ -1156,6 +1159,7 @@ async def task_automation_save(request: Request, task_id: int = Path(gt=0)):
             "collection_content_types",
             "collection_engagement_types",
             "crm_connection_ids",
+            "mail_connection_ids",
         ),
     )
     task, _ = await _editor_target(load_editor_task(task_id))
@@ -1713,6 +1717,7 @@ async def task_quick_create_post(
             "collection_content_types",
             "collection_engagement_types",
             "crm_connection_ids",
+            "mail_connection_ids",
         ),
     )
     from app.core.database import async_session_maker

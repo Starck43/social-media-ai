@@ -452,9 +452,10 @@ async def test_missing_targets_records_failure_without_advancing_watermark(works
         assert run.status == "failed" and run.error == sub.last_error
 
 
+@pytest.mark.parametrize("rotate_back", [False, True])
 @pytest.mark.parametrize("handoff", ["before_send", "after_send"])
 async def test_schedule_handoff_resumes_frozen_batch_and_rollback(
-    workspace, vk_sources, delivery, monkeypatch, handoff
+    workspace, vk_sources, delivery, monkeypatch, handoff, rotate_back
 ):
     from app.services.digest import job_delivery
 
@@ -483,13 +484,18 @@ async def test_schedule_handoff_resumes_frozen_batch_and_rollback(
             sub.schedule_id = target.id
             return target.id
 
+    async def rotate():
+        await move_schedule()
+        if rotate_back:
+            await move_schedule(prepared.schedule_id)
+
     async def intercept(run_id, generation, alive):
         snapshots.append((run_id, generation))
         if len(snapshots) == 1 and handoff == "before_send":
-            await move_schedule()
+            await rotate()
         result = await publish(run_id, generation, alive)
         if len(snapshots) == 1 and handoff == "after_send":
-            await move_schedule()
+            await rotate()
         return result
 
     monkeypatch.setattr(job_delivery, "publish_checkpoint", intercept)
@@ -497,14 +503,44 @@ async def test_schedule_handoff_resumes_frozen_batch_and_rollback(
     assert delivery.send.await_count == int(handoff == "after_send")
     async with async_session_maker() as session:
         sub = await session.get(DigestSubscription, prepared.sid)
-        assert sub.schedule_id != prepared.schedule_id
+        assert (sub.schedule_id == prepared.schedule_id) is rotate_back
         assert sub.last_sent_at is None and sub.last_error is None
         successor = SimpleNamespace(schedule_id=sub.schedule_id)
 
     assert (await execute(workspace, successor))["status"] == "sent"
     assert len(snapshots) == 2 and snapshots[0] == snapshots[1]
-    await move_schedule(prepared.schedule_id)
+    if not rotate_back:
+        await move_schedule(prepared.schedule_id)
     assert (await execute(workspace, prepared))["status"] == "sent"
     assert len(snapshots) == 2
     delivery.send.assert_awaited_once()
     delivery.summary.assert_awaited_once()
+
+
+async def test_lost_digest_attempt_cannot_write_failure_on_the_successor(workspace, vk_sources, delivery, monkeypatch):
+    from app.jobs.claim_outcomes import JobClaim
+    from app.services.digest import job_delivery
+
+    prepared = await prepare(workspace, vk_sources)
+    tenant = workspace.tenants[0].id
+    with tenant_scope(tenant):
+        job = await JobManager().enqueue(module.JOB_TYPE, agent_task_id=prepared.schedule_id)
+        claim = JobClaim.capture(await JobManager.claim_job(job.id))
+        monkeypatch.setattr(module, "current_claim", lambda: claim)
+
+        async def replace_attempt(run_id, generation, alive):
+            async with async_session_maker() as session, session.begin():
+                stored = await session.get(Job, job.id, with_for_update=True)
+                stored.attempts += 1
+            raise RuntimeError("superseded")
+
+        monkeypatch.setattr(job_delivery, "publish_checkpoint", replace_attempt)
+        with pytest.raises(RuntimeError, match="superseded"):
+            await module.handle_subscription({})
+        async with async_session_maker() as session:
+            subscription = await session.get(DigestSubscription, prepared.sid)
+            batch = await session.scalar(select(DigestSubscriptionBatch).filter_by(subscription_id=prepared.sid))
+            assert subscription.last_error is None and subscription.last_sent_at is None
+            assert batch.status == "pending" and batch.error is None
+            assert (await session.get(DigestRun, batch.run_id)).error is None
+    delivery.send.assert_not_awaited()

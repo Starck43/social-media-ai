@@ -117,3 +117,18 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 83. [P22-T83 — Embedded task chat layout and message deletion](../audit/p22/p22-t83.md) — **DONE 2026-12-14**. Accepted `179259bc`, merged `f4ca180d`. Aligned the embedded chat and verified confirmed message deletion stays within the selected conversation.
 84. [P22-T84 — Personal VK history and cross-account verification](../tasks/p22-t84.md). Owner deferred live checks until method access and explicit consent.
 85. [P22-T85 — Retained schedule reconciliation and final retirement](../tasks/p22-t85.md). Resolve historical outcomes and staging before any separately approved freeze.
+
+## Non-social task kinds
+
+[Rollout and evidence boundaries](../product/TASK_TYPE_ROLLOUT.md). The queue owns status and priority; parallel first increments must use disjoint paths. Existing rollout and live-account gates remain separate.
+
+86. [P22-T86 — Typed task kinds and source eligibility](../tasks/p22-t86.md).
+87. [P22-T87 — Provider-ready public web discovery (O-5 off by default)](../tasks/p22-t87.md).
+88. [P22-T88 — Web research as a selectable task source](../tasks/p22-t88.md). Depends on T86, T87.
+89. [P22-T89 — Read-only messenger and mail history intake](../tasks/p22-t89.md). Depends on T86.
+90. [P22-T90 — Channel-aware correspondence timeline and task context](../tasks/p22-t90.md). Depends on T86, T89.
+91. [P22-T91 — Built-in document operations on permitted inputs](../tasks/p22-t91.md).
+92. [P22-T92 — Documents, Files and Knowledge task entry points](../tasks/p22-t92.md). Depends on T86, T91.
+93. [P22-T93 — Authorized work and calendar sources for task types](../tasks/p22-t93.md). Depends on T86.
+94. [P22-T94 — Remaining menu journeys: explicit ready and unavailable states](../tasks/p22-t94.md). Depends on T86.
+95. [P22-T95 — Image generation as a typed draft artifact operation](../tasks/p22-t95.md). Depends on T86.

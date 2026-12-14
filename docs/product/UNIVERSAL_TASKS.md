@@ -4,6 +4,8 @@ The [task automation contract](TASK_AUTOMATION.md) defines the target model name
 
 [Implementation sequence](../phases/p22-universal-tasks.md) · [Workspace journeys](WORKSPACE_UX.md#tasks-as-the-universal-tool)
 
+For phased completion across task kinds, see [Task type rollout](TASK_TYPE_ROLLOUT.md).
+
 ## Product decision
 
 Every user-authored piece of work has one Task identity, detail page and command contract. A title is enough to save a personal note. A deadline, delegation, repeat rule, data source, processing step or destination can be added to that same task later. Personal and team lists are authorized views. People can work on a task together while automation executes some of its steps. The interface asks what result the person wants. It never requires them to classify the task as planner or agent work.

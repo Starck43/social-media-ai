@@ -1,0 +1,54 @@
+# Task kinds, sources and built-in operations
+
+[Universal task contract](UNIVERSAL_TASKS.md) · [Workspace UX](WORKSPACE_UX.md) · [P22 implementation cards](../phases/p22-universal-tasks.md#non-social-task-kinds)
+
+## Product rule
+
+The user picks a kind of work and a result. The application shows only compatible
+sources and supported operations. A connector declares the task kinds, typed
+resources and operations it can serve; one connector may serve several kinds.
+Discovery for configured providers is separate from selecting a resource.
+A connection identifies an account and grants, a resource identifies what is
+read, and the task binding is an explicit choice of that resource or a bounded
+discovery path. Enforce the same actor, workspace and account checks in service
+commands, not just in the picker. Recheck access for each run and when reading
+evidence. Web, CLI, API and agent tools share those commands.
+
+A scenario is optional. Routine operations work from the relevant page or from
+a task using built-in, typed operations and sensible output defaults. A scenario
+revision can customize analysis, prompt or output, but cannot grant permissions,
+activate a provider, switch the payer or authorize external delivery. Keep
+original/source provenance and admitted plan revisions with result references.
+
+## What is already on dev
+
+| Area | Present (not a live-activation claim) | Rollout |
+| --- | --- | --- |
+| Social monitoring | Canonical collection and results, including platform search and typed scenario flow. Preserve behavior; VK global search is not public Internet search. | [T86](../tasks/p22-t86.md) compatibility only |
+| Web research | Public URL fetch, chat/API tools, evidence limits and task steps. Public query discovery in the canonical task runner uses a stub; it is not live evidence. | [T87](../tasks/p22-t87.md) provider boundary → [T88](../tasks/p22-t88.md) task journey |
+| Correspondence and contacts | Existing inbox, owned connections, IMAP sync, ingestion, identity merge and triage. The contact-messages API already exists; task/source selection, coverage and bounded contact pagination are incomplete. | [T89](../tasks/p22-t89.md) source intake → [T90](../tasks/p22-t90.md) unified contact timeline |
+| Documents, files and knowledge | Existing document versions and diff tools, file workspace and knowledge surfaces with distinct byte/permission gates. Files is in navigation even when its catalog flag is off. | [T91](../tasks/p22-t91.md) baseline draft operations → [T92](../tasks/p22-t92.md) page/task reuse |
+| Planner, calendar and external work/CRM | Existing planner and provider-specific contracts, not uniform resource selection. Some read paths are fixtures or separately gated. | [T93](../tasks/p22-t93.md) typed read resources |
+| Remaining menu and media | Sidebar exposes Today, Analytics, Digests, Scenarios and Cases; route presence does not imply the complete agent journey. The model catalog can describe image-generation capability, not a shipped task action. | [T94](../tasks/p22-t94.md) Cases and route audit; [T95](../tasks/p22-t95.md) image drafts |
+
+## Delivery and release boundaries
+
+1. Start the typed provider compatibility projection and provider-ready public
+   discovery on disjoint paths. Baseline document operations can run in a
+   separate lane. Integrate task/editor paths only after their predecessor
+   contracts are accepted. Run the existing social workflow as a regression.
+2. Use real owning services in isolated test workspaces. Replace external
+   network/model endpoints with explicit fixtures unless there is separately
+   approved live evidence; test partial coverage, revoked access, denial, and
+   the same selected resource and result across the four surfaces.
+3. No new spend or live searches under [O-5](WORKSPACE_UX.md#owner-decisions-and-open-questions),
+   no deferred browser pilot, no live personal VK history under
+   [P22-T84](../tasks/p22-t84.md), and no reopening the
+   [file byte/activation gates](../tasks/p12-t12.md#residual-slices-unblock-or-owner-prioritize-first).
+   The [CRM live transition gate](../archive/tasks/p22-t75.md) and
+   [Jira/Slack live verification](../audit/p22/p22-t13.md) are not satisfied by this plan.
+   No live provider credentials, external messages, production deployment
+   or public database changes are part of these cards by default.
+
+When a card closes, update this plan’s links to the accepted audit or archived
+card; status otherwise lives only in [ROADMAP](../../ROADMAP.md).

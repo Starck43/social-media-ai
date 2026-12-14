@@ -32,6 +32,9 @@ where owner decisions are recorded below.
 7. **Progressive disclosure.** Queue, action log, audit, models and operator
    tools sit under «Система» for roles that have them; daily users do not need them.
 
+The [Task type rollout](TASK_TYPE_ROLLOUT.md) tracks concrete page-to-task journeys
+and distinguishes an existing sidebar entry from a verified feature.
+
 ## App navigation
 
 The sidebar follows the accepted [P22-T16 layout](../audit/p22/p22-t16.md).

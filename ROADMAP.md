@@ -50,7 +50,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P6-T01](docs/tasks/p6-t01.md) Deploy-gated retention rollout — **BLOCKED** · product-owner · — · `P1` · `C3`
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 
-- [P22-T88](docs/tasks/p22-t88.md) Web research as a selectable task source — **TODO** (after T86, T87) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
+- [P22-T88](docs/tasks/p22-t88.md) Web research as a selectable task source — **IN_PROGRESS** · Astra · Dot / Global Web Search 2026-12-14 22:25 MSK (Sentinel_08359e1d2ccc8191afb1996dba6b3136) · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
 - [P22-T89](docs/tasks/p22-t89.md) Read-only messenger and mail history intake — **TODO** (after T86) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
 - [P22-T90](docs/tasks/p22-t90.md) Channel-aware correspondence timeline and task context — **TODO** (after T86, T89) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
 

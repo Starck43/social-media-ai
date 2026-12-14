@@ -23,7 +23,7 @@ EXPECTED = {
     "dashboard": ("/web/", None),
     "chat": ("/web/chat", None),
     "communications": ("/web/communications", "scheduling.action.view"),
-    "tasks": ("/web/tasks", "scheduling.task.view"),
+    "tasks": ("/web/tasks", "planner.task.view"),
     "contacts": ("/web/contacts", "contacts.contact.view"),
     "cases": ("/web/cases", "scheduling.action.view"),
     "knowledge": ("/web/knowledge", "analysis.result.view"),
@@ -57,13 +57,7 @@ def test_all_routes_are_unique_ready_and_keep_permissions():
             resource, _, action = item.required_permission.rpartition(".")
             assert not nav.allows(item, Perms())
             assert nav.allows(item, Perms({(resource, action)}))
-            section = nav.section_of(item.href)
-            if item.key == "tasks":
-                assert section.key == "agent_tasks"
-                assert section.href == item.href
-                assert section.required_permission == item.required_permission
-            else:
-                assert section == item
+            assert nav.section_of(item.href) == item
         else:
             assert nav.allows(item, Perms())
 
@@ -117,7 +111,7 @@ def test_mobile_drawer_opener_skips_embedded():
     user = SimpleNamespace(id=1, username="Test", role=None, has_admin_access=lambda: False)
     tenant = SimpleNamespace(id=1, name="Example")
     perms = SimpleNamespace(is_owner=True, can_manage_workspace=lambda _: False)
-    allowed = Perms({("scheduling.task", "view")}, chat=False)
+    allowed = Perms({("planner.task", "view")}, chat=False)
     mobile = tuple(item for item in nav.MOBILE_NAV_ITEMS if nav.allows(item, allowed))
     context = dict(
         user=user,
@@ -140,14 +134,14 @@ def test_mobile_drawer_opener_skips_embedded():
     assert 'data-dialog-open="navigation-drawer"' not in env.get_template("web/base.html").render(**context)
 
 
-def test_unified_tasks_hub_is_visible_for_either_task_kind_and_legacy_paths_stay_gated():
+def test_task_hub_uses_planner_access_and_legacy_paths_stay_gated():
     tasks = next(item for item in nav.NAV_ITEMS if item.key == "tasks")
     assert tasks.href == "/web/tasks"
     assert nav.allows(tasks, Perms({("planner.task", "view")}))
-    assert nav.allows(tasks, Perms({("scheduling.task", "view")}))
+    assert not nav.allows(tasks, Perms({("scheduling.task", "view")}))
     assert not nav.allows(tasks, Perms())
-    # Bare task and planner routes still resolve their authorization sections.
-    assignments = nav.section_of("/tasks")
+    assert nav.section_of("/tasks") == tasks
+    assignments = nav.section_of("/tasks/12/edit")
     assert assignments is not None and assignments.key == "agent_tasks"
     assert assignments.required_permission == "scheduling.task.view"
     planner = nav.section_of("/planner")

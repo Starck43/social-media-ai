@@ -46,7 +46,7 @@ def test_each_gated_section_names_its_view_right() -> None:
     assert SOURCES_SECTION.required_permission == "collection.source.view"
     assert "sources" not in required
     assert required["scenarios"] == "analysis.scenario.view"
-    assert required["tasks"] == "scheduling.task.view"
+    assert required["tasks"] == "planner.task.view"
     assert required["analytics"] == "analysis.result.view"
     assert required["digests"] == "notifications.digest_run.view"
     # Always reachable once signed in: the dashboard. Personal settings are
@@ -56,10 +56,8 @@ def test_each_gated_section_names_its_view_right() -> None:
 
 
 def test_section_of_matches_the_section_and_its_subpages_only() -> None:
-    # /web/tasks is the agent-tasks surface; numeric detail IDs belong to the
-    # canonical planner (nav.py section_of), legacy /edit bookmarks keep the
-    # scheduling gate.
-    assert section_of("/tasks").key == "agent_tasks"
+    for path in ("/tasks", "/tasks/", "/web/tasks", "/web/tasks/"):
+        assert section_of(path).key == "tasks"
     assert section_of("/tasks/12/edit").key == "agent_tasks"
     assert section_of("/web/tasks/12").key == "planner"
     assert section_of("/web/sources").key == "sources"
@@ -74,7 +72,8 @@ def test_allows_fails_closed_without_perms() -> None:
     dashboard = next(item for item in NAV_ITEMS if item.key == "dashboard")
     assert not allows(tasks, None)
     assert allows(dashboard, None)
-    assert allows(tasks, _Perms({("scheduling.task", "view")}))
+    assert allows(tasks, _Perms({("planner.task", "view")}))
+    assert not allows(tasks, _Perms({("scheduling.task", "view")}))
     assert not allows(tasks, _Perms({("collection.source", "view")}))
 
 
@@ -89,8 +88,8 @@ async def test_viewer_sees_only_viewable_sections_and_a_reason_on_direct_access(
         async with await _client() as c:
             owner, tenant_id = await _register(c, "NavOwn")
             page = await c.get("/settings")
-            # Sources is a setup surface, not a sidebar entry (nav.py); its
-            # access is asserted by direct visit below.
+            assert "/web/sources" not in _sidebar_links(page.text)
+            assert 'href="/web/settings?tab=sources"' in page.text
             for href in ("/web/scenarios", "/web/tasks", "/web/analytics", "/web/digests"):
                 assert href in _sidebar_links(page.text), f"owner misses {href}"
             assert (await c.get("/web/scenarios")).status_code == 200
@@ -101,15 +100,16 @@ async def test_viewer_sees_only_viewable_sections_and_a_reason_on_direct_access(
             page = await c.get("/settings")
             for href in ("/web/analytics", "/web/digests"):
                 assert href in _sidebar_links(page.text), f"viewer misses {href}"
-            # Scenarios are not offered. Tasks stays in the sidebar: allows()
-            # admits planner.task.view holders (viewer included) to the pinned
-            # entry, while the agent-tasks surface itself is scheduling-gated
-            # below and explains the denial instead of opening.
-            for href in ("/web/scenarios",):
-                assert href not in _sidebar_links(page.text), f"viewer is offered {href}"
-            assert "/web/tasks" in _sidebar_links(page.text), "viewer misses /web/tasks (planner.task.view)"
+            assert "/web/scenarios" not in _sidebar_links(page.text)
+            assert "/web/tasks" in _sidebar_links(page.text)
+            tasks = await c.get("/web/tasks")
+            assert tasks.status_code == 200
+            for selector in ('id="nav-desktop"', 'id="nav-mobile"', "data-work-mobile-nav"):
+                menu = tasks.text.split(selector, 1)[1].split("</nav>", 1)[0]
+                assert re.search(r'<a href="/web/tasks"[^>]*aria-current="page"', menu)
+                assert 'href="/web/scenarios"' not in menu
 
-            for path in ("/web/scenarios", "/web/tasks"):
+            for path in ("/web/scenarios", "/web/tasks/12/edit"):
                 resp = await c.get(path)
                 assert resp.status_code == 403, path
                 assert "data-section-denied" in resp.text
@@ -138,12 +138,12 @@ async def test_a_role_change_opens_the_section() -> None:
 
         async with await _client() as c:
             await _login(c, member.username)
-            assert (await c.get("/web/tasks")).status_code == 403
+            assert (await c.get("/web/scenarios")).status_code == 403
             admin = await WorkspaceRole.objects.get(codename=WorkspaceRoleType.ADMIN.value)
             await tenant_users.update_by_id(row.id, role_id=admin.id)
-            resp = await c.get("/web/tasks")
+            resp = await c.get("/web/scenarios")
             assert resp.status_code == 200
-            assert "/web/tasks" in _sidebar_links(resp.text)
+            assert "/web/scenarios" in _sidebar_links(resp.text)
     finally:
         await _cleanup(owner, member)
         await _drop_workspaces(tenant_id)

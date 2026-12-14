@@ -4,7 +4,8 @@ import argparse
 import asyncio
 import json
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, null, select, text
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
@@ -32,6 +33,8 @@ def _references(column):
 
 
 async def inventory(tenant_id):
+    from app.tasks.maintenance import has_maintenance_schedules
+
     if type(tenant_id) is not int or tenant_id <= 0:
         raise ValueError("invalid workspace")
     # Brief links use a polymorphic ID with no FK. Include inbox-only events
@@ -59,6 +62,19 @@ async def inventory(tenant_id):
             AgentTask.name.in_(tuple(DEFAULT_TASKS | RETIRED_SOURCE_DEFAULTS)).label("bootstrap_name"),
             AgentTask.last_run_at.is_not(None).label("has_run"),
             AgentTask.agent_scenario_id.is_not(None).label("has_scenario"),
+            AgentTask.trigger_type.is_not(None).label("has_trigger"),
+            func.coalesce(AgentTask.trigger_config.cast(JSONB).not_in([JSONB.NULL, {}]), False).label(
+                "has_trigger_config"
+            ),
+            AgentTask.action_type.is_not(None).label("has_action"),
+            AgentTask.rate_limit_per_hour.is_not(None).label("has_rate_limit"),
+            AgentTask.cooldown_seconds.is_not(None).label("has_cooldown"),
+            AgentTask.dry_run,
+            (
+                AgentTask.launch_key.is_not(None)
+                | AgentTask.launch_fingerprint.is_not(None)
+                | AgentTask.launch_job_id.is_not(None)
+            ).label("has_launch_identity"),
             LegacyTaskId.resolution,
             _references(agent_task_sources.c.agent_task_id).label("source_links"),
             _references(Source.owner_task_id).label("owned_sources"),
@@ -81,7 +97,10 @@ async def inventory(tenant_id):
     )
     async with async_session_maker() as db, db.begin():
         await db.execute(text("SET TRANSACTION READ ONLY"))
-        rows = (await db.execute(query)).mappings()
+        # The maintenance alias is a logical dependency without an FK.
+        # Older schemas must remain inspectable without asserting a zero count.
+        cursors = _references(MaintenanceSchedule.legacy_id) if await has_maintenance_schedules(db) else null()
+        rows = (await db.execute(query.add_columns(cursors.label("maintenance_cursors")))).mappings()
         return [dict(row) for row in rows]
 
 

@@ -62,7 +62,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P22-T92](docs/tasks/p22-t92.md) Documents, Files and Knowledge task entry points — **TODO** (after T86, T91) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
 - [P22-T93](docs/tasks/p22-t93.md) Authorized work and calendar sources for task types — **TODO** (after T86) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
 - [P22-T94](docs/tasks/p22-t94.md) Remaining menu journeys: explicit ready and unavailable states — **IN_PROGRESS** · @Starck43 · remote-lane-p22-t94 · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C3`
-- [P22-T95](docs/tasks/p22-t95.md) Image generation as a typed draft artifact operation — **TODO** (after T86) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C3`
+- [P22-T95](docs/tasks/p22-t95.md) Image generation as a typed draft artifact operation — **IN_PROGRESS** · @Starck43 · remote-lane-p22-t95 · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C3`
 
 Registered tooling follow-ups (not phase work; repo-level hygiene):
 

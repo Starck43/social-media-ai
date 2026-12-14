@@ -461,6 +461,11 @@
                 <button type="button" class="ui-button" data-quick-action="whats-next" @click="draftAction('Предложи следующий шаг по текущему обсуждению' + (workspaceTaskId ? ' и выбранной задаче' : '') + '. Учти уже сделанное и ограничения. Объясни пользу и дождись моего решения перед действиями.')" :disabled="pending || awaitingConfirmation">
                     {{ icon('arrow') }}<span>Что дальше?</span>
                 </button>
+                {% if perms and perms.can('source', 'view') %}
+                <a class="ui-button" href="/web/sources" target="_blank" rel="noopener" title="Открыть источники в новой вкладке">Источники ↗</a>
+                <a class="ui-button" href="/web/sources#connect" target="_blank" rel="noopener" title="Выбрать сервис в новой вкладке">Подключить сервис ↗</a>
+                <button type="button" class="ui-button" @click="draftAction('Помоги выбрать доступные источники для моей задачи. Уточни, какие данные нужны, и предложи подходящие варианты. Не запускай сбор и ничего не меняй.')" :disabled="pending || awaitingConfirmation">Подобрать источники</button>
+                {% endif %}
                 <button type="button" class="ui-button" data-quick-action="help" @click="draftAction('/help')" :disabled="pending || awaitingConfirmation">
                     {{ icon('chat') }}<span>Что ты умеешь?</span>
                 </button>

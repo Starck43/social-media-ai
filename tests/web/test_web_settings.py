@@ -63,7 +63,6 @@ def test_unknown_tab_falls_back_to_account() -> None:
         "team",
         "connections",
         "models",
-        "sources",
         "channels",
     }
     assert _tab_of(_R("account")) == "account"

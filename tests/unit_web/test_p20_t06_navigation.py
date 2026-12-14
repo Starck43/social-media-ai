@@ -22,6 +22,7 @@ nav = load_isolated_source(
 EXPECTED = {
     "dashboard": ("/web/", None),
     "chat": ("/web/chat", None),
+    "sources": ("/web/sources", "collection.source.view"),
     "communications": ("/web/communications", "scheduling.action.view"),
     "tasks": ("/web/tasks", "planner.task.view"),
     "contacts": ("/web/contacts", "contacts.contact.view"),

@@ -101,6 +101,7 @@ def test_ready_routes_remain_and_mobile_bar_is_daily_loop() -> None:
     assert ready == {
         "dashboard": "/web/",
         "chat": "/web/chat",
+        "sources": "/web/sources",
         "scenarios": "/web/scenarios",
         "tasks": "/web/tasks",
         "analytics": "/web/analytics",

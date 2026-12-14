@@ -41,8 +41,9 @@ NAV_GROUP_LABELS: dict[str, str] = {
 
 # Proposal v9: home and tasks are pinned above the groups as the two everyday
 # entries. One «Агент» group holds the whole agent story in reading order -- the
-# conversation, its results (analysis and delivered digests) and its inputs
-# (scenarios). Communication holds the correspondence registry and the
+# conversation, its inputs (sources), its results (analysis and delivered
+# digests) and its scenarios. Sources sits here behind collection.source.view
+# (P22-T102). Communication holds the correspondence registry and the
 # contact cards it comes from; approvals are decisions on work, so they surface on
 # the task card (P22-T08 «Ждут моего решения») and through the header «На
 # согласовании» chip, not as a section of their own. The rest is grouped by the work it belongs to --
@@ -64,6 +65,15 @@ NAV_ITEMS: tuple[NavItem, ...] = (
     ),
     # Агент: the conversation, what it produced and what it reads from.
     NavItem("chat", "/web/chat", "Чат с агентом", icon="chat", group="agent", group_label="Агент"),
+    NavItem(
+        "sources",
+        "/web/sources",
+        "Источники",
+        required_permission="collection.source.view",
+        icon="database",
+        group="agent",
+        group_label="Агент",
+    ),
     NavItem(
         "analytics",
         "/web/analytics",
@@ -150,10 +160,9 @@ NAV_ITEMS: tuple[NavItem, ...] = (
 )
 
 # Setup surfaces stay reachable without sitting in the daily sidebar: connections
-# (1C) and settings live behind the account menu and deep links.
-SOURCES_SECTION = NavItem(
-    "sources", "/web/sources", "Источники", required_permission="collection.source.view", icon="database"
-)
+# (1C) and settings live behind the account menu and deep links. Sources moved
+# into NAV_ITEMS under «Агент» (P22-T102); keep the name for existing importers.
+SOURCES_SECTION = next(item for item in NAV_ITEMS if item.key == "sources")
 
 PLANNER_SECTION = NavItem("planner", "/web/planner", "Мои дела", required_permission="planner.task.view")
 

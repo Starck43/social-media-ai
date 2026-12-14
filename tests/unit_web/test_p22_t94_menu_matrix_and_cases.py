@@ -207,6 +207,7 @@ def test_menu_contract_preserved_without_nav_rewrite():
         "dashboard",
         "tasks",
         "chat",
+        "sources",
         "analytics",
         "digests",
         "scenarios",
@@ -218,7 +219,8 @@ def test_menu_contract_preserved_without_nav_rewrite():
         "cases",
     ]
     assert nav.SOURCES_SECTION.href == "/web/sources"
-    assert "sources" not in keys
+    assert keys.index("sources") == keys.index("chat") + 1
+    assert keys.index("sources") < keys.index("analytics")
     assert nav.MOBILE_NAV_KEYS == ("dashboard", "chat", "communications", "tasks")
 
     cases_item = next(item for item in nav.NAV_ITEMS if item.key == "cases")

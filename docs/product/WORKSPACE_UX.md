@@ -42,7 +42,7 @@ The sidebar follows the accepted [P22-T16 layout](../audit/p22/p22-t16.md).
 | Group | Items |
 | --- | --- |
 | Pinned | Сегодня, Задачи |
-| Агент | Чат с агентом, Аналитика, Рассылки, Сценарии |
+| Агент | Чат с агентом, Источники, Аналитика, Рассылки, Сценарии |
 | Общение | Переписка, Контакты |
 | Документация | Документы и версии, База знаний, Файлы, Закупки |
 
@@ -54,9 +54,10 @@ Rules:
   sources, not as sidebar items.
 - «Задачи» opens the canonical list with `planner.task.view`. The sidebar,
   drawer and bottom bar use the same permission as the list route.
-- Manage social sources in «Настройки → Источники» and choose them in the task
-  wizard. Keep `/web/sources` available for authorized direct links. A second
-  daily entry under «Агент» would duplicate the setup page.
+- «Источники» is a daily entry under «Агент» behind `collection.source.view`
+  (P22-T102); it opens `/web/sources` in the sidebar and drawer. Choose sources
+  in the task wizard. Settings has no Sources tab: old `?tab=sources` bookmarks
+  redirect to the gated page, which explains a missing right.
 - Pending decisions appear in «Сегодня», as a header badge and in chat; a
   a separate «На согласовании» page handles volume ([P20-T03 acceptance](../audit/p20/p20-t03.md)),
   not as another daily entry point.

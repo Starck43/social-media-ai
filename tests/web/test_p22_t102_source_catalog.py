@@ -1,0 +1,152 @@
+"""Authenticated source directory and provider metadata boundary."""
+
+import os
+from urllib.parse import urlsplit
+
+import pytest
+from playwright.async_api import async_playwright
+
+from app.core.config import settings
+from app.core.permissions import service_permission_scope
+from app.core.tenant_context import tenant_scope
+from app.models import Source
+from app.services.social.base import BaseClient
+from app.types import SourceType
+from app.web.source_catalog import vk_identity
+from tests.collection.test_web_sources import (
+    _client,
+    _csrf,
+    _drop,
+    _drop_source,
+    _login,
+    _name,
+    _platform_id,
+    _register,
+)
+
+
+@pytest.fixture
+async def catalog_owner(monkeypatch):
+    monkeypatch.setattr(settings, "VK_SERVICE_KEY", "synthetic-service-key")
+    async with await _client() as client:
+        user, tenant_id = await _register(client, "Catalog")
+        source = None
+        try:
+            await _login(client, user.username)
+            platform_id = await _platform_id("vk")
+            with tenant_scope(tenant_id), service_permission_scope("source", "create"):
+                source = await Source.objects.create(
+                    tenant_id=tenant_id,
+                    platform_id=platform_id,
+                    name=_name("Каталог") + "x" * 115,
+                    external_id="club4711",
+                    source_type=SourceType.GROUP,
+                    is_active=True,
+                )
+            yield client, source
+        finally:
+            if source:
+                await _drop_source(source.id)
+            await _drop(user, tenant_id)
+
+
+@pytest.mark.tenancy
+async def test_authenticated_check_uses_only_metadata_and_rejects_cross_workspace(catalog_owner, monkeypatch):
+    client, source = catalog_owner
+    calls = []
+
+    async def transport(self, method, params, **kwargs):
+        calls.append((method, params.get("group_id")))
+        return {"response": {"groups": [{"id": 4711, "name": "Example"}]}}
+
+    monkeypatch.setattr(BaseClient, "_make_request", transport)
+    url = f"/web/sources/{source.id}/check"
+    page = await client.get("/web/sources")
+    assert page.status_code == 200 and url in page.text
+    assert f'href="/web/tasks/new?source_id={source.id}"' in page.text
+    draft = await client.get(f"/web/tasks/new?source_id={source.id}")
+    assert draft.status_code == 200 and f'name="source_ids" value="{source.id}" checked' in draft.text
+    assert (await client.post(url, data={"_csrf": "invalid"})).status_code == 403
+    async with await _client() as outsider:
+        other, workspace = await _register(outsider, "OtherCatalog")
+        try:
+            await _login(outsider, other.username)
+            assert source.name not in (await outsider.get("/web/sources")).text
+            denied = await outsider.post(url, data={"_csrf": await _csrf(outsider, "/web/sources")})
+            assert "недоступен" in denied.text and source.name not in denied.text
+        finally:
+            await _drop(other, workspace)
+    assert not calls
+    response = await client.post(url, data={"_csrf": await _csrf(client, "/web/sources")})
+    assert "Страница найдена" in response.text and "synthetic" not in response.text
+    assert calls == [("groups.getById", "4711")]
+    with tenant_scope(source.tenant_id), service_permission_scope("source", "view"):
+        assert (await Source.objects.get(id=source.id)).last_checked is None
+    chat = await client.get("/web/chat")
+    assert 'href="/web/sources#connect"' in chat.text and "Подобрать источники" in chat.text
+
+
+async def test_identity_does_not_confirm_wrong_or_missing_target():
+    class Provider:
+        async def resolve_group(self, key):
+            return {"id": -65} if key == "123" else None
+
+    for target in ("123", "community"):
+        assert "не найдена или скрыта" in await vk_identity(Provider(), "group", target)
+    assert "недоступна" in await vk_identity(Provider(), "album", "42")
+
+
+@pytest.mark.tenancy
+async def test_authenticated_catalog_in_chromium(catalog_owner):
+    client, source = catalog_owner
+
+    # Forward same-origin browser reads to the authenticated ASGI client. No CDN or provider calls.
+    async def serve(route):
+        parts = urlsplit(route.request.url)
+        if parts.hostname != "testserver" or route.request.method != "GET":
+            await route.abort()
+            return
+        response = await client.get(route.request.url)
+        await route.fulfill(
+            status=response.status_code,
+            content_type=response.headers.get("content-type", "text/plain"),
+            body=response.content,
+        )
+
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        try:
+            page = await browser.new_page()
+            page.set_default_timeout(5000)
+            await page.route("**/*", serve)
+            await page.goto("http://testserver/web/sources#connect")
+            await page.locator("#context-panel[open]").wait_for()
+            assert await page.locator('#context-panel a[href$="#conn-ws-vk"]').count() == 1
+            await page.keyboard.press("Escape")
+            for width, height in ((390, 844), (1440, 900)):
+                await page.set_viewport_size({"width": width, "height": height})
+                for theme in ("light", "dark"):
+                    await page.evaluate(
+                        "theme=>document.documentElement.classList.toggle('dark',theme==='dark')", theme
+                    )
+                    await page.locator("[data-source-search]").fill("no-match-102")
+                    assert await page.locator("[data-source-empty]").is_visible()
+                    await page.locator("[data-source-search]").fill(source.name[:10])
+                    assert await page.locator("[data-source-row]").first.is_visible()
+                    assert await page.locator(".sources-table-wrap").evaluate(
+                        "el=>el.clientWidth <= innerWidth && el.getBoundingClientRect().right <= innerWidth + 1"
+                    )
+                    assert await page.locator(".sources-table th").first.evaluate(
+                        "el=>getComputedStyle(el).whiteSpace==='nowrap'"
+                    )
+                    await page.locator('[data-source-filter="disabled"]').click()
+                    assert await page.locator("[data-source-empty]").is_visible()
+                    await page.locator('[data-source-filter="all"]').click()
+            await page.locator("[data-source-dialog-url]").first.click()
+            await page.locator("#source-detail-dialog[open] #source-detail-body").wait_for()
+            await page.keyboard.press("Escape")
+            await page.locator("[data-source-catalog] [data-dialog-open]").click()
+            await page.locator('#context-panel a[href$="#conn-ws-vk"]').click()
+            await page.locator('#conn-ws-vk [data-connector-toggle][aria-expanded="true"]').wait_for()
+        finally:
+            await browser.close()

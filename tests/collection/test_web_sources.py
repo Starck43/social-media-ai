@@ -949,8 +949,8 @@ async def test_the_wizard_dialog_route_filters_by_the_requested_platform():
         await _drop(user, tenant_id)
 
 
-async def test_settings_sources_tab_groups_every_source_by_platform():
-    """Settings owns the full list: one platform block, no creation date column."""
+async def test_retired_sources_tab_opens_the_grouped_catalog():
+    """Follow the old bookmark through the authorized catalog route."""
     client = await _client()
     user, tenant_id = await _register(client, "SrcSettings")
     vk = telegram = None
@@ -960,6 +960,9 @@ async def test_settings_sources_tab_groups_every_source_by_platform():
         telegram = await _source_on_platform(tenant_id, _name("settings-tg"), "telegram")
 
         page = await client.get("/web/settings?tab=sources")
+        assert page.history[0].status_code == 302
+        assert page.url.path == "/web/sources"
+        assert 'data-source-catalog' in page.text
 
         assert page.status_code == 200
         assert vk.name in page.text and telegram.name in page.text
@@ -967,7 +970,7 @@ async def test_settings_sources_tab_groups_every_source_by_platform():
         assert "Создан" not in page.text
         assert f'data-source-dialog-url="/web/sources/{telegram.id}/dialog"' in page.text
         assert f'action="/web/sources/{telegram.id}/delete"' in page.text
-        assert 'name="return_to" value="/web/settings?tab=sources"' in page.text
+        assert 'name="return_to" value="/web/sources"' in page.text
     finally:
         for source in (vk, telegram):
             if source is not None:

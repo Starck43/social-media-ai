@@ -41,10 +41,10 @@ class _Perms:
 
 def test_each_gated_section_names_its_view_right() -> None:
     required = {item.key: item.required_permission for item in NAV_ITEMS}
-    # Sources is a setup surface outside NAV_ITEMS (see nav.py); its section
-    # still names the same view right and gates deep links via section_of.
+    # Sources sits under «Агент» (P22-T102); the exported section names the same
+    # view right and gates deep links via section_of.
     assert SOURCES_SECTION.required_permission == "collection.source.view"
-    assert "sources" not in required
+    assert required["sources"] == "collection.source.view"
     assert required["scenarios"] == "analysis.scenario.view"
     assert required["tasks"] == "planner.task.view"
     assert required["analytics"] == "analysis.result.view"
@@ -88,8 +88,8 @@ async def test_viewer_sees_only_viewable_sections_and_a_reason_on_direct_access(
         async with await _client() as c:
             owner, tenant_id = await _register(c, "NavOwn")
             page = await c.get("/settings")
-            assert "/web/sources" not in _sidebar_links(page.text)
-            assert 'href="/web/settings?tab=sources"' in page.text
+            assert "/web/sources" in _sidebar_links(page.text)
+            assert 'href="/web/settings?tab=sources"' not in page.text
             for href in ("/web/scenarios", "/web/tasks", "/web/analytics", "/web/digests"):
                 assert href in _sidebar_links(page.text), f"owner misses {href}"
             assert (await c.get("/web/scenarios")).status_code == 200

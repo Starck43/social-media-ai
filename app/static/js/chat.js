@@ -493,7 +493,7 @@ function chatApp() {
                 if (this.evidenceContext.href) return this.evidenceContext.href;
                 if (kind === 'document' && id) return '/documents/' + id;
                 if (kind === 'contact' && id) return '/contacts/' + id;
-                if (kind === 'task' && id) return '/web/tasks/' + id;
+                if (kind === 'task') return '/web/tasks';
                 if (kind === 'communication') return '/web/communications';
                 if (kind === 'case') return '/cases';
                 if (kind === 'followup') {

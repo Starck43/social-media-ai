@@ -208,6 +208,16 @@ def test_sources_page_offers_no_manual_creation(env: Environment) -> None:
     assert 'action="/web/sources/3/delete"' in page
 
 
+def test_schedule_links_use_the_agent_namespace(env: Environment) -> None:
+    source = _source(3, "Рабочая стена", owner_task_id=7)
+    task = NS(id=7, name="Поиск", effective_active=True, cron_label="09:00", next_run_label="завтра")
+    listing = env.get_template("web/sources.html").render(**_table_context(sources=[source], lane_tasks={7: task}))
+    detail = env.get_template("web/_source_detail_body.html").render(**_detail_context(source, schedules=[task]))
+    for page in (listing, detail):
+        assert 'href="/web/tasks/legacy/agent/7"' in page
+        assert 'href="/web/tasks/7"' not in page
+
+
 def test_sources_page_empty_state_points_to_the_wizard(env: Environment) -> None:
     page = env.get_template("web/sources.html").render(**_table_context())
     assert "Источники создаются мастером настройки задачи." in page

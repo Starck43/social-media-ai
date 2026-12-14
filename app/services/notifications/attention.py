@@ -11,8 +11,6 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from app.services.task_contracts import agent_task_url
-
 logger = logging.getLogger(__name__)
 EVENT_WINDOW = 100
 TASK_WINDOW = 50
@@ -39,7 +37,7 @@ DESTINATIONS = {
 
 
 def task_destination(task_id):
-    return agent_task_url(task_id) if positive_id(task_id) else DESTINATIONS["agenttask"]
+    return f"/web/tasks/legacy/agent/{task_id}" if positive_id(task_id) else DESTINATIONS["agenttask"]
 
 
 EVENT_LABELS = {

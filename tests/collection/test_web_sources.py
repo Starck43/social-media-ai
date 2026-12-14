@@ -212,7 +212,7 @@ async def test_task_scoped_query_lane_is_listed_with_its_owning_task_named():
         assert lane.name in page.text, "a task-owned lane is listed with the workspace sources"
         assert "Поиск задачи" in page.text, "the lane row is badged as a task's own search"
         assert task.name in page.text, "the badge names the owning task"
-        assert f'href="/web/tasks/{task.id}"' in page.text, "the badge links to the owning task"
+        assert f'href="/web/tasks/legacy/agent/{task.id}"' in page.text, "the badge links to the owning task"
         assert visible.name in page.text
         # The owner is active, so list and detail render a disabled delete
         # control with the same task-specific reason. The source remains

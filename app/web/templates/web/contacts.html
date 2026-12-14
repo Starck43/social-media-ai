@@ -13,6 +13,9 @@
         <li class="py-4 flex flex-wrap items-center justify-between gap-3">
             <span class="font-medium break-words min-w-0" style="overflow-wrap:anywhere">{{ item.display_name }}</span>
             <span class="ui-muted">{{ item.preferred_channel or 'Канал не выбран' }}</span>
+            {% if perms and perms.can('unifiedmessage', 'view') %}
+            <a class="ui-control text-sm" href="/web/communications/contacts/{{ item.id }}">Переписка</a>
+            {% endif %}
             {% set labels = {'normal': 'Обычный', 'important': 'Важный', 'low': 'Низкий'} %}
             {% if can_update %}
             <form method="post" action="/web/contacts/{{ item.id }}/standing">

@@ -170,31 +170,41 @@ def test_legacy_task_names_and_ids_are_not_in_the_review():
 
 @pytest.mark.parametrize("width", [390, 1440])
 @pytest.mark.parametrize("theme", ["light", "dark"])
-def test_source_table_headers_fit_one_line_in_the_local_scroll_region(width, theme):
-    """Layout smoke with project Jinja + WeasyPrint; no network, not Chromium."""
+@pytest.mark.parametrize("wizard", [False, True], ids=("catalog", "wizard"))
+def test_source_table_headers_fit_one_line_in_the_local_scroll_region(width, theme, wizard):
+    """Use the real local asset and both production table entry points; no CDN."""
     from pathlib import Path
     from types import SimpleNamespace
 
     from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
+
+    from tests.shared.pdf_rendering import require_pdf_renderer
+
+    require_pdf_renderer()
     from weasyprint import HTML
 
     root = Path(__file__).resolve().parents[2]
     base = """<!doctype html><html class="{{ theme }}"><head><style>
     @page { size: {{ width }}px 1500px; margin: 0 }
     body { margin: 0; font: 14px sans-serif; overflow-wrap: anywhere }
-    main { padding-inline: 16px; }
-    table { border-collapse: collapse; width: 100% }
-    th,td { padding: 12px 16px }
-    th { text-transform: uppercase; font: 12px sans-serif; letter-spacing: 0.6px }
+    main { padding: 0 16px; }
+    svg { width: 1rem; height: 1rem; }
+    dialog:not([open]), [hidden] { display: none; }
     </style>{% block extra_head %}{% endblock %}</head><body>
     <main>{% block content %}{% endblock %}</main></body></html>"""
+    dialog = """{% extends "web/base.html" %}
+    {% block extra_head %}<link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}">{% endblock %}
+    {% block content %}{% include "web/_sources_dialog_content.html" %}{% endblock %}"""
     env = Environment(
-        loader=ChoiceLoader([DictLoader({"web/base.html": base}), FileSystemLoader(root / "app/web/templates")]),
+        loader=ChoiceLoader(
+            [DictLoader({"web/base.html": base, "wizard.html": dialog}), FileSystemLoader(root / "app/web/templates")]
+        ),
         autoescape=True,
     )
+    env.globals["static_v"] = lambda path: f"https://assets.invalid/{path}"
     env.filters["human_dt"] = lambda value, tz=None: "15.12.2026"
     env.filters["ui_label"] = str
-    template = env.get_template("web/sources.html")
+    template = env.get_template("wizard.html" if wizard else "web/sources.html")
     source = SimpleNamespace(
         id=7,
         name="Обычный источник",
@@ -205,23 +215,43 @@ def test_source_table_headers_fit_one_line_in_the_local_scroll_region(width, the
         created_at=None,
         owner_task_id=None,
     )
-    page = template.render(width=width, theme=theme, sources=[source], source_connections={}, _tz="UTC")
+    page = template.render(
+        width=width,
+        theme=theme,
+        sources=[source],
+        source_connections={},
+        _tz="UTC",
+        perms=SimpleNamespace(can=lambda model, verb: True),
+        delete_blockers={},
+        platform="vk",
+        return_to="/web/sources/dialog?platform=vk",
+        csrf="synthetic",
+        selectable={7},
+    )
 
-    def offline(*args, **kwargs):
-        raise AssertionError("Remote layout resources not allowed")
+    css = (root / "app/static/css/sources-dialog.css").read_bytes()
+    fetched = []
+
+    def offline(url, *args, **kwargs):
+        fetched.append(url)
+        assert url == "https://assets.invalid/css/sources-dialog.css"
+        return {"string": css, "mime_type": "text/css"}
 
     doc = HTML(string=page, url_fetcher=offline).render()
+    assert fetched == ["https://assets.invalid/css/sources-dialog.css"]
     assert len(doc.pages) == 1
     boxes = list(doc.pages[0]._page_box.descendants())
     region = next(
         box for box in boxes if box.element is not None and box.element.get("aria-label") == "Таблица источников"
     )
-    assert region.width <= width
+    assert region.position_x + region.border_width() <= width + 1
+    assert region.element.get("tabindex") == "0" and b"overflow-x: auto" in css
     header = next(box for box in boxes if box.element_tag == "thead")
     assert header.height < 50
-    headings = [box.text for box in boxes if box.element_tag == "th" and hasattr(box, "text")]
-    assert len(headings) == 7 and headings[0].lower() == "название"
+    headings = [box.text for box in header.descendants() if hasattr(box, "text")]
+    assert len(headings) == (5 if wizard else 7) and headings[0].lower() == "название"
+    cells = [box.text for box in boxes if box.element_tag == "td" and hasattr(box, "text")]
+    assert "ВКонтакте" in cells and "Пользователь" in cells
     table = next(box for box in boxes if box.element_tag == "table")
-    assert table.width >= 58 * 16
+    assert table.width >= (40 if wizard else 58) * 16
     assert (table.width > region.width) == (width == 390)
-    assert "overflow-x: auto" in page and 'tabindex="0"' in page

@@ -23,6 +23,27 @@ def _platform(body):
         return asyncio.run(body())
 
 
+@app.command("contact-timeline")
+def contact_timeline(
+    contact_id: int = typer.Argument(..., min=1),
+    tenant: str = typer.Option(..., "--tenant"),
+    user: int = typer.Option(..., "--user", min=1),
+    limit: int = typer.Option(20, "--limit", min=1, max=100),
+    cursor: str | None = typer.Option(None, "--cursor"),
+):
+    """Read one authorized metadata page for a contact, without message text or replies."""
+    from app.agent.toolset.communications import contact_timeline as read_page
+    from cli._tenant import run_as_workspace_member
+
+    return run_as_workspace_member(
+        tenant,
+        user,
+        lambda: read_page(contact_id, limit=limit, cursor=cursor),
+        required_permission="comms.message.view",
+        console=console,
+    )
+
+
 @app.command("reply-preview")
 def reply_preview(
     thread_id: int = typer.Argument(..., min=1),

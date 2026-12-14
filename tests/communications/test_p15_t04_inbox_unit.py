@@ -113,8 +113,29 @@ class _FakeInboxSession:
         _walk(whereclause)
         return filters
 
-    async def execute(self, stmt):
+    async def scalar(self, stmt):
+        # Active account, workspace and membership for actor_identity.
+        from app.models import TenantUser, WorkspaceRole
+
         entity = stmt.column_descriptions[0]["entity"]
+        if entity is TenantUser:
+            return SimpleNamespace(role_id=1)
+        if entity is WorkspaceRole:
+            return "owner"
+        return 1
+
+    async def execute(self, stmt):
+        from app.models import ContactIdentity
+        from app.services.contacts.identity import identity_index
+
+        entity = stmt.column_descriptions[0]["entity"]
+        if entity is ContactIdentity:
+            return _FakeExecuteResult([(5, "email", identity_index("email", "alice@example.com"), 10)])
+        if entity is UnifiedMessage and len(stmt.column_descriptions) == 3:
+            account = SimpleNamespace(id=5, provider_id="gmail", label="Sales", auth_method="app_password", config={})
+            return _FakeExecuteResult(
+                [(m, self.threads[0], account) for m in reversed(self.messages) if m.connection_id == 5]
+            )
         eq = self._extract_eq_filters(stmt)
         tenant_id = eq.get("tenant_id")
 

@@ -63,7 +63,6 @@ def test_unknown_tab_falls_back_to_account() -> None:
         "team",
         "connections",
         "models",
-        "sources",
         "channels",
     }
     assert _tab_of(_R("account")) == "account"
@@ -179,7 +178,8 @@ async def test_all_four_tabs_render_for_the_owner() -> None:
             # The tab bar itself is on every tab, so a bad ?tab= still lands here.
             page = await client.get("/settings?tab=nonsense")
             assert page.status_code == 200
-            assert "Настройки воркспейса" in page.text or "ws-name" in page.text
+            assert 'href="/web/settings?tab=account" aria-current="page"' in page.text
+            assert 'href="/web/settings?tab=sources"' not in page.text
         finally:
             await _cleanup(user)
 

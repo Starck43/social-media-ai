@@ -1,9 +1,9 @@
-{% from "web/_macros.html" import tenant_field %}
-{# One compact source table shared by the settings tab and the wizard dialog.
-   `dialog_mode` keeps mutations inside the open dialog; the full page keeps
-   normal navigation. `table_id` stays unique when both live on a settings page. #}
+{% from "web/_macros.html" import tenant_field, connection_badge %}
+{% from "web/_icons.html" import icon %}
+{# Shared by the source catalog and the task wizard. #}
+{% set catalog = catalog|default(false) %}
 {% set table_id = table_id | default('sources-table-wrap') %}
-<div id="{{ table_id }}" class="sources-table-wrap">
+<div id="{{ table_id }}" class="sources-table-wrap" role="region" aria-label="Таблица источников" tabindex="0">
     {% if deleted_id | default('') %}<span data-sources-dialog-deleted="{{ deleted_id }}" hidden></span>{% endif %}
     {% if show_flashes | default(false) and flashes %}
     <div class="sources-dialog-flashes" role="status" aria-live="polite">
@@ -19,45 +19,87 @@
             <th scope="col">Название</th>
             <th scope="col">Платформа</th>
             <th scope="col">Тип</th>
+            {% if catalog %}<th class="px-4 py-3 text-center">Доступ</th>{% endif %}
             <th scope="col">Статус</th>
+            {% if catalog %}<th scope="col">Проверен</th>{% endif %}
             {% if show_created %}<th scope="col">Создан</th>{% endif %}
-            {% if perms and perms.can('source', 'delete') %}<th scope="col"><span class="sr-only">Действия</span></th>{% endif %}
+            {% if catalog or (perms and perms.can('source', 'delete')) %}<th scope="col"><span{% if not catalog %} class="sr-only"{% endif %}>Действия</span></th>{% endif %}
         </tr>
         </thead>
         <tbody>
         {% for source in sources %}
-        <tr>
+        {% set conn = source_connections.get(source.id) %}
+        {% set stale = stale_sources and source.id in stale_sources.ids %}
+        {% set attention = stale or (conn and conn.needs_action) %}
+        <tr{% if catalog %} data-source-row="collection{{ ' attention' if attention else '' }}{{ ' disabled' if not source.is_active else '' }}"{% endif %}>
             <td>
+                {% if catalog %}
+                <a href="/web/sources/{{ source.id }}" class="sources-table-name">{{ source.name }}</a>
+                <span class="sources-table-meta">{{ source.external_id }}</span>
+                {% else %}
                 <button type="button" class="sources-table-name"
                         data-source-dialog-url="/web/sources/{{ source.id }}/dialog">{{ source.name|e }}</button>
+                {% endif %}
                 {% if show_lane and source.owner_task_id %}
                 {% set lane_task = lane_tasks.get(source.owner_task_id) %}
                 <span class="sources-table-meta">
-                    Поиск задачи{% if lane_task %} «{{ lane_task.name|e }}»{% else %} №{{ source.owner_task_id }}{% endif %}
+                    Поиск задачи
+                    {% if lane_task and perms and perms.can('agenttask', 'view') %}
+                    <a href="/web/tasks/legacy/agent/{{ lane_task.id }}">«{{ lane_task.name }}»</a>
+                    {% endif %}
                 </span>
                 {% endif %}
             </td>
             <td>{{ source.platform.name }}</td>
             <td>{{ source.source_type.display_name }}</td>
+            {% if catalog %}
+            <td class="px-4 py-3 text-center">
+                {% if conn %}{{ connection_badge(conn, conn.fix_href) }}{% else %}—{% endif %}
+                {% if conn and conn.needs_action and not conn.can_connect %}<span class="sources-table-meta">{{ conn.detail }}</span>{% endif %}
+                {% if source.id in service_only_source_ids %}<span class="sources-table-meta">сбор через общий доступ — добавьте личный доступ, чтобы видеть больше</span>{% endif %}
+            </td>
+            {% endif %}
             <td>
                 {% if source.is_active %}
                 <span class="sources-status sources-status--active">активен</span>
                 {% else %}
                 <span class="sources-status">неактивен</span>
                 {% endif %}
-                {% set conn = source_connections.get(source.id) %}
-                {% if conn and conn.needs_action %}
+                {% if catalog %}
+                {% if stale %}<span class="sources-status sources-status--attention">{{ "не проверялся" if source.id in stale_sources.never_ids else "устарел" }}</span>{% endif %}
+                {% elif conn and conn.needs_action %}
                 <span class="sources-status sources-status--attention" title="{{ conn.detail }}">{{ conn.label }}</span>
                 {% endif %}
             </td>
+            {% if catalog %}
+            <td>{{ source.last_checked|human_dt(tz=_tz) if source.last_checked|default(none) else '—' }}</td>
+            {% endif %}
             {% if show_created %}
             <td class="sources-table-date">{{ source.created_at|human_dt(tz=_tz) }}</td>
             {% endif %}
-            {% if perms and perms.can('source', 'delete') %}
+            {% if catalog or (perms and perms.can('source', 'delete')) %}
             <td class="sources-table-actions">
+                <div class="source-actions">
+                {% if catalog %}
+                <button type="button" class="ui-button ui-button-quiet" data-source-dialog-url="/web/sources/{{ source.id }}/dialog"
+                        title="Карточка источника" aria-label="Карточка источника {{ source.name }}">{{ icon('info') }}</button>
+                {% if perms and perms.can('plannertask', 'view') and perms.can('plannertask', 'update') and source.is_active and not source.owner_task_id and not source.lane_private|default(false) %}
+                <form method="post" action="/web/sources/{{ source.id }}/check" data-source-check>
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <button class="ui-button ui-button-quiet" title="Проверить источник" aria-label="Проверить источник {{ source.name }}">{{ icon('refresh') }}</button>
+                </form>
+                {% if perms.can('plannertask', 'create') and source.id in selectable|default([]) %}
+                <a class="ui-button ui-button-soft" href="/web/tasks/new?source_id={{ source.id }}" aria-label="Создать задачу для {{ source.name }}">В задачу</a>
+                {% endif %}
+                {% endif %}
+                {% endif %}
+                {% if perms and perms.can('source', 'delete') %}
                 {% set blocker = delete_blockers.get(source.id) %}
+                {% if blocker and not perms.can('agenttask', 'view') %}
+                {% set blocker = 'Удаление недоступно: источник связан с задачей или изолирован.' %}
+                {% endif %}
                 {% if blocker %}
-                <button type="button" disabled title="{{ blocker }}" aria-label="{{ blocker }}" class="sources-delete" hidden></button>
+                <button type="button" disabled title="{{ blocker }}" aria-label="{{ blocker }}" class="sources-delete"{% if not catalog %} hidden{% endif %}></button>
                 <span class="sources-table-blocked" title="{{ blocker }}">занят задачей</span>
                 {% else %}
                 <form method="post" action="/web/sources/{{ source.id }}/delete"
@@ -81,6 +123,9 @@
                     </button>
                 </form>
                 {% endif %}
+                {% endif %}
+                </div>
+                {% if catalog %}<output class="sources-table-meta" aria-live="polite"></output>{% endif %}
             </td>
             {% endif %}
         </tr>

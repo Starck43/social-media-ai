@@ -29,6 +29,7 @@ from app.models.collection.collected_item import CollectedItem
 from app.models.collection.source import Source
 from app.services.social.connections import source_connection_status, source_connection_statuses
 from app.services.social.owner import resolve_source_owner
+from app.services.social.vk_connections import without_vk_renewal
 from app.types import SourceType
 
 from .deps import (
@@ -250,7 +251,7 @@ def _dialog_delete_target(url: str, source_id: int) -> str:
 async def _sources_overview(
     request: Request, *, platform: str | None = None, group_by_platform: bool = False
 ) -> dict[str, Any]:
-    """Everything the sources list, settings tab and wizard dialog share."""
+    """Everything the source catalog and wizard dialog share."""
     is_superuser = False
     filter_tenant_id, tenants = await tenant_filter_context(request, is_superuser)
 
@@ -277,7 +278,7 @@ async def _sources_overview(
     if platform:
         sources = [source for source in sources if source.platform.platform_type.db_value == platform]
     if group_by_platform:
-        # The settings tab reads as a platform directory: one block per platform,
+        # The catalog reads as a platform directory: one block per platform,
         # alphabetical inside it, instead of a mixed newest-first feed.
         sources = sorted(sources, key=lambda source: ((source.platform.name or "").casefold(), source.name.casefold()))
 
@@ -331,7 +332,36 @@ async def _sources_overview(
 @router.get("")
 @router.get("/")
 async def sources_list(request: Request):
-    return render(request, "web/sources.html", section="sources", **(await _sources_overview(request)))
+    from .source_catalog import directory
+
+    context = await _sources_overview(request, group_by_platform=True)
+    can_select = all(perms_can(request, "plannertask", action) for action in ("view", "update"))
+    with without_vk_renewal():
+        context.update(await directory(can_select))
+    return render(request, "web/sources.html", section="sources", **context)
+
+
+@router.post("/{source_id}/check")
+async def source_check(request: Request, source_id: int, token: str = Form("", alias="_csrf")):
+    from fastapi.responses import PlainTextResponse
+
+    from .source_catalog import check_source
+
+    if (
+        not ensure_csrf(request, token)
+        or not perms_can(request, "source", "view")
+        or not all(perms_can(request, "plannertask", action) for action in ("view", "update"))
+    ):
+        return PlainTextResponse("Недостаточно прав или сессия истекла.", status_code=403)
+    try:
+        with without_vk_renewal():
+            message = await check_source(source_id)
+    except PermissionError:
+        message = "Проверьте права доступа и подключение."
+    except Exception:
+        # Provider exceptions can contain credentials. Never include the raw exception.
+        message = "Проверка временно недоступна. Повторите позже."
+    return PlainTextResponse(message, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/dialog")

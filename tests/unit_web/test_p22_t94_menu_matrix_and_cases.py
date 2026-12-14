@@ -207,6 +207,7 @@ def test_menu_contract_preserved_without_nav_rewrite():
         "dashboard",
         "tasks",
         "chat",
+        "sources",
         "analytics",
         "digests",
         "scenarios",
@@ -218,7 +219,8 @@ def test_menu_contract_preserved_without_nav_rewrite():
         "cases",
     ]
     assert nav.SOURCES_SECTION.href == "/web/sources"
-    assert "sources" not in keys
+    assert keys.index("sources") == keys.index("chat") + 1
+    assert keys.index("sources") < keys.index("analytics")
     assert nav.MOBILE_NAV_KEYS == ("dashboard", "chat", "communications", "tasks")
 
     cases_item = next(item for item in nav.NAV_ITEMS if item.key == "cases")
@@ -278,7 +280,7 @@ def test_in_scope_routes_exist_in_web_router_and_no_agenttask_in_cases():
 
 
 def test_p22_t94_card_records_menu_matrix_and_followups():
-    card = (ROOT / "docs/tasks/p22-t94.md").read_text(encoding="utf-8")
+    card = (ROOT / "docs/archive/tasks/p22-t94.md").read_text(encoding="utf-8")
     for token in (
         "## Menu and route gap matrix",
         "**Today**",

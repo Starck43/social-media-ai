@@ -32,7 +32,6 @@ from app.models.communications.message import (
 )
 from app.models.contacts.core import Contact
 from app.models.integrations.connection import WorkspaceConnection
-from app.models.managers.contact_manager import ContactUnavailable
 from app.models.managers.unified_message_manager import require_message_permission
 from app.services.communications.vk_history import vk_history_row_scope
 from app.types import ActionType
@@ -409,52 +408,12 @@ async def list_contact_messages(
     channel: str | None = None,
     limit: int = 50,
     before_id: int | None = None,
+    cursor: str | None = None,
 ) -> dict[str, Any]:
-    """Return chronological unified messages for a specific contact (`TZ AC`)."""
-    tenant_id = require_message_permission(ActionType.VIEW)
-    if type(contact_id) is not int or contact_id <= 0:
-        raise ContactUnavailable("Contact unavailable")
-    if type(limit) is not int or not 1 <= limit <= 100:
-        raise ValueError("limit must be between 1 and 100")
+    """Return an authorized oldest-first page; follow next_cursor towards older messages."""
+    from app.services.communications.contact_timeline import contact_page
 
-    contact = (
-        await session.execute(
-            select(Contact).where(
-                Contact.tenant_id == tenant_id,
-                Contact.id == contact_id,
-            )
-        )
-    ).scalar_one_or_none()
-    if contact is None:
-        raise ContactUnavailable("Contact unavailable")
-
-    rows = list(
-        (
-            await session.execute(
-                select(UnifiedMessage)
-                .where(
-                    UnifiedMessage.tenant_id == tenant_id,
-                    UnifiedMessage.contact_id == contact_id,
-                    _visible_connection(UnifiedMessage, tenant_id),
-                )
-                .order_by(UnifiedMessage.sent_at.asc(), UnifiedMessage.id.asc())
-            )
-        )
-        .scalars()
-        .all()
-    )
-    filtered = [
-        m
-        for m in rows
-        if not m.is_hidden and (channel is None or m.channel == channel) and (before_id is None or m.id < before_id)
-    ]
-    filtered.sort(key=lambda m: (m.sent_at, m.id))
-    sliced = filtered[:limit]
-    return {
-        "contact_id": contact_id,
-        "items": [_message_dict(m) for m in sliced],
-        "next_before_id": sliced[-1].id if len(sliced) == limit else None,
-    }
+    return await contact_page(session, contact_id, channel=channel, limit=limit, before_id=before_id, cursor=cursor)
 
 
 async def mark_thread_read(

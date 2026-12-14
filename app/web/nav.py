@@ -41,8 +41,9 @@ NAV_GROUP_LABELS: dict[str, str] = {
 
 # Proposal v9: home and tasks are pinned above the groups as the two everyday
 # entries. One «Агент» group holds the whole agent story in reading order -- the
-# conversation, its results (analysis and delivered digests) and its inputs
-# (scenarios). Communication holds the correspondence registry and the
+# conversation, its inputs (sources), its results (analysis and delivered
+# digests) and its scenarios. Sources sits here behind collection.source.view
+# (P22-T102). Communication holds the correspondence registry and the
 # contact cards it comes from; approvals are decisions on work, so they surface on
 # the task card (P22-T08 «Ждут моего решения») and through the header «На
 # согласовании» chip, not as a section of their own. The rest is grouped by the work it belongs to --
@@ -57,13 +58,22 @@ NAV_ITEMS: tuple[NavItem, ...] = (
         "tasks",
         "/web/tasks",
         "Задачи",
-        required_permission="scheduling.task.view",
+        required_permission="planner.task.view",
         icon="calendar",
         group="pinned",
         group_label="",
     ),
     # Агент: the conversation, what it produced and what it reads from.
     NavItem("chat", "/web/chat", "Чат с агентом", icon="chat", group="agent", group_label="Агент"),
+    NavItem(
+        "sources",
+        "/web/sources",
+        "Источники",
+        required_permission="collection.source.view",
+        icon="database",
+        group="agent",
+        group_label="Агент",
+    ),
     NavItem(
         "analytics",
         "/web/analytics",
@@ -150,10 +160,9 @@ NAV_ITEMS: tuple[NavItem, ...] = (
 )
 
 # Setup surfaces stay reachable without sitting in the daily sidebar: connections
-# (1C) and settings live behind the account menu and deep links.
-SOURCES_SECTION = NavItem(
-    "sources", "/web/sources", "Источники", required_permission="collection.source.view", icon="database"
-)
+# (1C) and settings live behind the account menu and deep links. Sources moved
+# into NAV_ITEMS under «Агент» (P22-T102); keep the name for existing importers.
+SOURCES_SECTION = next(item for item in NAV_ITEMS if item.key == "sources")
 
 PLANNER_SECTION = NavItem("planner", "/web/planner", "Мои дела", required_permission="planner.task.view")
 
@@ -168,16 +177,6 @@ def allows(item: NavItem, perms: Any) -> bool:
     """True when the caller may open the section (no requirement = everyone signed in)."""
     if item.key == "chat":
         return bool(perms is not None and getattr(perms, "can_open_chat", False))
-    if item.key == "tasks":
-        return bool(
-            perms is not None
-            and (
-                perms.can("agenttask", "view")
-                or perms.can("scheduling.task", "view")
-                or perms.can("plannertask", "view")
-                or perms.can("planner.task", "view")
-            )
-        )
     if item.required_permission is None:
         return True
     # The right is a catalog key, not `model.action`: resource keys carry their
@@ -202,11 +201,11 @@ def section_of(path: str) -> NavItem | None:
         return SOURCES_SECTION
     if path == "/web/planner" or path.startswith("/web/planner/"):
         return PLANNER_SECTION
-    # Numeric detail IDs belong to the canonical planner. The legacy /edit
-    # and /?task_id= bookmarks still require the scheduling permission.
+    # The task list uses its pinned navigation entry below. Keep the existing
+    # subpage gates separate from the list, including old edit bookmarks.
     if path.startswith("/web/tasks/") and path.removeprefix("/web/tasks/").isdecimal():
         return PLANNER_SECTION
-    if path == "/web/tasks" or path.startswith("/web/tasks/"):
+    if path.startswith("/web/tasks/") and path != "/web/tasks/":
         return NavItem("agent_tasks", "/web/tasks", "Поручения агенту", required_permission="scheduling.task.view")
     # `/knowledge/files` nests under `/knowledge`, so the deepest match
     # owns the section; a shorter prefix never shadows a nested page.

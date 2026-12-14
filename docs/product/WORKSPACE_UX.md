@@ -42,7 +42,7 @@ The sidebar follows the accepted [P22-T16 layout](../audit/p22/p22-t16.md).
 | Group | Items |
 | --- | --- |
 | Pinned | Сегодня, Задачи |
-| Агент | Чат с агентом, Аналитика, Рассылки, Источники, Сценарии |
+| Агент | Чат с агентом, Источники, Аналитика, Рассылки, Сценарии |
 | Общение | Переписка, Контакты |
 | Документация | Документы и версии, База знаний, Файлы, Закупки |
 
@@ -52,12 +52,20 @@ Rules:
   open daily. Integrations (mail, messengers, Bitrix24, 1C, calendars, local
   connector, models) are connections in Settings and surface as context and
   sources, not as sidebar items.
+- «Задачи» opens the canonical list with `planner.task.view`. The sidebar,
+  drawer and bottom bar use the same permission as the list route.
+- «Источники» is a daily entry under «Агент» behind `collection.source.view`
+  (P22-T102); it opens `/web/sources` in the sidebar and drawer. Choose sources
+  in the task wizard. Settings has no Sources tab: old `?tab=sources` bookmarks
+  redirect to the gated page, which explains a missing right.
 - Pending decisions appear in «Сегодня», as a header badge and in chat; a
   a separate «На согласовании» page handles volume ([P20-T03 acceptance](../audit/p20/p20-t03.md)),
   not as another daily entry point.
 - Mobile bar: «Сегодня», «Чат», «Переписка», «Задачи», «Ещё» (drawer). Chat is
   included because it is the primary workspace; decided by the owner on
   2026-11-07 (O-3, see below). P22-T16 updated the correspondence label.
+  Keep the bar on those four daily sections. On secondary pages the header
+  opens the same drawer, leaving vertical space for the page controls.
 
 ## Chat page
 

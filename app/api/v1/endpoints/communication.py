@@ -98,10 +98,18 @@ class InboxThreadDetailOut(BusinessSchema):
     contact_channel_stats: list[ContactChannelStatOut] = Field(default_factory=list)
 
 
+class ContactMessageOut(UnifiedMessageOut):
+    provider_id: str
+    account_label: str
+    thread_href: str
+
+
 class ContactMessagesListOut(BusinessSchema):
     contact_id: int
-    items: list[UnifiedMessageOut] = Field(default_factory=list)
+    items: list[ContactMessageOut] = Field(default_factory=list)
     next_before_id: int | None = None
+    next_cursor: str | None = None
+    coverage: Literal["partial"]
 
 
 class MarkReadRequest(BusinessSchema):
@@ -275,6 +283,7 @@ async def get_communication_contact_messages(
     channel: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=100),
     before_id: int | None = Query(default=None, gt=0),
+    cursor: str | None = None,
 ):
     try:
         async with async_session_maker() as session:
@@ -284,6 +293,7 @@ async def get_communication_contact_messages(
                 channel=channel,
                 limit=limit,
                 before_id=before_id,
+                cursor=cursor,
             )
             return ContactMessagesListOut.model_validate(data)
     except PermissionError:
@@ -431,7 +441,6 @@ from app.core.tenant_context import current_tenant_id
 from app.services.communications.outbox_store import OutboxConflict
 from app.services.communications.reply import ReplyUnavailable
 from app.services.communications.triage import (
-    TRIAGE_CATEGORIES,
     evaluate_triage_corpus,
     list_triaged_threads,
     materialize_triage_reply_draft,

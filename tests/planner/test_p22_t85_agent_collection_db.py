@@ -182,7 +182,9 @@ async def test_api_and_cli_run_only_the_reviewed_collection(workspace, vk_source
 
     async def run_cli(revision):
         args = ["--tenant", str(tenant), "--user", str(workspace.user.id), "run", str(task_id)]
-        args.extend(["--request-key", "confirmed", "--expected-revision", str(revision)])
+        args.extend(["--request-key", "confirmed"])
+        if revision is not None:
+            args.extend(["--expected-revision", str(revision)])
         return await asyncio.to_thread(CliRunner().invoke, cli.app, args)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -191,7 +193,7 @@ async def test_api_and_cli_run_only_the_reviewed_collection(workspace, vk_source
             return await client.post(
                 f"/tasks/{task_id}/runs",
                 headers={"Idempotency-Key": "confirmed"},
-                params={"expected_revision": revision},
+                params={"expected_revision": revision} if revision is not None else {},
             )
 
         assert (await run_api(first["revision"])).status_code == 409
@@ -203,6 +205,14 @@ async def test_api_and_cli_run_only_the_reviewed_collection(workspace, vk_source
         assert accepted.status_code == 202, accepted.text
         assert accepted.json()["revision"] == current["revision"]
         assert (await run_api(first["revision"])).status_code == 409
+        assert (await run_api(None)).json()["replayed"]
+        assert json.loads((await run_cli(None)).stdout)["replayed"]
+        latest = await publish(current["task_version"], 5)
+        assert latest["revision"] > current["revision"]
+        assert (await run_api(None)).status_code == 409
+        replayed = await run_api(current["revision"])
+        assert replayed.status_code == 202 and replayed.json()["replayed"]
+        assert replayed.json()["run_id"] == accepted.json()["run_id"]
         replay = await run_cli(current["revision"])
         assert replay.exit_code == 0, replay.output
         receipt = json.loads(replay.stdout)

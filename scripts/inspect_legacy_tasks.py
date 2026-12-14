@@ -65,6 +65,8 @@ def _decision(state):
         return "hold_receipt"
     if state["owner"] == "maintenance":
         return "maintenance"
+    if state["enabled"] and state["staged"]:
+        return "hold_staged"
     if state["retired_default"]:
         return "review_park" if state["parkable"] else "keep_paused"
     return "review_transfer"
@@ -106,7 +108,15 @@ async def schedule_review(tenant_id):
                     "decision": _decision(state),
                     **{
                         key: state[key]
-                        for key in ("legacy_id", "owner", "enabled", "next_run_at", "in_flight", "unconfirmed")
+                        for key in (
+                            "legacy_id",
+                            "owner",
+                            "enabled",
+                            "next_run_at",
+                            "in_flight",
+                            "unconfirmed",
+                            "staged",
+                        )
                     },
                 }
             )

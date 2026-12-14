@@ -1565,7 +1565,7 @@ html:has(.task-instructions-layer:modal),
 .task-methodology-panel {
     box-sizing: border-box;
     min-width: 0;
-    padding: 0 1.15rem calc(6rem + env(safe-area-inset-bottom));
+    padding: 0 1.2rem 1.3rem;
     background: var(--color-surface);
     color: var(--color-text);
     font-size: .8125rem;

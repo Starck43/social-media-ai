@@ -116,7 +116,7 @@ async def task_list() -> list[dict[str, Any]]:
 @tool(
     name="task_add",
     description=(
-        "Создать cron-задачу. Примеры: «каждый день в 9:00» → '0 9 * * *', "
+        "Совместимость со старыми cron-задачами. Для новых задач используй work_task_create и work_task_preview. Примеры: «каждый день в 9:00» → '0 9 * * *', "
         "«каждый час» → '0 * * * *'. Тип задачи: collect, digest, prune, analyze, learn, reflect."
         " Источники задаются списком source_ids (связываются с задачей); пустой список = все активные. "
         "Выборка задаётся задачей: tracked_users — авторы (platform:external_id), чьи записи анализируются "

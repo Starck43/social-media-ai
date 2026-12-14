@@ -493,7 +493,19 @@ def _human_confirmation(name: str, args: dict) -> str:
         "work_task_create": lambda a: f"создать задачу «{(a.get('task') or {}).get('title') or ''}»",
         "work_task_edit": lambda a: _human_work_task_edit(a),
         "work_task_editor_draft": lambda a: f"сохранить черновик настроек задачи №{a.get('task_id')}",
-        "work_task_publish": lambda a: f"сохранить план выполнения задачи №{a.get('task_id')}",
+        "work_task_publish": lambda a: (
+            f"сохранить план выполнения задачи №{a.get('task_id')}"
+            + (
+                " с оплатой со своего аккаунта"
+                if isinstance(a.get("plan"), dict) and a["plan"].get("pay_with_own_account") is True
+                else ""
+            )
+        ),
+        "work_task_schedule": lambda a: (
+            f"{'включить' if a.get('enabled') is True else 'отключить'} расписание задачи №{a.get('task_id')} "
+            f"для версии плана №{a.get('revision')}"
+        ),
+        "work_task_run": lambda a: f"запустить задачу №{a.get('task_id')} сейчас",
         "work_task_pause": lambda a: f"приостановить задачу №{a.get('task_id')}",
         "work_task_cancel_run": lambda a: f"остановить запуск №{a.get('run_id')} задачи №{a.get('task_id')}",
         "work_task_delete_results": lambda a: f"удалить результаты ({a.get('kind')}) задачи №{a.get('task_id')}",

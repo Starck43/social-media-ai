@@ -1,5 +1,6 @@
 """A selected collection is authored and armed without a legacy scheduler row."""
 
+import asyncio
 import json
 
 import pytest
@@ -85,4 +86,25 @@ async def test_compact_preview_refuses_foreign_sources_and_rechecks_at_publish(w
     async with async_session_maker() as db, db.begin():
         (await db.get(Source, vk_sources[0])).is_active = False
     assert "error" in await tools.work_task_publish(task_id, card["version"], preview["execution_plan"])
+    await _empty(workspace.tenants[0].id, TaskPlanRevision, TaskTrigger)
+
+
+async def test_cli_and_api_preserve_the_same_expanded_plan(workspace, vk_sources, card, tmp_path, monkeypatch, capsys):
+    from app.api.v2 import tasks as api
+    from app.schemas.work_tasks import PlanDraft, PlanPreview
+    from cli.commands import work_tasks as cli
+
+    draft = _draft(vk_sources[0])
+    draft["social_plan"]["trigger"] = {"type": "once"}
+    draft["social_plan"]["window"] = {"type": "since", "start": "2026-02-01"}
+    result = await api.preview_plan(PlanDraft(plan=draft), task_id=card["id"])
+    response = PlanPreview.model_validate(result).model_dump(exclude_unset=True)
+    assert response["execution_plan"]["trigger"]["type"] == "once"
+    assert not response["scheduled"]
+    path = tmp_path / "draft.json"
+    path.write_text(json.dumps(draft), encoding="utf-8")
+    monkeypatch.setitem(cli._SCOPE, "tenant", str(workspace.tenants[0].id))
+    monkeypatch.setitem(cli._SCOPE, "user", str(workspace.user.id))
+    await asyncio.to_thread(cli.preview_cmd, card["id"], str(path))
+    assert json.loads(capsys.readouterr().out) == response
     await _empty(workspace.tenants[0].id, TaskPlanRevision, TaskTrigger)

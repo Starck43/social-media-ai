@@ -142,7 +142,7 @@ class RunWindowPage(BusinessSchema):
 
 
 class PlanDraft(BusinessSchema):
-    """Raw execution plan validated by the same parser the runtime uses."""
+    """Full execution graph, or a selected VK social_plan alone for preview only."""
 
     plan: dict
 
@@ -171,6 +171,7 @@ class EditorDraftSaved(BusinessSchema):
 
 
 class PlanPreview(BusinessSchema):
+    execution_plan: dict | None = None
     task_id: StrictInt = Field(gt=0)
     task_version: StrictInt = Field(gt=0)
     operations: list[str] = Field(min_length=1, max_length=32)

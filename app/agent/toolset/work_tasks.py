@@ -404,7 +404,7 @@ def register_work_task_tools() -> None:
         "type": "object",
         "description": (
             "План выполнения v1: version=1, bindings ([{name, capability ('vk.posts.read'|'telegram.messages.read'), resource_id}]), "
-            "steps ([{name, operation ('social.collect'|'social.cached'|'social.analyze'|'social.digest'), bindings, inputs, scenario_id, parameters}]), "
+            "steps ([{name, operation ('social.collect'|'social.cached'|'social.analyze'), bindings, inputs, scenario_id, parameters}]), "
             "trigger ({type: 'once'|'schedule', cron, timezone}), dry_run, pay_with_own_account."
         ),
         "properties": {
@@ -412,6 +412,7 @@ def register_work_task_tools() -> None:
             "steps": {"type": "array", "items": {"type": "object"}},
             "bindings": {"type": "array", "items": {"type": "object"}},
             "trigger": {"type": "object"},
+            "social_plan": {"type": "object"},
             "dry_run": {"type": "boolean"},
             "pay_with_own_account": {"type": "boolean"},
         },
@@ -570,7 +571,9 @@ def register_work_task_tools() -> None:
         (
             "work_task_preview",
             work_task_preview,
-            "Проверить план задачи (ExecutionPlan v1: version, bindings, steps, trigger) без побочных эффектов: не публикует и не запускает.",
+            "Проверить ExecutionPlan v1 без записи и запуска. Для выбранных источников VK можно передать только "
+            "social_plan с source_scope=selected, source_ids, vk_access, window, trigger и необязательным "
+            "scenario_id для анализа. Тогда execution_plan содержит полный план для публикации.",
             WRITE,
             False,
             {"task_id": integer, "plan": execution_plan_schema},
@@ -588,7 +591,8 @@ def register_work_task_tools() -> None:
         (
             "work_task_publish",
             work_task_publish,
-            "Сохранить версию плана задачи (ExecutionPlan v1). Оплата со своего аккаунта требует явного подтверждения пользователя.",
+            "Сохранить полный ExecutionPlan v1 без запуска. Включение расписания выполняет work_task_schedule. "
+            "Оплата со своего аккаунта требует явного подтверждения пользователя.",
             WRITE,
             True,
             {"task_id": integer, "expected_version": integer, "plan": execution_plan_schema},

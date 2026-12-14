@@ -210,6 +210,7 @@ async def get_task_results(
 @router.post(
     "/{task_id}/plan/preview",
     response_model=PlanPreview,
+    response_model_exclude_unset=True,
     dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
 )
 async def preview_plan(request: PlanDraft, task_id: int = Path(gt=0)):

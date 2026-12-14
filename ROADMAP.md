@@ -51,8 +51,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 
 - [P22-T88](docs/tasks/p22-t88.md) Web research as a selectable task source — **IN_PROGRESS** · Astra · Dot / Global Web Search 2026-12-14 22:25 MSK (Sentinel_08359e1d2ccc8191afb1996dba6b3136) · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
-- [P22-T89](docs/tasks/p22-t89.md) Read-only messenger and mail history intake — **TODO** (after T86) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
-- [P22-T90](docs/tasks/p22-t90.md) Channel-aware correspondence timeline and task context — **TODO** (after T86, T89) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
+- [P22-T90](docs/tasks/p22-t90.md) Channel-aware correspondence timeline and task context — **TODO** · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
 
 ### Priority P2
 
@@ -62,7 +61,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P22-T91](docs/tasks/p22-t91.md) Built-in document operations on permitted inputs — **IN_PROGRESS** · Astra · Dot / task kinds and sources 2026-12-14 04:07 MSK (`Sentinel_cc10ed5ca4788191973681f0be1d513e`) · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C3`
 - [P22-T92](docs/tasks/p22-t92.md) Documents, Files and Knowledge task entry points — **TODO** (after T86, T91) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
 - [P22-T93](docs/tasks/p22-t93.md) Authorized work and calendar sources for task types — **TODO** (after T86) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
-- [P22-T94](docs/tasks/p22-t94.md) Remaining menu journeys: explicit ready and unavailable states — **TODO** (after T86) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C3`
+- [P22-T94](docs/tasks/p22-t94.md) Remaining menu journeys: explicit ready and unavailable states — **IN_PROGRESS** · @Starck43 · remote-lane-p22-t94 · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C3`
 - [P22-T95](docs/tasks/p22-t95.md) Image generation as a typed draft artifact operation — **TODO** (after T86) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C3`
 
 Registered tooling follow-ups (not phase work; repo-level hygiene):

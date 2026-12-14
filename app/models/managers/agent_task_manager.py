@@ -502,7 +502,10 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
             )
             if {source.id for source in sources} != set(values):
                 raise ValueError("Task sources must belong to the same workspace")
-            if any(source.owner_task_id is not None and source.owner_task_id != task.id for source in sources):
+            if any(
+                (source.owner_task_id is not None or source.lane_private) and source.owner_task_id != task.id
+                for source in sources
+            ):
                 raise ValueError("A task-owned source cannot be linked to another task")
             existing = set(
                 (
@@ -1259,6 +1262,8 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                         linked_sources = list(row.sources or [])
                         if any(source.tenant_id != tenant_id for source in linked_sources):
                             raise TenantContextError("Task source snapshot contains a foreign workspace source")
+                        if any(source.lane_private and source.owner_task_id != row.id for source in linked_sources):
+                            raise ValueError("Task source snapshot contains an unavailable private lane")
                         plan = payload.get("task_plan")
                         plan = plan if isinstance(plan, dict) else None
                         source_scope = plan.get("source_scope") if plan else None

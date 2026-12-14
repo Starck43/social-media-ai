@@ -127,6 +127,16 @@ def _paths(row, resource_kind):
     return ()
 
 
+def eligible_connection(tenant_id, actor_id):
+    """Common actor boundary for setup and correspondence reauthorization."""
+    return (
+        WorkspaceConnection.tenant_id == tenant_id,
+        WorkspaceConnection.owner_user_id == actor_id,
+        WorkspaceConnection.is_active.is_(True),
+        WorkspaceConnection.state == "verified",
+    )
+
+
 async def _connection_choices(session, identity, ports):
     providers = {cap.provider for _, cap, _ in ports}
     if not providers:
@@ -135,10 +145,7 @@ async def _connection_choices(session, identity, ports):
         await session.scalars(
             select(WorkspaceConnection)
             .where(
-                WorkspaceConnection.tenant_id == identity[0],
-                WorkspaceConnection.owner_user_id == identity[1],
-                WorkspaceConnection.is_active.is_(True),
-                WorkspaceConnection.state == "verified",
+                *eligible_connection(identity[0], identity[1]),
                 WorkspaceConnection.provider_id.in_(providers),
             )
             .order_by(WorkspaceConnection.id)

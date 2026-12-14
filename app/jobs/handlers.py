@@ -304,9 +304,14 @@ async def _resolve_sources(
                     "platform"
                 )
             )
+            if any(source.lane_private and source.owner_task_id != task.id for source in rows):
+                return []
             return [source for source in rows if _source_in_task_platform_scope(source, platforms)]
         logger.info(f"_resolve_sources: task={task.id} has {len(task_sources)} sources: {[s.id for s in task_sources]}")
         if task_sources:
+            # Never reinterpret a refused explicit selection as an empty/all selection.
+            if any(source.lane_private and source.owner_task_id != task.id for source in task_sources):
+                return []
             return task_sources
         logger.info("_resolve_sources: task has no sources, falling back to all active")
         # A task-scoped query lane is owned by its task and must never leak into
@@ -358,9 +363,14 @@ async def _resolve_sources(
         if not allowed_ids:
             return []
         rows = list(await Source.objects.filter(is_active=True, id__in=allowed_ids).select_related("platform"))
+        if any(source.lane_private for source in rows):
+            return []
         return [source for source in rows if _source_in_task_platform_scope(source, platforms)]
     if source_ids:
-        return list(await Source.objects.filter(id__in=source_ids).select_related("platform"))
+        rows = list(await Source.objects.filter(id__in=source_ids).select_related("platform"))
+        if any(source.lane_private for source in rows):
+            return []
+        return rows
     return list(await Source.objects.filter(is_active=True, owner_task_id__isnull=True).select_related("platform"))
 
 

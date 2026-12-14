@@ -249,6 +249,20 @@ async def connection_options():
     from app.integrations.catalog import PROVIDERS
     from app.integrations.catalog.crm_gate import CRM_PROVIDERS
     from app.models import WorkspaceConnection
+    from app.services.communications.history_intake import HistoryUnavailable, history_binding
+
+    def selectable_mail(row):
+        if (
+            not PROVIDERS[row.provider_id].correspondence
+            or row.state != "verified"
+            or not _allowed("unifiedmessage", ActionType.VIEW)
+        ):
+            return False
+        try:
+            history_binding(row)
+        except HistoryUnavailable:
+            return False
+        return True
 
     async with async_session_maker() as session:
         identity = await task_service.action_actor(session, ActionType.VIEW)
@@ -268,6 +282,7 @@ async def connection_options():
                 "account_key": row.account_key,
                 "ready": row.state == "verified",
                 "is_crm": row.provider_id in CRM_PROVIDERS,
+                "is_correspondence": selectable_mail(row),
             }
             for row in rows
             if row.provider_id in PROVIDERS
@@ -1031,6 +1046,8 @@ def _decode_editor_plan(stored) -> dict:
             {"name": "read", "operation": "messages.read_connected"},
             {"name": "group", "operation": "messages.group_by_sender", "inputs": {"messages": ["read"]}},
         ]
+        if steps[0].account_scope == "selected":
+            expected_steps[0].update(account_scope="selected", connection_ids=list(steps[0].connection_ids))
         triage_scenario_id = ""
         triage_params_obj = None
         if len(steps) == 3:
@@ -1056,7 +1073,11 @@ def _decode_editor_plan(stored) -> dict:
         )
         if plan != expected:
             raise ValueError("unsupported_editor_plan")
-        values = {"task_type": "mail", **schedule_values}
+        values = {
+            "task_type": "mail",
+            "mail_connection_ids": [str(cid) for cid in steps[0].connection_ids],
+            **schedule_values,
+        }
         if triage_scenario_id:
             values["scenario_id"] = triage_scenario_id
             values["mail_scenario_id"] = str(triage_scenario_id)
@@ -1305,19 +1326,31 @@ async def save_inline_plan_if_changed(session, task_id: int, form) -> bool:
 
 
 async def mail_plan(session, identity, form):
-    # The canonical reader currently reports saved-metadata coverage explicitly.
-    # Live ingestion and importance triage belong to T10 and T25 respectively.
     if not _allowed("unifiedmessage", ActionType.VIEW):
         raise PermissionError("message_view_denied")
     from app.services.execution_plan_contracts import Step
     from app.services.task_run_correspondence import account_scope
 
-    if not await account_scope(
-        session, identity[0], identity[1], Step(name="read", operation="messages.read_connected")
+    raw = form.getlist("mail_connection_ids") if hasattr(form, "getlist") else form.get("mail_connection_ids")
+    if raw is None and "mail_connection_ids" not in form and "mail_select" not in form:
+        # Legacy programmatic adapters can pin a single saved-metadata account, never all or a journal.
+        accounts = await account_scope(
+            session, identity[0], identity[1], Step(name="read", operation="messages.read_connected")
+        )
+        raw = [accounts[0]["id"]] if len(accounts) == 1 and not accounts[0].get("history_pin") else []
+    if (
+        not isinstance(raw, (list, tuple))
+        or not 1 <= len(raw) <= 100
+        or any(not re.fullmatch(r"[1-9][0-9]{0,9}", str(value)) or int(value) > 2147483647 for value in raw)
     ):
         raise ValueError("mail_connection_required")
+    ids = [int(value) for value in raw]
+    if len(set(ids)) != len(ids):
+        raise ValueError("mail_connection_required")
+    read = {"name": "read", "operation": "messages.read_connected", "account_scope": "selected", "connection_ids": ids}
+    await account_scope(session, identity[0], identity[1], Step(**{**read, "connection_ids": tuple(ids)}))
     steps = [
-        {"name": "read", "operation": "messages.read_connected"},
+        read,
         {"name": "group", "operation": "messages.group_by_sender", "inputs": {"messages": ["read"]}},
     ]
     raw_scenario = (
@@ -1365,7 +1398,7 @@ async def mail_plan(session, identity, form):
     }
     if paid_triage_approved:
         plan_payload["pay_with_own_account"] = True
-    return plan_payload, [{"name": "Переписка из всех подключённых аккаунтов"}]
+    return plan_payload, [{"name": f"Переписка · выбрано аккаунтов: {len(ids)}"}]
 
 
 _CRM_ENTITY_CAPABILITY = {

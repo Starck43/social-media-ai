@@ -778,3 +778,82 @@ async def test_source_owner_stays_in_workspace_and_supports_normal_lane_changes(
         assert lane.owner_task_id == owner
         await Source.objects.update_by_id(source.id, owner_task_id=owner)
         assert (await Source.objects.get(id=source.id)).owner_task_id == owner
+
+
+@pytest.mark.parametrize("damage", ["job", "time", "duplicate", "payload"])
+async def test_incomplete_maintenance_receipt_blocks_new_tick_and_rollback(drill, workspace, monkeypatch, damage):
+    from app.jobs.claim_outcomes import JobClaim
+    from app.models.scheduling.agent_task import MaintenanceSchedule
+    from app.tasks.maintenance import memory_schedule_id, tick_maintenance
+    from scripts.inspect_legacy_tasks import schedule_review
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant, "hourly-learn")
+        await _move(tenant, task)
+        if damage == "duplicate":
+            manager = ActionAuditEvent.objects
+            original = manager.record_success
+
+            async def duplicate(**kwargs):
+                await original(**kwargs)
+                return await original(**kwargs)
+
+            monkeypatch.setattr(manager, "record_success", duplicate)
+        assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 1
+        async with async_session_maker() as db, db.begin():
+            cursor = await db.get(MaintenanceSchedule, task)
+            due, job_id = cursor.next_run_at, cursor.last_job_id
+            if damage == "job":
+                cursor.last_job_id = None
+            elif damage == "time":
+                cursor.last_run_at = None
+            elif damage == "payload":
+                (await db.get(Job, job_id)).payload = {"unexpected": True}
+        claimed = await JobManager().claim_job(job_id, now=NOW)
+        payer_key = await memory_schedule_id(claimed)
+        await JobManager().mark_done(job_id, {}, claim=JobClaim.capture(claimed))
+        review = (await schedule_review(tenant))["schedules"][0]
+        attempt = await tick_maintenance(tenant, due, ZONE)
+        assert attempt == {"due": 1, "failed": 1, "enqueued": 0}
+        assert payer_key is None
+        assert review["decision"] == "hold_receipt" and review["receipt"] == "receipt_mismatch"
+        with pytest.raises(ValueError, match="schedule busy"):
+            await _move(tenant, task, rollback=True)
+        async with async_session_maker() as db:
+            assert (await db.get(MaintenanceSchedule, task)).next_run_at == due
+            assert not (await db.get(AgentTask, task)).is_active
+            assert (await db.scalars(select(Job.id).filter_by(tenant_id=tenant))).one() == job_id
+
+
+async def test_later_admission_blocks_operator_restore(drill, workspace):
+    from app.jobs.claim_outcomes import JobClaim
+    from app.tasks.maintenance import tick_maintenance
+    from scripts.inspect_legacy_tasks import schedule_review
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant)
+        await _move(tenant, task)
+        assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 1
+        job_id = (await _inspect(tenant, task))["last_job_id"]
+        claimed = await JobManager().claim_job(job_id, now=NOW)
+        await JobManager().mark_done(job_id, {}, claim=JobClaim.capture(claimed))
+        expected = (await _inspect(tenant, task))["watermark"]
+        async with async_session_maker() as db, db.begin():
+            await ActionAuditEvent.objects.record_success(
+                session=db,
+                actor_kind="scheduler",
+                actor_id="scheduler",
+                action="scheduling.task_admit",
+                resource_kind="agent_task",
+                resource_id=task,
+                job_id=job_id,
+            )
+        review = (await schedule_review(tenant))["schedules"][0]
+        assert review["decision"] == "hold_receipt" and review["receipt"] == "receipt_mismatch"
+        with pytest.raises(ValueError, match="schedule changed"):
+            await _move(tenant, task, rollback=True, expected=expected)
+        with pytest.raises(ValueError, match="schedule busy"):
+            await _move(tenant, task, rollback=True)
+        assert (await _inspect(tenant, task))["owner"] == "maintenance"

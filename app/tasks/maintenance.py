@@ -64,34 +64,47 @@ async def check_guards(db):
         raise RuntimeError("maintenance guard missing")
 
 
-async def previous_job(db, cursor):
-    """Pruned or ambiguous outcomes need operator reconciliation before retry or restore."""
-    return await db.scalar(
-        select(Job)
+def awaiting_first_run(cursor):
+    return cursor.last_job_id is None and cursor.last_run_at is None
+
+
+async def previous_job(db, cursor, *, full_history=False):
+    """Require one matching admission before advancing or restoring a cursor."""
+    if cursor.last_job_id is None or cursor.last_run_at is None:
+        return None
+    _, kind, payload = DEFAULT_TASKS[cursor.name]
+    query = (
+        select(Job, ActionAuditEvent)
+        .join(ActionAuditEvent, (ActionAuditEvent.job_id == Job.id) & (ActionAuditEvent.tenant_id == Job.tenant_id))
         .where(
             Job.id == cursor.last_job_id,
             Job.tenant_id == cursor.tenant_id,
-            Job.job_type == DEFAULT_TASKS[cursor.name][1],
+            Job.job_type == kind,
             Job.agent_task_id.is_(None),
             Job.task_run_id.is_(None),
             Job.initiated_by_user_id.is_(None),
-            select(ActionAuditEvent.id)
-            .where(
-                # Both server defaults use PostgreSQL now() in the same admission transaction.
-                # This also bounds the tenant/outcome/time index lookup.
-                ActionAuditEvent.occurred_at == Job.created_at,
-                ActionAuditEvent.job_id == Job.id,
-                ActionAuditEvent.tenant_id == cursor.tenant_id,
-                ActionAuditEvent.action == "scheduling.task_admit",
-                ActionAuditEvent.actor_kind == "scheduler",
-                ActionAuditEvent.resource_kind == "agent_task",
-                ActionAuditEvent.resource_id == str(cursor.legacy_id),
-                ActionAuditEvent.outcome == "succeeded",
-            )
-            .exists(),
+            ActionAuditEvent.action == "scheduling.task_admit",
         )
         .execution_options(populate_existing=True)
     )
+    if not full_history:
+        # The two server defaults share transaction time. Bound each poll by the tenant/time index.
+        query = query.where(ActionAuditEvent.occurred_at == Job.created_at)
+    rows = (await db.execute(query.limit(2))).all()
+    if len(rows) != 1:
+        return None
+    job, event = rows[0]
+    if (
+        job.payload != payload
+        or event.occurred_at != job.created_at
+        or event.actor_kind != "scheduler"
+        or event.actor_id != "scheduler"
+        or event.resource_kind != "agent_task"
+        or event.resource_id != str(cursor.legacy_id)
+        or event.outcome != "succeeded"
+    ):
+        return None
+    return job
 
 
 def settled(job):
@@ -131,7 +144,7 @@ async def _admit(tenant_id, legacy_id, expected, now, zone):
         )
         if alias is None:
             raise ValueError("maintenance alias changed")
-        if schedule.last_job_id is not None:
+        if not awaiting_first_run(schedule):
             previous = await previous_job(db, schedule)
             if previous is not None and previous.status in ("pending", "running"):
                 return False
@@ -225,7 +238,6 @@ async def memory_schedule_id(job):
             stored is None
             or stored.status != "running"
             or JobClaim.capture(stored) != JobClaim.capture(job)
-            or stored.payload != DEFAULT_TASKS[schedule.name][2]
             or stored.payload != job.payload
         ):
             return None

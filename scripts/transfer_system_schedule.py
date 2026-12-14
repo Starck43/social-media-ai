@@ -16,7 +16,7 @@ from app.models.planner import LegacyTaskId
 from app.models.scheduling.agent_task import MaintenanceSchedule, agent_task_sources
 from app.services.planner.legacy_migration import AGENT_NAMESPACE
 from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
-from app.tasks.maintenance import SYSTEM_NAMES, check_guards, definition_hash, previous_job, settled
+from app.tasks.maintenance import SYSTEM_NAMES, awaiting_first_run, check_guards, definition_hash, previous_job, settled
 from scripts.rehearse_task_fence import _check_target
 from scripts.task_cutover import _schema
 
@@ -88,8 +88,8 @@ async def _snapshot(db, tenant, task):
             and row.next_run_at is None
             and cursor.definition_hash == definition_hash(row.name)
         )
-        if cursor.last_job_id is not None and eligible:
-            job = await previous_job(db, cursor)
+        if eligible and not awaiting_first_run(cursor):
+            job = await previous_job(db, cursor, full_history=True)
             busy = busy or not settled(job)
             if job is not None:
                 unconfirmed += int(outcome_unconfirmed(job.error))
@@ -140,6 +140,7 @@ async def _locked_snapshot(db, tenant, task, expected, *, parking=False):
         "agent_tasks",
         "maintenance_schedules",
         "jobs",
+        "action_audit_events",
         "agent_task_sources",
         "sources",
         "bot_actions",

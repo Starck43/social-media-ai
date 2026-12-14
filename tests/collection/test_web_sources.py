@@ -962,7 +962,7 @@ async def test_retired_sources_tab_opens_the_grouped_catalog():
         page = await client.get("/web/settings?tab=sources")
         assert page.history[0].status_code == 302
         assert page.url.path == "/web/sources"
-        assert 'data-source-catalog' in page.text
+        assert "data-source-catalog" in page.text
 
         assert page.status_code == 200
         assert vk.name in page.text and telegram.name in page.text

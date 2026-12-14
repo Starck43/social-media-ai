@@ -1,5 +1,6 @@
 """Authenticated source directory and provider metadata boundary."""
 
+import asyncio
 import os
 from urllib.parse import urlsplit
 
@@ -104,16 +105,37 @@ async def test_identity_does_not_confirm_wrong_or_missing_target():
 
 
 @pytest.mark.tenancy
-async def test_authenticated_catalog_in_chromium(catalog_owner):
+async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
     client, source, _ = catalog_owner
 
-    # Forward same-origin browser reads to the authenticated ASGI client. No CDN or provider calls.
+    calls = []
+    release = asyncio.Event()
+
+    async def transport(self, method, params, **kwargs):
+        calls.append(method)
+        await asyncio.wait_for(release.wait(), 4)
+        return {"response": {"groups": [{"id": 4711}]}}
+
+    monkeypatch.setattr(BaseClient, "_make_request", transport)
+
+    # Serve local assets and authenticated requests with no external network.
+
     async def serve(route):
         parts = urlsplit(route.request.url)
-        if parts.hostname != "testserver" or route.request.method != "GET":
+        if parts.hostname != "testserver":
             await route.abort()
             return
-        response = await client.get(route.request.url)
+        if route.request.method == "POST" and parts.path == f"/web/sources/{source.id}/check":
+            response = await client.post(
+                route.request.url,
+                content=route.request.post_data_buffer,
+                headers={"content-type": route.request.headers["content-type"]},
+            )
+        elif route.request.method == "GET":
+            response = await client.get(route.request.url)
+        else:
+            await route.abort()
+            return
         await route.fulfill(
             status=response.status_code,
             content_type=response.headers.get("content-type", "text/plain"),
@@ -149,6 +171,14 @@ async def test_authenticated_catalog_in_chromium(catalog_owner):
                     await page.locator('[data-source-filter="disabled"]').click()
                     assert await page.locator("[data-source-empty]").is_visible()
                     await page.locator('[data-source-filter="all"]').click()
+            button = page.locator("[data-source-check] button")
+            await button.click()
+            assert await button.is_disabled()
+            await button.evaluate("button => button.form.requestSubmit()")
+            release.set()
+            await page.locator("output").filter(has_text="Страница найдена").wait_for()
+            assert await button.is_enabled()
+            assert calls == ["groups.getById"]
             await page.locator("[data-source-dialog-url]").first.click()
             await page.locator("#source-detail-dialog[open] #source-detail-body").wait_for()
             await page.keyboard.press("Escape")
@@ -224,3 +254,32 @@ async def test_catalog_renewal_guard_resets_and_never_uses_refresh(monkeypatch):
         assert not calls
     assert await expired() is None
     assert calls == [2]
+
+
+@pytest.mark.tenancy
+async def test_first_chat_turn_immediately_shows_source_confirmation(catalog_owner, monkeypatch):
+    from uuid import uuid4
+
+    from app.agent import runtime
+
+    client, source, _ = catalog_owner
+
+    async def model(messages, specs, **kwargs):
+        assert any(tool["function"]["name"] == "source_delete" for tool in specs)
+        return {
+            "content": "",
+            "tool_calls": [{"id": uuid4().hex, "name": "source_delete", "arguments": {"source_id": source.id}}],
+        }
+
+    monkeypatch.setattr(runtime, "_chat", model)
+    headers = {"Accept": "application/json"}
+    response = await client.post(
+        "/web/chat",
+        data={"_csrf": await _csrf(client, "/web/chat"), "text": "Подготовь удаление источника"},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert response.json()["awaiting_confirmation"] is True
+    assert (await client.get("/web/chat", headers=headers)).json()["awaiting_confirmation"] is True
+    with tenant_scope(source.tenant_id), service_permission_scope("source", "view"):
+        assert await Source.objects.get(id=source.id) is not None

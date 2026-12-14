@@ -236,7 +236,7 @@ def test_settings_has_no_sources_tab_and_old_bookmark_redirects() -> None:
     tabs = (ROOT / "app/web/settings.py").read_text()
     assert '"sources",' not in tabs
     assert 'elif tab == "sources"' not in tabs
-    assert '_sources_overview' not in tabs
+    assert "_sources_overview" not in tabs
     assert 'request.query_params.get("tab") == "sources"' in tabs
     assert 'RedirectResponse("/web/sources", status_code=302)' in tabs
 

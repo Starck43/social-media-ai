@@ -1023,7 +1023,7 @@ async def chat_send(
 
         # "A waiting confirmation" is a question the owner must answer, not a
         # missing answer: the client must not add the "no text" notice on top.
-        awaiting = await _confirmation_pending(scope.session_id)
+        awaiting = await _confirmation_pending(transcript_session_id)
         if scope.is_task:
             saved_task = await _consume_saved_task(scope)
         if is_ajax:

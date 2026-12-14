@@ -95,6 +95,9 @@
                 {% endif %}
                 {% if perms and perms.can('source', 'delete') %}
                 {% set blocker = delete_blockers.get(source.id) %}
+                {% if blocker and not perms.can('agenttask', 'view') %}
+                {% set blocker = 'Удаление недоступно: источник связан с задачей или изолирован.' %}
+                {% endif %}
                 {% if blocker %}
                 <button type="button" disabled title="{{ blocker }}" aria-label="{{ blocker }}" class="sources-delete"{% if not catalog %} hidden{% endif %}></button>
                 <span class="sources-table-blocked" title="{{ blocker }}">занят задачей</span>

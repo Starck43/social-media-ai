@@ -13,7 +13,13 @@ from app.core.tenant_context import tenant_scope
 from app.jobs.dispatcher import _execute_claimed
 from app.models import AgentTask, Job
 from app.models.managers.job_manager import JobManager
+from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
 from app.models.planner import LegacyTaskId, Task, TaskRun, TaskTrigger
+from app.services.billing.payer import (
+    configure_current_personal_account,
+    consent_current_user_as_task_payer,
+    resolve_scheduled_task_payer,
+)
 from app.services.execution_plan_contracts import Binding, ExecutionPlanError, map_social_plan
 from app.services.monitoring.collector import ContentCollector
 from app.services.planner.canonical_tasks import CreateTask
@@ -36,7 +42,8 @@ pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
 @pytest.fixture
-async def drill(workspace):
+async def drill(workspace, monkeypatch):
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", True)
     if settings.DB_SCHEMA != "t12_drill":
         pytest.skip("schedule transfer requires private t12_drill")
     async with async_session_maker() as db:
@@ -73,6 +80,10 @@ async def _switch(workspace, source_id):
         source_ids=[source_id],
         tenant_id=tenant,
     )
+    await configure_current_personal_account("5")
+    with pytest.raises(PersonalBillingUnavailable, match="consent"):
+        await resolve_scheduled_task_payer(task_id=schedule.id, tenant_id=tenant)
+    await consent_current_user_as_task_payer(schedule.id)
     await AgentTask.objects.update_by_id(schedule.id, name="Edited collection")
     projection = await project_legacy_task(tenant, "agent", schedule.id)
     assert projection.title == "Edited collection"
@@ -124,6 +135,10 @@ async def test_stale_legacy_writer_cannot_resume_transferred_collect(drill, work
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
             await AgentTask.objects.update_by_id(schedule_id, is_active=True)
         with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
+            await AgentTask.objects.set_sources(schedule_id, [])
+        with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
+            await AgentTask.objects.update(is_active=True)
+        with pytest.raises(LegacyMappingConflict, match="execution_transferred"):
             await AgentTask.objects.delete_by_id(schedule_id)
         row = await AgentTask.objects.get(id=schedule_id)
         assert not row.is_active and row.next_run_at is None
@@ -154,6 +169,9 @@ async def test_collect_new_only_execution_and_reversal(drill, workspace, vk_sour
     collect.assert_awaited_once()
     assert collect.await_args.args[0].id == vk_sources[0]
 
+    with tenant_scope(tenant):
+        payer = await resolve_scheduled_task_payer(task_id=schedule_id, tenant_id=tenant)
+        assert payer.payer_user_id == workspace.user.id
     with workspace.scope():
         async with async_session_maker() as db, db.begin():
             await JobManager.lock_source_admission(db, tenant)

@@ -1,0 +1,189 @@
+{% from "web/_macros.html" import icon %}
+{% from "web/_pickers.html" import popover_select %}
+
+{# Safe draft rendering partial for typed `media.generate_image_draft` (P22-T95).
+   Follows docs/product/UI_STYLE_GUIDE.md:
+   - Reuses `.ui-button`, `.ui-button-primary`, `.ui-button-soft`, `.ui-badge`, `.task-hub-pill`
+   - Uses `popover_select` from `web/_pickers.html` (never raw `<select>`)
+   - Uses `data-confirm` / `data-confirm-title` / `data-confirm-label` for approval-gated actions
+   - Displays explicit draft / non-published / non-uploaded status and safe redacted errors #}
+{% macro image_draft_panel(panel) %}
+<section
+    class="ui-panel ui-panel-motion rounded-2xl border border-slate-200/80 bg-white/95 p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900/95"
+    data-image-draft-panel
+    data-operation="{{ panel.operation }}"
+    data-state="{{ panel.state }}"
+    aria-labelledby="image-draft-heading"
+>
+    <header class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200/70 pb-4 dark:border-slate-800">
+        <div>
+            <div class="flex flex-wrap items-center gap-2">
+                <h2 id="image-draft-heading" class="text-base font-semibold text-slate-900 dark:text-slate-100">
+                    Черновик изображения
+                </h2>
+                <span class="ui-badge ui-neutral">Медиа-операция</span>
+                {% if panel.state == 'running' %}
+                <span class="task-hub-pill task-hub-status--in_progress" role="status">Генерация…</span>
+                {% elif panel.state == 'completed' %}
+                <span class="ui-badge ui-positive" role="status">Черновик готов</span>
+                {% elif panel.state in ('failed', 'denied') %}
+                <span class="ui-badge ui-negative" role="alert">Не выполнено</span>
+                {% elif panel.state == 'unavailable' %}
+                <span class="ui-badge ui-neutral" role="status">Недоступно</span>
+                {% endif %}
+            </div>
+            <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                Отдельная операция генерации черновика. Результат сохраняется только как личный черновик и не публикуется автоматически.
+            </p>
+        </div>
+        {% if panel.scenario %}
+        <div class="flex flex-col items-end gap-1 text-right">
+            <span class="ui-badge ui-neutral">Сценарий: {{ panel.scenario.name }}</span>
+            <span class="text-xs text-slate-500 dark:text-slate-400">Уточняет бриф, но не обходит права и лимиты</span>
+        </div>
+        {% endif %}
+    </header>
+
+    {% if panel.unavailable_reason and not panel.can_generate %}
+    <div class="mt-4 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200" role="status" data-image-draft-unavailable>
+        {{ panel.unavailable_reason }}
+    </div>
+    {% endif %}
+
+    {% if panel.error_message %}
+    <div class="mt-4 rounded-xl border border-rose-200 bg-rose-50/90 px-4 py-3 text-sm text-rose-900 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200" role="alert" data-image-draft-error data-error-code="{{ panel.error_code or '' }}">
+        {{ panel.error_message }}
+    </div>
+    {% endif %}
+
+    <form method="post" action="{{ panel.action_url }}" class="mt-4 space-y-4" data-image-draft-form>
+        {% if panel.csrf_token %}
+        <input type="hidden" name="_csrf" value="{{ panel.csrf_token }}">
+        {% endif %}
+        <input type="hidden" name="operation" value="{{ panel.operation }}">
+        {% if panel.scenario and panel.scenario.id %}
+        <input type="hidden" name="scenario_id" value="{{ panel.scenario.id }}">
+        {% endif %}
+
+        <div>
+            <label for="image-draft-prompt" class="block text-sm font-medium text-slate-800 dark:text-slate-200">
+                Описание изображения
+            </label>
+            <textarea
+                id="image-draft-prompt"
+                name="prompt"
+                rows="3"
+                maxlength="2000"
+                required
+                {% if not panel.can_generate %}disabled{% endif %}
+                placeholder="Опишите композицию, стиль и ключевые детали черновика…"
+                class="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            >{{ panel.prompt }}</textarea>
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+                <span class="mb-1.5 block text-sm font-medium text-slate-800 dark:text-slate-200">
+                    Пропорции кадра
+                </span>
+                {{ popover_select(
+                    'aspect_ratio',
+                    'image-draft-aspect',
+                    panel.aspect_options,
+                    current=panel.aspect_ratio,
+                    allow_empty=false,
+                    label='Пропорции кадра',
+                    input_attrs=({'disabled': true} if not panel.can_generate else {})
+                ) }}
+            </div>
+
+            <div>
+                <span class="mb-1.5 block text-sm font-medium text-slate-800 dark:text-slate-200">
+                    Явно выбранные материалы ({{ panel.selected_inputs|length }})
+                </span>
+                {% if panel.selected_inputs %}
+                <ul class="space-y-1.5" data-image-draft-inputs>
+                    {% for item in panel.selected_inputs %}
+                    <li class="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 px-3 py-1.5 text-xs dark:border-slate-800">
+                        <span class="truncate font-medium text-slate-800 dark:text-slate-200">{{ item.title }}</span>
+                        <span class="ui-badge ui-neutral">{{ item.boundary }}</span>
+                        <input type="hidden" name="selected_input_ref" value="{{ item.kind }}:{{ item.ref_id }}">
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="rounded-lg border border-dashed border-slate-200 px-3 py-2 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                    Дополнительные материалы не выбраны. Используется только текст запроса.
+                </p>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <span class="text-xs text-slate-500 dark:text-slate-400">
+                Живые провайдеры и автопубликация отключены до отдельного согласования.
+            </span>
+            <button
+                type="submit"
+                class="ui-button ui-button-primary"
+                {% if not panel.can_generate or panel.state == 'running' %}disabled{% endif %}
+            >
+                {{ icon('photo') }}
+                <span>Сгенерировать черновик</span>
+            </button>
+        </div>
+    </form>
+
+    {% if panel.artifact %}
+    <div class="mt-5 border-t border-slate-200/70 pt-4 dark:border-slate-800" data-image-draft-result data-artifact-id="{{ panel.artifact.artifact_id }}">
+        <div class="flex flex-wrap items-center gap-2">
+            <span class="ui-badge ui-positive">Черновик</span>
+            <span class="ui-badge ui-neutral">Не опубликовано</span>
+            <span class="ui-badge ui-neutral">В файлы пространства не загружено</span>
+            <span class="ui-badge ui-neutral">{{ panel.artifact.width }}×{{ panel.artifact.height }} · {{ panel.artifact.mime_type }}</span>
+            <span class="ui-badge ui-neutral">Режим: {{ panel.artifact.provider_mode }} · Списание: ${{ panel.artifact.charged_usd }}</span>
+        </div>
+
+        {% if panel.artifact.preview_url %}
+        <figure class="mt-3 overflow-hidden rounded-xl border border-slate-200/80 bg-slate-50 dark:border-slate-800 dark:bg-slate-950">
+            <img
+                src="{{ panel.artifact.preview_url }}"
+                alt="Сгенерированный черновик изображения"
+                width="{{ panel.artifact.width }}"
+                height="{{ panel.artifact.height }}"
+                class="max-h-80 w-auto object-contain"
+            />
+            <figcaption class="border-t border-slate-200/70 px-3 py-2 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                Модель: {{ panel.artifact.model_identifier }} · SHA-256: {{ panel.artifact.sha256_short }}
+            </figcaption>
+        </figure>
+        {% endif %}
+
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+            <button
+                type="button"
+                class="ui-button ui-button-soft"
+                data-action="upload-workspace"
+                data-confirm="Загрузить черновик в файлы рабочего пространства? Требуется отдельное подтверждение и включённый гейт записи."
+                data-confirm-title="Загрузка в файлы пространства"
+                data-confirm-label="Запросить загрузку"
+                {% if not panel.can_upload_workspace %}disabled aria-disabled="true" title="Требуется включённый гейт файлов и отдельное одобрение"{% endif %}
+            >
+                Загрузить в файлы (требует одобрения)
+            </button>
+            <button
+                type="button"
+                class="ui-button"
+                data-action="publish-draft"
+                data-confirm="Опубликовать черновик? Публикация требует отдельного согласования."
+                data-confirm-title="Публикация черновика"
+                data-confirm-label="Запросить публикацию"
+                {% if not panel.can_publish %}disabled aria-disabled="true" title="Автоматическая публикация отключена; требуется отдельное одобрение"{% endif %}
+            >
+                Опубликовать (требует одобрения)
+            </button>
+        </div>
+    </div>
+    {% endif %}
+</section>
+{% endmacro %}

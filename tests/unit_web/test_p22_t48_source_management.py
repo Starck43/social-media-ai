@@ -1,8 +1,9 @@
-"""Rendered checks for P22-T48: source management from settings and the wizard.
+"""Rendered checks for P22-T48: source management from the catalog and wizard.
 
 The task moved source management out of the standalone list: creation belongs
-to the task wizard, the wizard opens a compact platform-filtered dialog, and
-Settings owns the full list. The detail page loses its «create task» shortcut,
+to the task wizard and the wizard opens a compact platform-filtered dialog.
+P22-T102 moved the full list from Settings to `/web/sources` under «Агент»;
+old `?tab=sources` bookmarks redirect to the gated page. The detail page loses its «create task» shortcut,
 names only explicitly linked tasks and offers VK authorization when the owner's
 key needs action.
 
@@ -103,7 +104,7 @@ def _table_context(**extra) -> dict:
         perms=Perms(),
         csrf="csrf-token",
         _tz="Europe/Moscow",
-        return_to="/web/settings?tab=sources",
+        return_to="/web/sources",
         dialog_mode=False,
         show_created=True,
         show_lane=True,
@@ -224,24 +225,29 @@ def test_sources_page_empty_state_points_to_the_wizard(env: Environment) -> None
     assert "Добавить" not in page
 
 
-def test_settings_has_a_sources_tab_and_shared_table() -> None:
+def test_settings_has_no_sources_tab_and_old_bookmark_redirects() -> None:
     settings = (TEMPLATES / "web/settings.html").read_text()
-    assert "'sources': 'Источники'" in settings
-    assert "tab == 'sources'" in settings
-    assert 'include "web/_sources_table.html"' in settings
-    assert 'include "web/_sources_dialog.html"' in settings
-    assert "tab == 'sources'" in (TEMPLATES / "web/settings.html").read_text()
+    assert "'sources': 'Источники'" not in settings
+    assert "tab == 'sources'" not in settings
+    assert 'include "web/_sources_table.html"' not in settings
+    assert 'include "web/_sources_dialog.html"' not in settings
+    assert "sources-dialog.js" not in settings
+    assert "sources-dialog.css" not in settings
     tabs = (ROOT / "app/web/settings.py").read_text()
-    assert '"sources",' in tabs
+    assert '"sources",' not in tabs
+    assert 'elif tab == "sources"' not in tabs
+    assert "_sources_overview" not in tabs
+    assert 'request.query_params.get("tab") == "sources"' in tabs
+    assert 'RedirectResponse("/web/sources", status_code=302)' in tabs
 
 
-def test_settings_table_opens_the_same_edit_dialog(env: Environment) -> None:
+def test_catalog_table_opens_the_same_edit_dialog(env: Environment) -> None:
     page = env.get_template("web/_sources_table.html").render(
         **_table_context(sources=[_source(4, "Канал новостей", platform="telegram")])
     )
     assert "Создан" in page
     assert 'data-source-dialog-url="/web/sources/4/dialog"' in page
-    assert 'name="return_to" value="/web/settings?tab=sources"' in page
+    assert 'name="return_to" value="/web/sources"' in page
     assert 'action="/web/sources/4/delete"' in page
 
 

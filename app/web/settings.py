@@ -44,7 +44,6 @@ BACK = "/settings"
 TABS: tuple[str, ...] = (
     "account",
     "connections",
-    "sources",
     "models",
     "workspace",
     "team",
@@ -187,6 +186,10 @@ def _visible_tab(request: Request, tenant_id: int | None, visible: tuple[str, ..
 @router.get("/")
 async def settings_page(request: Request):
     """Resolve access/tab first; load only the selected scope, never hidden-tab data."""
+    # Sources moved out of Settings to `/web/sources` (P22-T102). Old bookmarks
+    # land on the gated page, which explains itself when the right is missing.
+    if request.query_params.get("tab") == "sources":
+        return RedirectResponse("/web/sources", status_code=302)
     if not request.query_params.get("tab"):
         return RedirectResponse(f"{request.url.path}?tab=account", status_code=302)
     tenant_id = request.state.tenant_id
@@ -235,10 +238,6 @@ async def settings_page(request: Request):
             role_labels=ROLE_LABELS,
             member_role_keys={m.id: member_roles.key_of(m) for m in memberships},
         )
-    elif tab == "sources":
-        from .sources import _sources_overview
-
-        context.update(await _sources_overview(request, group_by_platform=True))
     elif tab == "models":
         from .settings_llm import settings_llm_context
 

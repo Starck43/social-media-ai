@@ -19,7 +19,6 @@ from app.models import (
     Source,
     Tenant,
 )
-from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.planner import LegacyTaskId
 from app.models.scheduling.agent_task import MaintenanceSchedule, agent_task_sources
 from app.services.planner.legacy_migration import AGENT_NAMESPACE
@@ -104,25 +103,14 @@ def _decision(state):
     return "review_transfer"
 
 
-async def _receipt(db, workspace, cursor, job):
+def _receipt(workspace, cursor, job):
     """Report the last scheduler admission separately from authority and handler effects."""
     from app.tasks.cron import next_run_at, resolve_tz
+    from app.tasks.maintenance import awaiting_first_run
 
-    if cursor.last_job_id is None and cursor.last_run_at is None:
+    if awaiting_first_run(cursor):
         return "awaiting_first_run"
     if job is None or job.run_at != cursor.last_run_at:
-        return "receipt_mismatch"
-    events = (
-        await db.execute(
-            select(ActionAuditEvent.resource_kind, ActionAuditEvent.resource_id).where(
-                ActionAuditEvent.tenant_id == workspace.id,
-                ActionAuditEvent.job_id == job.id,
-                ActionAuditEvent.action == "scheduling.task_admit",
-            )
-        )
-    ).all()
-    # previous_job already checked actor, outcome and tenant. Reject ambiguous admissions too.
-    if events != [("agent_task", str(cursor.legacy_id))]:
         return "receipt_mismatch"
     expected = next_run_at(DEFAULT_TASKS[cursor.name][0], resolve_tz(workspace), after=cursor.last_run_at)
     if cursor.next_run_at != expected:
@@ -161,7 +149,7 @@ async def schedule_review(tenant_id):
         schedules = []
         for name, task in tasks.items():
             state, _, cursor, job = await _snapshot(db, tenant_id, task)
-            receipt = await _receipt(db, workspace, cursor, job) if cursor is not None else None
+            receipt = _receipt(workspace, cursor, job) if cursor is not None else None
             schedules.append(
                 {
                     "name": name,

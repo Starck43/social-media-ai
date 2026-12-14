@@ -319,6 +319,7 @@ def _fetch_folder_batches_sync(
     last_uid: int,
     batch_size: int = DEFAULT_BATCH_SIZE,
     reset_pending: bool = False,
+    max_messages: int | None = None,
 ) -> tuple[int, bool, list[tuple[list[ImapEnvelope], int]], set[int], bool]:
     """Read-only folder UID scan using `BODY.PEEK` only.
 
@@ -336,28 +337,29 @@ def _fetch_folder_batches_sync(
     uidvalidity_reset = bool(
         reset_pending or (stored_uidvalidity is not None and stored_uidvalidity != current_uidvalidity)
     )
-    effective_last_uid = 0 if uidvalidity_reset else max(0, int(last_uid))
+    # A bounded rescan continues the validated prefix of the *same* UIDVALIDITY only.
+    changed = stored_uidvalidity is not None and stored_uidvalidity != current_uidvalidity
+    effective_last_uid = 0 if changed or (reset_pending and max_messages is None) else max(0, int(last_uid))
 
     status, search_data = client.uid("SEARCH", None, "UID 1:*")
     if status != "OK":
-        return current_uidvalidity, uidvalidity_reset, [], set(), True
+        return current_uidvalidity, uidvalidity_reset, [], set(), False
     # An OK answer with no data is not evidence that the folder is empty (B-14): the scan is
     # incomplete, so the expunge check must not treat the stored backlog as deleted.
     if not search_data or not search_data[0] or not isinstance(search_data[0], (bytes, str)):
         return current_uidvalidity, uidvalidity_reset, [], set(), False
 
     raw_uids = search_data[0].split()
-    present_uids: set[int] = {
-        int(u.decode("ascii") if isinstance(u, bytes) else str(u))
-        for u in raw_uids
-        if (u.decode("ascii") if isinstance(u, bytes) else str(u)).isdigit()
-    }
+    if not raw_uids or any(not u.isascii() or not u.isdigit() or len(u) > 10 or int(u) < 1 for u in raw_uids):
+        return current_uidvalidity, uidvalidity_reset, [], set(), False
+    present_uids = {int(u) for u in raw_uids}
     candidate_uids = sorted(u for u in present_uids if u > effective_last_uid)
     if not candidate_uids:
         return current_uidvalidity, uidvalidity_reset, [], present_uids, True
 
     successful_batches: list[tuple[list[ImapEnvelope], int]] = []
-    all_batches_ok = True
+    all_batches_ok = max_messages is None or len(candidate_uids) <= max_messages
+    candidate_uids = candidate_uids[:max_messages]
 
     for idx in range(0, len(candidate_uids), batch_size):
         batch = candidate_uids[idx : idx + batch_size]
@@ -403,7 +405,7 @@ def _fetch_folder_batches_sync(
                 )
             )
 
-        if not batch_ok:
+        if not batch_ok or sorted(env.uid for env in batch_envelopes) != batch:
             all_batches_ok = False
             break
 
@@ -492,17 +494,25 @@ class ImapSyncService:
         *,
         connection_id: int,
         folders: tuple[str, ...] | None = None,
+        max_messages_per_folder: int | None = None,
     ) -> dict[str, Any]:
         tenant_id = current_tenant_id()
         if type(tenant_id) is not int or tenant_id <= 0:
             raise TenantContextError("IMAP sync requires an explicit workspace scope")
 
+        if max_messages_per_folder is not None and (
+            type(max_messages_per_folder) is not int or not 1 <= max_messages_per_folder <= 1000
+        ):
+            raise ImapSyncError("invalid_history_limit")
         conn = (
             await session.execute(
-                select(WorkspaceConnection).where(
+                select(WorkspaceConnection)
+                .where(
                     WorkspaceConnection.tenant_id == tenant_id,
                     WorkspaceConnection.id == connection_id,
                 )
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
         if conn is None or not conn.is_active or conn.state == "disabled":
@@ -557,6 +567,7 @@ class ImapSyncService:
                         last_uid=stored_last_uid,
                         batch_size=self._batch_size,
                         reset_pending=reset_pending,
+                        max_messages=max_messages_per_folder,
                     )
                 return out
             finally:
@@ -572,7 +583,9 @@ class ImapSyncService:
         for folder in selected_folders:
             current_uv, uv_reset, successful_batches, present_uids, all_batches_ok = folder_batches[folder]
             folder_state = dict(sync_state.get(folder) or {}) if isinstance(sync_state.get(folder), dict) else {}
-            highest_uid = 0 if uv_reset else int(folder_state.get("last_uid") or 0)
+            highest_uid = int(folder_state.get("last_uid") or 0)
+            if uv_reset and (max_messages_per_folder is None or current_uv != folder_state.get("uidvalidity")):
+                highest_uid = 0
             created_count = 0
             rebound_count = 0
             fetched_count = 0
@@ -639,7 +652,7 @@ class ImapSyncService:
             sync_state[folder] = {
                 "uidvalidity": current_uv,
                 # A partial scan cannot move the cursor past messages it never read (N-1).
-                "last_uid": 0 if rescan_needed else highest_uid,
+                "last_uid": 0 if rescan_needed and max_messages_per_folder is None else highest_uid,
                 "last_synced_at": datetime.now(timezone.utc).isoformat(),
                 **({"uidvalidity_reset_pending": True} if rescan_needed else {}),
             }
@@ -703,7 +716,7 @@ class ImapSyncService:
                 }
             )
 
-        config["imap_folders"] = list(selected_folders)
+        # A per-run selection must never replace the account-wide folder policy.
         config["imap_sync_state"] = sync_state
         conn.config = config
         conn.state = "verified"

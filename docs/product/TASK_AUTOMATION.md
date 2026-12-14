@@ -338,7 +338,9 @@ Nothing is removed in this card. The transition, if the owner approves a reducti
 1. **Expand (already done).** Canonical tables exist beside `agent_tasks`; `legacy_task_ids`
    carries the alias namespace. No JSON column changes and no data copy.
 2. **Single writer per surface.** New canonical surfaces publish revisions and triggers.
-   Existing writers include workspace bootstrap, digest subscriptions, social briefs, analysis creation,
+   On 0175, runtime startup provisions missing system defaults as maintenance cursors with inactive
+   identity aliases in a single workspace transaction. Existing schedules retain their owner.
+   Other writers include digest subscriptions, social briefs, analysis creation,
    compatibility projection, schedule admission and lifecycle updates. Transferred system schedules use
    maintenance cursors with inactive aliases. The scheduler receipt identifies the original schedule
    for memory payer checks. Preserve the latest queue receipt across ordinary history cleanup.

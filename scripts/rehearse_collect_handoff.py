@@ -1,0 +1,161 @@
+"""One scheduled VK collection, one writer. Private PostgreSQL rehearsal only."""
+
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+
+from app.core.config import settings
+from app.core.database import async_session_maker
+from app.models import AgentTask, Job, Source
+from app.models.managers.job_manager import JobManager
+from app.models.planner import LegacyTaskId, TaskPlanRevision, TaskRun, TaskTrigger
+from app.services.billing.payer import resolve_scheduled_task_payer
+from app.services.execution_plan_contracts import Binding, map_social_plan
+from app.services.planner.canonical_tasks import CreateTask, task_service
+from app.services.planner.legacy_migration import (
+    LegacyMappingConflict,
+    _agent_access_fingerprint,
+    _agent_fingerprint,
+    _agent_source_ids,
+    _canonical_values_from_agent,
+    compatibility_writer,
+)
+from app.services.task_execution_plans import _permits, execution_plan_service
+from app.services.task_plans import apply_parsed_task_plan, read_saved_task_plan
+from app.services.task_run_triggers import task_trigger_service
+from app.tasks.cron import next_run_at
+from app.types import ActionType
+from scripts.rehearse_task_fence import _check_target
+
+
+def _require(condition, code):
+    if not condition:
+        raise LegacyMappingConflict(code)
+
+
+async def _locked(db, schedule_id):
+    await _check_target(db)
+    identity = await task_service._actor(db, ActionType.UPDATE, member_channel="web")
+    tenant, actor, role = identity
+    if role != "owner" or not _permits(identity, "agenttask", ActionType.UPDATE):
+        raise PermissionError("handoff_denied")
+    _require(type(schedule_id) is int and schedule_id > 0, "invalid_schedule")
+    await JobManager.lock_source_admission(db, tenant)
+    row = await db.scalar(select(AgentTask).filter_by(tenant_id=tenant, id=schedule_id).with_for_update())
+    alias = await db.scalar(
+        select(LegacyTaskId)
+        .filter_by(tenant_id=tenant, legacy_namespace="agent", legacy_id=schedule_id, resolution="mapped")
+        .with_for_update()
+    )
+    _require(row is not None and alias is not None and alias.details.get("attached") is False, "standalone_required")
+    task = await task_service._task(db, alias.task_id, identity, lock=True)
+    links = await _agent_source_ids(db, row)
+    _require(
+        task.owner_user_id == task.assignee_id == actor and task.title_encrypted == row.name
+        and alias.source_fingerprint == _agent_fingerprint(row)
+        and alias.access_fingerprint == _agent_access_fingerprint(row, actor, links)
+        and alias.details.get("source_ids") == links,
+        "mapping_drift",
+    )
+    _require(not await db.scalar(select(Job.id).where(Job.agent_task_id == row.id).limit(1)), "legacy_job_exists")
+    _require(not await db.scalar(select(Source.id).where(Source.owner_task_id == row.id).limit(1)), "owned_source")
+    _require(settings.PERSONAL_BILLING_ENABLED, "stored_payer_required")
+    payer = await resolve_scheduled_task_payer(task_id=row.id, tenant_id=tenant)
+    _require(payer.user_id == actor, "payer_mismatch")
+    return row, alias, task, links
+
+
+def _plan(row, links):
+    saved = read_saved_task_plan(row.payload)
+    _require(
+        row.job_type == "collect" and not row.dry_run and not row.trigger_config
+        and all(value is None for value in (
+            row.trigger_type, row.action_type, row.agent_scenario_id, row.cooldown_seconds,
+            row.rate_limit_per_hour, row.launch_key, row.launch_fingerprint, row.launch_job_id,
+            row.last_run_at, row.last_status, row.last_error,
+        ))
+        and saved is not None and saved.source_scope == "selected"
+        and saved.platforms == ("vk",) and saved.vk_access is not None and saved.vk_access.mode == "api"
+        and saved.trigger.type == "schedule" and saved.trigger.cron == row.cron_expr and saved.trigger.timezone
+        and saved.scenario_id is None and saved.pipeline is None and saved.digest_window is None
+        and sorted(saved.source_ids) == links and len(links) == 1
+        and apply_parsed_task_plan({}, saved, job_type="collect") == row.payload,
+        "unsupported_collection",
+    )
+    binding = Binding(name="vk", capability="vk.posts.read", resource_id=links[0], vk_access=saved.vk_access.to_dict())
+    return map_social_plan(row.payload, job_type="collect", bindings=(binding,))
+
+
+async def switch(schedule_id, *, expected_task_id, expected_version, expected_fingerprint):
+    """Stop on any difference from the reviewed schedule, including its cursor."""
+    async with async_session_maker() as db, db.begin():
+        row, alias, task, links = await _locked(db, schedule_id)
+        _require(
+            "execution_owner" not in alias.details and row.is_active and row.next_run_at is not None
+            and alias.source_fingerprint == expected_fingerprint and task.id == expected_task_id
+            and task.version == expected_version and task.recurrence_source == "legacy_agent"
+            and task.status == "todo" and task.series_id == task.id,
+            "stale_handoff",
+        )
+        _require(not await db.scalar(select(TaskPlanRevision.revision).filter_by(tenant_id=row.tenant_id,task_id=task.id).limit(1)), "revision_exists")
+        plan = _plan(row, links)
+        projection = await task_service.get(task.id, session=db)
+        template = CreateTask.model_validate(projection.model_dump(include=set(CreateTask.model_fields)))
+        due = row.next_run_at
+        row.is_active, row.next_run_at = False, None
+        await db.flush()
+        await compatibility_writer.refresh_agent(db, row)
+        task.recurrence_source, task.series_template_encrypted = "planner", template.model_dump_json()
+        await db.flush()
+        revision = await execution_plan_service.publish(
+            task.id, expected_version, plan.model_dump_json(), session=db, require_runnable=True
+        )
+        armed = await task_trigger_service.configure(
+            task.id, revision=revision.revision, expected_version=revision.task_version, enabled=True, session=db
+        )
+        _require(armed.next_due_at == due, "cursor_drift")
+        alias.details = {**alias.details, "execution_owner": "task_trigger", "handoff_version": armed.task_version, "first_due": due.isoformat()}
+        return armed
+
+
+async def reverse(schedule_id, *, expected_task_id):
+    """Allow zero or one settled occurrence. Preserve its receipt and advanced cursor."""
+    async with async_session_maker() as db, db.begin():
+        row, alias, task, links = await _locked(db, schedule_id)
+        _require(
+            alias.details.get("execution_owner") == "task_trigger" and not row.is_active and row.next_run_at is None
+            and task.id == expected_task_id and task.version == alias.details.get("handoff_version")
+            and task.recurrence_source == "planner" and task.status == "in_progress",
+            "stale_handoff",
+        )
+        plan = _plan(row, links)
+        trigger = await db.scalar(select(TaskTrigger).filter_by(tenant_id=row.tenant_id,task_id=task.id).with_for_update())
+        _require(trigger is not None and trigger.enabled and trigger.revision == 1
+            and trigger.principal_id == task.owner_user_id and trigger.cron_expression == row.cron_expr
+            and trigger.timezone_name == plan.trigger.timezone, "trigger_drift")
+        await execution_plan_service.load_for_admission(task.id, trigger.revision, session=db)
+        due = datetime.fromisoformat(alias.details["first_due"])
+        runs = list(await db.scalars(select(TaskRun).filter_by(tenant_id=row.tenant_id, task_id=task.id).limit(2).with_for_update()))
+        _require(len(runs) <= 1, "reconcile_history")
+        if runs:
+            run = runs[0]
+            job = await db.get(Job, run.job_id, with_for_update=True) if run.job_id else None
+            _require(
+                run.status == "done" and run.trigger_id == trigger.id and run.revision == trigger.revision
+                and run.principal_id == trigger.principal_id and run.occurrence_at == due
+                and job is not None and job.tenant_id == row.tenant_id and job.task_run_id == run.id and job.status == "done",
+                "unsettled_occurrence",
+            )
+            due = next_run_at(row.cron_expr, trigger.timezone_name, after=due)
+        _require(trigger.next_due_at == due and due > datetime.now(timezone.utc), "cursor_drift")
+        await task_trigger_service.configure(
+            task.id, revision=trigger.revision, expected_version=task.version, enabled=False, session=db
+        )
+        task.recurrence_source = "legacy_agent"
+        task.series_template_encrypted = _canonical_values_from_agent(row, task.owner_user_id)["series_template_encrypted"]
+        task.status = "todo"
+        alias.details = {k: v for k, v in alias.details.items() if k != "execution_owner"}
+        row.is_active, row.next_run_at = True, due
+        await db.flush()
+        await compatibility_writer.refresh_agent(db, row)
+        return due

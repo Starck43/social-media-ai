@@ -339,7 +339,7 @@ Classification of the live columns against `Task`, `TaskPlanRevision`, `TaskBind
 | `sources` (`agent_task_sources` M2M) | `task_bindings` (typed, per revision) | superseded |
 | `agent_scenario_id` | `Step.scenario_id` pinned in the revision | superseded |
 | `dry_run` | `ExecutionPlan.dry_run` | duplicate |
-| `trigger_type`, `trigger_config`, `action_type`, `rate_limit_per_hour`, `cooldown_seconds` | `LegacyEffects` in the revision; guards remain run-admission inputs | partially superseded |
+| `trigger_type`, `trigger_config`, `action_type`, `rate_limit_per_hour`, `cooldown_seconds` | `LegacyEffects` can preserve configuration in a revision. The canonical worker rejects these plans with `unsupported_execution_effects`. Keep the legacy executor and action guards until parity is proven. | partially superseded |
 | `launch_key`, `launch_fingerprint`, `launch_job_id` | `TaskRun` manual-intent key (`uq_task_run_manual_intent`, `uq_task_run_initial_job`) | superseded |
 
 Nothing is removed in this card. The transition, if the owner approves a reduction:

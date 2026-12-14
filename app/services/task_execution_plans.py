@@ -41,6 +41,7 @@ from app.services.execution_plan_contracts import (
     ExecutionPlanError,
     binding_failure,
     parse_execution_plan,
+    parse_preview_plan,
 )
 from app.services.planner.canonical_tasks import task_service
 from app.services.social.connector_authorizations import AuthorizationUnavailable
@@ -846,7 +847,7 @@ class ExecutionPlanService:
             and await task_service._can_edit(session, task, identity)
         ):
             raise PermissionError("task_update_denied")
-        plan = parse_execution_plan(raw_json)
+        plan, expanded = parse_preview_plan(raw_json)
         validate_authored_parameters(plan)
         rows = await _active_scenarios(session, identity, plan, validate_types=True)
         await _validate_resources(session, identity, plan)
@@ -867,6 +868,7 @@ class ExecutionPlanService:
         except ExecutionPlanError as error:
             reasons.append(str(error))
         return {
+            **({"execution_plan": plan.model_dump(mode="json", exclude_none=True)} if expanded else {}),
             "runnable": not reasons,
             "unavailable_reasons": reasons,
             "unavailable_operations": unavailable,

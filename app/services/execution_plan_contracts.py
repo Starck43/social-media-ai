@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from types import MappingProxyType
@@ -13,7 +14,7 @@ from app.integrations.catalog import task_capabilities
 from app.integrations.catalog.task_capabilities import Direction, PinKind, ResourceKind
 from app.integrations.task_resource_pins import parse_credential_pin, read_credential_pin
 from app.integrations.task_resources import ResolutionIssue, ResourceSelection
-from app.services.task_parameters import ParameterError, ReadWindow, parse_step_parameters
+from app.services.task_parameters import ParameterError, ReadWindow, _unexpected_paths, parse_step_parameters
 from app.services.task_plans import _parse_trigger, parse_task_plan, task_plan_block
 from app.tasks.cron import validate_cron
 from app.types import AgentActionType, BotTriggerType
@@ -336,13 +337,58 @@ class ExecutionPlan(Contract):
         return self
 
 
-def parse_execution_plan(raw_json: str) -> ExecutionPlan:
-    """Canonical JSON parser for transports and for immutable revision lookup."""
+def _check_plan_size(raw_json: str) -> None:
     if not isinstance(raw_json, str) or len(raw_json.encode("utf-8")) > 256 * 1024:
         raise ExecutionPlanError("invalid_execution_plan")
+
+
+def parse_execution_plan(raw_json: str) -> ExecutionPlan:
+    """Canonical JSON parser for transports and for immutable revision lookup."""
+    _check_plan_size(raw_json)
     try:
         return ExecutionPlan.model_validate_json(raw_json)
     except ValueError:
+        raise ExecutionPlanError("invalid_execution_plan") from None
+
+
+def parse_preview_plan(raw_json: str) -> tuple[ExecutionPlan, bool]:
+    """Only preview may expand a selected VK read into an explicit graph."""
+    _check_plan_size(raw_json)
+    try:
+        draft = json.loads(raw_json)
+        if not isinstance(draft, dict) or draft.keys() != {"social_plan"}:
+            return parse_execution_plan(raw_json), False
+        raw = draft["social_plan"]
+        social = parse_task_plan(raw)
+        if (
+            social.platforms != ("vk",)
+            or social.source_scope != "selected"
+            or social.vk_access is None
+            or social.pipeline is not None
+            or not isinstance(raw.get("window"), dict)
+            or not isinstance(raw.get("trigger"), dict)
+            or (social.trigger.type == "schedule" and not social.trigger.timezone)
+            or len(social.source_ids) != len(raw["source_ids"])
+            or _unexpected_paths(raw, task_plan_block(social))
+        ):
+            raise ExecutionPlanError("invalid_social_draft")
+        bindings = tuple(
+            Binding(
+                name=f"src_{index}",
+                capability="vk.posts.read",
+                resource_id=source_id,
+                vk_access=social.vk_access.to_dict(),
+            )
+            for index, source_id in enumerate(social.source_ids, 1)
+        )
+        analyze = social.scenario_id is not None
+        plan = map_social_plan(
+            {"task_plan": raw, "collect_before_analyze": analyze},
+            job_type="analyze" if analyze else "collect",
+            bindings=bindings,
+        )
+        return parse_execution_plan(plan.model_dump_json()), True
+    except (ValueError, TypeError, RecursionError):
         raise ExecutionPlanError("invalid_execution_plan") from None
 
 

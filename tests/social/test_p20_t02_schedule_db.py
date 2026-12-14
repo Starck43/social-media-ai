@@ -493,8 +493,8 @@ async def brief_cursor(brief_world, monkeypatch):
             await db.execute(text("DROP TABLE t12_drill.brief_cursor"))
 
 
-@pytest.mark.parametrize("channel", ["inbox", "telegram"])
-async def test_brief_cursor_owns_one_signed_window(brief_world, brief_cursor, channel, monkeypatch):
+@pytest.mark.parametrize("channel,ack", [("inbox", None), ("telegram", True), ("telegram", False)])
+async def test_brief_cursor_owns_one_signed_window(brief_world, brief_cursor, channel, ack, monkeypatch):
     import asyncio
 
     from sqlalchemy.exc import IntegrityError
@@ -507,7 +507,8 @@ async def test_brief_cursor_owns_one_signed_window(brief_world, brief_cursor, ch
 
     world = brief_world
     tenant, recipient = world.tenants[0].id, world.users[0].id
-    send = AsyncMock(side_effect=AssertionError("no live transport"))
+    send = AsyncMock(return_value={"telegram": {"success": ack}})
+    monkeypatch.setattr(reminder_notifications, "_telegram_recipient", AsyncMock(return_value="verified-chat"))
     monkeypatch.setattr(messenger_service, "send_notification", send)
     with owner_scope(world):
         task = await configure_schedule(
@@ -568,15 +569,42 @@ async def test_brief_cursor_owns_one_signed_window(brief_world, brief_cursor, ch
     with owner_scope(world):
         destination = await PersonalInbox(world.users[0]).destination(event)
         assert destination and "days=3" in destination
+        send.assert_not_awaited()
         if channel == "telegram":
             with pytest.raises(RuntimeError, match="delivery_unconfirmed"):
                 await brief_cursor.transfer(task.id, reverse=True)
-        else:
+            now = datetime.now(UTC) + timedelta(minutes=1)
+            dispatched = await reminder_notifications.dispatch_pending(now=now)
+            assert dispatched["sent" if ack else "unknown"] == 1
+            if not ack:
+                with pytest.raises(RuntimeError, match="delivery_unconfirmed"):
+                    await brief_cursor.transfer(task.id, reverse=True)
+        if ack is not False:
             assert await brief_cursor.transfer(task.id, reverse=True) == expected
             assert await PersonalInbox(world.users[0]).destination(event) == destination
             assert (await tick_tenant(tenant, now=job.run_at))["enqueued"] == 0
+        if channel == "telegram":
+            later = await reminder_notifications.dispatch_pending(now=now + timedelta(minutes=5))
+            assert later["sent"] == 0
+            send.assert_awaited_once()
+        else:
+            send.assert_not_awaited()
     async with async_session_maker() as db:
         alias = await db.get(AgentTask, task.id)
         assert alias.is_active and alias.payload == task.payload
-        assert alias.next_run_at == (expected if channel == "inbox" else None)
-    send.assert_not_awaited()
+        assert alias.next_run_at == (None if ack is False else expected)
+
+
+async def test_brief_cursor_refuses_drift_and_preserves_old_due(brief_world, brief_cursor):
+    with owner_scope(brief_world):
+        task = await configure_schedule(
+            brief_world.tenants[0].id, brief_world.users[0].id, local_time="07:05", timezone_name="UTC"
+        )
+        drift = task.next_run_at + timedelta(minutes=1)
+        async with async_session_maker() as db, db.begin():
+            (await db.get(AgentTask, task.id)).next_run_at = drift
+        with pytest.raises(RuntimeError, match="invalid_brief_due"):
+            await brief_cursor.transfer(task.id)
+        async with async_session_maker() as db:
+            assert (await db.get(AgentTask, task.id)).next_run_at == drift
+            assert not await db.scalar(text("SELECT count(*) FROM t12_drill.brief_cursor"))

@@ -1,6 +1,6 @@
 """One private signed brief occurrence. No production table, CLI or external dispatch."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, text
 
@@ -52,6 +52,8 @@ async def _locked(db, task_id):
         _require(task.next_run_at is not None, "missing_due")
     else:
         _require(task.next_run_at is None and cursor.token == task.payload["signed_config"], "brief_drift")
+    original = task.next_run_at if cursor is None else cursor.original_due
+    _require(brief.next_occurrence(schedule, after=original - timedelta(seconds=1)) == original, "invalid_brief_due")
     return task, schedule, cursor
 
 
@@ -75,6 +77,8 @@ async def _check_history(db, task, schedule, cursor):
         and job.job_type == "social.brief"
         and job.task_run_id is None
         and job.initiated_by_user_id is None
+        and job.run_at >= cursor.original_due
+        and job.payload.get("kind") == task.payload["kind"]
         and job.payload.get("signed_config") == cursor.token
         and job.payload.get("scheduled_for") == cursor.original_due.isoformat()
         and brief.verify_occurrence_token(
@@ -104,6 +108,7 @@ async def _check_history(db, task, schedule, cursor):
         len(events) == 1
         and isinstance(job.result, dict)
         and job.result.get("status") == "queued"
+        and type(job.result.get("notification_id")) is int
         and job.result.get("notification_id") == events[0].id,
         "missing_brief",
     )

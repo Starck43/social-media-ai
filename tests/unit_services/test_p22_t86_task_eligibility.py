@@ -146,3 +146,20 @@ def test_picker_telegram_grant_retains_its_authorization_revision():
 
     pin = TelegramGrantPin(51, 9)
     assert parse_credential_pin(_binding_pin(pin)) == pin
+
+
+def test_account_backed_social_provider_must_declare_each_port_explicitly():
+    from app.types import PlatformType
+
+    resource = catalog.ResourceKind.SOCIAL_SOURCE
+    read = catalog.Direction.READ
+    provider = catalog.Capability(
+        "synthetic_social", resource, "synthetic_handler", "oauth2", platform_type=PlatformType.VK
+    )
+    assert not provider.supports("social.cached", resource, read)
+    cached = replace(provider, task_ports=(catalog.TaskPort(catalog.TaskKind.SOCIAL, "social.cached"),))
+    assert cached.supports("social.cached", resource, read, task_kind=catalog.TaskKind.SOCIAL)
+    assert not cached.supports("social.collect", resource, read)
+    assert not cached.supports("social.cached", resource, read, task_kind=catalog.TaskKind.MAIL)
+    assert not cached.supports("social.cached", resource, catalog.Direction.WRITE)
+    assert not replace(cached, handler=None).supports("social.cached", resource, read)

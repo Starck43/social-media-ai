@@ -7,9 +7,6 @@ body[data-shell-section="tasks"] .shell-content {
 }
 
 body[data-shell-section="tasks"] .shell-page-heading {
-    padding-bottom: 1.15rem;
-    margin-bottom: 1.25rem;
-    border-bottom: 1px solid var(--color-border);
 }
 
 body[data-shell-section="tasks"] .shell-page-title h1 {

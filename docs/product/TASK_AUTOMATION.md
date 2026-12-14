@@ -346,7 +346,9 @@ Nothing is removed in this card. The transition, if the owner approves a reducti
    for memory payer checks. Preserve the latest queue receipt across ordinary history cleanup.
    The admin queue opens on active and problem jobs. Full history is selectable. By default, successful
    empty reminder, outbox, approval, calendar and email polls expire after five minutes on the next
-   cleanup pass. Explicit history policies take precedence. Audit retention is separate.
+   cleanup pass. Explicit history policies take precedence. Audit retention follows the workspace plan.
+   Each maintenance pass may expire up to 500 past-window scheduler admissions per workspace
+   for retired jobs. It excludes current cursor receipts and jobs still on file.
 3. **Freeze.** After full parity under [P22-T85](../tasks/p22-t85.md) — every automation reachable through the canonical publisher,
    schedules reconciled, single-dispatch verified — the legacy crons stop. Only then may a
    migration drop or freeze columns, and that needs explicit owner approval plus a tested rollback

@@ -90,7 +90,7 @@ def _empty_poll(tenant_id: int, now: datetime):
     )
 
 
-def _retention_delete_criteria(tenant_id: int, status: str, cutoff: datetime, *, default_now=None):
+def _retention_delete_criteria(tenant_id: int, status: str, cutoff: datetime, *, has_cursors, default_now=None):
     """Shared safety predicates applied to both batch selection and DELETE."""
     from app.jobs.attempt_budget import ATTEMPT_BUDGET_STOP_PREFIX
     from app.jobs.recovery_policy import OPERATOR_CANCELLED_ERROR, OUTCOME_UNCONFIRMED_PREFIX
@@ -130,7 +130,14 @@ def _retention_delete_criteria(tenant_id: int, status: str, cutoff: datetime, *,
         .where(MaintenanceSchedule.tenant_id == tenant_id, MaintenanceSchedule.last_job_id == Job.id)
         .exists()
     )
-    return safe_error, safe_result, Job.tenant_id == tenant_id, Job.status == status, expired, ~referenced
+    return (
+        safe_error,
+        safe_result,
+        Job.tenant_id == tenant_id,
+        Job.status == status,
+        expired,
+        ~referenced if has_cursors else True,
+    )
 
 
 async def cleanup_terminal_job_history(
@@ -150,6 +157,11 @@ async def cleanup_terminal_job_history(
     if not is_bypass() and current_tenant_id() != tenant_id:
         raise RuntimeError("Job history cleanup cannot cross the active tenant scope")
     now = now or datetime.now(timezone.utc)
+    from app.core.database import async_session_maker
+    from app.tasks.maintenance import has_maintenance_schedules
+
+    async with async_session_maker() as db:
+        has_cursors = await has_maintenance_schedules(db)
     deleted_total = 0
     with tenant_scope(bypass=True) if tenant_id is None else tenant_scope(tenant_id):
         tenants = (
@@ -173,7 +185,11 @@ async def cleanup_terminal_job_history(
                     cutoff = retention_cutoff(now, status, policy)
                     while True:
                         criteria = _retention_delete_criteria(
-                            tenant.id, status, cutoff, default_now=now if status == "done" and policy is None else None
+                            tenant.id,
+                            status,
+                            cutoff,
+                            has_cursors=has_cursors,
+                            default_now=now if status == "done" and policy is None else None,
                         )
                         candidates = list(
                             await Job.objects.filter(

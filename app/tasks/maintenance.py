@@ -40,6 +40,13 @@ def definition_hash(name):
     return hashlib.sha256(json.dumps([name, *DEFAULT_TASKS[name]], sort_keys=True).encode()).hexdigest()
 
 
+async def has_maintenance_schedules(db):
+    return await db.scalar(
+        text("SELECT to_regclass(format('%I.maintenance_schedules', CAST(:schema AS text))) IS NOT NULL"),
+        {"schema": settings.DB_SCHEMA},
+    )
+
+
 async def check_guards(db):
     guards = await db.scalar(
         text("""
@@ -74,6 +81,7 @@ async def previous_job(db, cursor):
                 ActionAuditEvent.tenant_id == cursor.tenant_id,
                 ActionAuditEvent.action == "scheduling.task_admit",
                 ActionAuditEvent.actor_kind == "scheduler",
+                ActionAuditEvent.resource_kind == "agent_task",
                 ActionAuditEvent.resource_id == str(cursor.legacy_id),
                 ActionAuditEvent.outcome == "succeeded",
             )
@@ -151,10 +159,7 @@ async def tick_maintenance(tenant_id, now, zone):
         raise PermissionError("maintenance requires the owning workspace")
     stats = {"due": 0, "enqueued": 0, "failed": 0}
     async with async_session_maker() as db:
-        if not await db.scalar(
-            text("SELECT to_regclass(format('%I.maintenance_schedules', CAST(:schema AS text))) IS NOT NULL"),
-            {"schema": settings.DB_SCHEMA},
-        ):
+        if not await has_maintenance_schedules(db):
             return stats
         due = (
             await db.execute(
@@ -190,6 +195,8 @@ async def memory_schedule_id(job):
     ):
         return None
     async with async_session_maker() as db:
+        if not await has_maintenance_schedules(db):
+            return None
         schedule = (
             await db.scalars(
                 select(MaintenanceSchedule)

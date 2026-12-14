@@ -43,7 +43,7 @@ STATES = {
 
 
 def queue_query(query, request):
-    queue = request.query_params.get("queue")
+    queue = request.query_params.get("queue", "active")
     if queue == "active":
         return query.where(web_page_status_criteria(Job, ["pending", "running", "failed"], True))
     if queue == "history":

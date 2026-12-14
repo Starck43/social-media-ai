@@ -26,7 +26,7 @@
     <p class="text-secondary">Для сводки и управления выберите доступное рабочее пространство.</p>
   {% endif %}
   <nav class="d-flex gap-2 flex-wrap align-items-center" aria-label="Состояние очереди">
-    {% set selected = request.query_params.get('queue', 'all') %}
+    {% set selected = request.query_params.get('queue', 'active') %}
     {% for key, label in [('all','Все записи'), ('active','Очередь и проблемные'), ('history','Успешные')] %}
     <a class="btn btn-sm {{ 'btn-primary' if key == selected else 'btn-outline-secondary' }}"
        href="{{ request.url.include_query_params(queue=key, page=1) }}"

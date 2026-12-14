@@ -186,7 +186,7 @@ P12-T12 residual slices, P2-T09 production verification) are not duplicated here
 
 - **P22-T86**: reconcile the two pre-existing operation-manifest parity failures at the next T07 parity change · [audit](docs/audit/p22/p22-t86.md).
 
-- **P22-T94**: registered follow-ups `P22-T94-F1`–`F6` (nav/mobile parity, persisted Cases comparison & approval workflow, Today/Analytics/Digests/Scenarios follow-ups) remain unimplemented; four stale expectations in `tests/security/test_workspace_nav_access.py` fail identically on base `40573e80` and the accepted revision (pre-existing, not a T94 regression) · [audit](docs/audit/p22/p22-t94.md)
+- **P22-T94**: registered follow-ups `P22-T94-F1`–`F6` (nav/mobile parity, persisted Cases comparison & approval workflow, Today/Analytics/Digests/Scenarios follow-ups) remain unimplemented · [audit](docs/audit/p22/p22-t94.md)
 
 - **P22-T82** owner-local billing operator-signal smoke after removal of the Jobs fallback remains unrun; scoped billing tests passed · [audit](docs/audit/p22/p22-t82.md#limitations)
 - **P2-T16** subscription lifecycle not delivered (sandbox checkout, verified

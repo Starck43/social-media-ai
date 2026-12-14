@@ -72,12 +72,64 @@ async def _preview(thread_id: int, inbound_message_id: int) -> dict[str, Any]:
         }
 
 
+async def contact_timeline(contact_id: int, limit: int = 20, cursor: str | None = None) -> dict[str, Any]:
+    """Summarize only this authorized page, never feed private headers or thread text to a model."""
+    from app.core.database import async_session_maker
+    from app.services.communications.inbox import list_contact_messages
+
+    try:
+        async with async_session_maker() as session:
+            page = await list_contact_messages(session, contact_id, limit=limit, cursor=cursor)
+    except (PermissionError, LookupError, ValueError):
+        return {"error": "Contact timeline unavailable", "code": "timeline_unavailable"}
+    items = [
+        {
+            **{
+                k: row[k]
+                for k in ("id", "channel", "provider_id", "connection_id", "thread_id", "direction", "is_unavailable")
+            },
+            "sent_at": row["sent_at"].isoformat(),
+        }
+        for row in page["items"]
+    ]
+    return {
+        "contact_id": contact_id,
+        "coverage": page["coverage"],
+        "next_cursor": page["next_cursor"],
+        "page_summary": {
+            direction: sum(row["direction"] == direction for row in items) for direction in ("inbound", "outbound")
+        },
+        "items": items,
+        "writes": False,
+    }
+
+
 def register_communications_tools():
     from app.agent.tools import TOOL_REGISTRY, tool
     from app.core.access_catalog import resolve_permission_key
 
     if resolve_permission_key("comms.outbox.view") is None:
         raise ValueError("comms_catalog_not_registered")
+    if "contact_timeline" not in TOOL_REGISTRY:
+        tool(
+            name="contact_timeline",
+            description=(
+                "Сводка личной переписки по ID контакта: каналы, аккаунты, цепочки, даты и количество "
+                "входящих и исходящих на странице. История неполная. Без текста и отправки."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "contact_id": {"type": "integer", "minimum": 1},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                    "cursor": {"type": "string", "pattern": "^[A-Za-z0-9_=-]{1,512}$"},
+                },
+                "required": ["contact_id"],
+                "additionalProperties": False,
+            },
+            required_permission="comms.message.view",
+            confirm=False,
+        )(contact_timeline)
     if "reply_preview" not in TOOL_REGISTRY:
         tool(
             name="reply_preview",

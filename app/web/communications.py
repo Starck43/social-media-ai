@@ -30,6 +30,7 @@ from app.services.communications.inbox import (
     CHANNEL_BADGES,
     InboxItemUnavailable,
     get_thread_detail,
+    list_contact_messages,
     list_inbox_threads,
 )
 from app.services.communications.triage import (
@@ -52,6 +53,26 @@ from app.web.deps import ensure_csrf, perms_can, render
 logger = logging.getLogger(__name__)
 router = APIRouter()
 router.include_router(contacts_merge_router)
+
+
+@router.get("/communications/contacts/{contact_id}")
+async def contact_timeline_page(
+    request: Request,
+    contact_id: int = Path(..., gt=0),
+    cursor: str | None = None,
+):
+    from app.models.managers.contact_manager import ContactUnavailable
+
+    try:
+        async with async_session_maker() as session:
+            page = await list_contact_messages(session, contact_id, limit=25, cursor=cursor)
+    except PermissionError:
+        raise HTTPException(403, "Contact unavailable") from None
+    except ContactUnavailable:
+        raise HTTPException(404, "Contact unavailable") from None
+    except ValueError:
+        raise HTTPException(400, "Invalid timeline cursor") from None
+    return render(request, "web/_contact_timeline.html", section="communications", timeline=page)
 
 
 @router.get("/communications")

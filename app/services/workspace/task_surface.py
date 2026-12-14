@@ -470,13 +470,17 @@ async def apply_result(agent_id, job_id, expected_version, *, operation, annotat
 async def quick_origin(*, origin=None, origin_id=None, boundary="cloud", thread_id=None, session=None):
     if origin is None and origin_id is None:
         return None
-    if origin not in {"message", "document"} or not _positive(origin_id):
+    if origin not in {"message", "document", "case"} or not _positive(origin_id):
         raise ValueError("invalid_origin")
     if session is None:
         async with async_session_maker() as owned, owned.begin():
             return await quick_origin(
                 origin=origin, origin_id=origin_id, boundary=boundary, thread_id=thread_id, session=owned
             )
+    if origin == "case":
+        from app.services.cases.handoff import resolve_case_origin
+
+        return await resolve_case_origin(origin_id, boundary=boundary, session=session)
     if origin == "document":
         from app.services.knowledge.documents import document_service
 

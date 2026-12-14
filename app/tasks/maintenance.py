@@ -77,6 +77,9 @@ async def previous_job(db, cursor):
             Job.initiated_by_user_id.is_(None),
             select(ActionAuditEvent.id)
             .where(
+                # Both server defaults use PostgreSQL now() in the same admission transaction.
+                # This also bounds the tenant/outcome/time index lookup.
+                ActionAuditEvent.occurred_at == Job.created_at,
                 ActionAuditEvent.job_id == Job.id,
                 ActionAuditEvent.tenant_id == cursor.tenant_id,
                 ActionAuditEvent.action == "scheduling.task_admit",

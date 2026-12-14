@@ -659,3 +659,61 @@ async def test_new_defaults_have_one_maintenance_owner_under_concurrent_startup(
         assert (await tick_maintenance(tenant, due, ZONE))["enqueued"] == len(SYSTEM_NAMES)
         assert (await tick_maintenance(tenant, due, ZONE))["enqueued"] == 0
         assert await ensure_default_tasks(tenant) == 0
+
+
+async def test_poll_audit_expires_only_after_plan_window_and_job_retirement(drill, workspace):
+    from app.jobs.claim_outcomes import JobClaim
+    from app.jobs.lifecycle import cleanup_terminal_job_history
+    from app.models import Tenant
+    from app.models.scheduling.agent_task import MaintenanceSchedule
+    from app.tasks.maintenance import tick_maintenance
+
+    tenant = workspace.tenants[0]
+    with workspace.scope():
+        task = await _seed(tenant.id, "document-approvals-expire")
+        await _move(tenant.id, task)
+        ids = []
+        for minute in range(2):
+            now = NOW + timedelta(minutes=minute)
+            assert (await tick_maintenance(tenant.id, now, ZONE))["enqueued"] == 1
+            async with async_session_maker() as db:
+                ids.append((await db.get(MaintenanceSchedule, task)).last_job_id)
+            manager = JobManager()
+            job = await manager.claim_job(ids[-1], now=now)
+            await manager.mark_done(job.id, {"expired": 0}, claim=JobClaim.capture(job))
+
+        async def admissions():
+            async with async_session_maker() as db:
+                return list(
+                    await db.scalars(
+                        select(ActionAuditEvent.job_id)
+                        .where(ActionAuditEvent.tenant_id == tenant.id)
+                        .order_by(ActionAuditEvent.id)
+                    )
+                )
+
+        current = datetime.now(timezone.utc)
+        assert await cleanup_terminal_job_history(now=current + timedelta(minutes=10)) == 1
+        assert await admissions() == ids
+        later = current + timedelta(days=Tenant.PLAN_LIMITS[tenant.plan]["retention_days"], minutes=1)
+        assert await cleanup_terminal_job_history(now=later) == 0
+        assert await admissions() == ids[1:]
+        assert (await tick_maintenance(tenant.id, later, ZONE))["enqueued"] == 1
+
+
+async def test_receipt_must_match_the_admitted_job_creation_time(drill, workspace):
+    from app.models.scheduling.agent_task import MaintenanceSchedule
+    from app.tasks.maintenance import previous_job, tick_maintenance
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant)
+        await _move(tenant, task)
+        assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 1
+        async with async_session_maker() as db, db.begin():
+            cursor = await db.get(MaintenanceSchedule, task)
+            job = await previous_job(db, cursor)
+            assert job is not None
+            job.created_at -= timedelta(seconds=1)
+            await db.flush()
+            assert await previous_job(db, cursor) is None

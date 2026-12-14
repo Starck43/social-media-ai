@@ -7,7 +7,7 @@ T06 — nothing here re-implements rights, versions or admission.
 """
 
 import json
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import Depends, Header, HTTPException, Path, Query
 
@@ -305,13 +305,22 @@ async def confirm_delete(request: DeleteConfirmation, task_id: int = Path(gt=0))
 async def run_task(
     task_id: int = Path(gt=0),
     idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=1, max_length=128),
+    expected_revision: Annotated[int | None, Query(gt=0)] = None,
 ):
     async def admit():
-        return await task_run_service.admit_manual(
-            task_id,
-            expected_revision=await _current_revision(task_id),
-            request_key=idempotency_key,
-        )
+        current = await _current_revision(task_id)
+        # Admission checks replay before comparing the locked plan. Never
+        # substitute a newer revision for one the caller already reviewed.
+        try:
+            return await task_run_service.admit_manual(
+                task_id,
+                expected_revision=current if expected_revision is None else expected_revision,
+                request_key=idempotency_key,
+            )
+        except ExecutionPlanError as error:
+            if expected_revision is not None and str(error) == "plan_revision_unavailable":
+                raise HTTPException(409) from None
+            raise
 
     return await _admission(admit())
 

@@ -12,7 +12,7 @@ from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.jobs.dispatcher import _execute_claimed
 from app.models import AgentTask, Job
-from app.models.billing.billing import PersonalBillingAccount, TaskBillingPayer
+from app.models.billing.billing import PersonalBillingAccount
 from app.models.managers.job_manager import JobManager
 from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
 from app.models.planner import LegacyTaskId, Task, TaskRun, TaskTrigger
@@ -37,6 +37,7 @@ from app.tasks.cron import next_run_at
 from app.tasks.runner import tick_tenant
 from scripts.rehearse_task_fence import _check_target
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
+from tests.shared.payer_cleanup import purge_task_payer_consents
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -51,8 +52,8 @@ async def drill(workspace, monkeypatch):
         await _check_target(db)
     yield
     await purge_tenant_audit_events(workspace.tenants[0].id)
+    await purge_task_payer_consents(workspace.tenants[0].id)
     async with async_session_maker() as db, db.begin():
-        await db.execute(delete(TaskBillingPayer).where(TaskBillingPayer.tenant_id == workspace.tenants[0].id))
         await db.execute(delete(PersonalBillingAccount).where(PersonalBillingAccount.user_id == workspace.user.id))
 
 

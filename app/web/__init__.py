@@ -26,7 +26,6 @@ from .file_catalog import router as file_catalog_router
 from .file_workspace import router as file_workspace_router
 from .folder_permissions import router as folder_permissions_router
 from .followups import router as followups_router
-from .jobs import router as jobs_router
 from .knowledge import router as knowledge_router
 from .notifications import router as notifications_router
 from .onboarding import router as onboarding_router
@@ -73,7 +72,6 @@ web_router.include_router(folder_permissions_router)
 web_router.include_router(file_catalog_router)
 web_router.include_router(file_workspace_router)
 web_router.include_router(followups_router)
-web_router.include_router(jobs_router)
 web_router.include_router(knowledge_router)
 web_router.include_router(notifications_router)
 web_router.include_router(onboarding_router)

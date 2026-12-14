@@ -715,7 +715,7 @@ No home-request KPI aggregation, new LLM call or migration.
 
 The pipeline strip gates each component independently on the active workspace's
 `collecteditem.view` (staged count), `aianalytics.view` (stored-analysis count),
-and `job.view` (job activity and `/app/jobs` link). A denied component makes no
+and `job.view` (job activity only; operator queue controls live in SQLAdmin). A denied component makes no
 query and renders neither its count nor activity/link; task/source access does
 not imply these rights. With no permitted component or no selected workspace,
 Home makes no pipeline data query. Session requests resolve membership/grants

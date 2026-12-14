@@ -806,12 +806,21 @@ class ProjectionAndRetentionTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(POLICY.outcome_unconfirmed(value))
 
     async def test_ui_shows_unknown_and_does_not_offer_blind_retry(self):
-        text = (ROOT / "app/web/templates/web/jobs.html").read_text()
-        self.assertIn("job.id in unconfirmed_jobs", text)
-        self.assertIn("результат не подтверждён", text)
-        self.assertIn("job.id in retryable", text)
-        self.assertIn("job.id in unconfirmed_jobs", text)
-        self.assertIn("Удаление безвозвратно сотрёт это свидетельство", text)
+        source = load("_closure_diagnostics", "app/jobs/queue_diagnostics.py", {"app.jobs.recovery_policy": POLICY})
+        for failure in (
+            POLICY.OUTCOME_UNCONFIRMED_PREFIX + "sensitive",
+            BUDGET.ATTEMPT_BUDGET_STOP_PREFIX + "sensitive",
+            POLICY.OPERATOR_CANCELLED_ERROR,
+        ):
+            row = SimpleNamespace(id=1, status="failed", error=failure, result={})
+            self.assertTrue(source._job_requires_review(row))
+            guidance = source._safe_job_diagnostic(row)
+            self.assertEqual(guidance["code"], "outcome_unconfirmed")
+            self.assertNotIn("sensitive", repr(guidance))
+        # Neither replay nor individual deletion may override this verdict.
+        text = (ROOT / "app/templates/sqladmin/_job_controls.html").read_text()
+        self.assertIn("panel.actions", text)
+        self.assertNotIn("/operate/", text)
 
     async def test_prune_excludes_both_operational_stop_markers(self):
         class Filter:

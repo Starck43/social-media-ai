@@ -205,7 +205,7 @@ def guard_superuser(
     """Refuse legacy platform-only sections in the ordinary workspace web UI.
 
     `guard_web` answers "may this caller do this to this model?"; some pages — the
-    job queue — are operator-only whatever the model rights say, so the question
+    billing exposure report — are operator-only whatever the model rights say, so the question
     is *who* the caller is rather than *what* they may do. Same rule as
     everywhere else: hiding the nav item is not a check, so every route of the
     section calls this first (after CSRF, so an expired session still says so).

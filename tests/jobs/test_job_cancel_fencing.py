@@ -1,21 +1,14 @@
 """Prepared source-isolated cancellation tests; owner execution only.
 
-Reuses existing session/route doubles without running their test cases. No app,
+Reuses existing session doubles without running their test cases. No app,
 DB, provider or server startup. Real locking is covered in the separate DB file.
 """
 
 import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import test_job_claim_outcomes as manager_fixtures
-import test_web_job_run_outcome as web_fixtures
-from source_import_isolation import load_isolated_source
-
-Redirect = web_fixtures.Redirect
-ROOT = web_fixtures.ROOT
-Router = web_fixtures.Router
 
 CLAIMS = manager_fixtures.CLAIMS
 
@@ -92,119 +85,9 @@ class CancelManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(vars(self.stored), before)  # This double models rollback, not ACK loss.
 
 
-class CancelRouteTests(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
-        # Reuse guard/scope setup only, not the existing run-route test methods.
-        web_fixtures.JobRunOutcomeTests.setUp(self)
-        self.superuser_denial = None
-        self.permission_denial = None
-        self.guard_denials = {}
-        self.job = manager_fixtures.row()
-        self.get.return_value = self.job
-        self.cancel = AsyncMock(return_value=True)
-        self.lookup_tenant = 31
-        self.source = load_isolated_source(
-            "app.web._cancel_route_isolated",
-            ROOT / "app/web/jobs.py",
-            {
-                "fastapi": SimpleNamespace(APIRouter=Router, Form=lambda default=None, **kw: default, Request=object),
-                "fastapi.responses": SimpleNamespace(RedirectResponse=Redirect),
-                **dict.fromkeys(
-                    ("app.models.scheduling.job",),
-                    SimpleNamespace(
-                        Job=SimpleNamespace(objects=SimpleNamespace(get=self.get, cancel_running=self.cancel))
-                    ),
-                ),
-                "app.web.deps": SimpleNamespace(
-                    action_tenant_id=lambda request, tenant: self.lookup_tenant,
-                    add_flash=lambda request, kind, text: self.flashes.append((kind, text)),
-                    ensure_csrf=lambda *args: self.csrf,
-                    guard_web=lambda request, model, action, **kw: self.guard_denials.get((model, action)),
-                    plural=lambda *args: "",
-                    render=AsyncMock(),
-                    tenant_filter_context=AsyncMock(),
-                ),
-                "app.core.tenant_context": SimpleNamespace(tenant_scope=self.scope),
-                "app.jobs.claim_outcomes": CLAIMS,
-            },
-        )
-
-    def scope(self, tenant_id, **kwargs):
-        from contextlib import contextmanager
-
-        @contextmanager
-        def enter():
-            self.scopes.append((tenant_id, kwargs))
-            yield
-
-        return enter()
-
-    async def attempt(self):
-        response = await self.source.job_cancel(self.request, 7, token="csrf", tenant_id=31)
-        self.assertEqual((response.url, response.status_code), ("/jobs", 302))
-
-    async def test_matching_cancel_uses_snapshot_and_reports_recorded_not_stopped(self):
-        await self.attempt()
-        self.get.assert_awaited_once_with(id=7, tenant_id=31)
-        self.cancel.assert_awaited_once_with(CLAIMS.JobClaim.capture(self.job))
-        self.assertEqual(
-            self.flashes,
-            [("success", "Отмена задания #7 записана. Выполнение внешних действий могло продолжиться.")],
-        )
-
-    async def test_lost_snapshot_has_error_not_success_and_no_retry(self):
-        self.cancel.return_value = False
-        await self.attempt()
-        self.cancel.assert_awaited_once()
-        self.assertEqual(
-            self.flashes,
-            [("error", "Отмена не выполнена: состояние запуска изменилось. Проверьте задание.")],
-        )
-
-    async def test_malformed_generation_fails_closed_without_manager_write(self):
-        for changes in ({"attempts": 0}, {"started_at": None}, {"tenant_id": None}):
-            with self.subTest(changes=changes):
-                self.flashes.clear()
-                self.get.return_value = manager_fixtures.row(**changes)
-                await self.attempt()
-                self.assertEqual(self.flashes[-1][0], "error")
-        self.cancel.assert_not_awaited()
-
-    async def test_missing_or_nonrunning_job_never_writes(self):
-        for value in (None, manager_fixtures.row(status="done"), manager_fixtures.row(status="pending")):
-            self.get.return_value = value
-            await self.attempt()
-            self.assertEqual(self.flashes[-1][0], "error")
-        self.cancel.assert_not_awaited()
-
-    async def test_commit_or_database_error_propagates_without_flash_or_retry(self):
-        self.cancel.side_effect = ConnectionError("commit uncertain")
-        with self.assertRaisesRegex(ConnectionError, "commit uncertain"):
-            await self.attempt()
-        self.assertEqual(self.flashes, [])
-        self.cancel.assert_awaited_once()
-
-    async def test_csrf_and_both_permission_gates_precede_lookup(self):
-        self.csrf = False
-        await self.source.job_cancel(self.request, 7, token="csrf", tenant_id=31)
-        self.assertEqual((self.flashes[-1][0], self.flashes[-1][1]), ("error", "Сессия истекла, попробуйте ещё раз"))
-        self.csrf = True
-        for gate, denial in (
-            (("job", "update"), Redirect("/", 302)),
-            (("agenttask", "delete"), Redirect("/jobs", 302)),
-        ):
-            self.guard_denials[gate] = denial
-            await self.source.job_cancel(self.request, 7, token="csrf", tenant_id=31)
-            self.guard_denials.pop(gate)
-        self.get.assert_not_awaited()
-        self.cancel.assert_not_awaited()
-
-    async def test_global_operator_bypass_captures_rows_concrete_tenant(self):
-        self.lookup_tenant = None
-        await self.attempt()
-        self.get.assert_awaited_once_with(id=7)
-        self.assertEqual(self.cancel.await_args.args[0].tenant_id, 31)
-        self.assertEqual(self.scopes, [(None, {"bypass": True})])
+# Retired /jobs POST tests now exercise the real console and manager under
+# PostgreSQL in tests/admin/test_p22_t82_job_controls.py, including generation
+# changes between confirmation and POST. No global cancellation bypass remains.
 
 
 if __name__ == "__main__":

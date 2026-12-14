@@ -279,7 +279,7 @@ async def test_non_operator_identities_are_denied_before_any_billing_read(identi
             assert "data-section-denied" in page.text
         elif identity == "workspace_owner":
             assert page.status_code == 200
-            assert str(page.url).endswith("/jobs")
+            assert str(page.url).endswith("/settings?tab=workspace")
             assert DENIED in page.text
         else:
             assert page.status_code == 200

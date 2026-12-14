@@ -1,0 +1,26 @@
+{% set panel = model_view.controls(request, model) %}
+<div class="card-body" data-job-controls>
+  <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+    {{ panel.badge }}
+    <span>Пространство #{{ model.tenant_id }}</span>
+    <span>Попытки: {{ model.attempts }} / {{ model.max_attempts }}</span>
+    {% if model.task_run_id %}<span>Запуск задачи #{{ model.task_run_id }}</span>{% endif %}
+  </div>
+  {% if panel.diagnostic %}
+  <div class="alert alert-warning d-block" role="note">
+    <strong>{{ panel.diagnostic.title }}</strong>
+    <div>{{ panel.diagnostic.detail }} {{ panel.diagnostic.action }}</div>
+    {% if panel.diagnostic.counts %}<small>{{ panel.diagnostic.counts }}</small>{% endif %}
+  </div>
+  {% endif %}
+  {% if panel.actions %}
+  <div class="d-flex flex-wrap gap-2">
+    {% for op, label, href in panel.actions %}
+    <a class="btn {{ 'btn-primary' if op == 'replay' else 'btn-outline-danger' }}"
+       data-job-action="{{ op }}" href="{{ href }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+  {% else %}
+    <p class="text-secondary mb-0">Только просмотр. Управление доступно для отдельных ручных запусков в выбранном рабочем пространстве. Системные записи и история задач защищены.</p>
+  {% endif %}
+</div>

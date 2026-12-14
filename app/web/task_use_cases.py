@@ -18,7 +18,7 @@ async def run_task_now(task: "AgentTask") -> dict | None:
     "Собрать сейчас" has to feel immediate, and a queued job is not: it waits for a
     worker, and if the worker is down or busy the user just sees a spinner that
     times out. So the job row is written and executed in the same call — the row
-    still exists (it is the audit trail the result modal and `/jobs` read),
+    still exists (it is the audit trail the result modal and SQLAdmin read),
     but it is stamped `running` immediately, so the worker never picks it up.
 
     Returns the dispatcher's outcome dict plus `job_id` (the callers redirect to

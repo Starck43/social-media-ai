@@ -1,0 +1,5 @@
+{% extends "sqladmin/details.html" %}
+{% block details_table %}
+  {% include "sqladmin/_job_controls.html" %}
+  {{ super() }}
+{% endblock %}

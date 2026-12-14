@@ -105,31 +105,16 @@ class QueueSurfaceTests(unittest.IsolatedAsyncioTestCase):
             attempts=1,
             created_at=datetime.now(timezone.utc),
         )
-        self.manager.page_for_web.return_value = ([row], 1)
-        self.manager.overview_for_web.return_value = (
-            {"pending": 0, "running": 0, "done": 0, "failed": 1, "attention": 1},
-            {"unconfirmed_failed": 1, "overdue_pending": 0, "stale_running": 0, "oldest_overdue_minutes": 0},
-        )
-        request = SimpleNamespace(
-            state=SimpleNamespace(web_user=SimpleNamespace(is_active=True), tenant_id=31),
-            query_params={},
-        )
-        await self.source.jobs_list(request)
-        rendered = self.deps.render.call_args.kwargs
-        self.assertEqual(rendered["unconfirmed_jobs"], {7})
-        self.assertEqual(rendered["signals"]["unconfirmed_failed"], 1)
-        # The page is workspace-scoped through the manager, not through a bare
-        # queryset filter.
-        self.assertEqual(self.manager.page_for_web.await_args.args[0], 31)
+        self.assertTrue(self.source._job_requires_review(row))
+        self.assertEqual(self.source._safe_job_diagnostic(row)["code"], "outcome_unconfirmed")
+        self.assertEqual(self.source.queue_signals([row], signal_fixtures.NOW)["unconfirmed_failed"], 1)
 
-    def test_existing_template_hides_retry_for_unconfirmed_records(self):
-        template = (ROOT / "app/web/templates/web/jobs.html").read_text()
-        self.assertIn("job.id in unconfirmed_jobs", template)
-        self.assertIn("результат не подтверждён", template)
-        # Retry is offered only for the rows the server marked replayable; an
-        # unconfirmed result is not replayable (`can_replay` blocks it), so the
-        # row keeps its evidence and loses the button.
-        self.assertIn("job.id in retryable", template)
+    def test_existing_template_never_constructs_its_own_operations(self):
+        template = (ROOT / "app/templates/sqladmin/_job_controls.html").read_text()
+        self.assertIn("panel.actions", template)
+        self.assertNotIn("/operate/", template)
+        self.assertNotIn("job.error", template)
+        self.assertNotIn("job.result", template)
 
 
 class Field:

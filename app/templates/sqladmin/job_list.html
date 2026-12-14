@@ -1,0 +1,42 @@
+{% extends "sqladmin/list.html" %}
+{% block model_list_table %}
+{% set summary = model_view.summary(request) %}
+<div class="card-body pt-2" data-job-summary>
+  {% if summary %}
+  {% set stats, signals = summary.stats, summary.signals %}
+  <h3 class="subheader">Сводка по пространству #{{ summary.tenant }} · без фильтров</h3>
+  <div class="row g-2 mb-3">
+    {% for label, count in [('В очереди',stats.pending),('В работе',stats.running),('Завершено',stats.done),('Ошибки',stats.failed),('Из завершённых требуют проверки',stats.attention)] %}
+    <div class="col-6 col-lg"><div class="h2 mb-0">{{ count }}</div><div class="text-secondary">{{ label }}</div></div>
+    {% endfor %}
+  </div>
+  {% if signals.overdue_pending or signals.stale_running or signals.unconfirmed_failed or signals.quarantined %}
+  <div class="alert alert-warning d-block" role="status">
+    {% if signals.overdue_pending %}<div>Долго ждут запуска: {{ signals.overdue_pending }}. Максимальная задержка: {{ signals.oldest_overdue_minutes }} мин.</div>{% endif %}
+    {% if signals.stale_running %}<div>Давно нет сигнала воркера: {{ signals.stale_running }}.</div>{% endif %}
+    {% if signals.unconfirmed_failed or signals.quarantined %}
+    <div>Итог не подтверждён: {{ signals.unconfirmed_failed }}.
+      {% if signals.quarantined %}В карантине: {{ signals.quarantined }}.{% endif %}
+      Сверьте внешние действия перед повтором.
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% else %}
+    <p class="text-secondary">Для сводки и управления выберите доступное рабочее пространство.</p>
+  {% endif %}
+  <nav class="d-flex gap-2 flex-wrap align-items-center" aria-label="Состояние очереди">
+    {% set selected = request.query_params.get('queue', 'all') %}
+    {% for key, label in [('all','Все записи'), ('active','Очередь и проблемные'), ('history','Успешные')] %}
+    <a class="btn btn-sm {{ 'btn-primary' if key == selected else 'btn-outline-secondary' }}"
+       href="{{ request.url.include_query_params(queue=key, page=1) }}"
+       {% if key == selected %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+    {% if request.state.admin_user.is_superuser %}
+      <a class="btn btn-link btn-sm" href="/web/billing/exposure">Проверить расходы</a>
+      <small class="text-secondary">Таблица охватывает все пространства.</small>
+    {% endif %}
+  </nav>
+</div>
+{{ super() }}
+{% endblock %}

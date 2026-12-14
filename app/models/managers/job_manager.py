@@ -407,7 +407,41 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         )
         return jobs, task_sources, active
 
-    async def enqueue_replay(self, job_id: int, *, initiated_by_user_id: int) -> "Job":
+    async def delete_manual_receipt(self, job_id: int, *, expected_operator_state: str) -> bool:
+        """Delete one unlinked manual job, never a queue or a task's evidence."""
+        from sqlalchemy import select
+
+        from app.core.database import async_session_maker
+        from app.core.tenant_context import current_tenant_id, is_bypass
+        from app.jobs.operator_policy import operator_admitted
+        from app.jobs.queue_diagnostics import _safe_terminal_delete_criteria
+        from app.models.scheduling.job import Job as JobModel
+
+        tenant_id = current_tenant_id()
+        if is_bypass() or type(tenant_id) is not int or tenant_id <= 0:
+            return False
+        async with async_session_maker() as session, session.begin():
+            await self.lock_source_admission(session, tenant_id)
+            row = await session.scalar(
+                select(JobModel)
+                .where(
+                    JobModel.id == job_id,
+                    JobModel.tenant_id == tenant_id,
+                    JobModel.status.in_(("pending", "done", "failed")),
+                    JobModel.task_run_id.is_(None),
+                    JobModel.agent_task_id.is_(None),
+                    *_safe_terminal_delete_criteria(),
+                )
+                .with_for_update()
+            )
+            if not await operator_admitted(session, row, "delete", expected_operator_state):
+                return False
+            await session.delete(row)
+            return True
+
+    async def enqueue_replay(
+        self, job_id: int, *, initiated_by_user_id: int, expected_operator_state: str | None = None
+    ) -> "Job":
         """Admit a safe replay as a new row under the authenticated tenant actor."""
         from sqlalchemy import select
 
@@ -439,6 +473,11 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
                         select(JobModel).where(JobModel.id == job_id, JobModel.tenant_id == tenant_id).with_for_update()
                     )
                 ).scalar_one_or_none()
+                if expected_operator_state is not None:
+                    from app.jobs.operator_policy import operator_admitted
+
+                    if not await operator_admitted(session, parent, "replay", expected_operator_state):
+                        raise ValueError("Запуск недоступен для повтора.")
                 block_reason = replay_block_reason(parent)
                 if block_reason is not None:
                     raise ValueError(block_reason)

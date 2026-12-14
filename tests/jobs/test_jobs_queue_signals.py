@@ -1,17 +1,15 @@
-"""Standalone regression tests for the `/jobs` queue-health signals.
+"""Standalone regression tests for SQLAdmin queue-health signals.
 
 Owner: python tests/test_jobs_queue_signals.py
-No application/DB/provider imports or route-server startup: `app/web/jobs.py` is
+No application/DB/provider imports or route-server startup: `app/jobs/queue_diagnostics.py` is
 loaded with module-local import doubles. The real recovery-policy vocabulary is
 used, so "unconfirmed" means exactly what the job list already shows.
 """
 
 import unittest
-from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
 
 from source_import_isolation import load_isolated_source
 
@@ -27,34 +25,6 @@ NOW = datetime(2026, 10, 12, 12, 0, tzinfo=timezone.utc)
 SECRET = "token=sk-live-secret payload chat_id=123"
 
 
-class Router:
-    def __init__(self, **kwargs):
-        self.prefix = kwargs["prefix"]
-
-    def get(self, path, **kwargs):
-        return lambda function: function
-
-    post = get
-
-
-class Query:
-    """Awaitable double for `Job.objects`; records tenant filters."""
-
-    def __init__(self, rows):
-        self.rows = rows
-        self.filters = []
-
-    def filter(self, **kwargs):
-        self.filters.append(kwargs)
-        return self
-
-    def __await__(self):
-        async def result():
-            return list(self.rows)
-
-        return result().__await__()
-
-
 def job(status, *, run_at=None, locked_at=None, error=None):
     return SimpleNamespace(status=status, run_at=run_at, locked_at=locked_at, error=error)
 
@@ -65,45 +35,10 @@ def minutes_ago(minutes):
 
 class QueueSignalTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.query = Query([])
-        self.manager = SimpleNamespace(page_for_web=AsyncMock(), overview_for_web=AsyncMock())
-        deps = SimpleNamespace(
-            action_tenant_id=lambda *args: None,
-            add_flash=lambda *args: None,
-            ensure_csrf=lambda *args: True,
-            guard_superuser=lambda *args, **kwargs: None,
-            guard_web=lambda *args, **kwargs: None,
-            plural=lambda *args: "",
-            render=Mock(return_value="page"),
-            tenant_filter_context=AsyncMock(return_value=(None, [])),
-        )
-        self.deps = deps
-
-        @contextmanager
-        def tenant_scope(**kwargs):
-            yield
-
         self.source = load_isolated_source(
-            "app.web._jobs_queue_signals_isolated",
-            ROOT / "app/web/jobs.py",
-            {
-                "fastapi": SimpleNamespace(APIRouter=Router, Form=lambda default=None, **kw: default, Request=object),
-                "fastapi.responses": SimpleNamespace(RedirectResponse=object),
-                **dict.fromkeys(
-                    ("app.models.scheduling.job",), SimpleNamespace(Job=SimpleNamespace(objects=self.query))
-                ),
-                "app.models.managers.job_manager": SimpleNamespace(JobManager=lambda: self.manager),
-                "app.web.deps": deps,
-                "app.jobs.recovery_policy": POLICY,
-                "app.core.tenant_context": SimpleNamespace(tenant_scope=tenant_scope),
-                "app.web.tasks": SimpleNamespace(_run_outcome=lambda job_type, result: "ok"),
-                "app.models": SimpleNamespace(
-                    Source=SimpleNamespace(
-                        id=SimpleNamespace(in_=lambda ids: ids),
-                        objects=SimpleNamespace(filter=AsyncMock(return_value=[])),
-                    )
-                ),
-            },
+            "app.jobs._queue_signals_isolated",
+            ROOT / "app/jobs/queue_diagnostics.py",
+            {"app.jobs.recovery_policy": POLICY},
         )
 
     def signals(self, rows):
@@ -188,62 +123,11 @@ class QueueSignalTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(value is None or type(value) is int)
         self.assertNotIn("secret", repr(result))
 
-    async def test_overview_scopes_totals_and_signals_to_the_same_rows(self):
-        self.query.rows = [
-            job("pending", run_at=datetime.now(timezone.utc) - timedelta(hours=2)),
-            job("running", locked_at=datetime.now(timezone.utc)),
-            job("done"),
-            job("failed", error=OUTCOME_UNCONFIRMED_PREFIX),
-        ]
-        stats, signals = await self.source._queue_overview(31)
-        self.assertEqual(self.query.filters, [{"tenant_id": 31}])
-        self.assertEqual(stats, {"pending": 1, "running": 1, "done": 1, "failed": 1})
-        self.assertEqual(
-            (signals["overdue_pending"], signals["stale_running"], signals["unconfirmed_failed"]), (1, 0, 1)
-        )
-        self.assertEqual(signals["quarantined"], 1)
-
-    async def test_overview_without_tenant_does_not_add_a_filter(self):
-        await self.source._queue_overview(None)
-        self.assertEqual(self.query.filters, [])
-
-    async def test_jobs_list_passes_signals_and_thresholds_to_the_page(self):
-        self.query.rows = [job("running", locked_at=minutes_ago(60))]
-        self.query.order_by = lambda *args: self.query
-        self.query.limit = lambda *args: self.query
-        self.source.Job.created_at = SimpleNamespace(desc=lambda: None)
-        for row in self.query.rows:
-            row.id, row.job_type, row.result, row.payload = 1, "collect", {}, {}
-        stats = {"pending": 0, "running": 1, "done": 0, "failed": 0, "attention": 0}
-        signals = self.signals(self.query.rows)
-        self.manager.page_for_web.return_value = (self.query.rows, len(self.query.rows))
-        self.manager.overview_for_web.return_value = (stats, signals)
-        request = SimpleNamespace(
-            state=SimpleNamespace(
-                web_user=SimpleNamespace(is_active=True),
-                tenant_id=31,
-                web_perms=SimpleNamespace(is_owner=False, workspace_role="member"),
-            ),
-            query_params={"view": "active", "page": "1"},
-        )
-        self.assertEqual(await self.source.jobs_list(request), "page")
-        kwargs = self.deps.render.call_args.kwargs
-        self.assertEqual(kwargs["signals"]["stale_running"], 1)
-        self.assertEqual(kwargs["stats"]["running"], 1)
-        self.assertEqual(kwargs["stats"]["attention"], 0)
-        self.assertEqual(kwargs["overdue_pending_minutes"], self.source.OVERDUE_PENDING_MINUTES)
-        self.assertEqual(kwargs["stale_running_minutes"], self.source.STALE_RUNNING_MINUTES)
-        self.manager.page_for_web.assert_awaited_once_with(
-            31,
-            statuses=["pending", "running", "failed"],
-            page=1,
-            page_size=self.source.HISTORY_LIMIT,
-            include_attention=True,
-        )
-        self.manager.overview_for_web.assert_awaited_once_with(31)
-
+    # Workspace-scoped overview, active/history filtering, and redaction are
+    # asserted via SQLAdmin/PG (test_p22_t82_job_controls) and JobManager
+    # (test_jobs_lifecycle_replay_db), not a route-local list double.
     def test_page_renders_signals_without_row_content(self):
-        page = (ROOT / "app/web/templates/web/jobs.html").read_text()
+        page = (ROOT / "app/templates/sqladmin/job_list.html").read_text()
         for name in (
             "overdue_pending",
             "oldest_overdue_minutes",
@@ -253,7 +137,7 @@ class QueueSignalTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertIn(f"signals.{name}", page)
         start = page.index("{% if signals.overdue_pending or signals.stale_running")
-        banner = page[start : page.index("{% endif %}\n\n", start)]
+        banner = page[start : page.index("</div>\n  {% endif %}", start)]
         # Quarantine is an inline subset of the unconfirmed-outcome warning, so
         # the banner still renders when only quarantined rows exist.
         self.assertIn("signals.quarantined", page[start : page.index("%}", start) + 2])

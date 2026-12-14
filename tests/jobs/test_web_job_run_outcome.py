@@ -1,127 +1,92 @@
-"""No-DB isolated route checks for asynchronous Job replay."""
+"""P22-T82: immutable operator replay and cancel gates; no old dispatcher shortcut."""
 
-import unittest
-from contextlib import contextmanager
-from pathlib import Path
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
 
-from source_import_isolation import load_isolated_source
+import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-
-
-class Router:
-    def __init__(self, **kwargs):
-        self.prefix = kwargs["prefix"]
-        self.routes = []
-
-    def get(self, path, **kwargs):
-        return self.route("get", path)
-
-    def post(self, path, **kwargs):
-        return self.route("post", path)
-
-    def route(self, method, path):
-        def register(function):
-            self.routes.append((method, path, function.__name__))
-            return function
-
-        return register
+from app.jobs.attempt_budget import ATTEMPT_BUDGET_STOP_PREFIX
+from app.jobs.operator_policy import allowed_now, operator_actions, operator_stamp
+from app.jobs.recovery_policy import OPERATOR_CANCELLED_ERROR, OUTCOME_UNCONFIRMED_PREFIX
 
 
-class Redirect:
-    def __init__(self, url, status_code):
-        self.url = url
-        self.status_code = status_code
+def receipt(**overrides):
+    now = datetime.now(timezone.utc)
+    values = dict(
+        id=7,
+        tenant_id=31,
+        initiated_by_user_id=4,
+        agent_task_id=None,
+        task_run_id=None,
+        job_type="learn",
+        status="failed",
+        attempts=1,
+        run_at=now,
+        started_at=now,
+        finished_at=None,
+        locked_at=now,
+        updated_at=now,
+        payload={},
+        llm_cost=None,
+        result={},
+        error=None,
+    )
+    return SimpleNamespace(**(values | overrides))
 
 
-class JobReplayRouteTests(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
-        self.flashes, self.scopes, self.events = [], [], []
-        self.csrf = True
-        self.superuser_denial = None
-        self.permission_denial = None
-        self.job = SimpleNamespace(
-            id=7, tenant_id=31, status="failed", job_type="collect", payload={}, result={}, error=None
-        )
-        self.get = AsyncMock(return_value=self.job)
-        self.enqueue = AsyncMock(return_value=SimpleNamespace(id=8))
-        self.launch = Mock()
-        self.request = SimpleNamespace(
-            state=SimpleNamespace(tenant_id=31, web_user=SimpleNamespace(id=9)), query_params={}
-        )
-
-        @contextmanager
-        def tenant_scope(tenant_id=None, **kwargs):
-            self.scopes.append((tenant_id, kwargs))
-            yield
-
-        self.scope = tenant_scope
-
-        def guard(request, model, action, **kwargs):
-            self.events.append((model, action))
-            return None
-
-        deps = SimpleNamespace(
-            action_tenant_id=lambda request, tenant_id: 31,
-            add_flash=lambda request, kind, text: self.flashes.append((kind, text)),
-            ensure_csrf=lambda request, token: self.csrf,
-            guard_superuser=lambda *args, **kwargs: None,
-            guard_web=guard,
-            plural=lambda *args: "",
-            render=AsyncMock(),
-            tenant_filter_context=AsyncMock(),
-        )
-        self.source = load_isolated_source(
-            "app.web._job_replay_isolated",
-            ROOT / "app/web/jobs.py",
-            {
-                "fastapi": SimpleNamespace(
-                    APIRouter=Router, Form=lambda default=None, **kwargs: default, Request=object
-                ),
-                "fastapi.responses": SimpleNamespace(RedirectResponse=Redirect),
-                **dict.fromkeys(
-                    ("app.models.scheduling.job",),
-                    SimpleNamespace(
-                        Job=SimpleNamespace(objects=SimpleNamespace(get=self.get, enqueue_replay=self.enqueue))
-                    ),
-                ),
-                "app.web.deps": deps,
-                "app.core.tenant_context": SimpleNamespace(tenant_scope=tenant_scope),
-                "app.jobs.replay_policy": SimpleNamespace(
-                    can_replay=lambda job: job.status == "failed",
-                    replay_block_reason=lambda job: None if job.status == "failed" else "Повтор недоступен",
-                ),
-                "app.jobs.dispatcher": SimpleNamespace(launch_job_background=self.launch),
-                "app.models.managers.job_manager": SimpleNamespace(JobManager=object),
-            },
-        )
-
-    async def test_replay_enqueues_new_job_and_launches_without_waiting(self):
-        response = await self.source.job_run(self.request, 7, token="csrf", tenant_id=31)
-        self.assertEqual((response.url, response.status_code), ("/jobs", 302))
-        self.enqueue.assert_awaited_once_with(7, initiated_by_user_id=9)
-        self.launch.assert_called_once_with(8, allow_retry=False)
-        self.assertIn("исходный job #7 сохранён", self.flashes[-1][1])
-
-    async def test_bad_csrf_stops_before_database_or_launch(self):
-        self.csrf = False
-        await self.source.job_run(self.request, 7, token="bad", tenant_id=31)
-        self.get.assert_not_awaited()
-        self.enqueue.assert_not_awaited()
-        self.launch.assert_not_called()
-
-    async def test_unsafe_row_is_not_enqueued(self):
-        self.job.status = "running"
-        await self.source.job_run(self.request, 7, token="csrf", tenant_id=31)
-        self.enqueue.assert_not_awaited()
-        self.launch.assert_not_called()
-
-    def test_endpoint_and_legacy_retry_constant(self):
-        self.assertEqual(self.source.RETRYABLE, {"failed"})
-        self.assertIn(("post", "/{job_id}/run", "job_run"), self.source.router.routes)
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"status": "running"},
+        {"status": "pending"},
+        {"job_type": "prune"},
+        {"job_type": "collect"},
+        {"job_type": "analyze"},
+        {"job_type": "digest"},
+        {"task_run_id": 17},
+        {"agent_task_id": 2},
+        {"initiated_by_user_id": None},
+        {"error": ATTEMPT_BUDGET_STOP_PREFIX + "old"},
+        {"error": OUTCOME_UNCONFIRMED_PREFIX + "unknown"},
+        {"error": OPERATOR_CANCELLED_ERROR},
+        {"result": {"operator_review": True}},
+        {"result": {"status": "digest_run_in_progress_requires_review"}},
+    ],
+)
+def test_replay_never_bypasses_admission_or_uncertainty(changes):
+    assert "replay" not in operator_actions(receipt(**changes))
 
 
-# Shared cancellation-fencing route tests reuse the fixture initializer.
-JobRunOutcomeTests = JobReplayRouteTests
+@pytest.mark.parametrize("status", ["done", "failed"])
+def test_replay_requires_same_parent_state_and_detached_source_rules(status):
+    parent = receipt(status=status)
+    stamp = operator_stamp(parent)
+    assert allowed_now(parent, "replay", stamp)
+    parent.payload = {"foreign": "changed"}
+    assert not allowed_now(parent, "replay", stamp)
+    parent.job_type = "analyze"
+    assert not allowed_now(parent, "replay", operator_stamp(parent))
+
+
+def test_cancel_accepts_heartbeat_but_never_a_new_claim_or_protected_row():
+    active = receipt(status="running")
+    stamp = operator_stamp(active)
+    active.locked_at += timedelta(seconds=30)
+    active.updated_at = active.locked_at
+    active.result = {"progress": {"attempt": 1}}
+    assert operator_actions(active) == ("cancel",)
+    assert allowed_now(active, "cancel", stamp)
+    for changes in (
+        {"attempts": 2},
+        {"started_at": active.locked_at},
+        {"task_run_id": 1},
+        {"agent_task_id": 2},
+        {"initiated_by_user_id": None},
+        {"status": "failed"},
+        {"tenant_id": 33},
+        {"attempts": 0},
+        {"result": {"needs_review": True}},
+        {"started_at": None},
+    ):
+        row = SimpleNamespace(**(vars(active) | changes))
+        assert not allowed_now(row, "cancel", stamp), changes

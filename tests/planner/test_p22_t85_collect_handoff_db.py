@@ -3,12 +3,15 @@
 import asyncio
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import delete, select
 
+from app.core.access_catalog import workspace_grants
 from app.core.config import settings
 from app.core.database import async_session_maker
+from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
 from app.jobs.dispatcher import _execute_claimed
 from app.models import AgentTask, Job
@@ -26,12 +29,15 @@ from app.services.monitoring.collector import ContentCollector
 from app.services.planner.canonical_tasks import CreateTask
 from app.services.planner.legacy_migration import (
     LegacyMappingConflict,
+    _agent_source_ids,
     compatibility_writer,
     project_legacy_task,
 )
+from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_creation import create_task_with_sources, prepare_task_plan_create
 from app.services.task_execution_plans import execution_plan_service
-from app.services.task_run_admission import task_run_service
+from app.services.task_plans import read_saved_task_plan
+from app.services.task_run_admission import TaskRunAdmissionError, task_run_service
 from app.services.task_run_triggers import task_trigger_service
 from app.tasks.cron import next_run_at
 from app.tasks.runner import tick_tenant
@@ -59,8 +65,8 @@ async def drill(workspace, monkeypatch):
 
 async def _switch(workspace, source_id):
     tenant = workspace.tenants[0].id
-    cron = "0 9 * * *"
     zone = "Europe/Kirov"
+    cron = f"0 {(datetime.now(ZoneInfo(zone)).hour + 2) % 24} * * *"
     pin = {"mode": "api"}
     prepared = prepare_task_plan_create(
         {},
@@ -105,11 +111,18 @@ async def _switch(workspace, source_id):
         assert task.owner_user_id == workspace.user.id and task.recurrence_source == "legacy_agent"
         assert task.version == projection.version and task.title_encrypted == row.name
         assert row.next_run_at == due and row.payload == prepared.payload
-        assert alias.details["source_ids"] == [source_id]
+        linked = await _agent_source_ids(db, row)
+        saved = read_saved_task_plan(row.payload)
+        assert linked == alias.details["source_ids"] == list(saved.source_ids) == [source_id]
+        assert saved.vk_access.to_dict() == pin
         plan = map_social_plan(
             row.payload,
             job_type=row.job_type,
-            bindings=(Binding(name="vk", capability="vk.posts.read", resource_id=source_id, vk_access=pin),),
+            bindings=(
+                Binding(
+                    name="vk", capability="vk.posts.read", resource_id=linked[0], vk_access=saved.vk_access.to_dict()
+                ),
+            ),
         )
         assert plan.trigger.cron == row.cron_expr and plan.trigger.timezone == zone
         original_template = task.series_template_encrypted
@@ -205,7 +218,12 @@ async def test_collect_new_only_execution_and_reversal(drill, workspace, vk_sour
             await task_run_service.admit_manual(
                 armed.task_id, expected_revision=armed.revision, request_key="late-command"
             )
+    with workspace.scope(1), pytest.raises(TaskRunAdmissionError, match="run_unavailable"):
+        await task_run_service.get_receipt(run.id)
     with tenant_scope(tenant):
+        with permission_scope(workspace.other_user, member_grants=workspace_grants("viewer")):
+            with pytest.raises(PlannerUnavailable):
+                await task_run_service.get_receipt(run.id)
         assert (await tick_tenant(tenant, now=armed.next_due_at, tz="UTC"))["enqueued"] == 0
         assert (await task_trigger_service.tick(tenant, cursor))["enqueued"] == 0
         assert (await tick_tenant(tenant, now=cursor, tz="UTC"))["enqueued"] == 1

@@ -77,7 +77,7 @@ async def test_cli_command_runs_as_the_declared_member(workspace, monkeypatch, c
     assert printed["id"] == created["id"] and printed["title"] == "Synthetic CLI task"
 
 
-async def test_cli_refuses_a_member_without_task_rights(workspace, monkeypatch, capsys):
+async def test_cli_refuses_a_member_without_task_rights(workspace, monkeypatch):
     """The CLI must not lean on the operator grant: a viewer is refused."""
     require_isolated_schema()
     monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
@@ -85,9 +85,26 @@ async def test_cli_refuses_a_member_without_task_rights(workspace, monkeypatch, 
 
     with workspace.scope():
         created = await tool.work_task_create({"title": "Synthetic guarded task"})
-    cli._SCOPE.update({"tenant": str(workspace.tenants[0].id), "user": str(workspace.other_user.id)})
-    with pytest.raises((typer.Exit, PermissionError)):
-        await __import__("asyncio").to_thread(
-            cli.edit_cmd, created["id"], created["version"], "occurrence", "Renamed", None, None, None
-        )
-    capsys.readouterr()
+    from typer.testing import CliRunner
+
+    monkeypatch.setattr(cli, "_SCOPE", {})
+    result = await __import__("asyncio").to_thread(
+        CliRunner().invoke,
+        cli.app,
+        [
+            "--tenant",
+            str(workspace.tenants[0].id),
+            "--user",
+            str(workspace.other_user.id),
+            "edit",
+            str(created["id"]),
+            "--version",
+            str(created["version"]),
+            "--title",
+            "Renamed",
+        ],
+    )
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout)["code"] == "work_task_denied"
+    with workspace.scope():
+        assert (await tool.work_task_get(created["id"]))["title"] == "Synthetic guarded task"

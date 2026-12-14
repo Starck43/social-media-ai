@@ -89,7 +89,7 @@ async def test_compact_preview_refuses_foreign_sources_and_rechecks_at_publish(w
     await _empty(workspace.tenants[0].id, TaskPlanRevision, TaskTrigger)
 
 
-async def test_cli_and_api_preserve_the_same_expanded_plan(workspace, vk_sources, card, tmp_path, monkeypatch, capsys):
+async def test_cli_and_api_preserve_the_same_expanded_plan(workspace, vk_sources, card, tmp_path, monkeypatch):
     from app.api.v2 import tasks as api
     from app.schemas.work_tasks import PlanDraft, PlanPreview
     from cli.commands import work_tasks as cli
@@ -103,10 +103,31 @@ async def test_cli_and_api_preserve_the_same_expanded_plan(workspace, vk_sources
     assert not response["scheduled"]
     path = tmp_path / "draft.json"
     path.write_text(json.dumps(draft), encoding="utf-8")
-    monkeypatch.setitem(cli._SCOPE, "tenant", str(workspace.tenants[0].id))
-    monkeypatch.setitem(cli._SCOPE, "user", str(workspace.user.id))
-    await asyncio.to_thread(cli.preview_cmd, card["id"], str(path))
-    assert json.loads(capsys.readouterr().out) == response
+    from typer.testing import CliRunner
+
+    monkeypatch.setattr(cli, "_SCOPE", {})
+
+    async def preview_as(actor):
+        return await asyncio.to_thread(
+            CliRunner().invoke,
+            cli.app,
+            [
+                "--tenant",
+                str(workspace.tenants[0].id),
+                "--user",
+                str(actor.id),
+                "preview",
+                str(card["id"]),
+                "--plan",
+                str(path),
+            ],
+        )
+
+    owner = await preview_as(workspace.user)
+    assert owner.exit_code == 0, owner.output
+    assert json.loads(owner.stdout) == response
+    viewer = await preview_as(workspace.other_user)
+    assert viewer.exit_code == 1 and "execution_plan" not in json.loads(viewer.stdout)
     await _empty(workspace.tenants[0].id, TaskPlanRevision, TaskTrigger)
 
 

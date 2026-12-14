@@ -51,7 +51,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 
 - [P22-T90](docs/tasks/p22-t90.md) Channel-aware correspondence timeline and task context — **IN_PROGRESS** · Astra · Dot / Correspondence timeline 2026-12-15 00:14 MSK (`Sentinel_f40769947b4c819187b6ee01c263aa55`) · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
-- [P22-T94-F1](docs/tasks/p22-t94-f1.md) Task navigation and mobile parity — **READY** · Codex · `01a275c5-31f1-7ad1-a17d-4619d7d9b57d` · `P1` · `C3` · `7f5895e4`
 
 ### Priority P2
 
@@ -187,7 +186,7 @@ P12-T12 residual slices, P2-T09 production verification) are not duplicated here
 
 - **P22-T86**: reconcile the two pre-existing operation-manifest parity failures at the next T07 parity change · [audit](docs/audit/p22/p22-t86.md).
 
-- **P22-T94**: registered follow-ups `P22-T94-F1`–`F6` (nav/mobile parity, persisted Cases comparison & approval workflow, Today/Analytics/Digests/Scenarios follow-ups) remain unimplemented · [audit](docs/audit/p22/p22-t94.md)
+- **P22-T94**: `P22-T94-F2`–`F6` remain open (persisted Cases comparison and approvals, Today, Analytics, Digests and Scenarios) · [follow-ups](docs/archive/tasks/p22-t94.md#registered-follow-ups) · [F1 accepted](docs/audit/p22/p22-t94-f1.md)
 
 - **P22-T82** owner-local billing operator-signal smoke after removal of the Jobs fallback remains unrun; scoped billing tests passed · [audit](docs/audit/p22/p22-t82.md#limitations)
 - **P2-T16** subscription lifecycle not delivered (sandbox checkout, verified

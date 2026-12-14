@@ -61,8 +61,15 @@ def status_badge(job, _):
     elif signals["stale_running"]:
         label, color = "Нет сигнала", "orange"
     badge = Markup('<span class="badge bg-{}-lt">{}</span>').format(color, label)
-    if job.status == "running" and not signals["stale_running"]:
-        progress = read_snapshot(job.result, job.attempts) or read_action_snapshot(job.result, job.attempts)
+    from app.web.task_progress import progress_heartbeat_fresh
+
+    if job.status == "running" and progress_heartbeat_fresh(job):
+        # Historical JSON can contain a malformed/non-scalar phase. Never
+        # render arbitrary fields or interrupt inspection of the whole queue.
+        try:
+            progress = read_snapshot(job.result, job.attempts) or read_action_snapshot(job.result, job.attempts)
+        except (TypeError, ValueError):
+            progress = None
         if progress and progress["total"] and isinstance(job.payload, dict) and not job.payload.get("dry_run"):
             badge += Markup(' <progress aria-label="Обработано" value="{}" max="{}"></progress> {} / {}').format(
                 progress["completed"], progress["total"], progress["completed"], progress["total"]
@@ -143,7 +150,10 @@ async def operate(view, request):
     writing = request.method == "POST"
     fields = await verified_action_form(request) if writing else request.query_params
     if writing and (
-        request.query_params or len(fields.getlist("receipt")) != 1 or len(fields.getlist("csrf_token")) != 1
+        request.query_params
+        or set(fields) != {"receipt", "csrf_token", "pks"}
+        or len(fields.getlist("receipt")) != 1
+        or len(fields.getlist("csrf_token")) != 1
     ):
         raise HTTPException(400, "Подтвердите действие заново")
     job_id = _pk(fields)
@@ -195,7 +205,7 @@ async def operate(view, request):
         elif operation == "cancel":
             if not await Job.objects.cancel_running(JobClaim.capture(job), expected_operator_state=stamp):
                 raise conflict
-            message = f"Запуск #{job_id} остановлен. Проверьте уже выполненные внешние действия."
+            message = f"Отмена запуска #{job_id} записана. Проверьте уже выполненные внешние действия."
         else:
             if not await Job.objects.delete_manual_receipt(job_id, expected_operator_state=stamp):
                 raise conflict

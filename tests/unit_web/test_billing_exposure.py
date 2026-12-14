@@ -104,14 +104,14 @@ class BillingExposureRouteTests(unittest.IsolatedAsyncioTestCase):
         self.deps.render.assert_not_called()
 
     async def test_nonsuperuser_denial_returns_guard_response_without_reads(self):
-        denied = Redirect("/jobs")
+        denied = Redirect("/settings?tab=workspace")
         self.deps.guard_superuser.return_value = denied
         request = self.request(31)
 
         result = await self.source.billing_exposure(request)
 
         self.assertIs(result, denied)
-        self.deps.guard_superuser.assert_called_once_with(request, back="/jobs")
+        self.deps.guard_superuser.assert_called_once_with(request, back="/settings?tab=workspace")
         self.assert_no_reads()
         self.assertEqual(self.flashes, [])
 
@@ -127,7 +127,7 @@ class BillingExposureRouteTests(unittest.IsolatedAsyncioTestCase):
         self.deps.render.assert_called_once()
         args, kwargs = self.deps.render.call_args
         self.assertEqual(args, (request, "web/billing_exposure.html"))
-        self.assertEqual(kwargs["section"], "jobs")
+        self.assertEqual(kwargs["section"], "settings")
         self.assertIs(kwargs["spend"], self.spend)
         self.assertIs(kwargs["unpriced"], self.unpriced)
         self.assertIs(kwargs["zero_price"], self.zero_price)
@@ -149,10 +149,10 @@ class BillingExposureRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(kwargs["zero_price"])
         self.assertIs(kwargs["exposure_unavailable"], True)
         self.assertEqual(kwargs["exposure_days"], 7)
-        self.assertEqual(kwargs["section"], "jobs")
+        self.assertEqual(kwargs["section"], "settings")
         self.assertEqual(self.flashes, [])
 
-    async def test_missing_or_invalid_tenant_flashes_error_and_redirects_to_jobs(self):
+    async def test_missing_or_invalid_tenant_flashes_error_and_redirects_to_settings(self):
         for tenant_id in (NO_TENANT, None, 0, -7, "31", 31.0):
             with self.subTest(tenant_id=tenant_id):
                 self.flashes = []
@@ -161,9 +161,9 @@ class BillingExposureRouteTests(unittest.IsolatedAsyncioTestCase):
                 result = await self.source.billing_exposure(request)
 
                 self.assertIsInstance(result, Redirect)
-                self.assertEqual(result.url, "/jobs")
+                self.assertEqual(result.url, "/settings?tab=workspace")
                 self.assertEqual(result.status_code, 302)
-                self.deps.guard_superuser.assert_called_with(request, back="/jobs")
+                self.deps.guard_superuser.assert_called_with(request, back="/settings?tab=workspace")
                 self.assertEqual(self.flashes, [("error", MISSING_TENANT_MESSAGE)])
                 self.assert_no_reads()
 

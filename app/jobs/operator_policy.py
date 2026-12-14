@@ -38,11 +38,22 @@ def operator_actions(job) -> tuple[str, ...]:
             return ()
         return ("cancel",)
     if job.status == "pending":
-        return ("delete",) if not job.attempts and not job.started_at and not job.locked_at and not job.error else ()
+        if (
+            type(job.attempts) is int
+            and job.attempts == 0
+            and not job.started_at
+            and not job.locked_at
+            and not job.finished_at
+            and not job.error
+            and job.llm_cost is None
+            and "retry_of_job_id" not in job.payload
+        ):
+            return ("delete",)
+        return ()
     if job.status not in {"done", "failed"}:
         return ()
     actions = ("replay",) if can_replay(job) else ()
-    if job.llm_cost is None and not job.payload.get("retry_of_job_id"):
+    if job.llm_cost is None and "retry_of_job_id" not in job.payload:
         actions += ("delete",)
     return actions
 
@@ -110,6 +121,7 @@ async def available_operations(session, job) -> tuple[str, ...]:
 
     from app.core.config import settings
     from app.core.tenant_context import current_tenant_id
+    from app.models.audit.action_audit_event import ActionAuditEvent
     from app.models.planner.task_run import TaskRun
     from app.models.scheduling.agent_task import AgentTask, MaintenanceSchedule
     from app.models.scheduling.job import Job
@@ -123,7 +135,16 @@ async def available_operations(session, job) -> tuple[str, ...]:
     def related(model, predicate):
         return select(1).select_from(model).where(model.tenant_id == job.tenant_id, predicate).exists()
 
-    protected = [related(TaskRun, TaskRun.job_id == job.id), related(AgentTask, AgentTask.launch_job_id == job.id)]
+    protected = [
+        related(TaskRun, TaskRun.job_id == job.id),
+        related(AgentTask, AgentTask.launch_job_id == job.id),
+        related(
+            ActionAuditEvent,
+            (ActionAuditEvent.job_id == job.id)
+            & (ActionAuditEvent.action == "scheduling.task_admit")
+            & (ActionAuditEvent.actor_kind.in_(("scheduler", "service"))),
+        ),
+    ]
     # Same pre-0175 compatibility probe as the maintenance poller.
     if await session.scalar(
         text("SELECT to_regclass(format('%I.maintenance_schedules', CAST(:schema AS text))) IS NOT NULL"),
@@ -134,7 +155,6 @@ async def available_operations(session, job) -> tuple[str, ...]:
         return ()
     if "delete" in actions:
         from app.models.analysis.ai_analytics import AIAnalytics
-        from app.models.audit.action_audit_event import ActionAuditEvent
         from app.models.billing.dispatch import PersonalLLMDispatch
         from app.models.collection.collection_lane_run import CollectionLaneRun
         from app.models.llm.llm_attempt import LLMAttempt

@@ -10,11 +10,16 @@
     <div class="col-6 col-lg"><div class="h2 mb-0">{{ count }}</div><div class="text-secondary">{{ label }}</div></div>
     {% endfor %}
   </div>
-  {% if signals.overdue_pending or signals.stale_running or signals.unconfirmed_failed %}
+  {% if signals.overdue_pending or signals.stale_running or signals.unconfirmed_failed or signals.quarantined %}
   <div class="alert alert-warning d-block" role="status">
     {% if signals.overdue_pending %}<div>Долго ждут запуска: {{ signals.overdue_pending }}. Максимальная задержка: {{ signals.oldest_overdue_minutes }} мин.</div>{% endif %}
     {% if signals.stale_running %}<div>Давно нет сигнала воркера: {{ signals.stale_running }}.</div>{% endif %}
-    {% if signals.unconfirmed_failed %}<div>Итог не подтверждён: {{ signals.unconfirmed_failed }}. В карантине: {{ signals.quarantined }}. Сверьте внешние действия перед повтором.</div>{% endif %}
+    {% if signals.unconfirmed_failed or signals.quarantined %}
+    <div>Итог не подтверждён: {{ signals.unconfirmed_failed }}.
+      {% if signals.quarantined %}В карантине: {{ signals.quarantined }}.{% endif %}
+      Сверьте внешние действия перед повтором.
+    </div>
+    {% endif %}
   </div>
   {% endif %}
   {% else %}

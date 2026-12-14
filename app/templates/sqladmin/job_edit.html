@@ -3,7 +3,7 @@
 <div class="col-12">
   <section class="card">
     <div class="card-header">
-      <h2 class="card-title">Управление запуском #{{ obj.id }} · {{ obj.job_type }}</h2>
+      <h2 class="card-title">Управление запуском #{{ obj.id }} · {{ obj.job_type | e }}</h2>
     </div>
     {% set model = obj %}
     {% include "sqladmin/_job_controls.html" %}

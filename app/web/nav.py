@@ -48,8 +48,8 @@ NAV_GROUP_LABELS: dict[str, str] = {
 # согласовании» chip, not as a section of their own. The rest is grouped by the work it belongs to --
 # documentation (with the document-backed supplier comparison), reports and the
 # assistant's inputs/scenarios. Commitments are not a section: P22-T15 turns them
-# into dated tasks, so the legacy catalogue keeps its URL without a menu slot. Connection setup (1C) and the job queue stay
-# out of the sidebar: they are operator settings reached from the account menu.
+# into dated tasks, so the legacy catalogue keeps its URL without a menu slot. Connection setup (1C)
+# stays in account settings. Job operations belong to SQLAdmin.
 NAV_ITEMS: tuple[NavItem, ...] = (
     # Pinned: the entries opened every day, above the first group heading.
     NavItem("dashboard", "/web/", "Сегодня", icon="home", group="pinned", group_label=""),
@@ -150,7 +150,7 @@ NAV_ITEMS: tuple[NavItem, ...] = (
 )
 
 # Setup surfaces stay reachable without sitting in the daily sidebar: connections
-# (1C), the job queue and settings live behind the account menu and deep links.
+# (1C) and settings live behind the account menu and deep links.
 SOURCES_SECTION = NavItem(
     "sources", "/web/sources", "Источники", required_permission="collection.source.view", icon="database"
 )

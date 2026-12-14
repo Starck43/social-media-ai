@@ -112,7 +112,7 @@ def test_web_attention_query_is_text_only_and_active_history_filters_match():
 
 
 def test_done_job_attention_projection_is_conservative_for_malformed_values():
-    from app.web.jobs import _job_has_attention
+    from app.jobs.queue_diagnostics import _job_has_attention
 
     assert not _job_has_attention(_job(status="failed", result={"staged_errors": 9}))
     assert _job_has_attention(_job(status="done", result={"staged_errors": 2}))
@@ -251,7 +251,7 @@ def test_history_retention_policy_requires_recurring_schedule_but_legacy_prune_d
 
 
 def test_web_prune_payload_roundtrip_and_history_clear_guards():
-    from app.web.jobs import _safe_terminal_delete_criteria
+    from app.jobs.queue_diagnostics import _safe_terminal_delete_criteria
     from app.web.tasks import _payload_from_form
 
     payload = _payload_from_form("prune", "ignored", "", "", retention_success_hours=72, retention_failure_hours=96)

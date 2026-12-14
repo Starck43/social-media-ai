@@ -731,13 +731,6 @@ def _immutable_guards() -> list[GuardTrigger]:
 
 GUARD_TRIGGERS: tuple[GuardTrigger, ...] = (
     GuardTrigger(
-        "sources",
-        "preserve_source_lane",
-        "preserve_source_lane",
-        ("INSERT", "UPDATE"),
-        columns=("owner_task_id", "owner_card_id", "lane_private", "is_active"),
-    ),
-    GuardTrigger(
         "agent_tasks",
         "maintenance_legacy_fence",
         "fence_maintenance_schedule",
@@ -995,6 +988,13 @@ GUARD_TRIGGERS: tuple[GuardTrigger, ...] = (
         function="guard_task_binding",
         events=("INSERT", "UPDATE"),
         columns=("tenant_id", "owner_task_id"),
+    ),
+    GuardTrigger(
+        "sources",
+        "preserve_source_lane",
+        "preserve_source_lane",
+        ("INSERT", "UPDATE"),
+        columns=("owner_task_id", "owner_card_id", "lane_private", "is_active"),
     ),
     GuardTrigger(
         table="agent_scenarios",

@@ -450,3 +450,59 @@ async def test_missing_targets_records_failure_without_advancing_watermark(works
         assert sub.last_sent_at is None and sub.last_error == "subscription_delivery_unavailable"
         run = await session.scalar(select(DigestRun).where(DigestRun.tenant_id == sub.tenant_id))
         assert run.status == "failed" and run.error == sub.last_error
+
+
+@pytest.mark.parametrize("handoff", ["before_send", "after_send"])
+async def test_schedule_handoff_resumes_frozen_batch_and_rollback(workspace, vk_sources, delivery, monkeypatch, handoff):
+    from app.services.digest import job_delivery
+
+    prepared = await prepare(workspace, vk_sources)
+    publish = job_delivery.publish_checkpoint
+    snapshots = []
+
+    async def move_schedule(target_id=None):
+        async with async_session_maker() as session, session.begin():
+            sub = await session.get(DigestSubscription, prepared.sid, with_for_update=True)
+            old = await session.get(AgentTask, sub.schedule_id, with_for_update=True)
+            if target_id is None:
+                target = AgentTask(
+                    tenant_id=old.tenant_id,
+                    name="replacement-digest",
+                    job_type=old.job_type,
+                    cron_expr=old.cron_expr,
+                    payload={},
+                )
+                session.add(target)
+                await session.flush()
+            else:
+                target = await session.get(AgentTask, target_id, with_for_update=True)
+            target.next_run_at, old.next_run_at = old.next_run_at, None
+            target.is_active, old.is_active = True, False
+            sub.schedule_id = target.id
+            return target.id
+
+    async def intercept(run_id, generation, alive):
+        snapshots.append((run_id, generation))
+        if len(snapshots) == 1 and handoff == "before_send":
+            await move_schedule()
+        result = await publish(run_id, generation, alive)
+        if len(snapshots) == 1 and handoff == "after_send":
+            await move_schedule()
+        return result
+
+    monkeypatch.setattr(job_delivery, "publish_checkpoint", intercept)
+    await execute(workspace, prepared)
+    assert delivery.send.await_count == int(handoff == "after_send")
+    async with async_session_maker() as session:
+        sub = await session.get(DigestSubscription, prepared.sid)
+        assert sub.schedule_id != prepared.schedule_id
+        assert sub.last_sent_at is None and sub.last_error is None
+        successor = SimpleNamespace(schedule_id=sub.schedule_id)
+
+    assert (await execute(workspace, successor))["status"] == "sent"
+    assert len(snapshots) == 2 and snapshots[0] == snapshots[1]
+    await move_schedule(prepared.schedule_id)
+    assert (await execute(workspace, prepared))["status"] == "sent"
+    assert len(snapshots) == 2
+    delivery.send.assert_awaited_once()
+    delivery.summary.assert_awaited_once()

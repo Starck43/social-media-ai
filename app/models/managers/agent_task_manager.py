@@ -161,7 +161,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
             return None
         tenant_id = current.tenant_id
         await JobManager.lock_source_admission(session, tenant_id)
-        return (
+        row = (
             await session.execute(
                 select(AgentTask)
                 .where(AgentTask.id == task_id, AgentTask.tenant_id == tenant_id)
@@ -169,6 +169,11 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                 .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
+        if row is not None:
+            from app.services.planner.legacy_migration import compatibility_writer
+
+            await compatibility_writer.require_agent_writer(session, row)
+        return row
 
     @require_permission("agenttask", ActionType.UPDATE)
     @with_db_session
@@ -382,12 +387,12 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                 .scalars()
                 .all()
             )
+        from app.services.planner.legacy_migration import compatibility_writer
+
         for task in matching:
             self._require_job_retention_permission(task.job_type)
-        from .job_manager import JobManager
-
+            await compatibility_writer.require_agent_writer(session, task)
         job_manager = JobManager()
-        from app.services.planner.legacy_migration import compatibility_writer
 
         for task in matching:
             await job_manager.delete_pending_for_task(session, tenant_id=task.tenant_id, task_id=task.id)
@@ -1020,6 +1025,9 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                 row = (await session.execute(query.with_for_update(skip_locked=scheduled))).scalar_one_or_none()
                 if row is None:
                     return None
+                from app.services.planner.legacy_migration import compatibility_writer
+
+                await compatibility_writer.require_agent_writer(session, row)
                 if launch_request_key is not None and row.launch_key != launch_request_key:
                     raise ValueError("Launch receipt key does not match this task")
                 if launch_request_key is not None and row.launch_job_id is not None:
@@ -1486,8 +1494,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                 row.last_run_at = now
                 row.next_run_at = next_fire
                 await session.flush()
-                from app.services.planner.legacy_migration import compatibility_writer
-
                 await compatibility_writer.refresh_agent(session, row)
             if retry_transaction.busy_job is not None:
                 return _busy_admission_receipt(task_id, retry_transaction.busy_job)

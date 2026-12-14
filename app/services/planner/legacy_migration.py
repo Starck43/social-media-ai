@@ -275,7 +275,22 @@ class LegacyCompatibilityWriter:
             LegacyTaskId.legacy_namespace == reference.namespace,
             LegacyTaskId.legacy_id == reference.legacy_id,
         )
-        return await session.scalar(query.with_for_update() if lock else query)
+        if lock:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        mapping = await session.scalar(query)
+        if (
+            lock
+            and reference.namespace == AGENT_NAMESPACE
+            and mapping is not None
+            and (mapping.details or {}).get("execution_owner") == "task_trigger"
+        ):
+            raise LegacyMappingConflict("execution_transferred")
+        return mapping
+
+    async def require_agent_writer(self, session: AsyncSession, row: AgentTask) -> None:
+        """After the workspace and schedule locks, before any caller-owned mutation."""
+        if self._database_session(session):
+            await self._mapping(session, _validate_reference(row.tenant_id, AGENT_NAMESPACE, row.id))
 
     async def _alias(
         self,

@@ -1046,6 +1046,8 @@ class ExecutionPlanService:
             stored is None
             or type(expected_revision) is not int
             or stored.revision != expected_revision
+            # Reversal keeps immutable revisions and receipts for history only.
+            or task.recurrence_source == "legacy_agent"
             or task.status in {"done", "cancelled"}
         ):
             raise ExecutionPlanError("plan_revision_unavailable")

@@ -511,3 +511,30 @@ async def test_read_only_schedule_review(drill, workspace):
             "hourly-collect": "keep_paused",
         }
         await _move(tenant, moved, rollback=True)
+
+
+async def test_staged_content_blocks_analysis_park_even_after_review(drill, workspace):
+    from app.models import CollectedItem
+    from scripts.inspect_legacy_tasks import schedule_review
+    from scripts.transfer_system_schedule import park
+
+    tenant, foreign = [t.id for t in workspace.tenants]
+    with workspace.scope():
+        task = await _seed(tenant, "daily-analyze")
+        async with async_session_maker() as db, db.begin():
+            db.add(CollectedItem(tenant_id=foreign, source_id=1, content_hash="a" * 64))
+        previous = await _inspect(tenant, task)
+        assert previous["parkable"]
+        async with async_session_maker() as db, db.begin():
+            db.add(CollectedItem(tenant_id=tenant, source_id=2, content_hash="b" * 64, analyze_attempts=3))
+        with pytest.raises(ValueError, match="schedule changed"):
+            async with async_session_maker() as db, db.begin():
+                await park(db, tenant, task, previous["watermark"])
+        current = await _inspect(tenant, task)
+        assert not current["parkable"] and current["enabled"]
+        with pytest.raises(ValueError, match="not a parkable"):
+            async with async_session_maker() as db, db.begin():
+                await park(db, tenant, task, current["watermark"])
+        report = await schedule_review(tenant)
+        assert report["schedules"][0]["decision"] == "hold_staged"
+        assert report["schedules"][0]["staged"] == 1

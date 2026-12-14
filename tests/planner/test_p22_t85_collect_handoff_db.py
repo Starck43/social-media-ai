@@ -5,13 +5,14 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.jobs.dispatcher import _execute_claimed
 from app.models import AgentTask, Job
+from app.models.billing.billing import PersonalBillingAccount, TaskBillingPayer
 from app.models.managers.job_manager import JobManager
 from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
 from app.models.planner import LegacyTaskId, Task, TaskRun, TaskTrigger
@@ -50,6 +51,9 @@ async def drill(workspace, monkeypatch):
         await _check_target(db)
     yield
     await purge_tenant_audit_events(workspace.tenants[0].id)
+    async with async_session_maker() as db, db.begin():
+        await db.execute(delete(TaskBillingPayer).where(TaskBillingPayer.tenant_id == workspace.tenants[0].id))
+        await db.execute(delete(PersonalBillingAccount).where(PersonalBillingAccount.user_id == workspace.user.id))
 
 
 async def _switch(workspace, source_id):
@@ -171,7 +175,7 @@ async def test_collect_new_only_execution_and_reversal(drill, workspace, vk_sour
 
     with tenant_scope(tenant):
         payer = await resolve_scheduled_task_payer(task_id=schedule_id, tenant_id=tenant)
-        assert payer.payer_user_id == workspace.user.id
+        assert payer.user_id == workspace.user.id
     with workspace.scope():
         async with async_session_maker() as db, db.begin():
             await JobManager.lock_source_admission(db, tenant)

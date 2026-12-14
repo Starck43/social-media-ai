@@ -207,7 +207,10 @@ async def test_api_and_cli_run_only_the_reviewed_collection(workspace, vk_source
         assert (await run_api(first["revision"])).status_code == 409
         assert (await run_api(None)).json()["replayed"]
         assert json.loads((await run_cli(None)).stdout)["replayed"]
-        latest = await publish(current["task_version"], 5)
+        # Starting a run may update the card status independently of the plan.
+        started = await tools.work_task_get(task_id)
+        latest = await publish(started["version"], 5)
+        assert "revision" in latest, latest
         assert latest["revision"] > current["revision"]
         assert (await run_api(None)).status_code == 409
         replayed = await run_api(current["revision"])

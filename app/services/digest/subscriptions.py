@@ -225,6 +225,7 @@ async def handle_subscription(_payload):
             if subscription is None:
                 raise PermissionError("subscription_unavailable")
             subscription_id = subscription.id
+            schedule_id = job.agent_task_id
             async with _principal(session, subscription) as identity:
                 batch = await session.scalar(
                     select(DigestSubscriptionBatch)
@@ -308,11 +309,14 @@ async def handle_subscription(_payload):
         # crashes; uncertain sends stop for review rather than replaying HTTP.
         async def alive():
             async with async_session_maker() as check, check.begin():
-                await _claim(check)
+                live_job = await _claim(check)
+                if live_job.agent_task_id != schedule_id:
+                    raise PermissionError("subscription_claim_lost")
                 current = await check.scalar(
                     select(DigestSubscription).where(
                         DigestSubscription.tenant_id == _tenant(),
                         DigestSubscription.id == subscription_id,
+                        DigestSubscription.schedule_id == schedule_id,
                         DigestSubscription.is_active.is_(True),
                     )
                 )
@@ -325,15 +329,20 @@ async def handle_subscription(_payload):
 
         result = await publish_checkpoint(run_id, generation, alive)
         async with async_session_maker() as session, session.begin():
-            await _claim(session)
+            live_job = await _claim(session)
+            if live_job.agent_task_id != schedule_id:
+                raise PermissionError("subscription_claim_lost")
             subscription = await session.scalar(
                 select(DigestSubscription)
                 .where(
                     DigestSubscription.tenant_id == _tenant(),
                     DigestSubscription.id == subscription_id,
+                    DigestSubscription.schedule_id == schedule_id,
                 )
                 .with_for_update()
             )
+            if subscription is None:
+                raise PermissionError("subscription_unavailable")
             batch = await session.scalar(
                 select(DigestSubscriptionBatch)
                 .where(
@@ -368,7 +377,8 @@ async def handle_subscription(_payload):
                     select(DigestSubscription).where(
                         DigestSubscription.tenant_id == _tenant(),
                         DigestSubscription.id == subscription_id,
-                    )
+                        DigestSubscription.schedule_id == schedule_id,
+                    ).with_for_update()
                 )
                 if subscription is not None:
                     subscription.last_error = reason

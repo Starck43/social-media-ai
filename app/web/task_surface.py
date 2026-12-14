@@ -176,6 +176,20 @@ def _deadline(due_date: str, due_time: str, timezone_name: str):
     return datetime.combine(parsed_date, parsed.time(), tzinfo=ZoneInfo(timezone_name)), None
 
 
+@router.get("/tasks/eligible-sources")
+async def task_source_choices(request: Request, task_kind: str = Query(min_length=1, max_length=32)):
+    from app.services.task_source_eligibility import eligible_sources
+
+    if not _can(request, "plannertask"):
+        raise HTTPException(403, "Task source unavailable")
+    try:
+        return JSONResponse(await eligible_sources(task_kind), headers={"Cache-Control": "private, no-store"})
+    except PermissionError:
+        raise HTTPException(403, "Task source unavailable") from None
+    except (ValueError, PlannerUnavailable):
+        raise HTTPException(422, "Task source unavailable") from None
+
+
 @router.get("/tasks")
 async def task_hub(
     request: Request,
@@ -1700,10 +1714,11 @@ async def task_quick_create_post(
         ),
     )
     from app.core.database import async_session_maker
+    from app.integrations.catalog.task_capabilities import TaskKind
     from app.services.workspace import task_hub as hub
     from app.services.workspace.task_surface import quick_origin
     from app.tasks.cron import resolve_tz
-    from app.web.task_editor import prepare_plan
+    from app.web.task_editor import editor_kind, prepare_plan
 
     intent = form.get("intent", "save")
     if intent == "scenario":
@@ -1760,7 +1775,8 @@ async def task_quick_create_post(
             boundary=boundary,
             thread_id=thread_id,
         )
-        if intent in {"preview", "publish"} and form.get("task_type") in {"social", "mail", "web", "crm"}:
+        kind = editor_kind(form, default=TaskKind.MANUAL)
+        if intent in {"preview", "publish"} and kind != TaskKind.MANUAL:
             async with async_session_maker() as session, session.begin():
                 task = await hub.create_task(**creation, session=session)
                 if collaborator_ids:

@@ -68,6 +68,14 @@ def list_cmd(
     _run(lambda: tool.work_task_list(limit=limit, before_id=before_id, view=view))
 
 
+@app.command("sources")
+def sources_cmd(task_kind: str = typer.Option(..., "--task-kind", help="Kind of work; not a provider ID")):
+    """List compatible bindings for a canonical task, without publishing it."""
+    from app.agent.toolset import work_tasks as tool
+
+    _run(lambda: tool.work_task_sources(task_kind))
+
+
 @app.command("show")
 def show_cmd(task_id: int = typer.Argument(..., min=1)):
     """Read one task by canonical id."""

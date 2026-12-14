@@ -28,6 +28,7 @@ from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.services.task_run_admission import TaskRunAdmissionError
 
 EXPECTED = {
+    ("GET", "/tasks/eligible-sources"),
     ("GET", "/tasks"),
     ("GET", "/tasks/{task_id}"),
     ("POST", "/tasks"),

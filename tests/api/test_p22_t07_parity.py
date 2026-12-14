@@ -8,6 +8,7 @@ from cli.commands import work_tasks as cli
 
 # One canonical operation per row; every surface must offer exactly these.
 API_ROUTES = {
+    "sources": ("GET", "/tasks/eligible-sources"),
     "list": ("GET", "/tasks"),
     "get": ("GET", "/tasks/{task_id}"),
     "create": ("POST", "/tasks"),
@@ -39,6 +40,7 @@ API_ROUTES = {
 }
 
 CLI_COMMANDS = {
+    "sources": "sources",
     "list": "list",
     "get": "show",
     "create": "create",
@@ -70,6 +72,7 @@ CLI_COMMANDS = {
 }
 
 TOOLS = {
+    "sources": "work_task_sources",
     "list": "work_task_list",
     "get": "work_task_get",
     "create": "work_task_create",

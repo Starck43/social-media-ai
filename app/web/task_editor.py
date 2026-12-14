@@ -7,19 +7,15 @@ from dataclasses import asdict
 from datetime import time
 
 from itsdangerous import BadData, URLSafeTimedSerializer
-from sqlalchemy import or_, select
+from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import get_current_user, has_permission
-from app.integrations.catalog.task_capabilities import Direction, PinKind, dynamic_social_capabilities
-from app.integrations.task_resource_pins import TelegramGrantPin, VKCredentialPin
-from app.integrations.task_resources import ResourceSelection, ScopedResource, resolve_task_resource
+from app.integrations.catalog.task_capabilities import TaskKind, dynamic_social_capabilities
 from app.models import AgentScenario, Platform, Source
 from app.services.execution_plan_contracts import ExecutionPlanError, parse_execution_plan
 from app.services.planner.canonical_tasks import task_service
-from app.services.social.connector_authorizations import AuthorizationUnavailable
-from app.services.social.telegram_grant_access import source_grant_selection
 from app.services.social.vk_access import parse_vk_selection
 from app.services.social.vk_connections import VKConnectionDenied, connection_catalog
 from app.services.task_execution_plans import execution_plan_service
@@ -177,71 +173,9 @@ def _allowed(resource, action):
 
 
 async def _sources(session, identity, ids=None):
-    catalog = dynamic_social_capabilities()
-    providers = {entry.platform_type: (provider, key, entry) for provider, (key, entry) in catalog.items()}
-    query = (
-        select(Source, Platform.platform_type)
-        .join(Platform)
-        .where(
-            Source.tenant_id == identity[0],
-            Source.is_active.is_(True),
-            Source.owner_task_id.is_(None),
-            or_(Source.owner_user_id == identity[1], Source.owner_user_id.is_(None)),
-            Platform.is_active.is_(True),
-            Platform.platform_type.in_(providers),
-        )
-        .order_by(Source.name, Source.id)
-    )
-    if ids is not None:
-        query = query.where(Source.id.in_(ids))
-    rows = (await session.execute(query)).all()
-    vk_pins = []
-    if any(providers[platform][0] == "vk" for _, platform in rows):
-        try:
-            connections = await connection_catalog(tenant_id=identity[0], actor_id=identity[1], canonical_read=True)
-        except VKConnectionDenied:
-            connections = {}
-        candidates = [
-            item for item in connections.get("connections", []) if item["state"] in ("connected", "renewal_unverified")
-        ]
-        candidates.sort(key=lambda item: item["mode"] != "user")
-        vk_pins = [VKCredentialPin(parse_vk_selection(item["selection"])) for item in candidates]
-    options = []
-    for source, platform_type in rows:
-        provider, capability, entry = providers[platform_type]
-        pins = vk_pins
-        if entry.pin_kind == PinKind.GRANT:
-            try:
-                grant = source_grant_selection(source)
-                pins = [TelegramGrantPin(grant.grant_id, grant.authorization_revision)]
-            except (AuthorizationUnavailable, ValueError):
-                continue
-        for pin in pins:
-            result = await resolve_task_resource(
-                session,
-                tenant_id=identity[0],
-                actor_id=identity[1],
-                capability_id=capability,
-                direction=Direction.READ,
-                selection=ResourceSelection(entry.kind, source.id, credential_pin=pin),
-                canonical_vk=True,
-            )
-            if isinstance(result, ScopedResource):
-                options.append(
-                    {
-                        "id": source.id,
-                        "external_id": source.external_id,
-                        "query_anchor": source.source_type == SourceType.SEARCH,
-                        "source_type": source.source_type.db_value,
-                        "source_type_label": source.source_type.display_name,
-                        "name": source.name,
-                        "platform": provider,
-                        "capability": capability,
-                        "pin": asdict(pin),
-                    }
-                )
-                break
-    return options
+    from app.services.task_source_eligibility import social_sources
+
+    return await social_sources(session, identity, ids)
 
 
 async def editor_options():
@@ -880,14 +814,28 @@ async def web_plan(session, identity, form):
     return plan, []
 
 
+def editor_kind(form, *, default: TaskKind) -> TaskKind:
+    """Only omitted legacy values have a default. Never reinterpret an explicit other kind."""
+    values = form.getlist("task_type") if hasattr(form, "getlist") else []
+    if len(values) > 1:
+        raise ValueError("invalid_task_kind")
+    kind = TaskKind(form.get("task_type", default))
+    if kind not in {TaskKind.MANUAL, TaskKind.WEB, TaskKind.MAIL, TaskKind.CRM, TaskKind.SOCIAL}:
+        raise ValueError("invalid_task_kind")
+    return kind
+
+
 async def editor_plan(session, identity, form):
-    if form.get("task_type") == "web":
+    kind = editor_kind(form, default=TaskKind.SOCIAL)
+    if kind == TaskKind.WEB:
         return await web_plan(session, identity, form)
-    if form.get("task_type") == "mail":
+    if kind == TaskKind.MAIL:
         return await mail_plan(session, identity, form)
-    if form.get("task_type") == "crm":
+    if kind == TaskKind.CRM:
         return await crm_plan(session, identity, form)
-    return await social_plan(session, identity, form)
+    if kind == TaskKind.SOCIAL:
+        return await social_plan(session, identity, form)
+    raise ValueError("invalid_task_kind")
 
 
 def _serializer():

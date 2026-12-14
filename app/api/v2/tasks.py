@@ -45,6 +45,7 @@ from app.schemas.work_tasks import (
     TaskResultsDataOut,
     TaskResultsDeleteOutcome,
     TaskResultsDeleteRequest,
+    TaskSourceList,
     WorkTaskActions,
     WorkTaskCompletion,
     WorkTaskCreate,
@@ -141,6 +142,19 @@ async def list_tasks(
         )
     page = await invoke(task_service.list(limit=limit, before_id=before_id, status=status, view=view))
     return {**page, "items": [item.model_dump() if hasattr(item, "model_dump") else item for item in page["items"]]}
+
+
+@router.get(
+    "/eligible-sources",
+    response_model=TaskSourceList,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
+)
+async def list_eligible_sources(task_kind: str = Query(min_length=1, max_length=32)):
+    """Read compatible source bindings. Never publish or execute a plan."""
+    from app.services.task_source_eligibility import eligible_sources
+
+    return await invoke(eligible_sources(task_kind))
 
 
 @router.get("/run-window", response_model=RunWindowPage)

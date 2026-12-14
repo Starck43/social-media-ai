@@ -61,6 +61,12 @@ def _outcome(result) -> dict[str, Any]:
     return result if _failed(result) else _dump(result)
 
 
+async def work_task_sources(task_kind: str) -> dict:
+    from app.services.task_source_eligibility import eligible_sources
+
+    return await _call(eligible_sources(task_kind))
+
+
 async def work_task_list(limit: int = 50, before_id: int | None = None, view: str | None = None) -> dict:
     result = await _call(task_service.list(limit=limit, before_id=before_id, view=view))
     if _failed(result):
@@ -403,8 +409,8 @@ def register_work_task_tools() -> None:
     execution_plan_schema = {
         "type": "object",
         "description": (
-            "План выполнения v1: version=1, bindings ([{name, capability ('vk.posts.read'|'telegram.messages.read'), resource_id}]), "
-            "steps ([{name, operation ('social.collect'|'social.cached'|'social.analyze'|'social.digest'), bindings, inputs, scenario_id, parameters}]), "
+            "План выполнения v1: version=1, bindings ([{name, capability из work_task_sources, resource_id, credential_pin, path}]), "
+            "steps ([{name, operation (для источника см. work_task_sources), bindings, inputs, scenario_id, parameters}]), "
             "trigger ({type: 'once'|'schedule', cron, timezone}), dry_run, pay_with_own_account."
         ),
         "properties": {
@@ -417,7 +423,19 @@ def register_work_task_tools() -> None:
         },
         "additionalProperties": True,
     }
+    from app.integrations.catalog.task_capabilities import TaskKind
+
     declarations = (
+        (
+            "work_task_sources",
+            work_task_sources,
+            "Показать доступные источники выбранного типа задачи. Для явной привязки используйте "
+            "binding с отдельным именем, затем work_task_preview. Каталог возможностей не даёт разрешения на запуск.",
+            WRITE,
+            False,
+            {"task_kind": {"type": "string", "enum": [kind.value for kind in TaskKind]}},
+            ["task_kind"],
+        ),
         (
             "work_task_editor_draft",
             work_task_editor_draft,

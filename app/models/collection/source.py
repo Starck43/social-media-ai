@@ -103,6 +103,11 @@ class Source(Base, TenantScopedMixin, TimestampMixin):
     else:
         objects: ClassVar = None
 
+    @classmethod
+    def available_for_task_binding(cls, tenant_id: int):
+        """Base SQL scope for canonical reads. Actor, grant and platform checks still apply."""
+        return (cls.tenant_id == tenant_id) & cls.is_active.is_(True) & cls.owner_task_id.is_(None)
+
     def __str__(self) -> str:
         return f"{self.name} ({self.external_id})"
 

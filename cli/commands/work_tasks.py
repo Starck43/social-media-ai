@@ -349,12 +349,13 @@ def delete_cmd(
 def run_cmd(
     task_id: int = typer.Argument(..., min=1),
     request_key: str | None = typer.Option(None, "--request-key", help="Stable key; a repeat returns the same receipt"),
+    expected_revision: int | None = typer.Option(None, "--expected-revision", min=1, help="Reviewed plan revision"),
 ):
-    """Run the current published revision manually."""
+    """Run the reviewed revision manually, defaulting to the current plan."""
     from app.agent.toolset import work_tasks as tool
 
     key = _request_key(request_key)
-    _run(lambda: tool.work_task_run(task_id, key))
+    _run(lambda: tool.work_task_run(task_id, key, expected_revision=expected_revision))
 
 
 @app.command("runs")

@@ -1811,6 +1811,14 @@ Use `job_type=analyze`. Scheduled definitions generate reports without sending.
 `GET /api/v1/tasks/{task_id}/result?job_id={job_id}` returns permitted stage
 receipts and a bounded report preview.
 
+Treat the returned `task_url` as an opaque web link. A v1 schedule ID belongs
+to the `agent` namespace. Its link `/web/tasks/legacy/agent/{id}` resolves
+through the current workspace and the viewer's task visibility. An unavailable
+mapping leads to the task list. Never build a canonical card URL by substituting
+a schedule ID. Machine clients can resolve it with
+`GET /api/v2/tasks/legacy/agent/{id}`. Existing numeric v1 operations still
+address schedules.
+
 `POST /api/v1/tasks/{task_id}/runs/{job_id}/digest/send?confirmed=true` explicitly
 authorizes delivery of that retained generated report. Missing confirmation
 returns 400, revoked membership/rights 403, and unavailable or unconfirmed
@@ -1914,7 +1922,7 @@ closed instead of launching the wrong job. Every route uses the business envelop
 | POST | `/api/v2/tasks/{id}/complete` | complete work with `expected_version`; returns the successor |
 | POST | `/api/v2/tasks/{id}/delete/preview` | deletion effects and a signed token |
 | POST | `/api/v2/tasks/{id}/delete` | confirmed deletion with that token |
-| POST | `/api/v2/tasks/{id}/runs` | run the current published revision; `Idempotency-Key` required |
+| POST | `/api/v2/tasks/{id}/runs` | run a published plan with optional `expected_revision` query parameter and required `Idempotency-Key` |
 | POST | `/api/v2/tasks/{id}/runs/{run_id}/cancel` | cancel an active run of the task |
 | GET | `/api/v2/tasks/{id}/runs` | run receipts, newest first |
 | GET | `/api/v2/tasks/{id}/actions` | available actions and pending decisions |
@@ -1936,6 +1944,12 @@ Deletion semantics on `/api/v2/tasks/{id}/results/delete` mirror the web results
 `AnalyzedContentReceipt` records intact (posts without receipts remain eligible for the next run),
 whereas `kind=collected` and `kind=all` tombstone `CollectedItem` rows so those publications
 are excluded from future collection and analysis runs for that task ([P22-T65 audit](../audit/p22/p22-t65.md)).
+
+Pass the positive plan revision reviewed by the operator, for example
+`POST /api/v2/tasks/42/runs?expected_revision=3`. A new request for an outdated
+plan returns `409` without creating a job. Omitting the parameter selects the
+current revision. Deploy all API workers before relying on this guard because
+older versions ignore unknown query parameters.
 
 Run-now binds the actor, the `Idempotency-Key` and the `(task, revision)`
 fingerprint: a replay returns the first receipt with `replayed: true`, and a
@@ -1997,9 +2011,9 @@ The trailing-slash task list redirects to the hub. Historical agent-task
 `/web/tasks/{id}/edit` and `/web/tasks/?task_id={id}` links resolve the legacy
 namespace mapping before redirecting to the canonical editor; an unavailable
 mapping redirects to the hub. Retired task progress, old job-modal JSON,
-assignment-result forms are absent (404/405). Legacy mutation handlers are
-removed; unsupported operations remain subject to normal authorization and
-request validation.
+assignment-result forms are absent (404/405). The compatibility create form
+still posts to `/web/tasks`. Unsupported operations remain subject to normal
+authorization and request validation.
 The bare web aliases remain supported through the intentional dual mount.
 API v1/v2 task and source contracts are unchanged.
 

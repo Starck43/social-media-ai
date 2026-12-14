@@ -109,7 +109,7 @@ and execution permissions remain in the handwritten references and code.
 | python -m cli.main worktasks reopen | Preview reopening this closed task, or confirm with its token. |
 | python -m cli.main worktasks resolve | Resolve an opaque legacy reference to its canonical task. |
 | python -m cli.main worktasks results | Read permitted run artifacts and source coverage. |
-| python -m cli.main worktasks run | Run the current published revision manually. |
+| python -m cli.main worktasks run | Run the reviewed revision manually, defaulting to the current plan. |
 | python -m cli.main worktasks run-window | List authorized task run results over a rolling window. |
 | python -m cli.main worktasks runs | Show run receipts, newest first. |
 | python -m cli.main worktasks schedule | Pause or arm the published schedule; a manual run stays a separate command. |

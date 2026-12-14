@@ -40,6 +40,13 @@ def definition_hash(name):
     return hashlib.sha256(json.dumps([name, *DEFAULT_TASKS[name]], sort_keys=True).encode()).hexdigest()
 
 
+async def has_maintenance_schedules(db):
+    return await db.scalar(
+        text("SELECT to_regclass(format('%I.maintenance_schedules', CAST(:schema AS text))) IS NOT NULL"),
+        {"schema": settings.DB_SCHEMA},
+    )
+
+
 async def check_guards(db):
     guards = await db.scalar(
         text("""
@@ -57,30 +64,47 @@ async def check_guards(db):
         raise RuntimeError("maintenance guard missing")
 
 
-async def previous_job(db, cursor):
-    """Pruned or ambiguous outcomes need operator reconciliation before retry or restore."""
-    return await db.scalar(
-        select(Job)
+def awaiting_first_run(cursor):
+    return cursor.last_job_id is None and cursor.last_run_at is None
+
+
+async def previous_job(db, cursor, *, full_history=False):
+    """Require one matching admission before advancing or restoring a cursor."""
+    if cursor.last_job_id is None or cursor.last_run_at is None:
+        return None
+    _, kind, payload = DEFAULT_TASKS[cursor.name]
+    query = (
+        select(Job, ActionAuditEvent)
+        .join(ActionAuditEvent, (ActionAuditEvent.job_id == Job.id) & (ActionAuditEvent.tenant_id == Job.tenant_id))
         .where(
             Job.id == cursor.last_job_id,
             Job.tenant_id == cursor.tenant_id,
-            Job.job_type == DEFAULT_TASKS[cursor.name][1],
+            Job.job_type == kind,
             Job.agent_task_id.is_(None),
             Job.task_run_id.is_(None),
             Job.initiated_by_user_id.is_(None),
-            select(ActionAuditEvent.id)
-            .where(
-                ActionAuditEvent.job_id == Job.id,
-                ActionAuditEvent.tenant_id == cursor.tenant_id,
-                ActionAuditEvent.action == "scheduling.task_admit",
-                ActionAuditEvent.actor_kind == "scheduler",
-                ActionAuditEvent.resource_id == str(cursor.legacy_id),
-                ActionAuditEvent.outcome == "succeeded",
-            )
-            .exists(),
+            ActionAuditEvent.action == "scheduling.task_admit",
         )
         .execution_options(populate_existing=True)
     )
+    if not full_history:
+        # The two server defaults share transaction time. Bound each poll by the tenant/time index.
+        query = query.where(ActionAuditEvent.occurred_at == Job.created_at)
+    rows = (await db.execute(query.limit(2))).all()
+    if len(rows) != 1:
+        return None
+    job, event = rows[0]
+    if (
+        job.payload != payload
+        or event.occurred_at != job.created_at
+        or event.actor_kind != "scheduler"
+        or event.actor_id != "scheduler"
+        or event.resource_kind != "agent_task"
+        or event.resource_id != str(cursor.legacy_id)
+        or event.outcome != "succeeded"
+    ):
+        return None
+    return job
 
 
 def settled(job):
@@ -120,7 +144,7 @@ async def _admit(tenant_id, legacy_id, expected, now, zone):
         )
         if alias is None:
             raise ValueError("maintenance alias changed")
-        if schedule.last_job_id is not None:
+        if not awaiting_first_run(schedule):
             previous = await previous_job(db, schedule)
             if previous is not None and previous.status in ("pending", "running"):
                 return False
@@ -151,10 +175,7 @@ async def tick_maintenance(tenant_id, now, zone):
         raise PermissionError("maintenance requires the owning workspace")
     stats = {"due": 0, "enqueued": 0, "failed": 0}
     async with async_session_maker() as db:
-        if not await db.scalar(
-            text("SELECT to_regclass(format('%I.maintenance_schedules', CAST(:schema AS text))) IS NOT NULL"),
-            {"schema": settings.DB_SCHEMA},
-        ):
+        if not await has_maintenance_schedules(db):
             return stats
         due = (
             await db.execute(
@@ -174,3 +195,50 @@ async def tick_maintenance(tenant_id, now, zone):
             logger.exception("maintenance admission failed tenant_id=%s legacy_id=%s", tenant_id, legacy_id)
             stats["failed"] += 1
     return stats
+
+
+async def memory_schedule_id(job):
+    """Recover the original payer lookup key only for a live scheduler claim."""
+    from app.jobs.claim_outcomes import JobClaim
+
+    if (
+        job.job_type not in {"learn", "reflect"}
+        or job.initiated_by_user_id is not None
+        or job.agent_task_id is not None
+        or current_tenant_id() != job.tenant_id
+        or is_bypass()
+        or job.status != "running"
+    ):
+        return None
+    async with async_session_maker() as db:
+        if not await has_maintenance_schedules(db):
+            return None
+        schedule = (
+            await db.scalars(
+                select(MaintenanceSchedule)
+                .join(AgentTask, AgentTask.id == MaintenanceSchedule.legacy_id)
+                .join(Tenant, Tenant.id == MaintenanceSchedule.tenant_id)
+                .where(
+                    Tenant.is_active.is_(True),
+                    MaintenanceSchedule.tenant_id == job.tenant_id,
+                    MaintenanceSchedule.enabled.is_(True),
+                    MaintenanceSchedule.last_job_id == job.id,
+                    MaintenanceSchedule.name.in_(("hourly-learn", "weekly-reflect")),
+                    AgentTask.tenant_id == job.tenant_id,
+                    AgentTask.name == MaintenanceSchedule.name,
+                    AgentTask.is_active.is_(False),
+                    AgentTask.next_run_at.is_(None),
+                )
+            )
+        ).one_or_none()
+        if schedule is None or schedule.definition_hash != definition_hash(schedule.name):
+            return None
+        stored = await previous_job(db, schedule)
+        if (
+            stored is None
+            or stored.status != "running"
+            or JobClaim.capture(stored) != JobClaim.capture(job)
+            or stored.payload != job.payload
+        ):
+            return None
+        return schedule.legacy_id

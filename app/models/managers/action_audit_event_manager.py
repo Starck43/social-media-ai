@@ -226,7 +226,9 @@ class ActionAuditEventManager(BaseManager):
         async with self._get_owned_session() as owned:
             return list((await owned.execute(statement)).scalars().all())
 
-    async def delete_expired(self, *, now: datetime | None = None, batch_size: int = 500, session=None) -> int:
+    async def delete_expired(
+        self, *, now: datetime | None = None, batch_size: int = 500, session=None, retired_schedules_only: bool = False
+    ) -> int:
         """Expire evidence using the workspace's existing plan retention limit.
 
         This is the only supported delete path. The DB trigger requires a
@@ -242,7 +244,9 @@ class ActionAuditEventManager(BaseManager):
 
         if session is None:
             async with self._get_owned_session() as owned:
-                return await self.delete_expired(now=now, batch_size=batch_size, session=owned)
+                return await self.delete_expired(
+                    now=now, batch_size=batch_size, session=owned, retired_schedules_only=retired_schedules_only
+                )
         tenant = (await session.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one_or_none()
         if tenant is None:
             raise TenantContextError("Action-audit cleanup workspace does not exist")
@@ -257,6 +261,30 @@ class ActionAuditEventManager(BaseManager):
             .order_by(self.model.id)
             .limit(batch_size)
         )
+        if retired_schedules_only:
+            from ..scheduling.agent_task import MaintenanceSchedule
+            from ..scheduling.job import Job
+
+            # Automatic maintenance never expires a current admission or an event for a retained job.
+            expired_ids = expired_ids.where(
+                self.model.actor_kind == "scheduler",
+                self.model.action == "scheduling.task_admit",
+                self.model.resource_kind == "agent_task",
+                self.model.outcome == "succeeded",
+                self.model.job_id.is_not(None),
+                self.model.resource_id.in_(
+                    select(cast(MaintenanceSchedule.legacy_id, String)).where(
+                        MaintenanceSchedule.tenant_id == tenant_id
+                    )
+                ),
+                ~select(Job.id).where(Job.id == self.model.job_id).exists(),
+                ~select(MaintenanceSchedule.legacy_id)
+                .where(
+                    MaintenanceSchedule.tenant_id == tenant_id,
+                    MaintenanceSchedule.last_job_id == self.model.job_id,
+                )
+                .exists(),
+            )
         result = await session.execute(
             delete(self.model).where(self.model.id.in_(expired_ids)).execution_options(synchronize_session=False)
         )

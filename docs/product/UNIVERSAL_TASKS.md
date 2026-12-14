@@ -1,5 +1,7 @@
 # Universal tasks
 
+[Task storage and retirement contract](TASK_AUTOMATION.md#target-storage). Build new features on canonical tasks, revision bindings and runs. Keep system schedules and delivery settings separate. Do not introduce AgentTask dependencies.
+
 The [task automation contract](TASK_AUTOMATION.md) defines the target model names, resource ownership, social search fields and connector-only execution.
 
 [Implementation sequence](../phases/p22-universal-tasks.md) · [Workspace journeys](WORKSPACE_UX.md#tasks-as-the-universal-tool)

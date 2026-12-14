@@ -97,3 +97,37 @@ async def test_discovery_parity_and_denial(workspace, monkeypatch, capsys):
     with pytest.raises((typer.Exit, PermissionError)):
         await asyncio.to_thread(cli.sources_cmd, "mail")
     assert "Synthetic inbox" not in capsys.readouterr().out
+
+
+async def test_social_picker_pin_previews_a_selected_source_and_rechecks_lost_access(workspace, vk_sources):
+    from app.models import Source
+
+    require_isolated_schema()
+    own, foreign = vk_sources
+    with workspace.scope():
+        sources = (await tool.work_task_sources("social"))["sources"]
+        assert [row["binding"]["resource_id"] for row in sources] == [own]
+        binding = sources[0]["binding"]
+        assert own != foreign and binding["capability"] == "vk.posts.read"
+        card = await task_service.create(CreateTask(title="Synthetic catalog to preview"))
+        draft = {
+            "social_plan": {
+                "platforms": ["vk"],
+                "source_scope": "selected",
+                "source_ids": [binding["resource_id"]],
+                "vk_access": binding["credential_pin"]["selection"],
+                "window": {"type": "rolling", "days": 7},
+                "trigger": {"type": "once"},
+            }
+        }
+        preview = await tool.work_task_preview(card.id, draft)
+        assert preview["runnable"] and preview["operations"] == ["social.collect"]
+        assert "error" in await tool.work_task_publish(card.id, card.version, draft)
+        saved = await tool.work_task_publish(card.id, preview["task_version"], preview["execution_plan"])
+        assert saved["revision"] == 1
+        async with async_session_maker() as db, db.begin():
+            (await db.get(Source, own)).is_active = False
+        assert (await tool.work_task_sources("social"))["sources"] == []
+        assert "error" in await tool.work_task_preview(card.id, draft)
+        with pytest.raises(ExecutionPlanError, match="resource_unavailable"):
+            await execution_plan_service.load_for_admission(card.id, saved["revision"])

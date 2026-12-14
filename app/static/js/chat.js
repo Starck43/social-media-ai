@@ -361,6 +361,7 @@ function chatApp() {
                 const cards = [];
                 if (this.workspaceTask) {
                     const snap = this.workspaceTask;
+                    const taskUrl = snap.task_url || '/web/tasks';
                     cards.push({
                         id: 'plan_preview:task:' + snap.id,
                         card_type: 'plan_preview',
@@ -368,9 +369,9 @@ function chatApp() {
                         status: snap.plan_status || 'unavailable',
                         summary: snap.plan?.goal || 'План задачи',
                         authoritative_ref: 'agent_task:' + snap.id,
-                        authoritative_url: snap.task_url || ('/web/tasks/' + snap.id),
+                        authoritative_url: taskUrl,
                         actions: [
-                            { kind: 'link', label: 'Открыть страницу задачи', href: snap.task_url || ('/web/tasks/' + snap.id) },
+                            { kind: 'link', label: 'Открыть страницу задачи', href: taskUrl },
                         ],
                     });
                     if (snap.latest) {
@@ -382,9 +383,9 @@ function chatApp() {
                                 status: snap.latest.status || 'running',
                                 progress: snap.latest.progress || null,
                                 authoritative_ref: 'agent_task:' + snap.id,
-                                authoritative_url: snap.task_url || ('/web/tasks/' + snap.id),
+                                authoritative_url: taskUrl,
                                 actions: [
-                                    { kind: 'link', label: 'Управление запуском', href: snap.task_url || ('/web/tasks/' + snap.id) },
+                                    { kind: 'link', label: 'Управление запуском', href: taskUrl },
                                 ],
                             });
                         }
@@ -395,9 +396,9 @@ function chatApp() {
                             status: snap.latest.status || 'unknown',
                             limitations: snap.latest.coverage === 'partial_or_bounded' ? 'Охват ограничен параметрами запуска; полнота данных не подтверждена.' : '',
                             authoritative_ref: 'agent_task:' + snap.id,
-                            authoritative_url: snap.task_url || ('/web/tasks/' + snap.id),
+                            authoritative_url: taskUrl,
                             actions: [
-                                { kind: 'link', label: 'Открыть результаты', href: snap.task_url || ('/web/tasks/' + snap.id) },
+                                { kind: 'link', label: 'Открыть результаты', href: taskUrl },
                             ],
                         });
                     }
@@ -492,7 +493,7 @@ function chatApp() {
                 if (this.evidenceContext.href) return this.evidenceContext.href;
                 if (kind === 'document' && id) return '/documents/' + id;
                 if (kind === 'contact' && id) return '/contacts/' + id;
-                if (kind === 'task' && id) return '/web/tasks/' + id;
+                if (kind === 'task') return '/web/tasks';
                 if (kind === 'communication') return '/web/communications';
                 if (kind === 'case') return '/cases';
                 if (kind === 'followup') {

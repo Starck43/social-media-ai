@@ -2,6 +2,21 @@
 
 Both the task hub and social collection editor create the existing canonical [Task](../../app/models/planner/canonical_task.py) in `tasks`. Saving requires a title. Scheduling and running are separate commands. Migrate callers of [AgentTask](../../app/models/scheduling/agent_task.py) to task, plan and trigger commands, then verify remaining retirement gates under [P22-T85](../tasks/p22-t85.md). A direct table rename would collide with `tasks`. Add no parallel writers or new legacy payload fields.
 
+## Target storage
+
+Owner decision of 2026-12-14 supersedes the earlier freeze-only endpoint. Retire AgentTask in phases. The following is the target, not a description of deployed tables. [T85](../tasks/p22-t85.md#coordinated-transition-and-rollback) owns sequencing, verification and reversal.
+
+| Responsibility | Durable authority | Boundary |
+| --- | --- | --- |
+| Card and access | tasks, task_participants | One workspace-scoped identity across Web, API, CLI and agent. Saving never starts paid work. |
+| Automation | task_plan_revisions, task_bindings, task_triggers | Pin revision, authorized resources, schedule, filters, actions, dry-run and limits. Recheck access on execution. No new AgentTask writes or fallback on refusal. |
+| Execution | task_runs, jobs | Runs own user history. Jobs are bounded work items. Preserve active claims, replay keys, unsettled outcomes and latest required receipts across pruning. |
+| Sources | sources, task_bindings | [T96](../tasks/p22-t96.md) separates use, private ownership and credential consent. Deleting a card preserves shared sources and deactivates orphan private lanes without publishing them. |
+| Operations | maintenance_schedules | [T97](../tasks/p22-t97.md) replaces schedule aliases with scoped IDs and verified payer authority. Bound idle work and expose last check and next due in admin. |
+| Delivery | digest_subscriptions, digest_subscription_batches, morning_brief_settings | [T98](../tasks/p22-t98.md) owns next due and delivery evidence separately from task execution. Enforce one batch per period and one signed brief per recipient and occurrence. |
+| Effects and costs | action, delivery, audit and billing ledgers | [T99](../tasks/p22-t99.md) preserves principal, explicit consent, stable guard keys and immutable receipts across retries. |
+| Entry points | canonical commands and read models | [T100](../tasks/p22-t100.md) requires equivalent permissions, stale-write refusal, explicit confirmation and provider-aware recovery. [T101](../tasks/p22-t101.md) removes obsolete writers and storage after verified migration. |
+
 ## Resources and execution
 
 A task may bind several workspace-authorized resources, including mailboxes from different accounts. Keep [Source](../../app/models/collection/source.py) specific to social collection. Proposed final name: SocialSource (`social_sources`), after inventorying foreign keys and callers. Derive its display label from platform, resource kind and external ID or slug. The adapter selects collection mode. Resolve credentials from the authorized connection at execution; the form needs no token-owner field.
@@ -181,6 +196,12 @@ for the kinds `TaskPlan` does not cover (`_PLATFORMS = {"vk", "telegram"}`), kee
 reusing `TaskPlan`/`CollectionIntent` verbatim through `social_plan`, and validates everything with the
 existing `parse_execution_plan`. No second validator, no second social plan parser.
 
+### Selected VK collection preview
+
+Use a canonical task ID. The agent's `work_task_preview`, CLI `worktasks preview --plan` file and v2 `POST /tasks/{task_id}/plan/preview` plan field accept a draft containing only `social_plan`. Supply selected source IDs, the checked VK access selection, an explicit window and a once or scheduled trigger. A schedule needs a timezone. The standard mapper derives a read binding per selected source. A scenario ID adds analysis after collection. The draft never opts into personal payment.
+
+The preview returns the full `execution_plan` after the ordinary resource checks. Respect `runnable` and `unavailable_reasons`. Obtain explicit payment consent where required and preview any changed graph again. Publish the full graph with the reviewed task version. A fresh publication neither enqueues work nor arms a schedule. Enable the returned revision separately using its new task version. For an immediate agent launch pass `expected_revision` with the request key to bind the confirmation to that revision. Existing calls without a revision continue to resolve the current plan. Keep existing execution graphs for other providers and discovery.
+
 ### Legacy payload → typed parameters, without loss
 
 The card requires reading existing unversioned payloads without dropping data. The delivery path is
@@ -221,8 +242,11 @@ alternative and is the second decision below.
 
 ### The legacy create route
 
-`POST /app/tasks` and its 67 fields are **not** deleted by this card. It remains the compatibility
-writer the way `compatibility_writer.agent` already works: the new editor creates a canonical `Task`
+`POST /web/tasks` (also mounted at `/tasks`) remains the 67-field compatibility writer.
+The old `/app/tasks` prefix returns a 301 redirect. Send forms directly to the mounted
+route. Schedule links use `/web/tasks/legacy/agent/{id}` so an unrelated canonical
+card with the same number is never selected by a new schedule link.
+The new editor creates a canonical `Task`
 and publishes a revision, and it never creates a parallel `AgentTask` row for the same work. The
 route's retirement remains with P22-T85, after parity and single-dispatch verification.
 
@@ -270,7 +294,7 @@ Each example states the editor steps, the typed parameters, the plan steps and t
 - Steps: title → «Срок и важность» → save. Nothing else is shown; no automation branch appears.
 - Writes: `Task` (+ `task_participants` when shared, + planner reminder when a deadline is set).
 - Parameters: none. Plan: none. Trigger: none. Sink: none.
-- Works today: yes, through the canonical card of T08; `POST /app/tasks` is not involved.
+- Works today: yes, through the canonical card of T08 without calling `POST /web/tasks`.
 
 ### 2. Mailbox filter — «Разобрать почту по отправителям, по понедельникам»
 
@@ -330,24 +354,33 @@ Classification of the live columns against `Task`, `TaskPlanRevision`, `TaskBind
 | `sources` (`agent_task_sources` M2M) | `task_bindings` (typed, per revision) | superseded |
 | `agent_scenario_id` | `Step.scenario_id` pinned in the revision | superseded |
 | `dry_run` | `ExecutionPlan.dry_run` | duplicate |
-| `trigger_type`, `trigger_config`, `action_type`, `rate_limit_per_hour`, `cooldown_seconds` | `LegacyEffects` in the revision; guards remain run-admission inputs | partially superseded |
+| `trigger_type`, `trigger_config`, `action_type`, `rate_limit_per_hour`, `cooldown_seconds` | `LegacyEffects` can preserve configuration in a revision. The canonical worker rejects these plans with `unsupported_execution_effects`. Keep the legacy executor and action guards until parity is proven. | partially superseded |
 | `launch_key`, `launch_fingerprint`, `launch_job_id` | `TaskRun` manual-intent key (`uq_task_run_manual_intent`, `uq_task_run_initial_job`) | superseded |
 
-Nothing is removed in this card. The transition, if the owner approves a reduction:
+The approved transition proceeds in stages:
 
 1. **Expand (already done).** Canonical tables exist beside `agent_tasks`; `legacy_task_ids`
    carries the alias namespace. No JSON column changes and no data copy.
-2. **Single writer per surface.** New surfaces write `Task` + revision + trigger only. `AgentTask`
-   is written only by the two legacy writers that remain (`brief_schedule.py:315`, the analysis
-   create route) and by the compatibility writer
-   (`app/services/planner/legacy_migration.py`, `compatibility_writer.agent`), which keeps aliases
-   consistent inside the same transaction.
+2. **Single writer per surface.** New canonical surfaces publish revisions and triggers.
+   On 0175, runtime startup provisions missing system defaults as maintenance cursors with inactive
+   identity aliases in a single workspace transaction. Existing schedules retain their owner.
+   Other writers include digest subscriptions, social briefs, analysis creation,
+   compatibility projection, schedule admission and lifecycle updates. Transferred system schedules use
+   maintenance cursors with inactive aliases. The scheduler receipt identifies the original schedule
+   for memory payer checks. Preserve the latest queue receipt across ordinary history cleanup.
+   A first run requires both the last job ID and last run time to be null. Polling and payer checks require
+   one matching scheduler admission at job creation and the expected payload. Before reversal,
+   check the whole admission history for that job and stop on missing or ambiguous evidence.
+   The admin queue opens on active and problem jobs. Full history is selectable. By default, successful
+   empty reminder, outbox, approval, calendar and email polls expire after five minutes on the next
+   cleanup pass. Explicit history policies take precedence. Audit retention follows the workspace plan.
+   Each maintenance pass may expire up to 500 past-window scheduler admissions per workspace
+   for retired jobs. It excludes current cursor receipts and jobs still on file.
 3. **Freeze.** After full parity under [P22-T85](../tasks/p22-t85.md) — every automation reachable through the canonical publisher,
    schedules reconciled, single-dispatch verified — the legacy crons stop. Only then may a
    migration drop or freeze columns, and that needs explicit owner approval plus a tested rollback
    (re-enable the legacy writers from the alias map, restore `cron_expr` from `task_triggers`).
-4. **Rollback at any step.** Reverting a card leaves the alias map and both writers intact; a
-   frozen `agent_tasks` row can be re-armed from its trigger because the revision still exists.
+4. **Rollback.** Apply the [coordinated procedure](../tasks/p22-t85.md#coordinated-transition-and-rollback). Restore the first unconsumed occurrence only after reconciling receipts. A saved revision alone cannot authorize replay.
 
 ## What stays untouched
 
@@ -356,11 +389,11 @@ Nothing is removed in this card. The transition, if the owner approves a reducti
 (`SOCIAL_SOURCE`/`MAIL_FOLDER` remain the only kinds that bind until an operation exists for
 another one); the planner reminder and recurrence services; existing `AgentTask` writers until final parity under P22-T85.
 
-## Decisions the owner must make
+## Decision history
 
 **Resolved 2026-11-29: all five accepted as recommended** ((1) approved, (2a) settings inside the plan
 revision, (3a) no persisted draft before publication, (4a) disk folder next, (5a) freeze `AgentTask`
-after P22-T85 parity, no deletion). The choice text is kept so the reasoning stays readable.
+after P22-T85 parity, no deletion). Decision 5 was superseded on 2026-12-14 by [target storage](#target-storage). The choice text is kept so the reasoning stays readable.
 
 Each item states the choice, both ways, and the recommendation. "Default if you say nothing" is the
 proposed way, so silence never blocks the card.
@@ -384,11 +417,7 @@ proposed way, so silence never blocks the card.
    **Recommended: (a)**, because collection without a portal workflow is the smallest honest step
    and it proves the source plugin rule with real data. *Default: nothing is scheduled; the card
    stays out of scope.*
-5. **Whether to retire `agent_tasks` at all.** (a) Freeze it after P22-T85 confirms parity — no new
-   columns, no new writers, old rows keep running until they are migrated. (b) Leave it as a
-   permanent second scheduler. **Recommended: (a)**, and only after parity evidence — deleting
-   columns is a separate, separately approved migration with a tested way back. *Default: (a)
-   freeze, no deletion.*
+5. **Retire agent_tasks.** Freeze is an intermediate checkpoint. Remove the table after caller migration, isolated restoration and a separately authorized public operation.
 
 ## Scope split
 

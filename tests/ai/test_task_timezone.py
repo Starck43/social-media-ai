@@ -154,6 +154,8 @@ async def test_default_tasks_are_bootstrapped_in_the_workspace_zone(client: Asyn
     """The default planner event job must fire at 06:00 in the workspace's own zone."""
     user, tenant_id = await _register_workspace(client, "TzBoot", WORKSPACE_TZ)
     try:
+        from app.core.database import async_session_maker
+        from app.models.scheduling.agent_task import MaintenanceSchedule
         from app.tasks.bootstrap import ensure_default_tasks
 
         with tenant_scope(tenant_id):
@@ -163,11 +165,13 @@ async def test_default_tasks_are_bootstrapped_in_the_workspace_zone(client: Asyn
 
         assert rows, "the default planner event task must exist"
         expected = next_run_at("0 6 * * *", WORKSPACE_TZ)
-        assert rows[0].next_run_at.strftime("%H:%M") == expected.strftime("%H:%M")
-        assert rows[0].next_run_at.strftime("%H:%M") != next_run_at("0 6 * * *", "Europe/Moscow").strftime("%H:%M")
+        assert not rows[0].is_active and rows[0].next_run_at is None
+        async with async_session_maker() as db:
+            cursor = await db.get(MaintenanceSchedule, rows[0].id)
+            assert cursor.tenant_id == tenant_id and cursor.enabled
+            assert cursor.next_run_at.strftime("%H:%M") == expected.strftime("%H:%M")
+            assert cursor.next_run_at.strftime("%H:%M") != next_run_at("0 6 * * *", "Europe/Moscow").strftime("%H:%M")
     finally:
-        with tenant_scope(tenant_id), service_permission_scope("agenttask", "delete"):
-            await AgentTask.objects.delete(tenant_id=tenant_id)
         await _drop(user, tenant_id)
 
 

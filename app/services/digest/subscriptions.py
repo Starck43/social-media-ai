@@ -8,7 +8,7 @@ import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import literal_column, select
 
 from app.core.access_catalog import workspace_grants
 from app.core.database import async_session_maker
@@ -183,21 +183,47 @@ async def _analyses(session, subscription, identity, cutoff):
     )
 
 
-async def _claim(session):
+# An in-memory comparison for one delivery attempt only. PostgreSQL gives an
+# updated row a new xmin even if an operator restores the original schedule ID
+# and timestamp. Never persist it as a long-lived identity or ordering key.
+_SUBSCRIPTION_VERSION = literal_column("digest_subscriptions.xmin::text")
+
+
+async def _claim(session, *, lock=False):
     claim = current_claim()
-    if claim is None or claim.job_type != JOB_TYPE or claim.tenant_id != _tenant():
+    if claim is None or claim.job_type != JOB_TYPE or claim.tenant_id != _tenant() or claim.agent_task_id is None:
         raise PermissionError("subscription_claim_required")
     from app.models.managers.job_manager import JobManager
 
-    job = await session.scalar(
-        select(Job).where(
-            Job.status == "running",
-            *JobManager._claim_predicates(Job, claim),
-        )
-    )
+    query = select(Job).where(Job.status == "running", *JobManager._claim_predicates(Job, claim))
+    job = await session.scalar(query.with_for_update() if lock else query)
     if job is None:
         raise PermissionError("subscription_claim_lost")
     return job
+
+
+def _subscription_query(job):
+    return select(DigestSubscription).where(
+        DigestSubscription.tenant_id == job.tenant_id,
+        DigestSubscription.schedule_id == job.agent_task_id,
+        DigestSubscription.is_active.is_(True),
+    )
+
+
+async def _still_owned(session, binding, *, lock):
+    """Check the same running attempt and subscription row before transport or settlement."""
+    claim, subscription_id, version = binding
+    if current_claim() != claim:
+        return None
+    try:
+        job = await _claim(session, lock=lock)
+    except PermissionError:
+        return None
+    query = _subscription_query(job).where(
+        DigestSubscription.id == subscription_id,
+        _SUBSCRIPTION_VERSION == version,
+    )
+    return await session.scalar(query.with_for_update() if lock else query)
 
 
 async def handle_subscription(_payload):
@@ -207,24 +233,19 @@ async def handle_subscription(_payload):
     from app.services.digest.render import render_digest
     from app.services.digest.snapshot_factory import create_snapshot_in_session
 
-    subscription_id = None
+    binding = None
     run_id = batch_id = None
     build_content = build_cost = build_window = None
     try:
         async with async_session_maker() as session, session.begin():
             job = await _claim(session)
-            subscription = await session.scalar(
-                select(DigestSubscription)
-                .where(
-                    DigestSubscription.tenant_id == job.tenant_id,
-                    DigestSubscription.schedule_id == job.agent_task_id,
-                    DigestSubscription.is_active.is_(True),
-                )
-                .with_for_update()
-            )
-            if subscription is None:
+            selected = (
+                await session.execute(_subscription_query(job).add_columns(_SUBSCRIPTION_VERSION).with_for_update())
+            ).one_or_none()
+            if selected is None:
                 raise PermissionError("subscription_unavailable")
-            subscription_id = subscription.id
+            subscription, version = selected
+            binding = (current_claim(), subscription.id, version)
             async with _principal(session, subscription) as identity:
                 batch = await session.scalar(
                     select(DigestSubscriptionBatch)
@@ -308,14 +329,7 @@ async def handle_subscription(_payload):
         # crashes; uncertain sends stop for review rather than replaying HTTP.
         async def alive():
             async with async_session_maker() as check, check.begin():
-                await _claim(check)
-                current = await check.scalar(
-                    select(DigestSubscription).where(
-                        DigestSubscription.tenant_id == _tenant(),
-                        DigestSubscription.id == subscription_id,
-                        DigestSubscription.is_active.is_(True),
-                    )
-                )
+                current = await _still_owned(check, binding, lock=False)
                 if current is None:
                     raise PermissionError("subscription_unavailable")
                 async with _principal(check, current) as identity:
@@ -325,15 +339,9 @@ async def handle_subscription(_payload):
 
         result = await publish_checkpoint(run_id, generation, alive)
         async with async_session_maker() as session, session.begin():
-            await _claim(session)
-            subscription = await session.scalar(
-                select(DigestSubscription)
-                .where(
-                    DigestSubscription.tenant_id == _tenant(),
-                    DigestSubscription.id == subscription_id,
-                )
-                .with_for_update()
-            )
+            subscription = await _still_owned(session, binding, lock=True)
+            if subscription is None:
+                raise PermissionError("subscription_unavailable")
             batch = await session.scalar(
                 select(DigestSubscriptionBatch)
                 .where(
@@ -362,14 +370,9 @@ async def handle_subscription(_payload):
             "subscription_claim_lost",
         }
         reason = str(error) if str(error) in known_errors else "subscription_delivery_unavailable"
-        if subscription_id is not None:
+        if binding is not None:
             async with async_session_maker() as session, session.begin():
-                subscription = await session.scalar(
-                    select(DigestSubscription).where(
-                        DigestSubscription.tenant_id == _tenant(),
-                        DigestSubscription.id == subscription_id,
-                    )
-                )
+                subscription = await _still_owned(session, binding, lock=True)
                 if subscription is not None:
                     subscription.last_error = reason
                     if run_id is not None:

@@ -294,6 +294,8 @@ async def legacy_task_link(request, namespace, legacy_id, *, edit=False):
     except (PlannerUnavailable, PermissionError):
         return None
     suffix = "?edit=1#task-editor-summary" if edit else ""
+    if not edit and _is_embedded(request):
+        suffix = "?embedded=1"
     return RedirectResponse(f"/web/tasks/{task.id}{suffix}", status_code=302)
 
 

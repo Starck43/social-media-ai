@@ -1,5 +1,7 @@
 # AI Assistant
 
+[Task storage and retirement contract](docs/product/TASK_AUTOMATION.md#target-storage). Build new features on canonical tasks, revision bindings and runs. Keep system schedules and delivery settings separate. Do not introduce AgentTask dependencies.
+
 An extensible assistant for evidence-backed research and controlled business
 workflows. Social-media monitoring is the first domain: authorized VK/Telegram
 collection, scenario-based analysis, scheduled jobs, digests and Telegram/MAX/web

@@ -138,6 +138,7 @@ async def test_partial_event_exposes_only_authorized_current_task_identity(state
     assert snapshot["complete"] is False and snapshot["unavailable"] == ["tasks"]
     item = snapshot["notifications"][0]
     assert item["kind"] == "notification" and item["task_id"] == target.id
+    assert item["destination"] == f"/web/tasks/legacy/agent/{target.id}"
     key = service.task_item(target)["key"] if state == "failed" else None
     assert item["current_task_key"] == key
     assert item["failure_key"] == (key if state == "failed" and not historical else None)

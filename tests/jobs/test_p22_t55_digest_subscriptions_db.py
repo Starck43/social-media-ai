@@ -450,3 +450,263 @@ async def test_missing_targets_records_failure_without_advancing_watermark(works
         assert sub.last_sent_at is None and sub.last_error == "subscription_delivery_unavailable"
         run = await session.scalar(select(DigestRun).where(DigestRun.tenant_id == sub.tenant_id))
         assert run.status == "failed" and run.error == sub.last_error
+
+
+@pytest.mark.parametrize("rotate_back", [False, True])
+@pytest.mark.parametrize("handoff", ["before_send", "after_send"])
+async def test_schedule_handoff_resumes_frozen_batch_and_rollback(
+    workspace, vk_sources, delivery, monkeypatch, handoff, rotate_back
+):
+    from app.services.digest import job_delivery
+
+    prepared = await prepare(workspace, vk_sources)
+    publish = job_delivery.publish_checkpoint
+    snapshots = []
+
+    async def move_schedule(target_id=None):
+        async with async_session_maker() as session, session.begin():
+            sub = await session.get(DigestSubscription, prepared.sid, with_for_update=True)
+            old = await session.get(AgentTask, sub.schedule_id, with_for_update=True)
+            if target_id is None:
+                target = AgentTask(
+                    tenant_id=old.tenant_id,
+                    name="replacement-digest",
+                    job_type=old.job_type,
+                    cron_expr=old.cron_expr,
+                    payload={},
+                )
+                session.add(target)
+                await session.flush()
+            else:
+                target = await session.get(AgentTask, target_id, with_for_update=True)
+            target.next_run_at, old.next_run_at = old.next_run_at, None
+            target.is_active, old.is_active = True, False
+            sub.schedule_id = target.id
+            return target.id
+
+    async def rotate():
+        await move_schedule()
+        if rotate_back:
+            await move_schedule(prepared.schedule_id)
+
+    async def intercept(run_id, generation, alive):
+        snapshots.append((run_id, generation))
+        if len(snapshots) == 1 and handoff == "before_send":
+            await rotate()
+        result = await publish(run_id, generation, alive)
+        if len(snapshots) == 1 and handoff == "after_send":
+            await rotate()
+        return result
+
+    monkeypatch.setattr(job_delivery, "publish_checkpoint", intercept)
+    await execute(workspace, prepared)
+    assert delivery.send.await_count == int(handoff == "after_send")
+    async with async_session_maker() as session:
+        sub = await session.get(DigestSubscription, prepared.sid)
+        assert (sub.schedule_id == prepared.schedule_id) is rotate_back
+        assert sub.last_sent_at is None and sub.last_error is None
+        successor = SimpleNamespace(schedule_id=sub.schedule_id)
+
+    assert (await execute(workspace, successor))["status"] == "sent"
+    assert len(snapshots) == 2 and snapshots[0] == snapshots[1]
+    if not rotate_back:
+        await move_schedule(prepared.schedule_id)
+    assert (await execute(workspace, prepared))["status"] == "sent"
+    assert len(snapshots) == 2
+    delivery.send.assert_awaited_once()
+    delivery.summary.assert_awaited_once()
+
+
+async def test_lost_digest_attempt_cannot_write_failure_on_the_successor(workspace, vk_sources, delivery, monkeypatch):
+    from app.jobs.claim_outcomes import JobClaim
+    from app.services.digest import job_delivery
+
+    prepared = await prepare(workspace, vk_sources)
+    tenant = workspace.tenants[0].id
+    with tenant_scope(tenant):
+        job = await JobManager().enqueue(module.JOB_TYPE, agent_task_id=prepared.schedule_id)
+        claim = JobClaim.capture(await JobManager.claim_job(job.id))
+        monkeypatch.setattr(module, "current_claim", lambda: claim)
+
+        async def replace_attempt(run_id, generation, alive):
+            async with async_session_maker() as session, session.begin():
+                stored = await session.get(Job, job.id, with_for_update=True)
+                stored.attempts += 1
+            raise RuntimeError("superseded")
+
+        monkeypatch.setattr(job_delivery, "publish_checkpoint", replace_attempt)
+        with pytest.raises(RuntimeError, match="superseded"):
+            await module.handle_subscription({})
+        async with async_session_maker() as session:
+            subscription = await session.get(DigestSubscription, prepared.sid)
+            batch = await session.scalar(select(DigestSubscriptionBatch).filter_by(subscription_id=prepared.sid))
+            assert subscription.last_error is None and subscription.last_sent_at is None
+            assert batch.status == "pending" and batch.error is None
+            assert (await session.get(DigestRun, batch.run_id)).error is None
+    delivery.send.assert_not_awaited()
+
+
+@pytest.fixture
+async def cursor_drill(workspace):
+    from sqlalchemy import text
+
+    from app.core.config import settings
+    from scripts import rehearse_digest_handoff as drill
+    from scripts.rehearse_task_fence import _check_target
+
+    if settings.DB_SCHEMA != "t12_drill":
+        pytest.skip("private socket-only subscription cursor rehearsal")
+    async with async_session_maker() as db, db.begin():
+        await _check_target(db)
+        await db.execute(
+            text(
+                "ALTER TABLE t12_drill.agent_tasks ADD COLUMN drill_fenced boolean NOT NULL DEFAULT false "
+                "CHECK (NOT drill_fenced OR (NOT is_active AND next_run_at IS NULL))"
+            )
+        )
+        await db.execute(
+            text(
+                "ALTER TABLE t12_drill.digest_subscriptions ADD COLUMN drill_due timestamptz, "
+                "ADD COLUMN drill_job integer REFERENCES t12_drill.jobs(id)"
+            )
+        )
+    try:
+        yield drill
+    finally:
+        async with async_session_maker() as db, db.begin():
+            await _check_target(db)
+            await db.execute(
+                text("ALTER TABLE t12_drill.digest_subscriptions DROP COLUMN drill_job, DROP COLUMN drill_due")
+            )
+            await db.execute(text("ALTER TABLE t12_drill.agent_tasks DROP COLUMN drill_fenced"))
+
+
+async def test_cursor_drill_single_admission_and_reverse_after_send(workspace, vk_sources, delivery, cursor_drill):
+    import asyncio
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    from app.models import Tenant
+    from app.models.audit.action_audit_event import ActionAuditEvent
+    from app.services.digest.checkpoints import CheckpointError
+    from app.tasks.cron import next_run_at, resolve_tz
+
+    prepared = await prepare(workspace, vk_sources)
+    tenant = workspace.tenants[0].id
+    due = datetime.now(timezone.utc) - timedelta(minutes=1)
+    async with async_session_maker() as db, db.begin():
+        (await db.get(AgentTask, prepared.schedule_id)).next_run_at = due
+        zone = resolve_tz(await db.get(Tenant, tenant))
+    with workspace.scope(grants=workspace_grants("owner") - {("agenttask", ActionType.UPDATE)}):
+        with pytest.raises(PermissionError, match="handoff_denied"):
+            await cursor_drill.transfer(prepared.sid)
+    with workspace.scope():
+        assert await cursor_drill.transfer(prepared.sid) == due
+    with pytest.raises(IntegrityError):
+        async with async_session_maker() as db, db.begin():
+            (await db.get(AgentTask, prepared.schedule_id)).is_active = True
+    with tenant_scope(workspace.tenants[1].id):
+        with pytest.raises(RuntimeError, match="active_subscription_required"):
+            await cursor_drill.admit(prepared.sid, due)
+    with tenant_scope(tenant):
+        first, second, old = await asyncio.gather(
+            cursor_drill.admit(prepared.sid, due), cursor_drill.admit(prepared.sid, due), tick_tenant(tenant, tz=zone)
+        )
+        assert old["enqueued"] == 0
+        (job_id,) = [value for value in (first, second) if value is not None]
+    with workspace.scope():
+        with pytest.raises(RuntimeError, match="drain_required"):
+            await cursor_drill.transfer(prepared.sid, reverse=True)
+    await _execute_claimed(await JobManager.claim_job(job_id))
+    async with async_session_maker() as db:
+        job = await db.get(Job, job_id)
+        assert job.status == "done" and job.result["status"] == "sent"
+        assert (await db.scalars(select(Job.id).filter_by(tenant_id=tenant))).one() == job_id
+        audit = (await db.scalars(select(ActionAuditEvent).filter_by(tenant_id=tenant, job_id=job_id))).one()
+        assert audit.actor_kind == "scheduler" and audit.resource_id == str(prepared.schedule_id)
+        advanced = next_run_at(module.PRESETS["day"], zone, after=job.run_at)
+    async with async_session_maker() as db, db.begin():
+        batch = await db.get(DigestSubscriptionBatch, job.result["batch_id"])
+        generation = batch.generation
+        batch.generation = "0" * 32
+    with workspace.scope():
+        with pytest.raises(CheckpointError):
+            await cursor_drill.transfer(prepared.sid, reverse=True)
+    async with async_session_maker() as db, db.begin():
+        (await db.get(DigestSubscriptionBatch, job.result["batch_id"])).generation = generation
+        update_due = text("UPDATE t12_drill.digest_subscriptions SET drill_due=:due WHERE id=:sid")
+        await db.execute(update_due, {"due": due, "sid": prepared.sid})
+    with workspace.scope():
+        with pytest.raises(RuntimeError, match="occurrence_mismatch"):
+            await cursor_drill.transfer(prepared.sid, reverse=True)
+    async with async_session_maker() as db, db.begin():
+        await db.execute(update_due, {"due": advanced, "sid": prepared.sid})
+    with workspace.scope():
+        assert await cursor_drill.transfer(prepared.sid, reverse=True) == advanced
+    with tenant_scope(tenant):
+        assert await cursor_drill.admit(prepared.sid, advanced) is None
+        assert (await tick_tenant(tenant, now=job.run_at, tz=zone))["enqueued"] == 0
+    async with async_session_maker() as db:
+        alias = await db.get(AgentTask, prepared.schedule_id)
+        assert alias.is_active and alias.next_run_at == advanced > due
+    assert (await execute(workspace, prepared))["status"] == "sent"
+    delivery.send.assert_awaited_once()
+    delivery.summary.assert_awaited_once()
+
+
+async def test_cursor_drill_refuses_uncertain_history(workspace, vk_sources, delivery, cursor_drill):
+    prepared = await prepare(workspace, vk_sources)
+    delivery.send.return_value = {"outcome": "uncertain"}
+    await execute(workspace, prepared)
+    with workspace.scope():
+        with pytest.raises(RuntimeError, match="unresolved_batch|drain_required"):
+            await cursor_drill.transfer(prepared.sid)
+    async with async_session_maker() as db:
+        alias = await db.get(AgentTask, prepared.schedule_id)
+        assert alias.is_active and alias.next_run_at is not None
+    delivery.send.assert_awaited_once()
+
+
+async def test_cursor_drill_requires_receipt_before_first_transfer(workspace, vk_sources, delivery, cursor_drill):
+    prepared = await prepare(workspace, vk_sources)
+    tenant = workspace.tenants[0].id
+    async with async_session_maker() as db, db.begin():
+        (await db.get(AgentTask, prepared.schedule_id)).next_run_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    with tenant_scope(tenant):
+        assert (await tick_tenant(tenant))["enqueued"] == 1
+    async with async_session_maker() as db:
+        job_id = (await db.scalars(select(Job.id).filter_by(agent_task_id=prepared.schedule_id))).one()
+        due = (await db.get(AgentTask, prepared.schedule_id)).next_run_at
+    await _execute_claimed(await JobManager.claim_job(job_id))
+    async with async_session_maker() as db, db.begin():
+        job = await db.get(Job, job_id)
+        assert job.status == "done"
+        original = job.result
+        job.result = {**original, "batch_id": -1}
+    with workspace.scope():
+        with pytest.raises(RuntimeError, match="receipt_mismatch"):
+            await cursor_drill.transfer(prepared.sid)
+    async with async_session_maker() as db, db.begin():
+        alias = await db.get(AgentTask, prepared.schedule_id)
+        assert alias.is_active and alias.next_run_at == due
+        (await db.get(Job, job_id)).result = original
+    with workspace.scope():
+        assert await cursor_drill.transfer(prepared.sid) == due
+        assert await cursor_drill.transfer(prepared.sid, reverse=True) == due
+    delivery.send.assert_awaited_once()
+
+
+@pytest.mark.parametrize("field,value", [("dry_run", True), ("trigger_config", {"threshold": 1})])
+async def test_cursor_drill_rejects_modified_preset(workspace, vk_sources, cursor_drill, field, value):
+    prepared = await prepare(workspace, vk_sources)
+    async with async_session_maker() as db, db.begin():
+        alias = await db.get(AgentTask, prepared.schedule_id)
+        setattr(alias, field, value)
+        due = alias.next_run_at
+    with workspace.scope():
+        with pytest.raises(RuntimeError, match="schedule_mismatch"):
+            await cursor_drill.transfer(prepared.sid)
+    async with async_session_maker() as db:
+        alias = await db.get(AgentTask, prepared.schedule_id)
+        assert alias.is_active and alias.next_run_at == due

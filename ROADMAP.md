@@ -35,6 +35,14 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 ### Priority P0
 
+- [P22-T85](docs/tasks/p22-t85.md) Final AgentTask retirement and coordinated cutover — **IN_PROGRESS** (56 schedules and bootstrap switched. API, digest, brief and source parity pending. Drain before switch or rollback, no uncertain replay or ID reuse with live claims) · Astra · Dot / AgentTask retirement 2026-12-14 12:45 MSK (`Sentinel_578510a59f648191bb49cec0eaae261a`) · `P0` · `C5`
+- [P22-T96](docs/tasks/p22-t96.md) Source isolation and independent lifetime — **IN_PROGRESS** · Astra · Dot / AgentTask retirement 2026-12-14 12:45 MSK (`Sentinel_578510a59f648191bb49cec0eaae261a`) · `P0` · `C5`
+- [P22-T97](docs/tasks/p22-t97.md) Independent maintenance identity and bounded dispatch — **TODO** · unassigned · `P0` · `C5`
+- [P22-T98](docs/tasks/p22-t98.md) Subscription schedules and signed morning briefs — **TODO** · unassigned · `P0` · `C5`
+- [P22-T99](docs/tasks/p22-t99.md) Native effects, launch and action history — **TODO** · unassigned · `P0` · `C5`
+- [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity — **TODO** · unassigned · `P0` · `C5`
+- [P22-T101](docs/tasks/p22-t101.md) Remove AgentTask storage and compatibility writers — **TODO** · unassigned · `P0` · `C5`
+
 
 ### Priority P1
 
@@ -43,7 +51,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 
 - [P22-T86](docs/tasks/p22-t86.md) Typed task kinds and source eligibility — **IN_PROGRESS** · Astra · Dot / task kinds and sources 2026-12-14 04:07 MSK · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
-- [P22-T87](docs/tasks/p22-t87.md) Provider-ready public web discovery (O-5 off by default) — **TODO** · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C3`
+- [P22-T87](docs/tasks/p22-t87.md) Provider-ready public web discovery (O-5 off by default) — **IN_PROGRESS** · Astra · Dot / provider-ready web discovery 2026-12-14 04:07 MSK · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C3`
 - [P22-T88](docs/tasks/p22-t88.md) Web research as a selectable task source — **TODO** (after T86, T87) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
 - [P22-T89](docs/tasks/p22-t89.md) Read-only messenger and mail history intake — **TODO** (after T86) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
 - [P22-T90](docs/tasks/p22-t90.md) Channel-aware correspondence timeline and task context — **TODO** (after T86, T89) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
@@ -52,9 +60,8 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 - [P2-T09](docs/tasks/p2-t09.md) production billing verification — **TODO** (gate: production activation/cutover; not claimable before it) · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) File workspace: residual slices S1 (lifecycle), S2 (typed actions), and S4 (measurement harness) delivered; remaining scope stays gated (S3 version freshness, P8-T34 byte authority, local-only execution with P18, activation, D21 mutations) — **TODO** (gate: owner activation / reviewed provider capability / consumer contract request; not claimable before it; S1/S2 delivered 2026-11-19, S4 delivered 2026-11-21, increment accepted 2026-11-03 `6433ae6a`/`48caea61`) · unassigned · — · [residual slices](docs/tasks/p12-t12.md#residual-slices-unblock-or-owner-prioritize-first) · [increment audit](docs/audit/p12/p12-t12-increment.md) · `P2` · `C5`
-- [P22-T85](docs/tasks/p22-t85.md) Retained schedule evidence and final AgentTask retirement — **TODO** (gate: independent outcomes or staged-item disposition) · unassigned · — · `P2` · `C4`
 
-- [P22-T91](docs/tasks/p22-t91.md) Built-in document operations on permitted inputs — **TODO** · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C3`
+- [P22-T91](docs/tasks/p22-t91.md) Built-in document operations on permitted inputs — **IN_PROGRESS** · Astra · Dot / task kinds and sources 2026-12-14 04:07 MSK (`Sentinel_cc10ed5ca4788191973681f0be1d513e`) · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C3`
 - [P22-T92](docs/tasks/p22-t92.md) Documents, Files and Knowledge task entry points — **TODO** (after T86, T91) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
 - [P22-T93](docs/tasks/p22-t93.md) Authorized work and calendar sources for task types — **TODO** (after T86) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
 - [P22-T94](docs/tasks/p22-t94.md) Remaining menu journeys: explicit ready and unavailable states — **TODO** (after T86) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C3`

@@ -41,6 +41,7 @@ from app.services.execution_plan_contracts import (
     ExecutionPlanError,
     binding_failure,
     parse_execution_plan,
+    parse_preview_plan,
 )
 from app.services.planner.canonical_tasks import task_service
 from app.services.social.connector_authorizations import AuthorizationUnavailable
@@ -645,9 +646,7 @@ async def _dynamic_sources(session, identity, social):
         select(Source, Platform.platform_type)
         .join(Platform)
         .where(
-            Source.tenant_id == identity[0],
-            Source.is_active.is_(True),
-            Source.owner_task_id.is_(None),
+            Source.available_for_task_binding(identity[0]),
             or_(Source.owner_user_id == identity[1], Source.owner_user_id.is_(None)),
             Platform.platform_type.in_(platforms),
             Platform.is_active.is_(True),
@@ -846,7 +845,7 @@ class ExecutionPlanService:
             and await task_service._can_edit(session, task, identity)
         ):
             raise PermissionError("task_update_denied")
-        plan = parse_execution_plan(raw_json)
+        plan, expanded = parse_preview_plan(raw_json)
         validate_authored_parameters(plan)
         rows = await _active_scenarios(session, identity, plan, validate_types=True)
         await _validate_resources(session, identity, plan)
@@ -867,6 +866,7 @@ class ExecutionPlanService:
         except ExecutionPlanError as error:
             reasons.append(str(error))
         return {
+            **({"execution_plan": plan.model_dump(mode="json", exclude_none=True)} if expanded else {}),
             "runnable": not reasons,
             "unavailable_reasons": reasons,
             "unavailable_operations": unavailable,
@@ -1046,6 +1046,8 @@ class ExecutionPlanService:
             stored is None
             or type(expected_revision) is not int
             or stored.revision != expected_revision
+            # Reversal keeps immutable revisions and receipts for history only.
+            or task.recurrence_source == "legacy_agent"
             or task.status in {"done", "cancelled"}
         ):
             raise ExecutionPlanError("plan_revision_unavailable")

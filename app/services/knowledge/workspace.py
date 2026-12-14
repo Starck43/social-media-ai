@@ -9,6 +9,7 @@ from app.core.tenant_context import current_tenant_id
 from app.models import DocumentRevision, KnowledgeDocument, KnowledgeSnippet, UnifiedMessage
 from app.models.managers.knowledge_manager import BOUNDARIES
 from app.services.knowledge.documents import STATUS_LABELS
+from app.services.task_contracts import agent_task_url
 from app.types import ActionType
 
 CONTEXT_TYPES = {"knowledge", "document", "communication", "followup", "case", "contact", "task", "scenario"}
@@ -260,7 +261,7 @@ async def _resolve_task_context(object_id: int, boundary: str) -> dict | None:
         "context_type": "task",
         "title": title,
         "source_ref": source_ref,
-        "href": f"/tasks/{task_id}",
+        "href": agent_task_url(task_id),
         "citation_anchor": citation_anchor,
         "data_boundary": task_boundary,
         "acl_scope": "agenttask.view",

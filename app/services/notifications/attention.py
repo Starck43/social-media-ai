@@ -37,7 +37,7 @@ DESTINATIONS = {
 
 
 def task_destination(task_id):
-    return f"/tasks/{task_id}" if positive_id(task_id) else DESTINATIONS["agenttask"]
+    return f"/web/tasks/legacy/agent/{task_id}" if positive_id(task_id) else DESTINATIONS["agenttask"]
 
 
 EVENT_LABELS = {

@@ -101,6 +101,13 @@ class TaskLaunchResult:
     job_status: Literal["pending", "running", "done", "failed", "unknown", "unavailable"]
 
 
+def agent_task_url(task_id: int) -> str:
+    """Keep schedule IDs out of the canonical card namespace."""
+    if type(task_id) is not int or task_id <= 0:
+        return "/web/tasks"
+    return f"/web/tasks/legacy/agent/{task_id}"
+
+
 def present_task_launch_result(result: TaskLaunchResult) -> dict[str, object]:
     """Project the stable legacy receipt without exposing ORM/provider fields."""
     if type(result.task_id) is not int or result.task_id <= 0:
@@ -117,7 +124,7 @@ def present_task_launch_result(result: TaskLaunchResult) -> dict[str, object]:
         "job_id": job_id,
         "status": status,
         "job_status": job_status,
-        "task_url": f"/tasks/{result.task_id}",
+        "task_url": agent_task_url(result.task_id),
     }
 
 

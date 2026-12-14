@@ -90,4 +90,6 @@ async def handle_social_brief(payload, *, load_task):
             )
     except PermissionError:
         return {"status": "skipped", "reason": "actor_or_source_access_revoked"}
+    if notification_id is None:
+        return {"status": "skipped", "reason": "schedule_changed"}
     return {"status": "queued", "notification_id": notification_id}

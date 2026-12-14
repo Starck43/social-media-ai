@@ -56,3 +56,17 @@ async def legacy_task_edit(request: Request, task_id: int = Path(gt=0, le=2_147_
 
     target = await legacy_task_link(request, AGENT_NAMESPACE, task_id, edit=True)
     return target if target is not None else RedirectResponse("/web/tasks", status_code=303)
+
+
+@router.get("/legacy/agent/{task_id}")
+async def legacy_agent_card(request: Request, task_id: int = Path(gt=0, le=2_147_483_647)):
+    """Resolve an AgentTask link at click time using the current actor's visibility."""
+    from app.services.planner.legacy_migration import AGENT_NAMESPACE
+
+    from .task_surface import legacy_task_link
+
+    target = await legacy_task_link(request, AGENT_NAMESPACE, task_id)
+    if target is None:
+        target = RedirectResponse("/web/tasks", status_code=303)
+    target.headers["Cache-Control"] = "private, no-store"
+    return target

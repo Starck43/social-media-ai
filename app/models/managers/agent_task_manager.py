@@ -161,7 +161,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
             return None
         tenant_id = current.tenant_id
         await JobManager.lock_source_admission(session, tenant_id)
-        return (
+        row = (
             await session.execute(
                 select(AgentTask)
                 .where(AgentTask.id == task_id, AgentTask.tenant_id == tenant_id)
@@ -169,6 +169,11 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                 .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
+        if row is not None:
+            from app.services.planner.legacy_migration import compatibility_writer
+
+            await compatibility_writer.require_agent_writer(session, row)
+        return row
 
     @require_permission("agenttask", ActionType.UPDATE)
     @with_db_session
@@ -382,12 +387,12 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                 .scalars()
                 .all()
             )
+        from app.services.planner.legacy_migration import compatibility_writer
+
         for task in matching:
             self._require_job_retention_permission(task.job_type)
-        from .job_manager import JobManager
-
+            await compatibility_writer.require_agent_writer(session, task)
         job_manager = JobManager()
-        from app.services.planner.legacy_migration import compatibility_writer
 
         for task in matching:
             await job_manager.delete_pending_for_task(session, tenant_id=task.tenant_id, task_id=task.id)
@@ -433,6 +438,26 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         if identity is None:
             raise ValueError("Scenario is unavailable in this workspace")
 
+    async def lock_source_target(self, session: "AsyncSession", task_id: int):
+        """Keep both kinds of source relation out of transferred identity aliases."""
+        from sqlalchemy import select
+
+        from app.tasks.maintenance import has_maintenance_schedules
+
+        from ..scheduling.agent_task import MaintenanceSchedule
+
+        if type(task_id) is not int or task_id <= 0:
+            raise ValueError("Invalid task ID")
+        task = await self._lock_task_for_mutation(session, task_id)
+        if task is not None and await has_maintenance_schedules(session):
+            if await session.scalar(
+                select(MaintenanceSchedule.legacy_id).where(
+                    MaintenanceSchedule.tenant_id == task.tenant_id, MaintenanceSchedule.legacy_id == task_id
+                )
+            ):
+                raise ValueError("A maintenance schedule cannot own or link sources")
+        return task
+
     async def _mutate_task_sources(
         self,
         task_id: int,
@@ -458,7 +483,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
         if not replace and not values:
             return 0
         async with self._get_owned_session(session) as db:
-            task = await self._lock_task_for_mutation(db, task_id)
+            task = await self.lock_source_target(db, task_id)
             if task is None:
                 return 0
             sources = (
@@ -1000,6 +1025,9 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                 row = (await session.execute(query.with_for_update(skip_locked=scheduled))).scalar_one_or_none()
                 if row is None:
                     return None
+                from app.services.planner.legacy_migration import compatibility_writer
+
+                await compatibility_writer.require_agent_writer(session, row)
                 if launch_request_key is not None and row.launch_key != launch_request_key:
                     raise ValueError("Launch receipt key does not match this task")
                 if launch_request_key is not None and row.launch_job_id is not None:
@@ -1466,8 +1494,6 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                 row.last_run_at = now
                 row.next_run_at = next_fire
                 await session.flush()
-                from app.services.planner.legacy_migration import compatibility_writer
-
                 await compatibility_writer.refresh_agent(session, row)
             if retry_transaction.busy_job is not None:
                 return _busy_admission_receipt(task_id, retry_transaction.busy_job)

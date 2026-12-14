@@ -9,10 +9,13 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
 from app.models import AgentTask, Job, Tenant
+from app.models.audit.action_audit_event import ActionAuditEvent
+from app.models.scheduling.agent_task import MaintenanceSchedule
 
 logger = logging.getLogger(__name__)
 DEFAULT_SUCCESS_HOURS = 24
@@ -42,7 +45,52 @@ def retention_cutoff(now: datetime, status: str, policy: tuple[int, int] | None)
     raise ValueError("Only terminal Job statuses have a retention cutoff")
 
 
-def _retention_delete_criteria(tenant_id: int, status: str, cutoff: datetime):
+def _empty_poll(tenant_id: int, now: datetime):
+    """Only exact, uneventful scheduler results qualify for shorter default history."""
+    outcomes = {
+        "documents.approvals.expire": {"expired": 0},
+        "calendar.sync": {"status": "skipped", "runs": []},
+        "comms.email.sync": {
+            "job": "comms.email.sync",
+            "tenant_id": tenant_id,
+            "connections_synced": 0,
+            "runs": [],
+            "errors": [],
+        },
+        "comms.outbox.dispatch": {
+            "job": "comms.outbox.dispatch",
+            "handled": 0,
+            "denied": 0,
+            "uncertain": 0,
+            "deferred": 0,
+        },
+        "planner.reminders.dispatch": {
+            "reminders": {"sent": 0, "deferred": 0, "skipped": 0},
+            "escalations": {"scheduled": 0, "already_escalated": 0},
+            "deliveries": {"sent": 0, "blocked": 0, "unknown": 0, "deferred": 0},
+        },
+    }
+    admissions = select(ActionAuditEvent.job_id).where(
+        ActionAuditEvent.tenant_id == tenant_id,
+        ActionAuditEvent.occurred_at >= now - timedelta(hours=DEFAULT_SUCCESS_HOURS),
+        ActionAuditEvent.action == "scheduling.task_admit",
+        ActionAuditEvent.actor_kind == "scheduler",
+        ActionAuditEvent.resource_kind == "agent_task",
+        ActionAuditEvent.outcome == "succeeded",
+    )
+    return and_(
+        Job.finished_at < now - timedelta(minutes=5),
+        Job.attempts == 1,
+        Job.error.is_(None),
+        Job.initiated_by_user_id.is_(None),
+        Job.task_run_id.is_(None),
+        Job.payload.cast(JSONB) == {},
+        Job.id.in_(admissions),
+        or_(*(and_(Job.job_type == kind, Job.result.cast(JSONB) == result) for kind, result in outcomes.items())),
+    )
+
+
+def _retention_delete_criteria(tenant_id: int, status: str, cutoff: datetime, *, has_cursors, default_now=None):
     """Shared safety predicates applied to both batch selection and DELETE."""
     from app.jobs.attempt_budget import ATTEMPT_BUDGET_STOP_PREFIX
     from app.jobs.recovery_policy import OPERATOR_CANCELLED_ERROR, OUTCOME_UNCONFIRMED_PREFIX
@@ -73,7 +121,23 @@ def _retention_delete_criteria(tenant_id: int, status: str, cutoff: datetime):
             *(~func.lower(func.coalesce(Job.error, "")).contains(code) for code in _REVIEW_CODES),
         ),
     )
-    return safe_error, safe_result, Job.tenant_id == tenant_id, Job.status == status, Job.finished_at < cutoff
+    expired = Job.finished_at < cutoff
+    if default_now is not None:
+        expired = or_(expired, _empty_poll(tenant_id, default_now))
+    # A weekly cursor still needs its previous receipt long after normal history expires.
+    referenced = (
+        select(MaintenanceSchedule.legacy_id)
+        .where(MaintenanceSchedule.tenant_id == tenant_id, MaintenanceSchedule.last_job_id == Job.id)
+        .exists()
+    )
+    return (
+        safe_error,
+        safe_result,
+        Job.tenant_id == tenant_id,
+        Job.status == status,
+        expired,
+        ~referenced if has_cursors else True,
+    )
 
 
 async def cleanup_terminal_job_history(
@@ -93,6 +157,11 @@ async def cleanup_terminal_job_history(
     if not is_bypass() and current_tenant_id() != tenant_id:
         raise RuntimeError("Job history cleanup cannot cross the active tenant scope")
     now = now or datetime.now(timezone.utc)
+    from app.core.database import async_session_maker
+    from app.tasks.maintenance import has_maintenance_schedules
+
+    async with async_session_maker() as db:
+        has_cursors = await has_maintenance_schedules(db)
     deleted_total = 0
     with tenant_scope(bypass=True) if tenant_id is None else tenant_scope(tenant_id):
         tenants = (
@@ -115,7 +184,13 @@ async def cleanup_terminal_job_history(
                 for status in ("done", "failed"):
                     cutoff = retention_cutoff(now, status, policy)
                     while True:
-                        criteria = _retention_delete_criteria(tenant.id, status, cutoff)
+                        criteria = _retention_delete_criteria(
+                            tenant.id,
+                            status,
+                            cutoff,
+                            has_cursors=has_cursors,
+                            default_now=now if status == "done" and policy is None else None,
+                        )
                         candidates = list(
                             await Job.objects.filter(
                                 *criteria,
@@ -134,6 +209,14 @@ async def cleanup_terminal_job_history(
                             break
                         if count == 0:
                             break
+                # Bound audit work independently of the shorter queue retention window.
+                if has_cursors:
+                    try:
+                        await ActionAuditEvent.objects.delete_expired(now=now, retired_schedules_only=True)
+                    except Exception as error:
+                        logger.warning(
+                            "scheduler_audit_retention_failed tenant_id=%s error=%s", tenant.id, type(error).__name__
+                        )
     return deleted_total
 
 

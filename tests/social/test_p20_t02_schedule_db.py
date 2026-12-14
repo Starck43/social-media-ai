@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from cryptography.fernet import Fernet
 from sqlalchemy import String, cast, delete, select, text
 
 from app.core.access_catalog import workspace_grants
@@ -55,7 +56,8 @@ def owner_scope(world, *, user_index=0):
 
 
 @pytest.fixture
-async def brief_world(personal_world):
+async def brief_world(personal_world, monkeypatch):
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     world = personal_world
     tenant_id = world.tenants[0].id
     try:
@@ -292,7 +294,11 @@ async def test_schedule_admission_notification_dedup_and_revoked_dispatch(brief_
             task_config_token=token,
             scheduled_for=occurrence,
         )
+    from scripts.inspect_legacy_tasks import inventory
+
     assert first_id == repeated_id
+    row = next(item for item in await inventory(tenant_id) if item["id"] == task.id)
+    assert row["brief_events"] == row["brief_unresolved_deliveries"] == 1
 
     async with async_session_maker() as session:
         event_count = await session.scalar(select(Notification.id).where(Notification.id == first_id).limit(1))
@@ -364,3 +370,241 @@ async def test_schedule_admission_notification_dedup_and_revoked_dispatch(brief_
             select(NotificationDelivery).where(NotificationDelivery.notification_id == second_id)
         )
         assert delivered.state == "sent" and delivered.sent_at is not None
+
+    row = next(item for item in await inventory(tenant_id) if item["id"] == task.id)
+    assert row["brief_events"] == 2 and row["brief_unresolved_deliveries"] == 0
+
+
+async def test_brief_handoff_during_preview_preserves_window_for_current_schedule(brief_world, monkeypatch):
+    from app.jobs.job_handlers.social_brief import handle_social_brief
+    from app.services.social import brief_schedule
+
+    tenant_id, user_id = brief_world.tenants[0].id, brief_world.users[0].id
+    before = datetime(2026, 1, 5, tzinfo=UTC)
+    monkeypatch.setattr(settings, "SECRET_KEY", "brief-handoff-test")
+    monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://brief.example.test")
+    prepare = brief_schedule.prepare_dispatch
+
+    async def configure(local_time, channel):
+        with owner_scope(brief_world):
+            return await configure_schedule(
+                tenant_id,
+                user_id,
+                local_time=local_time,
+                timezone_name="UTC",
+                channel=channel,
+                notify_confirmed=channel == "telegram",
+                now=before,
+            )
+
+    async def execute(task):
+        token = task.payload["signed_config"]
+        payload = {
+            **task.payload,
+            "agent_task_id": task.id,
+            "scheduled_for": task.next_run_at.isoformat(),
+            "occurrence_token": brief_schedule.occurrence_token(tenant_id, task.id, token, task.next_run_at),
+        }
+        with tenant_scope(tenant_id):
+            return await handle_social_brief(payload, load_task=lambda task_id: AgentTask.objects.get(id=task_id))
+
+    old = await configure("07:05", "telegram")
+
+    async def reconfigure(*args, **kwargs):
+        prepared = await prepare(*args, **kwargs)
+        await configure("07:15", "inbox")
+        return prepared
+
+    with monkeypatch.context() as patch:
+        patch.setattr(brief_schedule, "prepare_dispatch", reconfigure)
+        assert await execute(old) == {"status": "skipped", "reason": "schedule_changed"}
+
+    async with async_session_maker() as session:
+        current = await session.get(AgentTask, old.id)
+        assert current.payload != old.payload
+        assert await session.scalar(select(Notification.id).where(Notification.tenant_id == tenant_id)) is None
+        assert (
+            await session.scalar(select(NotificationDelivery.id).where(NotificationDelivery.tenant_id == tenant_id))
+            is None
+        )
+
+    result = await execute(current)
+    assert result["status"] == "queued" and await execute(current) == result
+    async with async_session_maker() as session:
+        event = await session.get(Notification, result["notification_id"])
+        assert brief_schedule.report_window_from_message(event, task=current, user_id=user_id)
+        assert brief_schedule.report_window_from_message(event, task=old, user_id=user_id) is None
+        assert (
+            await session.scalar(select(NotificationDelivery.id).where(NotificationDelivery.tenant_id == tenant_id))
+            is None
+        )
+
+
+@pytest.fixture
+async def brief_cursor(brief_world, monkeypatch):
+    from scripts import rehearse_brief_handoff
+    from scripts.rehearse_task_fence import _check_target
+
+    if settings.DB_SCHEMA != "t12_drill":
+        pytest.skip("private socket-only signed brief rehearsal")
+    monkeypatch.setattr(settings, "SECRET_KEY", "brief-cursor-test")
+    monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://brief.example.test")
+    async with async_session_maker() as db, db.begin():
+        await _check_target(db)
+        await db.execute(text("""
+            CREATE TABLE t12_drill.brief_cursor (
+                tenant_id integer NOT NULL,
+                task_id integer PRIMARY KEY REFERENCES t12_drill.agent_tasks(id),
+                token text NOT NULL,
+                original_due timestamptz NOT NULL,
+                due timestamptz NOT NULL,
+                job_id integer UNIQUE REFERENCES t12_drill.jobs(id),
+                CHECK ((job_id IS NULL AND due = original_due) OR (job_id IS NOT NULL AND due > original_due))
+            )
+        """))
+        await db.execute(text("""
+            CREATE FUNCTION t12_drill.fence_brief() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF TG_TABLE_NAME='agent_tasks' THEN
+                    IF EXISTS (SELECT 1 FROM t12_drill.brief_cursor WHERE task_id=OLD.id)
+                    THEN RAISE EXCEPTION 'brief identity fenced' USING ERRCODE='23514'; END IF;
+                ELSIF EXISTS (SELECT 1 FROM t12_drill.brief_cursor
+                              WHERE task_id=NEW.agent_task_id AND job_id IS DISTINCT FROM NEW.id)
+                THEN RAISE EXCEPTION 'brief admission fenced' USING ERRCODE='23514'; END IF;
+                RETURN NEW;
+            END $$
+        """))
+        await db.execute(text("""
+            CREATE TRIGGER brief_identity BEFORE UPDATE OF next_run_at, payload, cron_expr, job_type, is_active
+            ON t12_drill.agent_tasks FOR EACH ROW EXECUTE FUNCTION t12_drill.fence_brief()
+        """))
+        await db.execute(text("""
+            CREATE CONSTRAINT TRIGGER brief_admission AFTER INSERT ON t12_drill.jobs
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION t12_drill.fence_brief()
+        """))
+    try:
+        yield rehearse_brief_handoff
+    finally:
+        async with async_session_maker() as db, db.begin():
+            await _check_target(db)
+            await db.execute(text("DROP TRIGGER brief_admission ON t12_drill.jobs"))
+            await db.execute(text("DROP TRIGGER brief_identity ON t12_drill.agent_tasks"))
+            await db.execute(text("DROP FUNCTION t12_drill.fence_brief()"))
+            await db.execute(text("DROP TABLE t12_drill.brief_cursor"))
+
+
+@pytest.mark.parametrize("channel,ack", [("inbox", None), ("telegram", True), ("telegram", False)])
+async def test_brief_cursor_owns_one_signed_window(brief_world, brief_cursor, channel, ack, monkeypatch):
+    import asyncio
+
+    from sqlalchemy.exc import IntegrityError
+
+    from app.jobs.dispatcher import _execute_claimed
+    from app.models.managers.job_manager import JobManager
+    from app.services.notifications.inbox import PersonalInbox
+    from app.services.social.brief_schedule import next_occurrence, schedule_for_task
+    from app.tasks.runner import tick_tenant
+
+    world = brief_world
+    tenant, recipient = world.tenants[0].id, world.users[0].id
+    send = AsyncMock(return_value={"telegram": {"success": ack}})
+    monkeypatch.setattr(reminder_notifications, "_telegram_recipient", AsyncMock(return_value="verified-chat"))
+    monkeypatch.setattr(messenger_service, "send_notification", send)
+    with owner_scope(world):
+        task = await configure_schedule(
+            tenant,
+            recipient,
+            local_time="07:05",
+            timezone_name="Europe/Kirov",
+            days=3,
+            channel=channel,
+            notify_confirmed=channel == "telegram",
+            now=datetime.now(UTC) - timedelta(days=3),
+        )
+        due = task.next_run_at
+        schedule = schedule_for_task(task)
+    with owner_scope(world, user_index=1):
+        with pytest.raises(PermissionError):
+            await brief_cursor.transfer(task.id)
+    with owner_scope(world):
+        assert await brief_cursor.transfer(task.id) == due
+        assert await brief_cursor.transfer(task.id, reverse=True) == due
+        assert await brief_cursor.transfer(task.id) == due
+    with tenant_scope(world.tenants[1].id):
+        with pytest.raises(RuntimeError, match="active_brief_required"):
+            await brief_cursor.admit(task.id, due)
+    with tenant_scope(tenant):
+        with pytest.raises(IntegrityError):
+            async with async_session_maker() as db, db.begin():
+                (await db.get(AgentTask, task.id)).next_run_at = due
+        with pytest.raises(IntegrityError):
+            await JobManager().enqueue("social.brief", task.payload, agent_task_id=task.id)
+        first, second, old = await asyncio.gather(
+            brief_cursor.admit(task.id, due), brief_cursor.admit(task.id, due), tick_tenant(tenant)
+        )
+        assert old["enqueued"] == 0
+        (job_id,) = [value for value in (first, second) if value is not None]
+        assert (
+            await AgentTaskManager()._admit_task_run(
+                task.id, scheduled=True, now=datetime.now(UTC), expected_next_run_at=due, timezone_name="UTC"
+            )
+            is None
+        )
+    with owner_scope(world):
+        with pytest.raises(RuntimeError, match="drain_required"):
+            await brief_cursor.transfer(task.id, reverse=True)
+    await _execute_claimed(await JobManager.claim_job(job_id))
+    async with async_session_maker() as db:
+        job = await db.get(Job, job_id)
+        assert job.status == "done" and job.result["status"] == "queued"
+        assert job.payload["scheduled_for"] == due.isoformat()
+        event = (
+            await db.scalars(
+                select(Notification).filter_by(tenant_id=tenant, related_entity_type="social_morning_brief")
+            )
+        ).one()
+        assert event.id == job.result["notification_id"] and event.related_entity_id == task.id
+        assert (await db.scalars(select(Job.id).filter_by(agent_task_id=task.id))).one() == job_id
+    expected = next_occurrence(schedule, after=job.run_at)
+    with owner_scope(world):
+        destination = await PersonalInbox(world.users[0]).destination(event)
+        assert destination and "days=3" in destination
+        send.assert_not_awaited()
+        if channel == "telegram":
+            with pytest.raises(RuntimeError, match="delivery_unconfirmed"):
+                await brief_cursor.transfer(task.id, reverse=True)
+            now = datetime.now(UTC) + timedelta(minutes=1)
+            dispatched = await reminder_notifications.dispatch_pending(now=now)
+            assert dispatched["sent" if ack else "unknown"] == 1
+            if not ack:
+                with pytest.raises(RuntimeError, match="delivery_unconfirmed"):
+                    await brief_cursor.transfer(task.id, reverse=True)
+        if ack is not False:
+            assert await brief_cursor.transfer(task.id, reverse=True) == expected
+            assert await PersonalInbox(world.users[0]).destination(event) == destination
+            assert (await tick_tenant(tenant, now=job.run_at))["enqueued"] == 0
+        if channel == "telegram":
+            later = await reminder_notifications.dispatch_pending(now=now + timedelta(minutes=5))
+            assert later["sent"] == 0
+            send.assert_awaited_once()
+        else:
+            send.assert_not_awaited()
+    async with async_session_maker() as db:
+        alias = await db.get(AgentTask, task.id)
+        assert alias.is_active and alias.payload == task.payload
+        assert alias.next_run_at == (None if ack is False else expected)
+
+
+async def test_brief_cursor_refuses_drift_and_preserves_old_due(brief_world, brief_cursor):
+    with owner_scope(brief_world):
+        task = await configure_schedule(
+            brief_world.tenants[0].id, brief_world.users[0].id, local_time="07:05", timezone_name="UTC"
+        )
+        drift = task.next_run_at + timedelta(minutes=1)
+        async with async_session_maker() as db, db.begin():
+            (await db.get(AgentTask, task.id)).next_run_at = drift
+        with pytest.raises(RuntimeError, match="invalid_brief_due"):
+            await brief_cursor.transfer(task.id)
+        async with async_session_maker() as db:
+            assert (await db.get(AgentTask, task.id)).next_run_at == drift
+            assert not await db.scalar(text("SELECT count(*) FROM t12_drill.brief_cursor"))

@@ -105,3 +105,44 @@ def test_dynamic_scope_does_not_acquire_discovery_or_setup_only_handlers():
     assert all(cap.supports("social.collect", cap.kind, catalog.Direction.READ) for _, cap in social.values())
     assert not catalog.CAPABILITIES["telegram.bot.read"].task_ports
     assert not catalog.CAPABILITIES["external_task.transition.v1"].task_ports
+
+
+@pytest.mark.parametrize("selection", [{"mode": "api"}, {"mode": "user", "credential_id": 7}])
+def test_picker_vk_pin_is_a_lossless_compact_preview_input_not_a_publish_shortcut(selection):
+    from app.agent.tools import TOOL_REGISTRY
+    from app.integrations.task_resource_pins import VKCredentialPin, parse_credential_pin
+    from app.services.execution_plan_contracts import parse_preview_plan
+    from app.services.social.vk_access import parse_vk_selection
+    from app.services.task_source_eligibility import _binding_pin
+
+    pin = VKCredentialPin(parse_vk_selection(selection))
+    wire = _binding_pin(pin)
+    assert parse_credential_pin(wire) == pin
+    draft = json.dumps(
+        {
+            "social_plan": {
+                "platforms": ["vk"],
+                "source_scope": "selected",
+                "source_ids": [12],
+                "vk_access": wire["selection"],
+                "window": {"type": "rolling", "days": 7},
+                "trigger": {"type": "once"},
+            }
+        }
+    )
+    plan, expanded = parse_preview_plan(draft)
+    assert expanded and plan.bindings[0].selection().credential_pin == pin
+    assert parse_execution_plan(plan.model_dump_json()) == plan
+    with pytest.raises(ExecutionPlanError):
+        parse_execution_plan(draft)
+    assert "work_task_sources" in TOOL_REGISTRY["work_task_preview"].parameters["properties"]["plan"]["description"]
+    assert "social_plan" in TOOL_REGISTRY["work_task_preview"].description
+    assert "expected_revision" in TOOL_REGISTRY["work_task_run"].parameters["properties"]
+
+
+def test_picker_telegram_grant_retains_its_authorization_revision():
+    from app.integrations.task_resource_pins import TelegramGrantPin, parse_credential_pin
+    from app.services.task_source_eligibility import _binding_pin
+
+    pin = TelegramGrantPin(51, 9)
+    assert parse_credential_pin(_binding_pin(pin)) == pin

@@ -37,6 +37,13 @@ from app.types import ActionType, SourceType
 MAX_CHOICES = 100
 
 
+def _binding_pin(pin: VKCredentialPin | TelegramGrantPin) -> dict:
+    """The compact VK preview rejects even a null credential_id in service mode."""
+    if isinstance(pin, VKCredentialPin):
+        return {"kind": pin.kind.value, "selection": pin.selection.to_dict()}
+    return asdict(pin)
+
+
 async def social_sources(session, identity, ids=None, *, limit=None):
     catalog = dynamic_social_capabilities()
     providers = {entry.platform_type: (provider, key, entry) for provider, (key, entry) in catalog.items()}
@@ -44,9 +51,7 @@ async def social_sources(session, identity, ids=None, *, limit=None):
         select(Source, Platform.platform_type)
         .join(Platform)
         .where(
-            Source.tenant_id == identity[0],
-            Source.is_active.is_(True),
-            Source.owner_task_id.is_(None),
+            Source.available_for_task_binding(identity[0]),
             or_(Source.owner_user_id == identity[1], Source.owner_user_id.is_(None)),
             Platform.is_active.is_(True),
             Platform.platform_type.in_(providers),
@@ -100,7 +105,7 @@ async def social_sources(session, identity, ids=None, *, limit=None):
                         "name": source.name,
                         "platform": provider,
                         "capability": capability,
-                        "pin": asdict(pin),
+                        "pin": _binding_pin(pin),
                     }
                 )
                 break

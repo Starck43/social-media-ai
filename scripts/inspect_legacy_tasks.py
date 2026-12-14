@@ -4,11 +4,22 @@ import argparse
 import asyncio
 import json
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, null, select, text
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
-from app.models import AgentAction, AgentTask, DigestRun, DigestSubscription, Job, Source, Tenant
+from app.models import (
+    AgentAction,
+    AgentTask,
+    DigestRun,
+    DigestSubscription,
+    Job,
+    Notification,
+    NotificationDelivery,
+    Source,
+    Tenant,
+)
 from app.models.planner import LegacyTaskId
 from app.models.scheduling.agent_task import MaintenanceSchedule, agent_task_sources
 from app.services.planner.legacy_migration import AGENT_NAMESPACE
@@ -22,8 +33,28 @@ def _references(column):
 
 
 async def inventory(tenant_id):
+    from app.tasks.maintenance import has_maintenance_schedules
+
     if type(tenant_id) is not int or tenant_id <= 0:
         raise ValueError("invalid workspace")
+    # Brief links use a polymorphic ID with no FK. Include inbox-only events
+    # and keep unsettled external attempts separate from terminal history.
+    briefs = (
+        select(
+            Notification.related_entity_id.label("schedule_id"),
+            func.count(Notification.id.distinct()).label("events"),
+            func.count(NotificationDelivery.id)
+            .filter(NotificationDelivery.state.in_(("pending", "sending", "unknown")))
+            .label("unresolved"),
+        )
+        .outerjoin(
+            NotificationDelivery,
+            (NotificationDelivery.notification_id == Notification.id) & (NotificationDelivery.tenant_id == tenant_id),
+        )
+        .where(Notification.tenant_id == tenant_id, Notification.related_entity_type == "social_morning_brief")
+        .group_by(Notification.related_entity_id)
+        .subquery()
+    )
     query = (
         select(
             AgentTask.id,
@@ -31,6 +62,19 @@ async def inventory(tenant_id):
             AgentTask.name.in_(tuple(DEFAULT_TASKS | RETIRED_SOURCE_DEFAULTS)).label("bootstrap_name"),
             AgentTask.last_run_at.is_not(None).label("has_run"),
             AgentTask.agent_scenario_id.is_not(None).label("has_scenario"),
+            AgentTask.trigger_type.is_not(None).label("has_trigger"),
+            func.coalesce(AgentTask.trigger_config.cast(JSONB).not_in([JSONB.NULL, {}]), False).label(
+                "has_trigger_config"
+            ),
+            AgentTask.action_type.is_not(None).label("has_action"),
+            AgentTask.rate_limit_per_hour.is_not(None).label("has_rate_limit"),
+            AgentTask.cooldown_seconds.is_not(None).label("has_cooldown"),
+            AgentTask.dry_run,
+            (
+                AgentTask.launch_key.is_not(None)
+                | AgentTask.launch_fingerprint.is_not(None)
+                | AgentTask.launch_job_id.is_not(None)
+            ).label("has_launch_identity"),
             LegacyTaskId.resolution,
             _references(agent_task_sources.c.agent_task_id).label("source_links"),
             _references(Source.owner_task_id).label("owned_sources"),
@@ -38,7 +82,10 @@ async def inventory(tenant_id):
             _references(AgentAction.agent_task_id).label("actions"),
             _references(DigestRun.agent_task_id).label("digest_runs"),
             _references(DigestSubscription.schedule_id).label("subscriptions"),
+            func.coalesce(briefs.c.events, 0).label("brief_events"),
+            func.coalesce(briefs.c.unresolved, 0).label("brief_unresolved_deliveries"),
         )
+        .outerjoin(briefs, briefs.c.schedule_id == AgentTask.id)
         .outerjoin(
             LegacyTaskId,
             (LegacyTaskId.tenant_id == AgentTask.tenant_id)
@@ -50,7 +97,10 @@ async def inventory(tenant_id):
     )
     async with async_session_maker() as db, db.begin():
         await db.execute(text("SET TRANSACTION READ ONLY"))
-        rows = (await db.execute(query)).mappings()
+        # The maintenance alias is a logical dependency without an FK.
+        # Older schemas must remain inspectable without asserting a zero count.
+        cursors = _references(MaintenanceSchedule.legacy_id) if await has_maintenance_schedules(db) else null()
+        rows = (await db.execute(query.add_columns(cursors.label("maintenance_cursors")))).mappings()
         return [dict(row) for row in rows]
 
 
@@ -72,17 +122,33 @@ def _decision(state):
     return "review_transfer"
 
 
+def _receipt(workspace, cursor, job):
+    """Report the last scheduler admission separately from authority and handler effects."""
+    from app.tasks.cron import next_run_at, resolve_tz
+    from app.tasks.maintenance import awaiting_first_run
+
+    if awaiting_first_run(cursor):
+        return "awaiting_first_run"
+    if job is None or job.run_at != cursor.last_run_at:
+        return "receipt_mismatch"
+    expected = next_run_at(DEFAULT_TASKS[cursor.name][0], resolve_tz(workspace), after=cursor.last_run_at)
+    if cursor.next_run_at != expected:
+        return "occurrence_mismatch"
+    return job.status if job.status in ("pending", "running", "done", "failed") else "receipt_mismatch"
+
+
 async def schedule_review(tenant_id):
     """Report only allowlisted defaults. This snapshot cannot authorize a handoff."""
     from app.tasks.maintenance import SYSTEM_NAMES, check_guards
-    from scripts.transfer_system_schedule import inspect_schedule
+    from scripts.transfer_system_schedule import _snapshot
 
     if type(tenant_id) is not int or tenant_id <= 0 or is_bypass() or current_tenant_id() != tenant_id:
         raise ValueError("invalid scope")
     async with async_session_maker() as db, db.begin():
         await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
         await check_guards(db)
-        if not await db.scalar(select(Tenant.is_active).where(Tenant.id == tenant_id)):
+        workspace = await db.get(Tenant, tenant_id)
+        if workspace is None or not workspace.is_active:
             raise ValueError("workspace missing or inactive")
         defaults = SYSTEM_NAMES.union(RETIRED_SOURCE_DEFAULTS)
         tasks = dict(
@@ -101,11 +167,13 @@ async def schedule_review(tenant_id):
             raise ValueError("unmatched maintenance cursor")
         schedules = []
         for name, task in tasks.items():
-            state = await inspect_schedule(db, tenant_id, task)
+            state, _, cursor, job = await _snapshot(db, tenant_id, task)
+            receipt = _receipt(workspace, cursor, job) if cursor is not None else None
             schedules.append(
                 {
                     "name": name,
                     "decision": _decision(state),
+                    "receipt": receipt,
                     **{
                         key: state[key]
                         for key in (

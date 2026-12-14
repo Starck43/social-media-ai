@@ -93,7 +93,7 @@ SCENARIO_SECTION = """\
 7. Вызови `scenario_create`, `scenario_clone` или `scenario_update` — подтверждение придёт кнопкой. Не проси «да» словами.
 
 Группировка для отчётов задаётся в задаче: `group_by` и `time_breakdown`.
-Чтобы сценарий начал выполняться по расписанию или на источниках, нужна задача (`work_task_create` + `work_task_publish`).
+Для сценария нужна карточка с опубликованным планом. Расписание включается отдельно через `work_task_schedule`.
 """
 
 
@@ -115,20 +115,29 @@ cron-заданиям планировщика (`my-collection` и т.п.) и н
    - цель / что именно нужно получить;
    - источники (`sources_list`, при необходимости поиск новых через `sources_search` +
      `source_add` только с подтверждением);
-   - режим обработки: обязательно проверь `scenario_match(goal=..., task_type=...)` и `scenario_list` — если есть подходящий сценарий, предложи его первым с пометкой `(рекомендую)` или предложи клонировать похожий с уточнениями (`scenario_clone`) либо создать новый, либо «Только собрать публикации» через `[[options: ...]]`;
+   - если нужен только сбор, пропусти выбор сценария. Для анализа проверь `scenario_match(goal=..., task_type=...)` и `scenario_list` — если есть подходящий сценарий, предложи его первым с пометкой `(рекомендую)` или предложи клонировать похожий с уточнениями (`scenario_clone`) либо создать новый, либо «Только собрать публикации» через `[[options: ...]]`;
    - окно данных (`since` с даты, `rolling` N дней или `fixed` с..по) и фильтры (`queries`);
    - разовый запуск или расписание.
-2. Создай карточку через `work_task_create` (получишь `id` и `version`).
-3. Собери канонический `ExecutionPlan` v1, проверь его через `work_task_preview`, затем
-   опубликуй через `work_task_publish(task_id, expected_version, plan)` и при необходимости
-   запусти через `work_task_run(task_id, request_key)`.
-   Структура `ExecutionPlan` v1:
-   - `version`: `1`
-   - `bindings`: `[{"name": "src_1", "capability": "vk.posts.read" | "telegram.messages.read", "resource_id": <id источника>}]`
-   - `steps`:
-     - сбор: `{"name": "collect", "operation": "social.collect", "bindings": ["src_1"], "parameters": {"window": {"type": "since", "start": "YYYY-MM-DD"} | {"type": "rolling", "days": 14} | {"type": "fixed", "start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}, "collection": {"content_types": ["posts"], "limit": 100, "queries": []}}}`
-     - анализ (опционально): `{"name": "analyze", "operation": "social.analyze", "inputs": {"posts": ["collect"]}, "scenario_id": <id сценария>}`
-   - `trigger`: `{"type": "once"}` или `{"type": "schedule", "cron": "<5 полей>", "timezone": "Europe/Moscow"}`
+2. Для новой задачи создай одну карточку через `work_task_create(task={"title": "..."})`.
+   Для существующей используй её id. При отказе проверь доступ и настройки этой карточки.
+   Не обходи отказ через `task_add` или `task_execute_once`.
+3. Для сбора из выбранных источников VK по `task_vk_connections` выбери доступное подключение
+   для нужных методов. Не проси выбирать технический режим и не подменяй уже выбранный аккаунт. Передай в `work_task_preview(task_id, plan)` короткий plan по образцу ниже.
+   Замени пример реальными ID, интервалом и местным временем владельца.
+   `{"social_plan":{"platforms":["vk"],"source_scope":"selected","source_ids":[42],"vk_access":{"mode":"api"},"collection":{"content_types":["posts"],"limit":100},"window":{"type":"rolling","days":7},"trigger":{"type":"schedule","cron":"0 9 * * *","timezone":"Europe/Kirov"}}}`
+   Для личного подключения укажи vk_access с mode=user и выбранным credential_id.
+   Для разового сбора укажи trigger={"type":"once"}. Для сбора без анализа опусти scenario_id.
+   Только для согласованного анализа добавь scenario_id в social_plan. Для других типов задач
+   проверяй полный ExecutionPlan v1 с bindings, steps и trigger через тот же предпросмотр.
+4. Проверь runnable и причины отказа. Для платного анализа запроси отдельное согласие на оплату
+   до установки pay_with_own_account=true и повтори проверку полного плана. При отказе остановись.
+   Сохрани полный execution_plan из короткого предпросмотра (либо проверенный полный план)
+   через `work_task_publish(task_id, expected_version=task_version, plan=...)`.
+   Сохранение не запускает сбор и само по себе не включает новое расписание.
+5. Если владелец подтвердил расписание, вызови `work_task_schedule` с enabled=true,
+   revision и expected_version=task_version из результата публикации. Проверь enabled и next_due_at.
+   Только по отдельному запросу на немедленный запуск вызови
+   `work_task_run(task_id, request_key, expected_revision=revision)` с проверенной версией плана.
    Также при незавершённой настройке формы можно сохранить черновик через `work_task_editor_draft`.
 
 ### Редактирование, управление и чтение результатов задачи

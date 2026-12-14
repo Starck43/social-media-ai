@@ -21,6 +21,7 @@ from app.services.planner.canonical_tasks import task_service
 from app.services.planner.contracts import TaskCreate, TaskUpdate
 from app.services.planner.legacy_migration import AGENT_NAMESPACE, PLANNER_NAMESPACE, compatibility_writer
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable, planner_service
+from app.services.task_contracts import agent_task_url
 from app.services.task_creation import persist_task_create
 from app.types import ActionType
 
@@ -131,7 +132,7 @@ async def _mapped_task_ids(session, namespace, legacy_ids):
 
 def _agent_card_href(task_id, mapped):
     canonical = mapped.get(task_id)
-    return f"/tasks/{canonical}" if canonical is not None else f"/tasks/{task_id}"
+    return f"/tasks/{canonical}" if canonical is not None else agent_task_url(task_id)
 
 
 async def _agent_page(session, start_utc, end_utc, after=None):
@@ -458,7 +459,7 @@ async def apply_result(agent_id, job_id, expected_version, *, operation, annotat
         note = annotation.strip()
         if not note:
             raise ValueError("annotation_required")
-        description = f"{task.description}\n\n{note}\n/tasks/{agent_id} (Job #{job_id})".strip()
+        description = f"{task.description}\n\n{note}\n{agent_task_url(agent_id)} (Job #{job_id})".strip()
         return await planner_service.update(
             task.id,
             TaskUpdate(expected_version=expected_version, scope="occurrence", description=description),

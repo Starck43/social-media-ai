@@ -1,4 +1,5 @@
 """Resolve personal credentials from durable job identity, not untrusted payload."""
+
 from app.core.personal_catalog_context import catalog_execution_scope, without_catalog_access
 
 # Scheduled memory/analysis jobs with no trusted payer must end as an
@@ -14,20 +15,35 @@ async def run_with_job_catalog(job, handler, payload):
         # Pure collection has no model side effect. Existing explicit payer is
         # resolved when available; absent consent may not guess a catalog.
         from app.models import TaskBillingPayer
-        consent = await TaskBillingPayer.objects.filter(
-            agent_task_id=job.agent_task_id, tenant_id=job.tenant_id
-        ).first() if job.agent_task_id is not None else None
+
+        consent = (
+            await TaskBillingPayer.objects.filter(agent_task_id=job.agent_task_id, tenant_id=job.tenant_id).first()
+            if job.agent_task_id is not None
+            else None
+        )
         if consent is None and job.initiated_by_user_id is None:
             with without_catalog_access():
                 return await handler(payload)
+    schedule_id = job.agent_task_id
+    if (
+        schedule_id is None
+        and job.job_type in {"learn", "reflect"}
+        and job.initiated_by_user_id is None
+        and getattr(job, "id", None) is not None
+    ):
+        from app.tasks.maintenance import memory_schedule_id
+
+        schedule_id = await memory_schedule_id(job)
     try:
-        if job.agent_task_id is not None:
+        if schedule_id is not None:
             from app.services.billing.payer import resolve_scheduled_task_payer
-            account = await resolve_scheduled_task_payer(task_id=job.agent_task_id, tenant_id=job.tenant_id)
+
+            account = await resolve_scheduled_task_payer(task_id=schedule_id, tenant_id=job.tenant_id)
             owner_id = account.user_id
         else:
             from app.models import User
             from app.models.managers.tenant_manager import tenant_users
+
             owner_id = job.initiated_by_user_id
             user = await User.objects.get(id=owner_id, is_active=True) if owner_id is not None else None
             members = await tenant_users.web_memberships(owner_id) if user else []
@@ -41,7 +57,7 @@ async def run_with_job_catalog(job, handler, payload):
         # returns None under personal billing). An explicitly stored
         # initiator is never overridden, and digest is never rescued here.
         owner_id = None
-        if job.agent_task_id is not None and job.initiated_by_user_id is None:
+        if schedule_id is not None and job.initiated_by_user_id is None:
             try:
                 from app.services.billing.payer import resolve_scheduled_workspace_owner
 

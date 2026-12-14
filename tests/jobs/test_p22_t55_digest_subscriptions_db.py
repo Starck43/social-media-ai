@@ -452,9 +452,10 @@ async def test_missing_targets_records_failure_without_advancing_watermark(works
         assert run.status == "failed" and run.error == sub.last_error
 
 
+@pytest.mark.parametrize("rotate_back", [False, True])
 @pytest.mark.parametrize("handoff", ["before_send", "after_send"])
 async def test_schedule_handoff_resumes_frozen_batch_and_rollback(
-    workspace, vk_sources, delivery, monkeypatch, handoff
+    workspace, vk_sources, delivery, monkeypatch, handoff, rotate_back
 ):
     from app.services.digest import job_delivery
 
@@ -483,13 +484,18 @@ async def test_schedule_handoff_resumes_frozen_batch_and_rollback(
             sub.schedule_id = target.id
             return target.id
 
+    async def rotate():
+        await move_schedule()
+        if rotate_back:
+            await move_schedule(prepared.schedule_id)
+
     async def intercept(run_id, generation, alive):
         snapshots.append((run_id, generation))
         if len(snapshots) == 1 and handoff == "before_send":
-            await move_schedule()
+            await rotate()
         result = await publish(run_id, generation, alive)
         if len(snapshots) == 1 and handoff == "after_send":
-            await move_schedule()
+            await rotate()
         return result
 
     monkeypatch.setattr(job_delivery, "publish_checkpoint", intercept)
@@ -497,13 +503,14 @@ async def test_schedule_handoff_resumes_frozen_batch_and_rollback(
     assert delivery.send.await_count == int(handoff == "after_send")
     async with async_session_maker() as session:
         sub = await session.get(DigestSubscription, prepared.sid)
-        assert sub.schedule_id != prepared.schedule_id
+        assert (sub.schedule_id == prepared.schedule_id) is rotate_back
         assert sub.last_sent_at is None and sub.last_error is None
         successor = SimpleNamespace(schedule_id=sub.schedule_id)
 
     assert (await execute(workspace, successor))["status"] == "sent"
     assert len(snapshots) == 2 and snapshots[0] == snapshots[1]
-    await move_schedule(prepared.schedule_id)
+    if not rotate_back:
+        await move_schedule(prepared.schedule_id)
     assert (await execute(workspace, prepared))["status"] == "sent"
     assert len(snapshots) == 2
     delivery.send.assert_awaited_once()

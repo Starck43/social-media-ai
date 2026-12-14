@@ -83,8 +83,10 @@ function chatApp() {
                     const savedTab = sessionStorage.getItem('chat.workspace.tab');
                     if (['context', 'decisions', 'runs', 'materials'].includes(savedTab)) this.workspaceTab = savedTab;
                 } catch (_) { /* Storage may be unavailable in private sessions. */ }
+                // A direct ?embedded=1 URL has no panel toggle either. Keep the
+                // standalone preference intact and the transcript unobstructed.
+                if (this.isEmbedded) this.panelOpen = false;
                 if (window.parent !== window) {
-                    this.panelOpen = false;
                     const acceptPrompt = (promptText) => {
                         if (typeof promptText !== 'string' || !promptText.trim()) return;
                         if (this.conversation?.kind !== 'task' || this.pending || this.awaitingConfirmation) return;

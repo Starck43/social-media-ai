@@ -1,29 +1,230 @@
 {% extends "web/base.html" %}
+{% from "web/_macros.html" import popover_select %}
+
+{% set _can_view_sources = can_view_sources | default(true) %}
+{% set _can_create_task = can_create_task | default(perms.can('plannertask', 'create') if (perms is defined and perms) else false) %}
+{% set _can_view_tasks = can_view_tasks | default(perms.can('plannertask', 'view') if (perms is defined and perms) else false) %}
+{% set _can_view_scenarios = can_view_scenarios | default(perms.can('agentscenario', 'view') if (perms is defined and perms) else false) %}
+{% set _can_create_scenario = can_create_scenario | default(perms.can('agentscenario', 'create') if (perms is defined and perms) else false) %}
+{% set _can_open_chat = can_open_chat | default(perms.can_open_chat if (perms is defined and perms and perms.can_open_chat is defined) else false) %}
+{% set _tasks_by_case = linked_tasks_by_case | default({}) %}
+{% set _docs_by_case = linked_documents_by_case | default({}) %}
+{% set _tasks_access = tasks_access_state | default('available' if _can_view_tasks else 'denied') %}
+{% set _scenario_choices = scenario_choices | default([]) %}
+{% set _capabilities = capability_states | default([]) %}
 
 {% block title %}Закупки и сравнение предложений — AI Assistant{% endblock %}
-{% block page_heading %}Сравнение предложений{% endblock %}
-
+{% block page_heading %}Закупки и предложения{% endblock %}
 {% block page_actions %}
 <a href="/web/documents" class="ui-control">← К документам</a>
+{% if _can_view_tasks %}<a href="/web/tasks" class="ui-control">Задачи</a>{% endif %}
+{% if _can_view_scenarios %}<a href="/web/scenarios" class="ui-control">Сценарии</a>{% endif %}
 <a href="/web/settings?tab=connections" class="ui-control">Подключения</a>
 {% endblock %}
-
 {% block right_panel %}
 <div class="space-y-3 text-sm">
-    <h2 class="font-semibold">О записях</h2>
+    <h2 class="font-semibold">О записях закупок</h2>
     <p class="text-xs ui-muted">
-        Здесь показаны доступные сохранённые записи о предложениях. Проверяйте исходные данные перед принятием решения.
+        Здесь показаны авторизованные сохранённые записи о предложениях. Из каждой записи можно открыть
+        инспектор источника, создать каноническую задачу (с опциональным сценарием) и перейти к связанным результатам.
     </p>
     <p class="text-xs ui-muted">
-        Наличие записи не означает, что сравнение или согласование выполнено.
+        Наличие записи не означает, что табличное сравнение или версионное согласование уже выполнено.
     </p>
 </div>
     {% include "web/_evidence_details.html" %}
 {% endblock %}
-
 {% block content %}
-<div class="space-y-6" data-p12-cases="cases-comparison">
-    {% include "web/_evidence_rows.html" %}
+<div class="space-y-6" data-p12-cases="cases-comparison"
+     data-object-context
+     data-context-type="page"
+     data-context-id="cases"
+     data-context-title="Закупки и предложения">
+    <script type="application/json" data-dock-context-data>{{ {
+        "context_type": "page",
+        "context_id": "cases",
+        "title": "Закупки и предложения",
+        "boundary": boundary,
+        "summary": "Авторизованные записи по закупкам (" ~ (evidence_rows | length) ~ "), связанные задачи и переходы к результатам."
+    } | tojson }}</script>
+
+    <form method="get" class="ui-card space-y-3">
+        <label for="evidence-boundary-trigger" class="block text-sm font-medium">Какие записи показать</label>
+        <div class="flex flex-wrap items-end gap-3">
+            <div class="min-w-0 w-full sm:w-80">
+                {{ popover_select('boundary', 'evidence-boundary', [
+                    ('cloud', 'Облачные', ''),
+                    ('company', 'Корпоративные и облачные', ''),
+                    ('local_only', 'Все доступные, включая локальные', '')
+                ], current=boundary, allow_empty=false, label='Какие записи показать') }}
+            </div>
+            <button type="submit" class="ui-control">Показать</button>
+        </div>
+        <p class="text-xs ui-muted">Доступные записи зависят от ваших прав. Выбор фильтра не меняет место обработки данных.</p>
+    </form>
+
+    <div class="space-y-4" data-evidence-catalog>
+        {% for row in evidence_rows %}
+        {% set case_tasks = _tasks_by_case.get(row.id, []) %}
+        {% set case_docs = _docs_by_case.get(row.id, []) %}
+        <article id="case-{{ row.id }}" class="ui-card space-y-3" data-case-id="{{ row.id }}" aria-labelledby="evidence-{{ row.context_type }}-{{ row.context_id }}">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                    <h2 id="evidence-{{ row.context_type }}-{{ row.context_id }}" class="text-sm font-semibold">{{ row.title }}</h2>
+                    <p class="text-xs ui-muted font-mono">{{ row.source_ref }} · {{ row.data_boundary }} · {{ row.acl_scope }}</p>
+                </div>
+                <span class="rounded border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[11px] font-mono ui-muted">
+                    #case-{{ row.id }}
+                </span>
+            </div>
+
+            <blockquote class="rounded border border-slate-200 dark:border-slate-800 p-3 text-sm">{{ row.excerpt }}</blockquote>
+            <p class="text-xs ui-muted font-mono">{{ row.citation_anchor }} · {{ row.revision_hash }}</p>
+            {% if row.extraction_limit_note %}<p class="text-xs ui-muted">{{ row.extraction_limit_note }}</p>{% endif %}
+
+            <div class="flex flex-wrap items-center gap-2 pt-1" data-case-actions="{{ row.id }}">
+                <button type="button" class="ui-control text-xs" data-evidence-trigger
+                    data-evidence-title="{{ row.title }}" data-evidence-ref="{{ row.source_ref }}"
+                    data-evidence-hash="{{ row.revision_hash }}" data-evidence-anchor="{{ row.citation_anchor }}"
+                    data-evidence-boundary="{{ row.data_boundary }}"
+                    data-evidence-context-type="{{ row.context_type }}" data-evidence-context-id="{{ row.context_id }}"
+                    data-context-type="{{ row.context_type }}" data-context-id="{{ row.context_id }}">Источник записи</button>
+
+                {% if _can_open_chat and row.data_boundary == 'cloud' %}
+                <a href="{{ row.chat_url }}" class="ui-control text-xs" data-evidence-chat-link>Обсудить в чате</a>
+                {% elif row.data_boundary != 'cloud' %}
+                <span class="text-xs ui-muted" data-case-chat-unavailable="boundary">
+                    Облачный чат недоступен для режима «{{ row.data_boundary }}» — используйте локальную задачу или инспектор источника.
+                </span>
+                {% else %}
+                <span class="text-xs ui-muted" data-case-chat-unavailable="permission">
+                    Чат недоступен: требуется роль владельца активного пространства.
+                </span>
+                {% endif %}
+
+                {% if _can_create_task %}
+                <a href="/web/tasks/new?origin=case&amp;origin_id={{ row.id }}&amp;boundary={{ row.data_boundary }}"
+                   class="ui-control text-xs" data-case-create-task="{{ row.id }}">Создать задачу</a>
+                {% else %}
+                <span class="text-xs ui-muted" data-case-task-unavailable="permission">
+                    Создание задачи недоступно: требуется право создания задач.
+                </span>
+                {% endif %}
+
+                {% if _can_create_task and _can_view_scenarios %}
+                    {% if _can_create_scenario %}
+                    <a href="/web/scenarios/new" class="ui-control text-xs" data-case-customize-scenario="{{ row.id }}">Настроить сценарий</a>
+                    {% else %}
+                    <a href="/web/scenarios" class="ui-control text-xs" data-case-customize-scenario="{{ row.id }}">Выбрать сценарий</a>
+                    {% endif %}
+                {% endif %}
+            </div>
+
+            {% if _can_create_task and _scenario_choices %}
+            <form method="get" action="/web/tasks/new" class="flex flex-wrap items-end gap-2 pt-1" data-case-scenario-form="{{ row.id }}">
+                <input type="hidden" name="origin" value="case">
+                <input type="hidden" name="origin_id" value="{{ row.id }}">
+                <input type="hidden" name="boundary" value="{{ row.data_boundary }}">
+                <label class="text-xs ui-muted flex flex-col gap-1">
+                    <span>Или создать задачу со сценарием (опционально)</span>
+                    <select name="scenario_id" required class="ui-control text-xs">
+                        <option value="" disabled selected>Выберите сценарий…</option>
+                        {% for sc in _scenario_choices %}
+                        <option value="{{ sc.id }}">{{ sc.name }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+                <button type="submit" class="ui-control text-xs">Открыть задачу со сценарием</button>
+            </form>
+            {% endif %}
+
+            <section class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40 p-3 space-y-2" data-case-linked-outputs="{{ row.id }}">
+                <h3 class="text-xs font-semibold">Связанные задачи, результаты и документы</h3>
+                {% if _tasks_access == 'denied' %}
+                <p class="text-xs ui-muted" data-case-tasks-denied>
+                    Связанные задачи скрыты: у вашей роли нет права просмотра задач.
+                </p>
+                {% elif case_tasks %}
+                <ul class="space-y-1.5 text-xs">
+                    {% for task in case_tasks %}
+                    <li class="flex flex-wrap items-center justify-between gap-2" data-case-linked-task="{{ task.id }}">
+                        <span>
+                            <a href="{{ task.task_url }}" class="font-medium text-cyan-700 dark:text-cyan-400 hover:underline">{{ task.title }}</a>
+                            <span class="ui-muted">· {{ task.status_label }}</span>
+                        </span>
+                        <span class="flex flex-wrap items-center gap-2">
+                            {% if task.results_url %}
+                            <a href="{{ task.results_url }}" class="ui-control text-xs" data-case-result-link="{{ task.id }}">
+                                Результат{% if task.latest_run_label %} · {{ task.latest_run_label }}{% endif %} →
+                            </a>
+                            {% else %}
+                            <span class="ui-muted" data-case-no-run="{{ task.id }}">Запусков ещё нет</span>
+                            {% endif %}
+                        </span>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="text-xs ui-muted" data-case-tasks-empty>
+                    По этой записи пока нет связанных задач. Создайте каноническую задачу выше, чтобы зафиксировать шаг и получить ссылку на результат.
+                </p>
+                {% endif %}
+
+                {% if case_docs %}
+                <div class="pt-1 border-t border-slate-200 dark:border-slate-800 space-y-1">
+                    <p class="text-xs font-medium">Связанные документы</p>
+                    <ul class="space-y-1 text-xs">
+                        {% for doc in case_docs %}
+                        <li data-case-linked-doc="{{ doc.id }}">
+                            <a href="{{ doc.url }}" class="text-cyan-700 dark:text-cyan-400 hover:underline">{{ doc.title }}</a>
+                            {% if doc.document_type %}<span class="ui-muted">· {{ doc.document_type }}</span>{% endif %}
+                        </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+                {% endif %}
+            </section>
+        </article>
+        {% else %}
+        <section class="ui-card space-y-3" data-evidence-empty>
+            <h2 class="text-sm font-semibold">Нет доступных сохранённых записей по закупкам</h2>
+            {% if not _can_view_sources %}
+            <p class="text-xs ui-muted" data-case-sources-denied>
+                Записи закупок недоступны: у вашей роли нет права просмотра источников (collection.source.view).
+            </p>
+            {% else %}
+            <p class="text-xs ui-muted">
+                Нет записей, подходящих под выбранный фильтр границы данных, или у вас нет доступа к их источникам.
+            </p>
+            {% endif %}
+            <div class="flex flex-wrap gap-3" data-evidence-empty-actions>
+                <a href="/web/settings?tab=connections" class="ui-control inline-flex items-center">Подключить источник</a>
+                <a href="/web/sources" class="ui-control inline-flex items-center">Управление источниками</a>
+            </div>
+        </section>
+        {% endfor %}
+    </div>
+
+    <section class="ui-card space-y-3" data-cases-capability-matrix>
+        <h2 class="text-sm font-semibold">Статус возможностей раздела «Закупки»</h2>
+        <ul class="space-y-2 text-xs">
+            {% for cap in _capabilities %}
+            <li class="flex flex-col gap-0.5 border-b border-slate-200 dark:border-slate-800 pb-2 last:border-b-0 last:pb-0" data-case-capability="{{ cap.key }}" data-case-capability-status="{{ cap.status }}">
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="font-medium">{{ cap.label }}</span>
+                    <span class="rounded px-1.5 py-0.5 text-[11px] font-medium {% if cap.status == 'ready' %}bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200{% else %}bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200{% endif %}">
+                        {{ 'Доступно' if cap.status == 'ready' else 'Пока недоступно' }}
+                    </span>
+                </div>
+                <p class="ui-muted">{{ cap.detail }}</p>
+            </li>
+            {% else %}
+            <li class="text-xs ui-muted" data-case-capability="comparison_and_approval_workflow" data-case-capability-status="unavailable">
+                Автоматический расчёт сравнения предложений поставщиков и сохраняемое версионное согласование пока недоступны (зарегистрированный follow-up P22-T94-F2).
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
 
     <details class="ui-card">
         <summary class="cursor-pointer text-sm font-semibold">Подробнее о настройках подключений</summary>

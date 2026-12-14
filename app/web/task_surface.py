@@ -1609,7 +1609,11 @@ async def _render_create(
         if source_id not in selected:
             selected = [*selected, source_id]
     prefilled_scenario_id = None
-    if not context and scenario_id and any(key == scenario_id for key, _ in options["scenarios"]):
+    if (
+        (not context or context.get("kind") == "case")
+        and scenario_id
+        and any(key == scenario_id for key, _ in options["scenarios"])
+    ):
         scenario_task_type = (options.get("scenario_task_types") or {}).get(str(scenario_id), "social")
         values.update(
             scenario_id=scenario_id,

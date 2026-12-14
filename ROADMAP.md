@@ -43,7 +43,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 
 - [P22-T86](docs/tasks/p22-t86.md) Typed task kinds and source eligibility — **IN_PROGRESS** · Astra · Dot / task kinds and sources 2026-12-14 04:07 MSK · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
-- [P22-T87](docs/tasks/p22-t87.md) Provider-ready public web discovery (O-5 off by default) — **TODO** · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C3`
+- [P22-T87](docs/tasks/p22-t87.md) Provider-ready public web discovery (O-5 off by default) — **IN_PROGRESS** · Astra · Dot / provider-ready web discovery 2026-12-14 04:07 MSK · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C3`
 - [P22-T88](docs/tasks/p22-t88.md) Web research as a selectable task source — **TODO** (after T86, T87) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
 - [P22-T89](docs/tasks/p22-t89.md) Read-only messenger and mail history intake — **TODO** (after T86) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
 - [P22-T90](docs/tasks/p22-t90.md) Channel-aware correspondence timeline and task context — **TODO** (after T86, T89) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`

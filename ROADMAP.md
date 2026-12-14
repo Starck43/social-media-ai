@@ -50,8 +50,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P6-T01](docs/tasks/p6-t01.md) Deploy-gated retention rollout — **BLOCKED** · product-owner · — · `P1` · `C3`
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 
-- [P22-T86](docs/tasks/p22-t86.md) Typed task kinds and source eligibility — **IN_PROGRESS** · Astra · Dot / task kinds and sources 2026-12-14 04:07 MSK · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
-- [P22-T87](docs/tasks/p22-t87.md) Provider-ready public web discovery (O-5 off by default) — **IN_PROGRESS** · Astra · Dot / provider-ready web discovery 2026-12-14 04:07 MSK · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C3`
 - [P22-T88](docs/tasks/p22-t88.md) Web research as a selectable task source — **TODO** (after T86, T87) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
 - [P22-T89](docs/tasks/p22-t89.md) Read-only messenger and mail history intake — **TODO** (after T86) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
 - [P22-T90](docs/tasks/p22-t90.md) Channel-aware correspondence timeline and task context — **TODO** (after T86, T89) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P1` · `C4`
@@ -188,6 +186,8 @@ These are mentions, not queue priorities: resume an item by claiming a new
 row/card for it, and delete the mention once the caveat is closed or covered by
 an open row. Caveats already tracked by open rows (e.g. P18 gates via Q-19/Q-22,
 P12-T12 residual slices, P2-T09 production verification) are not duplicated here.
+
+- **P22-T86**: reconcile the two pre-existing operation-manifest parity failures at the next T07 parity change · [audit](docs/audit/p22/p22-t86.md).
 
 - **P22-T80** #610 verified authenticated entry points and revision history.
   Remaining smoke: successful shared-scenario/settings saves, list-drawer

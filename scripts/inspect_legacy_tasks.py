@@ -8,7 +8,17 @@ from sqlalchemy import func, select, text
 
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
-from app.models import AgentAction, AgentTask, DigestRun, DigestSubscription, Job, Source, Tenant
+from app.models import (
+    AgentAction,
+    AgentTask,
+    DigestRun,
+    DigestSubscription,
+    Job,
+    Notification,
+    NotificationDelivery,
+    Source,
+    Tenant,
+)
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.planner import LegacyTaskId
 from app.models.scheduling.agent_task import MaintenanceSchedule, agent_task_sources
@@ -25,6 +35,24 @@ def _references(column):
 async def inventory(tenant_id):
     if type(tenant_id) is not int or tenant_id <= 0:
         raise ValueError("invalid workspace")
+    # Brief links use a polymorphic ID with no FK. Include inbox-only events
+    # and keep unsettled external attempts separate from terminal history.
+    briefs = (
+        select(
+            Notification.related_entity_id.label("schedule_id"),
+            func.count(Notification.id.distinct()).label("events"),
+            func.count(NotificationDelivery.id)
+            .filter(NotificationDelivery.state.in_(("pending", "sending", "unknown")))
+            .label("unresolved"),
+        )
+        .outerjoin(
+            NotificationDelivery,
+            (NotificationDelivery.notification_id == Notification.id) & (NotificationDelivery.tenant_id == tenant_id),
+        )
+        .where(Notification.tenant_id == tenant_id, Notification.related_entity_type == "social_morning_brief")
+        .group_by(Notification.related_entity_id)
+        .subquery()
+    )
     query = (
         select(
             AgentTask.id,
@@ -39,7 +67,10 @@ async def inventory(tenant_id):
             _references(AgentAction.agent_task_id).label("actions"),
             _references(DigestRun.agent_task_id).label("digest_runs"),
             _references(DigestSubscription.schedule_id).label("subscriptions"),
+            func.coalesce(briefs.c.events, 0).label("brief_events"),
+            func.coalesce(briefs.c.unresolved, 0).label("brief_unresolved_deliveries"),
         )
+        .outerjoin(briefs, briefs.c.schedule_id == AgentTask.id)
         .outerjoin(
             LegacyTaskId,
             (LegacyTaskId.tenant_id == AgentTask.tenant_id)

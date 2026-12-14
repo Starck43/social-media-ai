@@ -536,12 +536,13 @@ async def publish_dispatch(
     task_id: int,
     task_config_token: str,
     scheduled_for: datetime,
-) -> int:
-    """Commit a generic inbox event and optional D18 delivery ledger row."""
+) -> int | None:
+    """Commit the event and delivery together, or skip a superseded preview."""
+    from sqlalchemy import select
     from sqlalchemy.dialects.postgresql import insert
 
     from app.core.database import async_session_maker
-    from app.models import NotificationDelivery, NotificationReceipt
+    from app.models import AgentTask, NotificationDelivery, NotificationReceipt
     from app.types import NotificationType
 
     prepared = await prepare_dispatch(
@@ -552,6 +553,20 @@ async def publish_dispatch(
     )
     instant = datetime.now(UTC)
     async with async_session_maker() as session:
+        # Preview can overlap a schedule edit. Serialize the final check with
+        # configuration until the per-recipient window reservation commits.
+        task = await session.scalar(
+            select(AgentTask)
+            .where(
+                AgentTask.tenant_id == schedule.tenant_id,
+                AgentTask.id == task_id,
+                AgentTask.is_active.is_(True),
+                AgentTask.job_type == "social.brief",
+            )
+            .with_for_update(read=True)
+        )
+        if task is None or schedule_for_task(task) != schedule or task.payload["signed_config"] != task_config_token:
+            return None
         event = await NotificationReceipt.objects.publish(
             session=session,
             recipient_user_ids=[schedule.user_id],

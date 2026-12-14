@@ -247,6 +247,8 @@ def test_standalone_panel_space_and_paged_source_selection():
         assert page.locator(".shell-content").bounding_box()["width"] > 1500
         assert panel.evaluate("el => el.scrollHeight === el.clientHeight")
         expect(panel).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+        grid = page.locator(".task-workspace-grid")
+        expect(grid).to_have_css("border-top-width", "1px")
         expect(page.locator("[data-member-picker] button")).to_be_disabled()
         expect(page.locator("[data-hub-agent-frame]")).to_have_count(0)
         save = panel.locator("[data-methodology-save-btn]")
@@ -267,6 +269,12 @@ def test_standalone_panel_space_and_paged_source_selection():
         expect(rows).to_contain_text("Источник 30")
         page.locator("[data-type-close]").first.click()
         assert page.locator("#task-edit").evaluate("el => new FormData(el).getAll('source_ids')") == ["20"]
+        # The horizontal divider belongs to the workspace grid, not the open
+        # panel: it must survive removal of the open-sidebar state. (The
+        # harness loads the sidebar script twice, so toggle-close is not
+        # exercised here; the class removal is what showPanel(null) does.)
+        grid.evaluate("el => el.classList.remove('has-open-sidebar')")
+        expect(grid).to_have_css("border-top-width", "1px")
         page.set_viewport_size({"width": 820, "height": 800})
         page.locator("[data-type-toggle]").click()
         expect(page.locator("dialog:modal [data-type-sidebar]")).to_be_visible()

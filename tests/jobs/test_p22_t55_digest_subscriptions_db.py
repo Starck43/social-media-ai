@@ -666,3 +666,32 @@ async def test_cursor_drill_refuses_uncertain_history(workspace, vk_sources, del
         alias = await db.get(AgentTask, prepared.schedule_id)
         assert alias.is_active and alias.next_run_at is not None
     delivery.send.assert_awaited_once()
+
+
+async def test_cursor_drill_requires_receipt_before_first_transfer(workspace, vk_sources, delivery, cursor_drill):
+    prepared = await prepare(workspace, vk_sources)
+    tenant = workspace.tenants[0].id
+    async with async_session_maker() as db, db.begin():
+        (await db.get(AgentTask, prepared.schedule_id)).next_run_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    with tenant_scope(tenant):
+        assert (await tick_tenant(tenant))["enqueued"] == 1
+    async with async_session_maker() as db:
+        job_id = (await db.scalars(select(Job.id).filter_by(agent_task_id=prepared.schedule_id))).one()
+        due = (await db.get(AgentTask, prepared.schedule_id)).next_run_at
+    await _execute_claimed(await JobManager.claim_job(job_id))
+    async with async_session_maker() as db, db.begin():
+        job = await db.get(Job, job_id)
+        assert job.status == "done"
+        original = job.result
+        job.result = {**original, "batch_id": -1}
+    with workspace.scope():
+        with pytest.raises(RuntimeError, match="receipt_mismatch"):
+            await cursor_drill.transfer(prepared.sid)
+    async with async_session_maker() as db, db.begin():
+        alias = await db.get(AgentTask, prepared.schedule_id)
+        assert alias.is_active and alias.next_run_at == due
+        (await db.get(Job, job_id)).result = original
+    with workspace.scope():
+        assert await cursor_drill.transfer(prepared.sid) == due
+        assert await cursor_drill.transfer(prepared.sid, reverse=True) == due
+    delivery.send.assert_awaited_once()

@@ -6,6 +6,7 @@ from . import (  # noqa: F401
     actions,
     collect,
     communications,
+    document_merge,
     documents,
     llm,
     onec,

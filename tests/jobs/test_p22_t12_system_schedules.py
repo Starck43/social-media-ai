@@ -567,3 +567,39 @@ async def test_review_distinguishes_unseen_admitted_and_drifted_cursor(drill, wo
             cursor.next_run_at = expected
             cursor.last_run_at = None
         assert await evidence() == "receipt_mismatch"
+
+
+@pytest.mark.parametrize("name", ["weekly-reflect", "hourly-learn"])
+async def test_memory_catalog_requires_current_scheduler_receipt(drill, workspace, monkeypatch, name):
+    from app.core.personal_catalog_context import current_catalog_owner_id
+    from app.models.scheduling.agent_task import MaintenanceSchedule
+    from app.services.ai.catalog_execution import run_with_job_catalog
+    from app.tasks.maintenance import tick_maintenance
+
+    calls = []
+
+    async def handler(payload):
+        calls.append(current_catalog_owner_id())
+        return "ran"
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant, name)
+        await _move(tenant, task)
+        assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 1
+        async with async_session_maker() as db:
+            job_id = (await db.get(MaintenanceSchedule, task)).last_job_id
+        job = await JobManager().claim_job(job_id, now=NOW)
+        assert job.agent_task_id is None and job.initiated_by_user_id is None
+        skipped = {"status": "skipped", "reason": "task_payer_unavailable"}
+        monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", True)
+        assert await run_with_job_catalog(job, handler, {}) == skipped
+        monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", False)
+        with workspace.scope(1):
+            assert await run_with_job_catalog(job, handler, {}) == skipped
+        assert await run_with_job_catalog(job, handler, {}) == "ran"
+        async with async_session_maker() as db, db.begin():
+            cursor = await db.get(MaintenanceSchedule, task)
+            cursor.last_job_id = None
+        assert await run_with_job_catalog(job, handler, {"agent_task_id": task}) == skipped
+        assert calls == [workspace.user.id]

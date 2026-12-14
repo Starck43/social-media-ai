@@ -24,13 +24,13 @@ async def _delete_card(card):
     await task_deletion_service.confirm(card.id, scope="occurrence", confirmation=preview.confirmation)
 
 
-async def _lane(db, workspace, shared, **owner):
+async def _lane(db, workspace, shared, *, external_id="lane", **owner):
     source = Source(
         tenant_id=workspace.tenants[0].id,
         platform_id=(await db.get(Source, shared)).platform_id,
         name="Synthetic lane",
         source_type=SourceType.SEARCH,
-        external_id="lane",
+        external_id=external_id,
         params={},
         owner_user_id=workspace.user.id,
         is_active=True,

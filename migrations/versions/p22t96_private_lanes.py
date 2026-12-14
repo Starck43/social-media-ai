@@ -1,9 +1,10 @@
 """Keep a private lane private across the loss of its owner (expansion only)."""
 
 import sqlalchemy as sa
-from alembic import op
+from alembic import context, op
 
 from app.core.config import settings
+from migrations.bridges.p22t96_ownership import inventory, reviewed_private_ids
 
 revision = "p22t96_private_lanes"
 down_revision = "0175"
@@ -34,13 +35,30 @@ def upgrade():
     schema = settings.DB_SCHEMA
     s = op.get_bind().dialect.identifier_preparer.quote_schema(schema)
     op.execute(f"LOCK TABLE {s}.sources IN ACCESS EXCLUSIVE MODE NOWAIT")
-    op.add_column(
-        "sources", sa.Column("lane_private", sa.Boolean, nullable=False, server_default=sa.false()), schema=schema
-    )
+    # Re-check the reviewed evidence under a writer drain, not just a
+    # source lock. Do not wait on jobs or an in-flight collection.
+    op.execute(f"LOCK TABLE {s}.jobs, {s}.task_bindings, {s}.collection_seen, {s}.collected_items IN SHARE MODE NOWAIT")
+    bind = op.get_bind()
+    snapshot = inventory(bind, schema)
+    released = reviewed_private_ids(snapshot, context.get_x_argument(as_dictionary=True))
+    reviewed = [row["source_id"] for row in snapshot["ownerless"]]
+    op.add_column("sources", sa.Column("lane_private", sa.Boolean), schema=schema)
     op.add_column("sources", sa.Column("owner_card_id", sa.Integer), schema=schema)
     # A legacy integer is never a Task ID. Preserve the running owner until a
-    # separately reviewed handoff; unmapped historical releases need operator evidence.
+    # separately reviewed handoff. Only proven shared rows retain shared access.
     op.execute(f"UPDATE {s}.sources SET lane_private = TRUE WHERE owner_task_id IS NOT NULL")
+    if reviewed:
+        bind.execute(
+            sa.text(
+                f"UPDATE {s}.sources SET lane_private = (id = ANY(CAST(:released AS integer[]))), "
+                "is_active = CASE WHEN id = ANY(CAST(:released AS integer[])) THEN FALSE ELSE is_active END "
+                "WHERE owner_task_id IS NULL AND id = ANY(:reviewed)"
+            ),
+            {"reviewed": reviewed, "released": released},
+        )
+    # Unclassified rows remain NULL and must abort the transition. The shared
+    # default applies to new rows only, never to pre-existing ownerless sources.
+    op.alter_column("sources", "lane_private", nullable=False, server_default=sa.false(), schema=schema)
     _change_delete_action(schema, "SET NULL")
     op.create_foreign_key(
         "fk_source_owner_card",

@@ -8,9 +8,10 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models import AgentTask, Job, Source
 from app.models.managers.job_manager import JobManager
+from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
 from app.models.planner import LegacyTaskId, TaskLink, TaskParticipant, TaskPlanRevision, TaskRun, TaskTrigger
 from app.services.billing.payer import resolve_scheduled_task_payer
-from app.services.execution_plan_contracts import Binding, map_social_plan
+from app.services.execution_plan_contracts import Binding, ExecutionPlanError, map_social_plan
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.legacy_migration import (
     LegacyMappingConflict,
@@ -20,8 +21,9 @@ from app.services.planner.legacy_migration import (
     _canonical_values_from_agent,
     compatibility_writer,
 )
+from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_execution_plans import _permits, execution_plan_service
-from app.services.task_plans import apply_parsed_task_plan, read_saved_task_plan
+from app.services.task_plans import TaskPlanError, apply_parsed_task_plan, read_saved_task_plan
 from app.services.task_run_triggers import task_trigger_service
 from app.tasks.cron import next_run_at
 from app.types import ActionType
@@ -48,7 +50,11 @@ async def _locked(db, schedule_id):
         .with_for_update()
     )
     _require(
-        row is not None and alias is not None and (alias.details or {}).get("attached") is False, "standalone_required"
+        row is not None
+        and alias is not None
+        and isinstance(alias.details, dict)
+        and alias.details.get("attached") is False,
+        "standalone_required",
     )
     task = await task_service._task(db, alias.task_id, identity, lock=True)
     other_alias = select(LegacyTaskId.id).where(LegacyTaskId.task_id == task.id, LegacyTaskId.id != alias.id)
@@ -109,44 +115,84 @@ def _plan(row, links):
         and saved.pipeline is None
         and saved.digest_window is None
         and sorted(saved.source_ids) == links
-        and len(links) == 1
-        and apply_parsed_task_plan({}, saved, job_type="collect") == row.payload,
+        # Rehearsal cohorts only, not a limit on product bindings.
+        and len(links) in (1, 2) and apply_parsed_task_plan({}, saved, job_type="collect") == row.payload,
         "unsupported_collection",
     )
-    binding = Binding(name="vk", capability="vk.posts.read", resource_id=links[0], vk_access=saved.vk_access.to_dict())
-    return map_social_plan(row.payload, job_type="collect", bindings=(binding,))
+    # Keep the original single-source definition reversible. For the pair,
+    # preserve the saved order, not the numerical order of the legacy join.
+    bindings = tuple(
+        Binding(
+            name="vk" if len(links) == 1 else f"src_{index}",
+            capability="vk.posts.read",
+            resource_id=source_id,
+            vk_access=saved.vk_access.to_dict(),
+        )
+        for index, source_id in enumerate(saved.source_ids, 1)
+    )
+    return map_social_plan(row.payload, job_type="collect", bindings=bindings)
+
+
+async def _candidate(db, schedule_id, expected_task_id, expected_version, expected_fingerprint):
+    row, alias, task, links = await _locked(db, schedule_id)
+    _require(
+        "execution_owner" not in alias.details
+        and row.is_active
+        and row.next_run_at is not None
+        and alias.source_fingerprint == expected_fingerprint
+        and type(expected_task_id) is int
+        and task.id == expected_task_id
+        and type(expected_version) is int
+        and task.version == expected_version
+        and task.recurrence_source == "legacy_agent"
+        and task.status == "todo"
+        and task.series_id == task.id,
+        "stale_handoff",
+    )
+    _require(
+        not await db.scalar(
+            select(TaskPlanRevision.revision).filter_by(tenant_id=row.tenant_id, task_id=task.id).limit(1)
+        ),
+        "revision_exists",
+    )
+    defaults = _canonical_values_from_agent(row, task.owner_user_id)
+    _require(
+        all(getattr(task, key) == value for key, value in defaults.items() if key not in {"version", "series_id"}),
+        "mirror_drift",
+    )
+    plan = _plan(row, links)
+    _require(task.paused_at is None, "paused_task")
+    _require(
+        next_run_at(row.cron_expr, plan.trigger.timezone, after=datetime.now(timezone.utc)) == row.next_run_at,
+        "cursor_drift",
+    )
+    return row, alias, task, plan
+
+
+async def review(schedule_id, *, expected_task_id, expected_version, expected_fingerprint):
+    """Advisory only. Release all locks without committing; never return source details."""
+    async with async_session_maker() as db:
+        try:
+            _, _, task, plan = await _candidate(
+                db, schedule_id, expected_task_id, expected_version, expected_fingerprint
+            )
+            preview = await execution_plan_service.preview(task.id, plan.model_dump_json(), session=db)
+            _require(preview["runnable"], "plan_unavailable")
+        except (LegacyMappingConflict, ExecutionPlanError) as error:
+            return {"status": "hold", "reason": str(error)}
+        except (PermissionError, PlannerUnavailable, PersonalBillingUnavailable):
+            return {"status": "hold", "reason": "authority_unavailable"}
+        except TaskPlanError:
+            return {"status": "hold", "reason": "unsupported_collection"}
+        return {"status": "eligible", "binding_count": len(plan.bindings)}
 
 
 async def switch(schedule_id, *, expected_task_id, expected_version, expected_fingerprint):
-    """Stop on any difference from the reviewed schedule, including its cursor."""
+    """Revalidate the complete candidate independently of an earlier review."""
     async with async_session_maker() as db, db.begin():
-        row, alias, task, links = await _locked(db, schedule_id)
-        _require(
-            "execution_owner" not in alias.details
-            and row.is_active
-            and row.next_run_at is not None
-            and alias.source_fingerprint == expected_fingerprint
-            and type(expected_task_id) is int
-            and task.id == expected_task_id
-            and type(expected_version) is int
-            and task.version == expected_version
-            and task.recurrence_source == "legacy_agent"
-            and task.status == "todo"
-            and task.series_id == task.id,
-            "stale_handoff",
+        row, alias, task, plan = await _candidate(
+            db, schedule_id, expected_task_id, expected_version, expected_fingerprint
         )
-        _require(
-            not await db.scalar(
-                select(TaskPlanRevision.revision).filter_by(tenant_id=row.tenant_id, task_id=task.id).limit(1)
-            ),
-            "revision_exists",
-        )
-        defaults = _canonical_values_from_agent(row, task.owner_user_id)
-        _require(
-            all(getattr(task, key) == value for key, value in defaults.items() if key not in {"version", "series_id"}),
-            "mirror_drift",
-        )
-        plan = _plan(row, links)
         projection = await task_service.get(task.id, session=db)
         template = CreateTask.model_validate(projection.model_dump(include=set(CreateTask.model_fields)))
         due = row.next_run_at
@@ -169,6 +215,32 @@ async def switch(schedule_id, *, expected_task_id, expected_version, expected_fi
             "first_due": due.isoformat(),
         }
         return armed
+
+
+def _complete_read(result, links):
+    """A done job can still have partial coverage. Never infer a missing source receipt."""
+    if not isinstance(result, dict) or result.get("coverage") != "complete":
+        return False
+    steps = result.get("steps")
+    if not isinstance(steps, dict) or set(steps) != {"read_posts"}:
+        return False
+    read = steps["read_posts"]
+    if not isinstance(read, dict) or read.get("status") != "done":
+        return False
+    sources = read.get("sources")
+    return (
+        isinstance(sources, list)
+        and len(sources) == len(links)
+        and all(
+            isinstance(item, dict)
+            and type(item.get("source_id")) is int
+            and type(item.get("staged_items")) is int
+            and item["staged_items"] >= 0
+            and "status" not in item
+            for item in sources
+        )
+        and sorted(item["source_id"] for item in sources) == links
+    )
 
 
 async def reverse(schedule_id, *, expected_task_id):
@@ -215,6 +287,7 @@ async def reverse(schedule_id, *, expected_task_id):
             job = await db.get(Job, run.job_id, with_for_update=True) if run.job_id else None
             _require(
                 run.status == "done"
+                and _complete_read(run.result, links)
                 and run.trigger_id == trigger.id
                 and run.revision == trigger.revision
                 and run.principal_id == trigger.principal_id

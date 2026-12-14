@@ -183,3 +183,16 @@ class DraftComparison(BusinessSchema):
         if self.before.label.casefold() == self.after.label.casefold():
             raise ValueError("indistinguishable_draft_labels")
         return self
+
+
+class DraftEdit(BusinessSchema):
+    """Literal replacement anchored to one unique span in the original copy."""
+
+    before: str = Field(min_length=1, max_length=8192, repr=False)
+    after: str = Field(max_length=8192, repr=False)
+
+
+class DraftSuggestion(BusinessSchema):
+    operation: Literal["proofread", "rewrite"]
+    source: ComparisonDraft
+    edits: list[DraftEdit] = Field(max_length=64)

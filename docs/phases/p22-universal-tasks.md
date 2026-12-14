@@ -116,7 +116,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 82. [P22-T82 — Operator job queue in SQLAdmin](../audit/p22/p22-t82.md) — **DONE 2026-12-14**. Accepted `f665f61d`, merged `b61ea79b`. Retired the user Jobs queue and moved redacted diagnostics and protected per-job controls into SQLAdmin.
 83. [P22-T83 — Embedded task chat layout and message deletion](../audit/p22/p22-t83.md) — **DONE 2026-12-14**. Accepted `179259bc`, merged `f4ca180d`. Aligned the embedded chat and verified confirmed message deletion stays within the selected conversation.
 84. [P22-T84 — Personal VK history and cross-account verification](../tasks/p22-t84.md). Owner deferred live checks until method access and explicit consent.
-85. [P22-T85 — Retained schedule reconciliation and final retirement](../tasks/p22-t85.md). Resolve historical outcomes and staging before any separately approved freeze.
+85. [P22-T85 — Retained schedule reconciliation and final retirement](../tasks/p22-t85.md). Reconciliation recorded. Complete phased removal under [T96](../tasks/p22-t96.md) · [T97](../tasks/p22-t97.md) · [T98](../tasks/p22-t98.md) · [T99](../tasks/p22-t99.md) · [T100](../tasks/p22-t100.md) · [T101](../tasks/p22-t101.md).
 
 ## Non-social task kinds
 

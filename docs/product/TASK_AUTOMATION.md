@@ -2,6 +2,21 @@
 
 Both the task hub and social collection editor create the existing canonical [Task](../../app/models/planner/canonical_task.py) in `tasks`. Saving requires a title. Scheduling and running are separate commands. Migrate callers of [AgentTask](../../app/models/scheduling/agent_task.py) to task, plan and trigger commands, then verify remaining retirement gates under [P22-T85](../tasks/p22-t85.md). A direct table rename would collide with `tasks`. Add no parallel writers or new legacy payload fields.
 
+## Target storage
+
+Owner decision of 2026-12-14 supersedes the earlier freeze-only endpoint. Retire AgentTask in phases. The following is the target, not a description of deployed tables. [T85](../tasks/p22-t85.md#coordinated-transition-and-rollback) owns sequencing, verification and reversal.
+
+| Responsibility | Durable authority | Boundary |
+| --- | --- | --- |
+| Card and access | tasks, task_participants | One workspace-scoped identity across Web, API, CLI and agent. Saving never starts paid work. |
+| Automation | task_plan_revisions, task_bindings, task_triggers | Pin revision, authorized resources, schedule, filters, actions, dry-run and limits. Recheck access on execution. No new AgentTask writes or fallback on refusal. |
+| Execution | task_runs, jobs | Runs own user history. Jobs are bounded work items. Preserve active claims, replay keys, unsettled outcomes and latest required receipts across pruning. |
+| Sources | sources, task_bindings | [T96](../tasks/p22-t96.md) separates use, private ownership and credential consent. Deleting a card preserves shared sources and deactivates orphan private lanes without publishing them. |
+| Operations | maintenance_schedules | [T97](../tasks/p22-t97.md) replaces schedule aliases with scoped IDs and verified payer authority. Bound idle work and expose last check and next due in admin. |
+| Delivery | digest_subscriptions, digest_subscription_batches, morning_brief_settings | [T98](../tasks/p22-t98.md) owns next due and delivery evidence separately from task execution. Enforce one batch per period and one signed brief per recipient and occurrence. |
+| Effects and costs | action, delivery, audit and billing ledgers | [T99](../tasks/p22-t99.md) preserves principal, explicit consent, stable guard keys and immutable receipts across retries. |
+| Entry points | canonical commands and read models | [T100](../tasks/p22-t100.md) requires equivalent permissions, stale-write refusal, explicit confirmation and provider-aware recovery. [T101](../tasks/p22-t101.md) removes obsolete writers and storage after verified migration. |
+
 ## Resources and execution
 
 A task may bind several workspace-authorized resources, including mailboxes from different accounts. Keep [Source](../../app/models/collection/source.py) specific to social collection. Proposed final name: SocialSource (`social_sources`), after inventorying foreign keys and callers. Derive its display label from platform, resource kind and external ID or slug. The adapter selects collection mode. Resolve credentials from the authorized connection at execution; the form needs no token-owner field.
@@ -342,7 +357,7 @@ Classification of the live columns against `Task`, `TaskPlanRevision`, `TaskBind
 | `trigger_type`, `trigger_config`, `action_type`, `rate_limit_per_hour`, `cooldown_seconds` | `LegacyEffects` can preserve configuration in a revision. The canonical worker rejects these plans with `unsupported_execution_effects`. Keep the legacy executor and action guards until parity is proven. | partially superseded |
 | `launch_key`, `launch_fingerprint`, `launch_job_id` | `TaskRun` manual-intent key (`uq_task_run_manual_intent`, `uq_task_run_initial_job`) | superseded |
 
-Nothing is removed in this card. The transition, if the owner approves a reduction:
+The approved transition proceeds in stages:
 
 1. **Expand (already done).** Canonical tables exist beside `agent_tasks`; `legacy_task_ids`
    carries the alias namespace. No JSON column changes and no data copy.
@@ -365,8 +380,7 @@ Nothing is removed in this card. The transition, if the owner approves a reducti
    schedules reconciled, single-dispatch verified — the legacy crons stop. Only then may a
    migration drop or freeze columns, and that needs explicit owner approval plus a tested rollback
    (re-enable the legacy writers from the alias map, restore `cron_expr` from `task_triggers`).
-4. **Rollback at any step.** Reverting a card leaves the alias map and both writers intact; a
-   frozen `agent_tasks` row can be re-armed from its trigger because the revision still exists.
+4. **Rollback.** Apply the [coordinated procedure](../tasks/p22-t85.md#coordinated-transition-and-rollback). Restore the first unconsumed occurrence only after reconciling receipts. A saved revision alone cannot authorize replay.
 
 ## What stays untouched
 
@@ -375,11 +389,11 @@ Nothing is removed in this card. The transition, if the owner approves a reducti
 (`SOCIAL_SOURCE`/`MAIL_FOLDER` remain the only kinds that bind until an operation exists for
 another one); the planner reminder and recurrence services; existing `AgentTask` writers until final parity under P22-T85.
 
-## Decisions the owner must make
+## Decision history
 
 **Resolved 2026-11-29: all five accepted as recommended** ((1) approved, (2a) settings inside the plan
 revision, (3a) no persisted draft before publication, (4a) disk folder next, (5a) freeze `AgentTask`
-after P22-T85 parity, no deletion). The choice text is kept so the reasoning stays readable.
+after P22-T85 parity, no deletion). Decision 5 was superseded on 2026-12-14 by [target storage](#target-storage). The choice text is kept so the reasoning stays readable.
 
 Each item states the choice, both ways, and the recommendation. "Default if you say nothing" is the
 proposed way, so silence never blocks the card.
@@ -403,11 +417,7 @@ proposed way, so silence never blocks the card.
    **Recommended: (a)**, because collection without a portal workflow is the smallest honest step
    and it proves the source plugin rule with real data. *Default: nothing is scheduled; the card
    stays out of scope.*
-5. **Whether to retire `agent_tasks` at all.** (a) Freeze it after P22-T85 confirms parity — no new
-   columns, no new writers, old rows keep running until they are migrated. (b) Leave it as a
-   permanent second scheduler. **Recommended: (a)**, and only after parity evidence — deleting
-   columns is a separate, separately approved migration with a tested way back. *Default: (a)
-   freeze, no deletion.*
+5. **Retire agent_tasks.** Freeze is an intermediate checkpoint. Remove the table after caller migration, isolated restoration and a separately authorized public operation.
 
 ## Scope split
 

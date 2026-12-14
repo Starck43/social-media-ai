@@ -35,6 +35,14 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 ### Priority P0
 
+- [P22-T85](docs/tasks/p22-t85.md) Final AgentTask retirement and coordinated cutover — **IN_PROGRESS** (56 schedules and bootstrap switched. API, digest, brief and source parity pending. Drain before switch or rollback, no uncertain replay or ID reuse with live claims) · Codex · [dialogue](codex://threads/01a2707e-70bb-77a2-9f98-ce6147e0bad5) · `P0` · `C5`
+- [P22-T96](docs/tasks/p22-t96.md) Source isolation and independent lifetime — **TODO** · unassigned · `P0` · `C5`
+- [P22-T97](docs/tasks/p22-t97.md) Independent maintenance identity and bounded dispatch — **TODO** · unassigned · `P0` · `C5`
+- [P22-T98](docs/tasks/p22-t98.md) Subscription schedules and signed morning briefs — **TODO** · unassigned · `P0` · `C5`
+- [P22-T99](docs/tasks/p22-t99.md) Native effects, launch and action history — **TODO** · unassigned · `P0` · `C5`
+- [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity — **TODO** · unassigned · `P0` · `C5`
+- [P22-T101](docs/tasks/p22-t101.md) Remove AgentTask storage and compatibility writers — **TODO** · unassigned · `P0` · `C5`
+
 
 ### Priority P1
 
@@ -52,7 +60,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 - [P2-T09](docs/tasks/p2-t09.md) production billing verification — **TODO** (gate: production activation/cutover; not claimable before it) · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) File workspace: residual slices S1 (lifecycle), S2 (typed actions), and S4 (measurement harness) delivered; remaining scope stays gated (S3 version freshness, P8-T34 byte authority, local-only execution with P18, activation, D21 mutations) — **TODO** (gate: owner activation / reviewed provider capability / consumer contract request; not claimable before it; S1/S2 delivered 2026-11-19, S4 delivered 2026-11-21, increment accepted 2026-11-03 `6433ae6a`/`48caea61`) · unassigned · — · [residual slices](docs/tasks/p12-t12.md#residual-slices-unblock-or-owner-prioritize-first) · [increment audit](docs/audit/p12/p12-t12-increment.md) · `P2` · `C5`
-- [P22-T85](docs/tasks/p22-t85.md) Retained schedule evidence and final AgentTask retirement — **IN_PROGRESS** (56 schedules and bootstrap switched. API, digest, brief and source parity pending. Drain before switch or rollback, no uncertain replay or ID reuse with live claims) · Codex · [dialogue](codex://threads/01a2707e-70bb-77a2-9f98-ce6147e0bad5) · `P2` · `C4`
 
 - [P22-T91](docs/tasks/p22-t91.md) Built-in document operations on permitted inputs — **IN_PROGRESS** · Astra · Dot / task kinds and sources 2026-12-14 04:07 MSK (`Sentinel_cc10ed5ca4788191973681f0be1d513e`) · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C3`
 - [P22-T92](docs/tasks/p22-t92.md) Documents, Files and Knowledge task entry points — **TODO** (after T86, T91) · unassigned · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`

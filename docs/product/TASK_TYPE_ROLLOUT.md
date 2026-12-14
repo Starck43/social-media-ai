@@ -1,5 +1,7 @@
 # Task kinds, sources and built-in operations
 
+[Task storage and retirement contract](TASK_AUTOMATION.md#target-storage). Build new features on canonical tasks, revision bindings and runs. Keep system schedules and delivery settings separate. Do not introduce AgentTask dependencies.
+
 [Universal task contract](UNIVERSAL_TASKS.md) · [Workspace UX](WORKSPACE_UX.md) · [P22 implementation cards](../phases/p22-universal-tasks.md#non-social-task-kinds)
 
 ## Product rule

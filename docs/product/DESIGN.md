@@ -1,5 +1,7 @@
 # Project architecture
 
+[Task storage and retirement contract](TASK_AUTOMATION.md#target-storage). Build new features on canonical tasks, revision bindings and runs. Keep system schedules and delivery settings separate. Do not introduce AgentTask dependencies.
+
 AI Assistant is a modular Python monolith for authorized collection, evidence-based
 analysis and controlled business actions. Social monitoring is its first vertical.
 [README](../../README.md) describes the product; [PRODUCT_PLAN](PRODUCT_PLAN.md)

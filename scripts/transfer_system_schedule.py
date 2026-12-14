@@ -5,12 +5,12 @@ import asyncio
 import hashlib
 import json
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
 from app.jobs.recovery_policy import outcome_unconfirmed
-from app.models import AgentAction, AgentTask, DigestRun, DigestSubscription, Job, Source, Tenant
+from app.models import AgentAction, AgentTask, CollectedItem, DigestRun, DigestSubscription, Job, Source, Tenant
 from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId
 from app.models.scheduling.agent_task import MaintenanceSchedule, agent_task_sources
@@ -49,12 +49,12 @@ async def _snapshot(db, tenant, task):
             .exists()
         )
     )
-    busy = await db.scalar(
+    in_flight = await db.scalar(
         select(select(Job.id).where(Job.agent_task_id == task, Job.status.not_in(("done", "failed"))).exists())
     )
-    if not busy:
-        errors = await db.scalars(select(Job.error).where(Job.agent_task_id == task, Job.error.is_not(None)))
-        busy = any(outcome_unconfirmed(error) for error in errors)
+    errors = await db.scalars(select(Job.error).where(Job.agent_task_id == task, Job.error.is_not(None)))
+    unconfirmed = sum(outcome_unconfirmed(error) for error in errors)
+    busy = in_flight or bool(unconfirmed)
     retired = row.name in RETIRED_SOURCE_DEFAULTS
     definition = (RETIRED_SOURCE_DEFAULTS if retired else DEFAULT_TASKS).get(row.name)
     eligible = (
@@ -91,17 +91,31 @@ async def _snapshot(db, tenant, task):
         if cursor.last_job_id is not None and eligible:
             job = await previous_job(db, cursor)
             busy = busy or not settled(job)
+            if job is not None:
+                unconfirmed += int(outcome_unconfirmed(job.error))
+                in_flight = in_flight or job.status in ("pending", "running")
     elif row.next_run_at is None:
         eligible = False
+    # Unlinked analysis can consume workspace-wide staging. Even exhausted
+    # rows may be the only retained copy. Require a separate disposition.
+    staged = None
+    if row.name == "daily-analyze":
+        staged = await db.scalar(
+            select(func.count()).select_from(CollectedItem).where(CollectedItem.tenant_id == tenant)
+        )
     current = cursor or row
     state = {
         "tenant_id": tenant,
         "legacy_id": task,
         "system_name": row.name if row.name in SYSTEM_NAMES else None,
         "eligible": eligible and not retired,
-        "parkable": eligible and retired and row.is_active and not busy,
+        "parkable": eligible and retired and row.is_active and not busy and not staged,
+        "staged": staged,
         "retired_default": row.name if retired else None,
         "busy": busy,
+        "unconfirmed": unconfirmed,
+        "in_flight": in_flight,
+        "matches_definition": eligible,
         "owner": "maintenance" if cursor else "legacy",
         "enabled": cursor.enabled if cursor else row.is_active,
         "next_run_at": current.next_run_at.isoformat() if current.next_run_at else None,
@@ -117,7 +131,7 @@ async def inspect_schedule(db, tenant, task):
     return (await _snapshot(db, tenant, task))[0]
 
 
-async def _locked_snapshot(db, tenant, task, expected):
+async def _locked_snapshot(db, tenant, task, expected, *, parking=False):
     await _check_target(db)
     s = _schema()
     await db.execute(text("SET LOCAL lock_timeout='2s'"))
@@ -133,6 +147,8 @@ async def _locked_snapshot(db, tenant, task, expected):
         "digest_subscriptions",
         "legacy_task_ids",
     )
+    if parking:
+        tables += ("collected_items",)
     await db.execute(
         text("LOCK TABLE " + ", ".join(f"{s}.{name}" for name in tables) + " IN SHARE ROW EXCLUSIVE MODE NOWAIT")
     )
@@ -147,7 +163,7 @@ async def _locked_snapshot(db, tenant, task, expected):
 
 async def park(db, tenant, task, expected):
     """Stop one reviewed implicit source schedule. Preserve the cursor, references and receipts."""
-    state, row, _, _ = await _locked_snapshot(db, tenant, task, expected)
+    state, row, _, _ = await _locked_snapshot(db, tenant, task, expected, parking=True)
     if not state["parkable"]:
         raise ValueError("not a parkable source default")
     row.is_active = False

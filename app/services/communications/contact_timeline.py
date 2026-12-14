@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import and_, or_, select, tuple_
 
+from app.core.access_catalog import workspace_grants
 from app.core.config import settings
 from app.core.pii import PIIError
 from app.integrations.catalog import WORKSPACE_PROVIDER_IDS
@@ -54,12 +55,22 @@ def counterpart(msg, thread, account):
         return None
     try:
         binding = history_binding(account)
-        if msg.channel == "email" and account.provider_id in WORKSPACE_PROVIDER_IDS:
-            if binding and not any(msg.original_id.startswith(folder + ":") for folder in binding.folders):
-                return None
+        if (
+            msg.channel == "email"
+            and account.provider_id in WORKSPACE_PROVIDER_IDS
+            and account.auth_method == "app_password"
+        ):
+            if binding:
+                # Match the complete mailbox name even when it contains a delimiter.
+                parts = msg.original_id.rsplit(":", 2)
+                if len(parts) != 3 or parts[0] not in binding.folders or not all(p.isdecimal() for p in parts[1:]):
+                    return None
             value = msg.sender_encrypted if msg.direction == "inbound" else msg.recipient_encrypted
             addresses = getaddresses([value or ""])
             if len(addresses) != 1 or not addresses[0][1]:
+                return None
+            opposite = msg.recipient_encrypted if msg.direction == "inbound" else msg.sender_encrypted
+            if opposite and len(getaddresses([opposite])) != 1:
                 return None
             participants = getaddresses(thread.participants)
             if any(not email for _, email in participants) or len({email.casefold() for _, email in participants}) > 2:
@@ -172,7 +183,6 @@ async def _actor(session):
     require_message_permission(ActionType.VIEW)
     require_contact_permission(ActionType.VIEW)
     tenant, actor, role = await actor_identity(session, "unifiedmessage")
-    from app.core.access_catalog import workspace_grants
 
     if ("contact", ActionType.VIEW) not in workspace_grants(role):
         raise PermissionError("Contact access denied")

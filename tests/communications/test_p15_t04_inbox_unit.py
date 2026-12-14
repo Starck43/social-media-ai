@@ -132,7 +132,7 @@ class _FakeInboxSession:
         if entity is ContactIdentity:
             return _FakeExecuteResult([(5, "email", identity_index("email", "alice@example.com"), 10)])
         if entity is UnifiedMessage and len(stmt.column_descriptions) == 3:
-            account = SimpleNamespace(id=5, provider_id="gmail", label="Sales", config={})
+            account = SimpleNamespace(id=5, provider_id="gmail", label="Sales", auth_method="app_password", config={})
             return _FakeExecuteResult(
                 [(m, self.threads[0], account) for m in reversed(self.messages) if m.connection_id == 5]
             )

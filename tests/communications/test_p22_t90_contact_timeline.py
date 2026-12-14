@@ -47,10 +47,139 @@ def test_ambiguous_mail_stays_in_its_thread():
     msg = SimpleNamespace(
         channel="email", direction="inbound", sender_encrypted="A <a@example.org>", original_id="INBOX:1:1"
     )
+    msg.recipient_encrypted = "me@example.org"
     thread = SimpleNamespace(participants=["A <a@example.org>", "me@example.org"])
     assert timeline.counterpart(msg, thread, account) == (42, "email", identity_index("email", "a@example.org"))
     thread.participants.append("Someone else <extra@example.org>")
     assert timeline.counterpart(msg, thread, account) is None
     thread.participants = []
+    msg.recipient_encrypted = "me@example.org, someone@example.org"
+    assert timeline.counterpart(msg, thread, account) is None
+    msg.recipient_encrypted = "me@example.org"
     msg.sender_encrypted = "a@example.org, b@example.org"
     assert timeline.counterpart(msg, thread, account) is None
+
+
+@pytest.mark.asyncio
+async def test_keyset_sql_bound_and_filtered_continuation(monkeypatch):
+    from sqlalchemy.dialects import postgresql
+
+    from app.models import Contact
+
+    async def actor(_):
+        return 2, 9
+
+    monkeypatch.setattr(timeline, "_actor", actor)
+    now = datetime(2026, 12, 8, tzinfo=timezone.utc)
+
+    class Window:
+        async def execute(self, query):
+            if query.column_descriptions[0]["entity"] is Contact:
+                return SimpleNamespace(scalar_one_or_none=lambda: object())
+            sql = str(query.compile(dialect=postgresql.dialect()))
+            assert "ORDER BY" in sql and "sent_at DESC" in sql and "id DESC" in sql and "LIMIT" in sql
+            assert "owner_user_id =" in sql and "is_hidden IS false" in sql and "is_active IS true" in sql
+            if "sent_at," in sql and "id) < (" in sql:
+                return SimpleNamespace(all=lambda: [])
+            # More unresolved rows than a single window: advance even if the visible page is empty.
+            return SimpleNamespace(
+                all=lambda: [
+                    (SimpleNamespace(id=i, sent_at=now, channel="email"), None, SimpleNamespace(config=None))
+                    for i in range(90, 57, -1)
+                ]
+            )
+
+    window = Window()
+    first = await timeline.contact_page(window, 8, limit=1)
+    assert first["items"] == [] and first["next_before_id"] is None
+    assert timeline.unpack_cursor((2, 9, 8, None), first["next_cursor"]) == (now, 59)
+    last = await timeline.contact_page(window, 8, limit=1, cursor=first["next_cursor"])
+    assert last["items"] == [] and last["next_cursor"] is None
+
+
+@pytest.mark.asyncio
+async def test_identity_conflict_on_unbound_record_never_groups():
+    key = identity_index("telegram_id", "19")
+    account = SimpleNamespace(provider_id="telegram", auth_method="bot_token", config={}, id=42)
+    msg = SimpleNamespace(channel="telegram", original_id="19:2", id=2, contact_id=11)
+    row = (msg, SimpleNamespace(thread_key="telegram:chat:19"), account)
+
+    class Links:
+        async def execute(self, _query):
+            return SimpleNamespace(all=lambda: [(42, "telegram_id", key, 11), (None, "telegram_id", key, 17)])
+
+    assert await timeline._linked(Links(), 3, [row]) == []
+    account.config = {"history_cursor": {}}
+    assert timeline.counterpart(msg, row[1], account) is None
+
+
+@pytest.mark.asyncio
+async def test_agent_and_web_share_scoped_projection(monkeypatch):
+    from contextlib import asynccontextmanager
+    from pathlib import Path
+
+    from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, StrictUndefined
+
+    from app.agent import toolset
+    from app.agent.tools import call_tool
+    from app.core import database
+    from app.core.access_catalog import workspace_grants
+    from app.core.permissions import permission_scope
+    from app.core.tenant_context import tenant_scope
+    from app.web import communications as web
+    from tests.communications.test_p15_t04_inbox_unit import _FakeInboxSession, _seed_sample_inbox
+
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
+    sample = _FakeInboxSession()
+    _seed_sample_inbox(sample)
+    sample.messages[0].subject_encrypted = "<private>"
+    actor = SimpleNamespace(id=7, is_active=True)
+    env = Environment(
+        autoescape=True,
+        undefined=StrictUndefined,
+        loader=ChoiceLoader(
+            [
+                DictLoader({"web/base.html": "{% block content %}{% endblock %}"}),
+                FileSystemLoader(Path(__file__).resolve().parents[2] / "app/web/templates"),
+            ]
+        ),
+    )
+
+    @asynccontextmanager
+    async def source():
+        yield sample
+
+    def render(request, name, **values):
+        return env.get_template(name).render(perms=SimpleNamespace(can=lambda *args: True), **values)
+
+    monkeypatch.setattr(web, "async_session_maker", source)
+    monkeypatch.setattr(database, "async_session_maker", source)
+    monkeypatch.setattr(web, "render", render)
+    toolset.communications.register_communications_tools()
+    with tenant_scope(1), permission_scope(actor, member_grants=workspace_grants("owner")):
+        result = await call_tool("contact_timeline", {"contact_id": 10})
+        assert [row["id"] for row in result["items"]] == [1001, 1002]
+        assert result["writes"] is False and sum(result["page_summary"].values()) == 2
+        assert "<private>" not in repr(result) and "@" not in repr(result)
+        html = await web.contact_timeline_page(None, contact_id=10)
+        assert "&lt;private&gt;" in html and "История неполная" in html
+        assert "gmail" in html and "Sales" in html and html.count("origin=timeline") == 1
+        assert "Оригинал недоступен" in html and "<form" not in html
+
+
+def test_cli_requires_explicit_tenant_and_actor(monkeypatch):
+    from typer.testing import CliRunner
+
+    from cli import _tenant
+    from cli.commands.communications import app
+
+    calls = []
+
+    def member(tenant, user, body, *, required_permission, console):
+        calls.append((tenant, user, required_permission))
+
+    monkeypatch.setattr(_tenant, "run_as_workspace_member", member)
+    assert CliRunner().invoke(app, ["contact-timeline", "10"]).exit_code != 0
+    assert not calls
+    assert CliRunner().invoke(app, ["contact-timeline", "10", "--tenant", "alpha", "--user", "7"]).exit_code == 0
+    assert calls == [("alpha", 7, "comms.message.view")]

@@ -857,3 +857,52 @@ async def test_later_admission_blocks_operator_restore(drill, workspace):
         with pytest.raises(ValueError, match="schedule busy"):
             await _move(tenant, task, rollback=True)
         assert (await _inspect(tenant, task))["owner"] == "maintenance"
+
+
+async def test_retirement_inventory_distinguishes_cursor_and_effects_without_disclosing_settings(
+    drill, workspace, monkeypatch
+):
+    from app.tasks import maintenance
+    from app.types import AgentActionType, BotTriggerType
+    from scripts.inspect_legacy_tasks import inventory
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant)
+        await _move(tenant, task)
+        special = await _seed(
+            tenant,
+            "hourly-learn",
+            trigger_type=BotTriggerType.KEYWORD_MATCH,
+            trigger_config={"keywords": ["private-keyword"]},
+            action_type=AgentActionType.COMMENT,
+            cooldown_seconds=0,
+            rate_limit_per_hour=0,
+            dry_run=True,
+            launch_key="private-launch",
+        )
+        partial = await _seed(tenant, "calendar-sync", trigger_config={"orphan": True}, launch_job_id=42)
+        rows = {row["id"]: row for row in await inventory(tenant)}
+        assert rows[task]["maintenance_cursors"] == 1 and not rows[task]["is_active"]
+        assert rows[special]["maintenance_cursors"] == 0
+        for flag in (
+            "has_trigger",
+            "has_trigger_config",
+            "has_action",
+            "has_rate_limit",
+            "has_cooldown",
+            "dry_run",
+            "has_launch_identity",
+        ):
+            assert rows[special][flag] is True and rows[task][flag] is False
+        assert rows[partial]["has_trigger_config"] and not rows[partial]["has_trigger"]
+        assert rows[partial]["has_launch_identity"]
+        assert "private-" not in str(rows) and "orphan" not in str(rows)
+        await _move(tenant, task, rollback=True)
+        assert (await inventory(tenant))[0]["maintenance_cursors"] == 0
+
+        async def before_migration(db):
+            return False
+
+        monkeypatch.setattr(maintenance, "has_maintenance_schedules", before_migration)
+        assert all(row["maintenance_cursors"] is None for row in await inventory(tenant))

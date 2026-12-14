@@ -603,3 +603,32 @@ async def test_memory_catalog_requires_current_scheduler_receipt(drill, workspac
             cursor.last_job_id = None
         assert await run_with_job_catalog(job, handler, {"agent_task_id": task}) == skipped
         assert calls == [workspace.user.id]
+
+
+async def test_empty_polls_expire_but_latest_receipt_protects_next_tick(drill, workspace):
+    from app.jobs.claim_outcomes import JobClaim
+    from app.jobs.lifecycle import cleanup_terminal_job_history
+    from app.models.scheduling.agent_task import MaintenanceSchedule
+    from app.tasks.maintenance import tick_maintenance
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant, "document-approvals-expire")
+        await _move(tenant, task)
+        ids = []
+        for minute, expired in enumerate((0, 1, 0)):
+            now = NOW + timedelta(minutes=minute)
+            assert (await tick_maintenance(tenant, now, ZONE))["enqueued"] == 1
+            async with async_session_maker() as db:
+                ids.append((await db.get(MaintenanceSchedule, task)).last_job_id)
+            manager = JobManager()
+            job = await manager.claim_job(ids[-1], now=now)
+            await manager.mark_done(job.id, {"expired": expired}, claim=JobClaim.capture(job))
+        async with async_session_maker() as db:
+            finished = (await db.get(Job, ids[-1])).finished_at
+        assert await cleanup_terminal_job_history(tenant_id=tenant, now=finished + timedelta(minutes=10)) == 1
+        async with async_session_maker() as db:
+            assert await db.get(Job, ids[0]) is None
+            assert await db.get(Job, ids[1]) is not None
+        assert await cleanup_terminal_job_history(tenant_id=tenant, now=finished + timedelta(days=2)) == 1
+        assert (await tick_maintenance(tenant, NOW + timedelta(days=3), ZONE))["enqueued"] == 1

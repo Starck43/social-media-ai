@@ -9,6 +9,7 @@ from sqlalchemy import func, select, text
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
 from app.models import AgentAction, AgentTask, DigestRun, DigestSubscription, Job, Source, Tenant
+from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.planner import LegacyTaskId
 from app.models.scheduling.agent_task import MaintenanceSchedule, agent_task_sources
 from app.services.planner.legacy_migration import AGENT_NAMESPACE
@@ -72,17 +73,44 @@ def _decision(state):
     return "review_transfer"
 
 
+async def _receipt(db, workspace, cursor, job):
+    """Report the last scheduler admission separately from authority and handler effects."""
+    from app.tasks.cron import next_run_at, resolve_tz
+
+    if cursor.last_job_id is None and cursor.last_run_at is None:
+        return "awaiting_first_run"
+    if job is None or job.run_at != cursor.last_run_at:
+        return "receipt_mismatch"
+    events = (
+        await db.execute(
+            select(ActionAuditEvent.resource_kind, ActionAuditEvent.resource_id).where(
+                ActionAuditEvent.tenant_id == workspace.id,
+                ActionAuditEvent.job_id == job.id,
+                ActionAuditEvent.action == "scheduling.task_admit",
+            )
+        )
+    ).all()
+    # previous_job already checked actor, outcome and tenant. Reject ambiguous admissions too.
+    if events != [("agent_task", str(cursor.legacy_id))]:
+        return "receipt_mismatch"
+    expected = next_run_at(DEFAULT_TASKS[cursor.name][0], resolve_tz(workspace), after=cursor.last_run_at)
+    if cursor.next_run_at != expected:
+        return "occurrence_mismatch"
+    return job.status if job.status in ("pending", "running", "done", "failed") else "receipt_mismatch"
+
+
 async def schedule_review(tenant_id):
     """Report only allowlisted defaults. This snapshot cannot authorize a handoff."""
     from app.tasks.maintenance import SYSTEM_NAMES, check_guards
-    from scripts.transfer_system_schedule import inspect_schedule
+    from scripts.transfer_system_schedule import _snapshot
 
     if type(tenant_id) is not int or tenant_id <= 0 or is_bypass() or current_tenant_id() != tenant_id:
         raise ValueError("invalid scope")
     async with async_session_maker() as db, db.begin():
         await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
         await check_guards(db)
-        if not await db.scalar(select(Tenant.is_active).where(Tenant.id == tenant_id)):
+        workspace = await db.get(Tenant, tenant_id)
+        if workspace is None or not workspace.is_active:
             raise ValueError("workspace missing or inactive")
         defaults = SYSTEM_NAMES.union(RETIRED_SOURCE_DEFAULTS)
         tasks = dict(
@@ -101,11 +129,13 @@ async def schedule_review(tenant_id):
             raise ValueError("unmatched maintenance cursor")
         schedules = []
         for name, task in tasks.items():
-            state = await inspect_schedule(db, tenant_id, task)
+            state, _, cursor, job = await _snapshot(db, tenant_id, task)
+            receipt = await _receipt(db, workspace, cursor, job) if cursor is not None else None
             schedules.append(
                 {
                     "name": name,
                     "decision": _decision(state),
+                    "receipt": receipt,
                     **{
                         key: state[key]
                         for key in (

@@ -699,3 +699,21 @@ async def test_poll_audit_expires_only_after_plan_window_and_job_retirement(dril
         assert await cleanup_terminal_job_history(now=later) == 0
         assert await admissions() == ids[1:]
         assert (await tick_maintenance(tenant.id, later, ZONE))["enqueued"] == 1
+
+
+async def test_receipt_must_match_the_admitted_job_creation_time(drill, workspace):
+    from app.models.scheduling.agent_task import MaintenanceSchedule
+    from app.tasks.maintenance import previous_job, tick_maintenance
+
+    tenant = workspace.tenants[0].id
+    with workspace.scope():
+        task = await _seed(tenant)
+        await _move(tenant, task)
+        assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 1
+        async with async_session_maker() as db, db.begin():
+            cursor = await db.get(MaintenanceSchedule, task)
+            job = await previous_job(db, cursor)
+            assert job is not None
+            job.created_at -= timedelta(seconds=1)
+            await db.flush()
+            assert await previous_job(db, cursor) is None

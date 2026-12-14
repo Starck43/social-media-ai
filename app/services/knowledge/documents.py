@@ -236,6 +236,58 @@ def compare_document_text(before: dict, after: dict, *, granularity: str = "line
     return {"before": left, "after": right, "granularity": request.granularity, "changes": changes}
 
 
+def suggest_document_text(operation: str, source: dict, edits: list[dict]) -> dict:
+    """Assemble proposals from the current chat turn, never a second model call.
+
+    Locate every edit against the same immutable input. Never guess which
+    occurrence was intended or apply a later edit to an earlier replacement.
+    """
+    from app.services.knowledge.document_contracts import ComparisonDraft, DraftSuggestion
+
+    request = DraftSuggestion.model_validate({"operation": operation, "source": source, "edits": edits}, strict=True)
+    original = request.source.text
+    digest = compute_content_hash(original)
+    if request.source.expected_hash is not None and request.source.expected_hash != digest:
+        raise DocumentConflict("draft_changed")
+
+    spans = []
+    for edit in request.edits:
+        start = original.find(edit.before)
+        if start == -1:
+            raise DocumentConflict("draft_changed")
+        if edit.before == edit.after or original.find(edit.before, start + 1) != -1:
+            raise ValueError("unchanged_or_ambiguous_edit")
+        spans.append((start, edit))
+
+    parts, changes = [], []
+    cursor = 0
+    for start, edit in sorted(spans, key=lambda span: span[0]):
+        if start < cursor:
+            raise ValueError("overlapping_edits")
+        parts.extend((original[cursor:start], edit.after))
+        cursor = start + len(edit.before)
+        changes.append(edit.model_dump())
+    parts.append(original[cursor:])
+    text = "".join(parts)
+    if text == original and (changes or operation == "rewrite"):
+        raise ValueError("empty_suggestion")
+
+    suggestion = None
+    if changes:
+        label = "Предложение: вычитка" if operation == "proofread" else "Предложение: новая редакция"
+        # Revalidate the assembled text, not just individual replacement sizes.
+        draft = ComparisonDraft(label=label, format=request.source.format, text=text)
+        suggestion = {**draft.model_dump(exclude_none=True), "content_hash": compute_content_hash(text)}
+    return {
+        "operation": operation,
+        "source": {"label": request.source.label, "format": request.source.format, "content_hash": digest},
+        "status": "draft_suggestion" if changes else "no_changes",
+        "applied": False,
+        "suggestion": suggestion,
+        "changes": changes,
+    }
+
+
 def _project(doc, revision):
     from app.services.knowledge.document_contracts import DocumentOut
 

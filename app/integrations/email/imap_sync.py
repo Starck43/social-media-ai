@@ -121,7 +121,10 @@ def _open_pinned_imap_client(
     config: Mapping[str, object] | None = None,
 ) -> _PinnedIMAP:
     """Open an authenticated, IP-pinned TLS IMAP client using P12-T08 rules."""
-    host, address = _resolve_imap_target(provider_id, config)
+    # Only the custom profile accepts account-specific routing options.
+    host, address = (
+        _resolve_imap_target(provider_id, config) if provider_id == "custom_mail" else _resolve_imap_target(provider_id)
+    )
     defaults = dict(PROVIDERS[provider_id].defaults)
     port = (
         (config or {}).get("imap_port", defaults.get("imap_port", 993))

@@ -1,7 +1,7 @@
 """Pin connected correspondence accounts and read their permitted saved metadata.
 
-A saved-metadata read never claims a successful refresh. VK can refresh only
-through an authorized metadata reader and a pinned grant.
+A saved-metadata read never claims a successful refresh. An intake reader
+requires a verified account, an explicit selection and a pinned grant.
 """
 
 import json
@@ -14,6 +14,7 @@ from app.integrations.catalog import PROVIDERS
 from app.integrations.task_resources import WorkspaceAccountPin
 from app.models import ContactIdentity, WorkspaceConnection
 from app.models.communications.message import MessageThread, UnifiedMessage
+from app.services.communications.history_intake import HistoryUnavailable, history_binding, refresh_history
 from app.services.communications.vk_history import (
     MAX_VK_HISTORY_ITEMS,
     VKHistoryUnavailable,
@@ -23,15 +24,14 @@ from app.services.communications.vk_history import (
 )
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.task_parameters import parse_step_parameters
+from app.services.task_source_eligibility import eligible_connection
 from app.types import ActionType
 
 
 async def account_scope(session, tenant_id, principal_id, step):
     providers = {provider.id for provider in PROVIDERS.values() if provider.correspondence}
     query = select(WorkspaceConnection).where(
-        WorkspaceConnection.tenant_id == tenant_id,
-        WorkspaceConnection.owner_user_id == principal_id,
-        WorkspaceConnection.is_active.is_(True),
+        *eligible_connection(tenant_id, principal_id),
         or_(
             WorkspaceConnection.provider_id.in_(providers),
             exists(
@@ -44,23 +44,33 @@ async def account_scope(session, tenant_id, principal_id, step):
     )
     if step.account_scope == "selected":
         query = query.where(WorkspaceConnection.id.in_(step.connection_ids))
-    rows = list(await session.scalars(query.order_by(WorkspaceConnection.id)))
-    if step.account_scope == "selected" and {row.id for row in rows} != set(step.connection_ids):
+    rows = await session.scalars(query.order_by(WorkspaceConnection.id).execution_options(populate_existing=True))
+    accounts = []
+    for row in rows:
+        try:
+            binding = history_binding(row)
+        except HistoryUnavailable:
+            continue
+        if binding and step.account_scope != "selected":
+            # Never auto-enrol a consent-scoped journal in a legacy all-connected task.
+            continue
+        accounts.append(
+            {
+                "id": row.id,
+                "pin": WorkspaceAccountPin.from_connection(row).digest,
+                **({"vk_history_grant": grant} if (grant := vk_history_grant(row)) else {}),
+                **({"history_pin": binding.digest} if binding else {}),
+            }
+        )
+    if step.account_scope == "selected" and {item["id"] for item in accounts} != set(step.connection_ids):
         raise ExecutionPlanError("resource_unavailable")
-    return [
-        {
-            "id": row.id,
-            "pin": WorkspaceAccountPin.from_connection(row).digest,
-            **({"vk_history_grant": grant} if (grant := vk_history_grant(row)) else {}),
-        }
-        for row in rows
-    ]
+    return accounts
 
 
 async def permitted_accounts(session, snapshot, tenant_id, actor_id):
     """Keep only currently usable account identities pinned at admission."""
     pins = {
-        (account["id"], account["pin"], account.get("vk_history_grant"))
+        (account["id"], account["pin"], account.get("vk_history_grant"), account.get("history_pin"))
         for accounts in snapshot.get("correspondence_accounts", {}).values()
         for account in accounts
     }
@@ -69,19 +79,25 @@ async def permitted_accounts(session, snapshot, tenant_id, actor_id):
     connections = await session.scalars(
         select(WorkspaceConnection)
         .where(
-            WorkspaceConnection.tenant_id == tenant_id,
-            WorkspaceConnection.owner_user_id == actor_id,
-            WorkspaceConnection.is_active.is_(True),
-            WorkspaceConnection.state == "verified",
-            WorkspaceConnection.id == any_(cast(sorted({account_id for account_id, _, _ in pins}), ARRAY(Integer))),
+            *eligible_connection(tenant_id, actor_id),
+            WorkspaceConnection.id == any_(cast(sorted({pin[0] for pin in pins}), ARRAY(Integer))),
         )
         .execution_options(populate_existing=True)
     )
-    return {
-        row.id
-        for row in connections
-        if (row.id, WorkspaceAccountPin.from_connection(row).digest, vk_history_grant(row)) in pins
-    }
+    allowed = set()
+    for row in connections:
+        try:
+            binding = history_binding(row)
+        except HistoryUnavailable:
+            continue
+        if (
+            row.id,
+            WorkspaceAccountPin.from_connection(row).digest,
+            vk_history_grant(row),
+            binding.digest if binding else None,
+        ) in pins:
+            allowed.add(row.id)
+    return allowed
 
 
 def _visible_vk_messages(actor_id):
@@ -244,10 +260,9 @@ async def read_connected(session, context, step, inputs, resources):
             select(WorkspaceConnection)
             .where(
                 WorkspaceConnection.id == saved["id"],
-                WorkspaceConnection.tenant_id == context.tenant_id,
-                WorkspaceConnection.owner_user_id == context.principal_id,
-                WorkspaceConnection.is_active.is_(True),
+                *eligible_connection(context.tenant_id, context.principal_id),
             )
+            .with_for_update()
             .execution_options(populate_existing=True)
         )
         if (
@@ -258,6 +273,18 @@ async def read_connected(session, context, step, inputs, resources):
             coverage.append({"connection_id": saved["id"], "count": 0, "status": "unavailable"})
             continue
         refresh = "reader_required"
+        try:
+            binding = history_binding(connection)
+            if (binding.digest if binding else None) != saved.get("history_pin"):
+                raise HistoryUnavailable()
+            if binding:
+                if step.account_scope != "selected" or connection.id not in step.connection_ids:
+                    raise HistoryUnavailable()
+                if not context.plan.dry_run:
+                    refresh = await refresh_history(session, connection, binding, end=end_at)
+        except (PermissionError, OSError):
+            coverage.append({"connection_id": saved["id"], "count": 0, "status": "unavailable"})
+            continue
         if connection.provider_id == "vk":
             grant = vk_history_grant(connection)
             if grant != saved.get("vk_history_grant"):
@@ -303,6 +330,25 @@ async def read_connected(session, context, step, inputs, resources):
             UnifiedMessage.sent_at <= end_at,
             _visible_vk_messages(context.principal_id),
         )
+        if binding and binding.chat_id is not None:
+            query = query.where(
+                UnifiedMessage.channel == "telegram",
+                UnifiedMessage.original_id.startswith(f"tg-history:{binding.chat_id}:"),
+            )
+        elif binding:
+            query = query.where(
+                UnifiedMessage.channel == "email",
+                or_(
+                    *(
+                        UnifiedMessage.original_id.startswith(folder + ":", autoescape=True)
+                        for folder in binding.folders
+                    )
+                ),
+            )
+        else:
+            query = query.where(
+                or_(UnifiedMessage.channel != "telegram", ~UnifiedMessage.original_id.startswith("tg-history:"))
+            )
         if connection.provider_id == "vk":
             query = query.where(UnifiedMessage.channel == "vk")
         if start_at is not None:
@@ -331,7 +377,8 @@ async def read_connected(session, context, step, inputs, resources):
                 "connection_id": connection.id,
                 "count": count,
                 "status": "stored_metadata",
-                "refresh": refresh,
+                "refresh": "reader_required" if refresh == "partial" else refresh,
+                **({"history_progress": "partial"} if refresh == "partial" else {}),
             }
         )
     return StepOutput(output, len(output), coverage=tuple(coverage))

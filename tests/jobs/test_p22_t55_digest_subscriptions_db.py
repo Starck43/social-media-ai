@@ -453,7 +453,9 @@ async def test_missing_targets_records_failure_without_advancing_watermark(works
 
 
 @pytest.mark.parametrize("handoff", ["before_send", "after_send"])
-async def test_schedule_handoff_resumes_frozen_batch_and_rollback(workspace, vk_sources, delivery, monkeypatch, handoff):
+async def test_schedule_handoff_resumes_frozen_batch_and_rollback(
+    workspace, vk_sources, delivery, monkeypatch, handoff
+):
     from app.services.digest import job_delivery
 
     prepared = await prepare(workspace, vk_sources)

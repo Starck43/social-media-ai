@@ -646,7 +646,9 @@ async def test_new_defaults_have_one_maintenance_owner_under_concurrent_startup(
         assert sorted(created) == [0, len(SYSTEM_NAMES)]
         async with async_session_maker() as db:
             aliases = (await db.scalars(select(AgentTask).where(AgentTask.tenant_id == tenant))).all()
-            cursors = (await db.scalars(select(MaintenanceSchedule).where(MaintenanceSchedule.tenant_id == tenant))).all()
+            cursors = (
+                await db.scalars(select(MaintenanceSchedule).where(MaintenanceSchedule.tenant_id == tenant))
+            ).all()
             assert len(aliases) == len(cursors) == len(SYSTEM_NAMES)
             assert all(not a.is_active and a.next_run_at is None for a in aliases)
             assert {(a.id, a.name) for a in aliases} == {(c.legacy_id, c.name) for c in cursors}

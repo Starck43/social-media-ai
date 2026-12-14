@@ -135,3 +135,78 @@ def test_ineligible_source_never_becomes_a_read(extra):
     refusal = dispatch(data)
     assert refusal["code"] in {"invalid_arguments", "invalid_request"}
     assert set(refusal) == {"code", "error"}
+
+
+def test_edit_limit_refuses_the_whole_draft_and_deletion_cannot_erase_the_only_content():
+    edits = [{"before": f"[{i}]", "after": "-"} for i in range(65)]
+    data = request()
+    data["source"]["text"] = "".join(edit["before"] for edit in edits)
+    assert dispatch({**data, "edits": edits[:64]})["suggestion"]["text"] == "-" * 64 + "[64]"
+    assert dispatch({**data, "edits": edits})["code"] == "invalid_request"
+    erase = [{"before": data["source"]["text"], "after": ""}]
+    assert dispatch({**data, "edits": erase})["code"] == "invalid_request"
+
+
+def test_chat_loop_only_exposes_tool_to_authorized_member_and_returns_labeled_rewrite(monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    from app.agent import runtime
+    from app.agent.identity import RuntimeIdentity
+
+    actor = SimpleNamespace(id=718, is_active=True)
+    identity = RuntimeIdentity(
+        tenant_id=719,
+        user_id=718,
+        membership_id=720,
+        channel="web",
+        chat_id="718",
+        external_user_id="718",
+        membership_role_id=1,
+        user_role_id=1,
+        is_owner=False,
+        user=actor,
+        ai_chat_enabled=True,
+        member_grants=workspace_grants("owner"),
+    )
+    session = SimpleNamespace(
+        id=721, is_active=True, tenant_id=719, channel="web", chat_id="718", append=AsyncMock(), touch=AsyncMock()
+    )
+    original = "Просим вас осуществить оплату в течение 10 дней."
+    rewritten = "Пожалуйста, оплатите в течение 10 дней."
+    args = {
+        "source": {"label": "Письмо", "format": "text", "text": original},
+        "operation": "rewrite",
+        "edits": [{"before": "Просим вас осуществить оплату", "after": "Пожалуйста, оплатите"}],
+    }
+    # External model and DB-backed membership, session and cap boundaries only.
+    fresh = AsyncMock(return_value=identity)
+    cap = AsyncMock(return_value=None)
+    monkeypatch.setattr(runtime, "refresh_runtime_identity", fresh)
+    monkeypatch.setattr(runtime, "tenant_daily_cost_limit", cap)
+
+    async def model(messages, specs, *, budget):
+        assert budget is None
+        assert TOOL in {spec["function"]["name"] for spec in specs}
+        if len(messages) == 1:
+            assert messages[0]["content"] == "Перепиши проще: " + original
+            return {"tool_calls": [{"id": "suggest", "name": TOOL, "arguments": args}]}
+        assert messages[-1]["role"] == "tool" and messages[-1]["tool_call_id"] == "suggest"
+        result = json.loads(messages[-1]["content"])
+        assert result["status"] == "draft_suggestion" and not result["applied"]
+        assert result["source"]["content_hash"] == compute_content_hash(original)
+        return {"content": result["suggestion"]["label"] + "\n" + result["suggestion"]["text"]}
+
+    chat = AsyncMock(side_effect=model)
+    monkeypatch.setattr(runtime, "_chat", chat)
+    messages = [{"role": "user", "content": "Перепиши проще: " + original}]
+    with tenant_scope(719):
+        denied = runtime.tool_specs_for(replace(identity, member_grants=frozenset()))
+        assert TOOL not in {spec["function"]["name"] for spec in denied}
+        reply = asyncio.run(runtime._run_tool_loop(session, messages, runtime.tool_specs_for(identity), None, identity))
+    assert reply == "Предложение: новая редакция\n" + rewritten
+    assert chat.await_count == 2  # normal proposal + answer, no nested model
+    assert [call.args[0] for call in fresh.await_args_list] == [identity] * 3
+    assert [call.args[0] for call in cap.await_args_list] == [719, 719]
+    assert [call.args[0] for call in session.append.await_args_list] == ["assistant", "tool", "assistant"]
+    session.touch.assert_awaited_once()

@@ -29,6 +29,7 @@ from app.models.collection.collected_item import CollectedItem
 from app.models.collection.source import Source
 from app.services.social.connections import source_connection_status, source_connection_statuses
 from app.services.social.owner import resolve_source_owner
+from app.services.social.vk_connections import without_vk_renewal
 from app.types import SourceType
 
 from .deps import (
@@ -330,7 +331,9 @@ async def sources_list(request: Request):
 
     context = await _sources_overview(request, group_by_platform=True)
     can_select = all(perms_can(request, "plannertask", action) for action in ("view", "update"))
-    return render(request, "web/sources.html", section="sources", **context, **await directory(can_select))
+    with without_vk_renewal():
+        context.update(await directory(can_select))
+    return render(request, "web/sources.html", section="sources", **context)
 
 
 @router.post("/{source_id}/check")
@@ -346,7 +349,8 @@ async def source_check(request: Request, source_id: int, token: str = Form("", a
     ):
         return PlainTextResponse("Недостаточно прав или сессия истекла.", status_code=403)
     try:
-        message = await check_source(source_id)
+        with without_vk_renewal():
+            message = await check_source(source_id)
     except PermissionError:
         message = "Проверьте права доступа и подключение."
     except Exception:

@@ -43,7 +43,7 @@ async def catalog_owner(monkeypatch):
                     source_type=SourceType.GROUP,
                     is_active=True,
                 )
-            yield client, source
+            yield client, source, user
         finally:
             if source:
                 await _drop_source(source.id)
@@ -52,7 +52,7 @@ async def catalog_owner(monkeypatch):
 
 @pytest.mark.tenancy
 async def test_authenticated_check_uses_only_metadata_and_rejects_cross_workspace(catalog_owner, monkeypatch):
-    client, source = catalog_owner
+    client, source, _ = catalog_owner
     calls = []
 
     async def transport(self, method, params, **kwargs):
@@ -80,6 +80,13 @@ async def test_authenticated_check_uses_only_metadata_and_rejects_cross_workspac
     response = await client.post(url, data={"_csrf": await _csrf(client, "/web/sources")})
     assert "Страница найдена" in response.text and "synthetic" not in response.text
     assert calls == [("groups.getById", "4711")]
+
+    async def unavailable(*args, **kwargs):
+        raise TimeoutError("synthetic-secret")
+
+    monkeypatch.setattr(BaseClient, "_make_request", unavailable)
+    failure = await client.post(url, data={"_csrf": await _csrf(client, "/web/sources")})
+    assert "недоступна" in failure.text and "synthetic-secret" not in failure.text
     with tenant_scope(source.tenant_id), service_permission_scope("source", "view"):
         assert (await Source.objects.get(id=source.id)).last_checked is None
     chat = await client.get("/web/chat")
@@ -98,7 +105,7 @@ async def test_identity_does_not_confirm_wrong_or_missing_target():
 
 @pytest.mark.tenancy
 async def test_authenticated_catalog_in_chromium(catalog_owner):
-    client, source = catalog_owner
+    client, source, _ = catalog_owner
 
     # Forward same-origin browser reads to the authenticated ASGI client. No CDN or provider calls.
     async def serve(route):
@@ -150,3 +157,70 @@ async def test_authenticated_catalog_in_chromium(catalog_owner):
             await page.locator('#conn-ws-vk [data-connector-toggle][aria-expanded="true"]').wait_for()
         finally:
             await browser.close()
+
+
+@pytest.mark.tenancy
+async def test_connected_folder_is_only_visible_to_its_authorized_owner(catalog_owner):
+    from app.core.database import async_session_maker
+    from app.integrations.catalog import CATALOG_VERSION
+    from app.models import WorkspaceConnection
+    from app.models.integrations import WorkspaceConnectionSecret
+    from app.utils.crypto import encrypt_secret
+
+    client, source, user = catalog_owner
+    row = WorkspaceConnection(
+        tenant_id=source.tenant_id,
+        owner_user_id=user.id,
+        platform="email",
+        provider_id="mailru_mail",
+        auth_method="app_password",
+        schema_version=CATALOG_VERSION,
+        label="Synthetic mailbox",
+        account_key="catalog@example.invalid",
+        is_active=True,
+        config={"imap_folders": ["TeamFolder102"]},
+        state="verified",
+    )
+    async with async_session_maker() as db, db.begin():
+        db.add(row)
+        await db.flush()
+        db.add(WorkspaceConnectionSecret(connection_id=row.id, secret_encrypted=encrypt_secret("synthetic-secret")))
+    try:
+        page = await client.get("/web/sources")
+        assert "TeamFolder102" in page.text and "Synthetic mailbox" in page.text
+        assert 'data-source-row="connected"' in page.text
+        assert "synthetic-secret" not in page.text and "credential_pin" not in page.text
+        async with await _client() as outsider:
+            account, workspace = await _register(outsider, "MailboxOther")
+            try:
+                await _login(outsider, account.username)
+                assert "TeamFolder102" not in (await outsider.get("/web/sources")).text
+            finally:
+                await _drop(account, workspace)
+    finally:
+        async with async_session_maker() as db, db.begin():
+            await db.delete(row)
+
+
+async def test_catalog_renewal_guard_resets_and_never_uses_refresh(monkeypatch):
+    from app.services.social import vk_connections
+    from app.services.social.vk_access import VKSelection
+
+    calls = []
+
+    async def refresh(user_id):
+        calls.append(user_id)
+        return None
+
+    monkeypatch.setattr(vk_connections, "_renew_if_expiring", refresh)
+
+    async def expired():
+        return await vk_connections._renew_expired_selection(
+            VKSelection("user", 1), tenant_id=1, actor_id=2, include_credential=False, canonical_read=True
+        )
+
+    with vk_connections.without_vk_renewal():
+        assert await expired() is None
+        assert not calls
+    assert await expired() is None
+    assert calls == [2]

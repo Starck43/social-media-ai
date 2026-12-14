@@ -21,8 +21,9 @@
             <th scope="col">Тип</th>
             {% if catalog %}<th class="px-4 py-3 text-center">Доступ</th>{% endif %}
             <th scope="col">Статус</th>
+            {% if catalog %}<th scope="col">Проверен</th>{% endif %}
             {% if show_created %}<th scope="col">Создан</th>{% endif %}
-            {% if catalog or (perms and perms.can('source', 'delete')) %}<th scope="col"><span class="sr-only">Действия</span></th>{% endif %}
+            {% if catalog or (perms and perms.can('source', 'delete')) %}<th scope="col"><span{% if not catalog %} class="sr-only"{% endif %}>Действия</span></th>{% endif %}
         </tr>
         </thead>
         <tbody>
@@ -66,11 +67,13 @@
                 {% endif %}
                 {% if catalog %}
                 {% if stale %}<span class="sources-status sources-status--attention">{{ "не проверялся" if source.id in stale_sources.never_ids else "устарел" }}</span>{% endif %}
-                {% if source.last_checked|default(none) %}<span class="sources-table-meta">Проверен {{ source.last_checked|human_dt(tz=_tz) }}</span>{% endif %}
                 {% elif conn and conn.needs_action %}
                 <span class="sources-status sources-status--attention" title="{{ conn.detail }}">{{ conn.label }}</span>
                 {% endif %}
             </td>
+            {% if catalog %}
+            <td>{{ source.last_checked|human_dt(tz=_tz) if source.last_checked|default(none) else '—' }}</td>
+            {% endif %}
             {% if show_created %}
             <td class="sources-table-date">{{ source.created_at|human_dt(tz=_tz) }}</td>
             {% endif %}

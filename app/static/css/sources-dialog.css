@@ -224,8 +224,8 @@ dialog[open].sources-dialog {
 
 .source-catalog { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .source-catalog [hidden] { display: none !important; }
-.source-catalog .sources-table { min-width: 47rem; }
-.source-catalog .sources-table th { overflow-wrap: normal; word-break: normal; }
+.source-catalog .sources-table { min-width: 58rem; }
+.source-catalog .sources-table th { white-space: nowrap; overflow-wrap: normal; word-break: normal; }
 .source-catalog .sources-table td { overflow-wrap: anywhere; }
 .source-catalog .sources-table td:first-child { min-width: 12rem; max-width: 22rem; }
 .source-catalog .sources-table-actions { min-width: 12rem; }

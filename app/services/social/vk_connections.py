@@ -7,6 +7,8 @@ the exact actor-owned vault row or resolving the deployment's service token.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
@@ -33,6 +35,19 @@ _KNOWN_SCOPES = frozenset(
         "photos",
     }
 )
+
+
+_read_only = ContextVar("vk_read_only", default=False)
+
+
+@contextmanager
+def without_vk_renewal():
+    """Directory reads and identity probes must never start an OAuth refresh."""
+    token = _read_only.set(True)
+    try:
+        yield
+    finally:
+        _read_only.reset(token)
 
 
 class VKConnectionDenied(PermissionError):
@@ -230,7 +245,7 @@ async def _renew_expired_selection(
     canonical_read: bool,
 ) -> tuple[VKAccessSnapshot | None, Any | None, frozenset[int]] | None:
     """One bounded renewal attempt for an expired personal token, else None."""
-    if selection.mode != "user":
+    if _read_only.get() or selection.mode != "user":
         return None
     try:
         renewed = await _renew_if_expiring(actor_id)

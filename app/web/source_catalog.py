@@ -53,7 +53,7 @@ async def check_source(source_id: int) -> str:
         identity = await task_service.action_actor(session, ActionType.UPDATE)
         choices = await social_sources(session, identity, [source_id])
     if not choices:
-        return "Источник недоступен для этой задачи. Проверьте подключение и права."
+        return "Источник недоступен для выбора. Проверьте подключение и права."
     item = choices[0]
     if item["query_anchor"]:
         return "Это поисковый запрос. Отдельной страницы для проверки нет."

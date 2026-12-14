@@ -1177,38 +1177,27 @@ async def chat_message_delete(
             return JSONResponse({"error": "Не авторизован"}, status_code=401)
         return RedirectResponse("/chat", status_code=302)
 
-    from app.agent.runtime import web_session_id
     from app.models.agent.agent_message import AgentMessage
 
-    # The message must belong to the conversation the caller is looking at; a
-    # stale selector cannot delete another conversation's message.
+    # A malformed selection must never silently become a main-chat deletion.
     try:
+        if conversation and conversation != "main" and not re.fullmatch(r"task:[1-9][0-9]{0,17}", conversation):
+            raise TaskChatDenied()
         scope = await _scope_for(conversation, allocate=False)
     except TaskChatDenied:
         if is_ajax:
             return JSONResponse({"error": "Разговор недоступен"}, status_code=403)
         return RedirectResponse(_chat_path(request), status_code=302)
-    allowed_sessions = {value for value in (scope.session_id, await web_session_id(user.id)) if value is not None}
 
-    msg = await AgentMessage.objects.filter(
-        id=message_id,
-        tenant_id=tenant_id,
-    ).first()
-
-    if msg is None:
+    # Scope the write itself. Empty, stale and foreign sessions disclose no
+    # message existence and never fall back to the caller's main conversation.
+    if scope.session_id is None or not await AgentMessage.objects.delete(
+        id=message_id, tenant_id=tenant_id, session_id=scope.session_id
+    ):
         if is_ajax:
             return JSONResponse({"error": "Сообщение не найдено"}, status_code=404)
         add_flash(request, "error", "Сообщение не найдено")
         return RedirectResponse("/chat", status_code=302)
-
-    # A transcript and all its messages belong to one member's private chat.
-    if msg.session_id not in allowed_sessions:
-        if is_ajax:
-            return JSONResponse({"error": "Можно удалять только свои сообщения"}, status_code=403)
-        add_flash(request, "error", "Можно удалять только свои сообщения")
-        return RedirectResponse("/chat", status_code=302)
-
-    await AgentMessage.objects.delete(id=message_id)
 
     if is_ajax:
         return JSONResponse({"ok": True})

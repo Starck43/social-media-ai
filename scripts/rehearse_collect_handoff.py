@@ -199,9 +199,9 @@ async def reverse(schedule_id, *, expected_task_id):
             and trigger.timezone_name == plan.trigger.timezone,
             "trigger_drift",
         )
-        admission = await execution_plan_service.load_for_scheduled_admission(
-            task.id, trigger.revision, principal_id=task.owner_user_id, session=db
-        )
+        stored = await execution_plan_service._revision(db, task)
+        _require(stored is not None and stored.scheduled_principal_id == trigger.principal_id, "principal_drift")
+        admission = await execution_plan_service.load_for_admission(task.id, trigger.revision, session=db)
         _require(admission.plan == plan, "plan_drift")
         due = datetime.fromisoformat(alias.details["first_due"])
         runs = list(

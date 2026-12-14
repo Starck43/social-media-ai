@@ -6,8 +6,10 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -42,6 +44,19 @@ class Source(Base, TenantScopedMixin, TimestampMixin):
         Index("idx_sources_external_id", "external_id"),
         Index("idx_sources_last_checked", "last_checked"),
         Index("ix_sources_owner_task_id", "owner_task_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "owner_card_id"],
+            [f"{settings.DB_SCHEMA}.tasks.tenant_id", f"{settings.DB_SCHEMA}.tasks.id"],
+            name="fk_source_owner_card",
+            ondelete="SET NULL (owner_card_id)",
+        ),
+        Index("ix_source_owner_card", "tenant_id", "owner_card_id"),
+        CheckConstraint(
+            "(owner_task_id IS NULL OR owner_card_id IS NULL) AND "
+            "(CASE WHEN lane_private THEN (owner_task_id IS NOT NULL OR NOT is_active) "
+            "ELSE owner_task_id IS NULL AND owner_card_id IS NULL END)",
+            name="ck_source_lane_lifetime",
+        ),
         Index("ix_sources_owner_user_id", "owner_user_id"),
         {"schema": settings.DB_SCHEMA},
     )
@@ -68,10 +83,13 @@ class Source(Base, TenantScopedMixin, TimestampMixin):
     # stable source_id. Such a row is hidden from the global source list and is
     # excluded from the empty-set/all-active fallback; known walls keep NULL.
     owner_task_id: Mapped[int | None] = mapped_column(
-        ForeignKey(f"{settings.DB_SCHEMA}.agent_tasks.id", ondelete="CASCADE"),
+        ForeignKey(f"{settings.DB_SCHEMA}.agent_tasks.id", name="fk_sources_owner_task_id", ondelete="SET NULL"),
         nullable=True,
         comment="Task-scoped query lane; hidden from the global source list",
     )
+    # Privacy outlives either owner. Canonical lanes stay dormant during expansion.
+    lane_private: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    owner_card_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # The member whose personal credential the source collects with. Set from the
     # authenticated actor on creation and never from client input: a workspace may
     # only collect with a token its own member granted. NULL means no personal
@@ -106,7 +124,12 @@ class Source(Base, TenantScopedMixin, TimestampMixin):
     @classmethod
     def available_for_task_binding(cls, tenant_id: int):
         """Base SQL scope for canonical reads. Actor, grant and platform checks still apply."""
-        return (cls.tenant_id == tenant_id) & cls.is_active.is_(True) & cls.owner_task_id.is_(None)
+        return (
+            (cls.tenant_id == tenant_id)
+            & cls.is_active.is_(True)
+            & cls.owner_task_id.is_(None)
+            & cls.lane_private.is_(False)
+        )
 
     def __str__(self) -> str:
         return f"{self.name} ({self.external_id})"

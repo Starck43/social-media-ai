@@ -377,7 +377,10 @@ async def test_mid_run_revocation_stops_the_next_step(workspace, monkeypatch, re
     async with async_session_maker() as session:
         run = await session.get(TaskRun, receipt.run_id)
         assert run.status == "failed"
-        assert run.result == {"steps": {"read": {"status": "done", "count": 1}}, "code": expected_code}
+        expected = {"steps": {"read": {"status": "done", "count": 1}}, "code": expected_code}
+        if revoked == "connection":
+            expected["auth_provider"] = "mailru_mail"
+        assert run.result == expected
         assert run.checkpoint_encrypted is None
 
 

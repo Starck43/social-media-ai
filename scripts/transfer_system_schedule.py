@@ -49,12 +49,12 @@ async def _snapshot(db, tenant, task):
             .exists()
         )
     )
-    busy = await db.scalar(
+    in_flight = await db.scalar(
         select(select(Job.id).where(Job.agent_task_id == task, Job.status.not_in(("done", "failed"))).exists())
     )
-    if not busy:
-        errors = await db.scalars(select(Job.error).where(Job.agent_task_id == task, Job.error.is_not(None)))
-        busy = any(outcome_unconfirmed(error) for error in errors)
+    errors = await db.scalars(select(Job.error).where(Job.agent_task_id == task, Job.error.is_not(None)))
+    unconfirmed = sum(outcome_unconfirmed(error) for error in errors)
+    busy = in_flight or bool(unconfirmed)
     retired = row.name in RETIRED_SOURCE_DEFAULTS
     definition = (RETIRED_SOURCE_DEFAULTS if retired else DEFAULT_TASKS).get(row.name)
     eligible = (
@@ -91,6 +91,9 @@ async def _snapshot(db, tenant, task):
         if cursor.last_job_id is not None and eligible:
             job = await previous_job(db, cursor)
             busy = busy or not settled(job)
+            if job is not None:
+                unconfirmed += int(outcome_unconfirmed(job.error))
+                in_flight = in_flight or job.status in ("pending", "running")
     elif row.next_run_at is None:
         eligible = False
     current = cursor or row
@@ -102,6 +105,9 @@ async def _snapshot(db, tenant, task):
         "parkable": eligible and retired and row.is_active and not busy,
         "retired_default": row.name if retired else None,
         "busy": busy,
+        "unconfirmed": unconfirmed,
+        "in_flight": in_flight,
+        "matches_definition": eligible,
         "owner": "maintenance" if cursor else "legacy",
         "enabled": cursor.enabled if cursor else row.is_active,
         "next_run_at": current.next_run_at.isoformat() if current.next_run_at else None,

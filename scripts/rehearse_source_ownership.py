@@ -73,19 +73,23 @@ class LaneEvidence:
 async def _snapshot(db, tenant, source, alias, consent, account, methods):
     # xmin is only a same-cluster, short-lived drift signal. Do not fetch payloads,
     # export individual row hashes, or treat this as portable historical proof.
-    pins = {}
-    for table in ("sources", "collection_seen", "collected_items", "ai_analytics", "collection_candidates"):
+    # Each table is bounded separately, but all five pin sets must use one
+    # statement snapshot. READ COMMITTED does not pin subsequent statements.
+    pins = {
+        name: [] for name in ("sources", "collection_seen", "collected_items", "ai_analytics", "collection_candidates")
+    }
+    branches = []
+    for table in pins:
         column = "id" if table == "sources" else "source_id"
-        rows = (
-            await db.execute(
-                text(
-                    f"SELECT tableoid::oid, id, xmin::text FROM t12_drill.{table} WHERE tenant_id=:tenant AND {column}=:source ORDER BY id LIMIT 257"
-                ),
-                {"tenant": tenant, "source": source.id},
-            )
-        ).all()
-        _require(len(rows) <= 256, "history_bound")
-        pins[table] = [tuple(row) for row in rows]
+        branches.append(
+            f"(SELECT '{table}' AS kind, tableoid::oid, id, xmin::text FROM t12_drill.{table} "
+            f"WHERE tenant_id=:tenant AND {column}=:source ORDER BY id LIMIT 257)"
+        )
+    query = text("SELECT * FROM (" + " UNION ALL ".join(branches) + ") AS history ORDER BY kind, id")
+    for kind, relation, row_id, version in await db.execute(query, {"tenant": tenant, "source": source.id}):
+        _require(len(pins[kind]) < 256, "history_bound")
+        pins[kind].append((relation, row_id, version))
+    _require(len(pins["sources"]) == 1, "ownership_drift")
     return fingerprint(
         {
             "rows": pins,
@@ -121,10 +125,8 @@ async def inspect_lane(schedule_id, *, source_id, expected_task_id, expected_ver
     """
     ids = (schedule_id, source_id, expected_task_id, expected_version)
     _require(all(type(value) is int and value > 0 for value in ids), "invalid_identity")
-    async with async_session_maker() as db:
-        await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
-        await db.execute(text("SET LOCAL lock_timeout='2s'"))
-        await db.execute(text("SET LOCAL statement_timeout='5s'"))
+
+    async def observe(db):
         await _check_target(db)
         _require(
             (await db.scalars(text("SELECT version_num FROM t12_drill.alembic_version"))).all() == ["0176"],
@@ -174,7 +176,13 @@ async def inspect_lane(schedule_id, *, source_id, expected_task_id, expected_ver
             "cursor_drift",
         )
         owners = (
-            await db.scalars(select(Source).filter_by(tenant_id=tenant, owner_task_id=schedule_id).limit(2))
+            await db.scalars(
+                select(Source)
+                .filter_by(tenant_id=tenant, owner_task_id=schedule_id)
+                .order_by(Source.id)
+                .limit(2)
+                .with_for_update(read=True, nowait=True)
+            )
         ).all()
         _require(len(owners) == 1 and owners[0].id == source_id, "ownership_drift")
         source = owners[0]
@@ -243,3 +251,20 @@ async def inspect_lane(schedule_id, *, source_id, expected_task_id, expected_ver
             row.next_run_at,
             await _snapshot(db, tenant, source, alias, consent, account, methods),
         )
+
+    # PostgreSQL READ ONLY forbids the production row locks. Do not write or
+    # commit. The admission gate needs a fresh snapshot after lock waits.
+    async with async_session_maker(autoflush=False) as db:
+        try:
+            await db.connection(execution_options={"isolation_level": "READ COMMITTED"})
+            await db.execute(text("SET LOCAL lock_timeout='2s'"))
+            await db.execute(text("SET LOCAL statement_timeout='5s'"))
+            first = await observe(db)
+            # Locks survive expiration. Re-check the shared refusal, unpinned
+            # dependencies, payer and access, not just cached ORM identities.
+            db.expire_all()
+            current = await observe(db)
+            _require(first == current, "evidence_drift")
+            return current
+        finally:
+            await db.rollback()

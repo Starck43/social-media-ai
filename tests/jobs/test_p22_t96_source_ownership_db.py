@@ -1,11 +1,11 @@
 """Private owner transition negative controls: real 0176, never a production migration."""
 
 import pytest
-from sqlalchemy import select, text, update
+from sqlalchemy import event, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
-from app.core.database import async_session_maker
+from app.core.database import async_engine, async_session_maker
 from app.models import AgentTask, Job, Source
 from app.models.collection.collection_seen import CollectionSeen
 from app.models.planner import LegacyTaskId, TaskPlanRevision, TaskRun, TaskTrigger
@@ -111,6 +111,23 @@ async def test_owner_card_and_existing_revision_are_not_private_read_consent(pri
                 assert not await db.scalar(select(model).filter_by(tenant_id=workspace.tenants[0].id).limit(1))
 
 
+async def _lane_state(tenant, schedule, source_id):
+    async with async_session_maker() as db:
+        return (
+            await db.execute(
+                text(
+                    "SELECT s.xmin::text AS src, t.xmin::text AS task, t.next_run_at, h.id, h.xmin::text AS seen "
+                    "FROM t12_drill.sources s JOIN t12_drill.agent_tasks t "
+                    "ON t.tenant_id=s.tenant_id AND t.id=s.owner_task_id "
+                    "JOIN t12_drill.collection_seen h ON h.tenant_id=s.tenant_id AND h.source_id=s.id "
+                    "WHERE s.tenant_id=:tenant AND t.id=:schedule AND s.id=:source AND t.is_active "
+                    "AND s.lane_private AND s.is_active AND s.owner_card_id IS NULL"
+                ),
+                {"tenant": tenant, "schedule": schedule, "source": source_id},
+            )
+        ).one()
+
+
 async def test_probe_binds_real_evidence_without_consuming_the_occurrence(
     private_chain, workspace, vk_sources, monkeypatch
 ):
@@ -119,8 +136,37 @@ async def test_probe_binds_real_evidence_without_consuming_the_occurrence(
     with workspace.scope():
         schedule, args = await handoff._prepare(workspace, source_id)
         await _search_lane(workspace, source_id, schedule_id=schedule)
-        initial = await inspect_lane(schedule, source_id=source_id, **args)
-        assert initial.hold()["reason"] == "private_resolver_required"
+        before = await _lane_state(tenant, schedule, source_id)
+        # Observe real PostgreSQL locks, not a stand-in admission function.
+        gates, rollbacks, commits, writes = [], [], [], []
+
+        def observe(conn, cursor, statement, params, context, many):
+            sql = " ".join(statement.upper().split())
+            if "TENANTS" in sql and "FOR NO KEY UPDATE" in sql:
+                gates.append(conn.get_transaction())
+            if sql.startswith(("INSERT ", "UPDATE ", "DELETE ", "MERGE ")):
+                writes.append(sql.split()[0])
+
+        def rollback(conn):
+            rollbacks.append(conn.get_transaction())
+
+        def commit(conn):
+            commits.append(conn.get_transaction())
+
+        engine = async_engine.sync_engine
+        listeners = (("after_cursor_execute", observe), ("rollback", rollback), ("commit", commit))
+        for name, listener in listeners:
+            event.listen(engine, name, listener)
+        try:
+            initial = await inspect_lane(schedule, source_id=source_id, **args)
+        finally:
+            for name, listener in listeners:
+                event.remove(engine, name, listener)
+        assert len(gates) == 2 and gates[0] is not None and gates[0] is gates[1]
+        assert gates[0] in rollbacks and gates[0] not in commits and not writes
+        assert await _lane_state(tenant, schedule, source_id) == before
+        assert initial.due == before.next_run_at
+        assert initial.hold() == {"status": "hold", "reason": "private_resolver_required", "digest": initial.digest}
         assert initial.principal_id == workspace.user.id and initial.tenant_id == tenant
         assert initial.task_id == args["expected_task_id"] and initial.billing_version == 1
         assert await inspect_lane(schedule, source_id=source_id, **args) == initial
@@ -134,6 +180,21 @@ async def test_probe_binds_real_evidence_without_consuming_the_occurrence(
             context.setattr(settings, "VK_SERVICE_METHOD_GRANTS", ["wall.get", "groups.getById", "users.get"])
             with pytest.raises(LegacyMappingConflict, match="grant_unavailable"):
                 await inspect_lane(schedule, source_id=source_id, **args)
+        # Simulate withdrawal after the first pin read. A cached or single
+        # validation would incorrectly return the original evidence.
+        with monkeypatch.context() as context:
+
+            def withdraw(conn, cursor, statement, params, execution, many):
+                if "t12_drill.collection_candidates" in statement:
+                    context.setattr(settings, "VK_SERVICE_METHOD_GRANTS", ["wall.get", "groups.getById", "users.get"])
+
+            event.listen(engine, "after_cursor_execute", withdraw)
+            try:
+                with pytest.raises(LegacyMappingConflict, match="grant_unavailable"):
+                    await inspect_lane(schedule, source_id=source_id, **args)
+            finally:
+                event.remove(engine, "after_cursor_execute", withdraw)
+        assert await _lane_state(tenant, schedule, source_id) == before
         async with async_session_maker() as db, db.begin():
             db.add(CollectionSeen(tenant_id=tenant, source_id=source_id, external_id="later", content_hash="c" * 64))
         changed = await inspect_lane(schedule, source_id=source_id, **args)

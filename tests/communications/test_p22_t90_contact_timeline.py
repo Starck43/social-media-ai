@@ -44,7 +44,9 @@ def test_cross_account_and_group_metadata_never_guess_a_contact():
 
 def test_ambiguous_mail_stays_in_its_thread():
     account = SimpleNamespace(provider_id="gmail", auth_method="app_password", config={}, id=42)
-    msg = SimpleNamespace(channel="email", direction="inbound", sender_encrypted="A <a@example.org>", original_id="INBOX:1:1")
+    msg = SimpleNamespace(
+        channel="email", direction="inbound", sender_encrypted="A <a@example.org>", original_id="INBOX:1:1"
+    )
     thread = SimpleNamespace(participants=["A <a@example.org>", "me@example.org"])
     assert timeline.counterpart(msg, thread, account) == (42, "email", identity_index("email", "a@example.org"))
     thread.participants.append("Someone else <extra@example.org>")

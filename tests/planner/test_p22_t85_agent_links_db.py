@@ -23,7 +23,7 @@ pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 
 
-async def test_colliding_agent_links_require_visible_alias(workspace):
+async def _private_app():
     # Force sequence collisions only on a disposable socket-only cluster.
     if settings.DB_SCHEMA != "t12_drill":
         pytest.skip("explicit schedule IDs require the private t12_drill cluster")
@@ -43,6 +43,11 @@ async def test_colliding_agent_links_require_visible_alias(workspace):
     app.include_router(cards.router, prefix="/api/v2")
     app.include_router(task_surface.router, prefix="/web")
     app.include_router(task_routes.router, prefix="/web")
+    return app
+
+
+async def test_colliding_agent_links_require_visible_alias(workspace):
+    app = await _private_app()
     with workspace.scope():
         native = await task_service.create(CreateTask(title="Unrelated private card"))
         unmapped = await task_service.create(CreateTask(title="Another unrelated card"))
@@ -100,3 +105,59 @@ async def test_colliding_agent_links_require_visible_alias(workspace):
             with permission_scope(workspace.other_user, member_grants=workspace_grants("viewer")):
                 assert (await client.get("/api/v1/tasks")).status_code == 403
                 await unavailable(legacy[0])
+
+
+async def test_mutations_and_results_stay_in_the_reviewed_namespace(workspace):
+    app = await _private_app()
+    with workspace.scope():
+        card = await task_service.create(CreateTask(title="Unrelated card"))
+        name = f"Schedule {card.id}"
+        async with async_session_maker() as db, db.begin():
+            schedule = AgentTask(
+                id=card.id,
+                tenant_id=workspace.tenants[0].id,
+                name=name,
+                cron_expr="0 9 * * *",
+                job_type="collect",
+                is_active=False,
+            )
+            db.add(schedule)
+            await db.flush()
+            mirror = await compatibility_writer.agent(db, schedule, owner_user_id=workspace.user.id)
+
+        assert mirror.id != card.id
+        old = f"/api/v1/tasks/{schedule.id}"
+        new = f"/api/v2/tasks/{card.id}"
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            with permission_scope(workspace.other_user, member_grants=workspace_grants("viewer")):
+                assert (await client.patch(old + "/pause?resume=true")).status_code == 403
+                assert (await client.get(old + "/result")).status_code == 403
+                assert (await client.delete(old)).status_code == 403
+            assert not (await AgentTask.objects.get(id=schedule.id)).is_active
+            assert (await client.patch(old + "/pause?resume=true")).status_code == 200
+            assert (await AgentTask.objects.get(id=schedule.id)).is_active
+            assert (await tasks.task_pause(name))["status"] == "paused"
+            assert not (await AgentTask.objects.get(id=schedule.id)).is_active
+            assert (await task_service.get(card.id)).version == card.version
+            result = await tasks.task_result(schedule.id)
+            assert result["task_url"] == f"/web/tasks/legacy/agent/{schedule.id}"
+            assert (await client.get(old + "/result")).json() == result
+            with workspace.scope(1):
+                assert (await tasks.task_result(schedule.id))["code"] == "task_not_found"
+                assert (await client.get(new + "/results")).status_code == 404
+
+            preview = await work_tasks.work_task_delete_preview(card.id, "occurrence")
+            pause = {"expected_version": card.version, "comment": "Review"}
+            response = await client.post(new + "/pause", json=pause)
+            assert response.status_code == 200 and response.json()["version"] == card.version + 1
+            assert (await client.post(new + "/pause", json=pause)).status_code == 409
+            assert "error" in await work_tasks.work_task_pause(card.id, card.version, "Stale")
+            stale = {"scope": "occurrence", "confirmation": preview["confirmation"]}
+            assert (await client.post(new + "/delete", json=stale)).status_code == 409
+            refreshed = await client.post(new + "/delete/preview", json={"scope": "occurrence"})
+            token = refreshed.json()["confirmation"]
+            assert "error" in await work_tasks.work_task_delete(mirror.id, "occurrence", token)
+            assert "effects" in await work_tasks.work_task_delete(card.id, "occurrence", token)
+            assert (await client.get(new)).status_code == 404
+            assert (await client.get(old + "/result")).json() == result
+            assert (await work_tasks.work_task_resolve_legacy("agent", schedule.id))["task"]["id"] == mirror.id

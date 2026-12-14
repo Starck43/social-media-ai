@@ -63,6 +63,7 @@ def env(monkeypatch):
         # The fields the run's evidence step reads to classify the lane a
         # source reports under: a group wall reports the wall lane.
         source_type=SourceType.GROUP,
+        platform_id=1,
         platform=SimpleNamespace(platform_type="vk"),
     )
     task = SimpleNamespace(id=5, payload={}, tenant_id=1, agent_scenario=None, trigger_config=None)

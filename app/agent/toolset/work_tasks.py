@@ -326,12 +326,10 @@ async def work_task_run(task_id: int, request_key: str, expected_revision: int |
     from app.services.task_run_admission import task_run_service
 
     async def admit():
-        revision = expected_revision
-        if revision is None:
-            reference = await execution_plan_service.get_reference(task_id)
-            if reference is None:
-                raise PlannerConflict("stale_version")
-            revision = reference.revision
+        reference = await execution_plan_service.get_reference(task_id)
+        if reference is None:
+            raise PlannerConflict("stale_version")
+        revision = reference.revision if expected_revision is None else expected_revision
         return await task_run_service.admit_manual(task_id, expected_revision=revision, request_key=request_key)
 
     result = await _call(admit())

@@ -224,6 +224,8 @@ async def editor_options():
             scenario_descriptions = {str(row.id): (row.description or "").strip() for row in rows}
             scenario_task_types = {str(row.id): (getattr(row, "task_type", None) or "social") for row in rows}
             scenario_defaults = {str(row.id): _scenario_collection_defaults(row.content_types) for row in rows}
+    from app.services.task_source_eligibility import public_search_choice
+
     connections = await connection_options()
     crm_connections = [conn for conn in connections if conn.get("is_crm")]
     return {
@@ -236,6 +238,7 @@ async def editor_options():
         "scenarios": scenarios,
         "scenario_descriptions": scenario_descriptions,
         "scenario_task_types": scenario_task_types,
+        "public_search": public_search_choice(identity),
         "scenario_defaults": scenario_defaults,
         "can_create_scenario": can_analyze and _allowed("agentscenario", ActionType.CREATE),
         "can_digest": _allowed("digestrun", ActionType.CREATE),
@@ -762,21 +765,25 @@ async def social_plan(session, identity, form, *, global_search=False):
 
 
 async def web_plan(session, identity, form):
-    """Build the web operation branch; methodology remains scenario-owned."""
+    """Bind public discovery explicitly; old test revisions never opt into live search."""
     mode = str(form.get("web_mode", "query"))
-    if mode not in {"query", "urls", "both"}:
+    if mode not in {"query", "urls", "both", "global", "global_and_urls"}:
         raise ValueError("invalid_step_parameters")
+    explicit_urls = mode in {"urls", "both", "global_and_urls"}
     scenario_id = str(form.get("web_scenario_id", "") or "").strip()
-    if not scenario_id.isdigit() or int(scenario_id) <= 0:
-        raise ValueError("invalid_scenario")
-    scenario = await session.scalar(
-        select(AgentScenario).where(
-            AgentScenario.id == int(scenario_id),
-            AgentScenario.tenant_id == identity[0],
-            AgentScenario.is_active.is_(True),
+    if scenario_id:
+        if not scenario_id.isdigit() or int(scenario_id) <= 0:
+            raise ValueError("invalid_scenario")
+        scenario = await session.scalar(
+            select(AgentScenario).where(
+                AgentScenario.id == int(scenario_id),
+                AgentScenario.tenant_id == identity[0],
+                AgentScenario.is_active.is_(True),
+            )
         )
-    )
-    if scenario is None or scenario.task_type not in {"documents", "general"}:
+        if scenario is None or scenario.task_type not in {"documents", "general"}:
+            raise ValueError("invalid_scenario")
+    elif mode in {"query", "both"}:
         raise ValueError("invalid_scenario")
     steps = []
     if mode != "urls":
@@ -785,12 +792,14 @@ async def web_plan(session, identity, form):
             "max_results": int(form.get("web_max_results", "3")),
             "fetch_top_n": int(form.get("web_fetch_top_n", "2")),
         }
+        if mode in {"global", "global_and_urls"}:
+            parameters["source"] = "global_web"
         parse_step_parameters("web.search", parameters)
         steps.append({"name": "search", "operation": "web.search", "parameters": parameters})
     fetch_parameters = {
         "urls": (
             [line.strip() for line in str(form.get("web_urls", "") or "").splitlines() if line.strip()]
-            if mode != "query"
+            if explicit_urls
             else []
         ),
         "max_bytes": int(form.get("web_max_bytes", "512000")),
@@ -799,7 +808,7 @@ async def web_plan(session, identity, form):
         "data_boundary": str(form.get("web_data_boundary", "cloud")),
         "fetch_mode": "http_plain",
     }
-    if mode != "query" and not fetch_parameters["urls"]:
+    if explicit_urls and not fetch_parameters["urls"]:
         raise ValueError("invalid_step_parameters")
     parse_step_parameters("web.fetch", fetch_parameters)
     fetch = {"name": "fetch", "operation": "web.fetch", "parameters": fetch_parameters}
@@ -814,13 +823,15 @@ async def web_plan(session, identity, form):
         if form.get(f"web_target_{key}")
     }
     analysis = {"targets": targets, "result_hint": str(form.get("web_result_hint", "") or "") or None}
+    if not scenario_id:
+        analysis["method"] = "brief_v1"
     parse_step_parameters("web.analyze", analysis)
     steps.append(
         {
             "name": "analyze",
             "operation": "web.analyze",
             "inputs": {"pages": ["fetch"]},
-            "scenario_id": int(scenario_id),
+            **({"scenario_id": int(scenario_id)} if scenario_id else {}),
             "parameters": analysis,
         }
     )
@@ -964,9 +975,15 @@ def _decode_editor_plan(stored) -> dict:
         fetch_parameters = parse_step_parameters("web.fetch", fetch.parameters)
         analysis = parse_step_parameters("web.analyze", analyze.parameters)
         search_parameters = parse_step_parameters("web.search", search.parameters) if search else None
+        mode = "urls"
+        if search_parameters:
+            if search_parameters.source == "global_web":
+                mode = "global_and_urls" if fetch_parameters.urls else "global"
+            else:
+                mode = "both" if fetch_parameters.urls else "query"
         return {
             "task_type": "web",
-            "web_mode": "both" if search and fetch_parameters.urls else "query" if search else "urls",
+            "web_mode": mode,
             "web_query": search_parameters.query if search else "",
             "web_urls": "\n".join(fetch_parameters.urls),
             "web_max_results": str(search_parameters.max_results) if search else "3",
@@ -975,7 +992,7 @@ def _decode_editor_plan(stored) -> dict:
             "web_timeout_seconds": str(fetch_parameters.timeout_seconds),
             "web_save_evidence": "yes" if fetch_parameters.save_evidence else "",
             "web_data_boundary": fetch_parameters.data_boundary,
-            "web_scenario_id": str(analyze.scenario_id),
+            "web_scenario_id": str(analyze.scenario_id or ""),
             "scenario_id": analyze.scenario_id,
             **{f"web_target_{key}": "\n".join(items) for key, items in analysis.targets.items()},
             "web_result_hint": analysis.result_hint or "",

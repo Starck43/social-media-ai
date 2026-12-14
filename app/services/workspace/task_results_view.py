@@ -30,6 +30,7 @@ from app.services.execution_plan_contracts import ExecutionPlanError, parse_exec
 from app.services.planner.canonical_tasks import task_service
 from app.services.task_chat import _latest_definition, _may_view_scenario
 from app.services.task_execution_plans import _permits, admitted_selection
+from app.services.task_run_results import may_read_web_artifact
 from app.services.workspace.task_hub import _labels, may_edit_plan
 from app.types import ActionType
 from app.utils.date_parsing import universal_date_parser
@@ -43,6 +44,7 @@ _PLATFORM_LABELS = {
 }
 
 _MODE_LABELS = {
+    "web": "Веб-исследование",
     "analysis": "Анализ по сценарию",
     "collection": "Только сбор публикаций",
     "correspondence": "Переписка",
@@ -290,6 +292,42 @@ async def _task_plan_summary(session, identity: tuple, row) -> dict[str, Any]:
     }
 
 
+def _web_result(run, ref):
+    """Only allow durable output fields. Earlier T71 citations enumerated all fetched pages."""
+    from app.services.task_run_web import _evidence
+
+    summary = str(ref.get("summary") or "")[:12000]
+    cited = ref.get("citations") or []
+    unused = ref.get("uncited") or []
+    if not ref.get("method"):
+        cited, unused, _ = _evidence(summary, cited)
+
+    def links(rows):
+        return [
+            {key: link.get(key) for key in ("index", "title", "url", "content_hash", "fetched_at")}
+            for link in rows
+            if safe_original_url(link.get("url"))
+        ]
+
+    return {
+        "run_id": run.id,
+        "scenario_id": ref.get("scenario_id"),
+        "method": ref.get("method") or "scenario",
+        "summary": summary,
+        "citations": links(cited),
+        "uncited": links(unused),
+        "fetched": ref.get("fetched", 0),
+        "refused": ref.get("refused", 0),
+        "refusals": [
+            {"url": safe_original_url(item.get("url")), "code": item.get("code")} for item in ref.get("refusals", [])
+        ],
+        "uncertainty": ref.get("uncertainty", []),
+        "discovery": ref.get("discovery", []),
+        "is_stub": bool(ref.get("is_stub")),
+        "text_truncated": bool(ref.get("text_truncated")),
+    }
+
+
 async def build_task_results_payload(
     session,
     identity: tuple,
@@ -331,6 +369,7 @@ async def build_task_results_payload(
     digest_refs: list[tuple[TaskRun, int, set[int]]] = []
     collected_refs: list[tuple[TaskRun, int, set[int]]] = []
     correspondence_refs: list[dict[str, Any]] = []
+    web_refs: list[dict[str, Any]] = []
 
     for run in runs:
         allowed_run_sources = await _run_allowed_sources(session, run, identity, resolution_cache)
@@ -345,6 +384,12 @@ async def build_task_results_payload(
                 if not isinstance(ref, dict):
                     continue
                 kind = ref.get("kind")
+                if kind in {"web_search", "web_coverage", "web_analysis"}:
+                    if not may_read_web_artifact(run, identity, kind):
+                        has_denied_artifacts = True
+                    elif kind == "web_analysis":
+                        web_refs.append(_web_result(run, ref))
+                    continue
                 if kind == "message_group":
                     msg_ids = ref.get("message_ids") if isinstance(ref.get("message_ids"), list) else []
                     correspondence_refs.append(
@@ -737,7 +782,10 @@ async def build_task_results_payload(
         reverse=True,
     )
 
-    if plan_info["has_scenario"]:
+    web_refs.reverse()
+    if web_refs and not (conclusions or digests or collected_items or correspondence_refs):
+        mode = "web"
+    elif plan_info["has_scenario"]:
         mode = "analysis"
     elif plan_info["is_collect_only"]:
         mode = "collection"
@@ -751,6 +799,8 @@ async def build_task_results_payload(
         mode = "empty"
 
     sections: list[dict[str, Any]] = []
+    if web_refs:
+        sections.append({"kind": "web_research", "title": _MODE_LABELS["web"], "items": web_refs})
     if mode == "analysis":
         if conclusions:
             sections.append(
@@ -953,6 +1003,7 @@ async def build_task_results_payload(
         "digests": digests,
         "collected_items": collected_items,
         "unanalyzed_items": unanalyzed_items,
+        "web_research": web_refs,
         "correspondence_groups": correspondence_refs,
         "sections": sections,
     }

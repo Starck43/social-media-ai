@@ -56,6 +56,34 @@
     </div>
     {% endif %}
 
+    {% for brief in web_research | default([]) %}
+    <section class="ui-card task-results-summary" aria-label="Веб-исследование">
+        <div class="task-results-summary-main">
+            <h2>Ответ · запуск #{{ brief.run_id }}</h2>
+            {% if brief.is_stub %}<p role="status">Поиск был тестовым. Только явно заданные страницы могут служить источниками.</p>{% endif %}
+            <p class="whitespace-pre-wrap break-words">{{ brief.summary }}</p>
+            <h3>Источники ответа</h3>
+            <ul>
+                {% for link in brief.citations %}
+                <li>[{{ link.index }}] <a class="underline break-words" href="{{ link.url }}" rel="noreferrer noopener">{{ link.title or link.url }}</a></li>
+                {% else %}<li>В ответе нет проверяемых ссылок на прочитанные страницы.</li>{% endfor %}
+            </ul>
+            <h3>Покрытие и ограничения</h3>
+            <p>Прочитано страниц: {{ brief.fetched }}. Использовано в ответе: {{ brief.citations|length }}.</p>
+            {% if brief.text_truncated %}<p>Длинные страницы прочитаны частично.</p>{% endif %}
+            {% if 'unknown_citation' in brief.uncertainty %}<p>Некоторые номера ссылок не соответствуют прочитанным страницам.</p>{% endif %}
+            {% if 'empty_search' in brief.uncertainty %}<p>Поиск не нашёл страниц.</p>{% endif %}
+            {% if 'partial_search' in brief.uncertainty %}<p>Часть результатов поиска исключена.</p>{% endif %}
+            {% if brief.uncited %}
+            <details><summary>Прочитаны, но не процитированы ({{ brief.uncited|length }})</summary>
+                {% for link in brief.uncited %}<p class="break-words">{{ link.title or link.url }} · {{ link.url }}</p>{% endfor %}
+            </details>
+            {% endif %}
+            {% for error in brief.refusals %}<p class="break-words">Недоступно: {{ error.url or 'поиск' }} ({{ error.code }})</p>{% endfor %}
+        </div>
+    </section>
+    {% endfor %}
+
     {% if mode == 'analysis' %}
         {% if conclusions %}
         <section class="task-results-section" aria-label="Выводы агента">
@@ -302,7 +330,7 @@
         </section>
     {% endif %}
 
-    {% if not conclusions and not digests and not collected_items and mode != 'correspondence' %}
+    {% if not web_research and not conclusions and not digests and not collected_items and mode != 'correspondence' %}
     <section class="ui-card task-results-empty" role="status">
         <h2>Пока нет сохранённых результатов</h2>
         <p class="task-results-hint">

@@ -241,7 +241,9 @@ class ExecutionPlan(Contract):
             operation = OPERATIONS.get(step.operation)
             if operation is None or step.name in producers:
                 raise ExecutionPlanError("invalid_operation")
-            if step.operation != "crm.read" and bool(operation.llm) != (step.scenario_id is not None):
+            if step.operation not in {"crm.read", "web.analyze"} and bool(operation.llm) != (
+                step.scenario_id is not None
+            ):
                 raise ExecutionPlanError("invalid_scenario_binding")
             if step.on_failure == "continue_partial" and not operation.partial:
                 raise ExecutionPlanError("invalid_failure_policy")
@@ -260,6 +262,17 @@ class ExecutionPlan(Contract):
                     parameters = parse_step_parameters(step.operation, step.parameters)
                 except ParameterError as error:
                     raise ExecutionPlanError(error.code) from None
+                if step.operation == "web.analyze" and (parameters.method is None) != (step.scenario_id is not None):
+                    raise ExecutionPlanError("invalid_scenario_binding")
+                if step.operation == "web.analyze" and parameters.method:
+                    # An unmarked legacy search is a fixture, not user approval for a stock web brief.
+                    for fetch_name in step.inputs["pages"]:
+                        fetch = producer_steps[fetch_name]
+                        if fetch.operation != "web.fetch" or any(
+                            (producer_steps[name].parameters or {}).get("source") != "global_web"
+                            for name in fetch.inputs.get("pages", ())
+                        ):
+                            raise ExecutionPlanError("invalid_step_ports")
                 if step.operation == "web.fetch":
                     if not step.inputs and not parameters.urls:
                         raise ExecutionPlanError("invalid_step_ports")

@@ -27,6 +27,16 @@ async def _resolve(session, identity, capability, selection):
     )
 
 
+def may_read_web_artifact(run, identity, kind):
+    """Task authorization precedes this check on both read paths. Recheck grants now."""
+    return (
+        kind in {"web_search", "web_coverage", "web_analysis"}
+        and run.tenant_id == identity[0]
+        and _permits(identity, "source", ActionType.VIEW)
+        and (kind != "web_analysis" or _permits(identity, "aianalytics", ActionType.VIEW))
+    )
+
+
 async def visible_artifacts(session, run, identity):
     if run.tenant_id != identity[0] or not _permits(identity, "source", ActionType.VIEW):
         return []
@@ -50,7 +60,7 @@ async def visible_artifacts(session, run, identity):
     for references in (run.result or {}).get("artifacts", {}).values():
         for ref in references:
             if ref["kind"] in {"web_search", "web_coverage", "web_analysis"}:
-                if ref["kind"] == "web_analysis" and not _permits(identity, "aianalytics", ActionType.VIEW):
+                if not may_read_web_artifact(run, identity, ref["kind"]):
                     continue
                 result.append(dict(ref))
                 continue

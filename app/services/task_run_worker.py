@@ -85,7 +85,7 @@ class StepContext:
     job_id: int | None = None
 
 
-def validate_runtime_plan(plan: ExecutionPlan) -> None:
+def validate_runtime_plan(plan: ExecutionPlan, *, check_discovery: bool = True) -> None:
     from app.services.task_run_operations import OPERATIONS
 
     if any(step.operation not in OPERATIONS for step in plan.steps):
@@ -94,6 +94,13 @@ def validate_runtime_plan(plan: ExecutionPlan) -> None:
         raise ExecutionPlanError("unsupported_execution_effects")
     for step in plan.steps:
         parameters = step.parameters or {}
+        if check_discovery and step.operation == "web.search" and parameters.get("source") == "global_web":
+            from app.services.web_research import WebResearchRefusal, web_research_service
+
+            try:
+                web_research_service.task_search_provider()
+            except WebResearchRefusal as error:
+                raise ExecutionPlanError(error.code) from None
         if (
             (step.operation == "social.digest" and any(parameters.values()))
             or (step.operation == "social.analyze" and parameters.get("result_hint"))
@@ -321,7 +328,9 @@ async def _perform_step(session, run, plan, methodology, step, outputs):
 def _snapshot(run):
     data = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
     plan = parse_execution_plan(json.dumps(data["plan"]))
-    validate_runtime_plan(plan)
+    # Restoring a checkpoint does not require the discovery provider to remain
+    # online after a completed search. The actual search always re-resolves it.
+    validate_runtime_plan(plan, check_discovery=False)
     return plan, data["methodology"]
 
 

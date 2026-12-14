@@ -96,7 +96,11 @@ async def _prepare(workspace, source_id):
     projection = await project_legacy_task(tenant, "agent", schedule.id)
     assert projection.title == "Edited collection"
     row = await AgentTask.objects.get(id=schedule.id)
-    return schedule.id, dict(expected_task_id=projection.id, expected_version=projection.version, expected_fingerprint=_agent_fingerprint(row))
+    return schedule.id, dict(
+        expected_task_id=projection.id,
+        expected_version=projection.version,
+        expected_fingerprint=_agent_fingerprint(row),
+    )
 
 
 async def _switch(workspace, source_id):
@@ -116,14 +120,18 @@ async def test_reject_drift_without_disarming_old_schedule(drill, workspace, vk_
         with pytest.raises(LegacyMappingConflict, match="unsupported_collection"):
             await switch(schedule_id, **{**expected, "expected_fingerprint": _agent_fingerprint(row)})
         assert row.is_active and row.next_run_at is not None
-        await AgentTask.objects.update_by_id(schedule_id, dry_run=False, next_run_at=row.next_run_at + timedelta(minutes=1))
+        await AgentTask.objects.update_by_id(
+            schedule_id, dry_run=False, next_run_at=row.next_run_at + timedelta(minutes=1)
+        )
         changed = await AgentTask.objects.get(id=schedule_id)
         with pytest.raises(LegacyMappingConflict, match="cursor_drift"):
             await switch(schedule_id, **{**expected, "expected_fingerprint": _agent_fingerprint(changed)})
         assert (await AgentTask.objects.get(id=schedule_id)).is_active
         async with async_session_maker() as db:
             assert not await db.scalar(select(TaskTrigger.id).filter_by(task_id=expected["expected_task_id"]))
-            assert not await db.scalar(select(TaskPlanRevision.revision).filter_by(task_id=expected["expected_task_id"]))
+            assert not await db.scalar(
+                select(TaskPlanRevision.revision).filter_by(task_id=expected["expected_task_id"])
+            )
 
 
 async def test_reverse_before_first_tick_requires_matching_workspace_and_owner(drill, workspace, vk_sources):
@@ -131,7 +139,10 @@ async def test_reverse_before_first_tick_requires_matching_workspace_and_owner(d
         schedule_id, armed = await _switch(workspace, vk_sources[0])
     with workspace.scope(1), pytest.raises(LegacyMappingConflict, match="standalone_required"):
         await reverse(schedule_id, expected_task_id=armed.task_id)
-    with tenant_scope(workspace.tenants[0].id), permission_scope(workspace.other_user, member_grants=workspace_grants("viewer")):
+    with (
+        tenant_scope(workspace.tenants[0].id),
+        permission_scope(workspace.other_user, member_grants=workspace_grants("viewer")),
+    ):
         with pytest.raises(PermissionError):
             await reverse(schedule_id, expected_task_id=armed.task_id)
     with workspace.scope():

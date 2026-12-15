@@ -467,15 +467,22 @@ async def apply_result(agent_id, job_id, expected_version, *, operation, annotat
         )
 
 
-async def quick_origin(*, origin=None, origin_id=None, boundary="cloud", thread_id=None, session=None):
+async def quick_origin(
+    *, origin=None, origin_id=None, boundary="cloud", thread_id=None, connection_id=None, session=None
+):
     if origin is None and origin_id is None:
         return None
-    if origin not in {"message", "timeline", "document", "case"} or not _positive(origin_id):
+    if origin not in {"message", "timeline", "document", "case", "knowledge", "file"} or not _positive(origin_id):
         raise ValueError("invalid_origin")
     if session is None:
         async with async_session_maker() as owned, owned.begin():
             return await quick_origin(
-                origin=origin, origin_id=origin_id, boundary=boundary, thread_id=thread_id, session=owned
+                origin=origin,
+                origin_id=origin_id,
+                boundary=boundary,
+                thread_id=thread_id,
+                connection_id=connection_id,
+                session=owned,
             )
     if origin == "timeline":
         from app.models.managers.contact_manager import ContactUnavailable
@@ -491,6 +498,14 @@ async def quick_origin(*, origin=None, origin_id=None, boundary="cloud", thread_
         from app.services.cases.handoff import resolve_case_origin
 
         return await resolve_case_origin(origin_id, boundary=boundary, session=session)
+    if origin == "knowledge":
+        from app.services.knowledge.task_entry import resolve_knowledge_origin
+
+        return await resolve_knowledge_origin(origin_id, boundary=boundary, session=session)
+    if origin == "file":
+        from app.services.knowledge.task_entry import resolve_file_origin
+
+        return await resolve_file_origin(origin_id, connection_id=connection_id, boundary=boundary, session=session)
     if origin == "document":
         from app.services.knowledge.documents import document_service
 

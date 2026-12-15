@@ -12,6 +12,7 @@
         </div>
         <span class="file-catalog-tag" data-file-lifecycle="{{ file.get('lifecycle_state', 'present') }}">{% if file.get('lifecycle_state', 'present') == 'missing' %}Отсутствует на диске{% elif file.get('lifecycle_state', 'present') == 'stale' %}Устарело{% else %}Только метаданные{% endif %}</span>
     </section>
+
     <section class="ui-card" aria-labelledby="file-original-heading">
         <h2 id="file-original-heading">Оригинал</h2>
         {% if workspace_actions|default(false) %}<p><a class="ui-control" href="/web/knowledge/files/{{ file.id }}/workspace?connection_id={{ connection_id }}">Чтение и приватные результаты</a></p>{% endif %}
@@ -25,10 +26,34 @@
         <p>{% if workspace_actions|default(false) %}Файл можно запросить отдельно в разделе чтения. Здесь сохранены только метаданные, а не копия файла.{% else %}Открытие оригинала пока недоступно. Здесь сохранены только название и тип, а не копия файла. Ссылка не создаётся из сохранённого пути.{% endif %}</p>
         {% endif %}
     </section>
+
+    <section class="ui-card" aria-labelledby="file-task-entry-heading" data-p22-t92-file-task-entry>
+        <h2 id="file-task-entry-heading">Задача по метаданным файла</h2>
+        {% if entry_error %}
+        <p class="file-catalog-note" data-p22-t92-entry-error>{{ entry_error }}</p>
+        {% endif %}
+        {% if entry_result and entry_result.task %}
+        <div data-p22-t92-task-link>
+            <p>Создана каноническая задача: <strong>{{ entry_result.task.title }}</strong> (привязаны только метаданные; открепление задачи сохраняет файл в каталоге).</p>
+            <p><a class="ui-control" href="/web/tasks/{{ entry_result.task.task_id }}">Открыть задачу #{{ entry_result.task.task_id }}</a></p>
+        </div>
+        {% elif can_task_entry|default(false) %}
+        <p class="file-catalog-note">Создаётся каноническая задача со ссылкой на запись каталога (только метаданные, без чтения байтов и публикации). Открепление задачи сохранит файл.</p>
+        <form method="post" action="/web/knowledge/files/{{ file.id }}/task-entry?connection_id={{ connection_id }}">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="text" name="task_title" placeholder="Название задачи (необязательно)" class="ui-control">
+            <button type="submit" class="ui-control">Создать задачу по метаданным</button>
+        </form>
+        {% else %}
+        <p class="file-catalog-note">Создание задачи недоступно: запись отсутствует, устарела, является папкой или недостаточно прав на создание задач.</p>
+        {% endif %}
+    </section>
+
     <section class="ui-card" aria-labelledby="file-insights-heading">
         <h2 id="file-insights-heading">Выводы агента</h2>
         <p>Выводы для этого файла в каталоге не сохранены. Анализ из карточки пока недоступен.</p>
     </section>
+
     <section class="ui-card" aria-labelledby="file-history-heading">
         <h2 id="file-history-heading">История сведений</h2>
         <p class="file-catalog-note">Наблюдения названия и типа, не версии содержимого и не резервные копии.</p>
@@ -38,6 +63,7 @@
             {% endfor %}
         </ol>
     </section>
+
     <section class="ui-card" aria-labelledby="file-access-heading">
         <h2 id="file-access-heading">Доступ и хранение</h2>
         <p>Личное подключение: сведения доступны только его владельцу с действующим доступом к папке. Права проверяются при каждом просмотре.</p>

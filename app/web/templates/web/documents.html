@@ -1,8 +1,6 @@
 {% extends "web/base.html" %}
-
 {% block title %}Документы и версии — AI Assistant{% endblock %}
 {% block page_heading %}Документы и версии{% endblock %}
-
 {% block page_actions %}
 <a href="/web/documents/manage?boundary={{ boundary }}" class="ui-control">Управление документами</a>
 {% if file_catalog_enabled|default(false) and boundary == 'cloud' %}
@@ -11,15 +9,14 @@
 <a href="/web/knowledge" class="ui-control">← К базе знаний</a>
 <a href="/web/cases" class="ui-control">Предложения</a>
 {% endblock %}
-
 {% block right_panel %}
 <div class="space-y-3 text-sm">
     <h2 class="font-semibold">О версиях документов</h2>
     <p class="text-xs ui-muted">Изменение текста отменяет прежнее одобрение. Одобрение в приложении не является квалифицированной электронной подписью.</p>
+    <p class="text-xs ui-muted">Задачи привязываются к конкретной версии документа по авторизованному идентификатору; открепление задачи сохраняет исходный документ.</p>
 </div>
     {% include "web/_evidence_details.html" %}
 {% endblock %}
-
 {% block content %}
 <div class="space-y-6" data-p12-documents="documents-catalog">
     <section class="ui-card">
@@ -32,7 +29,107 @@
         </div>
     </section>
 
-    {% include "web/_evidence_rows.html" %}
+    {% if source_types %}
+    <section class="ui-card space-y-3" data-p22-t92-sources>
+        <div>
+            <h2 class="text-sm font-semibold">Доступность типов источников (граница: {{ boundary }})</h2>
+            <p class="mt-1 text-xs ui-muted">Недоступные и отключённые источники показаны явно; байты файлов и спящие провайдеры не запрашиваются.</p>
+        </div>
+        <div class="grid gap-2 md:grid-cols-2">
+            {% for src in source_types %}
+            <div class="rounded border border-slate-700/60 p-3 text-xs space-y-1" data-source-type="{{ src.source_type }}" data-source-status="{{ src.status }}">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="font-medium">{{ src.label }}</span>
+                    <span class="px-2 py-0.5 rounded border border-slate-600/70">{{ src.status }}</span>
+                </div>
+                <p class="ui-muted">{{ src.reason }}</p>
+            </div>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
 
+    {% if entry_error %}
+    <section class="ui-card border-rose-700/60 text-sm" data-p22-t92-entry-error>
+        <p class="font-medium text-rose-300">{{ entry_error }}</p>
+    </section>
+    {% endif %}
+
+    {% if entry_result %}
+    <section class="ui-card space-y-3" data-p22-t92-entry-result>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold">Результат операции ({{ entry_result.operation }})</h2>
+            <span class="text-xs ui-muted">SHA-256: {{ entry_result.derivative_hash }}</span>
+        </div>
+        {% if entry_result.warning %}
+        <p class="text-xs ui-muted">{{ entry_result.warning }}</p>
+        {% endif %}
+        <pre class="whitespace-pre-wrap rounded bg-slate-900/70 p-3 text-xs">{{ entry_result.derivative_text }}</pre>
+        <div class="space-y-1 text-xs">
+            <h3 class="font-semibold">Источники и цитаты</h3>
+            {% for cit in entry_result.citations %}
+            <div class="rounded border border-slate-700/50 p-2" data-citation-kind="{{ cit.kind }}" data-citation-id="{{ cit.resource_id }}">
+                <span class="font-medium">{{ cit.title }}</span>
+                <span class="ui-muted"> · {{ cit.source_ref }}{% if cit.citation_anchor %} · {{ cit.citation_anchor }}{% endif %} · {{ cit.revision_hash }}</span>
+            </div>
+            {% endfor %}
+        </div>
+        {% if entry_result.task %}
+        <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-700/50 pt-3 text-xs" data-p22-t92-task-link>
+            <span>Создана каноническая задача: <strong>{{ entry_result.task.title }}</strong> (открепление задачи сохранит исходный документ).</span>
+            <a href="/web/tasks/{{ entry_result.task.task_id }}" class="ui-control">Открыть задачу #{{ entry_result.task.task_id }}</a>
+        </div>
+        {% endif %}
+    </section>
+    {% endif %}
+
+    {% if evidence_rows %}
+    <section class="ui-card space-y-3" data-p22-t92-entry-form>
+        <div>
+            <h2 class="text-sm font-semibold">Базовая операция и передача в задачу</h2>
+            <p class="mt-1 text-xs ui-muted">Выберите авторизованные версии документов для преобразования, сравнения, объединения или создания задачи с сохранением цитат.</p>
+        </div>
+        <form method="post" action="/web/documents/entry-run" class="space-y-3">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="boundary" value="{{ boundary }}">
+            <div class="space-y-1 text-xs">
+                {% for row in evidence_rows %}
+                <label class="flex items-center gap-2">
+                    <input type="checkbox" name="document_ref" value="{{ row.id }}:{{ row.context_id }}">
+                    <span>{{ row.title }} (v{{ row.version|default(1) }}, {{ row.data_boundary }})</span>
+                </label>
+                {% endfor %}
+            </div>
+            <div class="flex flex-wrap items-center gap-3 text-xs">
+                <label class="flex items-center gap-1">
+                    <span>Операция:</span>
+                    <select name="operation" class="ui-control">
+                        <option value="convert_to_text">Markdown → обычный текст</option>
+                        <option value="merge_drafts">Объединить версии (2–8)</option>
+                        <option value="compare_drafts">Сравнить две версии</option>
+                        <option value="cite_metadata">Собрать ссылки и цитаты</option>
+                    </select>
+                </label>
+                <label class="flex items-center gap-1">
+                    <span>Формат:</span>
+                    <select name="source_format" class="ui-control">
+                        <option value="markdown">markdown</option>
+                        <option value="text">text</option>
+                    </select>
+                </label>
+                {% if can_create_task|default(false) %}
+                <label class="flex items-center gap-1">
+                    <input type="checkbox" name="create_task" value="1">
+                    <span>Создать каноническую задачу</span>
+                </label>
+                <input type="text" name="task_title" placeholder="Название задачи (необязательно)" class="ui-control">
+                {% endif %}
+                <button type="submit" class="ui-control">Выполнить</button>
+            </div>
+        </form>
+    </section>
+    {% endif %}
+
+    {% include "web/_evidence_rows.html" %}
 </div>
 {% endblock %}

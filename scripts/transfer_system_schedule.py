@@ -11,14 +11,25 @@ from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
 from app.jobs.recovery_policy import outcome_unconfirmed
 from app.models import AgentAction, AgentTask, CollectedItem, DigestRun, DigestSubscription, Job, Source, Tenant
+from app.models.billing.billing import TaskBillingPayer
 from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId
 from app.models.scheduling.agent_task import MaintenanceSchedule, agent_task_sources
+from app.services.billing.maintenance_payer import MEMORY_NAMES, current_consent, eligible_payer
 from app.services.planner.legacy_migration import AGENT_NAMESPACE
 from app.tasks.bootstrap import DEFAULT_TASKS, RETIRED_SOURCE_DEFAULTS
 from app.tasks.maintenance import SYSTEM_NAMES, awaiting_first_run, check_guards, definition_hash, previous_job, settled
 from scripts.rehearse_task_fence import _check_target
 from scripts.task_cutover import _schema
+
+
+async def _legacy_consent(db, tenant, task):
+    return await db.scalar(
+        select(TaskBillingPayer)
+        .where(TaskBillingPayer.tenant_id == tenant, TaskBillingPayer.agent_task_id == task)
+        .order_by(TaskBillingPayer.consent_version.desc())
+        .limit(1)
+    )
 
 
 async def _snapshot(db, tenant, task):
@@ -33,7 +44,11 @@ async def _snapshot(db, tenant, task):
     )
     if row is None:
         raise ValueError("schedule not found")
-    cursor = await db.get(MaintenanceSchedule, task, populate_existing=True)
+    cursor = await db.scalar(
+        select(MaintenanceSchedule)
+        .where(MaintenanceSchedule.legacy_id == task)
+        .execution_options(populate_existing=True)
+    )
     if cursor is not None and (cursor.tenant_id != tenant or cursor.name != row.name):
         raise ValueError("maintenance identity conflict")
     workspace = await db.get(Tenant, tenant, populate_existing=True)
@@ -122,7 +137,20 @@ async def _snapshot(db, tenant, task):
         "last_job_id": cursor.last_job_id if cursor else None,
         "status": job.status if job else row.last_status,
     }
-    raw = json.dumps([state, str(row.updated_at), workspace.timezone, str(current.last_run_at)], sort_keys=True)
+    legacy = await _legacy_consent(db, tenant, task) if row.name in MEMORY_NAMES else None
+    consent = await current_consent(db, cursor) if cursor and row.name in MEMORY_NAMES else None
+    raw = json.dumps(
+        [
+            state,
+            str(row.updated_at),
+            workspace.timezone,
+            str(current.last_run_at),
+            cursor.id if cursor else None,
+            legacy.id if legacy else None,
+            consent.id if consent else None,
+        ],
+        sort_keys=True,
+    )
     state["watermark"] = hashlib.sha256(raw.encode()).hexdigest()
     return state, row, cursor, job
 
@@ -139,6 +167,8 @@ async def _locked_snapshot(db, tenant, task, expected, *, parking=False):
     tables = (
         "agent_tasks",
         "maintenance_schedules",
+        "task_billing_payers",
+        "maintenance_consents",
         "jobs",
         "action_audit_events",
         "agent_task_sources",
@@ -175,7 +205,17 @@ async def transfer(db, tenant, task, expected, *, rollback=False):
     state, row, cursor, job = await _locked_snapshot(db, tenant, task, expected)
     if not state["eligible"] or rollback != (cursor is not None):
         raise ValueError("ineligible schedule or wrong authority")
+    legacy = await _legacy_consent(db, tenant, task) if row.name in MEMORY_NAMES else None
     if rollback:
+        if row.name in MEMORY_NAMES:
+            consent = await current_consent(db, cursor)
+            if (
+                cursor.legacy_consent_id != (legacy.id if legacy else None)
+                or (legacy and not await eligible_payer(db, tenant, legacy.payer_user_id))
+                or (legacy and consent and (consent.revoked or consent.payer_user_id != legacy.payer_user_id))
+                or (not legacy and consent and not consent.revoked)
+            ):
+                raise ValueError("reconcile original payer before rollback")
         await db.delete(cursor)
         await db.flush()
         row.is_active = cursor.enabled
@@ -188,6 +228,7 @@ async def transfer(db, tenant, task, expected, *, rollback=False):
         cursor = MaintenanceSchedule(
             tenant_id=tenant,
             legacy_id=task,
+            legacy_consent_id=legacy.id if legacy else None,
             name=row.name,
             definition_hash=definition_hash(row.name),
             enabled=row.is_active,

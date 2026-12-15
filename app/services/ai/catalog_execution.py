@@ -31,9 +31,13 @@ async def run_with_job_catalog(job, handler, payload):
         and job.initiated_by_user_id is None
         and getattr(job, "id", None) is not None
     ):
-        from app.tasks.maintenance import memory_schedule_id
+        from app.tasks.maintenance import memory_payer_id
 
-        schedule_id = await memory_schedule_id(job)
+        owner_id = await memory_payer_id(job)
+        if owner_id is None:
+            return {"status": "skipped", "reason": "task_payer_unavailable"}
+        with catalog_execution_scope(owner_id):
+            return await handler(payload)
     try:
         if schedule_id is not None:
             from app.services.billing.payer import resolve_scheduled_task_payer

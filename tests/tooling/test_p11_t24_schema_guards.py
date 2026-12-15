@@ -68,6 +68,7 @@ ONE_OFF_TABLES = {
 BULK_TABLES = {
     "personal_llm_dispatches": "check_personal_llm_dispatch_account",
     "task_billing_payers": "check_task_billing_payer_consent",
+    "maintenance_consents": "check_maintenance_consent",
     "personal_llm_bound_policies": "check_personal_llm_bound_policy",
     "personal_llm_reservations": "check_personal_llm_reservation",
     "personal_llm_ledger_entries": "check_personal_llm_ledger_entry",

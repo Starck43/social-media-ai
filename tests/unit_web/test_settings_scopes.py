@@ -43,6 +43,7 @@ def extracted():
         "TABS": ("account", "connections", "sources", "models", "workspace", "team", "agent", "channels"),
         "MANAGER_TABS": frozenset({"agent", "channels"}),
         "BACK": "/settings",
+        "settings": NS(PERSONAL_BILLING_ENABLED=False),
         "HTMLResponse": HTMLResponse,
         "RedirectResponse": RedirectResponse,
         "ROLE_LABELS": {"viewer": "Viewer"},
@@ -227,6 +228,7 @@ async def test_member_does_not_query_other_people_or_hidden_configuration(gatewa
     assert response.headers["Cache-Control"] == "no-store"
     assert response.context["tab"] == ("account" if tab in ("agent", "channels") else tab)
     assert response.context["settings_team_visible"] is False
+    assert "maintenance_controls" not in response.context
     if tab == "workspace":
         assert response.context["workspace_summary"] == {"name": "Workspace", "timezone": "Europe/Kirov"}
         assert not set(response.context) & {"plan_usage", "agent_model_options", "channels", "memberships"}

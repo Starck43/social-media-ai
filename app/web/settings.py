@@ -209,7 +209,11 @@ async def settings_page(request: Request):
         "settings_scope": "personal" if tab in ("account", "connections", "models") else "workspace",
     }
 
-    if tab == "workspace":
+    if tab == "account" and _workspace_access(request, tenant_id) and settings.PERSONAL_BILLING_ENABLED:
+        from .billing import maintenance_controls
+
+        context["maintenance_controls"] = await maintenance_controls()
+    elif tab == "workspace":
         tenant = request.state.tenant
         if manage:
             # Full configuration and quota projections require concrete-target capability.

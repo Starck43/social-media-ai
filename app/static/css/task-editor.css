@@ -600,6 +600,8 @@ body[data-shell-section="tasks"][data-embedded="1"] {
 }
 
 .task-editor-dialog > iframe {
+    grid-row: 2;
+    grid-column: 1;
     width: 100%;
     height: 100%;
     min-height: 0;
@@ -777,15 +779,31 @@ dialog.task-editor-dialog.has-task-instructions {
 
 dialog.task-editor-dialog.task-editor-dialog--centered {
     inset: 0;
-    width: min(calc(100vw - 2rem), 42rem);
-    height: min(calc(100dvh - 2rem), 48rem);
-    max-width: none;
-    max-height: none;
+    width: min(92vw, 64rem);
+    height: fit-content;
+    max-width: calc(100vw - 2rem);
+    max-height: calc(100dvh - 2rem);
     margin: auto;
     border: 0;
     border-radius: 16px;
-    box-shadow: 0 24px 64px rgb(2 6 23 / .35);
+    box-shadow: 0 24px 60px rgb(2 6 23 / .45);
     overflow: hidden;
+}
+
+dialog.task-editor-dialog.task-editor-dialog--centered[open] {
+    grid-template-rows: auto auto;
+}
+
+dialog.task-editor-dialog.task-editor-dialog--centered > iframe {
+    height: 16rem;
+}
+
+dialog.task-editor-dialog.task-editor-dialog--centered > header {
+    padding: 14px 24px;
+}
+
+dialog.task-editor-dialog.task-editor-dialog--centered::backdrop {
+    background: rgba(2, 6, 23, 0.7);
 }
 
 @media (max-width: 767px) {

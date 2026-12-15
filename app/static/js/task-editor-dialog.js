@@ -5,10 +5,85 @@
     const returnManualBtn = dialog ? dialog.querySelector("[data-dialog-return-manual]") : null;
     const dialogCloseBtn = dialog ? dialog.querySelector('header form[method="dialog"] button') : null;
     const loader = dialog ? dialog.querySelector("[data-dialog-loader]") : null;
+    let frameResizeObserver = null;
 
     function setDialogLoading(loading) {
         if (loader) loader.hidden = !loading;
         if (frame) frame.setAttribute("aria-busy", String(loading));
+    }
+
+    function isCenteredDialog() {
+        return Boolean(dialog && dialog.classList.contains("task-editor-dialog--centered"));
+    }
+
+    function resetFrameHeight() {
+        if (frameResizeObserver) {
+            frameResizeObserver.disconnect();
+            frameResizeObserver = null;
+        }
+        if (frame) frame.style.removeProperty("height");
+    }
+
+    function visibleMainChildren(main) {
+        if (!main || !main.ownerDocument?.defaultView) return [];
+        const view = main.ownerDocument.defaultView;
+        return Array.from(main.children).filter((el) => {
+            const style = view.getComputedStyle(el);
+            if (style.display === "none" || style.position === "fixed" || style.position === "absolute") return false;
+            return el.getClientRects().length > 0;
+        });
+    }
+
+    function measureEmbeddedContent(doc) {
+        const main = doc?.getElementById("page-content");
+        if (!main) return doc?.body ? Math.ceil(doc.body.getBoundingClientRect().height) : 0;
+        const style = doc.defaultView.getComputedStyle(main);
+        const paddingBottom = parseFloat(style.paddingBottom) || 0;
+        const children = visibleMainChildren(main);
+        if (!children.length) return Math.ceil(main.getBoundingClientRect().height);
+        const mainTop = main.getBoundingClientRect().top;
+        let bottom = mainTop;
+        children.forEach((child) => {
+            bottom = Math.max(bottom, child.getBoundingClientRect().bottom);
+        });
+        return Math.ceil(bottom - mainTop + paddingBottom);
+    }
+
+    function fitCenteredFrame() {
+        if (!dialog || !dialog.open || !frame || !isCenteredDialog()) return;
+        let doc;
+        try {
+            doc = frame.contentDocument;
+        } catch (_) {
+            return;
+        }
+        if (!doc?.getElementById("page-content")) return;
+        const contentHeight = measureEmbeddedContent(doc);
+        const header = dialog.querySelector("header");
+        const headerHeight = header ? Math.ceil(header.getBoundingClientRect().height) : 0;
+        const maxHeight = Math.max(160, window.innerHeight - 32 - headerHeight);
+        frame.style.height = `${Math.min(Math.max(contentHeight, 120), maxHeight)}px`;
+    }
+
+    function watchCenteredFrame() {
+        if (!dialog || !frame || !isCenteredDialog()) return;
+        if (frameResizeObserver) {
+            frameResizeObserver.disconnect();
+            frameResizeObserver = null;
+        }
+        let doc;
+        try {
+            doc = frame.contentDocument;
+        } catch (_) {
+            return;
+        }
+        const main = doc?.getElementById("page-content");
+        const content = visibleMainChildren(main)[0] || main || doc?.body;
+        if (content && typeof ResizeObserver === "function") {
+            frameResizeObserver = new ResizeObserver(() => fitCenteredFrame());
+            frameResizeObserver.observe(content);
+        }
+        fitCenteredFrame();
     }
     let returnManualHref = "";
     let opener;
@@ -401,6 +476,7 @@
         }
         const centered = triggerEl?.getAttribute("data-unified-task-editor-variant") === "centered";
         dialog.classList.toggle("task-editor-dialog--centered", centered);
+        resetFrameHeight();
         const url = new URL(href, window.location.origin);
         url.searchParams.set("embedded", "1");
         if (!dialog.open) dialog.showModal();
@@ -641,6 +717,7 @@
     });
 
     if (dialog && frame) {
+        window.addEventListener("resize", fitCenteredFrame);
         const navigation = document.querySelector(".shell-sidebar");
         function syncNavigationEdge() {
             const edge = navigation?.getBoundingClientRect().right || 0;
@@ -712,6 +789,7 @@
 
         frame.addEventListener("load", () => {
             if (!dialog.open) return;
+            watchCenteredFrame();
             setDialogLoading(false);
             iframeDirty = false;
             setInstructionsOpen(Boolean(frame.contentDocument?.querySelector(".task-workspace-grid.has-open-sidebar")));
@@ -735,6 +813,7 @@
             setInstructionsOpen(false);
             setReturnManual("");
             setDialogLoading(false);
+            resetFrameHeight();
             iframeDirty = false;
             frame.removeAttribute("src");
             if (needsParentRefresh) {

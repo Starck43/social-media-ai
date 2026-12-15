@@ -165,20 +165,45 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             sandbox_geometry = await sandbox_dialog.evaluate("""el => {
                     const rect = el.getBoundingClientRect();
                     const style = getComputedStyle(el);
+                    const loader = el.querySelector("[data-dialog-loader]");
+                    const frame = el.querySelector("iframe");
+                    const loaderRect = loader.getBoundingClientRect();
+                    const frameRect = frame.getBoundingClientRect();
                     return {
                         cx: rect.left + rect.width / 2,
                         cy: rect.top + rect.height / 2,
+                        height: rect.height,
                         border: [style.borderTopWidth, style.borderRightWidth,
                             style.borderBottomWidth, style.borderLeftWidth].join(" "),
+                        loaderOverFrame: loaderRect.top === frameRect.top
+                            && loaderRect.height === frameRect.height,
                     };
                 }""")
             assert abs(sandbox_geometry["cx"] - 640) < 2
             assert abs(sandbox_geometry["cy"] - 400) < 2
             assert sandbox_geometry["border"] == "0px 0px 0px 0px"
+            assert sandbox_geometry["loaderOverFrame"] is True
             sandbox_release.set()
             sandbox_frame = page.frame_locator("[data-unified-editor-dialog] iframe")
             await sandbox_frame.locator("[data-vk-sandbox]").wait_for()
             await sandbox_loader.wait_for(state="hidden")
+            loaded_geometry = await sandbox_dialog.evaluate("""el => {
+                    const rect = el.getBoundingClientRect();
+                    const header = el.querySelector("header").getBoundingClientRect();
+                    const frame = el.querySelector("iframe").getBoundingClientRect();
+                    return {
+                        height: rect.height,
+                        cx: rect.left + rect.width / 2,
+                        cy: rect.top + rect.height / 2,
+                        fits: rect.height <= 800 - 32 + 1,
+                        frameFitsHeader: Math.abs(rect.height - header.height - frame.height) <= 2,
+                    };
+                }""")
+            assert loaded_geometry["height"] > sandbox_geometry["height"]
+            assert loaded_geometry["fits"] is True
+            assert loaded_geometry["frameFitsHeader"] is True
+            assert abs(loaded_geometry["cx"] - 640) < 2
+            assert abs(loaded_geometry["cy"] - 400) < 2
             assert "embedded=1" in (await sandbox_dialog.locator("iframe").get_attribute("src"))
             assert "← К задачам" not in await sandbox_frame.locator("body").inner_text()
             await sandbox_dialog.locator('header form[method="dialog"] button').click()

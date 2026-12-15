@@ -127,7 +127,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 88. [P22-T88 — Web research as a selectable task source](../audit/p22/p22-t88.md).
 89. [P22-T89 — Read-only messenger and mail history intake](../audit/p22/p22-t89.md).
 90. [P22-T90 — Channel-aware correspondence timeline and task context](../audit/p22/p22-t90.md). **DONE** (2026-12-15, `655776a4`). Depends on T86, T89.
-91. [P22-T91 — Built-in document operations on permitted inputs](../tasks/p22-t91.md).
+91. [P22-T91 — Built-in document operations on permitted inputs](../audit/p22/p22-t91.md). **DONE** (2026-12-15, `944aa29f`).
 92. [P22-T92 — Documents, Files and Knowledge task entry points](../tasks/p22-t92.md). Depends on T86, T91.
 93. [P22-T93 — Authorized work and calendar sources for task types](../tasks/p22-t93.md). Depends on T86.
 94. [P22-T94 — Remaining menu journeys: explicit ready and unavailable states](../audit/p22/p22-t94.md). **DONE** (2026-12-15).

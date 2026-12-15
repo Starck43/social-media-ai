@@ -135,3 +135,17 @@ def test_html_empty_or_excessive_nesting_fails_without_partial_result(source):
 def test_accepted_unicode_limit_remains_exact():
     text = "🙂" * 4096
     assert convert(args(text))["draft"]["text"] == text
+
+
+@pytest.mark.parametrize("prefix", ["x" * 8187, "🙂" * 4094 + "xyz"])
+def test_expansion_over_the_character_or_byte_limit_fails_without_truncation(prefix):
+    # An empty heading between paragraphs becomes two paragraph separators.
+    assert convert(args("a\n#\nx"))["draft"]["text"] == "a\n\n\n\nx"
+    result = convert(args(prefix + "a\n#\nx"))
+    assert result["code"] == "invalid_request" and set(result) == {"error", "code"}
+
+
+def test_nested_alternative_and_code_text_are_kept_without_destinations():
+    result = convert(args("![Карта ![*парк*](inner.png) и `река`](outer.png)"))
+    assert result["draft"]["text"] == "Карта парк и река"
+    assert ".png" not in str(result)

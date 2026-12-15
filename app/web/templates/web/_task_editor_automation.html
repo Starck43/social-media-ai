@@ -117,6 +117,13 @@
             </span>
         </label>
         {% endif %}
+        <label class="task-editor-choice task-editor-choice-card" data-work-task-choice>
+            <input type="radio" name="task_type" value="work" {% if task_type == "work" %}checked{% endif %}>
+            <span class="task-editor-choice-body">
+                <span class="task-editor-choice-title">Задачи и календарь</span>
+                <span class="task-editor-choice-desc">Чтение задач планировщика, календаря пространства и разрешённых рабочих источников без изменений во внешних системах.</span>
+            </span>
+        </label>
     </div>
     <footer class="task-editor-footer task-editor-footer--split">
         {% if human_fields %}{{ back_step("main") }}{% else %}<span></span>{% endif %}
@@ -334,6 +341,68 @@
     </footer>
 </section>
 {% endif %}
+
+<section data-task-step="work" class="task-editor-step" data-work-sources-step>
+    {{ step_header("Рабочие и календарные источники", "Источники подключаются только для чтения. Неподтверждённые внешние провайдеры отображаются как недоступные.") }}
+    {% set work_scope_val = values.get('work_scope') or 'mine' %}
+    {% set work_status_val = values.get('work_status') or 'open' %}
+    <div class="task-editor-field">
+        <span class="task-editor-label">Область чтения</span>
+        {{ popover_select(
+            "work_scope",
+            "work-scope",
+            [
+                ("mine", "Мои задачи планировщика", "Личные и назначенные задачи"),
+                ("team", "Задачи команды", "Доступные задачи рабочего пространства"),
+                ("calendar", "Календарь пространства", "Сроки и события календаря")
+            ],
+            current=work_scope_val,
+            allow_empty=false,
+            label="Область чтения",
+            work=true
+        ) }}
+    </div>
+    <div class="task-editor-field">
+        <span class="task-editor-label">Статус записей</span>
+        {{ popover_select(
+            "work_status",
+            "work-status",
+            [
+                ("open", "Только открытые", "Активные задачи и события"),
+                ("done", "Завершённые", "Выполненные записи"),
+                ("all", "Все записи", "Без фильтра по статусу")
+            ],
+            current=work_status_val,
+            allow_empty=false,
+            label="Статус записей",
+            work=true
+        ) }}
+    </div>
+    <label class="task-editor-label">Фильтр по названию (необязательно)
+        <input class="ui-control task-editor-input" type="text" name="work_query" maxlength="120" value="{{ values.get('work_query') or '' }}" placeholder="Например, квартальный отчёт">
+    </label>
+    <label class="task-editor-label">Максимум записей (до 50)
+        <input class="ui-control task-editor-input" type="number" name="work_max_items" min="1" max="50" value="{{ values.get('work_max_items') or '25' }}">
+    </label>
+    {% set work_inv = automation.get('work_inventory') or [] %}
+    {% if work_inv %}
+    <div class="task-editor-field" data-work-provider-inventory>
+        <span class="task-editor-label">Доступность источников (только чтение)</span>
+        <ul class="task-editor-provider-list">
+            {% for prov in work_inv %}
+            <li class="task-editor-provider-row" data-work-provider="{{ prov.provider_id }}" data-availability="{{ prov.availability }}">
+                <span>{{ prov.label }}</span>
+                <span class="ui-badge">{% if prov.availability == 'available' %}Доступен{% elif prov.availability == 'reauth_required' %}Нужна повторная авторизация{% elif prov.availability == 'provider_disabled' %}Отключён политикой{% else %}Недоступен{% endif %}</span>
+            </li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
+    <footer class="task-editor-footer task-editor-footer--split">
+        {{ back_step("type") }}
+        {{ next_step("schedule") }}
+    </footer>
+</section>
 
 <section data-task-step="platform" class="task-editor-step">
     {{ step_header("Где искать публикации?", "Выберите одну или несколько платформ, из которых задача будет собирать данные.") }}
@@ -572,7 +641,7 @@
     </label>
     <p class="task-editor-meta" data-digest-note>{% if automation.can_digest %}Новые накопленные анализы задачи будут отправлены в каналы рассылки по отдельному расписанию. Сценарий необязателен. Сводка может потребовать дополнительный вызов модели.{% else %}Для включения рассылки требуется право digestrun.create.{% endif %}</p>
     <footer class="task-editor-footer task-editor-footer--split">
-        {{ back_step("web" if task_type == "web" else "mail" if task_type == "mail" else "scenario") }}
+        {{ back_step("web" if task_type == "web" else "mail" if task_type == "mail" else "crm" if task_type == "crm" else "work" if task_type == "work" else "scenario") }}
         <button class="ui-button ui-button-primary" type="submit" name="intent" value="publish">Сохранить</button>
     </footer>
 </section>

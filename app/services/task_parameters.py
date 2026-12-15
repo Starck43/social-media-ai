@@ -444,6 +444,24 @@ class CrmReadParameters(ParameterBlock):
         return self
 
 
+class PlannerReadCalendarParameters(ParameterBlock):
+    """Typed read-only parameters for first-party planner and calendar discovery."""
+
+    scope: Literal["mine", "team", "calendar"] = "mine"
+    query: str | None = Field(default=None, max_length=120)
+    status: Literal["open", "done", "all"] = "open"
+    max_items: int = Field(default=25, ge=1, le=50)
+    window: ReadWindow | None = None
+
+    @field_validator("query")
+    @classmethod
+    def _clean_query(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
 PARAMETER_MODELS = MappingProxyType(
     {
         "social.collect": SocialReadParameters,
@@ -461,6 +479,7 @@ PARAMETER_MODELS = MappingProxyType(
         "web.fetch": WebFetchParameters,
         "web.analyze": WebAnalysisParameters,
         "crm.read": CrmReadParameters,
+        "planner.read_calendar": PlannerReadCalendarParameters,
     }
 )
 
@@ -499,6 +518,7 @@ _FIELDS = MappingProxyType(
             "dry_run",
             "max_items",
         ),
+        "planner.read_calendar": ("scope", "query", "status", "max_items", "window"),
     }
 )
 

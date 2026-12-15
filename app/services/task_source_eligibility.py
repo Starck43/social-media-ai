@@ -232,6 +232,49 @@ async def eligible_sources(task_kind: str):
             if choice is None:
                 raise PermissionError("source_view_denied")
             return {**result, "public_search": choice}
+        if kind == TaskKind.WORK:
+            from app.services.work_sources.inventory import (
+                first_party_planner_choices,
+                inventory_work_and_calendar_providers,
+            )
+
+            planner_choices = await first_party_planner_choices(session, tenant_id=identity[0], actor_id=identity[1])
+            result["capabilities"].append(
+                {
+                    "provider": "planner",
+                    "capability": "planner.calendar.read",
+                    "operation": "planner.read_calendar",
+                    "resource_kind": ResourceKind.PLANNER_CALENDAR.value,
+                    "direction": Direction.READ.value,
+                }
+            )
+            result["sources"].extend(planner_choices)
+            can_view_sources = has_permission(actor, "source", ActionType.VIEW)
+            if can_view_sources:
+                for key, cap, operation in ports:
+                    result["capabilities"].append(
+                        {
+                            "provider": cap.provider,
+                            "capability": key,
+                            "operation": operation,
+                            "resource_kind": cap.kind.value,
+                            "direction": cap.direction.value,
+                        }
+                    )
+                if resolve_gate().permitted:
+                    crm_ports = [(key, cap, op) for key, cap, op in ports if key == "bitrix24.external_tasks.list"]
+                    if crm_ports:
+                        ext_sources, truncated = await _connection_choices(session, identity, crm_ports)
+                        result["sources"].extend(ext_sources)
+                        result["truncated"] = truncated
+            inventory = await inventory_work_and_calendar_providers(
+                session,
+                tenant_id=identity[0],
+                actor_id=identity[1],
+                include_external_connections=can_view_sources,
+            )
+            result["provider_inventory"] = [entry.to_dict() for entry in inventory]
+            return result
         if not ports:
             # Manual tasks have no source. Web discovery remains a plan input,
             # never a fake account or a permission to perform live research.

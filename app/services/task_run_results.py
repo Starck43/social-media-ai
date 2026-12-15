@@ -37,28 +37,42 @@ def may_read_web_artifact(run, identity, kind):
     )
 
 
+def may_read_work_artifact(run, identity, kind):
+    """First-party planner/calendar run snapshots require active task tenant scope."""
+    return kind == "work_calendar_snapshot" and run.tenant_id == identity[0]
+
+
 async def visible_artifacts(session, run, identity):
-    if run.tenant_id != identity[0] or not _permits(identity, "source", ActionType.VIEW):
+    if run.tenant_id != identity[0]:
         return []
-    plan = parse_execution_plan(json.dumps(json.loads(decrypt_pii(run.admitted_inputs_encrypted))["plan"]))
+    can_view_sources = _permits(identity, "source", ActionType.VIEW)
     allowed = set()
-    for binding in plan.bindings:
-        if binding.selection().kind != ResourceKind.SOCIAL_SOURCE:
-            continue
-        resolved = await _resolve(session, identity, binding.capability, binding.selection())
-        if not isinstance(resolved, ResolutionIssue):
-            allowed.add(binding.resource_id)
-    snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
-    for item in snapshot.get("resources", []):
-        selection = admitted_selection(item["selection"])
-        if selection.kind.value != "social_source":
-            continue
-        resolved = await _resolve(session, identity, item["capability_id"], selection)
-        if not isinstance(resolved, ResolutionIssue):
-            allowed.add(selection.resource_id)
+    if can_view_sources:
+        snapshot = json.loads(decrypt_pii(run.admitted_inputs_encrypted))
+        plan = parse_execution_plan(json.dumps(snapshot["plan"]))
+        for binding in plan.bindings:
+            if binding.selection().kind != ResourceKind.SOCIAL_SOURCE:
+                continue
+            resolved = await _resolve(session, identity, binding.capability, binding.selection())
+            if not isinstance(resolved, ResolutionIssue):
+                allowed.add(binding.resource_id)
+        for item in snapshot.get("resources", []):
+            selection = admitted_selection(item["selection"])
+            if selection.kind.value != "social_source":
+                continue
+            resolved = await _resolve(session, identity, item["capability_id"], selection)
+            if not isinstance(resolved, ResolutionIssue):
+                allowed.add(selection.resource_id)
     result = []
     for references in (run.result or {}).get("artifacts", {}).values():
         for ref in references:
+            if ref["kind"] == "work_calendar_snapshot":
+                if not may_read_work_artifact(run, identity, ref["kind"]):
+                    continue
+                result.append(dict(ref))
+                continue
+            if not can_view_sources:
+                continue
             if ref["kind"] in {"web_search", "web_coverage", "web_analysis"}:
                 if not may_read_web_artifact(run, identity, ref["kind"]):
                     continue
@@ -117,5 +131,9 @@ async def visible_coverage(session, run, identity):
         source
         for item in (run.result or {}).get("steps", {}).values()
         for source in item.get("sources", [])
-        if source.get("connection_id") in allowed or source.get("source_id") in source_ids
+        if (
+            source.get("connection_id") in allowed
+            or source.get("source_id") in source_ids
+            or source.get("provider") == "planner"
+        )
     ]

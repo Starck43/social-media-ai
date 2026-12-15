@@ -21,6 +21,7 @@ class TaskKind(StrEnum):
     DOCUMENTS = "documents"
     CRM = "crm"
     WEB = "web"
+    WORK = "work"
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ _SOCIAL = (TaskPort(TaskKind.SOCIAL, "social.collect"), TaskPort(TaskKind.SOCIAL
 _MAIL = (TaskPort(TaskKind.MAIL, "mail.read_headers"),)
 _DISK = (TaskPort(TaskKind.DOCUMENTS, "disk.list_folder"),)
 _CRM = (TaskPort(TaskKind.CRM, "crm.read"),)
+_CRM_WORK = (TaskPort(TaskKind.CRM, "crm.read"), TaskPort(TaskKind.WORK, "crm.read"))
 
 
 class ResourceKind(StrEnum):
@@ -42,6 +44,8 @@ class ResourceKind(StrEnum):
     PAIRED_ROOT = "paired_root"
     SOCIAL_SOURCE = "social_source"
     CRM = "crm"
+    PLANNER_CALENDAR = "planner_calendar"
+    EXTERNAL_WORK = "external_work"
 
 
 class PinKind(StrEnum):
@@ -82,9 +86,9 @@ class Capability:
         )
 
 
-def _crm_read() -> Capability:
+def _crm_read(*, task_ports: tuple[TaskPort, ...] = _CRM) -> Capability:
     """CRM read over a verified connection (`crm_read` runtime handler; fail-closed gate enforces release)."""
-    return Capability("bitrix24", ResourceKind.CRM, "crm_read", pin_kind=PinKind.CONNECTION, task_ports=_CRM)
+    return Capability("bitrix24", ResourceKind.CRM, "crm_read", pin_kind=PinKind.CONNECTION, task_ports=task_ports)
 
 
 CAPABILITIES = MappingProxyType(
@@ -94,8 +98,8 @@ CAPABILITIES = MappingProxyType(
         "bitrix24.contacts.get": _crm_read(),
         "bitrix24.deals.list": _crm_read(),
         "bitrix24.deals.get": _crm_read(),
-        "bitrix24.external_tasks.list": _crm_read(),
-        "bitrix24.external_tasks.get": _crm_read(),
+        "bitrix24.external_tasks.list": _crm_read(task_ports=_CRM_WORK),
+        "bitrix24.external_tasks.get": _crm_read(task_ports=_CRM_WORK),
         # No runtime handler or product entitlement. Only the command registry owns the
         # default-off release and KILL_EXTERNAL_TASK_TRANSITION switch; never a read grant.
         "external_task.transition.v1": Capability(

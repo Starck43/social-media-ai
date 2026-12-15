@@ -34,7 +34,7 @@ class TaskSourceBinding(BusinessSchema):
     resource_id: StrictInt
     capability: str
     path: str | None = None
-    credential_pin: dict
+    credential_pin: dict | None = None
 
 
 class TaskSourceChoice(BusinessSchema):
@@ -53,12 +53,33 @@ class PublicSearchChoice(BusinessSchema):
     state: Literal["ready", "disabled", "unconfigured"]
 
 
+class WorkProviderAccountChoiceSchema(BusinessSchema):
+    connection_id: StrictInt
+    label: str = Field(min_length=1, max_length=160)
+    availability: Literal["available", "unavailable", "reauth_required", "provider_disabled"]
+    reason: str = Field(min_length=1, max_length=80)
+    selectable: bool = False
+
+
+class WorkProviderInventorySchema(BusinessSchema):
+    provider_id: str = Field(min_length=1, max_length=64)
+    label: str = Field(min_length=1, max_length=120)
+    category: Literal["planner_calendar", "external_calendar", "external_work", "crm"]
+    availability: Literal["available", "unavailable", "reauth_required", "provider_disabled"]
+    reason: str = Field(min_length=1, max_length=80)
+    selectable: bool = False
+    read_only: bool = True
+    fixture_only: bool = False
+    accounts: list[WorkProviderAccountChoiceSchema] = Field(default_factory=list)
+
+
 class TaskSourceList(BusinessSchema):
     public_search: PublicSearchChoice | None = None
     task_kind: str
     capabilities: list[TaskSourcePort]
     sources: list[TaskSourceChoice]
     truncated: bool
+    provider_inventory: list[WorkProviderInventorySchema] | None = None
 
 
 class WorkTaskListItem(CanonicalTaskOut):

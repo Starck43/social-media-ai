@@ -3,6 +3,7 @@
     const catalog = document.querySelector('[data-source-catalog]');
     if (!catalog) return;
     const search = catalog.querySelector('[data-source-search]');
+    const searchForm = catalog.querySelector('[data-source-search-form]');
     const filters = catalog.querySelectorAll('[data-source-filter]');
     const sections = catalog.querySelectorAll('[data-source-section]');
     const rows = [...catalog.querySelectorAll('[data-source-row]')].map(row => ({
@@ -21,6 +22,10 @@
         catalog.querySelector('[data-source-empty]').hidden = count > 0 || !rows.length;
     }
     search.addEventListener('input', apply);
+    searchForm?.addEventListener('submit', event => {
+        event.preventDefault();
+        apply();
+    });
     for (const button of filters) button.addEventListener('click', () => {
         filter = button.dataset.sourceFilter;
         for (const item of filters) item.setAttribute('aria-pressed', String(item === button));
@@ -51,7 +56,28 @@
             button.disabled = false;
         }
     });
+    const panel = document.querySelector('[data-sources-connect-panel]');
+    const panelToggle = document.querySelector('[data-sources-panel-toggle]');
+    const layout = document.querySelector('[data-sources-layout]');
+    function setConnectPanel(open) {
+        if (!panel || !panelToggle || !layout) return;
+        panel.hidden = !open;
+        if (open) layout.removeAttribute('data-panel-collapsed');
+        else layout.setAttribute('data-panel-collapsed', 'true');
+        panelToggle.setAttribute('aria-expanded', String(open));
+        const label = open ? 'Свернуть панель подключения' : 'Развернуть панель подключения';
+        panelToggle.setAttribute('aria-label', label);
+        panelToggle.title = label;
+    }
+    panelToggle?.addEventListener('click', () => setConnectPanel(Boolean(panel && panel.hidden)));
+
+    const connectTrigger = catalog.querySelector('[data-dialog-open]');
+    const openConnect = () => {
+        if (connectTrigger && connectTrigger.offsetParent !== null) connectTrigger.click();
+        else setConnectPanel(true);
+    };
     if (location.hash === '#connect') {
-        window.addEventListener('DOMContentLoaded', () => catalog.querySelector('[data-dialog-open]').click());
+        if (document.readyState === 'complete') openConnect();
+        else document.addEventListener('DOMContentLoaded', openConnect, { once: true });
     }
 })();

@@ -145,10 +145,47 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
         try:
-            page = await browser.new_page()
+            page = await browser.new_page(viewport={"width": 1280, "height": 800})
             page.set_default_timeout(5000)
             await page.route("**/*", serve)
             await page.goto("http://testserver/web/sources#connect")
+            sidebar = page.locator("[data-sources-connect-panel]")
+            await sidebar.wait_for(state="visible")
+            assert await page.locator("#context-panel").evaluate("el => el.open") is False
+            assert await page.locator("[data-chat-handoff]").count() == 0
+            assert await sidebar.locator('a[href$="#conn-ws-vk"]').count() == 1
+            catalog = page.locator("[data-source-catalog]")
+            open_width = (await catalog.bounding_box())["width"]
+            toggle = page.locator("[data-sources-panel-toggle]")
+            await toggle.click()
+            assert await sidebar.is_visible() is False
+            assert (await catalog.bounding_box())["width"] > open_width
+            await toggle.click()
+            assert await sidebar.is_visible() is True
+            search = page.locator("[data-source-search]")
+            search_box = await search.bounding_box()
+            filter_box = await page.locator('[data-source-filter="all"]').bounding_box()
+            assert filter_box["y"] + filter_box["height"] <= search_box["y"] + 1
+            assert search_box["width"] <= 289
+            icon_box = await page.locator(".source-search-submit").bounding_box()
+            assert icon_box["x"] >= search_box["x"] - 1
+            assert icon_box["x"] + icon_box["width"] <= search_box["x"] + search_box["width"] + 1
+            await search.fill("no-match-102")
+            await search.press("Enter")
+            assert await page.locator("[data-source-empty]").is_visible()
+            await search.fill(source.name[:10])
+            await page.locator(".source-search-submit").click()
+            assert await page.locator("[data-source-row]").first.is_visible()
+            assert await page.evaluate(
+                """() => {
+                    const th = [...document.querySelectorAll('.sources-table th')]
+                        .find(el => el.textContent.trim() === 'Доступ');
+                    const td = document.querySelector('.sources-table tbody tr td:nth-child(4)');
+                    return [getComputedStyle(th).textAlign, getComputedStyle(td).textAlign];
+                }"""
+            ) == ["center", "center"]
+            await page.set_viewport_size({"width": 390, "height": 844})
+            await page.reload()
             await page.locator("#context-panel[open]").wait_for()
             assert await page.locator('#context-panel a[href$="#conn-ws-vk"]').count() == 1
             await page.keyboard.press("Escape")
@@ -182,8 +219,7 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             await page.locator("[data-source-dialog-url]").first.click()
             await page.locator("#source-detail-dialog[open] #source-detail-body").wait_for()
             await page.keyboard.press("Escape")
-            await page.locator("[data-source-catalog] [data-dialog-open]").click()
-            await page.locator('#context-panel a[href$="#conn-ws-vk"]').click()
+            await page.locator('[data-sources-connect-panel] a[href$="#conn-ws-vk"]').click()
             await page.locator('#conn-ws-vk [data-connector-toggle][aria-expanded="true"]').wait_for()
         finally:
             await browser.close()

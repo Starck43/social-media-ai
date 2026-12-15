@@ -267,6 +267,14 @@ def test_catalog_table_opens_the_same_edit_dialog(env: Environment) -> None:
     assert 'action="/web/sources/4/delete"' in page
 
 
+def test_blocked_delete_control_keeps_the_trash_icon(env: Environment) -> None:
+    page = env.get_template("web/_sources_table.html").render(
+        **_table_context(sources=[_source(3, "Анна Стрижова")], delete_blockers={3: "Занят задачей"})
+    )
+    blocked = page.split('class="sources-delete"', 1)[1].split("</button>", 1)[0]
+    assert "<svg" in blocked
+
+
 def test_detail_review_is_separate_from_the_in_dialog_editor(env: Environment) -> None:
     source = _source(4, "Канал новостей")
     template = env.get_template("web/_source_detail_body.html")

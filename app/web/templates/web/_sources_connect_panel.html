@@ -1,0 +1,7 @@
+<p class="text-sm ui-muted">Выберите сервис. Настройки откроются на его карточке. Доступ подтверждаете только вы.</p>
+{% for spec in connectors|default([]) %}
+<a class="source-connector ui-card" href="/web/settings?tab=connections#conn-ws-{{ spec.platform }}">
+    {% if spec.platform in ('vk', 'telegram', 'max') %}{{ brand_icon(spec.platform, spec.title) }}{% else %}{{ icon('layers') }}{% endif %} <span>{{ spec.title }}</span> {{ icon('arrow-right') }}
+</a>
+{% endfor %}
+<a class="ui-button" href="/web/settings?tab=connections">Все подключения</a>

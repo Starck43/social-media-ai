@@ -39,7 +39,7 @@
         event.preventDefault();
         const button = form.querySelector('button');
         if (button.disabled) return;
-        const output = form.closest('td').querySelector('output');
+        const output = form.closest('tr').querySelector('output');
         button.disabled = true;
         output.textContent = 'Проверяем…';
         try {

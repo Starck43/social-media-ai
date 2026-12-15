@@ -198,7 +198,7 @@
             const labelEl = popover?.querySelector('[data-popover-label]');
             if (!popover || !hiddenInput) return;
             const options = Array.from(popover.querySelectorAll('[data-popover-option]'));
-            const allowedSet = Array.isArray(allowedValues) && allowedValues.length
+            const allowedSet = Array.isArray(allowedValues)
                 ? new Set(allowedValues.map(String))
                 : null;
             if (allowedSet && preservedValue) allowedSet.add(String(preservedValue));
@@ -242,6 +242,11 @@
                 const platformInput = platformField?.querySelector('[data-popover-value]');
                 const modeInput = modeField?.querySelector('[data-popover-value]');
                 if (!platformInput || !modeInput) return;
+                const typeInput = typeField?.querySelector('[data-popover-value]');
+                const externalLabel = form.querySelector('label[for="source-external-id"]');
+                const syncIdentifier = () => {
+                    if (externalLabel) externalLabel.textContent = rules.id_labels?.[typeInput?.value] || 'Внешний ID';
+                };
                 const syncOwnerVisibility = () => {
                     const isPush = pushModes.has(modeInput.value || '');
                     if (ownerField) ownerField.hidden = isPush;
@@ -250,12 +255,14 @@
                 const syncAll = (isInitial = false) => {
                     const platformKey = platformInput.value || '';
                     const rule = platformsMap[platformKey] || defaultRule;
-                    const preserveType = isInitial && platformKey === initialPlatform ? initialSourceType : '';
+                    const preserveType = platformKey === initialPlatform ? initialSourceType : '';
                     const preserveMode = isInitial && platformKey === initialPlatform ? initialMode : '';
                     syncPopoverAllowed(typeField, rule.source_types, preserveType);
                     syncPopoverAllowed(modeField, rule.modes, preserveMode);
                     syncOwnerVisibility();
+                    syncIdentifier();
                 };
+                typeInput?.addEventListener('change', syncIdentifier);
                 platformInput.addEventListener('change', () => syncAll(false));
                 modeInput.addEventListener('change', syncOwnerVisibility);
                 syncAll(true);

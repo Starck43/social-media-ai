@@ -90,6 +90,10 @@ async def connection_authorize(request: Request, platform: str, next: str = ""):
                 "VK_APP_ID и общей конфигурации платформы.",
             )
             return RedirectResponse(back, status_code=302)
+        if back == "/web/sources#connect-vk":
+            from app.integrations.oauth.source_return import remember_source_return
+
+            remember_source_return(request, "vk", url)
         return RedirectResponse(url, status_code=302)
 
     add_flash(request, "error", f"Авторизация {spec.title} пока не настроена")

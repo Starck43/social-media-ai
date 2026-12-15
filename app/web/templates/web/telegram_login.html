@@ -1,11 +1,12 @@
-{% extends "web/base.html" %}
+{% set source_connect = "telegram" if request is defined and (request.headers|default({})).get('X-Source-Connect') == 'telegram' else '' %}
+{% extends "web/_source_connect_step.html" if source_connect else "web/base.html" %}
 {% block title %}Вход в Telegram — AI Monitor{% endblock %}
 {% block page_heading %}Личный аккаунт Telegram{% endblock %}
 {% block page_context %}Вход и восстановление · текущее пространство{% endblock %}
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ static_v('css/telegram-accounts.css') }}">{% endblock %}
 {% block content %}
 <div class="telegram-accounts">
-    <a class="telegram-accounts-back" href="/web/settings/telegram-accounts/workspace">← Разрешения пространства</a>
+    {% if not source_connect %}<a class="telegram-accounts-back" href="/web/settings/telegram-accounts/workspace">← Разрешения пространства</a>{% endif %}
     <section class="ui-card telegram-accounts-intro">
         <h2>{% if recovery_target %}Восстановление записи № {{ recovery_target }}{% else %}Безопасный вход{% endif %}</h2>
         <p>Код и пароль не сохраняются. Временная сессия зашифрована и истекает через 10 минут. Наличие сохранённой авторизации не гарантирует доступность Telegram.</p>
@@ -35,7 +36,7 @@
         <a class="telegram-accounts-back" href="/web/settings/telegram-accounts/workspace/login/{{ attempt.attempt_id }}">Обновить только статус</a>
         {% if attempt.state == 'completed' %}
         {% if attempt.recovery_authorization_id %}<p><strong>Новая ревизия сохранена, все старые grants отключены.</strong> Подтвердите разрешение отдельно в каждом пространстве и выберите новую ревизию для источников. Старые задания не переиспользуются.</p>{% else %}<p>Подключено только текущее пространство. Теперь явно выберите аккаунт для источника.</p>{% endif %}
-        <a class="telegram-accounts-back" href="/web/settings/telegram-accounts/workspace">К разрешениям и источникам</a>
+        {% if not source_connect %}<a class="telegram-accounts-back" href="/web/settings/telegram-accounts/workspace">К разрешениям и источникам</a>{% endif %}
         {% endif %}
     </section>
     {% if attempt.state in ['code', 'password'] %}

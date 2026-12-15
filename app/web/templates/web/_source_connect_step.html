@@ -1,0 +1,6 @@
+<section data-connector-platform="{{ source_connect }}">
+    {% for f in flashes %}
+    <p role="status" class="sources-dialog-flash sources-dialog-flash--{{ f.kind }}">{{ f.text }}</p>
+    {% endfor %}
+    {% block content %}{% endblock %}
+</section>

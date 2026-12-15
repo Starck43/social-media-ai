@@ -36,6 +36,11 @@
                 <a href="/web/sources/{{ source.id }}" class="sources-table-name"
                    data-source-dialog-url="/web/sources/{{ source.id }}/dialog">{{ source.name }}</a>
                 <span class="sources-table-meta">{{ source.external_id }}</span>
+                {% set linked = source.id in linked_source_ids|default([]) %}
+                <span data-source-usage class="ui-badge {{ 'ui-positive' if linked else 'ui-neutral' }}">
+                    {{ 'В задачах' if linked else 'Изолирован' if source.lane_private|default(false) else 'Без привязки' }}
+                </span>
+                <output class="sources-table-meta source-check-result" aria-live="polite"></output>
                 {% else %}
                 <button type="button" class="sources-table-name"
                         data-source-dialog-url="/web/sources/{{ source.id }}/dialog">{{ source.name|e }}</button>
@@ -54,7 +59,10 @@
             <td>{{ source.source_type.display_name }}</td>
             {% if catalog %}
             <td class="px-4 py-3 text-center">
-                {% if conn %}{{ connection_badge(conn, conn.fix_href) }}{% else %}—{% endif %}
+                {% if conn and conn.fix_href and conn.can_connect %}
+                <button class="ui-button ui-button-quiet" type="button" data-dialog-open="source-connect-dialog"
+                        data-source-connect="{{ conn.platform }}">{{ connection_badge(conn) }}</button>
+                {% elif conn %}{{ connection_badge(conn) }}{% else %}—{% endif %}
                 {% if conn and conn.needs_action and not conn.can_connect %}<span class="sources-table-meta">{{ conn.detail }}</span>{% endif %}
                 {% if source.id in service_only_source_ids %}<span class="sources-table-meta">сбор через общий доступ — добавьте личный доступ, чтобы видеть больше</span>{% endif %}
             </td>
@@ -127,7 +135,6 @@
                                 class="source-actions-item source-actions-item--danger sources-delete">
                             {{ icon('trash') }}<span>Удалить источник</span>
                         </button>
-                        <span class="sources-table-blocked source-actions-blocked" title="{{ blocker }}">занят задачей</span>
                         {% else %}
                         <form method="post" action="/web/sources/{{ source.id }}/delete" class="source-popover-form"
                               data-source-review="/web/sources/{{ source.id }}/delete-review"
@@ -185,7 +192,6 @@
                 {% endif %}
                 {% endif %}
                 </div>
-                {% if catalog %}<output class="sources-table-meta" aria-live="polite"></output>{% endif %}
             </td>
             {% endif %}
         </tr>

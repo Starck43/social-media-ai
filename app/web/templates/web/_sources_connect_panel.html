@@ -1,10 +1,21 @@
-<p class="text-sm ui-muted">Выберите сервис. Настройки откроются на его карточке. Доступ подтверждаете только вы.</p>
-{% for spec in connectors|default([]) %}
-<a class="source-connector ui-card" href="/web/settings?tab=connections#conn-ws-{{ spec.platform }}">
-    {% if spec.platform in ('vk', 'telegram', 'max') %}{{ brand_icon(spec.platform, spec.title) }}{% else %}{{ icon('layers') }}{% endif %} <span>{{ spec.title }}</span> {{ icon('arrow-right') }}
-</a>
-{% endfor %}
-<a class="ui-button" href="/web/settings?tab=connections">Все подключения</a>
+<div class="source-services">
+    <p class="text-sm ui-muted">Выберите сервис и подтвердите доступ.</p>
+    {% for spec in connectors|default([]) %}
+        {% if spec.platform not in ('bitrix24', 'local_gateway') %}
+        <button type="button" class="ui-button ui-button-quiet source-connector"
+                data-dialog-open="source-connect-dialog" data-source-connect="{{ spec.platform }}">
+            {% if spec.platform in ('vk', 'telegram') %}{{ brand_icon(spec.platform, spec.title, decorative=true) }}
+            {% else %}{{ icon({'email':'source', 'onec':'database'}.get(spec.platform, 'folder')) }}{% endif %}
+            <span>{{ spec.title }}</span>{{ icon('plus') }}
+        </button>
+        {% endif %}
+    {% endfor %}
+</div>
 {% if perms and perms.can('plannertask', 'view') %}
-<p class="text-sm"><a class="underline" href="/web/tasks/discovery/sandbox" data-unified-task-editor data-unified-task-title="Песочница поиска ВКонтакте" data-unified-task-editor-variant="centered">Песочница поиска VK</a></p>
+<section class="source-sandbox" data-source-sandbox>
+    <h3>Песочница поиска VK</h3>
+    <p class="text-sm ui-muted">Попробуйте разные запросы и оцените результаты до создания задачи.</p>
+    <a class="ui-button ui-button-soft" href="/web/tasks/discovery/sandbox" data-unified-task-editor
+       data-unified-task-title="Песочница поиска ВКонтакте" data-unified-task-editor-variant="centered">{{ icon('search') }} Открыть песочницу</a>
+</section>
 {% endif %}

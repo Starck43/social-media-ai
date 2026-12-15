@@ -12,7 +12,7 @@ from app.services.knowledge.documents import STATUS_LABELS
 from app.services.task_contracts import agent_task_url
 from app.types import ActionType
 
-CONTEXT_TYPES = {"knowledge", "document", "communication", "followup", "case", "contact", "task", "scenario"}
+CONTEXT_TYPES = {"knowledge", "document", "communication", "followup", "case", "contact", "task", "scenario", "analytics"}
 
 
 def evidence_dict(record, *, context_type=None, revision=None):
@@ -170,6 +170,66 @@ async def _resolve_contact_context(object_id: int, boundary: str) -> dict | None
                 "boundary": contact_boundary,
             }
         ),
+    }
+
+
+def analytics_handoff_available(source, platform, tenant_id):
+    """Only shared, active sources with a known cloud route may supply chat evidence."""
+    from app.integrations.catalog import PLATFORM_PROVIDERS
+
+    if not source or source.tenant_id != tenant_id or not source.is_active or source.lane_private:
+        return False
+    if not platform or not platform.is_active or source.platform_id != platform.id:
+        return False
+    provider = PLATFORM_PROVIDERS.get(platform.platform_type.db_value)
+    return provider is not None and provider.data_boundary == "cloud"
+
+
+async def analytics_context(session, object_id, boundary):
+    """Resolve a saved result under current membership, including during canonical task creation."""
+    from sqlalchemy import select
+
+    from app.models import AIAnalytics, Platform, Source
+    from app.services.ai.analysis_render import render_analysis
+    from app.services.workspace.task_surface import actor_identity
+
+    if boundary != "cloud" or not 0 < object_id <= 2147483647:
+        return None
+    if not has_permission(get_current_user(), "aianalytics", ActionType.VIEW):
+        raise PermissionError("analytics_denied")
+    tenant_id, _, _ = await actor_identity(session, "aianalytics")
+    result = await session.execute(
+        select(AIAnalytics.summary_data, AIAnalytics.updated_at, Source, Platform)
+        .join_from(AIAnalytics, Source, AIAnalytics.source_id == Source.id)
+        .join_from(Source, Platform, Source.platform_id == Platform.id)
+        .where(AIAnalytics.tenant_id == tenant_id, AIAnalytics.id == object_id, Source.tenant_id == tenant_id)
+        .execution_options(populate_existing=True)
+        .with_for_update(read=True)
+    )
+    row = result.one_or_none()
+    if row is None or not analytics_handoff_available(row.Source, row.Platform, tenant_id):
+        return None
+    display = render_analysis(row.summary_data, source_name=row.Source.name)
+    ref = f"analytics:{object_id}"
+    excerpt = (display["analysis_summary"] or "")[:400]
+    note = "Неполный охват" if display["coverage"]["incomplete"] else ""
+    if note:
+        excerpt = f"{note}. {excerpt}"[:400]
+    return {
+        "id": object_id,
+        "context_id": str(object_id),
+        "context_type": "analytics",
+        "title": display["display_title"][:160],
+        "source_ref": ref,
+        "href": f"/web/analytics/{object_id}",
+        "citation_anchor": ref,
+        "data_boundary": "cloud",
+        "acl_scope": "aianalytics.view",
+        "revision_hash": f"{ref}:{row.updated_at.isoformat()}",
+        "excerpt": excerpt,
+        "snippet": excerpt,
+        "extraction_limit_note": note,
+        "chat_url": f"/web/chat?context_type=analytics&context_id={object_id}&boundary=cloud",
     }
 
 
@@ -337,6 +397,14 @@ async def resolve_context(context_type, context_id, boundary):
         row = await _resolve_contact_context(object_id, boundary)
     elif context_type == "task":
         row = await _resolve_task_context(object_id, boundary)
+    elif context_type == "analytics":
+        from app.core.database import async_session_maker
+
+        async with async_session_maker() as session:
+            try:
+                row = await analytics_context(session, object_id, boundary)
+            except PermissionError:
+                row = None
     elif context_type == "scenario":
         row = await _resolve_scenario_context(object_id, boundary)
     else:

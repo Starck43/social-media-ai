@@ -1608,6 +1608,8 @@ async def analytics_detail(request: Request, analysis_id: int):
         retry["requested_job_unavailable"] = True
     if explicit_return is None and len(retry["task_links"]) == 1:
         back_url = retry["task_links"][0]["url"]
+    from app.services.knowledge.workspace import analytics_handoff_available
+
     can_retry = retry["can_retry"]
     retry_available = retry["available"]
     retry_running = retry["status"] in ("pending", "running", "unconfirmed") or bool(retry["blocking"])
@@ -1617,6 +1619,7 @@ async def analytics_detail(request: Request, analysis_id: int):
         "web/analytics_detail.html",
         section="analytics",
         analysis=row,
+        handoff_available=analytics_handoff_available(row.source, platform, tenant_id),
         display=display,
         retry_needed=retry_needed,
         can_retry=can_retry,

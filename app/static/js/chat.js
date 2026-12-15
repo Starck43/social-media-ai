@@ -482,6 +482,7 @@ function chatApp() {
                     contact: 'Контакт',
                     document: 'Документ',
                     case: 'Кейс',
+                    analytics: 'Анализ',
                     followup: 'Напоминание',
                     knowledge: 'База знаний',
                 })[type] || 'Контекст';

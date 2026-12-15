@@ -70,7 +70,7 @@
     {% endif %}
 
     {% if context %}
-    <p class="task-editor-origin">Из <a href="{{ context.href }}">{% if context.kind in ('message', 'timeline') %}переписки{% elif context.kind == 'case' %}закупки{% if context.get('title') %}: {{ context.title }}{% endif %}{% else %}документа{% endif %}</a></p>
+    <p class="task-editor-origin">Из <a href="{{ context.href }}">{% if context.kind in ('message', 'timeline') %}переписки{% elif context.kind == 'analytics' %}анализа «{{ context.title }}»{% elif context.kind == 'case' %}закупки{% if context.get('title') %}: {{ context.title }}{% endif %}{% else %}документа{% endif %}</a></p>
     {% if context.kind == 'timeline' %}
     <p class="ui-muted text-sm">В задачу попадёт ссылка на сообщение. Если выберете сбор переписки, он охватит доступную историю выбранных аккаунтов, а не только этот контакт.</p>
     {% endif %}

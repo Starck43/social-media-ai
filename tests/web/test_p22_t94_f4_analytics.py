@@ -173,6 +173,7 @@ async def test_detail_dock_keyboard(client, analysis):
                     assert await control.evaluate("el => el.getBoundingClientRect().right <= innerWidth")
                 await button.press("Enter")
                 await dock.wait_for(state="visible")
+                assert await dock.locator("[data-dock-chip-type]").inner_text() == "Анализ:"
                 assert await dock.locator("[data-dock-chip-title]").inner_text() == TITLE
                 values = await dock.locator("form").evaluate("el => Object.fromEntries(new FormData(el))")
                 assert values["context_type"] == "analytics" and values["context_id"] == str(analysis.id)

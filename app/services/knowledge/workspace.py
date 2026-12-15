@@ -12,7 +12,17 @@ from app.services.knowledge.documents import STATUS_LABELS
 from app.services.task_contracts import agent_task_url
 from app.types import ActionType
 
-CONTEXT_TYPES = {"knowledge", "document", "communication", "followup", "case", "contact", "task", "scenario", "analytics"}
+CONTEXT_TYPES = {
+    "knowledge",
+    "document",
+    "communication",
+    "followup",
+    "case",
+    "contact",
+    "task",
+    "scenario",
+    "analytics",
+}
 
 
 def evidence_dict(record, *, context_type=None, revision=None):

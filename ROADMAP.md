@@ -58,7 +58,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 - [P22-T92](docs/tasks/p22-t92.md) Documents, Files and Knowledge task entry points — **IN_PROGRESS** (after T86, T91) · @Starck43 · remote-lane-p22-t93-t92 · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
 - [P22-T93](docs/tasks/p22-t93.md) Authorized work and calendar sources for task types — **IN_PROGRESS** (after T86) · @Starck43 · remote-lane-p22-t93-t92 · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
-- [P22-T94-F6](docs/tasks/p22-t94-f6.md) Discuss saved scenarios from their cards — **IN_PROGRESS** · Astra · Dot / parallel follow-up (`Sentinel_0188c1c2f9dc81918a47b0f614eb0f09`) · `P2` · `C4`
 
 Registered tooling follow-ups (not phase work; repo-level hygiene):
 

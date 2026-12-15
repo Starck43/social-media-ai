@@ -6,10 +6,9 @@ import logging
 from decimal import Decimal, InvalidOperation
 
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from itsdangerous import BadData, URLSafeTimedSerializer
 
-from app.core.config import settings
 from app.models.managers.personal_billing_manager import PersonalBillingError, PersonalBillingUnavailable
 from app.services.billing import (
     configure_current_personal_account,
@@ -155,6 +154,8 @@ async def consent_as_task_payer(request: Request, task_id: int, token: str = For
 
 
 def _maintenance_signer():
+    from app.core.config import settings
+
     return URLSafeTimedSerializer(settings.SECRET_KEY, salt="maintenance-self-consent-v1")
 
 
@@ -184,6 +185,9 @@ async def change_maintenance_consent(
     confirmation: str = Form(""),
     token: str = Form("", alias="_csrf"),
 ):
+    from fastapi.responses import HTMLResponse
+
+    from app.core.config import settings
     from app.services.billing.maintenance_payer import set_maintenance_consent
 
     if not _authenticated(request) or not ensure_csrf(request, token):

@@ -209,7 +209,7 @@ async def settings_page(request: Request):
         "settings_scope": "personal" if tab in ("account", "connections", "models") else "workspace",
     }
 
-    if tab == "account" and tenant_id and settings.PERSONAL_BILLING_ENABLED:
+    if tab == "account" and _workspace_access(request, tenant_id) and settings.PERSONAL_BILLING_ENABLED:
         from .billing import maintenance_controls
 
         context["maintenance_controls"] = await maintenance_controls()

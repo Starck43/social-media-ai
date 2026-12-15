@@ -135,6 +135,11 @@ async def test_confirm_and_cancel_in_chromium(account):
                 req.url, content=req.post_data_buffer, headers={"content-type": req.headers["content-type"]}
             )
             posts.append((url.path, result.status_code))
+            # Browser interception handles only the initial request in a redirect
+            # chain. Follow the checked Location within the same signed ASGI session.
+            assert result.status_code == 303 and result.headers["location"] == ACCOUNT + "#maintenance-payers"
+            result = await account.get(result.headers["location"])
+            assert result.status_code == 200
         elif req.method == "GET" and (url.path == "/web/settings" or url.path.startswith("/static/")):
             result = await account.get(req.url)
         else:
@@ -179,7 +184,42 @@ async def test_confirm_and_cancel_in_chromium(account):
             assert len(posts) == 2
             assert [row.revoked for row in await history()] == [False, True]
             await page.route("**/static/js/ui-confirm.js*", lambda route: route.abort())
-            await page.reload()
+            await page.goto("http://testserver" + ACCOUNT)
             assert await button.is_disabled()
         finally:
             await browser.close()
+
+
+async def test_another_eligible_member_cannot_replace_active_consent(account, workspace):
+    from sqlalchemy import delete, update
+
+    from app.core.access_catalog import workspace_grants
+    from app.core.permissions import permission_scope
+    from app.core.tenant_context import tenant_scope
+    from app.models import PersonalBillingAccount, TenantUser, WorkspaceRole
+
+    other, tenant = workspace.other_user, workspace.tenants[0]
+    original = (await controls(account))[0]
+    async with async_session_maker() as db, db.begin():
+        role = await db.scalar(select(WorkspaceRole.id).where(WorkspaceRole.codename == "admin"))
+        await db.execute(
+            update(TenantUser)
+            .where(TenantUser.user_id == other.id, TenantUser.tenant_id == tenant.id)
+            .values(role_id=role)
+        )
+    try:
+        with tenant_scope(tenant.id), permission_scope(other, member_grants=workspace_grants("admin")):
+            await configure_current_personal_account("10")
+        login(account, other, tenant)
+        concurrent = (await controls(account))[0]
+        assert concurrent["action"] == original["action"]
+        login(account, workspace.user, tenant)
+        assert (await account.post(original["action"], data=fields(original))).status_code == 303
+        login(account, other, tenant)
+        assert (await account.post(concurrent["action"], data=fields(concurrent))).status_code == 409
+        (remaining,) = await controls(account)
+        assert remaining["action"] != concurrent["action"]
+        assert [row.payer_user_id for row in await history()] == [workspace.user.id]
+    finally:
+        async with async_session_maker() as db, db.begin():
+            await db.execute(delete(PersonalBillingAccount).where(PersonalBillingAccount.user_id == other.id))

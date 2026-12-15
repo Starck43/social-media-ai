@@ -89,7 +89,7 @@
                 {% if not mode.is_push %}
                     <div class="source-line source-divider">
                         <span class="ui-muted">Владелец токена</span>
-                        <strong>{{ 'Не назначен' if source_owner_id is none else owner_label }}</strong>
+                        <strong>{{ 'Без личного токена' if source_owner_id is none else owner_label }}</strong>
                     </div>
                     {% if owner_connection %}
                         <div class="source-line">
@@ -177,7 +177,7 @@
                     </div>
                     <div>
                         <label for="source-external-id">Внешний ID</label>
-                        <input id="source-external-id" name="external_id" required maxlength="200" value="{{ source.external_id|e }}" class="ui-control">
+                        <input id="source-external-id" name="external_id" required maxlength="200" value="{{ source.external_id|e }}" class="ui-control font-mono">
                     </div>
                     <div>
                         <label for="source-platform-trigger">Платформа</label>
@@ -203,7 +203,7 @@
                             <p class="source-caption">Сохранённый владелец токена отсутствует среди участников. Выберите другого участника или «Автоматически».</p>
                         {% endif %}
                     </div>
-                    <p class="source-caption ui-muted">«Автоматически» использует личный доступ участника, который добавил источник.</p>
+                    <p class="source-caption ui-muted">При выборе «Автоматически» используется токен участника, добавившего источник. Если он не указан или больше не состоит в пространстве, остаётся только общий доступ.</p>
                     <div class="source-line source-divider">
                         {{ switch_toggle("is_active", "Источник активен", checked=source.is_active) }}
                         <button type="submit" class="ui-button ui-button-primary">{{ icon('check') }} Сохранить настройки</button>

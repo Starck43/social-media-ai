@@ -80,12 +80,18 @@ async def test_authorized_handoff_and_recheck(client, analysis):
     assert response.status_code == 303
     async with async_session_maker() as db, db.begin():
         task = (await db.scalars(select(Task).where(Task.tenant_id == analysis.tenant_id))).one()
-        assert task.description == f"Сравнить\n\n{href}"
+        assert task.description_encrypted == f"Сравнить\n\n{href}"
         await db.execute(
             update(Source).where(Source.id == analysis.source_id).values(is_active=False, lane_private=True)
         )
     assert (await client.post("/web/tasks/new", data=payload)).status_code == 404
     assert (await client.get(link)).status_code == 404
+    stale = await client.post(
+        "/web/chat",
+        data={"_csrf": fields["_csrf"], "context_type": "analytics", "context_id": analysis.id, "boundary": "cloud"},
+        headers={"Accept": "application/json"},
+    )
+    assert stale.status_code == 404
     page = await client.get(href)
     assert page.status_code == 200 and "origin=analytics" not in page.text
     assert 'data-context-type="analytics"' not in page.text

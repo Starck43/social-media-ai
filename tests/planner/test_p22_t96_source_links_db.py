@@ -244,7 +244,7 @@ async def test_reverse_pair_only_after_one_settled_receipt(drill, workspace, vk_
             assert trigger is not None and not trigger.enabled
 
 
-@pytest.mark.parametrize("history", ["intact", "pruned", "busy"])
+@pytest.mark.parametrize("history", ["intact", "pruned", "busy", "other_source"])
 async def test_reverse_checks_persisted_items_including_deduplicated_rows(
     drill, workspace, vk_sources, monkeypatch, history
 ):
@@ -321,10 +321,18 @@ async def test_reverse_checks_persisted_items_including_deduplicated_rows(
         assert {s["source_id"]: s["staged_items"] for s in visible["sources"] if "staged_items" in s} == {x: 1, y: 0}
         receipt = await task_run_service.get_receipt(run.id)
         assert receipt.status == "done" and receipt.result["coverage"] == "complete"
-        if history == "pruned":
-            # Ordinary removal of the earlier item after an otherwise successful run.
+        async with async_session_maker() as db:
+            job_receipt = (await db.get(Job, run.job_id)).result
+        if history in ("pruned", "other_source"):
             async with async_session_maker() as db, db.begin():
-                await db.delete(await db.get(CollectedItem, existing))
+                older = await db.get(CollectedItem, existing)
+                if history == "pruned":
+                    # Ordinary removal of the earlier item after an otherwise successful run.
+                    await db.delete(older)
+                else:
+                    # Model a synthetic history correction. The same row still exists in
+                    # this tenant, but belongs to X, not the Y recorded in the receipt.
+                    older.source_id = x
             with pytest.raises(LegacyMappingConflict, match="^receipt_history_drift$"):
                 await reverse(schedule, expected_task_id=armed.task_id)
         elif history == "busy":
@@ -350,8 +358,11 @@ async def test_reverse_checks_persisted_items_including_deduplicated_rows(
             if history == "pruned":
                 assert older is None
             else:
-                assert older is not None and older.run_id is None and older.source_id == y
+                expected_source = x if history == "other_source" else y
+                assert older is not None and older.tenant_id == tenant and older.source_id == expected_source
+                assert older.run_id is None
             assert (await db.scalars(select(Job.id).filter_by(tenant_id=tenant))).all() == [run.job_id]
+            assert (await db.get(Job, run.job_id)).result == job_receipt
             assert (await db.scalars(select(TaskRun.id).filter_by(tenant_id=tenant))).all() == [run.id]
         assert await task_run_service.get_receipt(run.id) == receipt
         await _admitted(saved, [y])

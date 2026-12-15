@@ -472,7 +472,9 @@ async def quick_origin(
 ):
     if origin is None and origin_id is None:
         return None
-    if origin not in {"message", "timeline", "document", "case", "knowledge", "file"} or not _positive(origin_id):
+    if origin not in {"message", "timeline", "document", "case", "knowledge", "file", "analytics"} or not _positive(
+        origin_id
+    ):
         raise ValueError("invalid_origin")
     if session is None:
         async with async_session_maker() as owned, owned.begin():
@@ -494,6 +496,13 @@ async def quick_origin(
             return await timeline_origin(session, origin_id, thread_id)
         except ContactUnavailable:
             raise PlannerUnavailable("origin_unavailable") from None
+    if origin == "analytics":
+        from app.services.knowledge.workspace import analytics_context
+
+        context = await analytics_context(session, origin_id, boundary)
+        if context is None:
+            raise PlannerUnavailable("origin_unavailable")
+        return {"kind": origin, "id": origin_id, "href": context["href"], "title": context["title"]}
     if origin == "case":
         from app.services.cases.handoff import resolve_case_origin
 

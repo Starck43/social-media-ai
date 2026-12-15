@@ -83,6 +83,7 @@
         let activeLauncher = toggleBtn;
         let dockPending = false;
         const chipEl = dock.querySelector('[data-dock-context-chip]');
+        const chipTypeEl = dock.querySelector('[data-dock-chip-type]');
         const chipTitleEl = dock.querySelector('[data-dock-chip-title]');
         const chipSummaryEl = dock.querySelector('[data-dock-chip-summary]');
         const removeChipBtn = dock.querySelector('[data-dock-remove-chip]');
@@ -217,6 +218,7 @@
 
             if (chipEl) {
                 chipEl.hidden = Boolean(ctx && ctx.cleared);
+                if (chipTypeEl) chipTypeEl.textContent = cType === 'analytics' ? 'Анализ:' : 'Контекст страницы:';
                 if (chipTitleEl) chipTitleEl.textContent = title;
                 if (chipSummaryEl) {
                     chipSummaryEl.textContent = summary;

@@ -1,6 +1,6 @@
 """Today route and rendered first step; synthetic membership and SQL boundary, no database."""
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock
@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import exists, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core import database
 from app.core.permissions import permission_scope
@@ -49,12 +50,8 @@ def home(monkeypatch):
     async def storage():
         # Keep action_actor and visibility real. Only the scalar storage responses are synthetic.
         session = NS(scalar=AsyncMock(side_effect=[7, 11, NS(role_id=2), state.role, state.visible]))
-        session.begin = lambda: database_tx(session)
+        session.begin = nullcontext
         state.reads.append(session.scalar)
-        yield session
-
-    @asynccontextmanager
-    async def database_tx(session):
         yield session
 
     monkeypatch.setattr(database, "async_session_maker", storage)
@@ -73,7 +70,7 @@ def home(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("visible", [False, True, None])
+@pytest.mark.parametrize("visible", [False, True, None, SQLAlchemyError("unavailable")])
 async def test_first_step_uses_only_authorized_existence(home, visible):
     home.visible = visible
     html = await home.get()
@@ -103,6 +100,16 @@ async def test_source_first_short_circuits_task_lookup(home):
     assert "Подключите первый источник" in html and "Настройте первую задачу" not in html
     home.sources.assert_called_once_with(tenant_id=11)
     assert not home.reads
+
+
+@pytest.mark.asyncio
+async def test_existing_source_continues_to_task_step(home):
+    home.grants = BOTH | {("source", ActionType.VIEW), ("source", ActionType.CREATE)}
+    home.sources.return_value.count.return_value = 1
+    html = await home.get()
+    assert "Настройте первую задачу" in html and "Подключите первый источник" not in html
+    home.sources.assert_called_once_with(tenant_id=11)
+    assert len(home.reads) == 1
 
 
 @pytest.mark.asyncio

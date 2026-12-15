@@ -13,7 +13,6 @@ from fastapi import APIRouter, Request
 
 from app.models.analysis.ai_analytics import AIAnalytics
 from app.models.collection.source import Source
-from app.models.scheduling.agent_task import AgentTask
 
 from .deps import render, tenant_filter_context
 
@@ -349,12 +348,47 @@ def _offers(perms) -> dict[str, bool]:
         "add_source": can("source", "view", "create"),
         "add_scenario": can("agentscenario", "view", "create"),
         "tasks": can("agenttask", "view"),
-        "add_task": can("agenttask", "view", "create"),
+        "add_task": can("plannertask", "view", "create"),
         "digests": can("digestrun", "view"),
         "analytics": can("aianalytics", "view"),
         "collected_items": can("collecteditem", "view"),
         "jobs": can("job", "view"),
     }
+
+
+async def _needs_first_task(tenant_id: int, user) -> bool:
+    """Only a confirmed absence of visible cards is evidence for onboarding."""
+    from sqlalchemy import exists, select
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.core.database import async_session_maker
+    from app.core.permissions import get_current_user
+    from app.core.tenant_context import current_tenant_id, is_bypass
+    from app.models.planner import Task
+    from app.services.planner.canonical_tasks import task_service
+    from app.types import ActionType
+
+    actor_id = getattr(user, "id", None)
+    if (
+        type(tenant_id) is not int
+        or tenant_id <= 0
+        or is_bypass()
+        or current_tenant_id() != tenant_id
+        or type(actor_id) is not int
+        or actor_id <= 0
+        or getattr(get_current_user(), "id", None) != actor_id
+    ):
+        return False
+
+    try:
+        async with async_session_maker() as session, session.begin():
+            identity = await task_service.action_actor(session, ActionType.VIEW)
+            if not task_service.action_allowed(identity, ActionType.CREATE):
+                return False
+            visible = exists().where(Task.tenant_id == tenant_id, task_service.visibility(actor_id, identity[2]))
+            return await session.scalar(select(visible)) is False
+    except (SQLAlchemyError, OSError):  # Includes PermissionError when membership is no longer valid.
+        return False
 
 
 def _home_has_content(today: dict | None, recent_results: list[dict], recent_tasks: list[dict], pipeline) -> bool:
@@ -508,8 +542,8 @@ async def dashboard(request: Request):
     if not is_superuser and tenant_id is not None:
         if offer["add_source"] and await Source.objects.filter(tenant_id=tenant_id).count() == 0:
             next_step = {"label": "Подключите первый источник", "href": "/sources"}
-        elif offer["add_task"] and await AgentTask.objects.filter(tenant_id=tenant_id).count() == 0:
-            next_step = {"label": "Настройте первую задачу", "href": "/tasks"}
+        elif offer["add_task"] and await _needs_first_task(tenant_id, user):
+            next_step = {"label": "Настройте первую задачу", "href": "/web/tasks"}
 
     extra_context = {}
     helper = globals().get("_today_projection_for_request")

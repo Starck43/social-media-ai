@@ -6,5 +6,5 @@
 {% endfor %}
 <a class="ui-button" href="/web/settings?tab=connections">Все подключения</a>
 {% if perms and perms.can('plannertask', 'view') %}
-<p class="text-sm"><a class="underline" href="/web/tasks/discovery/sandbox">Песочница поиска VK</a></p>
+<p class="text-sm"><a class="underline" href="/web/tasks/discovery/sandbox" data-unified-task-editor data-unified-task-title="Песочница поиска ВКонтакте">Песочница поиска VK</a></p>
 {% endif %}

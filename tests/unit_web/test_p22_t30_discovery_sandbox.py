@@ -166,6 +166,7 @@ def test_sandbox_requires_plannertask_and_source_view_and_sets_no_store(monkeypa
     assert res.status_code == 200
     assert res.headers["cache-control"] == "no-store"
     assert "Песочница поиска ВКонтакте" in res.text
+    assert "← К задачам" not in res.text
 
 
 def test_sandbox_and_discovery_route_fence_foreign_source_403(monkeypatch):
@@ -388,8 +389,16 @@ def test_sandbox_links_present_in_sources_and_omitted_from_wizard():
     auto_tpl = (ROOT / "app/web/templates/web/_task_editor_automation.html").read_text(encoding="utf-8")
     sources_tpl = (ROOT / "app/web/templates/web/sources.html").read_text(encoding="utf-8")
     panel_tpl = (ROOT / "app/web/templates/web/_sources_connect_panel.html").read_text(encoding="utf-8")
+    sandbox_tpl = (ROOT / "app/web/templates/web/task_discovery_sandbox.html").read_text(encoding="utf-8")
     assert "/web/tasks/discovery/sandbox" not in auto_tpl
     assert "/web/tasks/vk-cities" in auto_tpl
     assert "/web/tasks/discovery/sandbox" in panel_tpl
+    assert "data-unified-task-editor" in panel_tpl
     assert "_sources_connect_panel.html" in sources_tpl
+    assert "_task_editor_dialog.html" in sources_tpl
+    assert "task-editor-dialog.js" in sources_tpl
+    assert "task-editor.css" in sources_tpl
     assert "/web/scenarios" not in sources_tpl
+    assert "← К задачам" not in sandbox_tpl
+    assert 'name="embedded"' in sandbox_tpl and "data-embedded-field" in sandbox_tpl
+    assert 'target="_top" data-sandbox-handoff' in sandbox_tpl

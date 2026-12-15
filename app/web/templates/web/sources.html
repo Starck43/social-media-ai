@@ -7,8 +7,10 @@
 {% block page_heading %}Источники{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/sources-dialog.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
 <script defer src="{{ static_v('js/sources-dialog.js') }}"></script>
 <script defer src="{{ static_v('js/source-catalog.js') }}"></script>
+<script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 {% endblock %}
 {% block page_actions %}
 {% if perms and perms.can('plannertask', 'create') %}
@@ -86,4 +88,5 @@
     </aside>
 </div>
 {% include "web/_sources_dialog.html" %}
+{% include "web/_task_editor_dialog.html" %}
 {% endblock %}

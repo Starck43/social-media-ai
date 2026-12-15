@@ -7,17 +7,16 @@
 {% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
+<script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 {% endblock %}
 
 {% block content %}
 <section class="task-editor task-editor--panel ui-card" aria-label="Песочница поиска ВКонтакте" data-vk-sandbox>
-    <nav aria-label="Разделы задач">
-        <a class="task-editor-back-link" href="/web/tasks">← К задачам</a>
-    </nav>
     <p class="task-editor-meta">Режим проверки: запросы только читают выдачу ВКонтакте и не создают источники, ленты и собранные публикации.</p>
 
     <form method="get" action="/web/tasks/discovery/sandbox" data-sandbox-form>
         <input type="hidden" name="run" value="1">
+        <input type="hidden" name="embedded" value="{{ '1' if request.query_params.get('embedded') == '1' else '' }}" data-embedded-field>
         {% if result and not result.city_ambiguous and result.city_id %}
         <input type="hidden" name="city_id" value="{{ result.city_id }}" data-sandbox-city-id>
         {% endif %}
@@ -82,7 +81,7 @@
                 {{ icon('search') }}<span>{% if result and result.city_ambiguous %}Искать в выбранном городе{% else %}Проверить поиск{% endif %}</span>
             </button>
             {% if result and result.city_id %}
-            <a class="ui-control" href="/web/tasks/discovery/sandbox?queries={{ queries | urlencode }}&amp;queries_match={{ queries_match }}&amp;city={{ city | urlencode }}&amp;limit={{ limit }}{% for kind in selected_kinds %}&amp;kinds={{ kind }}{% endfor %}{% if source_id %}&amp;source_id={{ source_id }}{% endif %}&amp;run=1">Сбросить выбор города</a>
+            <a class="ui-control" href="/web/tasks/discovery/sandbox?queries={{ queries | urlencode }}&amp;queries_match={{ queries_match }}&amp;city={{ city | urlencode }}&amp;limit={{ limit }}{% for kind in selected_kinds %}&amp;kinds={{ kind }}{% endfor %}{% if source_id %}&amp;source_id={{ source_id }}{% endif %}&amp;run=1{% if request.query_params.get('embedded') == '1' %}&amp;embedded=1{% endif %}">Сбросить выбор города</a>
             {% endif %}
         </footer>
     </form>
@@ -115,7 +114,7 @@
         </details>
         {% endif %}
 
-        <form method="get" action="/web/tasks/new" data-sandbox-handoff>
+        <form method="get" action="/web/tasks/new" target="_top" data-sandbox-handoff>
             <input type="hidden" name="task_type" value="social">
             <input type="hidden" name="platform" value="vk">
             <input type="hidden" name="queries" value="{{ normalized_queries }}">

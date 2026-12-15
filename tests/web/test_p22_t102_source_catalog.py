@@ -154,6 +154,16 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             assert await page.locator("#context-panel").evaluate("el => el.open") is False
             assert await page.locator("[data-chat-handoff]").count() == 0
             assert await sidebar.locator('a[href$="#conn-ws-vk"]').count() == 1
+            await sidebar.locator('a[href="/web/tasks/discovery/sandbox"]').click()
+            sandbox_dialog = page.locator("[data-unified-editor-dialog]")
+            await sandbox_dialog.wait_for(state="visible")
+            sandbox_frame = page.frame_locator("[data-unified-editor-dialog] iframe")
+            await sandbox_frame.locator("[data-vk-sandbox]").wait_for()
+            assert "embedded=1" in (await sandbox_dialog.locator("iframe").get_attribute("src"))
+            assert "← К задачам" not in await sandbox_frame.locator("body").inner_text()
+            await sandbox_dialog.locator('header form[method="dialog"] button').click()
+            await sandbox_dialog.wait_for(state="hidden")
+            assert page.url.endswith("/web/sources#connect")
             catalog = page.locator("[data-source-catalog]")
             open_width = (await catalog.bounding_box())["width"]
             toggle = page.locator("[data-sources-panel-toggle]")
@@ -176,14 +186,12 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             await search.fill(source.name[:10])
             await page.locator(".source-search-submit").click()
             assert await page.locator("[data-source-row]").first.is_visible()
-            assert await page.evaluate(
-                """() => {
+            assert await page.evaluate("""() => {
                     const th = [...document.querySelectorAll('.sources-table th')]
                         .find(el => el.textContent.trim() === 'Доступ');
                     const td = document.querySelector('.sources-table tbody tr td:nth-child(4)');
                     return [getComputedStyle(th).textAlign, getComputedStyle(td).textAlign];
-                }"""
-            ) == ["center", "center"]
+                }""") == ["center", "center"]
             await page.set_viewport_size({"width": 390, "height": 844})
             await page.reload()
             await page.locator("#context-panel[open]").wait_for()

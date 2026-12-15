@@ -126,6 +126,7 @@ def on_version_apply(
         "0176",
         # Dormant VK search decisions and vault fencing add no resource grants.
         "p22t96_vk_search_consent",
+        "p22t96_private_custody",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

@@ -126,3 +126,37 @@ class VKSearchConsentDraft(Base, TenantScopedMixin):
     decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class VKCustodyReceipt(Base, TenantScopedMixin):
+    """One original tenure, one possible return. Intentionally no FK into legacy or deletable data."""
+
+    __tablename__ = "vk_custody_receipts"
+    __table_args__ = (
+        Index("uq_vk_custody_direction", "tenant_id", "source_id", "reverse", unique=True),
+        CheckConstraint(
+            "operator_id <> reviewer_id AND challenge IS NULL AND first_due <= cursor_at AND "
+            "(reverse OR (first_due = cursor_at AND settlement IS NULL)) AND "
+            "(consumed_at IS NULL) = (consumed_xid IS NULL)",
+            name="ck_vk_custody_receipt",
+        ),
+        {"schema": S},
+    )
+
+    tenant_id: Mapped[int] = mapped_column(nullable=False)
+    decision_id: Mapped[UUID] = mapped_column(primary_key=True)
+    reverse: Mapped[bool] = mapped_column(primary_key=True)
+    source_id: Mapped[int]
+    original_schedule: Mapped[int]
+    task_id: Mapped[int]
+    operator_id: Mapped[int]
+    reviewer_id: Mapped[int]
+    first_due: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    cursor_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consent_version: Mapped[str] = mapped_column(String(24))
+    evidence: Mapped[str] = mapped_column(String(64))
+    settlement: Mapped[str | None] = mapped_column(String(64))
+    seal: Mapped[str] = mapped_column(String(64))
+    challenge: Mapped[str | None] = mapped_column(String(64))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consumed_xid: Mapped[str | None] = mapped_column(String(24))

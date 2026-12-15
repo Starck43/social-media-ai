@@ -1,0 +1,216 @@
+/* The same editor can occupy a full page or a narrower wizard dialog. */
+.sources-detail {
+    container-type: inline-size;
+    font-size: .875rem;
+    overflow-wrap: anywhere;
+}
+
+.sources-detail .ui-card {
+    background: var(--color-surface);
+}
+
+.sources-detail h2,
+.sources-detail .source-line,
+.sources-detail .source-identity,
+.sources-detail .source-check,
+.sources-detail .source-note {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+}
+
+.sources-detail h2 {
+    margin: 0 0 .875rem;
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.sources-detail h2 .ui-icon,
+.sources-detail .source-schedules a {
+    color: var(--ui-accent);
+}
+
+.sources-detail .ui-badge {
+    font-size: .75rem;
+    padding-block: .1875rem;
+}
+
+.sources-detail .source-line {
+    flex-wrap: wrap;
+    gap: .5rem .75rem;
+}
+
+.sources-detail .source-identity .ui-brand {
+    width: 2rem;
+    height: 2rem;
+}
+
+.sources-detail .source-identity code,
+.sources-detail .source-check,
+.sources-detail .source-caption {
+    font-size: .8125rem;
+}
+
+.sources-detail .source-check {
+    flex-wrap: wrap;
+    margin-inline-start: auto;
+}
+
+.sources-detail .source-check strong {
+    color: var(--color-text);
+}
+
+.sources-detail .source-note {
+    flex-wrap: wrap;
+    background: var(--color-surface-secondary);
+    padding: .75rem;
+    border-radius: var(--cn-radius-sm);
+    margin-top: .875rem;
+}
+
+.sources-detail .source-note p {
+    flex: 1 1 14rem;
+}
+
+.sources-detail .source-stats,
+.sources-detail .source-divider,
+.sources-detail .source-schedules li + li {
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--color-border);
+}
+
+.sources-detail .source-stats summary {
+    display: block;
+    cursor: pointer;
+}
+
+.sources-detail .source-stats summary::-webkit-details-marker { display: none; }
+.sources-detail .source-stats h2 { margin-bottom: 0; }
+.sources-detail .source-stats h2 .ui-icon:last-child { margin-left: auto; }
+.sources-detail .source-stats[open] h2 .ui-icon:last-child { transform: rotate(180deg); }
+.sources-detail .source-stats[open] summary .ui-muted { display: none; }
+.sources-detail .source-stats summary .ui-muted { display: block; margin-top: .5rem; }
+
+.sources-detail .source-metrics,
+.sources-detail .source-columns,
+.sources-detail .source-context,
+.sources-detail .source-settings-form {
+    display: grid;
+    gap: 1rem;
+    min-width: 0;
+    align-items: start;
+}
+
+.sources-detail .source-metrics {
+    margin-top: .875rem;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    font-variant-numeric: tabular-nums;
+    font-size: .8125rem;
+}
+
+.sources-detail .source-metrics .text-2xl {
+    font-weight: 600;
+    letter-spacing: -.025em;
+    margin-bottom: .125rem;
+}
+
+.sources-detail .source-metrics .ui-icon {
+    color: var(--color-warning);
+}
+
+.sources-detail .source-columns {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    margin-top: 1rem;
+}
+
+.sources-detail .source-context .source-line,
+.sources-detail .source-deletion .source-line,
+.sources-detail .source-settings-form .source-line {
+    justify-content: space-between;
+}
+
+.sources-detail .source-context .source-line + .source-line,
+.sources-detail .source-context .ui-button {
+    margin-top: .75rem;
+}
+
+.sources-detail .source-caption {
+    margin-top: .375rem;
+    line-height: 1.5;
+}
+
+.sources-detail .source-schedules a {
+    font-weight: 600;
+}
+
+.sources-detail .source-schedules a:hover {
+    text-decoration: underline;
+}
+
+.sources-detail #source-settings {
+    scroll-margin-top: 1rem;
+}
+
+.sources-detail .source-settings-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.sources-detail .source-settings-form label[for] {
+    display: block;
+    font-weight: 500;
+    margin-bottom: .375rem;
+}
+
+.sources-detail .source-settings-form [data-popover-trigger] {
+    width: 100%;
+    justify-content: space-between;
+    text-align: left;
+}
+
+.sources-detail .source-settings-form .ui-control {
+    width: 100%;
+    min-height: 44px;
+}
+
+.sources-detail .source-settings-form > .source-caption,
+.sources-detail .source-settings-form .source-divider {
+    grid-column: 1 / -1;
+    margin: 0;
+}
+
+.sources-detail .source-deletion {
+    margin-top: 1rem;
+}
+
+.sources-detail .source-deletion summary {
+    cursor: pointer;
+    color: var(--color-text-secondary);
+    padding-block: .625rem;
+}
+
+.sources-detail .source-deletion .source-line > div {
+    flex: 1 1 18rem;
+}
+
+@container (max-width: 56rem) {
+    .sources-detail .source-columns {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .sources-detail .source-context {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@container (max-width: 43rem) {
+    .sources-detail .source-context { grid-template-columns: minmax(0, 1fr); }
+    .sources-detail .source-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .sources-detail .source-check { margin-inline-start: 0; }
+}
+
+@container (max-width: 32rem) {
+    .sources-detail .source-settings-form { grid-template-columns: minmax(0, 1fr); }
+    .sources-detail .source-settings-form .ui-button { width: 100%; }
+}

@@ -37,7 +37,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 - [P22-T85](docs/tasks/p22-t85.md) Final AgentTask retirement and coordinated cutover — **IN_PROGRESS** (56 schedules and bootstrap switched. API, digest, brief and source parity pending. Drain before switch or rollback, no uncertain replay or ID reuse with live claims) · Astra · Dot / AgentTask retirement 2026-12-14 12:45 MSK (`Sentinel_578510a59f648191bb49cec0eaae261a`) · `P0` · `C5`
 - [P22-T96](docs/tasks/p22-t96.md) Source isolation and independent lifetime — **IN_PROGRESS** · Astra · Dot / AgentTask retirement 2026-12-14 12:45 MSK (`Sentinel_578510a59f648191bb49cec0eaae261a`) · `P0` · `C5`
-- [P22-T97](docs/tasks/p22-t97.md) Independent maintenance identity and bounded dispatch — **TODO** · unassigned · `P0` · `C5`
+- [P22-T97](docs/tasks/p22-t97.md) Independent maintenance identity and bounded dispatch — **IN_PROGRESS** · [Codex](codex://threads/01a27aec-f210-7e63-a9f2-723a48bedc31) · `P0` · `C5`
 - [P22-T98](docs/tasks/p22-t98.md) Subscription schedules and signed morning briefs — **TODO** · unassigned · `P0` · `C5`
 - [P22-T99](docs/tasks/p22-t99.md) Native effects, launch and action history — **TODO** · unassigned · `P0` · `C5`
 - [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity — **TODO** · unassigned · `P0` · `C5`
@@ -184,7 +184,7 @@ P12-T12 residual slices, P2-T09 production verification) are not duplicated here
 - **P22-T86**: reconcile the two pre-existing operation-manifest parity failures at the next T07 parity change · [audit](docs/audit/p22/p22-t86.md).
 - **P22-T95**: post-PR-#644 wiring of the image-draft seams into `task_run_worker.py`/`app/agent/toolset/`/`task_results.py`, and live provider activation / real workspace upload / publication approval flows, remain fail-closed until separately authorized · [audit](docs/audit/p22/p22-t95.md).
 
-- **P22-T94**: `P22-T94-F2`–`F6` remain open (persisted Cases comparison and approvals, Today, Analytics, Digests and Scenarios) · [follow-ups](docs/archive/tasks/p22-t94.md#registered-follow-ups) · [F1 accepted](docs/audit/p22/p22-t94-f1.md)
+- **P22-T94**: `P22-T94-F2`–`F5` remain open (persisted Cases comparison and approvals, Today, Analytics and Digests) · [follow-ups](docs/archive/tasks/p22-t94.md#registered-follow-ups) · [F1 accepted](docs/audit/p22/p22-t94-f1.md)
 
 - **P22-T82** owner-local billing operator-signal smoke after removal of the Jobs fallback remains unrun; scoped billing tests passed · [audit](docs/audit/p22/p22-t82.md#limitations)
 - **P2-T16** subscription lifecycle not delivered (sandbox checkout, verified

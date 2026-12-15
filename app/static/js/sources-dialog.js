@@ -17,6 +17,10 @@
 
     const loading = text => `<p class="sources-dialog-loading">${text}</p>`;
 
+    // The editor arrives after the shell's initial scan and is replaced on save.
+    const mountPickers = () => detailBody.dispatchEvent(new CustomEvent('shell:popover-mount', { bubbles: true }));
+    detailBody.addEventListener('htmx:afterSettle', mountPickers);
+
     const load = async (dialog, body, url, label) => {
         body.innerHTML = loading('Загрузка…');
         open(dialog);
@@ -33,6 +37,7 @@
             if (window.htmx && typeof window.htmx.process === 'function') {
                 window.htmx.process(body);
             }
+            if (body === detailBody) mountPickers();
             body.querySelector('h2, button, a, input, select, textarea')?.focus({ preventScroll: true });
         } catch (_) {
             body.innerHTML = loading('Нет связи с сервером. Попробуйте ещё раз.');

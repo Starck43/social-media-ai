@@ -98,3 +98,34 @@ async def test_skewed_queue_probes(drill, workspace):
             await db.rollback()
             # An idle check must not walk the entire tenant queue under either plan.
             assert all(max(counts) < SIZE for (_, offset), counts in scans.items() if offset == 0), scans
+
+
+async def test_queue_index_roundtrip(drill):
+    """Dropping and restoring the migration indexes must reproduce the ORM definitions."""
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    from migrations.versions import p22t97_queue_indexes as migration
+
+    def cycle(connection):
+        def indexes():
+            return dict(
+                connection.execute(
+                    text("SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 't12_drill'")
+                ).all()
+            )
+
+        before = indexes()
+        names = {name for name, *_ in migration.INDEXES}
+        assert names <= before.keys()
+        with Operations.context(MigrationContext.configure(connection)):
+            migration.downgrade()
+            assert indexes() == {name: sql for name, sql in before.items() if name not in names}
+            migration.upgrade()
+            assert indexes() == before
+
+    async with async_session_maker() as db:
+        await _check_target(db)
+        assert await db.scalar(text("SELECT pg_try_advisory_xact_lock(1370093)"))
+        await (await db.connection()).run_sync(cycle)
+        await db.rollback()

@@ -68,6 +68,7 @@ class DocumentApproval(Base, TenantScopedMixin, TimestampMixin):
             unique=True,
             postgresql_where=text("status = 'pending'"),
         ),
+        Index("ix_approval_due", "tenant_id", "expires_at", postgresql_where=text("status = 'pending'")),
         Index("ix_approval_inbox_expiry", "tenant_id", "approver_user_id", "status", "expires_at", "id"),
         {"schema": S},
     )

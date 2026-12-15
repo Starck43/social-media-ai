@@ -124,6 +124,8 @@ def on_version_apply(
         "0175",
         # Source lane lifetime adds no resources or permissions.
         "0176",
+        # Queue indexes do not change model permissions.
+        "p22t97_queue_indexes",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

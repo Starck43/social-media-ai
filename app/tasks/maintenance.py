@@ -4,7 +4,7 @@ import hashlib
 import json
 import logging
 
-from sqlalchemy import select, text
+from sqlalchemy import literal, select, text
 
 from app.core.config import settings
 from app.core.database import async_session_maker
@@ -176,21 +176,24 @@ async def _admit(tenant_id, legacy_id, expected, now, zone):
 
 
 def due_schedules(tenant_id, now):
-    # Unique (tenant_id, name) bounds valid work. Leave one slot for reporting
-    # definition drift without letting unknown names starve valid schedules.
-    return (
-        select(MaintenanceSchedule.legacy_id, MaintenanceSchedule.next_run_at)
-        .where(
-            MaintenanceSchedule.tenant_id == tenant_id,
-            MaintenanceSchedule.enabled.is_(True),
-            MaintenanceSchedule.next_run_at <= now,
-        )
-        .order_by(
-            MaintenanceSchedule.name.in_(sorted(SYSTEM_NAMES)).desc(),
-            MaintenanceSchedule.next_run_at,
-            MaintenanceSchedule.legacy_id,
-        )
-        .limit(len(SYSTEM_NAMES) + 1)
+    # Use the unique tenant/name lookup for valid work and stop at the first
+    # unknown due cursor. Only the bounded union needs priority sorting.
+    cursor = MaintenanceSchedule
+    due = select(cursor.legacy_id, cursor.next_run_at).where(
+        cursor.tenant_id == tenant_id, cursor.enabled.is_(True), cursor.next_run_at <= now
+    )
+    registered = cursor.name.in_(sorted(SYSTEM_NAMES))
+    drift = (
+        due.add_columns(literal(1).label("priority"))
+        .where(~registered)
+        .order_by(cursor.next_run_at, cursor.legacy_id)
+        .limit(literal(1, literal_execute=True))
+        .subquery()
+    )
+    known = due.add_columns(literal(0).label("priority")).where(registered)
+    batch = known.union_all(select(drift)).subquery()
+    return select(batch.c.legacy_id, batch.c.next_run_at).order_by(
+        batch.c.priority, batch.c.next_run_at, batch.c.legacy_id
     )
 
 

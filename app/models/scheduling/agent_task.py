@@ -148,6 +148,7 @@ class MaintenanceSchedule(Base, TenantScopedMixin):
 
     __tablename__ = "maintenance_schedules"
     __table_args__ = (
+        Index("ix_maintenance_due", "tenant_id", "next_run_at", "legacy_id", postgresql_where=text("enabled IS TRUE")),
         UniqueConstraint("tenant_id", "name", name="uq_maintenance_workspace_name"),
         {"schema": settings.DB_SCHEMA},
     )

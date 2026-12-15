@@ -94,6 +94,10 @@ async def test_late_commit_rechecked_once_and_receipt_preserved(drill, workspace
                 and cursor.last_run_at == NOW + MINUTE
                 and cursor.next_run_at == NOW + 3 * MINUTE
             )
+        from scripts.inspect_legacy_tasks import schedule_review
+
+        report = await schedule_review(tenant)
+        assert report["schedules"][0]["receipt"] == "done"
         await _move(tenant, task, rollback=True)
         from app.models import AgentTask
 

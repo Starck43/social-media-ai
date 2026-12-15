@@ -11,7 +11,7 @@ The application reads config from `app/core/config.py` (Pydantic `Settings`).
 
 | Scope | Storage | Purpose |
 |---|---|---|
-| VK application | env: `VK_APP_ID`, `VK_SERVICE_KEY`; shared `Platform.params` | App identity, L1 service access, OAuth endpoints and registered callback. Legacy inputs are described below. |
+| VK application | env: `VK_APP_ID`, `VK_SERVICE_KEY`, `PUBLIC_BASE_URL`; connector catalog | App identity, L1 service access, OAuth endpoints and registered callback. Legacy inputs are described below. |
 | Shared Telegram bot | env: `TELEGRAM_BOT_TOKEN` | Bot API transport; one bot may serve multiple workspaces. |
 | Legacy personal integrations | encrypted `user_credentials` | VK access/refresh tokens after migration 0124 and legacy Telegram vault sessions; user-scoped, not workspace-consented. Telegram rollout requires the grant-based path below. |
 | Personal-account reuse foundation (draft) | encrypted `personal_connector_authorizations` + `workspace_authorization_grants` | Single personal authorization, explicit independent consent in each workspace; Telegram-only bounded phone/code/2FA API/web journey, explicit source picker and default-OFF queued runtime. Recovery requires same subject and per-workspace reconsent. Temporary attempts live in `telegram_login_attempts`; minimal replay keys survive metadata retention. Code-first, not yet final-tested or rollout-approved. |
@@ -195,7 +195,7 @@ ADMIN_ENABLED=true
 VK_APP_ID=
 VK_SERVICE_KEY=             # VK "Сервисный ключ доступа" (L1)
 VK_CLIENT_ACCESS_KEY=       # compatibility credential; current VK ID exchange does not send it
-# OAuth callback is configured in shared Platform.params.redirect_uri, not an env overlay.
+# VK_REDIRECT_URI=  # Optional override for <PUBLIC_BASE_URL>/api/v1/social/callback
 
 # Telegram (Bot API)
 TELEGRAM_BOT_TOKEN=
@@ -273,7 +273,7 @@ LOG_LEVEL=INFO
 | `HOST` | `0.0.0.0` | Bind address |
 | `PORT` | `8000` | Bind port |
 | `SECRET_KEY` | *(required)* | Pydantic JWT signing key |
-| `PUBLIC_BASE_URL` | *(empty)* | Absolute public HTTP(S) base URL used in unsubscribe links. Greeting/campaign scheduling fails closed with `503` until configured; set the externally reachable host for each environment. |
+| `PUBLIC_BASE_URL` | *(empty)* | Absolute public HTTP(S) base URL used in unsubscribe links and VK OAuth callbacks. Greeting/campaign scheduling fails closed with `503` until configured; set the externally reachable host for each environment. |
 | `ALLOWED_ORIGINS` | `http://localhost:3000,http://localhost:8000,http://localhost:8501` | Compatibility setting; not read by the active CORS middleware |
 | `BACKEND_CORS_ORIGINS` | `["http://localhost:3000", "http://localhost:8000"]` | Active CORS allowlist; set as a JSON list in the environment |
 
@@ -448,7 +448,7 @@ or for provider-side rate limiting.
 | `VK_APP_ID` | `None` | VK application ID |
 | `VK_SERVICE_KEY` | `None` | VK service token (L1) — console "Сервисный ключ доступа" |
 | `VK_CLIENT_ACCESS_KEY` | `None` | Legacy client-secret resolver setting; current VK ID exchange does not send it. Retained for compatibility, not required by this implementation. |
-| `VK_REDIRECT_URI` | `http://localhost/api/v1/social/callback` | Legacy one-time migration 0120 input only; runtime callback is `Platform.params.redirect_uri`. |
+| `VK_REDIRECT_URI` | *(empty)* | Optional full callback URL. Takes precedence over `PUBLIC_BASE_URL`. See [VK OAuth](#vk-oauth-endpoint-trust-boundary). |
 | `TELEGRAM_BOT_TOKEN` | `None` | Telegram bot token |
 | `TELEGRAM_API_ID` | `None` | Telegram API ID (L2 MTProto) |
 | `TELEGRAM_ACCOUNT_RUNTIME_ENABLED` | `false` | Default-OFF queued personal collection; separate rollout approval required |
@@ -668,7 +668,7 @@ reviewed digest transport. See [notification contract and setup impact](../busin
 
 ## VK OAuth endpoint trust boundary
 
-`Platform.params` supplies the URLs; deployment policy `VK_OAUTH_ALLOWED_HOSTS`
+The connector catalog supplies the authorize and token URLs; deployment policy `VK_OAUTH_ALLOWED_HOSTS`
 (default `id.vk.ru`) is a comma-separated list of **exact hostnames** trusted
 to receive OAuth material. Authorize and token endpoints must use HTTPS on port
 443 and match the allowlist; redirects are not followed. A reviewed custom
@@ -677,7 +677,12 @@ may be refused after this security change until an operator configures them.
 Only allow hosts under the operator's control and review DNS/egress policy; this
 is not a DNS-pinning or compromised-host defense.
 
-The callback is still the shared catalog value, not an env overlay; it must be
+With `PUBLIC_BASE_URL=https://example.org`, register exactly
+`https://example.org/api/v1/social/callback` in VK ID. Leave `VK_REDIRECT_URI`
+unset unless the registered external URL differs. Both authorization and code
+exchange use the same deployment settings. If both values are blank, only
+development defaults to `http://localhost/api/v1/social/callback`. Other environments
+reject VK OAuth before sending a request. The callback must be
 HTTPS except exact localhost/loopback HTTP in `ENVIRONMENT=development`. The
 operator must verify that the configured callback exactly matches the provider's
 registered callback; local validation cannot query or prove that registration.
@@ -687,23 +692,9 @@ fenced and need reauthorization. Never enter tokens or secrets into hostnames.
 
 ## Shared platform configuration
 
-`Platform.params` is the only runtime source for VK/Telegram API configuration.
-An example VK record contains:
-
-```json
-{"api_base_url": "https://api.vk.com/method", "api_version": "5.199", "auth_type": "oauth"}
-```
-
-VK also stores `oauth_base_url`, `oauth_token_url` and `redirect_uri` in this JSON;
-OAuth authorize/exchange/refresh consume it, with no hard-coded token endpoint
-or callback override. Telegram uses `api_base_url` and `auth_type`. Manage the shared record through
-SQLAdmin under the existing platform action grants, not `/app/settings`.
-`base_url` remains public-link metadata, distinct from the API endpoint.
-`platform_type` is globally unique. Defaults are materialized on creation, not
-reapplied when reading a persisted record. Inactive, missing or malformed config
-blocks provider requests instead of falling back to a process-wide value.
-Deployment transport timeouts, application identity and credentials keep their
-existing settings/vault ownership; `params` must not contain new credentials.
+Migration 0165 removed `Platform.params`. The connector catalog in
+`app.integrations.catalog` owns VK and Telegram endpoints. The platform row
+controls availability. VK callback configuration is described above.
 
 ### Migration 0120 and rollback
 
@@ -726,14 +717,9 @@ when config and source identities still match the migration snapshot; otherwise
 it refuses destructive rollback and requires a reviewed export/reconciliation or
 backup restore. Empty-catalog rollback also requires a backup.
 
-`VK_OAUTH_BASE_URL` and `VK_REDIRECT_URI` are the only legacy **one-time
-migration inputs**: an existing VK row without those keys takes the registered
-callback and authorize base from them, and `oauth_token_url` follows the
-authorize base. Existing JSON wins. They do not override records or act as
-runtime fallbacks after migration; change the shared JSON to reconfigure an
-existing platform. A platform type with no catalog row is created from the
-application's bootstrap defaults, and downgrade removes the rows the migration
-created. No provider calls occur in migration.
+Migration 0120 used `VK_OAUTH_BASE_URL` and `VK_REDIRECT_URI` to fill missing
+legacy values. Existing JSON won during that migration. Only `VK_REDIRECT_URI`
+remains a runtime override after 0165.
 
 ## Credential-key rotation (reviewed maintenance only)
 

@@ -424,8 +424,8 @@
   },
   "PASSWORD_MIN_LENGTH": {
     "annotation": "<class 'int'>",
-    "default": 6,
-    "factory": false,
+    "default": "<required>",
+    "factory": true,
     "required": false
   },
   "PASSWORD_REQUIRE_LOWERCASE": {
@@ -718,7 +718,7 @@
   },
   "VK_REDIRECT_URI": {
     "annotation": "<class 'str'>",
-    "default": "http://localhost/api/v1/social/callback",
+    "default": "",
     "factory": false,
     "required": false
   },

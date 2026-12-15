@@ -42,7 +42,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity — **IN_PROGRESS** · Astra · Dot / command preflight 2026-12-15 23:57 MSK (`Sentinel_8012d9d0aba88191815c5c1bd9a400ac`) · `P0` · `C5`
 - [P22-T101](docs/tasks/p22-t101.md) Remove AgentTask storage and compatibility writers — **TODO** · unassigned · `P0` · `C5`
 - [P22-T105](docs/tasks/p22-t105.md) Operational private VK SEARCH cutover — **TODO** (gate: separate owner authorization; no working DB, activation or real transfer approved) · unassigned · `P0` · `C5`
-- [P22-T106](docs/tasks/p22-t106.md) VK OAuth callback configuration — **IN_PROGRESS** · [Codex](codex://threads/01a27aec-f210-7e63-a9f2-723a48bedc31) · P1
+- [P22-T106](docs/tasks/p22-t106.md) VK OAuth callback configuration — **READY** · [Codex](codex://threads/01a27aec-f210-7e63-a9f2-723a48bedc31) · P1
 
 
 ### Priority P1

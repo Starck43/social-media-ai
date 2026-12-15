@@ -479,7 +479,7 @@ Setup (one-time, deployment-wide app; per-user authorize):
 
 ```bash
 # App credentials are env config (one VK app per deployment):
-#   VK_APP_ID in deployment config; callback and OAuth URLs in shared Platform.params
+#   VK_APP_ID and PUBLIC_BASE_URL in deployment config
 #   VK_CLIENT_ACCESS_KEY is retained for compatibility, not sent by this exchange
 python -m cli.main credentials oauth vk --user <id> [--tenant owner]   # runs the flow
 ```
@@ -487,9 +487,8 @@ python -m cli.main credentials oauth vk --user <id> [--tenant owner]   # runs th
 `credentials oauth vk` builds the authorize URL, opens it in the browser, and
 waits (up to `--wait` seconds, default 180) for the callback to write the token
 to the **personal vault of `--user`**. The registered callback must match
-`Platform.params.redirect_uri`; `VK_REDIRECT_URI` is only a legacy migration
-input, not a runtime override. The bootstrap default is localhost for local
-development and must not be mistaken for a production callback.
+`<PUBLIC_BASE_URL>/api/v1/social/callback` or the explicit `VK_REDIRECT_URI`
+override. See [VK OAuth settings](../platform/CONFIGURATION.md#vk-oauth-endpoint-trust-boundary).
 
 The callback is reached through the browser without a bearer token. The app
 uses a random, single-use state and an encrypted server-side pending PKCE

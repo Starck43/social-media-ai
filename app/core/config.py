@@ -97,7 +97,7 @@ class Settings(BaseSettings):
     SOURCE_STALE_HOURS: int = Field(default=24, ge=1)
 
     # Password settings
-    PASSWORD_MIN_LENGTH: int = 6 if ENVIRONMENT == "development" else 8
+    PASSWORD_MIN_LENGTH: int = Field(default_factory=lambda data: 6 if data.get("ENVIRONMENT") == "development" else 8)
     PASSWORD_REQUIRE_UPPERCASE: bool = True
     PASSWORD_REQUIRE_LOWERCASE: bool = True
     PASSWORD_REQUIRE_NUMBERS: bool = True
@@ -177,7 +177,7 @@ class Settings(BaseSettings):
     VK_OAUTH_ALLOWED_HOSTS: str = "id.vk.ru"
     # Deployment-owned callback URI; provider constants live in app.integrations.catalog.
     VK_OAUTH_BASE_URL: str = "https://id.vk.ru"  # Legacy 0120 migration input only
-    VK_REDIRECT_URI: str = "http://localhost/api/v1/social/callback"
+    VK_REDIRECT_URI: str = ""  # Optional full override for the callback derived from PUBLIC_BASE_URL.
     VK_REQUEST_TIMEOUT: float = 30.0
 
     # Bitrix24 global application (P14-T05): the OAuth client secret never travels in

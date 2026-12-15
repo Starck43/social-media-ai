@@ -708,6 +708,17 @@ body[data-shell-section="tasks"][data-embedded="1"] .task-editor--panel {
     box-shadow: none;
 }
 
+body[data-shell-section="tasks"][data-embedded="1"]:has([data-vk-sandbox]) {
+    background: var(--color-bg);
+}
+
+body[data-shell-section="tasks"][data-embedded="1"] .task-editor--panel[data-vk-sandbox] {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
 body[data-shell-section="tasks"][data-embedded="1"] .task-editor--detail .task-editor--panel {
     padding: .25rem 0;
     border: 0;
@@ -784,8 +795,9 @@ dialog.task-editor-dialog.task-editor-dialog--centered {
     max-width: calc(100vw - 2rem);
     max-height: calc(100dvh - 2rem);
     margin: auto;
-    border: 0;
+    border: 1px solid var(--color-border);
     border-radius: 16px;
+    background: var(--color-bg);
     box-shadow: 0 24px 60px rgb(2 6 23 / .45);
     overflow: hidden;
 }
@@ -800,6 +812,11 @@ dialog.task-editor-dialog.task-editor-dialog--centered > iframe {
 
 dialog.task-editor-dialog.task-editor-dialog--centered > header {
     padding: 14px 24px;
+    background: var(--color-surface);
+}
+
+dialog.task-editor-dialog.task-editor-dialog--centered > .task-editor-dialog-loader {
+    background: var(--color-bg);
 }
 
 dialog.task-editor-dialog.task-editor-dialog--centered::backdrop {

@@ -181,12 +181,22 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
                 }""")
             assert abs(sandbox_geometry["cx"] - 640) < 2
             assert abs(sandbox_geometry["cy"] - 400) < 2
-            assert sandbox_geometry["border"] == "0px 0px 0px 0px"
+            assert sandbox_geometry["border"] == "1px 1px 1px 1px"
             assert sandbox_geometry["loaderOverFrame"] is True
             sandbox_release.set()
             sandbox_frame = page.frame_locator("[data-unified-editor-dialog] iframe")
             await sandbox_frame.locator("[data-vk-sandbox]").wait_for()
             await sandbox_loader.wait_for(state="hidden")
+            sandbox_panel_style = await sandbox_frame.locator("[data-vk-sandbox]").evaluate("""el => {
+                    const style = getComputedStyle(el);
+                    return {
+                        border: [style.borderTopWidth, style.borderRightWidth,
+                            style.borderBottomWidth, style.borderLeftWidth].join(" "),
+                        background: style.backgroundColor,
+                    };
+                }""")
+            assert sandbox_panel_style["border"] == "0px 0px 0px 0px"
+            assert sandbox_panel_style["background"] == "rgba(0, 0, 0, 0)"
             loaded_geometry = await sandbox_dialog.evaluate("""el => {
                     const rect = el.getBoundingClientRect();
                     const header = el.querySelector("header").getBoundingClientRect();

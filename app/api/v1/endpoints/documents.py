@@ -32,6 +32,17 @@ from app.services.knowledge.drafting import (
     drafting_service,
 )
 from app.services.knowledge.search import document_search_service
+from app.services.knowledge.task_entry import (
+    EntryRunOut,
+    EntryRunRequest,
+    EntrySourcesOut,
+    EntryTaskResultOut,
+    EntryUnlinkOut,
+    list_entry_sources,
+    read_entry_task_result,
+    run_entry_operation,
+    unlink_entry_task,
+)
 from app.services.knowledge.versions import RestoreRequest, RevisionDiff, RevisionOut, version_service
 from app.types import ActionType
 
@@ -211,6 +222,34 @@ async def decide_approval(
             document_id, approval_id, {"decision": decision, "comment": request.comment}, boundary=boundary
         )
     )
+
+
+@router.get("/entries/sources", response_model=EntrySourcesOut)
+async def get_entry_sources(boundary: Boundary = "cloud", q: str = Query("", max_length=200)):
+    return await invoke(list_entry_sources(boundary=boundary, query=q))
+
+
+@router.post("/entries/run", response_model=EntryRunOut)
+async def execute_entry_operation(request: EntryRunRequest):
+    return await invoke(run_entry_operation(request))
+
+
+@router.get(
+    "/entries/tasks/{task_id}",
+    response_model=EntryTaskResultOut,
+    dependencies=[Depends(require_model_perm("plannertask", ActionType.VIEW))],
+)
+async def get_entry_task_result(task_id: int = Path(gt=0), boundary: Boundary = "cloud"):
+    return await invoke(read_entry_task_result(task_id, boundary=boundary))
+
+
+@router.delete(
+    "/entries/tasks/{task_id}/link",
+    response_model=EntryUnlinkOut,
+    dependencies=[Depends(require_model_perm("plannertask", ActionType.UPDATE))],
+)
+async def delete_entry_task_link(task_id: int = Path(gt=0)):
+    return await invoke(unlink_entry_task(task_id))
 
 
 @router.get("/{document_id}", response_model=DocumentOut)

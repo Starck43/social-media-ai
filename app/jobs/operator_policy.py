@@ -141,7 +141,7 @@ async def available_operations(session, job) -> tuple[str, ...]:
         related(
             ActionAuditEvent,
             (ActionAuditEvent.job_id == job.id)
-            & (ActionAuditEvent.action == "scheduling.task_admit")
+            & (ActionAuditEvent.action.in_(("scheduling.task_admit", "scheduling.maintenance_admit")))
             & (ActionAuditEvent.actor_kind.in_(("scheduler", "service"))),
         ),
     ]

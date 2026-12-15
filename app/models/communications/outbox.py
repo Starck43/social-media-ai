@@ -16,6 +16,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -100,6 +101,8 @@ class OutboxTarget(Base, TenantScopedMixin, TimestampMixin):
             name="ck_outbox_claim_fence",
         ),
         CheckConstraint("delivery_started_at IS NULL OR attempts = 1", name="ck_outbox_delivery_started"),
+        Index("ix_outbox_dispatch", "tenant_id", "dispatch_after", postgresql_where=text("state = 'approved'")),
+        Index("ix_outbox_recover", "tenant_id", "claimed_at", postgresql_where=text("state = 'claimed'")),
         Index("ix_outbox_target_message", "tenant_id", "message_id", "state"),
         {"schema": S},
     )

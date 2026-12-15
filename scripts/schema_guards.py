@@ -36,6 +36,39 @@ from dataclasses import dataclass
 # Every ``{s}`` is the target schema, quoted once at render time. It appears
 # only in table references: NEW/OLD rows and keywords are never qualified.
 GUARD_FUNCTIONS: dict[str, str] = {
+    "block_maintenance_shadow": """BEGIN
+    PERFORM 1 FROM {s}.tenants WHERE id = NEW.tenant_id FOR KEY SHARE;
+    IF EXISTS (SELECT FROM {s}.maintenance_schedules WHERE tenant_id = NEW.tenant_id
+               AND name = NEW.name AND legacy_id IS NULL) THEN
+        RAISE EXCEPTION 'maintenance owns this name' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;""",
+    "check_maintenance_consent": """DECLARE previous record; BEGIN
+    PERFORM 1 FROM {s}.maintenance_schedules WHERE tenant_id = NEW.tenant_id
+        AND id = NEW.schedule_id AND name IN ('hourly-learn', 'weekly-reflect') FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'invalid maintenance consent scope' USING ERRCODE = '23514';
+    END IF;
+    SELECT id, payer_user_id, revoked INTO previous FROM {s}.maintenance_consents
+        WHERE tenant_id = NEW.tenant_id AND schedule_id = NEW.schedule_id ORDER BY id DESC LIMIT 1;
+    IF NEW.id <= 0 OR NEW.id <= previous.id OR
+        (NEW.revoked AND (previous.payer_user_id IS DISTINCT FROM NEW.payer_user_id OR previous.revoked)) THEN
+        RAISE EXCEPTION 'invalid maintenance consent order' USING ERRCODE = '23514';
+    END IF;
+    IF NOT NEW.revoked AND NOT EXISTS (
+        SELECT FROM {s}.personal_billing_accounts a JOIN {s}.users u ON u.id = a.user_id
+        JOIN {s}.tenant_users m ON m.user_id = a.user_id
+        WHERE a.user_id = NEW.payer_user_id AND a.is_active AND a.configured_at IS NOT NULL
+          AND u.is_active AND m.tenant_id = NEW.tenant_id AND m.is_active AND m.channel = 'web'
+    ) THEN
+        RAISE EXCEPTION 'maintenance payer unavailable' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;""",
+    "reject_maintenance_consents_mutation": """BEGIN
+    RAISE EXCEPTION 'Maintenance consents are immutable' USING ERRCODE = '55000';
+END;""",
     "preserve_source_lane": """BEGIN
     IF TG_OP = 'UPDATE' AND OLD.lane_private THEN
         IF (NEW.owner_task_id IS NOT NULL AND NEW.owner_task_id IS DISTINCT FROM OLD.owner_task_id)
@@ -682,6 +715,7 @@ class GuardTrigger:
 _IMMUTABLE_TABLES: tuple[tuple[str, str, str], ...] = (
     # (table, mutation exception kind, extra validator, or "")
     ("personal_llm_dispatches", "Personal dispatch attribution is immutable", "check_personal_llm_dispatch_account"),
+    ("maintenance_consents", "Maintenance consents are immutable", "check_maintenance_consent"),
     ("task_billing_payers", "Task payer consents are immutable", "check_task_billing_payer_consent"),
     ("personal_llm_bound_policies", "Bound policies are immutable", "check_personal_llm_bound_policy"),
     ("personal_llm_reservations", "Personal reservations are immutable", "check_personal_llm_reservation"),
@@ -730,6 +764,14 @@ def _immutable_guards() -> list[GuardTrigger]:
 
 
 GUARD_TRIGGERS: tuple[GuardTrigger, ...] = (
+    GuardTrigger(
+        "agent_tasks",
+        "maintenance_shadow_fence",
+        "block_maintenance_shadow",
+        ("INSERT", "UPDATE"),
+        columns=("tenant_id", "name"),
+        required_tables=("maintenance_schedules",),
+    ),
     GuardTrigger(
         "agent_tasks",
         "maintenance_legacy_fence",

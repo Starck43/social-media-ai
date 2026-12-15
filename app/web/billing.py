@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import JSONResponse, RedirectResponse
+from itsdangerous import BadData, URLSafeTimedSerializer
 
 from app.models.managers.personal_billing_manager import PersonalBillingError, PersonalBillingUnavailable
 from app.services.billing import (
@@ -150,3 +151,60 @@ async def consent_as_task_payer(request: Request, task_id: int, token: str = For
         },
         headers={"Cache-Control": "no-store"},
     )
+
+
+def _maintenance_signer():
+    from app.core.config import settings
+
+    return URLSafeTimedSerializer(settings.SECRET_KEY, salt="maintenance-self-consent-v1")
+
+
+async def maintenance_controls():
+    from app.services.billing.maintenance_payer import maintenance_reviews
+
+    controls = []
+    for review in await maintenance_reviews():
+        limit = Decimal(review["limit"]) if review["limit"] is not None else None
+        controls.append(
+            {
+                "id": review["schedule"],
+                "name": review["name"],
+                "revoke": review["revoke"],
+                "confirmation": _maintenance_signer().dumps(review),
+                "limit": format(limit.normalize(), "f") if limit else None,
+            }
+        )
+    return controls
+
+
+@router.post("/maintenance/{schedule_id}/{operation}")
+async def change_maintenance_consent(
+    request: Request,
+    schedule_id: int,
+    operation: str,
+    confirmation: str = Form(""),
+    token: str = Form("", alias="_csrf"),
+):
+    from fastapi.responses import HTMLResponse
+
+    from app.core.config import settings
+    from app.services.billing.maintenance_payer import set_maintenance_consent
+
+    if not _authenticated(request) or not ensure_csrf(request, token):
+        return HTMLResponse("Откройте настройки аккаунта заново.", status_code=403)
+    if not settings.PERSONAL_BILLING_ENABLED or operation not in ("grant", "revoke"):
+        return HTMLResponse("Действие недоступно.", status_code=404)
+    revoke = operation == "revoke"
+    try:
+        review = _maintenance_signer().loads(confirmation, max_age=600)
+        if not isinstance(review, dict):
+            raise PermissionError
+        await set_maintenance_consent(schedule_id, revoke=revoke, expected=review)
+    except (BadData, PermissionError):
+        return HTMLResponse(
+            'Согласие не изменено. <a href="/web/settings?tab=account#maintenance-payers">Проверьте условия заново</a>.',
+            status_code=409,
+            headers={"Cache-Control": "no-store"},
+        )
+    add_flash(request, "success", "Согласие отозвано" if revoke else "Согласие на оплату сохранено")
+    return RedirectResponse("/web/settings?tab=account#maintenance-payers", status_code=303)

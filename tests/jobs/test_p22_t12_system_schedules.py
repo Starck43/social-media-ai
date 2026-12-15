@@ -18,6 +18,7 @@ from app.tasks.cron import next_run_at
 from app.tasks.runner import tick_tenant
 from scripts.rehearse_task_fence import _check_target
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
+from tests.shared.maintenance_queues import approval, outbox, reminder
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -44,6 +45,26 @@ async def _seed(tenant, name="planner-events-daily", **changes):
         db.add(row)
         await db.flush()
         return row.id
+
+
+async def _seed_minute_queue(workspace, name, due):
+    tenant, user = workspace.tenants[0].id, workspace.user.id
+    async with async_session_maker() as db, db.begin():
+        if name == "document-approvals-expire":
+            await approval(db, tenant, user, due)
+        elif name == "planner-reminders-dispatch":
+            await reminder(db, tenant, user, due, "reminder")
+        elif name == "comms-outbox-dispatch":
+            from tests.jobs.test_p22_t03_execution_plan_db import _connection
+
+            connection, _ = await _connection(workspace)
+            await outbox(db, tenant, user, due, connection)
+
+
+async def _transferred(db, task):
+    from app.models.scheduling.agent_task import MaintenanceSchedule
+
+    return await db.scalar(select(MaintenanceSchedule).where(MaintenanceSchedule.legacy_id == task))
 
 
 async def _inspect(tenant, task):
@@ -94,7 +115,9 @@ async def test_handoff_serializes_bootstrap_stale_writer_replay_and_recovery(dri
             assert job.agent_task_id is None and job.job_type == "planner.events.daily" and job.payload == {}
             assert job.initiated_by_user_id is None and job.run_at == NOW
             event = (await db.scalars(select(ActionAuditEvent).where(ActionAuditEvent.job_id == job.id))).one()
-            assert event.resource_id == str(task) and event.actor_kind == "scheduler"
+            cursor = await _transferred(db, task)
+            assert event.resource_id == str(cursor.id) and event.actor_kind == "scheduler"
+            assert (event.action, event.resource_kind) == ("scheduling.maintenance_admit", "maintenance_schedule")
             assert (await db.get(AgentTask, other)).next_run_at == NOW
         assert (await _inspect(tenant, task))["next_run_at"] == expected.isoformat()
         assert (await tick_maintenance(tenant, expected, ZONE))["enqueued"] == 0
@@ -127,6 +150,7 @@ async def test_system_definition_preserves_paused_and_due_state(drill, workspace
             expected_due = (await db.get(AgentTask, original)).next_run_at
     tenant = workspace.tenants[0].id
     with workspace.scope():
+        await _seed_minute_queue(workspace, name, NOW)
         task = await _seed(tenant, name, is_active=False)
         await _move(tenant, task)
         assert (await tick_tenant(tenant, NOW, ZONE))["enqueued"] == 0
@@ -303,6 +327,7 @@ async def test_concurrent_writer_and_mapped_alias_prevent_switch(drill, workspac
 
 async def test_bootstrap_never_arms_source_jobs_even_after_restart(drill, workspace):
     from app.models.planner import Task
+    from app.models.scheduling.agent_task import MaintenanceSchedule
     from app.tasks.maintenance import SYSTEM_NAMES
 
     tenant = workspace.tenants[0].id
@@ -311,8 +336,12 @@ async def test_bootstrap_never_arms_source_jobs_even_after_restart(drill, worksp
         assert await ensure_default_tasks(tenant) == 0
         async with async_session_maker() as db:
             rows = (await db.scalars(select(AgentTask).where(AgentTask.tenant_id == tenant))).all()
-            assert {row.name for row in rows} == SYSTEM_NAMES
-            assert not any(row.job_type in ("collect", "analyze") for row in rows)
+            assert not rows
+            assert (
+                set(await db.scalars(select(MaintenanceSchedule.name).where(MaintenanceSchedule.tenant_id == tenant)))
+                == SYSTEM_NAMES
+            )
+            assert all(DEFAULT_TASKS[name][1] not in ("collect", "analyze") for name in SYSTEM_NAMES)
             assert not await db.scalar(select(Task.id).where(Task.tenant_id == tenant))
             assert not await db.scalar(select(Job.id).where(Job.tenant_id == tenant))
 
@@ -320,7 +349,6 @@ async def test_bootstrap_never_arms_source_jobs_even_after_restart(drill, worksp
 @pytest.mark.parametrize("name", ["hourly-collect", "daily-analyze"])
 async def test_park_source_default_preserves_history_and_never_recreates(drill, workspace, name):
     from app.models.planner import Task
-    from app.models.scheduling.agent_task import MaintenanceSchedule
     from scripts.transfer_system_schedule import park
 
     tenant = workspace.tenants[0].id
@@ -353,7 +381,7 @@ async def test_park_source_default_preserves_history_and_never_recreates(drill, 
             row = await db.get(AgentTask, task)
             assert not row.is_active and row.next_run_at == NOW
             assert not await db.scalar(select(Task.id).where(Task.tenant_id == tenant))
-            assert await db.get(MaintenanceSchedule, task) is None
+            assert await _transferred(db, task) is None
             receipt = (await db.scalars(select(Job).where(Job.tenant_id == tenant))).one()
             assert receipt.agent_task_id == task and receipt.result == {"synthetic": True}
 
@@ -541,7 +569,6 @@ async def test_staged_content_blocks_analysis_park_even_after_review(drill, work
 
 
 async def test_review_distinguishes_unseen_admitted_and_drifted_cursor(drill, workspace):
-    from app.models.scheduling.agent_task import MaintenanceSchedule
     from app.tasks.cron import resolve_tz
     from app.tasks.maintenance import tick_maintenance
     from scripts.inspect_legacy_tasks import schedule_review
@@ -558,12 +585,12 @@ async def test_review_distinguishes_unseen_admitted_and_drifted_cursor(drill, wo
         assert (await tick_maintenance(tenant, NOW, resolve_tz(workspace.tenants[0])))["enqueued"] == 1
         assert await evidence() == "pending"
         async with async_session_maker() as db, db.begin():
-            cursor = await db.get(MaintenanceSchedule, task)
+            cursor = await _transferred(db, task)
             expected = cursor.next_run_at
             cursor.next_run_at += timedelta(minutes=1)
         assert await evidence() == "occurrence_mismatch"
         async with async_session_maker() as db, db.begin():
-            cursor = await db.get(MaintenanceSchedule, task)
+            cursor = await _transferred(db, task)
             cursor.next_run_at = expected
             cursor.last_run_at = None
         assert await evidence() == "receipt_mismatch"
@@ -572,7 +599,6 @@ async def test_review_distinguishes_unseen_admitted_and_drifted_cursor(drill, wo
 @pytest.mark.parametrize("name", ["weekly-reflect", "hourly-learn"])
 async def test_memory_catalog_requires_current_scheduler_receipt(drill, workspace, monkeypatch, name):
     from app.core.personal_catalog_context import current_catalog_owner_id
-    from app.models.scheduling.agent_task import MaintenanceSchedule
     from app.services.ai.catalog_execution import run_with_job_catalog
     from app.tasks.maintenance import tick_maintenance
 
@@ -588,7 +614,7 @@ async def test_memory_catalog_requires_current_scheduler_receipt(drill, workspac
         await _move(tenant, task)
         assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 1
         async with async_session_maker() as db:
-            job_id = (await db.get(MaintenanceSchedule, task)).last_job_id
+            job_id = (await _transferred(db, task)).last_job_id
         job = await JobManager().claim_job(job_id, now=NOW)
         assert job.agent_task_id is None and job.initiated_by_user_id is None
         skipped = {"status": "skipped", "reason": "task_payer_unavailable"}
@@ -599,7 +625,7 @@ async def test_memory_catalog_requires_current_scheduler_receipt(drill, workspac
             assert await run_with_job_catalog(job, handler, {}) == skipped
         assert await run_with_job_catalog(job, handler, {}) == "ran"
         async with async_session_maker() as db, db.begin():
-            cursor = await db.get(MaintenanceSchedule, task)
+            cursor = await _transferred(db, task)
             cursor.last_job_id = None
         assert await run_with_job_catalog(job, handler, {"agent_task_id": task}) == skipped
         assert calls == [workspace.user.id]
@@ -608,19 +634,19 @@ async def test_memory_catalog_requires_current_scheduler_receipt(drill, workspac
 async def test_empty_polls_expire_but_latest_receipt_protects_next_tick(drill, workspace):
     from app.jobs.claim_outcomes import JobClaim
     from app.jobs.lifecycle import cleanup_terminal_job_history
-    from app.models.scheduling.agent_task import MaintenanceSchedule
     from app.tasks.maintenance import tick_maintenance
 
     tenant = workspace.tenants[0].id
     with workspace.scope():
         task = await _seed(tenant, "document-approvals-expire")
         await _move(tenant, task)
+        await _seed_minute_queue(workspace, "document-approvals-expire", NOW)
         ids = []
         for minute, expired in enumerate((0, 1, 0)):
             now = NOW + timedelta(minutes=minute)
             assert (await tick_maintenance(tenant, now, ZONE))["enqueued"] == 1
             async with async_session_maker() as db:
-                ids.append((await db.get(MaintenanceSchedule, task)).last_job_id)
+                ids.append((await _transferred(db, task)).last_job_id)
             manager = JobManager()
             job = await manager.claim_job(ids[-1], now=now)
             await manager.mark_done(job.id, {"expired": expired}, claim=JobClaim.capture(job))
@@ -649,13 +675,14 @@ async def test_new_defaults_have_one_maintenance_owner_under_concurrent_startup(
             cursors = (
                 await db.scalars(select(MaintenanceSchedule).where(MaintenanceSchedule.tenant_id == tenant))
             ).all()
-            assert len(aliases) == len(cursors) == len(SYSTEM_NAMES)
-            assert all(not a.is_active and a.next_run_at is None for a in aliases)
-            assert {(a.id, a.name) for a in aliases} == {(c.legacy_id, c.name) for c in cursors}
+            assert not aliases and len(cursors) == len(SYSTEM_NAMES)
+            assert all(c.id and c.legacy_id is None for c in cursors)
             assert {c.name for c in cursors} == SYSTEM_NAMES
             assert all(c.enabled and c.definition_hash == definition_hash(c.name) for c in cursors)
             due = max(c.next_run_at for c in cursors)
         assert (await tick_tenant(tenant, due, ZONE))["enqueued"] == 0
+        for name in SYSTEM_NAMES:
+            await _seed_minute_queue(workspace, name, due)
         assert (await tick_maintenance(tenant, due, ZONE))["enqueued"] == len(SYSTEM_NAMES)
         assert (await tick_maintenance(tenant, due, ZONE))["enqueued"] == 0
         assert await ensure_default_tasks(tenant) == 0
@@ -665,19 +692,19 @@ async def test_poll_audit_expires_only_after_plan_window_and_job_retirement(dril
     from app.jobs.claim_outcomes import JobClaim
     from app.jobs.lifecycle import cleanup_terminal_job_history
     from app.models import Tenant
-    from app.models.scheduling.agent_task import MaintenanceSchedule
     from app.tasks.maintenance import tick_maintenance
 
     tenant = workspace.tenants[0]
     with workspace.scope():
         task = await _seed(tenant.id, "document-approvals-expire")
         await _move(tenant.id, task)
+        await _seed_minute_queue(workspace, "document-approvals-expire", NOW)
         ids = []
         for minute in range(2):
             now = NOW + timedelta(minutes=minute)
             assert (await tick_maintenance(tenant.id, now, ZONE))["enqueued"] == 1
             async with async_session_maker() as db:
-                ids.append((await db.get(MaintenanceSchedule, task)).last_job_id)
+                ids.append((await _transferred(db, task)).last_job_id)
             manager = JobManager()
             job = await manager.claim_job(ids[-1], now=now)
             await manager.mark_done(job.id, {"expired": 0}, claim=JobClaim.capture(job))
@@ -702,7 +729,6 @@ async def test_poll_audit_expires_only_after_plan_window_and_job_retirement(dril
 
 
 async def test_receipt_must_match_the_admitted_job_creation_time(drill, workspace):
-    from app.models.scheduling.agent_task import MaintenanceSchedule
     from app.tasks.maintenance import previous_job, tick_maintenance
 
     tenant = workspace.tenants[0].id
@@ -711,7 +737,7 @@ async def test_receipt_must_match_the_admitted_job_creation_time(drill, workspac
         await _move(tenant, task)
         assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 1
         async with async_session_maker() as db, db.begin():
-            cursor = await db.get(MaintenanceSchedule, task)
+            cursor = await _transferred(db, task)
             job = await previous_job(db, cursor)
             assert job is not None
             job.created_at -= timedelta(seconds=1)
@@ -783,8 +809,7 @@ async def test_source_owner_stays_in_workspace_and_supports_normal_lane_changes(
 @pytest.mark.parametrize("damage", ["job", "time", "duplicate", "payload"])
 async def test_incomplete_maintenance_receipt_blocks_new_tick_and_rollback(drill, workspace, monkeypatch, damage):
     from app.jobs.claim_outcomes import JobClaim
-    from app.models.scheduling.agent_task import MaintenanceSchedule
-    from app.tasks.maintenance import memory_schedule_id, tick_maintenance
+    from app.tasks.maintenance import memory_payer_id, tick_maintenance
     from scripts.inspect_legacy_tasks import schedule_review
 
     tenant = workspace.tenants[0].id
@@ -802,7 +827,7 @@ async def test_incomplete_maintenance_receipt_blocks_new_tick_and_rollback(drill
             monkeypatch.setattr(manager, "record_success", duplicate)
         assert (await tick_maintenance(tenant, NOW, ZONE))["enqueued"] == 1
         async with async_session_maker() as db, db.begin():
-            cursor = await db.get(MaintenanceSchedule, task)
+            cursor = await _transferred(db, task)
             due, job_id = cursor.next_run_at, cursor.last_job_id
             if damage == "job":
                 cursor.last_job_id = None
@@ -811,7 +836,7 @@ async def test_incomplete_maintenance_receipt_blocks_new_tick_and_rollback(drill
             elif damage == "payload":
                 (await db.get(Job, job_id)).payload = {"unexpected": True}
         claimed = await JobManager().claim_job(job_id, now=NOW)
-        payer_key = await memory_schedule_id(claimed)
+        payer_key = await memory_payer_id(claimed)
         await JobManager().mark_done(job_id, {}, claim=JobClaim.capture(claimed))
         review = (await schedule_review(tenant))["schedules"][0]
         attempt = await tick_maintenance(tenant, due, ZONE)
@@ -821,7 +846,7 @@ async def test_incomplete_maintenance_receipt_blocks_new_tick_and_rollback(drill
         with pytest.raises(ValueError, match="schedule busy"):
             await _move(tenant, task, rollback=True)
         async with async_session_maker() as db:
-            assert (await db.get(MaintenanceSchedule, task)).next_run_at == due
+            assert (await _transferred(db, task)).next_run_at == due
             assert not (await db.get(AgentTask, task)).is_active
             assert (await db.scalars(select(Job.id).filter_by(tenant_id=tenant))).one() == job_id
 

@@ -1,8 +1,8 @@
 """Synthetic queue inputs for private scheduler drills."""
 
+import hashlib
 from datetime import timedelta
 
-from app.core.database import async_session_maker
 from app.models import (
     Contact,
     DocumentApproval,
@@ -18,7 +18,7 @@ from app.types import NotificationType
 
 
 async def approval(db, tenant, user, due):
-    digest = "sha256:" + "d" * 64
+    digest = "sha256:" + hashlib.sha256(b"Test").hexdigest()
     doc = KnowledgeDocument(
         tenant_id=tenant,
         title="Test",
@@ -156,17 +156,3 @@ async def outbox(db, tenant, user, due, connection, *, stale=False):
             claimed_at=due - timedelta(minutes=5) if stale else None,
         )
     )
-
-
-async def seed_minute_queue(workspace, name, due):
-    tenant, user = workspace.tenants[0].id, workspace.user.id
-    async with async_session_maker() as db, db.begin():
-        if name == "document-approvals-expire":
-            await approval(db, tenant, user, due)
-        elif name == "planner-reminders-dispatch":
-            await reminder(db, tenant, user, due, "reminder")
-        elif name == "comms-outbox-dispatch":
-            from tests.jobs.test_p22_t03_execution_plan_db import _connection
-
-            connection, _ = await _connection(workspace)
-            await outbox(db, tenant, user, due, connection)

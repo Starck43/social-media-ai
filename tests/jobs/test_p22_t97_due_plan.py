@@ -103,8 +103,15 @@ async def test_due_discovery_plans():
         assert await db.scalar(text("SELECT pg_try_advisory_xact_lock(1370093)"))
         assert not await db.scalar(text("SELECT count(*) FROM t12_drill.maintenance_schedules"))
         await db.execute(text("""
-                INSERT INTO t12_drill.tenants (id, name, slug)
-                SELECT id, 'T97', 't97-' || id FROM generate_series(10001, 12048) AS id
+                WITH holder AS (
+                    INSERT INTO t12_drill.users (username, email, hashed_password, is_active, role_id)
+                    VALUES ('t97-due-holder', 't97-due-holder@example.invalid', 'synthetic', true,
+                            (SELECT id FROM t12_drill.roles WHERE codename = 'user'))
+                    RETURNING id
+                )
+                INSERT INTO t12_drill.tenants (id, name, slug, plan_holder_user_id)
+                SELECT t.id, 'T97', 't97-' || t.id, holder.id
+                FROM generate_series(10001, 12048) AS t(id) CROSS JOIN holder
                 """))
         await db.execute(
             text("""

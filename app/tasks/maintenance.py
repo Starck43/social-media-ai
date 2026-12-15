@@ -176,30 +176,30 @@ async def _admit(tenant_id, legacy_id, expected, now, zone):
 
 
 def due_schedules(tenant_id, now):
-    # In a valid tenant the unique (tenant_id, name) key bounds the entire
-    # set. Only a full window can hide registered work behind unknown names.
+    # One extra slot reports the earliest unknown definition without letting
+    # drift hide valid schedules. Normally every due name is registered.
     cursor = MaintenanceSchedule
-    due = select(cursor.legacy_id, cursor.next_run_at, cursor.name).where(
+    names = sorted(SYSTEM_NAMES)
+    due = select(cursor.legacy_id, cursor.next_run_at).where(
         cursor.tenant_id == tenant_id, cursor.enabled.is_(True), cursor.next_run_at <= now
     )
-    names = sorted(SYSTEM_NAMES)
-    window = (
-        due.order_by(cursor.next_run_at, cursor.legacy_id).limit(literal(len(names) + 1, literal_execute=True)).cte()
-    )
-    overflow = select(1).select_from(window).offset(len(names)).exists()
-    known = select(window).where(window.c.name.in_(names), ~overflow)
     drift = (
-        select(window)
-        .where(window.c.name.not_in(names))
-        .order_by(window.c.next_run_at, window.c.legacy_id)
-        .limit(1)
-        .subquery()
+        due.where(cursor.name.not_in(names))
+        .order_by(cursor.next_run_at, cursor.legacy_id)
+        .limit(literal(1, literal_execute=True))
+        .cte()
     )
-    # Point lookups avoid an unbounded generic IN scan on a skewed tenant.
-    fallback = [due.where(overflow, cursor.name == name) for name in names]
-    batch = union_all(known, *fallback, select(drift)).subquery()
+    has_drift = select(drift).exists()
+    # Only pay for individual unique lookups in a workspace with drift.
+    # A generic IN plan alone can scan the entire tenant in that case.
+    lookups = union_all(*(due.where(cursor.name == name) for name in names)).subquery()
+    batch = union_all(
+        due.add_columns(literal(0).label("priority")).where(~has_drift),
+        select(lookups, literal(0)).where(has_drift),
+        select(drift, literal(1)),
+    ).subquery()
     return select(batch.c.legacy_id, batch.c.next_run_at).order_by(
-        batch.c.name.in_(names).desc(), batch.c.next_run_at, batch.c.legacy_id
+        batch.c.priority, batch.c.next_run_at, batch.c.legacy_id
     )
 
 

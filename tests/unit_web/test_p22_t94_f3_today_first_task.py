@@ -28,7 +28,7 @@ BOTH = frozenset({VIEW, CREATE})
 
 @pytest.fixture
 def home(monkeypatch):
-    user = NS(id=7, is_active=True, username="synthetic", role=None)
+    user = NS(id=7, is_active=True, username="synthetic", role=None, has_admin_access=lambda: False)
     member = NS(tenant_id=11, user_id=7, channel="web", is_active=True, is_owner=False, role=NS(codename="analyst"))
     state = NS(grants=BOTH, role="analyst", tenant=11, actor=user, bypass=False, visible=False, reads=[])
     app = FastAPI()

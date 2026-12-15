@@ -58,6 +58,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 - [P22-T92](docs/tasks/p22-t92.md) Documents, Files and Knowledge task entry points — **IN_PROGRESS** (after T86, T91) · @Starck43 · remote-lane-p22-t93-t92 · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
 - [P22-T93](docs/tasks/p22-t93.md) Authorized work and calendar sources for task types — **IN_PROGRESS** (after T86) · @Starck43 · remote-lane-p22-t93-t92 · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
+- [P22-T94-F6](docs/tasks/p22-t94-f6.md) Discuss saved scenarios from their cards — **IN_PROGRESS** · Astra · Dot / parallel follow-up (`Sentinel_0188c1c2f9dc81918a47b0f614eb0f09`) · `P2` · `C4`
 
 Registered tooling follow-ups (not phase work; repo-level hygiene):
 
@@ -184,7 +185,7 @@ P12-T12 residual slices, P2-T09 production verification) are not duplicated here
 - **P22-T86**: reconcile the two pre-existing operation-manifest parity failures at the next T07 parity change · [audit](docs/audit/p22/p22-t86.md).
 - **P22-T95**: post-PR-#644 wiring of the image-draft seams into `task_run_worker.py`/`app/agent/toolset/`/`task_results.py`, and live provider activation / real workspace upload / publication approval flows, remain fail-closed until separately authorized · [audit](docs/audit/p22/p22-t95.md).
 
-- **P22-T94**: `P22-T94-F2`–`F6` remain open (persisted Cases comparison and approvals, Today, Analytics, Digests and Scenarios) · [follow-ups](docs/archive/tasks/p22-t94.md#registered-follow-ups) · [F1 accepted](docs/audit/p22/p22-t94-f1.md)
+- **P22-T94**: `P22-T94-F2`–`F5` remain open (persisted Cases comparison and approvals, Today, Analytics and Digests) · [follow-ups](docs/archive/tasks/p22-t94.md#registered-follow-ups) · [F1 accepted](docs/audit/p22/p22-t94-f1.md)
 
 - **P22-T82** owner-local billing operator-signal smoke after removal of the Jobs fallback remains unrun; scoped billing tests passed · [audit](docs/audit/p22/p22-t82.md#limitations)
 - **P2-T16** subscription lifecycle not delivered (sandbox checkout, verified

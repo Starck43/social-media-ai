@@ -40,7 +40,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P22-T97](docs/tasks/p22-t97.md) Independent maintenance identity and bounded dispatch — **IN_PROGRESS** · [Codex](codex://threads/01a27aec-f210-7e63-a9f2-723a48bedc31) · `P0` · `C5`
 - [P22-T98](docs/tasks/p22-t98.md) Subscription schedules and signed morning briefs — **TODO** · unassigned · `P0` · `C5`
 - [P22-T99](docs/tasks/p22-t99.md) Native effects, launch and action history — **TODO** · unassigned · `P0` · `C5`
-- [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity — **TODO** · unassigned · `P0` · `C5`
+- [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity — **IN_PROGRESS** · Astra · Dot / command preflight 2026-12-15 23:57 MSK (`Sentinel_8012d9d0aba88191815c5c1bd9a400ac`) · `P0` · `C5`
 - [P22-T101](docs/tasks/p22-t101.md) Remove AgentTask storage and compatibility writers — **TODO** · unassigned · `P0` · `C5`
 
 

@@ -18,11 +18,18 @@
         content.setAttribute('aria-busy', 'true');
         content.replaceChildren();
         try {
-            const response = await fetch(url, {
-                method: body ? 'POST' : 'GET', body, credentials: 'same-origin', mode: 'same-origin',
-                headers: {'X-Source-Connect': platform}, cache: 'no-store',
+            const options = {
+                credentials: 'same-origin', mode: 'same-origin', cache: 'no-store',
+                headers: {'X-Source-Connect': platform},
                 signal: AbortSignal.any([request.signal, AbortSignal.timeout(45000)]),
+            };
+            // Only Telegram returns an attempt-specific URL. Other saves point
+            // back to Settings, so request the original card again explicitly.
+            let response = await fetch(url, {
+                ...options, method: body ? 'POST' : 'GET', body,
+                redirect: body && platform !== 'telegram' ? 'manual' : 'follow',
             });
+            if (response.type === 'opaqueredirect') response = await fetch(endpoint, options);
             const fragment = new DOMParser().parseFromString(await response.text(), 'text/html');
             if (request !== pending || !dialog.open) return;
             // Only mount a server-rendered step for this service. A sign-in page
@@ -47,6 +54,8 @@
     }
 
     dialog.addEventListener('app:shell-dialog-open', () => {
+        pending?.abort();
+        pending = null;
         platform = dialog.shellLauncher.dataset.sourceConnect;
         const service = [...document.querySelectorAll('.source-services [data-source-connect]')]
             .find(button => button.dataset.sourceConnect === platform);
@@ -54,6 +63,7 @@
         load();
     });
     dialog.addEventListener('close', () => {
+        if (dialog.open) return;
         pending?.abort();
         pending = null;
         content.replaceChildren();
@@ -72,7 +82,7 @@
     });
     dialog.addEventListener('click', event => {
         if (event.target.closest('[data-connect-refresh]')) load();
-        if (event.target.closest('[data-connect-external]')) returning.hidden = false;
+        if (event.target.closest('a[data-connect-external]')) returning.hidden = false;
         const status = event.target.closest('a[href^="/web/settings/telegram-accounts/workspace/login/"]');
         if (status) {
             event.preventDefault();

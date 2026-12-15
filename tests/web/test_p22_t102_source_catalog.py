@@ -227,6 +227,14 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             await expect(email.get_by_text("Проверьте поля формы.", exact=False)).to_be_visible()
             await expect(email.locator("[data-workspace-connection]")).to_have_count(0)
             assert mail_redirects == [303]
+            await mailru.locator("summary").click()
+            await mail_form.locator('input[name="account_login"]').fill("valid@example.invalid")
+            await mail_form.locator('input[name="app_password"]').fill("synthetic-test-only")
+            await mail_form.get_by_role("button", name="Сохранить подключение").click()
+            await expect(email.locator("[data-workspace-connection]")).to_contain_text("valid@example.invalid")
+            await expect(email.locator(".sources-dialog-flash--success")).to_contain_text("Доступ ещё не проверен")
+            assert mail_redirects == [303, 303]
+            assert "synthetic-test-only" not in await content.inner_html()
             await expect(page).to_have_url(catalog_url)
             await page.keyboard.press("Escape")
             await expect(dialog).to_be_hidden()

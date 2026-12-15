@@ -75,10 +75,6 @@
         {% endif %}
         {% if limited|default(false) %}<p class="ui-muted text-sm">Показана только часть доступных ресурсов. Проверьте подключения в настройках.</p>{% endif %}
         <p hidden data-source-empty>Ничего не найдено. Измените запрос или фильтр.</p>
-        <div class="source-tools text-sm">
-            {% if perms and perms.can('plannertask', 'view') %}<a class="underline" href="/web/tasks/discovery/sandbox">Песочница поиска VK</a>{% endif %}
-            {% if perms and perms.can('agentscenario', 'view') %}<a class="underline" href="/web/scenarios">Сценарии</a>{% endif %}
-        </div>
     </div>
     <aside id="sources-connect-panel" class="sources-connect-panel" data-sources-connect-panel aria-labelledby="sources-connect-title">
         <div class="sources-panel-heading">

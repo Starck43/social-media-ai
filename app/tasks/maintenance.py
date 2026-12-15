@@ -16,6 +16,7 @@ from app.models.managers.job_manager import JobManager
 from app.models.scheduling.agent_task import MaintenanceSchedule
 from app.tasks.bootstrap import DEFAULT_TASKS
 from app.tasks.cron import next_run_at
+from app.tasks.maintenance_due import has_due_work
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +152,11 @@ async def _admit(tenant_id, legacy_id, expected, now, zone):
             if not settled(previous):
                 raise ValueError("maintenance outcome requires reconciliation")
         next_fire = next_run_at(cron, zone, after=now)
+        if not await has_due_work(db, kind, tenant_id, now):
+            # No admission or receipt. The next poll includes every overdue row,
+            # even when its writer committed after this transaction's probe.
+            schedule.next_run_at = next_fire
+            return False
         job = await JobManager().enqueue(
             job_type=kind, payload=dict(payload), tenant_id=tenant_id, run_at=now, session=db
         )

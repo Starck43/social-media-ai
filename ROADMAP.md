@@ -58,7 +58,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 - [P22-T92](docs/tasks/p22-t92.md) Documents, Files and Knowledge task entry points — **IN_PROGRESS** (after T86, T91) · @Starck43 · remote-lane-p22-t93-t92 · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
 - [P22-T93](docs/tasks/p22-t93.md) Authorized work and calendar sources for task types — **IN_PROGRESS** (after T86) · @Starck43 · remote-lane-p22-t93-t92 · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
-- [P22-T103](docs/tasks/p22-t103.md) Source detail overview and shared editor controls — **READY** · [Codex](codex://threads/01a27aec-f210-7e63-a9f2-723a48bedc31) · `P2` · `C3`
+- [P22-T103](docs/tasks/p22-t103.md) Source detail overview and shared editor controls — **BLOCKED** (independent review unavailable, tested candidate 4ebe2998 retained) · [Codex](codex://threads/01a27aec-f210-7e63-a9f2-723a48bedc31) · `P2` · `C3`
 
 Registered tooling follow-ups (not phase work; repo-level hygiene):
 

@@ -8,8 +8,10 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query, Request
 
+from app.services.knowledge.task_entry import run_entry_operation, source_availability
 from app.services.knowledge.workspace import document_rows
-from app.web.deps import render
+from app.types import ActionType
+from app.web.deps import ensure_csrf, perms_can, render
 
 router = APIRouter()
 
@@ -22,6 +24,81 @@ async def documents_page(request: Request, boundary: str = Query("cloud", patter
         "web/documents.html",
         evidence_rows=await document_rows(boundary),
         boundary=boundary,
+        source_types=source_availability(boundary),
+        can_create_task=perms_can(request, "plannertask", ActionType.CREATE),
+        entry_result=None,
+        entry_error=None,
+    )
+
+
+@router.post("/documents/entry-run")
+async def documents_entry_run(request: Request):
+    """Run the P22-T92 baseline operation on selected authorized document versions."""
+    from fastapi import HTTPException
+
+    from app.services.knowledge.documents import DocumentConflict, DocumentUnavailable
+
+    form = await request.form()
+    if not ensure_csrf(request, str(form.get("_csrf", ""))):
+        raise HTTPException(403, "Некорректный CSRF-токен")
+    boundary = _boundary(str(form.get("boundary", "cloud")))
+    operation = str(form.get("operation", "convert_to_text")).strip()
+    source_format = str(form.get("source_format", "markdown")).strip()
+    create_task = str(form.get("create_task", "")).strip() in {"1", "true", "on", "yes"}
+    task_title = str(form.get("task_title", "")).strip() or None
+    raw_items = [str(v).strip() for v in form.getlist("document_ref") if str(v).strip()]
+
+    inputs = []
+    for raw in raw_items:
+        parts = raw.split(":", 1)
+        if not parts[0].isascii() or not parts[0].isdecimal() or parts[0].startswith("0"):
+            raise HTTPException(422, "Некорректный идентификатор документа")
+        item = {"kind": "document_version", "resource_id": int(parts[0]), "format": source_format}
+        if len(parts) == 2 and parts[1]:
+            if not parts[1].isascii() or not parts[1].isdecimal() or parts[1].startswith("0"):
+                raise HTTPException(422, "Некорректный идентификатор версии")
+            item["revision_id"] = int(parts[1])
+        inputs.append(item)
+
+    entry_result = None
+    entry_error = None
+    status_code = 200
+    try:
+        entry_result = await run_entry_operation(
+            {
+                "operation": operation,
+                "boundary": boundary,
+                "inputs": inputs,
+                "create_task": create_task,
+                "task_title": task_title,
+            }
+        )
+    except PermissionError:
+        entry_error = "Недостаточно прав для выбранной операции или создания задачи."
+        status_code = 403
+    except DocumentUnavailable:
+        entry_error = "Выбранная версия документа недоступна или права были отозваны."
+        status_code = 404
+    except DocumentConflict:
+        entry_error = "Версия документа изменилась; обновите страницу."
+        status_code = 409
+    except ValueError:
+        entry_error = (
+            "Неподдерживаемая операция, формат или набор версий "
+            "(преобразование принимает 1 Markdown без HTML; сравнение — 2; объединение — от 2 до 8)."
+        )
+        status_code = 422
+
+    return render(
+        request,
+        "web/documents.html",
+        status_code=status_code,
+        evidence_rows=await document_rows(boundary),
+        boundary=boundary,
+        source_types=source_availability(boundary),
+        can_create_task=perms_can(request, "plannertask", ActionType.CREATE),
+        entry_result=entry_result,
+        entry_error=entry_error,
     )
 
 

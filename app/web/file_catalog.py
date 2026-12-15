@@ -9,7 +9,10 @@ from app.core.config import settings
 from app.models.managers.file_catalog_manager import CatalogInputError, FileCatalogManager
 from app.models.managers.workspace_connection_manager import ConnectionDenied
 from app.services.file_workspace.catalog_scan import catalog_scan_status
-from app.web.deps import render
+from app.services.knowledge.documents import DocumentUnavailable
+from app.services.knowledge.task_entry import run_entry_operation
+from app.types import ActionType
+from app.web.deps import ensure_csrf, perms_can, render
 
 router = APIRouter(prefix="/knowledge/files")
 catalog = FileCatalogManager()
@@ -143,6 +146,11 @@ async def file_catalog_detail(
         raise _unavailable() from None
     except DBAPIError:
         raise HTTPException(503, "Каталог временно недоступен") from None
+    can_task_entry = (
+        item["kind"] == "file"
+        and item.get("lifecycle_state", "present") == "present"
+        and perms_can(request, "plannertask", ActionType.CREATE)
+    )
     return _render_catalog(
         request,
         "web/file_catalog_detail.html",
@@ -151,4 +159,77 @@ async def file_catalog_detail(
         workspace_actions=settings.FILE_WORKSPACE_ACTIONS_ENABLED
         and item["kind"] == "file"
         and item.get("lifecycle_state", "present") == "present",
+        can_task_entry=can_task_entry,
+        entry_result=None,
+        entry_error=None,
     )
+
+
+@router.post("/{object_id}/task-entry")
+async def file_catalog_task_entry(
+    request: Request,
+    object_id: int,
+    connection_id: int = Query(..., ge=1, le=2_147_483_647),
+):
+    """Create a metadata-only canonical task bound to one present cloud file catalog entry."""
+    args = _actor(request)
+    form = await request.form()
+    if not ensure_csrf(request, str(form.get("_csrf", ""))):
+        raise HTTPException(403, "Некорректный CSRF-токен")
+    try:
+        item = await catalog.detail(**args, connection_id=connection_id, object_id=object_id)
+    except ConnectionDenied:
+        raise _unavailable() from None
+    except DBAPIError:
+        raise HTTPException(503, "Каталог временно недоступен") from None
+
+    task_title = str(form.get("task_title", "")).strip() or None
+    entry_result = None
+    entry_error = None
+    status_code = 200
+    try:
+        entry_result = await run_entry_operation(
+            {
+                "operation": "cite_metadata",
+                "boundary": "cloud",
+                "inputs": [
+                    {
+                        "kind": "file_catalog_object",
+                        "resource_id": object_id,
+                        "connection_id": connection_id,
+                        "format": "metadata_only",
+                    }
+                ],
+                "create_task": True,
+                "task_title": task_title,
+            }
+        )
+    except PermissionError:
+        entry_error = "Недостаточно прав для создания задачи по этому файлу."
+        status_code = 403
+    except DocumentUnavailable:
+        entry_error = "Запись файла недоступна, отсутствует на диске или устарела."
+        status_code = 404
+    except ValueError:
+        entry_error = "Некорректные параметры задачи."
+        status_code = 422
+
+    can_task_entry = (
+        item["kind"] == "file"
+        and item.get("lifecycle_state", "present") == "present"
+        and perms_can(request, "plannertask", ActionType.CREATE)
+    )
+    response = _render_catalog(
+        request,
+        "web/file_catalog_detail.html",
+        file=item,
+        connection_id=connection_id,
+        workspace_actions=settings.FILE_WORKSPACE_ACTIONS_ENABLED
+        and item["kind"] == "file"
+        and item.get("lifecycle_state", "present") == "present",
+        can_task_entry=can_task_entry,
+        entry_result=entry_result,
+        entry_error=entry_error,
+    )
+    response.status_code = status_code
+    return response

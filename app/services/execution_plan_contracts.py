@@ -23,7 +23,7 @@ MAX_BINDINGS = 500
 MAX_STEPS = 12
 Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 PositiveID = Annotated[int, Field(gt=0, le=2147483647)]
-Port = Literal["posts", "analysis", "mail", "groups", "messages", "threads", "files", "pages"]
+Port = Literal["posts", "analysis", "mail", "groups", "messages", "threads", "files", "pages", "work_items"]
 
 
 class ExecutionPlanError(ValueError):
@@ -138,6 +138,7 @@ OPERATIONS = MappingProxyType(
         "messages.triage": Operation(None, "threads", llm=True, partial=True),
         "disk.list_folder": Operation("files", resource_kind=ResourceKind.DISK_FOLDER, partial=True),
         "crm.read": Operation("crm_items", resource_kind=ResourceKind.CRM, partial=True),
+        "planner.read_calendar": Operation("work_items", partial=True),
     }
 )
 

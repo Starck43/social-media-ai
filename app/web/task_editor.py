@@ -189,6 +189,7 @@ async def editor_options():
         "scenario_defaults": {},
         "crm_connections": [],
         "has_crm_connection": False,
+        "work_inventory": [],
         "can_create_scenario": False,
     }
     if not all(_allowed("plannertask", action) for action in (ActionType.VIEW, ActionType.UPDATE)):
@@ -225,6 +226,18 @@ async def editor_options():
             scenario_task_types = {str(row.id): (getattr(row, "task_type", None) or "social") for row in rows}
             scenario_defaults = {str(row.id): _scenario_collection_defaults(row.content_types) for row in rows}
     from app.services.task_source_eligibility import public_search_choice
+    from app.services.work_sources.inventory import inventory_work_and_calendar_providers
+
+    async with async_session_maker() as inv_session:
+        work_inventory = [
+            entry.to_dict()
+            for entry in await inventory_work_and_calendar_providers(
+                inv_session,
+                tenant_id=identity[0],
+                actor_id=identity[1],
+                include_external_connections=_allowed("source", ActionType.VIEW),
+            )
+        ]
 
     connections = await connection_options()
     crm_connections = [conn for conn in connections if conn.get("is_crm")]
@@ -234,6 +247,7 @@ async def editor_options():
         "connections": connections,
         "crm_connections": crm_connections,
         "has_crm_connection": any(conn.get("ready") for conn in crm_connections),
+        "work_inventory": work_inventory,
         "sources": sources,
         "scenarios": scenarios,
         "scenario_descriptions": scenario_descriptions,
@@ -846,7 +860,7 @@ def editor_kind(form, *, default: TaskKind) -> TaskKind:
     if len(values) > 1:
         raise ValueError("invalid_task_kind")
     kind = TaskKind(form.get("task_type", default))
-    if kind not in {TaskKind.MANUAL, TaskKind.WEB, TaskKind.MAIL, TaskKind.CRM, TaskKind.SOCIAL}:
+    if kind not in {TaskKind.MANUAL, TaskKind.WEB, TaskKind.MAIL, TaskKind.CRM, TaskKind.WORK, TaskKind.SOCIAL}:
         raise ValueError("invalid_task_kind")
     return kind
 
@@ -859,6 +873,8 @@ async def editor_plan(session, identity, form):
         return await mail_plan(session, identity, form)
     if kind == TaskKind.CRM:
         return await crm_plan(session, identity, form)
+    if kind == TaskKind.WORK:
+        return await work_plan(session, identity, form)
     if kind == TaskKind.SOCIAL:
         return await social_plan(session, identity, form)
     raise ValueError("invalid_task_kind")
@@ -996,6 +1012,35 @@ def _decode_editor_plan(stored) -> dict:
             "scenario_id": analyze.scenario_id,
             **{f"web_target_{key}": "\n".join(items) for key, items in analysis.targets.items()},
             "web_result_hint": analysis.result_hint or "",
+            **schedule_values,
+        }
+    if [step.operation for step in steps] == ["planner.read_calendar"]:
+        work_step = steps[0]
+        work_params = parse_step_parameters("planner.read_calendar", work_step.parameters)
+        expected = parse_execution_plan(
+            json.dumps(
+                {
+                    "steps": [
+                        {
+                            "name": work_step.name,
+                            "operation": "planner.read_calendar",
+                            "parameters": dict(work_step.parameters or {}),
+                            "on_failure": work_step.on_failure,
+                        }
+                    ],
+                    "trigger": plan.trigger.model_dump(mode="json"),
+                    "dry_run": plan.dry_run,
+                }
+            )
+        )
+        if plan != expected:
+            raise ValueError("unsupported_editor_plan")
+        return {
+            "task_type": "work",
+            "work_scope": work_params.scope,
+            "work_query": work_params.query or "",
+            "work_status": work_params.status,
+            "work_max_items": str(work_params.max_items),
             **schedule_values,
         }
     if [step.operation for step in steps] == ["crm.read"]:
@@ -1406,6 +1451,45 @@ _CRM_ENTITY_CAPABILITY = {
     "deal": "bitrix24.deals.list",
     "external_task": "bitrix24.external_tasks.list",
 }
+
+
+async def work_plan(session, identity, form):
+    """Build a strictly read-only `planner.read_calendar` execution plan for TaskKind.WORK."""
+    raw_scope = str(form.get("work_scope", "mine") or "mine").strip().lower()
+    raw_status = str(form.get("work_status", "open") or "open").strip().lower()
+    raw_query = str(form.get("work_query", "") or "").strip() or None
+    raw_max = str(form.get("work_max_items", "25") or "25").strip()
+    try:
+        max_items = int(raw_max)
+    except ValueError:
+        raise ExecutionPlanError("invalid_step_parameters") from None
+
+    params = parse_step_parameters(
+        "planner.read_calendar",
+        {
+            "scope": raw_scope,
+            "query": raw_query,
+            "status": raw_status,
+            "max_items": max_items,
+        },
+    )
+    plan_payload = {
+        "steps": [
+            {
+                "name": "read_work",
+                "operation": "planner.read_calendar",
+                "parameters": params.model_dump(mode="json", exclude_none=True),
+            }
+        ],
+        "trigger": editor_trigger(form),
+    }
+    parse_execution_plan(json.dumps(plan_payload))
+    scope_labels = {
+        "mine": "Мои задачи планировщика",
+        "team": "Задачи команды",
+        "calendar": "Календарь рабочего пространства",
+    }
+    return plan_payload, [{"name": scope_labels.get(params.scope, "Планировщик")}]
 
 
 async def crm_plan(session, identity, form):

@@ -382,3 +382,133 @@ def restore(
         actor=actor,
         description=description,
     )
+
+
+async def entries_sources_run(tenant: str | None, actor: str, boundary: str = "cloud", query: str = ""):
+    """List authorized Documents/Files/Knowledge inputs and honest source availability."""
+    from app.services.knowledge.task_entry import list_entry_sources
+
+    return await _run_as(tenant, actor, list_entry_sources, boundary=boundary, query=query)
+
+
+async def entries_execute_run(
+    tenant: str | None,
+    actor: str,
+    *,
+    operation: str,
+    inputs: list[dict],
+    boundary: str = "cloud",
+    granularity: str = "line",
+    create_task: bool = False,
+    task_title: str | None = None,
+    visibility: str = "private",
+):
+    """Run a Documents/Files/Knowledge baseline operation (page/agent or canonical task)."""
+    from app.services.knowledge.task_entry import run_entry_operation
+
+    payload = {
+        "operation": operation,
+        "boundary": boundary,
+        "inputs": inputs,
+        "granularity": granularity,
+        "create_task": create_task,
+        "visibility": visibility,
+    }
+    if task_title is not None:
+        payload["task_title"] = task_title
+    return await _run_as(tenant, actor, run_entry_operation, payload)
+
+
+async def entries_task_result_run(task_id: int, tenant: str | None, actor: str, boundary: str = "cloud"):
+    """Read a P22-T92 canonical task result with live source re-authorization."""
+    from app.services.knowledge.task_entry import read_entry_task_result
+
+    return await _run_as(tenant, actor, read_entry_task_result, task_id, boundary=boundary)
+
+
+async def entries_unlink_run(task_id: int, tenant: str | None, actor: str):
+    """Detach task source bindings while preserving underlying documents, snippets, and files."""
+    from app.services.knowledge.task_entry import unlink_entry_task
+
+    return await _run_as(tenant, actor, unlink_entry_task, task_id)
+
+
+def _print_json_model(result) -> None:
+    import json
+
+    from rich import print as rprint
+
+    data = result.model_dump(mode="json") if hasattr(result, "model_dump") else result
+    rprint(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+@app.command("entries-sources")
+def entries_sources(
+    tenant: str = typer.Option(..., "--tenant", help="Workspace slug or id"),
+    actor: str = typer.Option(..., "--actor", help="Web user id acting in that workspace"),
+    boundary: str = typer.Option("cloud", "--boundary", help="local_only | company | cloud"),
+    query: str = typer.Option("", "--query", help="Optional text filter"),
+):
+    """List authorized document versions, snippets, files and honest source-type status."""
+    if boundary not in ("local_only", "company", "cloud"):
+        _emit("invalid_request: --boundary must be local_only, company, or cloud", EXIT_INVALID)
+    _invoke(entries_sources_run, _print_json_model, tenant=tenant, actor=actor, boundary=boundary, query=query)
+
+
+@app.command("entries-run")
+def entries_run(
+    operation: str = typer.Option(
+        ..., "--operation", help="convert_to_text | merge_drafts | compare_drafts | cite_metadata"
+    ),
+    inputs_json: str = typer.Option(..., "--inputs", help="JSON array of EntryInputRef objects"),
+    tenant: str = typer.Option(..., "--tenant", help="Workspace slug or id"),
+    actor: str = typer.Option(..., "--actor", help="Web user id acting in that workspace"),
+    boundary: str = typer.Option("cloud", "--boundary", help="local_only | company | cloud"),
+    granularity: str = typer.Option("line", "--granularity", help="line | word"),
+    create_task: bool = typer.Option(False, "--create-task", help="Create a canonical task with citations"),
+    task_title: str | None = typer.Option(None, "--task-title", help="Optional canonical task title"),
+    visibility: str = typer.Option("private", "--visibility", help="private | shared | workspace"),
+):
+    """Run a baseline operation on authorized document/knowledge/file inputs."""
+    import json
+
+    try:
+        parsed_inputs = json.loads(inputs_json)
+        if not isinstance(parsed_inputs, list):
+            raise ValueError("inputs must be a JSON array")
+    except (json.JSONDecodeError, ValueError):
+        _emit("invalid_request: --inputs must be a valid JSON array", EXIT_INVALID)
+    _invoke(
+        entries_execute_run,
+        _print_json_model,
+        tenant=tenant,
+        actor=actor,
+        operation=operation,
+        inputs=parsed_inputs,
+        boundary=boundary,
+        granularity=granularity,
+        create_task=create_task,
+        task_title=task_title,
+        visibility=visibility,
+    )
+
+
+@app.command("entries-task-result")
+def entries_task_result(
+    task_id: int = typer.Argument(..., help="Canonical task id"),
+    tenant: str = typer.Option(..., "--tenant", help="Workspace slug or id"),
+    actor: str = typer.Option(..., "--actor", help="Web user id acting in that workspace"),
+    boundary: str = typer.Option("cloud", "--boundary", help="local_only | company | cloud"),
+):
+    """Inspect a Documents/Files/Knowledge task result with live re-authorization."""
+    _invoke(entries_task_result_run, _print_json_model, task_id=task_id, tenant=tenant, actor=actor, boundary=boundary)
+
+
+@app.command("entries-unlink")
+def entries_unlink(
+    task_id: int = typer.Argument(..., help="Canonical task id"),
+    tenant: str = typer.Option(..., "--tenant", help="Workspace slug or id"),
+    actor: str = typer.Option(..., "--actor", help="Web user id acting in that workspace"),
+):
+    """Detach task source links without deleting or modifying underlying resources."""
+    _invoke(entries_unlink_run, _print_json_model, task_id=task_id, tenant=tenant, actor=actor)

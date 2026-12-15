@@ -230,7 +230,10 @@ def perms_can(request: Request, model_name: str, action: ActionType | str) -> bo
 
 
 def _visible_nav(items: tuple, perms: Any, admin_plus: bool) -> tuple:
-    return tuple(item for item in items if allows(item, perms))
+    # Default-off file catalog stays hidden from sidebar nav so users never hit a dead 404 entry.
+    return tuple(
+        item for item in items if allows(item, perms) and (item.key != "files" or settings.FILE_CATALOG_UI_ENABLED)
+    )
 
 
 def member_level(request: Request) -> Any:

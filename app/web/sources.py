@@ -58,6 +58,60 @@ COLLECTION_MODES: tuple[tuple[str, str], ...] = (
 # Short names for the badges; `COLLECTION_MODES` carries the long explanation.
 _MODE_LABELS: dict[str, str] = {"pull": "API платформы", "push": "Бот-API", "user": "Личный аккаунт"}
 
+# Platform-specific valid source types and collection modes for the source editor.
+PLATFORM_SOURCE_TYPE_VALUES: dict[str, tuple[str, ...]] = {
+    "vk": ("user", "group", "public", "page", "event", "market", "album", "search"),
+    "telegram": ("channel", "group", "supergroup", "chat", "user", "bot", "broadcast"),
+    "max": ("channel", "group", "chat", "user"),
+    "yandex_disk": ("drive_folder",),
+    "mailru_cloud": ("drive_folder",),
+}
+
+PLATFORM_COLLECTION_MODES: dict[str, tuple[str, ...]] = {
+    "vk": ("pull", "user"),
+    "telegram": ("pull", "push", "user"),
+    "max": ("pull", "user"),
+}
+_DEFAULT_COLLECTION_MODES: tuple[str, ...] = ("pull", "user")
+
+
+def allowed_modes_for_platform(platform_key: str) -> tuple[str, ...]:
+    """Collection modes supported by a given platform key."""
+    return PLATFORM_COLLECTION_MODES.get(platform_key, _DEFAULT_COLLECTION_MODES)
+
+
+def allowed_source_types_for_platform(platform_key: str) -> tuple[str, ...] | None:
+    """Supported SourceType db_values for a platform, or None if unrestricted."""
+    return PLATFORM_SOURCE_TYPE_VALUES.get(platform_key)
+
+
+def build_source_field_rules(platforms, source_types, modes) -> dict[str, Any]:
+    """Build JSON-serializable dependent field rules for the source settings UI."""
+    available_types = [st.db_value for st in source_types]
+    available_modes = [key for key, _ in modes]
+    default_modes = [m for m in _DEFAULT_COLLECTION_MODES if m in available_modes] or available_modes
+    platform_rules: dict[str, dict[str, list[str]]] = {}
+    for platform in platforms:
+        key = getattr(getattr(platform, "platform_type", None), "db_value", None)
+        if not key:
+            continue
+        allowed_types = allowed_source_types_for_platform(key)
+        filtered_types = [t for t in available_types if t in allowed_types] if allowed_types else list(available_types)
+        allowed_modes = allowed_modes_for_platform(key)
+        filtered_modes = [m for m in available_modes if m in allowed_modes] or list(default_modes)
+        platform_rules[key] = {
+            "source_types": filtered_types or list(available_types),
+            "modes": filtered_modes,
+        }
+    return {
+        "default": {
+            "source_types": list(available_types),
+            "modes": list(default_modes),
+        },
+        "platforms": platform_rules,
+        "push_modes": ["push"],
+    }
+
 
 def _clean_params(base: dict | None = None) -> dict:
     """A copy of the source's collection params for editing.
@@ -552,10 +606,31 @@ async def source_edit(
         params = dict(source.params or {})
         params = _clean_params(params)
 
+        target_platform_key = getattr(getattr(platform_row, "platform_type", None), "db_value", "")
+        allowed_types = allowed_source_types_for_platform(target_platform_key)
+        if (
+            allowed_types is not None
+            and (platform_row.id != source.platform_id or st != source.source_type)
+            and st.db_value not in allowed_types
+        ):
+            add_flash(
+                request,
+                "error",
+                f"Тип источника «{st.display_name}» не поддерживается платформой «{platform_row.name}».",
+            )
+            return RedirectResponse(back, status_code=302)
+
         # Mode: optional — keep existing if not posted.
         if mode:
             if mode not in dict(COLLECTION_MODES):
                 add_flash(request, "error", f"Неизвестный режим сбора: {mode}")
+                return RedirectResponse(back, status_code=302)
+            if mode not in allowed_modes_for_platform(target_platform_key):
+                add_flash(
+                    request,
+                    "error",
+                    f"Режим сбора «{_MODE_LABELS.get(mode, mode)}» недоступен для платформы «{platform_row.name}».",
+                )
                 return RedirectResponse(back, status_code=302)
             params["mode"] = mode
 
@@ -732,8 +807,9 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
         "sentiment_label": sentiment_label,
         "cost_usd": float(cost_cents) / 100,
         "last_checked_label": _last_checked_label(source.last_checked),
-        "platforms": await _platforms(),
-        "source_types": list(SourceType),
+        "platforms": (platforms := await _platforms()),
+        "source_types": (source_types := list(SourceType)),
+        "source_field_rules": build_source_field_rules(platforms, source_types, COLLECTION_MODES),
         "viewer_id": getattr(getattr(request.state, "web_user", None), "id", None),
     }
 

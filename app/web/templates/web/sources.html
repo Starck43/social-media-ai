@@ -49,13 +49,14 @@
         <p class="text-sm ui-muted">{{ stale_sources.count }} из {{ stale_sources.active_total }} обычных активных источников требуют проверки: порог свежести — {{ stale_sources.hours }} ч{% if stale_sources.never %}, из них {{ stale_sources.never }} не проверялись ни разу{% endif %}.</p>
         {% endif %}
         {% if sources %}
-        <section data-source-section>
+        <section data-source-section="collection">
             <h2 class="text-sm font-semibold mb-2">Сбор данных</h2>
             {% set return_to = '/web/sources' %}
             {% set dialog_mode = false %}
             {% set show_created = false %}
             {% set show_lane = true %}
             {% set catalog = true %}
+            {% set transparent_table = true %}
             {% include "web/_sources_table.html" %}
         </section>
         {% else %}

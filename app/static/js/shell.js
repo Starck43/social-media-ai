@@ -190,8 +190,81 @@
                 });
             });
         };
+        const initializedSourceForms = new WeakSet();
+        const syncPopoverAllowed = (fieldEl, allowedValues, preservedValue) => {
+            if (!fieldEl) return;
+            const popover = fieldEl.querySelector('[data-popover-select]');
+            const hiddenInput = popover?.querySelector('[data-popover-value]');
+            const labelEl = popover?.querySelector('[data-popover-label]');
+            if (!popover || !hiddenInput) return;
+            const options = Array.from(popover.querySelectorAll('[data-popover-option]'));
+            const allowedSet = Array.isArray(allowedValues) && allowedValues.length
+                ? new Set(allowedValues.map(String))
+                : null;
+            if (allowedSet && preservedValue) allowedSet.add(String(preservedValue));
+            const visible = [];
+            for (const option of options) {
+                const ok = !allowedSet || allowedSet.has(option.dataset.popoverOption || '');
+                option.disabled = !ok;
+                option.hidden = !ok;
+                option.setAttribute('aria-hidden', ok ? 'false' : 'true');
+                if (ok) visible.push(option);
+            }
+            const current = hiddenInput.value || '';
+            if (!visible.some(opt => (opt.dataset.popoverOption || '') === current) && visible.length) {
+                const fallback = visible[0];
+                const nextVal = fallback.dataset.popoverOption || '';
+                hiddenInput.value = nextVal;
+                const optLabel = fallback.querySelector('[data-popover-option-label]') || fallback.querySelector('span');
+                if (labelEl) labelEl.textContent = optLabel?.textContent || nextVal;
+                options.forEach(opt => opt.setAttribute('aria-selected', String(opt === fallback)));
+            }
+        };
+        const initSourceSettingsForms = (root = document) => {
+            const forms = Array.from((root || document).querySelectorAll?.('[data-source-settings-form]') || []);
+            if (root?.matches?.('[data-source-settings-form]')) forms.unshift(root);
+            forms.forEach(form => {
+                if (initializedSourceForms.has(form)) return;
+                initializedSourceForms.add(form);
+                let rules = {};
+                try { rules = JSON.parse(form.dataset.sourceFieldRules || '{}'); } catch (_) { rules = {}; }
+                const platformsMap = rules.platforms || {};
+                const defaultRule = rules.default || {};
+                const pushModes = new Set(Array.isArray(rules.push_modes) ? rules.push_modes : ['push']);
+                const initialPlatform = form.dataset.initialPlatform || '';
+                const initialSourceType = form.dataset.initialSourceType || '';
+                const platformField = form.querySelector('[data-source-field="platform"]');
+                const typeField = form.querySelector('[data-source-field="source_type"]');
+                const modeField = form.querySelector('[data-source-field="mode"]');
+                const ownerField = form.querySelector('[data-source-field="token_owner"]');
+                const ownerHint = form.querySelector('[data-source-field="token_owner_hint"]');
+                const platformInput = platformField?.querySelector('[data-popover-value]');
+                const modeInput = modeField?.querySelector('[data-popover-value]');
+                if (!platformInput || !modeInput) return;
+                const syncOwnerVisibility = () => {
+                    const isPush = pushModes.has(modeInput.value || '');
+                    if (ownerField) ownerField.hidden = isPush;
+                    if (ownerHint) ownerHint.hidden = isPush;
+                };
+                const syncAll = () => {
+                    const platformKey = platformInput.value || '';
+                    const rule = platformsMap[platformKey] || defaultRule;
+                    const preserveType = platformKey === initialPlatform ? initialSourceType : '';
+                    syncPopoverAllowed(typeField, rule.source_types, preserveType);
+                    syncPopoverAllowed(modeField, rule.modes, '');
+                    syncOwnerVisibility();
+                };
+                platformInput.addEventListener('change', syncAll);
+                modeInput.addEventListener('change', syncOwnerVisibility);
+                syncAll();
+            });
+        };
         initPopovers();
-        document.addEventListener('shell:popover-mount', event => initPopovers(event.target));
+        initSourceSettingsForms();
+        document.addEventListener('shell:popover-mount', event => {
+            initPopovers(event.target);
+            initSourceSettingsForms(event.target);
+        });
         document.addEventListener('click', event => {
             document.querySelectorAll('[data-shell-popover]').forEach(popover => {
                 if (!popover.contains(event.target)) closePopover(popover);

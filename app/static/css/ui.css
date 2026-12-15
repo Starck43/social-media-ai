@@ -120,13 +120,28 @@ html.dark .ui-button-danger-quiet:hover {
     white-space: nowrap;
     transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
 }
-.ui-pill-btn:hover { border-color: var(--color-border-strong); color: var(--color-text); }
+.ui-shell button.ui-pill-btn:hover,
+.ui-pill-btn:hover {
+    border-color: var(--color-border-strong);
+    background: var(--color-surface-secondary);
+    color: var(--color-text);
+}
+.ui-shell button.ui-pill-btn[aria-pressed="true"],
+.ui-shell button.ui-pill-btn.is-active,
 .ui-pill-btn[aria-pressed="true"],
 .ui-pill-btn.is-active {
     border-color: var(--ui-accent);
     background: var(--ui-accent-soft);
     color: var(--ui-accent);
     font-weight: 600;
+}
+.ui-shell button.ui-pill-btn[aria-pressed="true"]:hover,
+.ui-shell button.ui-pill-btn.is-active:hover,
+.ui-pill-btn[aria-pressed="true"]:hover,
+.ui-pill-btn.is-active:hover {
+    border-color: var(--ui-accent);
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent);
 }
 .ui-button-quiet { border-color: transparent; background: transparent; color: var(--color-text-secondary); }
 .ui-button-quiet:hover { border-color: var(--color-border); background: var(--color-surface-secondary); color: var(--color-text); }

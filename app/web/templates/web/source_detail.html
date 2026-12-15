@@ -7,9 +7,6 @@
 
 {% block page_actions %}
     <a class="ui-button ui-button-quiet" href="/web/sources">{{ icon('arrow-left') }} Источники</a>
-    {% if source and can_update %}
-        <a class="ui-button ui-button-soft" href="#source-settings">{{ icon('sliders') }} Настройки</a>
-    {% endif %}
 {% endblock %}
 
 {% block title %}

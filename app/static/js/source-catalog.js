@@ -80,4 +80,58 @@
         if (document.readyState === 'complete') openConnect();
         else document.addEventListener('DOMContentLoaded', openConnect, { once: true });
     }
+
+    const closeActionMenu = picker => {
+        if (!picker) return;
+        const trigger = picker.querySelector('[data-popover-trigger]');
+        const menu = picker.querySelector('.source-actions-menu');
+        if (menu) menu.hidden = true;
+        if (trigger) trigger.setAttribute('aria-expanded', 'false');
+    };
+
+    const positionActionMenu = picker => {
+        const trigger = picker.querySelector('[data-popover-trigger]');
+        const menu = picker.querySelector('.source-actions-menu');
+        if (!trigger || !menu || menu.hidden) return;
+        const rect = trigger.getBoundingClientRect();
+        menu.style.position = 'fixed';
+        menu.style.left = 'auto';
+        const rightGap = Math.max(8, window.innerWidth - rect.right);
+        menu.style.right = `${rightGap}px`;
+        const menuHeight = menu.offsetHeight || 180;
+        const spaceBelow = window.innerHeight - rect.bottom - 8;
+        const spaceAbove = rect.top - 8;
+        if (spaceBelow < menuHeight && spaceAbove > spaceBelow) {
+            menu.style.top = 'auto';
+            menu.style.bottom = `${Math.max(8, window.innerHeight - rect.top + 4)}px`;
+        } else {
+            menu.style.bottom = 'auto';
+            menu.style.top = `${Math.min(window.innerHeight - 48, rect.bottom + 4)}px`;
+        }
+    };
+
+    catalog.addEventListener('click', event => {
+        const trigger = event.target.closest('[data-source-actions-menu] [data-popover-trigger]');
+        if (trigger) {
+            const picker = trigger.closest('[data-source-actions-menu]');
+            queueMicrotask(() => positionActionMenu(picker));
+            return;
+        }
+        const menuItem = event.target.closest('[data-source-actions-menu] [role="menuitem"]');
+        if (menuItem && !menuItem.disabled) {
+            const picker = menuItem.closest('[data-source-actions-menu]');
+            if (menuItem.matches('[data-source-dialog-url]') || menuItem.closest('[data-source-check]')) {
+                queueMicrotask(() => closeActionMenu(picker));
+            }
+        }
+    });
+
+    const closeAllActionMenus = () => {
+        catalog.querySelectorAll('[data-source-actions-menu]').forEach(picker => {
+            const menu = picker.querySelector('.source-actions-menu');
+            if (menu && !menu.hidden) closeActionMenu(picker);
+        });
+    };
+    window.addEventListener('resize', closeAllActionMenus, { passive: true });
+    window.addEventListener('scroll', closeAllActionMenus, { passive: true, capture: true });
 })();

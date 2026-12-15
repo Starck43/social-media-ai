@@ -4,8 +4,9 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import literal, select, text
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.dialects.postgresql import asyncpg
 
 from app.core.config import settings
 from app.core.database import async_session_maker
@@ -29,6 +30,41 @@ def _nodes(plan):
     yield plan
     for child in plan.get("Plans", ()):
         yield from _nodes(child)
+
+
+async def _plans(db, label, query):
+    """Use real prepared parameters so a partial index cannot pass by literal folding alone."""
+    conn = await db.connection()
+    compiled = query.compile(dialect=asyncpg.dialect(), compile_kwargs={"render_postcompile": True})
+    values = [
+        literal(compiled.params[k]).compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+        for k in compiled.positiontup
+    ]
+    args = ", ".join(map(str, values))
+    await conn.exec_driver_sql(f"PREPARE t97 AS {compiled}")
+    counts = []
+    for mode in ("force_custom_plan", "force_generic_plan"):
+        await conn.exec_driver_sql(f"SET LOCAL plan_cache_mode = {mode}")
+        sql = f"EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) EXECUTE t97({args})"
+        await conn.exec_driver_sql(sql)
+        result = (await conn.exec_driver_sql(sql)).scalar_one()[0]
+        plan = result["Plan"]
+        scans = [
+            (
+                n.get("Index Name", n.get("Relation Name")),
+                n["Node Type"],
+                (n["Actual Rows"] + n.get("Rows Removed by Filter", 0) + n.get("Rows Removed by Index Recheck", 0))
+                * n["Actual Loops"],
+            )
+            for n in _nodes(plan)
+            if "Scan" in n["Node Type"] and n["Actual Loops"]
+        ]
+        print(
+            f"PLAN {label} {mode} hits={plan['Shared Hit Blocks']} reads={plan['Shared Read Blocks']} ms={result['Execution Time']} scans={scans}"
+        )
+        counts.append(max(rows for _, _, rows in scans))
+    await conn.exec_driver_sql("DEALLOCATE t97")
+    return counts
 
 
 async def _measure(db, label, query):
@@ -100,10 +136,12 @@ async def test_due_discovery_plans():
             await db.execute(candidate)
             assert await _measure(db, label + "-old", baseline) == expected
             assert await _measure(db, label + "-new", candidate) == min(expected, n + 1)
+            counts = await _plans(db, label, candidate)
             ids = (await db.scalars(candidate)).all()
             old_ids = (await db.scalars(baseline)).all()
             if label == "drift":
                 assert set(ids[:n]) == {key for key in old_ids if key > 0} and ids[-1] < 0
+                assert max(counts) < 4096, counts
             else:
                 assert set(ids) == set(old_ids)
         await db.rollback()

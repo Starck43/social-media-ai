@@ -59,8 +59,8 @@ def _reminders(tenant, now):
     return reminder | delivery | escalation
 
 
-async def has_due_work(db, kind, tenant, now):
-    """Skip only a proven negative. Never advance a queue watermark here."""
+def due_probe(kind, tenant, now):
+    """Build the admission probe, or return None for unconditional schedules."""
     if kind == "documents.approvals.expire":
         probe = exists().where(
             DocumentApproval.tenant_id == tenant,
@@ -72,5 +72,11 @@ async def has_due_work(db, kind, tenant, now):
     elif kind == "planner.reminders.dispatch":
         probe = _reminders(tenant, now)
     else:
-        return True
-    return await db.scalar(select(probe)) is not False
+        return None
+    return select(probe)
+
+
+async def has_due_work(db, kind, tenant, now):
+    """Skip only a proven negative. Never advance a queue watermark here."""
+    query = due_probe(kind, tenant, now)
+    return query is None or await db.scalar(query) is not False

@@ -18,6 +18,7 @@ from app.tasks.cron import next_run_at
 from app.tasks.runner import tick_tenant
 from scripts.rehearse_task_fence import _check_target
 from tests.p11_t12_audit_cleanup import purge_tenant_audit_events
+from tests.shared.maintenance_queues import seed_minute_queue
 
 pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
@@ -127,6 +128,7 @@ async def test_system_definition_preserves_paused_and_due_state(drill, workspace
             expected_due = (await db.get(AgentTask, original)).next_run_at
     tenant = workspace.tenants[0].id
     with workspace.scope():
+        await seed_minute_queue(workspace, name, NOW)
         task = await _seed(tenant, name, is_active=False)
         await _move(tenant, task)
         assert (await tick_tenant(tenant, NOW, ZONE))["enqueued"] == 0
@@ -615,6 +617,7 @@ async def test_empty_polls_expire_but_latest_receipt_protects_next_tick(drill, w
     with workspace.scope():
         task = await _seed(tenant, "document-approvals-expire")
         await _move(tenant, task)
+        await seed_minute_queue(workspace, "document-approvals-expire", NOW)
         ids = []
         for minute, expired in enumerate((0, 1, 0)):
             now = NOW + timedelta(minutes=minute)
@@ -656,6 +659,8 @@ async def test_new_defaults_have_one_maintenance_owner_under_concurrent_startup(
             assert all(c.enabled and c.definition_hash == definition_hash(c.name) for c in cursors)
             due = max(c.next_run_at for c in cursors)
         assert (await tick_tenant(tenant, due, ZONE))["enqueued"] == 0
+        for name in SYSTEM_NAMES:
+            await seed_minute_queue(workspace, name, due)
         assert (await tick_maintenance(tenant, due, ZONE))["enqueued"] == len(SYSTEM_NAMES)
         assert (await tick_maintenance(tenant, due, ZONE))["enqueued"] == 0
         assert await ensure_default_tasks(tenant) == 0
@@ -672,6 +677,7 @@ async def test_poll_audit_expires_only_after_plan_window_and_job_retirement(dril
     with workspace.scope():
         task = await _seed(tenant.id, "document-approvals-expire")
         await _move(tenant.id, task)
+        await seed_minute_queue(workspace, "document-approvals-expire", NOW)
         ids = []
         for minute in range(2):
             now = NOW + timedelta(minutes=minute)

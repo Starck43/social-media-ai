@@ -6,6 +6,7 @@
     if (!listDialog || !detailDialog) return;
     const listBody = listDialog.querySelector('[data-sources-dialog-content]');
     const detailBody = detailDialog.querySelector('[data-source-detail-content]');
+    const detailTitle = detailDialog.querySelector('#source-detail-dialog-title');
 
     const open = dialog => {
         if (dialog.open) return;
@@ -17,11 +18,23 @@
 
     const loading = text => `<p class="sources-dialog-loading">${text}</p>`;
 
+    const syncDetailTitle = () => {
+        if (!detailTitle) return;
+        const bodyRoot = detailBody.querySelector('#source-detail-body');
+        const name = bodyRoot?.dataset?.sourceTitle?.trim();
+        detailTitle.textContent = name || 'Источник';
+    };
+
     // The editor arrives after the shell's initial scan and is replaced on save.
-    const mountPickers = () => detailBody.dispatchEvent(new CustomEvent('shell:popover-mount', { bubbles: true }));
+    const mountPickers = () => {
+        syncDetailTitle();
+        detailBody.dispatchEvent(new CustomEvent('shell:popover-mount', { bubbles: true }));
+        detailBody.dispatchEvent(new CustomEvent('source-detail:mount', { bubbles: true }));
+    };
     detailBody.addEventListener('htmx:afterSettle', mountPickers);
 
     const load = async (dialog, body, url, label) => {
+        if (body === detailBody && detailTitle) detailTitle.textContent = 'Источник';
         body.innerHTML = loading('Загрузка…');
         open(dialog);
         try {
@@ -54,7 +67,19 @@
         }
         const detailTrigger = event.target.closest('[data-source-dialog-url]');
         if (detailTrigger) {
+            if (detailTrigger.tagName === 'A' && (
+                event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0
+            )) {
+                return;
+            }
             event.preventDefault();
+            const menu = detailTrigger.closest('[data-shell-popover]');
+            if (menu) {
+                const panel = menu.querySelector('.shell-popover-panel');
+                const trigger = menu.querySelector('[data-popover-trigger]');
+                if (panel) panel.hidden = true;
+                if (trigger) trigger.setAttribute('aria-expanded', 'false');
+            }
             load(detailDialog, detailBody, detailTrigger.dataset.sourceDialogUrl, 'Источник');
         }
     });

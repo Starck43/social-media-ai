@@ -271,6 +271,7 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
                     await page.locator('[data-source-filter="disabled"]').click()
                     assert await page.locator("[data-source-empty]").is_visible()
                     await page.locator('[data-source-filter="all"]').click()
+            await page.locator("[data-source-actions-menu] [data-popover-trigger]").first.click()
             button = page.locator("[data-source-check] button")
             await button.click()
             assert await button.is_disabled()

@@ -36,12 +36,13 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 ### Priority P0
 
 - [P22-T85](docs/tasks/p22-t85.md) Final AgentTask retirement and coordinated cutover — **IN_PROGRESS** (56 schedules and bootstrap switched. API, digest, brief and source parity pending. Drain before switch or rollback, no uncertain replay or ID reuse with live claims) · Astra · Dot / AgentTask retirement 2026-12-14 12:45 MSK (`Sentinel_578510a59f648191bb49cec0eaae261a`) · `P0` · `C5`
-- [P22-T96](docs/tasks/p22-t96.md) Source isolation and independent lifetime — **IN_PROGRESS** · Astra · Dot / AgentTask retirement 2026-12-14 12:45 MSK (`Sentinel_578510a59f648191bb49cec0eaae261a`) · `P0` · `C5`
 - [P22-T97](docs/tasks/p22-t97.md) Independent maintenance identity and bounded dispatch — **IN_PROGRESS** · [Codex](codex://threads/01a27aec-f210-7e63-a9f2-723a48bedc31) · `P0` · `C5`
 - [P22-T98](docs/tasks/p22-t98.md) Subscription schedules and signed morning briefs — **TODO** · unassigned · `P0` · `C5`
 - [P22-T99](docs/tasks/p22-t99.md) Native effects, launch and action history — **TODO** · unassigned · `P0` · `C5`
-- [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity — **TODO** · unassigned · `P0` · `C5`
+- [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity — **IN_PROGRESS** · Astra · Dot / command preflight 2026-12-15 23:57 MSK (`Sentinel_8012d9d0aba88191815c5c1bd9a400ac`) · `P0` · `C5`
 - [P22-T101](docs/tasks/p22-t101.md) Remove AgentTask storage and compatibility writers — **TODO** · unassigned · `P0` · `C5`
+- [P22-T105](docs/tasks/p22-t105.md) Operational private VK SEARCH cutover — **TODO** (gate: separate owner authorization; no working DB, activation or real transfer approved) · unassigned · `P0` · `C5`
+- [P22-T106](docs/tasks/p22-t106.md) VK OAuth callback configuration — **IN_PROGRESS** · [Codex](codex://threads/01a27aec-f210-7e63-a9f2-723a48bedc31) · P1
 
 
 ### Priority P1
@@ -53,7 +54,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 ### Priority P2
 
-- [P22-T104](docs/tasks/p22-t104.md) Source catalog and detail UI polish, actions menu, dependent settings, and desktop sidebar — **IN_PROGRESS** · remote-lane-p22-t104 (2026-12-15) · `P2` · `C2`
 - [P2-T09](docs/tasks/p2-t09.md) production billing verification — **TODO** (gate: production activation/cutover; not claimable before it) · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) File workspace: residual slices S1 (lifecycle), S2 (typed actions), and S4 (measurement harness) delivered; remaining scope stays gated (S3 version freshness, P8-T34 byte authority, local-only execution with P18, activation, D21 mutations) — **TODO** (gate: owner activation / reviewed provider capability / consumer contract request; not claimable before it; S1/S2 delivered 2026-11-19, S4 delivered 2026-11-21, increment accepted 2026-11-03 `6433ae6a`/`48caea61`) · unassigned · — · [residual slices](docs/tasks/p12-t12.md#residual-slices-unblock-or-owner-prioritize-first) · [increment audit](docs/audit/p12/p12-t12-increment.md) · `P2` · `C5`
 

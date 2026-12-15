@@ -21,6 +21,12 @@ if TYPE_CHECKING:
 class Notification(Base, TenantScopedMixin, TimestampMixin):
     __tablename__ = "notifications"
     __table_args__ = (
+        Index(
+            "ix_commitment_event",
+            "tenant_id",
+            "related_entity_id",
+            postgresql_where=text("related_entity_type = 'commitment_reminder'"),
+        ),
         Index("ix_notifications_tenant_id", "tenant_id"),
         Index(
             "uq_notifications_tenant_dedup",

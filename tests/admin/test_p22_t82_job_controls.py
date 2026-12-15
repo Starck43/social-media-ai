@@ -329,3 +329,35 @@ async def test_workspace_admin_is_not_global_and_viewer_membership_cannot_operat
             response = await client.get(path, follow_redirects=False)
             assert response.status_code == 403, (path, response.status_code)
         assert await reload_job(local) and await reload_job(remote)
+
+
+@pytest.mark.asyncio
+@pytest.mark.tenancy
+async def test_maintenance_skips_are_visible_only_in_selected_workspace():
+    from app.models.scheduling.agent_task import MaintenanceSchedule
+    from app.tasks.maintenance import definition_hash, tick_maintenance
+
+    now = datetime(2026, 1, 5, 6, 5, tzinfo=timezone.utc)
+    async with (
+        console(PlatformRoleType.ADMIN) as (client, _, own),
+        console(PlatformRoleType.USER) as (_, _, foreign),
+    ):
+        for tenant, name in ((own, "document-approvals-expire"), (foreign, "planner-reminders-dispatch")):
+            with tenant_scope(tenant), operator_permission_scope():
+                async with async_session_maker() as db, db.begin():
+                    db.add(
+                        MaintenanceSchedule(
+                            tenant_id=tenant,
+                            name=name,
+                            definition_hash=definition_hash(name),
+                            enabled=True,
+                            next_run_at=now,
+                        )
+                    )
+                assert await tick_maintenance(tenant, now, "UTC") == {"due": 1, "enqueued": 0, "failed": 0}
+        page = await client.get("/admin/job/list")
+        assert page.status_code == 200
+        assert "Системные расписания" in page.text
+        assert "Сроки согласования" in page.text and "Напоминания планировщика" not in page.text
+        assert "Нет работы к запуску" in page.text
+        assert "05.01.2026 06:05" in page.text and "05.01.2026 06:06" in page.text

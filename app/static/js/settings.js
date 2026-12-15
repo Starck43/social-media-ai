@@ -10,6 +10,13 @@
     desktop.addEventListener("change", syncMenu);
   }
 
+  // Never enable a paid action if the shared confirmation shell failed to load.
+  if (typeof window.uiConfirm === "function" && document.querySelector("#ui-confirm")?.showModal) {
+    for (const button of document.querySelectorAll("#maintenance-payers button[type=submit]")) {
+      button.disabled = false;
+    }
+  }
+
   const grid = document.querySelector('[data-p12-connectors="workspace-connectors"]');
   if (!grid) return;
 

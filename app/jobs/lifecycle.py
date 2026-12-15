@@ -73,9 +73,9 @@ def _empty_poll(tenant_id: int, now: datetime):
     admissions = select(ActionAuditEvent.job_id).where(
         ActionAuditEvent.tenant_id == tenant_id,
         ActionAuditEvent.occurred_at >= now - timedelta(hours=DEFAULT_SUCCESS_HOURS),
-        ActionAuditEvent.action == "scheduling.task_admit",
+        ActionAuditEvent.action.in_(("scheduling.task_admit", "scheduling.maintenance_admit")),
         ActionAuditEvent.actor_kind == "scheduler",
-        ActionAuditEvent.resource_kind == "agent_task",
+        ActionAuditEvent.resource_kind.in_(("agent_task", "maintenance_schedule")),
         ActionAuditEvent.outcome == "succeeded",
     )
     return and_(

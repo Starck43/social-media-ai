@@ -22,6 +22,25 @@
     {% endif %}
   </div>
   {% endif %}
+  {% if summary.schedules %}
+  <details class="card mb-3 admin-related-inline" data-maintenance-summary>
+    <summary class="card-header gap-2">
+      <h4 class="card-title">Системные расписания <small>({{ summary.schedules|length }})</small></h4>
+      <svg class="inline-toggle-icon ms-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6" /></svg>
+    </summary>
+    <ul class="list-group list-group-flush">
+      {% for row in summary.schedules %}
+      <li class="list-group-item">
+        <div class="row align-items-center g-2">
+          <div class="col-12 col-lg-5"><strong>{{ row.title }}</strong><div class="text-secondary">{{ row.result }}</div></div>
+          <div class="col-12 col-sm"><div class="small text-secondary">Последняя проверка · UTC</div>{{ row.checked }}</div>
+          <div class="col-12 col-sm"><div class="small text-secondary">Следующая проверка · UTC</div>{{ row.due }}</div>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
   {% else %}
     <p class="text-secondary">Для сводки и управления выберите доступное рабочее пространство.</p>
   {% endif %}

@@ -21,6 +21,7 @@ from app.jobs.operator_policy import available_operations, operator_stamp, permi
 from app.jobs.progress import read_action_snapshot, read_snapshot
 from app.jobs.queue_diagnostics import _job_has_attention, _job_requires_review, _safe_job_diagnostic, queue_signals
 from app.models.managers.job_manager import web_page_status_criteria
+from app.models.scheduling.agent_task import MaintenanceSchedule
 from app.models.scheduling.job import Job
 
 OPERATIONS = {
@@ -91,6 +92,53 @@ def _actor(request):
     return actor
 
 
+SCHEDULE_TITLES = {
+    "hourly-learn": "Обновление памяти",
+    "weekly-reflect": "Еженедельный обзор памяти",
+    "comms-outbox-dispatch": "Исходящие сообщения",
+    "document-approvals-expire": "Сроки согласования",
+    "planner-reminders-dispatch": "Напоминания планировщика",
+    "comms-email-sync": "Синхронизация почты",
+    "calendar-sync": "Синхронизация календаря",
+    "planner-events-daily": "События планировщика",
+}
+
+
+async def _schedule_summary(tenant):
+    def stamp(value):
+        return value.astimezone(timezone.utc).strftime("%d.%m.%Y %H:%M") if value else "—"
+
+    async with async_session_maker() as db:
+        rows = await db.scalars(
+            select(MaintenanceSchedule)
+            .where(MaintenanceSchedule.tenant_id == tenant, MaintenanceSchedule.name.in_(SCHEDULE_TITLES.keys()))
+            .order_by(MaintenanceSchedule.next_run_at, MaintenanceSchedule.id)
+        )
+        results = []
+        for row in rows:
+            if not row.enabled:
+                result = "На паузе"
+            elif row.last_checked_at is None:
+                result = "Ещё не проверяли"
+            elif row.last_skip_reason == "empty":
+                result = "Нет работы к запуску"
+            elif row.last_skip_reason == "in_flight":
+                result = "Предыдущий запуск ещё не завершён"
+            elif row.last_skip_reason is None and row.last_job_id and row.last_checked_at == row.last_run_at:
+                result = "Задание создано"
+            else:
+                result = "Нужна проверка"
+            results.append(
+                dict(
+                    title=SCHEDULE_TITLES[row.name],
+                    checked=stamp(row.last_checked_at),
+                    due=stamp(row.next_run_at) if row.enabled else "—",
+                    result=result,
+                )
+            )
+        return results
+
+
 async def summary(request):
     actor = _actor(request)
     try:
@@ -98,7 +146,12 @@ async def summary(request):
             if permitted("view"):
                 tenant = current_tenant_id()
                 stats, signals = await Job.objects.overview_for_web(tenant)
-                return {"tenant": tenant, "stats": stats, "signals": signals}
+                return {
+                    "tenant": tenant,
+                    "stats": stats,
+                    "signals": signals,
+                    "schedules": await _schedule_summary(tenant),
+                }
     except HTTPException as exc:
         if exc.status_code != 403:
             raise

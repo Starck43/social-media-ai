@@ -268,13 +268,19 @@ class ActionAuditEventManager(BaseManager):
             # Automatic maintenance never expires a current admission or an event for a retained job.
             expired_ids = expired_ids.where(
                 self.model.actor_kind == "scheduler",
-                self.model.action == "scheduling.task_admit",
-                self.model.resource_kind == "agent_task",
                 self.model.outcome == "succeeded",
                 self.model.job_id.is_not(None),
-                self.model.resource_id.in_(
-                    select(cast(MaintenanceSchedule.legacy_id, String)).where(
-                        MaintenanceSchedule.tenant_id == tenant_id
+                (
+                    (self.model.action == "scheduling.maintenance_admit")
+                    & (self.model.resource_kind == "maintenance_schedule")
+                )
+                | (
+                    (self.model.action == "scheduling.task_admit")
+                    & (self.model.resource_kind == "agent_task")
+                    & self.model.resource_id.in_(
+                        select(cast(MaintenanceSchedule.legacy_id, String)).where(
+                            MaintenanceSchedule.tenant_id == tenant_id, MaintenanceSchedule.legacy_id.is_not(None)
+                        )
                     )
                 ),
                 ~select(Job.id).where(Job.id == self.model.job_id).exists(),

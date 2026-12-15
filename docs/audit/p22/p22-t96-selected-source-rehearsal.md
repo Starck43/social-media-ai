@@ -6,4 +6,4 @@
 - [Local PostgreSQL evidence](https://github.com/Starck43/social-media-ai/pull/647#issuecomment-7713321685): 11 passed, zero failures or skips on PostgreSQL 15.14, disposable Unix socket and real Alembic 0176; both earlier regressions pass, schema and counts across 139 tables unchanged, cluster cleaned up.
 - The corrected source-only checks passed 30/30 on the candidate. The rehearsal covers synthetic tasks with one or two selected shared sources; this is not a product quota.
 
-No working database, live providers, private ownership transfer or production cutover. [T96](../../tasks/p22-t96.md) and [T85](../../tasks/p22-t85.md) remain IN_PROGRESS. No new migration or public apply.
+No working database, live providers, private ownership transfer or production cutover. This increment did not close [T96](../../archive/tasks/p22-t96.md) or [T85](../../tasks/p22-t85.md). No new migration or public apply.

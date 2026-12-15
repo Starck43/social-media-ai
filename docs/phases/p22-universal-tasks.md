@@ -116,7 +116,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 82. [P22-T82 — Operator job queue in SQLAdmin](../audit/p22/p22-t82.md) — **DONE 2026-12-14**. Accepted `f665f61d`, merged `b61ea79b`. Retired the user Jobs queue and moved redacted diagnostics and protected per-job controls into SQLAdmin.
 83. [P22-T83 — Embedded task chat layout and message deletion](../audit/p22/p22-t83.md) — **DONE 2026-12-14**. Accepted `179259bc`, merged `f4ca180d`. Aligned the embedded chat and verified confirmed message deletion stays within the selected conversation.
 84. [P22-T84 — Personal VK history and cross-account verification](../tasks/p22-t84.md). Owner deferred live checks until method access and explicit consent.
-85. [P22-T85 — Retained schedule reconciliation and final retirement](../tasks/p22-t85.md). Reconciliation recorded. Complete phased removal under [T96](../tasks/p22-t96.md) · [T97](../tasks/p22-t97.md) · [T98](../tasks/p22-t98.md) · [T99](../tasks/p22-t99.md) · [T100](../tasks/p22-t100.md) · [T101](../tasks/p22-t101.md).
+85. [P22-T85 — Retained schedule reconciliation and final retirement](../tasks/p22-t85.md). Reconciliation recorded. Complete phased removal under [T96 synthetic evidence](../audit/p22/p22-t96.md) · [T97](../tasks/p22-t97.md) · [T98](../tasks/p22-t98.md) · [T99](../tasks/p22-t99.md) · [T100](../tasks/p22-t100.md) · [T101](../tasks/p22-t101.md). Operational private VK custody stays gated on [T105](../tasks/p22-t105.md).
 
 ## Non-social task kinds
 
@@ -134,5 +134,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
     - [P22-T94-F1 — Task navigation and mobile parity](../audit/p22/p22-t94-f1.md). **DONE** (2026-12-15, `7f5895e4`). Pinned Tasks follows canonical list access. Sources placement was superseded by T102.
     - [P22-T94-F6 — Discuss saved scenarios from their cards](../audit/p22/p22-t94-f6.md). **DONE** (2026-12-15, `72da6839`).
 95. [P22-T95 — Image generation as a typed draft artifact operation](../audit/p22/p22-t95.md). **DONE** (2026-12-15, `28d86eb0`). Depends on T86.
+96. [P22-T96 — Source isolation and independent lifetime](../audit/p22/p22-t96.md). **DONE** (2026-12-16 MSK; Variant A only, effective on verified #669 landing). Accepted C9 rehearsal `241118f4`; archived exact C6/C8/C9 evidence, no private activation or migration integration.
 102. [P22-T102 — Source catalog, checks and agent entry points](../audit/p22/p22-t102.md). **DONE** (2026-12-15, `01e86bd1`). Sources lives under Agent. Settings owns credentials.
 103. [P22-T103 — Source detail overview and shared editor controls](../audit/p22/p22-t103.md). **DONE** (2026-12-15, `99fe33a3`). The page and dialog show collection readiness, access and task links and share the editor controls.
+105. [P22-T105 — Operational private VK SEARCH cutover](../tasks/p22-t105.md). Unassigned; separate authorization and T85 operational gates required.

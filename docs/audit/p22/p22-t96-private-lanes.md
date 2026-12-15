@@ -1,6 +1,6 @@
 # P22-T96 — Private source lifetime expansion
 
-**ACCEPTED · 2026-12-14 · GPT-6.1 Sol (independent, explicitly authorized for #642).** This is an increment, not closeout of T96 or T85. [Active T96 card](../../tasks/p22-t96.md).
+**ACCEPTED · 2026-12-14 · GPT-6.1 Sol (independent, explicitly authorized for #642).** This is an increment, not closeout of T96 or T85. [Archived T96 card](../../archive/tasks/p22-t96.md).
 
 - [PR #642](https://github.com/Starck43/social-media-ai/pull/642), accepted SHA `1b2623df707d2d661d90f1b07860a88a9e7ce5f2`, tree `faeeacd30868b2b41d8803af24df856ddf9ffc6c`.
 - [Merged to dev](https://github.com/Starck43/social-media-ai/commit/5693ebb0ba2824805cc13db6ac82a7c26d9b719e) at 2026-12-14T19:49:23Z. Verified merged status, base and accepted head; Compare API verified merge ancestry and no differences in all 13 delivered paths at fresh dev. No public deployment or working database action.

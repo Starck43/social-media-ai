@@ -607,6 +607,38 @@ body[data-shell-section="tasks"][data-embedded="1"] {
     display: block;
 }
 
+.task-editor-dialog > .task-editor-dialog-loader {
+    grid-row: 2;
+    grid-column: 1;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .65rem;
+    min-height: 0;
+    background: var(--color-surface);
+    color: var(--color-text-secondary);
+    font-size: .9rem;
+}
+
+.task-editor-dialog-spinner {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: task-editor-dialog-spin 1s linear infinite;
+}
+
+@keyframes task-editor-dialog-spin {
+    to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .task-editor-dialog-spinner { animation: none; }
+}
+
 .task-editor-step-links {
     display: flex;
     gap: .5rem;
@@ -741,6 +773,19 @@ dialog.task-editor-dialog {
 dialog.task-editor-dialog.has-task-instructions {
     width: calc(100% - var(--task-navigation-edge, 0px));
     border-radius: 0;
+}
+
+dialog.task-editor-dialog.task-editor-dialog--centered {
+    inset: 0;
+    width: min(calc(100vw - 2rem), 42rem);
+    height: min(calc(100dvh - 2rem), 48rem);
+    max-width: none;
+    max-height: none;
+    margin: auto;
+    border: 0;
+    border-radius: 16px;
+    box-shadow: 0 24px 64px rgb(2 6 23 / .35);
+    overflow: hidden;
 }
 
 @media (max-width: 767px) {

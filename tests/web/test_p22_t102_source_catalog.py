@@ -110,6 +110,7 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
 
     calls = []
     release = asyncio.Event()
+    sandbox_release = asyncio.Event()
 
     async def transport(self, method, params, **kwargs):
         calls.append(method)
@@ -125,6 +126,8 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
         if parts.hostname != "testserver":
             await route.abort()
             return
+        if parts.path == "/web/tasks/discovery/sandbox":
+            await asyncio.wait_for(sandbox_release.wait(), 5)
         if route.request.method == "POST" and parts.path == f"/web/sources/{source.id}/check":
             response = await client.post(
                 route.request.url,
@@ -157,8 +160,25 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             await sidebar.locator('a[href="/web/tasks/discovery/sandbox"]').click()
             sandbox_dialog = page.locator("[data-unified-editor-dialog]")
             await sandbox_dialog.wait_for(state="visible")
+            sandbox_loader = sandbox_dialog.locator("[data-dialog-loader]")
+            await sandbox_loader.wait_for(state="visible")
+            sandbox_geometry = await sandbox_dialog.evaluate("""el => {
+                    const rect = el.getBoundingClientRect();
+                    const style = getComputedStyle(el);
+                    return {
+                        cx: rect.left + rect.width / 2,
+                        cy: rect.top + rect.height / 2,
+                        border: [style.borderTopWidth, style.borderRightWidth,
+                            style.borderBottomWidth, style.borderLeftWidth].join(" "),
+                    };
+                }""")
+            assert abs(sandbox_geometry["cx"] - 640) < 2
+            assert abs(sandbox_geometry["cy"] - 400) < 2
+            assert sandbox_geometry["border"] == "0px 0px 0px 0px"
+            sandbox_release.set()
             sandbox_frame = page.frame_locator("[data-unified-editor-dialog] iframe")
             await sandbox_frame.locator("[data-vk-sandbox]").wait_for()
+            await sandbox_loader.wait_for(state="hidden")
             assert "embedded=1" in (await sandbox_dialog.locator("iframe").get_attribute("src"))
             assert "← К задачам" not in await sandbox_frame.locator("body").inner_text()
             await sandbox_dialog.locator('header form[method="dialog"] button').click()

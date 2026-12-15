@@ -4,6 +4,12 @@
     const heading = dialog ? dialog.querySelector("#task-dialog-heading") : null;
     const returnManualBtn = dialog ? dialog.querySelector("[data-dialog-return-manual]") : null;
     const dialogCloseBtn = dialog ? dialog.querySelector('header form[method="dialog"] button') : null;
+    const loader = dialog ? dialog.querySelector("[data-dialog-loader]") : null;
+
+    function setDialogLoading(loading) {
+        if (loader) loader.hidden = !loading;
+        if (frame) frame.setAttribute("aria-busy", String(loading));
+    }
     let returnManualHref = "";
     let opener;
     let iframeDirty = false;
@@ -393,10 +399,13 @@
         if (heading) {
             heading.textContent = titleText || "Управление задачей";
         }
+        const centered = triggerEl?.getAttribute("data-unified-task-editor-variant") === "centered";
+        dialog.classList.toggle("task-editor-dialog--centered", centered);
         const url = new URL(href, window.location.origin);
         url.searchParams.set("embedded", "1");
+        if (!dialog.open) dialog.showModal();
+        setDialogLoading(true);
         frame.src = url.href;
-        dialog.showModal();
     }
 
     function toggleTaskRow(row, forceState) {
@@ -703,6 +712,7 @@
 
         frame.addEventListener("load", () => {
             if (!dialog.open) return;
+            setDialogLoading(false);
             iframeDirty = false;
             setInstructionsOpen(Boolean(frame.contentDocument?.querySelector(".task-workspace-grid.has-open-sidebar")));
             try {
@@ -724,6 +734,7 @@
         dialog.addEventListener("close", () => {
             setInstructionsOpen(false);
             setReturnManual("");
+            setDialogLoading(false);
             iframeDirty = false;
             frame.removeAttribute("src");
             if (needsParentRefresh) {

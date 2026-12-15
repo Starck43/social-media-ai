@@ -390,10 +390,13 @@ def test_sandbox_links_present_in_sources_and_omitted_from_wizard():
     sources_tpl = (ROOT / "app/web/templates/web/sources.html").read_text(encoding="utf-8")
     panel_tpl = (ROOT / "app/web/templates/web/_sources_connect_panel.html").read_text(encoding="utf-8")
     sandbox_tpl = (ROOT / "app/web/templates/web/task_discovery_sandbox.html").read_text(encoding="utf-8")
+    dialog_tpl = (ROOT / "app/web/templates/web/_task_editor_dialog.html").read_text(encoding="utf-8")
     assert "/web/tasks/discovery/sandbox" not in auto_tpl
     assert "/web/tasks/vk-cities" in auto_tpl
     assert "/web/tasks/discovery/sandbox" in panel_tpl
     assert "data-unified-task-editor" in panel_tpl
+    assert 'data-unified-task-editor-variant="centered"' in panel_tpl
+    assert "data-dialog-loader" in dialog_tpl
     assert "_sources_connect_panel.html" in sources_tpl
     assert "_task_editor_dialog.html" in sources_tpl
     assert "task-editor-dialog.js" in sources_tpl

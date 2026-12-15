@@ -221,7 +221,7 @@ def test_sources_page_offers_no_manual_creation(env: Environment) -> None:
     assert "data-source-check" in page and "data-source-catalog" in page
     assert 'data-source-dialog-url="/web/sources/3/dialog"' in page
     assert 'name="return_to" value="/web/sources"' in page
-    assert "Проверен" in page and "Создан" not in page
+    assert "Проверен" not in page and "Создан" not in page
     assert "hx-post" not in page
 
 

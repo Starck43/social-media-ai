@@ -76,6 +76,10 @@ dialog[open].sources-dialog {
     background: var(--color-surface);
 }
 
+.sources-table-wrap--transparent {
+    background: transparent;
+}
+
 .sources-table {
     width: 100%;
     min-width: 40rem;
@@ -231,13 +235,19 @@ dialog[open].sources-dialog {
 
 .source-catalog { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .source-catalog [hidden] { display: none !important; }
-.source-catalog .sources-table { min-width: 58rem; }
+.source-catalog .sources-table { min-width: 48rem; }
 /* Names and IDs may be long. Platform and type labels must wrap at words
    in both views, not shrink to a single character on narrow screens. */
 .sources-table td:nth-child(2),
 .sources-table td:nth-child(3) { overflow-wrap: normal; word-break: normal; }
 .sources-table td:first-child { min-width: 12rem; max-width: 22rem; }
-.source-catalog .sources-table-actions { min-width: 12rem; }
+.source-catalog .sources-table-actions {
+    width: 1%;
+    min-width: 8.5rem;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: normal;
+}
 .source-tools, .source-actions, .source-connector {
     display: flex;
     align-items: center;
@@ -317,3 +327,118 @@ dialog[open].sources-dialog {
 .source-connector:hover, .source-connector:focus-visible { background: var(--color-surface-secondary); }
 .source-connector span { overflow-wrap: anywhere; }
 .source-connector svg:last-child { margin-left: auto; flex-shrink: 0; }
+
+/* Command menu popover in sources list (matches /web/scenarios «Действия») */
+.source-row-btn {
+    min-height: 34px;
+    padding: 0.35rem 0.7rem;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: normal;
+}
+
+.source-row-btn .ui-icon {
+    width: 0.9rem;
+    height: 0.9rem;
+}
+
+.source-actions-picker {
+    position: relative;
+}
+
+.source-actions-picker .source-actions-menu {
+    width: max-content;
+    min-width: 13.5rem;
+    left: auto;
+    right: 0;
+    padding: 0.35rem;
+    display: grid;
+    gap: 0.15rem;
+}
+
+.source-actions-picker .source-actions-menu[hidden] {
+    display: none;
+}
+
+.source-popover-form {
+    margin: 0;
+}
+
+.source-actions-picker .source-actions-menu :is(a, button).source-actions-item {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    width: 100%;
+    height: auto;
+    min-height: 34px;
+    padding: 0.38rem 0.65rem;
+    border: 0;
+    border-radius: 0.45rem;
+    background: transparent;
+    color: var(--color-text);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.3;
+    text-decoration: none;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.source-actions-picker .source-actions-menu :is(a, button).source-actions-item:hover:not(:disabled),
+.source-actions-picker .source-actions-menu :is(a, button).source-actions-item:focus-visible:not(:disabled) {
+    background: var(--color-surface-secondary);
+    color: var(--ui-accent);
+}
+
+.source-actions-item .ui-icon {
+    width: 0.95rem;
+    height: 0.95rem;
+    flex-shrink: 0;
+    color: var(--color-text-secondary);
+}
+
+.source-actions-picker .source-actions-menu :is(a, button).source-actions-item:hover:not(:disabled) .ui-icon,
+.source-actions-picker .source-actions-menu :is(a, button).source-actions-item:focus-visible:not(:disabled) .ui-icon {
+    color: var(--ui-accent);
+}
+
+.source-actions-picker .source-actions-menu :is(a, button).source-actions-item--danger {
+    color: #be123c;
+}
+
+.source-actions-item--danger .ui-icon {
+    color: #be123c;
+}
+
+.source-actions-picker .source-actions-menu :is(a, button).source-actions-item--danger:hover:not(:disabled),
+.source-actions-picker .source-actions-menu :is(a, button).source-actions-item--danger:focus-visible:not(:disabled) {
+    background: #fff1f2;
+    color: #9f1239;
+}
+
+html.dark .source-actions-picker .source-actions-menu :is(a, button).source-actions-item--danger,
+html.dark .source-actions-item--danger .ui-icon {
+    color: #fda4af;
+}
+
+html.dark .source-actions-picker .source-actions-menu :is(a, button).source-actions-item--danger:hover:not(:disabled),
+html.dark .source-actions-picker .source-actions-menu :is(a, button).source-actions-item--danger:focus-visible:not(:disabled) {
+    background: color-mix(in srgb, #4c0519 60%, var(--color-surface));
+    color: #fecdd3;
+}
+
+.source-actions-sep {
+    border: 0;
+    border-top: 1px solid var(--color-border);
+    margin: 0.25rem 0.2rem;
+}
+
+.source-actions-blocked {
+    display: block;
+    padding: 0.15rem 0.65rem 0.25rem;
+}

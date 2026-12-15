@@ -3,7 +3,7 @@
 {# Shared by the source catalog and the task wizard. #}
 {% set catalog = catalog|default(false) %}
 {% set table_id = table_id | default('sources-table-wrap') %}
-<div id="{{ table_id }}" class="sources-table-wrap" role="region" aria-label="Таблица источников" tabindex="0">
+<div id="{{ table_id }}" class="sources-table-wrap{% if transparent_table|default(false) %} sources-table-wrap--transparent{% endif %}" role="region" aria-label="Таблица источников" tabindex="0">
     {% if deleted_id | default('') %}<span data-sources-dialog-deleted="{{ deleted_id }}" hidden></span>{% endif %}
     {% if show_flashes | default(false) and flashes %}
     <div class="sources-dialog-flashes" role="status" aria-live="polite">
@@ -21,7 +21,6 @@
             <th scope="col">Тип</th>
             {% if catalog %}<th class="px-4 py-3 text-center">Доступ</th>{% endif %}
             <th scope="col">Статус</th>
-            {% if catalog %}<th scope="col">Проверен</th>{% endif %}
             {% if show_created %}<th scope="col">Создан</th>{% endif %}
             {% if catalog or (perms and perms.can('source', 'delete')) %}<th scope="col"><span{% if not catalog %} class="sr-only"{% endif %}>Действия</span></th>{% endif %}
         </tr>
@@ -34,7 +33,8 @@
         <tr{% if catalog %} data-source-row="collection{{ ' attention' if attention else '' }}{{ ' disabled' if not source.is_active else '' }}"{% endif %}>
             <td>
                 {% if catalog %}
-                <a href="/web/sources/{{ source.id }}" class="sources-table-name">{{ source.name }}</a>
+                <a href="/web/sources/{{ source.id }}" class="sources-table-name"
+                   data-source-dialog-url="/web/sources/{{ source.id }}/dialog">{{ source.name }}</a>
                 <span class="sources-table-meta">{{ source.external_id }}</span>
                 {% else %}
                 <button type="button" class="sources-table-name"
@@ -71,9 +71,6 @@
                 <span class="sources-status sources-status--attention" title="{{ conn.detail }}">{{ conn.label }}</span>
                 {% endif %}
             </td>
-            {% if catalog %}
-            <td>{{ source.last_checked|human_dt(tz=_tz) if source.last_checked|default(none) else '—' }}</td>
-            {% endif %}
             {% if show_created %}
             <td class="sources-table-date">{{ source.created_at|human_dt(tz=_tz) }}</td>
             {% endif %}
@@ -81,25 +78,82 @@
             <td class="sources-table-actions">
                 <div class="source-actions">
                 {% if catalog %}
-                <button type="button" class="ui-button ui-button-quiet" data-source-dialog-url="/web/sources/{{ source.id }}/dialog"
-                        title="Карточка источника" aria-label="Карточка источника {{ source.name }}">{{ icon('info') }}</button>
-                {% if perms and perms.can('plannertask', 'view') and perms.can('plannertask', 'update') and source.is_active and not source.owner_task_id and not source.lane_private|default(false) %}
-                <form method="post" action="/web/sources/{{ source.id }}/check" data-source-check>
-                    <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    <button class="ui-button ui-button-quiet" title="Проверить источник" aria-label="Проверить источник {{ source.name }}">{{ icon('refresh') }}</button>
-                </form>
-                {% if perms.can('plannertask', 'create') and source.id in selectable|default([]) %}
-                <a class="ui-button ui-button-soft" href="/web/tasks/new?source_id={{ source.id }}" aria-label="Создать задачу для {{ source.name }}">В задачу</a>
-                {% endif %}
-                {% endif %}
-                {% endif %}
-                {% if perms and perms.can('source', 'delete') %}
+                <div class="shell-popover source-actions-picker" data-shell-popover data-source-actions-menu>
+                    <button type="button"
+                            class="ui-button ui-button-quiet source-row-btn"
+                            data-popover-trigger
+                            aria-expanded="false"
+                            aria-haspopup="menu"
+                            aria-controls="src-act-{{ source.id }}-popover"
+                            aria-label="Действия с источником {{ source.name|e }}">
+                        {{ icon('sliders') }}<span>Действия</span>
+                        <span aria-hidden="true" class="shell-select-chevron"></span>
+                    </button>
+                    <div id="src-act-{{ source.id }}-popover"
+                         class="shell-popover-panel source-actions-menu"
+                         hidden role="menu"
+                         aria-label="Команды источника">
+                        <button type="button" role="menuitem" class="source-actions-item"
+                                data-source-dialog-url="/web/sources/{{ source.id }}/dialog"
+                                title="Карточка источника"
+                                aria-label="Карточка источника {{ source.name|e }}">
+                            {{ icon('info') }}<span>Карточка источника</span>
+                        </button>
+                        {% if perms and perms.can('plannertask', 'view') and perms.can('plannertask', 'update') and source.is_active and not source.owner_task_id and not source.lane_private|default(false) %}
+                        <form method="post" action="/web/sources/{{ source.id }}/check" data-source-check class="source-popover-form">
+                            <input type="hidden" name="_csrf" value="{{ csrf }}">
+                            <button type="submit" role="menuitem" class="source-actions-item"
+                                    title="Проверить источник"
+                                    aria-label="Проверить источник {{ source.name|e }}">
+                                {{ icon('refresh') }}<span>Проверить источник</span>
+                            </button>
+                        </form>
+                        {% if perms.can('plannertask', 'create') and source.id in selectable|default([]) %}
+                        <a role="menuitem" class="source-actions-item"
+                           href="/web/tasks/new?source_id={{ source.id }}"
+                           aria-label="Создать задачу для {{ source.name|e }}">
+                            {{ icon('plus') }}<span>В задачу</span>
+                        </a>
+                        {% endif %}
+                        {% endif %}
+                        {% if perms and perms.can('source', 'delete') %}
+                        {% set blocker = delete_blockers.get(source.id) %}
+                        {% if blocker and not perms.can('agenttask', 'view') %}
+                        {% set blocker = 'Удаление недоступно: источник связан с задачей или изолирован.' %}
+                        {% endif %}
+                        <hr class="source-actions-sep">
+                        {% if blocker %}
+                        <button type="button" role="menuitem" disabled title="{{ blocker }}" aria-label="{{ blocker }}"
+                                class="source-actions-item source-actions-item--danger sources-delete">
+                            {{ icon('trash') }}<span>Удалить источник</span>
+                        </button>
+                        <span class="sources-table-blocked source-actions-blocked" title="{{ blocker }}">занят задачей</span>
+                        {% else %}
+                        <form method="post" action="/web/sources/{{ source.id }}/delete" class="source-popover-form"
+                              data-source-review="/web/sources/{{ source.id }}/delete-review"
+                              data-confirm="«{{ source.name|e }}» будет удалён безвозвратно вместе с его аналитикой."
+                              data-confirm-title="Удалить источник?" data-confirm-label="Удалить навсегда">
+                            <input type="hidden" name="confirmation" value="">
+                            <input type="hidden" name="_csrf" value="{{ csrf }}">
+                            <input type="hidden" name="return_to" value="{{ return_to }}">
+                            {{ tenant_field(is_superuser, filter_tenant_id) }}
+                            <button type="submit" role="menuitem" title="Удалить источник"
+                                    aria-label="Удалить источник {{ source.name|e }}"
+                                    class="source-actions-item source-actions-item--danger sources-delete">
+                                {{ icon('trash') }}<span>Удалить источник</span>
+                            </button>
+                        </form>
+                        {% endif %}
+                        {% endif %}
+                    </div>
+                </div>
+                {% elif perms and perms.can('source', 'delete') %}
                 {% set blocker = delete_blockers.get(source.id) %}
                 {% if blocker and not perms.can('agenttask', 'view') %}
                 {% set blocker = 'Удаление недоступно: источник связан с задачей или изолирован.' %}
                 {% endif %}
                 {% if blocker %}
-                <button type="button" disabled title="{{ blocker }}" aria-label="{{ blocker }}" class="sources-delete"{% if not catalog %} hidden{% endif %}>
+                <button type="button" disabled title="{{ blocker }}" aria-label="{{ blocker }}" class="sources-delete" hidden>
                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
                          stroke-width="1.5" stroke="currentColor" class="h-4 w-4" aria-hidden="true">
                         <path stroke-linecap="round" stroke-linejoin="round"

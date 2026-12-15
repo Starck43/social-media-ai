@@ -8,78 +8,222 @@
     </div>
 {% else %}
 {% set platform_key = source.platform.platform_type.db_value %}
-<div id="source-detail-body" class="sources-detail">
-    {% if dialog_view and flashes %}
-        <div class="sources-dialog-flashes" role="status" aria-live="polite">
-            {% for f in flashes %}
-            <p class="sources-dialog-flash sources-dialog-flash--{{ f.kind }}">{{ f.text }}</p>
-            {% endfor %}
-        </div>
-    {% endif %}
+{% set has_active_schedule = schedules | selectattr('effective_active') | list | length > 0 %}
+{% set fallback_rules = {
+    'default': {
+        'source_types': source_types | map(attribute='db_value') | list,
+        'modes': ['pull', 'user']
+    },
+    'platforms': {
+        'vk': {'source_types': ['user', 'group', 'public', 'page', 'event', 'market', 'album', 'search'], 'modes': ['pull', 'user']},
+        'telegram': {'source_types': ['channel', 'group', 'supergroup', 'chat', 'user', 'bot', 'broadcast'], 'modes': ['pull', 'push', 'user']},
+        'max': {'source_types': ['channel', 'group', 'chat', 'user'], 'modes': ['pull', 'user']},
+        'yandex_disk': {'source_types': ['drive_folder'], 'modes': ['pull', 'user']},
+        'mailru_cloud': {'source_types': ['drive_folder'], 'modes': ['pull', 'user']}
+    },
+    'push_modes': ['push']
+} %}
+{% set active_rules = source_field_rules if source_field_rules is defined and source_field_rules else fallback_rules %}
+{% set current_platform_rules = active_rules.platforms.get(platform_key, active_rules.default) %}
+{% set allowed_types_now = current_platform_rules.source_types %}
+{% set allowed_modes_now = current_platform_rules.modes %}
+<div id="source-detail-body"
+     class="sources-detail{{ ' sources-detail--dialog' if dialog_view else ' sources-detail--page' }}"
+     data-source-title="{{ source.name|e }}">
+    <div class="source-workspace-grid">
+        <div class="source-detail-main">
+            {% if dialog_view and flashes %}
+                <div class="sources-dialog-flashes" role="status" aria-live="polite">
+                    {% for f in flashes %}
+                    <p class="sources-dialog-flash sources-dialog-flash--{{ f.kind }}">{{ f.text }}</p>
+                    {% endfor %}
+                </div>
+            {% endif %}
 
-    <section class="ui-card source-overview" aria-label="Состояние источника">
-        <div class="source-line">
-            <div class="source-identity">
-                {% if platform_key in ('vk', 'telegram', 'max') %}
-                    {{ brand_icon(platform_key, source.platform.name, decorative=true) }}
+            <section class="ui-card source-overview" aria-label="Состояние источника">
+                <div class="source-line">
+                    <div class="source-identity">
+                        {% if platform_key in ('vk', 'telegram', 'max') %}
+                            {{ brand_icon(platform_key, source.platform.name, decorative=true) }}
+                        {% endif %}
+                        <div>
+                            <div>{{ source.platform.name }} · {{ source.source_type.display_name }}</div>
+                            <div class="ui-muted">Внешний ID <code>{{ source.external_id }}</code></div>
+                        </div>
+                    </div>
+                    <span class="ui-badge {{ 'ui-positive' if source.is_active else 'ui-muted' }}">
+                        <span class="ui-dot" aria-hidden="true"></span>{{ 'Включён' if source.is_active else 'Выключен' }}
+                    </span>
+                    <span class="source-check ui-muted">{{ icon('clock') }} Последняя проверка <strong>{{ last_checked_label }}</strong></span>
+                </div>
+                {% if not is_ready and readiness_hint %}
+                    <div class="source-note">
+                        {{ icon('info') }}
+                        <p>{{ readiness_hint }}</p>
+                        {% if can_view_tasks and source.is_active and not mode.is_push and not has_active_schedule %}
+                            <a class="ui-button ui-button-quiet" href="/web/tasks">К задачам {{ icon('arrow-right') }}</a>
+                        {% endif %}
+                    </div>
                 {% endif %}
-                <div>
-                    {% if dialog_view %}<strong>{{ source.name }}</strong>{% endif %}
-                    <div>{{ source.platform.name }} · {{ source.source_type.display_name }}</div>
-                    <div class="ui-muted">Внешний ID <code>{{ source.external_id }}</code></div>
-                </div>
-            </div>
-            <span class="ui-badge {{ 'ui-positive' if source.is_active else 'ui-muted' }}">
-                <span class="ui-dot" aria-hidden="true"></span>{{ 'Включён' if source.is_active else 'Выключен' }}
-            </span>
-            <span class="source-check ui-muted">{{ icon('clock') }} Последняя проверка <strong>{{ last_checked_label }}</strong></span>
-        </div>
-        {% if not is_ready and readiness_hint %}
-            <div class="source-note">
-                {{ icon('info') }}
-                <p>{{ readiness_hint }}</p>
-                {% if can_view_tasks and source.is_active and not mode.is_push and not schedules and not dialog_view %}
-                    <a class="ui-button ui-button-quiet" href="/web/tasks">К задачам {{ icon('arrow-right') }}</a>
-                {% endif %}
-            </div>
-        {% endif %}
-        {% set has_metrics = analytics_count or pending_count or given_up %}
-        <details class="source-stats"{% if has_metrics %} open{% endif %}>
-            <summary>
-                <h2>{{ icon('chart') }} Статистика источника {{ icon('chevron-down') }}</h2>
-                {% if not has_metrics %}
-                    <span class="ui-muted">Пока нет сохранённых анализов и записей в очереди.</span>
-                {% endif %}
-            </summary>
-            <div class="source-metrics">
-                <div>
-                    <p class="text-2xl">{{ analytics_count }}</p>
-                    <p class="ui-muted">сохранённых анализов</p>
-                </div>
-                <div>
-                    <p class="text-2xl">{{ pending_count - given_up }}</p>
-                    <p class="ui-muted">сырых записей ждут анализа</p>
-                </div>
-                <div>
-                    <p class="text-2xl">{{ given_up }}{% if given_up %} {{ icon('alert') }}{% endif %}</p>
-                    <p class="ui-muted">попытки приостановлены</p>
-                </div>
-                <div>
-                    <p class="text-2xl">{{ sentiment_label }}</p>
-                    <p class="ui-muted">средняя тональность</p>
-                    {% if recent_count %}<span class="ui-muted">последних анализов · {{ recent_count }}</span>{% endif %}
-                </div>
-                <div>
-                    <p class="text-2xl">${{ "%.2f"|format(cost_usd) }}</p>
-                    <p class="ui-muted">расчётная стоимость</p>
-                </div>
-            </div>
-        </details>
-    </section>
+                {% set has_metrics = analytics_count or pending_count or given_up %}
+                <details class="source-stats"{% if has_metrics %} open{% endif %}>
+                    <summary>
+                        <h2>{{ icon('chart') }} Статистика источника {{ icon('chevron-down') }}</h2>
+                        {% if not has_metrics %}
+                            <span class="ui-muted">Пока нет сохранённых анализов и записей в очереди.</span>
+                        {% endif %}
+                    </summary>
+                    <div class="source-metrics">
+                        <div>
+                            <p class="text-2xl">{{ analytics_count }}</p>
+                            <p class="ui-muted">сохранённых анализов</p>
+                        </div>
+                        <div>
+                            <p class="text-2xl">{{ pending_count - given_up }}</p>
+                            <p class="ui-muted">сырых записей ждут анализа</p>
+                        </div>
+                        <div>
+                            <p class="text-2xl">{{ given_up }}{% if given_up %} {{ icon('alert') }}{% endif %}</p>
+                            <p class="ui-muted">попытки приостановлены</p>
+                        </div>
+                        <div>
+                            <p class="text-2xl">{{ sentiment_label }}</p>
+                            <p class="ui-muted">средняя тональность</p>
+                            {% if recent_count %}<span class="ui-muted">последних анализов · {{ recent_count }}</span>{% endif %}
+                        </div>
+                        <div>
+                            <p class="text-2xl">${{ "%.2f"|format(cost_usd) }}</p>
+                            <p class="ui-muted">расчётная стоимость</p>
+                        </div>
+                    </div>
+                </details>
+            </section>
 
-    <div class="source-columns">
-        <div class="source-context">
-            <section class="ui-card">
+            <section class="source-settings-panel" id="source-settings" tabindex="-1">
+                {% if can_update %}
+                    {% set options = namespace(platforms=[], types=[], modes=[], owners=[]) %}
+                    {% for platform in platforms %}
+                        {% set _ = options.platforms.append((platform.platform_type.db_value, platform.name, '')) %}
+                    {% endfor %}
+                    {% for kind in source_types %}
+                        {% set _ = options.types.append((kind.db_value, kind.display_name, '')) %}
+                    {% endfor %}
+                    {% for key, hint in modes %}
+                        {% set _ = options.modes.append((key, mode_labels[key], hint)) %}
+                    {% endfor %}
+                    {% if orphaned_owner_id %}
+                        {% set options.owners = [(orphaned_owner_id, 'Участник #' ~ orphaned_owner_id ~ ' вне списка', '')] %}
+                    {% endif %}
+                    {% for member in members %}
+                        {% set _ = options.owners.append((member.id, member.username, '')) %}
+                    {% endfor %}
+                    <form method="post" action="/web/sources/{{ source.id }}" class="source-settings-form"
+                          data-source-settings-form
+                          data-initial-platform="{{ platform_key }}"
+                          data-initial-source-type="{{ source.source_type.db_value }}"
+                          data-initial-mode="{{ mode.key }}"
+                          data-source-field-rules='{{ active_rules|tojson }}'
+                          {% if dialog_view %}
+                          hx-post="/web/sources/{{ source.id }}"
+                          hx-target="#source-detail-body" hx-select="#source-detail-body" hx-swap="outerHTML"
+                          {% endif %}>
+                        <input type="hidden" name="_csrf" value="{{ csrf }}">
+                        {% if dialog_view %}<input type="hidden" name="dialog_view" value="1">{% endif %}
+                        {% if is_superuser %}<input type="hidden" name="tenant_id" value="{{ source.tenant_id }}">{% endif %}
+                        <div class="source-settings-header">
+                            <h2>{{ icon('sliders') }} Настройки источника</h2>
+                            {{ switch_toggle("is_active", "Активен", checked=source.is_active) }}
+                        </div>
+                        <div>
+                            <label for="source-name">Название</label>
+                            <input id="source-name" name="name" maxlength="100" value="{{ source.name|e }}" class="ui-control">
+                        </div>
+                        <div>
+                            <label for="source-external-id">Внешний ID</label>
+                            <input id="source-external-id" name="external_id" required maxlength="200" value="{{ source.external_id|e }}" class="ui-control font-mono">
+                        </div>
+                        <div data-source-field="platform">
+                            <label for="source-platform-trigger">Платформа</label>
+                            {{ popover_select('platform', 'source-platform', options.platforms, platform_key,
+                                              placeholder=source.platform.name, allow_empty=false, label='Платформа', work=true) }}
+                        </div>
+                        <div data-source-field="source_type">
+                            <label for="source-type-trigger">Тип источника</label>
+                            {{ popover_select('source_type', 'source-type', options.types, source.source_type.db_value,
+                                              placeholder=source.source_type.display_name, allow_empty=false, label='Тип источника', work=true,
+                                              searchable=options.types|length > 8) }}
+                        </div>
+                        <div data-source-field="mode">
+                            <label for="source-mode-trigger">Режим сбора</label>
+                            {{ popover_select('mode', 'source-mode', options.modes, mode.key, allow_empty=false, label='Режим сбора', work=true) }}
+                        </div>
+                        <div data-source-field="token_owner"{% if mode.is_push %} hidden{% endif %}>
+                            <label for="source-token-owner-trigger">Владелец личного токена</label>
+                            {{ popover_select('token_owner', 'source-token-owner', options.owners,
+                                              orphaned_owner_id or (token_owner.id if token_owner else ''),
+                                              placeholder='Автоматически', label='Владелец личного токена', work=true, searchable=true) }}
+                            {% if orphaned_owner_id %}
+                                <p class="source-caption">Сохранённый владелец токена отсутствует среди участников. Выберите другого участника или «Автоматически».</p>
+                            {% endif %}
+                        </div>
+                        <p class="source-caption ui-muted" data-source-field="token_owner_hint"{% if mode.is_push %} hidden{% endif %}>При выборе «Автоматически» используется токен участника, добавившего источник. Если он не указан или больше не состоит в пространстве, остаётся только общий доступ.</p>
+                        <div class="source-line source-divider source-settings-actions">
+                            <button type="submit" class="ui-button ui-button-primary">{{ icon('check') }} Сохранить настройки</button>
+                        </div>
+                    </form>
+                {% else %}
+                    <div class="source-settings-header">
+                        <h2>{{ icon('sliders') }} Настройки источника</h2>
+                    </div>
+                    <p class="ui-muted">У вас нет права изменять настройки источника.</p>
+                {% endif %}
+            </section>
+
+            {% if not dialog_view and (can_delete or can_delete_unprocessed) %}
+            <details class="source-deletion">
+                <summary>{{ icon('trash') }} Удаление данных</summary>
+                {% if can_delete_unprocessed %}
+                    <div class="source-line source-divider">
+                        <div>
+                            <strong>Необработанный контент · {{ pending_count }}</strong>
+                            <p class="source-caption ui-muted">Сохранённые анализы и квитанции останутся. Удаление недоступно, пока сбор или анализ ожидает запуска либо выполняется.</p>
+                        </div>
+                        <form method="post" action="/web/sources/{{ source.id }}/delete-unprocessed"
+                              data-confirm="Будут удалены все сырые записи этого источника. Сохранённые анализы и квитанции анализа останутся без изменений."
+                              data-confirm-title="Удалить необработанный контент?" data-confirm-label="Удалить контент">
+                            <input type="hidden" name="_csrf" value="{{ csrf }}">
+                            {% if is_superuser %}<input type="hidden" name="tenant_id" value="{{ source.tenant_id }}">{% endif %}
+                            <button type="submit" class="ui-button ui-button-danger-quiet">Удалить необработанный контент</button>
+                        </form>
+                    </div>
+                {% endif %}
+                {% if can_delete and not dialog_view %}
+                    <div class="source-line source-divider">
+                        <div>
+                            <strong>Источник и аналитика</strong>
+                            <p class="source-caption ui-muted">{{ delete_blocker or 'Восстановить удалённые данные будет нельзя.' }}</p>
+                        </div>
+                        {% if delete_blocker %}
+                            <button type="button" disabled title="{{ delete_blocker }}" class="ui-button ui-button-danger-quiet">Удалить источник</button>
+                        {% else %}
+                            <form method="post" action="/web/sources/{{ source.id }}/delete"
+                                  data-source-review="/web/sources/{{ source.id }}/delete-review"
+                                  data-confirm="«{{ source.name|e }}» будет удалён безвозвратно вместе с его аналитикой."
+                                  data-confirm-title="Удалить источник?" data-confirm-label="Удалить навсегда">
+                                <input type="hidden" name="confirmation" value="">
+                                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                {% if is_superuser %}<input type="hidden" name="tenant_id" value="{{ source.tenant_id }}">{% endif %}
+                                <button type="submit" class="ui-button ui-button-danger-quiet">Удалить источник</button>
+                            </form>
+                        {% endif %}
+                    </div>
+                {% endif %}
+            </details>
+            {% endif %}
+        </div>
+
+        <aside class="source-detail-sidebar" aria-label="Сбор, доступ и связанные задачи">
+            <section class="source-sidebar-section">
                 <h2>{{ icon('chain') }} Сбор и доступ</h2>
                 <div class="source-line">
                     <span class="ui-muted">Режим сбора</span>
@@ -115,7 +259,7 @@
                 {% endif %}
             </section>
 
-            <section class="ui-card">
+            <section class="source-sidebar-section">
                 <h2>{{ icon('tasks') }} Связанные с источником задачи
                     {% if can_view_tasks %}<span class="ui-count">{{ schedules|length }}</span>{% endif %}
                 </h2>
@@ -142,119 +286,7 @@
                     <p class="source-caption ui-muted">Здесь показаны только прямые связи. Сбор также зависит от задач для всех активных источников.</p>
                 {% endif %}
             </section>
-        </div>
-
-        <section class="ui-card" id="source-settings" tabindex="-1">
-            <h2>{{ icon('sliders') }} Настройки источника</h2>
-            {% if can_update %}
-                {% set options = namespace(platforms=[], types=[], modes=[], owners=[]) %}
-                {% for platform in platforms %}
-                    {% set _ = options.platforms.append((platform.platform_type.db_value, platform.name, '')) %}
-                {% endfor %}
-                {% for kind in source_types %}
-                    {% set _ = options.types.append((kind.db_value, kind.display_name, '')) %}
-                {% endfor %}
-                {% for key, hint in modes %}
-                    {% set _ = options.modes.append((key, mode_labels[key], hint)) %}
-                {% endfor %}
-                {% if orphaned_owner_id %}
-                    {% set options.owners = [(orphaned_owner_id, 'Участник #' ~ orphaned_owner_id ~ ' вне списка', '')] %}
-                {% endif %}
-                {% for member in members %}
-                    {% set _ = options.owners.append((member.id, member.username, '')) %}
-                {% endfor %}
-                <form method="post" action="/web/sources/{{ source.id }}" class="source-settings-form"
-                      {% if dialog_view %}
-                      hx-post="/web/sources/{{ source.id }}"
-                      hx-target="#source-detail-body" hx-select="#source-detail-body" hx-swap="outerHTML"
-                      {% endif %}>
-                    <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    {% if dialog_view %}<input type="hidden" name="dialog_view" value="1">{% endif %}
-                    {% if is_superuser %}<input type="hidden" name="tenant_id" value="{{ source.tenant_id }}">{% endif %}
-                    <div>
-                        <label for="source-name">Название</label>
-                        <input id="source-name" name="name" maxlength="100" value="{{ source.name|e }}" class="ui-control">
-                    </div>
-                    <div>
-                        <label for="source-external-id">Внешний ID</label>
-                        <input id="source-external-id" name="external_id" required maxlength="200" value="{{ source.external_id|e }}" class="ui-control font-mono">
-                    </div>
-                    <div>
-                        <label for="source-platform-trigger">Платформа</label>
-                        {{ popover_select('platform', 'source-platform', options.platforms, platform_key,
-                                          placeholder=source.platform.name, allow_empty=false, label='Платформа', work=true) }}
-                    </div>
-                    <div>
-                        <label for="source-type-trigger">Тип источника</label>
-                        {{ popover_select('source_type', 'source-type', options.types, source.source_type.db_value,
-                                          placeholder=source.source_type.display_name, allow_empty=false, label='Тип источника', work=true,
-                                          searchable=options.types|length > 8) }}
-                    </div>
-                    <div>
-                        <label for="source-mode-trigger">Режим сбора</label>
-                        {{ popover_select('mode', 'source-mode', options.modes, mode.key, allow_empty=false, label='Режим сбора', work=true) }}
-                    </div>
-                    <div>
-                        <label for="source-token-owner-trigger">Владелец личного токена</label>
-                        {{ popover_select('token_owner', 'source-token-owner', options.owners,
-                                          orphaned_owner_id or (token_owner.id if token_owner else ''),
-                                          placeholder='Автоматически', label='Владелец личного токена', work=true, searchable=true) }}
-                        {% if orphaned_owner_id %}
-                            <p class="source-caption">Сохранённый владелец токена отсутствует среди участников. Выберите другого участника или «Автоматически».</p>
-                        {% endif %}
-                    </div>
-                    <p class="source-caption ui-muted">При выборе «Автоматически» используется токен участника, добавившего источник. Если он не указан или больше не состоит в пространстве, остаётся только общий доступ.</p>
-                    <div class="source-line source-divider">
-                        {{ switch_toggle("is_active", "Источник активен", checked=source.is_active) }}
-                        <button type="submit" class="ui-button ui-button-primary">{{ icon('check') }} Сохранить настройки</button>
-                    </div>
-                </form>
-            {% else %}
-                <p class="ui-muted">У вас нет права изменять настройки источника.</p>
-            {% endif %}
-        </section>
+        </aside>
     </div>
-
-    {% if not dialog_view and (can_delete or can_delete_unprocessed) %}
-    <details class="source-deletion">
-        <summary>{{ icon('trash') }} Удаление данных</summary>
-        {% if can_delete_unprocessed %}
-            <div class="source-line source-divider">
-                <div>
-                    <strong>Необработанный контент · {{ pending_count }}</strong>
-                    <p class="source-caption ui-muted">Сохранённые анализы и квитанции останутся. Удаление недоступно, пока сбор или анализ ожидает запуска либо выполняется.</p>
-                </div>
-                <form method="post" action="/web/sources/{{ source.id }}/delete-unprocessed"
-                      data-confirm="Будут удалены все сырые записи этого источника. Сохранённые анализы и квитанции анализа останутся без изменений."
-                      data-confirm-title="Удалить необработанный контент?" data-confirm-label="Удалить контент">
-                    <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    {% if is_superuser %}<input type="hidden" name="tenant_id" value="{{ source.tenant_id }}">{% endif %}
-                    <button type="submit" class="ui-button ui-button-danger-quiet">Удалить необработанный контент</button>
-                </form>
-            </div>
-        {% endif %}
-        {% if can_delete and not dialog_view %}
-            <div class="source-line source-divider">
-                <div>
-                    <strong>Источник и аналитика</strong>
-                    <p class="source-caption ui-muted">{{ delete_blocker or 'Восстановить удалённые данные будет нельзя.' }}</p>
-                </div>
-                {% if delete_blocker %}
-                    <button type="button" disabled title="{{ delete_blocker }}" class="ui-button ui-button-danger-quiet">Удалить источник</button>
-                {% else %}
-                    <form method="post" action="/web/sources/{{ source.id }}/delete"
-                          data-source-review="/web/sources/{{ source.id }}/delete-review"
-                          data-confirm="«{{ source.name|e }}» будет удалён безвозвратно вместе с его аналитикой."
-                          data-confirm-title="Удалить источник?" data-confirm-label="Удалить навсегда">
-                        <input type="hidden" name="confirmation" value="">
-                        <input type="hidden" name="_csrf" value="{{ csrf }}">
-                        {% if is_superuser %}<input type="hidden" name="tenant_id" value="{{ source.tenant_id }}">{% endif %}
-                        <button type="submit" class="ui-button ui-button-danger-quiet">Удалить источник</button>
-                    </form>
-                {% endif %}
-            </div>
-        {% endif %}
-    </details>
-    {% endif %}
 </div>
 {% endif %}

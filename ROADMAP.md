@@ -56,8 +56,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P2-T09](docs/tasks/p2-t09.md) production billing verification — **TODO** (gate: production activation/cutover; not claimable before it) · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) File workspace: residual slices S1 (lifecycle), S2 (typed actions), and S4 (measurement harness) delivered; remaining scope stays gated (S3 version freshness, P8-T34 byte authority, local-only execution with P18, activation, D21 mutations) — **TODO** (gate: owner activation / reviewed provider capability / consumer contract request; not claimable before it; S1/S2 delivered 2026-11-19, S4 delivered 2026-11-21, increment accepted 2026-11-03 `6433ae6a`/`48caea61`) · unassigned · — · [residual slices](docs/tasks/p12-t12.md#residual-slices-unblock-or-owner-prioritize-first) · [increment audit](docs/audit/p12/p12-t12-increment.md) · `P2` · `C5`
 
-- [P22-T92](docs/tasks/p22-t92.md) Documents, Files and Knowledge task entry points — **IN_PROGRESS** (after T86, T91) · @Starck43 · remote-lane-p22-t93-t92 · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
-- [P22-T93](docs/tasks/p22-t93.md) Authorized work and calendar sources for task types — **IN_PROGRESS** (after T86) · @Starck43 · remote-lane-p22-t93-t92 · [scope](docs/product/TASK_TYPE_ROLLOUT.md) · `P2` · `C4`
 
 Registered tooling follow-ups (not phase work; repo-level hygiene):
 
@@ -181,6 +179,8 @@ row/card for it, and delete the mention once the caveat is closed or covered by
 an open row. Caveats already tracked by open rows (e.g. P18 gates via Q-19/Q-22,
 P12-T12 residual slices, P2-T09 production verification) are not duplicated here.
 
+- **P22-T92**: real cloud accounts, dormant provider activation, live file byte sync/publication, private file result artifact storage/publication, corpus rebuilds, public schema migrations, and reconciling the pre-existing `tests/files/test_p12_t12_catalog_web.py` base fixture (`GET / -> 307 /web/`) remain deferred until separately authorized · [audit](docs/audit/p22/p22-t92.md).
+- **P22-T93**: live Jira/Slack/Bitrix24/1C accounts, OAuth onboarding/token refresh, dormant provider activation, upstream work/CRM mutations/transitions, and public schema migrations remain deferred and fail-closed until separately authorized · [audit](docs/audit/p22/p22-t93.md).
 - **P22-T86**: reconcile the two pre-existing operation-manifest parity failures at the next T07 parity change · [audit](docs/audit/p22/p22-t86.md).
 - **P22-T95**: post-PR-#644 wiring of the image-draft seams into `task_run_worker.py`/`app/agent/toolset/`/`task_results.py`, and live provider activation / real workspace upload / publication approval flows, remain fail-closed until separately authorized · [audit](docs/audit/p22/p22-t95.md).
 

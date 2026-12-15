@@ -107,7 +107,7 @@ Draft Jinja2 templates for all expansion views are already checked into `app/web
 
 ## File-workspace continuation
 
-- [P12-T12 increment audit](../audit/p12/p12-t12-increment.md): **accepted 2026-11-03** at source `6433ae6a7615f63f2b204636b8538196986d18a9`, merged as `48caea61d10c5d586d0d97880dc413b215432665`. See [active card](../tasks/p12-t12.md) for gated residual scope; current status is in ROADMAP. [P22-T92](../tasks/p22-t92.md) consumes accepted reads without expanding byte or write authority.
+- [P12-T12 increment audit](../audit/p12/p12-t12-increment.md): **accepted 2026-11-03** at source `6433ae6a7615f63f2b204636b8538196986d18a9`, merged as `48caea61d10c5d586d0d97880dc413b215432665`. See [active card](../tasks/p12-t12.md) for gated residual scope; current status is in ROADMAP. [P22-T92](../audit/p22/p22-t92.md) consumes accepted reads without expanding byte or write authority.
 
 - [P12-T13 audit](../audit/p12/p12-t13.md): **DONE 2026-11-03**, accepted contract-review scope at PR #327 source `6433ae6a7615f63f2b204636b8538196986d18a9`; provider activation and implementation remain in P12-T12/P8-T34.
 - [P8-T34 audit](../audit/p8/p8-t34.md) — **DONE 2026-12-13** at `bc8bf9b475d568b21e391c8885c210c4e9a2ce48`.

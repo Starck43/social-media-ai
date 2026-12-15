@@ -37,7 +37,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 - [P22-T85](docs/tasks/p22-t85.md) Final AgentTask retirement and coordinated cutover — **IN_PROGRESS** (56 schedules and bootstrap switched. API, digest, brief and source parity pending. Drain before switch or rollback, no uncertain replay or ID reuse with live claims) · Astra · Dot / AgentTask retirement 2026-12-14 12:45 MSK (`Sentinel_578510a59f648191bb49cec0eaae261a`) · `P0` · `C5`
 - [P22-T96](docs/tasks/p22-t96.md) Source isolation and independent lifetime — **IN_PROGRESS** · Astra · Dot / AgentTask retirement 2026-12-14 12:45 MSK (`Sentinel_578510a59f648191bb49cec0eaae261a`) · `P0` · `C5`
-- [P22-T97](docs/tasks/p22-t97.md) Independent maintenance identity and bounded dispatch — **TODO** · unassigned · `P0` · `C5`
+- [P22-T97](docs/tasks/p22-t97.md) Independent maintenance identity and bounded dispatch — **IN_PROGRESS** · [Codex](codex://threads/01a27aec-f210-7e63-a9f2-723a48bedc31) · `P0` · `C5`
 - [P22-T98](docs/tasks/p22-t98.md) Subscription schedules and signed morning briefs — **TODO** · unassigned · `P0` · `C5`
 - [P22-T99](docs/tasks/p22-t99.md) Native effects, launch and action history — **TODO** · unassigned · `P0` · `C5`
 - [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity — **TODO** · unassigned · `P0` · `C5`

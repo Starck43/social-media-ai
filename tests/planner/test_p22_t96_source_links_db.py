@@ -1,6 +1,8 @@
 """One/two-source overlap under the existing socket-only t12_drill guard."""
 
+import json
 from datetime import datetime, timezone
+from hashlib import sha256
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
@@ -10,13 +12,14 @@ from sqlalchemy import select
 from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.jobs.dispatcher import _execute_claimed
-from app.models import AgentTask, Job, Source
+from app.models import AgentTask, CollectedItem, Job, Source
 from app.models.managers.job_manager import JobManager
 from app.models.planner import LegacyTaskId, TaskPlanBinding, TaskPlanRevision, TaskRun, TaskTrigger
 from app.services.billing.payer import configure_current_personal_account, consent_current_user_as_task_payer
 from app.services.collection.source_deletion import SourceDeleteBlocked, delete_source
 from app.services.execution_plan_contracts import ExecutionPlanError
 from app.services.monitoring.collector import ContentCollector
+from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.legacy_migration import (
     LegacyMappingConflict,
     _agent_fingerprint,
@@ -239,3 +242,127 @@ async def test_reverse_pair_only_after_one_settled_receipt(drill, workspace, vk_
             assert await _agent_source_ids(db, row) == sorted([x, y])
             trigger = await db.scalar(select(TaskTrigger).filter_by(task_id=armed.task_id))
             assert trigger is not None and not trigger.enabled
+
+
+@pytest.mark.parametrize("history", ["intact", "pruned", "busy", "other_source"])
+async def test_reverse_checks_persisted_items_including_deduplicated_rows(
+    drill, workspace, vk_sources, monkeypatch, history
+):
+    """No provider calls. Use the actual worker's nonempty read_posts receipt."""
+    tenant, y = workspace.tenants[0].id, vk_sources[0]
+    with workspace.scope():
+        x, schedule, expected = await _pair(workspace, y)
+        armed = await switch(schedule, **expected)
+        # A separate canonical reader depends on Y; never arm a second poller.
+        reader = await task_service.create(CreateTask(title="Synthetic shared reader"))
+        saved = await execution_plan_service.publish(
+            reader.id,
+            reader.version,
+            json.dumps(
+                {
+                    "steps": [{"name": "read", "operation": "social.cached", "bindings": ["shared"]}],
+                    "bindings": [
+                        {
+                            "name": "shared",
+                            "resource_id": y,
+                            "capability": "vk.posts.read",
+                            "vk_access": {"mode": "api"},
+                        }
+                    ],
+                }
+            ),
+            require_runnable=True,
+        )
+        await _admitted(saved, [y])
+
+    async def stage(sid, producer):
+        digest = sha256(f"synthetic-{sid}".encode()).hexdigest()
+        async with async_session_maker() as db, db.begin():
+            item = CollectedItem(
+                tenant_id=tenant,
+                source_id=sid,
+                platform="vk",
+                external_id=f"synthetic-{sid}",
+                content_hash=digest,
+                published_at=armed.next_due_at,
+                run_id=producer,
+            )
+            db.add(item)
+            await db.flush()
+            return item.id, digest
+
+    # An already collected item can be selected again. It need not be owned by this Job.
+    existing, old_hash = await stage(y, None)
+    with tenant_scope(tenant):
+        assert await task_trigger_service.tick(tenant, armed.next_due_at) == {"due": 1, "enqueued": 1, "failed": 0}
+    async with async_session_maker() as db:
+        run = (await db.scalars(select(TaskRun).filter_by(tenant_id=tenant, task_id=armed.task_id))).one()
+        following = (await db.get(TaskTrigger, armed.trigger_id)).next_due_at
+        assert following > armed.next_due_at
+    staged = {}
+
+    async def collect(source, *, run_id, **kwargs):
+        assert source.tenant_id == tenant and run_id == run.job_id
+        assert source.id in (x, y) and kwargs["analyze"] is False
+        if source.id == y:
+            return {"staged": 0, "content_hashes": [old_hash]}
+        staged[x], new_hash = await stage(x, run_id)
+        return {"staged": 1, "content_hashes": [new_hash]}
+
+    boundary = AsyncMock(side_effect=collect)
+    monkeypatch.setattr(ContentCollector, "collect_from_source", boundary)
+    claim = await JobManager.claim_job(run.job_id, now=armed.next_due_at)
+    assert claim is not None
+    assert (await _execute_claimed(claim))["status"] == "done"
+    assert sorted(call.args[0].id for call in boundary.await_args_list) == sorted((x, y))
+    with workspace.scope():
+        visible = await task_run_service.results(run.id)
+        assert sorted((i["source_id"], i["id"]) for i in visible["items"]) == sorted([(x, staged[x]), (y, existing)])
+        assert {s["source_id"]: s["staged_items"] for s in visible["sources"] if "staged_items" in s} == {x: 1, y: 0}
+        receipt = await task_run_service.get_receipt(run.id)
+        assert receipt.status == "done" and receipt.result["coverage"] == "complete"
+        async with async_session_maker() as db:
+            job_receipt = (await db.get(Job, run.job_id)).result
+        if history in ("pruned", "other_source"):
+            async with async_session_maker() as db, db.begin():
+                older = await db.get(CollectedItem, existing)
+                if history == "pruned":
+                    # Ordinary removal of the earlier item after an otherwise successful run.
+                    await db.delete(older)
+                else:
+                    # Model a synthetic history correction. The same row still exists in
+                    # this tenant, but belongs to X, not the Y recorded in the receipt.
+                    older.source_id = x
+            with pytest.raises(LegacyMappingConflict, match="^receipt_history_drift$"):
+                await reverse(schedule, expected_task_id=armed.task_id)
+        elif history == "busy":
+            async with async_session_maker() as db, db.begin():
+                await db.scalar(select(CollectedItem.id).filter_by(tenant_id=tenant, id=existing).with_for_update())
+                with pytest.raises(LegacyMappingConflict, match="^receipt_history_busy$"):
+                    await reverse(schedule, expected_task_id=armed.task_id)
+        else:
+            assert await reverse(schedule, expected_task_id=armed.task_id) == following
+
+        legacy = await AgentTask.objects.get(id=schedule)
+        async with async_session_maker() as db:
+            trigger = await db.get(TaskTrigger, armed.trigger_id)
+            if history == "intact":
+                assert legacy.is_active and legacy.next_run_at == following
+                assert not trigger.enabled and trigger.next_due_at is None
+            else:
+                assert not legacy.is_active and legacy.next_run_at is None
+                assert trigger.enabled and trigger.next_due_at == following
+                await _admitted(armed, [x, y])
+            assert (await db.get(CollectedItem, staged[x])).run_id == run.job_id
+            older = await db.get(CollectedItem, existing)
+            if history == "pruned":
+                assert older is None
+            else:
+                expected_source = x if history == "other_source" else y
+                assert older is not None and older.tenant_id == tenant and older.source_id == expected_source
+                assert older.run_id is None
+            assert (await db.scalars(select(Job.id).filter_by(tenant_id=tenant))).all() == [run.job_id]
+            assert (await db.get(Job, run.job_id)).result == job_receipt
+            assert (await db.scalars(select(TaskRun.id).filter_by(tenant_id=tenant))).all() == [run.id]
+        assert await task_run_service.get_receipt(run.id) == receipt
+        await _admitted(saved, [y])

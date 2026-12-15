@@ -1,12 +1,14 @@
 """One scheduled VK collection, one writer. Private PostgreSQL rehearsal only."""
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
+from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.models import AgentTask, Job, Source
+from app.models import AgentTask, CollectedItem, Job, Source
 from app.models.managers.job_manager import JobManager
 from app.models.managers.personal_billing_manager import PersonalBillingUnavailable
 from app.models.planner import LegacyTaskId, TaskLink, TaskParticipant, TaskPlanRevision, TaskRun, TaskTrigger
@@ -290,9 +292,38 @@ def _complete_read(result, links):
     )
 
 
+@contextmanager
+def _receipt_lock():
+    try:
+        yield
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "55P03":
+            raise LegacyMappingConflict("receipt_history_busy") from None
+        raise
+
+
+async def _lock_receipt_history(db, tenant_id, result):
+    """Only after _complete_read. Pin identities through commit, never read bodies or infer the producing Job."""
+    refs = result.get("artifacts", {}).get("read_posts", [])
+    if not refs:
+        return
+    # Disposable cohort bound, not an application limit. Refuse rather than truncate.
+    _require(len(refs) <= 2000 and all(ref["id"] <= 2147483647 for ref in refs), "receipt_history_bound")
+    expected = {ref["id"]: ref["source_ids"][0] for ref in refs}
+    rows = await db.execute(
+        select(CollectedItem.id, CollectedItem.source_id)
+        .where(CollectedItem.tenant_id == tenant_id, CollectedItem.id.in_(tuple(expected)))
+        .order_by(CollectedItem.id)
+        .with_for_update(read=True, nowait=True)
+    )
+    _require(dict(rows.all()) == expected, "receipt_history_drift")
+
+
 async def reverse(schedule_id, *, expected_task_id):
     """Allow zero or one settled occurrence. Preserve its receipt and advanced cursor."""
     async with async_session_maker() as db, db.begin():
+        await db.execute(text("SET LOCAL lock_timeout = '2s'"))
+        await db.execute(text("SET LOCAL statement_timeout = '5s'"))
         row, alias, task, links = await _locked(db, schedule_id)
         _require(
             alias.details.get("execution_owner") == "task_trigger"
@@ -323,15 +354,18 @@ async def reverse(schedule_id, *, expected_task_id):
         admission = await execution_plan_service.load_for_admission(task.id, trigger.revision, session=db)
         _require(admission.plan == plan, "plan_drift")
         due = datetime.fromisoformat(alias.details["first_due"])
-        runs = list(
-            await db.scalars(
-                select(TaskRun).filter_by(tenant_id=row.tenant_id, task_id=task.id).limit(2).with_for_update()
-            )
+        # Match the worker's Job -> Run order. Never wait on a worker while holding workspace locks.
+        run_query = select(TaskRun).filter_by(tenant_id=row.tenant_id, task_id=task.id)
+        job_query = select(Job).where(
+            Job.tenant_id == row.tenant_id, Job.task_run_id.in_(run_query.with_only_columns(TaskRun.id))
         )
-        _require(len(runs) <= 1, "reconcile_history")
+        with _receipt_lock():
+            jobs = (await db.scalars(job_query.order_by(Job.id).limit(2).with_for_update(nowait=True))).all()
+            runs = (await db.scalars(run_query.order_by(TaskRun.id).limit(2).with_for_update(nowait=True))).all()
+        _require(len(runs) <= 1 and len(jobs) <= 1, "reconcile_history")
+        _require(len(jobs) == len(runs), "unsettled_occurrence")
         if runs:
-            run = runs[0]
-            job = await db.get(Job, run.job_id, with_for_update=True) if run.job_id else None
+            run, job = runs[0], jobs[0]
             _require(
                 run.status == "done"
                 and _complete_read(run.result, links)
@@ -339,7 +373,7 @@ async def reverse(schedule_id, *, expected_task_id):
                 and run.revision == trigger.revision
                 and run.principal_id == trigger.principal_id
                 and run.occurrence_at == run.effective_at == due
-                and job is not None
+                and job.id == run.job_id
                 and job.tenant_id == row.tenant_id
                 and job.task_run_id == run.id
                 and job.status == "done"
@@ -350,6 +384,8 @@ async def reverse(schedule_id, *, expected_task_id):
                 and job.result == {"status": "done", "coverage": "complete"},
                 "unsettled_occurrence",
             )
+            with _receipt_lock():
+                await _lock_receipt_history(db, row.tenant_id, run.result)
             due = next_run_at(row.cron_expr, trigger.timezone_name, after=due)
         _require(trigger.next_due_at == due and due > datetime.now(timezone.utc), "cursor_drift")
         await task_trigger_service.configure(

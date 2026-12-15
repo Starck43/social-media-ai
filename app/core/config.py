@@ -49,7 +49,6 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     # None: development/test only; explicit True opts into exposure in any environment.
     API_DOCS_ENABLED: bool | None = None
-    ALLOWED_ORIGINS: str = "http://localhost:3000,http://localhost:8000,http://localhost:8501"
     BACKEND_CORS_ORIGINS: list[str] = [
         "http://localhost:3000",  # React dev server
         "http://localhost:8000",  # FastAPI dev server
@@ -104,8 +103,7 @@ class Settings(BaseSettings):
     PASSWORD_REQUIRE_SPECIAL: bool = False  # Set to True to require special characters
 
     # API настройки
-    API_V1_STR: str = "/api/v1"
-    TOKEN_URL: str = f"{API_V1_STR}/auth/login"
+    TOKEN_URL: str = "/api/v1/auth/login"
     # Public links (including unsubscribe URLs) require an explicitly configured host.
     PUBLIC_BASE_URL: str = ""
     CALENDAR_EVENT_WRITE_ENABLED: bool = False
@@ -127,20 +125,16 @@ class Settings(BaseSettings):
             raise ValueError("ALGORITHM must be HS256, HS384 or HS512")
         return value
 
-    # Токен доступа истекает через 30 дней в development и 1 час в production
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 30
+    # Production may shorten the configured lifetime but never exceed one hour.
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=60 * 24 * 30, ge=1)
     # Refresh токен истекает через 30 дней
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
 
     def get_token_expire_minutes(self) -> int:
         """Get token expiration time in minutes based on environment."""
         if self.ENVIRONMENT == "production":
-            return 60  # 1 час в production
-        return self.ACCESS_TOKEN_EXPIRE_MINUTES  # 30 дней в development
-
-    # SCRF настройки
-    SCRF_TOKEN_EXPIRY_MINUTES: int = 15
-    SCRF_TOKEN_LENGTH: int = 32
+            return min(self.ACCESS_TOKEN_EXPIRE_MINUTES, 60)
+        return self.ACCESS_TOKEN_EXPIRE_MINUTES
 
     POSTGRES_URL: str = Field(repr=False)
     REDIS_URL: str = Field(
@@ -192,8 +186,6 @@ class Settings(BaseSettings):
     BITRIX24_LEGACY_ENV_CREDENTIALS: bool = False
 
     TELEGRAM_BOT_TOKEN: str | None = Field(default=None, repr=False)
-    # Legacy migration input only (0120); ignored by runtime.
-    TELEGRAM_API_BASE_URL: str = "https://api.telegram.org"
     TELEGRAM_REQUEST_TIMEOUT: float = 30.0
     # Dark launch only. Enable separately after migrations, final tests/audit
     # and deployment approval; never fall back to a vault for selected grants.
@@ -202,7 +194,6 @@ class Settings(BaseSettings):
     # New MTProto reads require an explicit personal authorization/workspace grant.
     TELEGRAM_API_ID: str | None = None
     TELEGRAM_API_HASH: str | None = Field(default=None, repr=False)
-    TELEGRAM_SESSION: str | None = Field(default=None, repr=False)
     TELEGRAM_ADMIN_CHAT_ID: str | None = None  # Fixed operator alerts only; no workspace/digest fallback
 
     # Common social collection defaults
@@ -342,7 +333,7 @@ class Settings(BaseSettings):
     AGENT_CONTEXT_LIMIT: int = 131072  # total estimated input plus output reserve
     AGENT_MAX_ITERATIONS: int = 6  # max tool-call rounds per user message
     AGENT_DAILY_COST_LIMIT: float = 5.0  # USD cap across agent + digests per day
-    AGENT_MAX_TOKENS: int = 2048  # reply size cap for chat (analysis uses LLM_DEFAULT_MAX_TOKENS)
+    AGENT_MAX_TOKENS: int = 2048  # reply size cap for chat
     AGENT_TEMPERATURE: float = 0.3
     AGENT_SYSTEM_PROMPT: str | None = None  # system prompt for agent chat; falls back to built-in default
 
@@ -388,9 +379,6 @@ class Settings(BaseSettings):
     LLM_RATE_MAX_WAIT_SECONDS: float = 8.0  # bounded wait before denial
     LLM_RATE_LEASE_TTL_SECONDS: float = 60.0  # in-flight lease expiry
     LLM_RATE_LOCK_TIMEOUT_MS: int = 250  # per-statement lock timeout
-    LLM_DEFAULT_TEMPERATURE: float = 0.3  # Conservative temperature for analysis tasks
-    LLM_DEFAULT_MAX_TOKENS: int = 400  # Optimal for social media annotations
-    LLM_DEFAULT_STREAM: bool = False  # Complete responses for processing
     LLM_DEFAULT_TIMEOUT: float = 60.0  # Request timeout in seconds
     # Opaque alias -> deployment environment name. Personal catalogs never use it.
     LLM_MANAGED_CREDENTIAL_REFS: dict[str, str] = Field(default_factory=dict, repr=False)

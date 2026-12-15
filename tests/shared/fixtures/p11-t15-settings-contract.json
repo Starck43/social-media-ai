@@ -59,21 +59,9 @@
     "factory": false,
     "required": false
   },
-  "ALLOWED_ORIGINS": {
-    "annotation": "<class 'str'>",
-    "default": "http://localhost:3000,http://localhost:8000,http://localhost:8501",
-    "factory": false,
-    "required": false
-  },
   "API_DOCS_ENABLED": {
     "annotation": "bool | None",
     "default": null,
-    "factory": false,
-    "required": false
-  },
-  "API_V1_STR": {
-    "annotation": "<class 'str'>",
-    "default": "/api/v1",
     "factory": false,
     "required": false
   },
@@ -239,24 +227,6 @@
   "KILL_CALENDAR_EVENT_WRITE": {
     "annotation": "<class 'bool'>",
     "default": false,
-    "factory": false,
-    "required": false
-  },
-  "LLM_DEFAULT_MAX_TOKENS": {
-    "annotation": "<class 'int'>",
-    "default": 400,
-    "factory": false,
-    "required": false
-  },
-  "LLM_DEFAULT_STREAM": {
-    "annotation": "<class 'bool'>",
-    "default": false,
-    "factory": false,
-    "required": false
-  },
-  "LLM_DEFAULT_TEMPERATURE": {
-    "annotation": "<class 'float'>",
-    "default": 0.3,
     "factory": false,
     "required": false
   },
@@ -530,18 +500,6 @@
     "factory": false,
     "required": false
   },
-  "SCRF_TOKEN_EXPIRY_MINUTES": {
-    "annotation": "<class 'int'>",
-    "default": 15,
-    "factory": false,
-    "required": false
-  },
-  "SCRF_TOKEN_LENGTH": {
-    "annotation": "<class 'int'>",
-    "default": 32,
-    "factory": false,
-    "required": false
-  },
   "SECRET_KEY": {
     "annotation": "<class 'str'>",
     "default": "<required>",
@@ -626,12 +584,6 @@
     "factory": false,
     "required": false
   },
-  "TELEGRAM_API_BASE_URL": {
-    "annotation": "<class 'str'>",
-    "default": "https://api.telegram.org",
-    "factory": false,
-    "required": false
-  },
   "TELEGRAM_API_HASH": {
     "annotation": "str | None",
     "default": null,
@@ -665,12 +617,6 @@
   "TELEGRAM_REQUEST_TIMEOUT": {
     "annotation": "<class 'float'>",
     "default": 30.0,
-    "factory": false,
-    "required": false
-  },
-  "TELEGRAM_SESSION": {
-    "annotation": "str | None",
-    "default": null,
     "factory": false,
     "required": false
   },

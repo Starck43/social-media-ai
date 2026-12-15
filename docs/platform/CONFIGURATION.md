@@ -155,7 +155,7 @@ HOST=0.0.0.0
 PORT=8000
 SECRET_KEY=change-me-in-production   # Pydantic: required, generate with:
                                      # python -c "from secrets import token_urlsafe; print(token_urlsafe(64))"
-ALLOWED_ORIGINS=http://localhost:3000,http://localhost:8000
+BACKEND_CORS_ORIGINS=["http://localhost:3000","http://localhost:8000"]
 
 # ─── Database ──────────────────────────────────────────────────
 POSTGRES_URL=postgresql://user:pass@localhost:5432/social_media
@@ -166,7 +166,7 @@ REDIS_URL=redis://localhost:6379/0
 
 # ─── JWT / Auth ───────────────────────────────────────────────
 ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=43200    # 30 days in dev, overridden to 60 in prod
+ACCESS_TOKEN_EXPIRE_MINUTES=43200    # 30 days in dev, capped at 60 in prod
 REFRESH_TOKEN_EXPIRE_DAYS=30
 LOGIN_TIMEOUT_MINUTES=15             # counting window and lockout duration, shared by all login surfaces
 MAX_LOGIN_ATTEMPTS=5                 # failed attempts per account before the lockout
@@ -183,10 +183,6 @@ PASSWORD_REQUIRE_SPECIAL=false
 # ─── Rate Limiting ────────────────────────────────────────────
 CHANGE_PASSWORD_RATE_LIMIT=5/minute
 
-# ─── CSRF ─────────────────────────────────────────────────────
-SCRF_TOKEN_EXPIRY_MINUTES=15
-SCRF_TOKEN_LENGTH=32
-
 # ─── Admin Panel ──────────────────────────────────────────────
 ADMIN_ENABLED=true
 
@@ -201,7 +197,7 @@ VK_CLIENT_ACCESS_KEY=       # compatibility credential; current VK ID exchange d
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_API_ID=          # L2 MTProto
 TELEGRAM_API_HASH=        # L2 MTProto
-# TELEGRAM_SESSION is deprecated and ignored; do not place a user session in env
+# Never place a user session in the environment.
 TELEGRAM_ADMIN_CHAT_ID=   # fixed-template operator alerts only
 
 # Telegram (Channels)
@@ -250,9 +246,6 @@ SOURCE_STALE_HOURS=24          # hours; an active source unchecked longer is rep
 
 # ─── LLM ──────────────────────────────────────────────────────
 LLM_REQUEST_DELAY=3000         # ms between requests (rate limit)
-LLM_DEFAULT_TEMPERATURE=0.3    # for analysis tasks
-LLM_DEFAULT_MAX_TOKENS=400     # for social media annotations
-LLM_DEFAULT_STREAM=false       # complete responses for processing
 LLM_DEFAULT_TIMEOUT=90.0       # seconds
 LLM_DISPATCH_SEAM_ENABLED=false # strict dispatch seam; needs the P21-T13…P21-T16 foundations
 
@@ -274,7 +267,7 @@ LOG_LEVEL=INFO
 | `PORT` | `8000` | Bind port |
 | `SECRET_KEY` | *(required)* | Pydantic JWT signing key |
 | `PUBLIC_BASE_URL` | *(empty)* | Absolute public HTTP(S) base URL used in unsubscribe links and VK OAuth callbacks. Greeting/campaign scheduling fails closed with `503` until configured; set the externally reachable host for each environment. |
-| `ALLOWED_ORIGINS` | `http://localhost:3000,http://localhost:8000,http://localhost:8501` | Compatibility setting; not read by the active CORS middleware |
+| `TOKEN_URL` | `/api/v1/auth/login` | OAuth2 login URL advertised in OpenAPI. Changing it does not remount API routes. |
 | `BACKEND_CORS_ORIGINS` | `["http://localhost:3000", "http://localhost:8000"]` | Active CORS allowlist; set as a JSON list in the environment |
 
 ### Database
@@ -399,7 +392,7 @@ the connection is read-only, and does not retry the original write.
 | Variable | Default | Description |
 |---|---|---|
 | `ALGORITHM` | `HS256` | JWT signing algorithm |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | `43200` (30 days) | Overridden to `60` (1 hour) in production |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `43200` (30 days) | Positive minutes. Production uses the shorter of this value and 60 minutes. |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Refresh token lifetime |
 | `LOGIN_TIMEOUT_MINUTES` | `15` | Counting window and lockout duration for the shared login budget |
 | `MAX_LOGIN_ATTEMPTS` | `5` | Failed attempts per account before the shared lockout |
@@ -428,13 +421,6 @@ or for provider-side rate limiting.
 |---|---|---|
 | `CHANGE_PASSWORD_RATE_LIMIT` | `5/minute` | Rate limit for the operator password change/reset endpoint |
 
-### CSRF
-
-| Variable | Default | Description |
-|---|---|---|
-| `SCRF_TOKEN_EXPIRY_MINUTES` | `15` | CSRF token lifetime |
-| `SCRF_TOKEN_LENGTH` | `32` | CSRF token length in bytes |
-
 ### Admin
 
 | Variable | Default | Description |
@@ -453,7 +439,6 @@ or for provider-side rate limiting.
 | `TELEGRAM_API_ID` | `None` | Telegram API ID (L2 MTProto) |
 | `TELEGRAM_ACCOUNT_RUNTIME_ENABLED` | `false` | Default-OFF queued personal collection; separate rollout approval required |
 | `TELEGRAM_API_HASH` | `None` | Telegram API hash (L2 MTProto) |
-| `TELEGRAM_SESSION` | `None` | Deprecated and ignored for MTProto session resolution |
 | `TELEGRAM_ADMIN_CHAT_ID` | `None` | Fixed operator-alert catalog only; no workspace/digest fallback |
 | `TELEGRAM_OWNER_IDS` | `""` | Telegram user IDs eligible for owner bootstrap; existing membership and runtime authorization are separate |
 | `TELEGRAM_DIGEST_CHANNEL_ID` | `""` | Deprecated; ignored by digest delivery (use workspace bindings) |
@@ -527,9 +512,6 @@ is no export or offboarding flow yet. Lowering the value takes effect at the nex
 | Variable | Default | Description |
 |---|---|---|
 | `LLM_REQUEST_DELAY` | `3000` | Delay in ms between LLM requests (rate limit) |
-| `LLM_DEFAULT_TEMPERATURE` | `0.3` | Temperature for analysis tasks |
-| `LLM_DEFAULT_MAX_TOKENS` | `400` | Max tokens for social media annotations |
-| `LLM_DEFAULT_STREAM` | `false` | Use streaming for LLM responses |
 | `LLM_DEFAULT_TIMEOUT` | `90.0` | Request timeout in seconds |
 | `LLM_DISPATCH_SEAM_ENABLED` | `false` | Strict LLM dispatch seam ([contract](LLM_DISPATCH_CONTRACT.md)). Default `false` runs the compatibility adapter: same responses, journal, accounting and fallback order, no reservation and no denial. `true` denies every provider attempt before HTTP until P21-T13…P21-T16 inject the grant, rate, admission and settlement foundations; it never falls back to the legacy path. |
 

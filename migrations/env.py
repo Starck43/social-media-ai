@@ -124,6 +124,8 @@ def on_version_apply(
         "0175",
         # Source lane lifetime adds no resources or permissions.
         "0176",
+        # Dormant VK search decisions and vault fencing add no resource grants.
+        "p22t96_vk_search_consent",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

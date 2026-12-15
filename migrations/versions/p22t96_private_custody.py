@@ -168,27 +168,29 @@ def downgrade():
     op.execute(f"LOCK TABLE {s}.sources, {s}.vk_custody_receipts IN ACCESS EXCLUSIVE MODE NOWAIT")
     if bind.scalar(sa.text(f"SELECT EXISTS (SELECT FROM {s}.vk_custody_receipts)")):
         raise RuntimeError("custody history prevents downgrade")
+    # Match 0176's stored PL/pgSQL body verbatim, including whitespace.
     op.execute(
         f"""
-        CREATE OR REPLACE FUNCTION {s}.preserve_source_lane() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    IF TG_OP = 'UPDATE' AND OLD.lane_private THEN
-        IF (NEW.owner_task_id IS NOT NULL AND NEW.owner_task_id IS DISTINCT FROM OLD.owner_task_id)
-            OR (NEW.owner_card_id IS NOT NULL AND NEW.owner_card_id IS DISTINCT FROM OLD.owner_card_id) THEN
-            RAISE EXCEPTION 'source lane cannot be reassigned' USING ERRCODE = '23514';
-        END IF;
-        NEW.lane_private := TRUE;
-    END IF;
-    IF NEW.owner_card_id IS NOT NULL OR NEW.owner_task_id IS NOT NULL THEN
-        NEW.lane_private := TRUE;
-    END IF;
-    IF NEW.lane_private AND NEW.owner_task_id IS NULL THEN
-        NEW.is_active := FALSE;
-    END IF;
-    RETURN NEW;
-END;
-        $$;
-        """
+        CREATE OR REPLACE FUNCTION {s}.preserve_source_lane()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF TG_OP = 'UPDATE' AND OLD.lane_private THEN
+                IF (NEW.owner_task_id IS NOT NULL AND NEW.owner_task_id IS DISTINCT FROM OLD.owner_task_id)
+                    OR (NEW.owner_card_id IS NOT NULL AND NEW.owner_card_id IS DISTINCT FROM OLD.owner_card_id) THEN
+                    RAISE EXCEPTION 'source lane cannot be reassigned' USING ERRCODE = '23514';
+                END IF;
+                NEW.lane_private := TRUE;
+            END IF;
+            IF NEW.owner_card_id IS NOT NULL OR NEW.owner_task_id IS NOT NULL THEN
+                NEW.lane_private := TRUE;
+            END IF;
+            IF NEW.lane_private AND NEW.owner_task_id IS NULL THEN
+                NEW.is_active := FALSE;
+            END IF;
+            RETURN NEW;
+        END;
+        $$
+    """
     )
     op.drop_table("vk_custody_receipts", schema=schema)
     op.execute(f"DROP FUNCTION {s}.apply_vk_custody()")

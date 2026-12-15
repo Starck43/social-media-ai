@@ -2,10 +2,14 @@
 
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from importlib import import_module
+from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from sqlalchemy.dialects.postgresql import dialect
 
 from app.core.access_catalog import RESOURCES
 from app.models.planner.execution_plan import VKCustodyReceipt
@@ -145,3 +149,30 @@ def test_both_signatures_bind_direction_and_settlement(bound):
     ):
         with pytest.raises(Hold):
             s.policy.movement({**intent, key: value}, approvals)
+
+
+def test_downgrade_restores_exact_0176_source_lane_definition(monkeypatch):
+    original = import_module("migrations.versions.0176_p22t96_private_lanes")
+    custody_revision = import_module("migrations.versions.p22t96_private_custody")
+    ops = [Mock(), Mock()]
+    for migration, operation in zip((original, custody_revision), ops, strict=True):
+        operation.get_bind.return_value = SimpleNamespace(dialect=dialect(), scalar=lambda _: False)
+        monkeypatch.setattr(migration, "op", operation)
+        monkeypatch.setattr(migration, "settings", SimpleNamespace(DB_SCHEMA="offline_restore"))
+    monkeypatch.setattr(original, "_change_delete_action", Mock())
+    monkeypatch.setattr(original, "inventory", lambda *_: {"ownerless": []})
+    monkeypatch.setattr(original, "reviewed_private_ids", lambda *_: [])
+    monkeypatch.setattr(original, "context", SimpleNamespace(get_x_argument=lambda **_: {}))
+
+    original.upgrade()
+    custody_revision.downgrade()
+
+    def definition(operation):
+        (statement,) = [
+            call.args[0] for call in operation.execute.call_args_list if "CREATE OR REPLACE FUNCTION" in call.args[0]
+        ]
+        return statement
+
+    # PostgreSQL stores the function body exactly as written, not dedented or
+    # normalized. Also pin the declaration and language/return attributes.
+    assert definition(ops[1]) == definition(ops[0])

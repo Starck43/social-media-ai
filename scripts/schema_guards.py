@@ -36,6 +36,48 @@ from dataclasses import dataclass
 # Every ``{s}`` is the target schema, quoted once at render time. It appears
 # only in table references: NEW/OLD rows and keywords are never qualified.
 GUARD_FUNCTIONS: dict[str, str] = {
+    "fence_vk_search_epoch": """BEGIN
+    -- The ID fences a row incarnation; it is not a provider attestation.
+    IF NEW.platform = 'vk' AND NEW.kind = 'user_token' AND NEW.is_active
+        AND jsonb_typeof(NEW.meta::jsonb) = 'object'
+        AND NOT (NEW.meta::jsonb ?| ARRAY['refresh_attempt', 'refresh_failed_at']) THEN
+        NEW.vk_search_epoch := pg_catalog.gen_random_uuid();
+    ELSE
+        NEW.vk_search_epoch := NULL;
+    END IF;
+    RETURN NEW;
+END;""",
+    "guard_vk_search_consent": """BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        IF OLD.withdrawn_at IS NOT NULL OR NEW.withdrawn_at IS NULL
+            OR (to_jsonb(NEW) - 'withdrawn_at') IS DISTINCT FROM (to_jsonb(OLD) - 'withdrawn_at') THEN
+            RAISE EXCEPTION 'VK search decision only supports one-way withdrawal' USING ERRCODE = '23514';
+        END IF;
+        RETURN NEW;
+    END IF;
+    IF NEW.withdrawn_at IS NOT NULL THEN
+        RAISE EXCEPTION 'New VK search decision must not be withdrawn' USING ERRCODE = '23514';
+    END IF;
+    PERFORM 1 FROM {s}.task_bindings b
+        JOIN {s}.sources src ON src.tenant_id = b.tenant_id AND src.id = b.source_id
+        JOIN {s}.platforms p ON p.id = src.platform_id
+        WHERE b.tenant_id = NEW.tenant_id AND b.task_id = NEW.task_id AND b.revision = NEW.revision
+          AND b.name = NEW.binding_name AND b.kind = 'social_source' AND src.id = NEW.source_id
+          AND src.lane_private AND src.source_type = 'SEARCH' AND p.platform_type = 'vk' AND p.is_active IS TRUE
+        FOR SHARE OF b, src, p;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'VK search decision binding does not match' USING ERRCODE = '23514';
+    END IF;
+    PERFORM 1 FROM {s}.user_credentials c
+        WHERE c.id = NEW.credential_id AND c.user_id = NEW.principal_id
+          AND c.is_active AND c.platform = 'vk' AND c.kind = 'user_token'
+          AND c.vk_search_epoch = NEW.credential_epoch
+        FOR SHARE OF c;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'VK search decision credential epoch does not match' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;""",
     "preserve_source_lane": """BEGIN
     IF TG_OP = 'UPDATE' AND OLD.lane_private THEN
         IF (NEW.owner_task_id IS NOT NULL AND NEW.owner_task_id IS DISTINCT FROM OLD.owner_task_id)
@@ -1079,6 +1121,14 @@ GUARD_TRIGGERS: tuple[GuardTrigger, ...] = (
         events=("INSERT", "UPDATE"),
         required_tables=("llm_catalogs",),
     ),
+    GuardTrigger(
+        "user_credentials",
+        "fence_vk_search_epoch",
+        "fence_vk_search_epoch",
+        ("INSERT", "UPDATE"),
+        required_tables=("vk_search_consents",),
+    ),
+    GuardTrigger("vk_search_consents", "guard_vk_search_consent", "guard_vk_search_consent", ("INSERT", "UPDATE")),
 )
 
 # Names the migrations also drop and recreate (0102 replaces the reservation

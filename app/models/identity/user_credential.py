@@ -24,8 +24,22 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar
+from uuid import UUID
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    Column,
+    DateTime,
+    FetchedValue,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    Uuid,
+)
 from sqlalchemy.orm import Mapped
 
 from ...core.config import settings
@@ -67,6 +81,8 @@ class UserCredential(Base, TimestampMixin):
     expires_at: Mapped[datetime | None] = Column(DateTime(timezone=True), nullable=True)
     meta: Mapped[dict[str, Any] | None] = Column(JSON, nullable=True)
     is_active: Mapped[bool] = Column(Boolean, nullable=False, default=True, server_default="true")
+    # Database-managed fence for dormant C6 metadata only. Not a verified OAuth fact.
+    vk_search_epoch: Mapped[UUID | None] = Column(Uuid, server_default=FetchedValue(), server_onupdate=FetchedValue())
 
     if TYPE_CHECKING:
         objects: ClassVar[UserCredentialManager | BaseManager]

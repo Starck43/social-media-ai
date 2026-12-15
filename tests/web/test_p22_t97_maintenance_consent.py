@@ -94,3 +94,92 @@ async def test_stale_account_workspace_and_actor_cannot_grant(account, workspace
     assert not await controls(account)
     assert (await account.post(url, data=data)).status_code >= 400
     assert not await history()
+
+
+async def test_payer_can_revoke_after_losing_edit_rights(account, workspace):
+    from sqlalchemy import update
+
+    from app.models import TenantUser
+
+    grant = (await controls(account))[0]
+    assert (await account.post(grant["action"], data=fields(grant))).status_code == 303
+    async with async_session_maker() as db, db.begin():
+        await db.execute(
+            update(TenantUser)
+            .where(TenantUser.user_id == workspace.user.id, TenantUser.tenant_id == workspace.tenants[0].id)
+            .values(role_id=workspace.viewer_role)
+        )
+    (revoke,) = await controls(account)
+    assert revoke["action"].endswith("/revoke")
+    assert (await account.post(revoke["action"], data=fields(revoke))).status_code == 303
+    assert not await controls(account)
+    assert [row.revoked for row in await history()] == [False, True]
+
+
+async def test_confirm_and_cancel_in_chromium(account):
+    import os
+    from urllib.parse import urlsplit
+
+    from playwright.async_api import async_playwright
+
+    posts = []
+
+    async def serve(route):
+        req = route.request
+        url = urlsplit(req.url)
+        if url.hostname != "testserver":
+            await route.abort()
+            return
+        if req.method == "POST" and url.path.startswith("/web/billing/maintenance/"):
+            result = await account.post(
+                req.url, content=req.post_data_buffer, headers={"content-type": req.headers["content-type"]}
+            )
+            posts.append((url.path, result.status_code))
+        elif req.method == "GET" and (url.path == "/web/settings" or url.path.startswith("/static/")):
+            result = await account.get(req.url)
+        else:
+            await route.abort()
+            return
+        headers = {k: v for k, v in result.headers.items() if k in ("content-type", "location")}
+        await route.fulfill(status=result.status_code, headers=headers, body=result.content)
+
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(executable_path=os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        try:
+            page = await browser.new_page()
+            page.set_default_timeout(6000)
+            await page.route("**/*", serve)
+            await page.goto("http://testserver" + ACCOUNT)
+            section = page.locator("#maintenance-payers")
+            button = section.locator("button").first
+            dialog = page.locator("#ui-confirm")
+            for width in (360, 1280):
+                await page.set_viewport_size({"width": width, "height": 840})
+                for mode in ("light", "dark"):
+                    await page.evaluate("mode => window.AppTheme.setMode(mode)", mode)
+                    assert await page.evaluate("document.documentElement.classList.contains('dark')") == (
+                        mode == "dark"
+                    )
+                    assert await section.evaluate(
+                        "el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().right<=innerWidth"
+                    )
+                    await button.press("Enter")
+                    await dialog.wait_for(state="visible")
+                    assert "3 USD" in await dialog.inner_text()
+                    await page.keyboard.press("Escape")
+                    await dialog.wait_for(state="hidden")
+                    assert await button.evaluate("el=>el===document.activeElement")
+                    assert not posts
+            for action, label in (("grant", "Отозвать согласие"), ("revoke", "Разрешить оплату")):
+                await button.click()
+                async with page.expect_navigation():
+                    await dialog.locator("[data-confirm-accept]").click()
+                assert posts[-1][0].endswith("/" + action) and posts[-1][1] == 303
+                assert label in await button.inner_text()
+            assert len(posts) == 2
+            assert [row.revoked for row in await history()] == [False, True]
+            await page.route("**/static/js/ui-confirm.js*", lambda route: route.abort())
+            await page.reload()
+            assert await button.is_disabled()
+        finally:
+            await browser.close()

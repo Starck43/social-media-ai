@@ -24,10 +24,10 @@ async def current_consent(db, schedule):
     )
 
 
-async def eligible_payer(db, tenant, user):
+async def _eligible_account(db, tenant, user, *, lock=False):
     """Re-read active membership, account and edit rights, even on a retry."""
-    role = await db.scalar(
-        select(WorkspaceRole.codename)
+    query = (
+        select(PersonalBillingAccount, WorkspaceRole.codename)
         .select_from(TenantUser)
         .join(WorkspaceRole, WorkspaceRole.id == TenantUser.role_id)
         .join(Tenant, Tenant.id == TenantUser.tenant_id)
@@ -45,10 +45,60 @@ async def eligible_payer(db, tenant, user):
             PersonalBillingAccount.policy_version == POLICY_VERSION,
         )
     )
-    return role is not None and ("agenttask", ActionType.UPDATE) in workspace_grants(role)
+    if lock:
+        query = query.with_for_update(read=True, of=(PersonalBillingAccount, TenantUser, User, Tenant))
+    row = (await db.execute(query)).one_or_none()
+    return row[0] if row and ("agenttask", ActionType.UPDATE) in workspace_grants(row[1]) else None
 
 
-async def set_maintenance_consent(schedule_id: int, *, revoke: bool = False) -> int:
+async def eligible_payer(db, tenant, user):
+    return await _eligible_account(db, tenant, user) is not None
+
+
+def _review(schedule, actor, previous, account):
+    """Snapshot only the action this member can take. Never expose another payer."""
+    from app.tasks.maintenance import definition_hash
+
+    active = previous is not None and not previous.revoked
+    if active:
+        if previous.payer_user_id != actor:
+            return None
+    elif not account or not schedule.enabled or schedule.definition_hash != definition_hash(schedule.name):
+        return None
+    return {
+        "actor": actor,
+        "tenant": schedule.tenant_id,
+        "schedule": schedule.id,
+        "name": schedule.name,
+        "definition": schedule.definition_hash,
+        "previous": previous.id if previous else None,
+        "revoke": active,
+        "limit": None if active else str(account.daily_limit_usd),
+        "configured": None if active else account.configured_at.isoformat(),
+    }
+
+
+async def maintenance_reviews():
+    actor = getattr(get_current_user(), "id", None)
+    tenant = current_tenant_id()
+    if not settings.PERSONAL_BILLING_ENABLED or is_bypass() or not actor or not tenant:
+        return []
+    async with async_session_maker() as db:
+        schedules = await db.scalars(
+            select(MaintenanceSchedule)
+            .where(MaintenanceSchedule.tenant_id == tenant, MaintenanceSchedule.name.in_(MEMORY_NAMES))
+            .order_by(MaintenanceSchedule.name)
+        )
+        account = await _eligible_account(db, tenant, actor)
+        reviews = []
+        for schedule in schedules:
+            review = _review(schedule, actor, await current_consent(db, schedule), account)
+            if review:
+                reviews.append(review)
+        return reviews
+
+
+async def set_maintenance_consent(schedule_id: int, *, revoke: bool = False, expected: dict | None = None) -> int:
     """Only the authenticated payer may consent or revoke. Serialize against admission."""
     from app.tasks.maintenance import check_guards
 
@@ -74,13 +124,15 @@ async def set_maintenance_consent(schedule_id: int, *, revoke: bool = False) -> 
         if schedule is None:
             raise PermissionError("Memory schedule unavailable")
         previous = await current_consent(db, schedule)
-        if revoke:
-            if previous is None or previous.payer_user_id != actor:
-                raise PermissionError("Only the payer can revoke consent")
-        elif not settings.PERSONAL_BILLING_ENABLED or not await eligible_payer(db, tenant, actor):
-            raise PermissionError("Active personal payer and schedule edit rights required")
-        if previous and previous.payer_user_id == actor and previous.revoked == revoke:
-            return previous.id
+        if not revoke and not settings.PERSONAL_BILLING_ENABLED:
+            raise PermissionError("Personal billing disabled")
+        account = None if revoke else await _eligible_account(db, tenant, actor, lock=True)
+        if expected is None and previous and previous.payer_user_id == actor and previous.revoked == revoke:
+            if revoke or account:
+                return previous.id
+        review = _review(schedule, actor, previous, account)
+        if not review or review["revoke"] != revoke or (expected is not None and expected != review):
+            raise PermissionError("Maintenance consent unavailable or stale")
         consent = MaintenanceConsent(tenant_id=tenant, schedule_id=schedule.id, payer_user_id=actor, revoked=revoke)
         db.add(consent)
         await db.flush()

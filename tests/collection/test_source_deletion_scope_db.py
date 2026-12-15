@@ -25,14 +25,14 @@ import typing
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import service_permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, Job, Platform, Source, Tenant
+from app.models import AgentTask, Job, Platform, PlatformRole, Source, Tenant, User
 from app.models.managers.job_manager import JobManager
 from app.services.collection.source_deletion import (
     SourceDeleteBlocked,
@@ -47,9 +47,30 @@ NOW = datetime.now(timezone.utc)
 
 
 async def _tenant() -> Tenant:
-    return await Tenant.objects.create(
-        name="Source delete scope", slug=f"src-del-{secrets.token_hex(5)}", plan="business"
-    )
+    # Migrations require a real plan holder, even when the ORM annotation
+    # still allows NULL. Create this fixture pair atomically.
+    tag = f"src-del-{secrets.token_hex(8)}"
+    async with async_session_maker() as db, db.begin():
+        role = await db.scalar(select(PlatformRole.id).where(PlatformRole.codename == "user"))
+        assert role is not None, "the test database seeds platform roles"
+        holder = User(
+            username=tag, email=f"{tag}@example.invalid", hashed_password="synthetic", role_id=role, is_active=True
+        )
+        db.add(holder)
+        await db.flush()
+        tenant = Tenant(name="Source delete scope", slug=tag, plan="business", plan_holder_user_id=holder.id)
+        db.add(tenant)
+        await db.flush()
+        return tenant
+
+
+async def _drop_tenant(tenant: Tenant) -> None:
+    async with async_session_maker() as db, db.begin():
+        holder = await db.get(User, tenant.plan_holder_user_id)
+        assert holder is not None and holder.username == tenant.slug
+        await db.delete(tenant)
+        await db.flush()  # tenant -> holder uses RESTRICT
+        await db.delete(holder)
 
 
 async def _platform_id() -> int:
@@ -156,7 +177,7 @@ async def test_an_active_tasks_last_explicit_source_refuses_the_delete():
         with tenant_scope(tenant.id):
             assert await Source.objects.get(id=source.id) is not None
     finally:
-        await Tenant.objects.delete_by_id(tenant.id)
+        await _drop_tenant(tenant)
 
 
 async def test_an_active_link_is_refused_even_when_the_task_keeps_another_source():
@@ -198,7 +219,7 @@ async def test_an_active_link_is_refused_even_when_the_task_keeps_another_source
         assert row.last_error is None
         assert await _links(tenant.id, task.id) == [kept.id]
     finally:
-        await Tenant.objects.delete_by_id(tenant.id)
+        await _drop_tenant(tenant)
 
 
 async def test_all_active_task_is_untouched():
@@ -218,7 +239,7 @@ async def test_all_active_task_is_untouched():
         assert row.is_active is True
         assert row.last_error is None
     finally:
-        await Tenant.objects.delete_by_id(tenant.id)
+        await _drop_tenant(tenant)
 
 
 async def test_an_active_owner_task_blocks_even_without_an_explicit_link():
@@ -237,7 +258,7 @@ async def test_an_active_owner_task_blocks_even_without_an_explicit_link():
         with tenant_scope(tenant.id):
             assert await Source.objects.get(id=source.id) is not None
     finally:
-        await Tenant.objects.delete_by_id(tenant.id)
+        await _drop_tenant(tenant)
 
 
 async def test_a_paused_owner_task_does_not_block_without_an_explicit_link():
@@ -254,7 +275,7 @@ async def test_a_paused_owner_task_does_not_block_without_an_explicit_link():
         with tenant_scope(tenant.id):
             assert await Source.objects.get(id=source.id) is None
     finally:
-        await Tenant.objects.delete_by_id(tenant.id)
+        await _drop_tenant(tenant)
 
 
 async def test_a_cross_tenant_owner_reference_is_rejected_atomically_at_insert():
@@ -263,8 +284,25 @@ async def test_a_cross_tenant_owner_reference_is_rejected_atomically_at_insert()
     other = await _tenant()
     try:
         foreign_task = await _task(other.id, "private-owner")
-        with pytest.raises(DBAPIError) as error:
+        # The manager rejects a foreign owner before insertion. Exercise the
+        # DB trigger independently with a deliberately malformed synthetic row.
+        from app.types import SourceType
+
+        with pytest.raises(ValueError, match="Source owner is unavailable"):
             await _source(tenant.id, "malformed-owner", owner_task_id=foreign_task.id)
+        with pytest.raises(DBAPIError) as error:
+            async with async_session_maker() as db, db.begin():
+                db.add(
+                    Source(
+                        tenant_id=tenant.id,
+                        platform_id=await _platform_id(),
+                        name="malformed-owner",
+                        external_id=f"del-{secrets.token_hex(6)}",
+                        source_type=SourceType.GROUP,
+                        owner_task_id=foreign_task.id,
+                    )
+                )
+                await db.flush()
 
         original = error.value.orig
         sqlstate = getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
@@ -275,8 +313,8 @@ async def test_a_cross_tenant_owner_reference_is_rejected_atomically_at_insert()
         with tenant_scope(other.id):
             assert await AgentTask.objects.get(id=foreign_task.id) is not None
     finally:
-        await Tenant.objects.delete_by_id(tenant.id)
-        await Tenant.objects.delete_by_id(other.id)
+        await _drop_tenant(tenant)
+        await _drop_tenant(other)
 
 
 async def test_a_paused_tasks_last_explicit_source_is_refused_and_resume_keeps_it():
@@ -315,7 +353,7 @@ async def test_a_paused_tasks_last_explicit_source_is_refused_and_resume_keeps_i
         assert row is not None and row.is_active is True
         assert await _links(tenant.id, task.id) == [source.id]
     finally:
-        await Tenant.objects.delete_by_id(tenant.id)
+        await _drop_tenant(tenant)
 
 
 async def test_a_paused_task_may_lose_one_source_while_another_stays():
@@ -339,7 +377,7 @@ async def test_a_paused_task_may_lose_one_source_while_another_stays():
             assert await Source.objects.get(id=doomed.id) is None
             assert await Source.objects.get(id=kept.id) is not None
     finally:
-        await Tenant.objects.delete_by_id(tenant.id)
+        await _drop_tenant(tenant)
 
 
 async def test_a_queued_occurrence_of_a_running_task_keeps_its_source():
@@ -376,7 +414,7 @@ async def test_a_queued_occurrence_of_a_running_task_keeps_its_source():
         # tenant delete, the same way the occurrence suite does.
         with tenant_scope(tenant.id):
             await Job.objects.delete()
-        await Tenant.objects.delete_by_id(tenant.id)
+        await _drop_tenant(tenant)
 
 
 async def test_another_workspaces_source_is_reported_missing_and_survives():
@@ -395,8 +433,8 @@ async def test_another_workspaces_source_is_reported_missing_and_survives():
         row = await _task_row(owner.id, task.id)
         assert row is not None and row.is_active is True
     finally:
-        await Tenant.objects.delete_by_id(owner.id)
-        await Tenant.objects.delete_by_id(other.id)
+        await _drop_tenant(owner)
+        await _drop_tenant(other)
 
 
 async def test_a_refused_delete_still_serializes_editors_on_the_task_row():
@@ -455,7 +493,7 @@ async def test_a_refused_delete_still_serializes_editors_on_the_task_row():
         with tenant_scope(tenant.id):
             assert await Source.objects.get(id=source.id) is not None
     finally:
-        await Tenant.objects.delete_by_id(tenant.id)
+        await _drop_tenant(tenant)
 
 
 async def _wait_until_a_lock_request_is_queued(timeout: float = 8.0) -> bool:
@@ -532,7 +570,7 @@ async def test_a_competing_source_link_edit_waits_out_the_refusal():
         assert row is not None and row.is_active is True
         assert await _links(tenant.id, task.id) == [replacement.id]
     finally:
-        await Tenant.objects.delete_by_id(tenant.id)
+        await _drop_tenant(tenant)
 
 
 async def test_a_concurrent_activation_waits_out_the_deleting_transaction():
@@ -578,7 +616,7 @@ async def test_a_concurrent_activation_waits_out_the_deleting_transaction():
         with tenant_scope(tenant.id):
             assert await Source.objects.get(id=source.id) is None
     finally:
-        await Tenant.objects.delete_by_id(tenant.id)
+        await _drop_tenant(tenant)
 
 
 def test_both_receipts_name_tasks_as_task_ref():

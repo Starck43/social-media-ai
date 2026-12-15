@@ -241,7 +241,13 @@ async def test_delete_removes_the_source_and_reports_the_cascade() -> None:
             source_id = source.id
 
             token = await _csrf(client, f"/sources/{source_id}")
-            resp = await client.post(f"/sources/{source_id}/delete", data={"_csrf": token})
+            refused = await client.post(f"/sources/{source_id}/delete", data={"_csrf": token})
+            assert "подтвердите удаление заново" in refused.text
+            preview = await client.post(f"/sources/{source_id}/delete-review", data={"_csrf": token})
+            assert preview.status_code == 200 and preview.headers["cache-control"] == "no-store"
+            resp = await client.post(
+                f"/sources/{source_id}/delete", data={"_csrf": token, "confirmation": preview.json()["confirmation"]}
+            )
             assert resp.status_code == 200
             assert str(resp.url).endswith("/sources")
             # The message has to name the cascade, or it reads as "just the row".

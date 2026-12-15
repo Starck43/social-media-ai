@@ -107,8 +107,10 @@
                       hx-post="/web/sources/{{ source.id }}/delete"
                       hx-target="#{{ table_id }}" hx-select="#{{ table_id }}" hx-swap="outerHTML"
                       {% endif %}
+                      data-source-review="/web/sources/{{ source.id }}/delete-review"
                       data-confirm="«{{ source.name|e }}» будет удалён безвозвратно вместе с его аналитикой."
                       data-confirm-title="Удалить источник?" data-confirm-label="Удалить навсегда">
+                    <input type="hidden" name="confirmation" value="">
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
                     <input type="hidden" name="return_to" value="{{ return_to }}">
                     {{ tenant_field(is_superuser, filter_tenant_id) }}

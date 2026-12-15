@@ -1327,7 +1327,16 @@ returns `source_in_task_plan` with an empty `task_ids` list to protect private
 task identities. Update the selection in the task first. Historical revisions
 alone do not prevent source removal.
 
-Deleting a source also deletes its analytics rows.
+The same server check refuses a quarantined source (`source_quarantined`),
+pending collection or analysis (`source_in_job`), or retained run/result,
+action or digest dependencies (`source_retained_evidence`), without returning
+private task IDs. A retained run can block even an older revision. Deleting
+an eligible source also deletes its analytics and processing markers.
+
+Web, [CLI](CLI.md) and [agent](../agent/AGENT.md) separately review and
+confirm the current impact. The authenticated v1 DELETE request remains
+the explicit action and does **not** accept or require a UI review token;
+the same locked dependency and evidence holds apply.
 
 ## Tasks
 

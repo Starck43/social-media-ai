@@ -15,7 +15,7 @@ daily cost cap.
 import json
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from app.agent.confirmation import (
@@ -56,7 +56,7 @@ from app.agent.prompts import DEFAULT_SYSTEM_PROMPT
 from app.agent.tools import TOOL_REGISTRY, call_tool, to_openai_call, tool_specs
 from app.channels.base import Inbound
 from app.core.config import settings
-from app.core.permissions import get_current_user, has_permission_by_codename, permission_scope
+from app.core.permissions import has_permission_by_codename, permission_scope
 from app.core.presentation import MessageId, PresentationMessage, render_message
 from app.core.tenant_context import tenant_scope
 from app.services.tenancy.resolver import (
@@ -211,7 +211,26 @@ async def _clear_pending(session: Any, *, expected: Optional[dict] = None) -> bo
     return True
 
 
+def _public_source_args(args: Any) -> dict:
+    """Never project a signed review (or unexpected nested fields) into chat."""
+    source_id = args.get("source_id") if isinstance(args, dict) else None
+    return {"source_id": source_id} if type(source_id) is int and source_id > 0 else {}
+
+
+def _transcript_call(call: dict) -> dict:
+    # Validate the unmodified model call separately. Even refused arguments
+    # must not be copied to persisted metadata or the next model turn.
+    if call.get("name") != "source_delete":
+        return call
+    return {"id": call.get("id"), "name": "source_delete", "arguments": _public_source_args(call.get("arguments"))}
+
+
 def _format_tool_result(name: str, result: Any) -> str:
+    if name == "source_delete":
+        public = _public_source_args(result)
+        if public and result.get("status") == "deleted":
+            public["status"] = "deleted"
+        result = public
     if isinstance(result, str):
         return result
     try:
@@ -489,6 +508,8 @@ def _human_work_task_edit(args: dict) -> str:
 
 def _human_confirmation(name: str, args: dict) -> str:
     """One human sentence describing what a confirmed write tool will do."""
+    from app.services.collection.source_delete_review import review_message
+
     renderers = {
         "work_task_create": lambda a: f"создать задачу «{(a.get('task') or {}).get('title') or ''}»",
         "work_task_edit": lambda a: _human_work_task_edit(a),
@@ -518,7 +539,10 @@ def _human_confirmation(name: str, args: dict) -> str:
             f"{_SOURCE_TYPE_LABELS.get(str(a.get('source_type')).lower(), a.get('source_type') or '?')}, "
             f"@{a.get('external_id')}"
         ),
-        "source_delete": lambda a: f"безвозвратно удалить источник №{a.get('source_id')} и его аналитику",
+        "source_delete": lambda a: (
+            f"безвозвратно удалить источник №{a.get('source_id')} и его аналитику. "
+            + review_message(a.get("confirmation", "")).rstrip(".")
+        ),
         "source_disable": lambda a: f"отключить источник №{a.get('source_id')}",
         "task_add": lambda a: (
             f"создать задачу «{a.get('name')}»: {_JOB_TYPE_LABELS.get(a.get('job_type'), a.get('job_type'))}, "
@@ -930,8 +954,12 @@ async def _handle_authorized_turn(inbound: Any, resolution: Any, identity: Runti
                     await _patch_session_state(session, {"task_saved": marker})
             except Exception as e:  # noqa: BLE001
                 _log_runtime_failure(logging.WARNING, "agent_confirmed_tool_failed", e)
-                body = str(e)
-                seed = _tool_failure_line(pending["name"], e)
+                if pending["name"] == "source_delete":
+                    # Never forward an exception containing tool arguments.
+                    body = seed = "Удаление источника не подтверждено. Проверьте его состояние перед повтором."
+                else:
+                    body = str(e)
+                    seed = _tool_failure_line(pending["name"], e)
             # Overwrite the staged «Требуется подтверждение» tool row so a
             # resumed model loop sees the tool as executed, not still pending.
             result_id = await _write_tool_result(session, pending, body)
@@ -1171,6 +1199,16 @@ def tool_specs_for(identity: RuntimeIdentity | None) -> list[dict[str, Any]]:
     still rechecks fresh rights before any effect (`_dispatch_or_stage`).
     """
     specs = tool_specs()
+    # The internal handler needs the review for confirmed dispatch. The
+    # model neither supplies it nor needs to see it in its request schema.
+    for index, schema in enumerate(specs):
+        function = schema.get("function") or {}
+        if function.get("name") == "source_delete":
+            from copy import deepcopy
+
+            public = deepcopy(schema)
+            public["function"]["parameters"]["properties"].pop("confirmation", None)
+            specs[index] = public
     if identity is None or identity.user is None:
         return specs
     allowed: list[dict[str, Any]] = []
@@ -1217,6 +1255,26 @@ async def _dispatch_or_stage(
                 and not pending_actor_matches(existing, fresh)
             ):
                 return "Ожидается подтверждение действия другого пользователя.", True
+            if name == "source_delete":
+                # Never accept a model-supplied snapshot. Stage only server-issued
+                # impact data under the usual one-use, actor-bound intent.
+                if set(args) != {"source_id"} or type(args["source_id"]) is not int or args["source_id"] < 1:
+                    return "Для удаления укажите только номер источника.", True
+                from app.agent.toolset.sources import preview_source_delete
+                from app.services.collection.source_delete_review import same_review
+
+                try:
+                    review = await preview_source_delete(args["source_id"])
+                except Exception as exc:
+                    _log_runtime_failure(logging.WARNING, "source_review_failed", exc)
+                    return "Не удалось проверить связи источника. Удаление не подготовлено.", True
+                if review.get("error"):
+                    return review["error"], True
+                previous = existing.get("args") if existing and existing.get("name") == name else None
+                stamp = review["confirmation"]
+                if isinstance(previous, dict) and same_review(previous.get("confirmation"), stamp):
+                    stamp = previous["confirmation"]
+                args = {**args, "confirmation": stamp}
             if _same_pending_intent(existing, name, args):
                 # The same action is already waiting for the owner's «да». Staging
                 # it again produced duplicate intents for one request («создай
@@ -1313,12 +1371,13 @@ async def _run_tool_loop(
         # assistant message goes back to the API on the next iteration, so it
         # needs the wire shape (`function.arguments` as a JSON string) — the
         # flat call this loop dispatches on is rejected by the provider.
-        assistant_row = await session.append("assistant", content, tool_calls=tool_calls)
+        public_calls = [_transcript_call(call) for call in tool_calls]
+        assistant_row = await session.append("assistant", content, tool_calls=public_calls)
         messages.append(
             {
                 "role": "assistant",
                 "content": content or None,
-                "tool_calls": [to_openai_call(call) for call in tool_calls],
+                "tool_calls": [to_openai_call(call) for call in public_calls],
             }
         )
 

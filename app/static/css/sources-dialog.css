@@ -67,6 +67,9 @@ dialog[open].sources-dialog {
 }
 
 .sources-table-wrap {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
     overflow-x: auto;
     border: 1px solid var(--color-border);
     border-radius: 0.75rem;
@@ -75,6 +78,7 @@ dialog[open].sources-dialog {
 
 .sources-table {
     width: 100%;
+    min-width: 40rem;
     border-collapse: collapse;
     font-size: 0.875rem;
 }
@@ -89,9 +93,12 @@ dialog[open].sources-dialog {
     text-align: left;
     text-transform: uppercase;
     white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: normal;
 }
 
 .sources-table td {
+    overflow-wrap: anywhere;
     padding: 0.65rem 0.85rem;
     border-bottom: 1px solid var(--color-border);
     color: var(--color-text);
@@ -225,9 +232,11 @@ dialog[open].sources-dialog {
 .source-catalog { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .source-catalog [hidden] { display: none !important; }
 .source-catalog .sources-table { min-width: 58rem; }
-.source-catalog .sources-table th { white-space: nowrap; overflow-wrap: normal; word-break: normal; }
-.source-catalog .sources-table td { overflow-wrap: anywhere; }
-.source-catalog .sources-table td:first-child { min-width: 12rem; max-width: 22rem; }
+/* Names and IDs may be long. Platform and type labels must wrap at words
+   in both views, not shrink to a single character on narrow screens. */
+.sources-table td:nth-child(2),
+.sources-table td:nth-child(3) { overflow-wrap: normal; word-break: normal; }
+.sources-table td:first-child { min-width: 12rem; max-width: 22rem; }
 .source-catalog .sources-table-actions { min-width: 12rem; }
 .source-tools, .source-actions, .source-connector {
     display: flex;

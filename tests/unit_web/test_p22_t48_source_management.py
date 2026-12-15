@@ -155,6 +155,16 @@ def _detail_context(source: NS, **extra) -> dict:
     return context
 
 
+def _assert_review(page: str, source_id: int) -> None:
+    marker = f'<form method="post" action="/web/sources/{source_id}/delete"'
+    assert page.count(marker) == 1
+    form = page.split(marker, 1)[1].split("</form>", 1)[0]
+    assert f'data-source-review="/web/sources/{source_id}/delete-review"' in form
+    assert 'type="hidden" name="confirmation" value=""' in form
+    assert 'name="_csrf" value="csrf-token"' in form
+    assert "data-confirm=" in form
+
+
 def test_dialog_lists_the_compact_columns_only(env: Environment) -> None:
     """The wizard dialog shows name/platform/type/status/delete, nothing else."""
     page = env.get_template("web/_sources_dialog_content.html").render(
@@ -178,6 +188,7 @@ def test_dialog_lists_the_compact_columns_only(env: Environment) -> None:
     for absent in ("Внешний ID", "Доступ", "Режим", "Создан", "Поиск задачи"):
         assert absent not in page
     assert 'data-source-dialog-url="/web/sources/1/dialog"' in page
+    _assert_review(page, 1)
     assert 'hx-post="/web/sources/1/delete"' in page
     assert 'name="return_to" value="/web/sources/dialog?platform=vk"' in page
 
@@ -206,7 +217,12 @@ def test_sources_page_offers_no_manual_creation(env: Environment) -> None:
     assert 'name="external_id"' not in page
     assert "Добавить источник" not in page
     assert "Пока нет источников" not in page
-    assert 'action="/web/sources/3/delete"' in page
+    _assert_review(page, 3)
+    assert "data-source-check" in page and "data-source-catalog" in page
+    assert 'data-source-dialog-url="/web/sources/3/dialog"' in page
+    assert 'name="return_to" value="/web/sources"' in page
+    assert "Проверен" in page and "Создан" not in page
+    assert "hx-post" not in page
 
 
 def test_schedule_links_use_the_agent_namespace(env: Environment) -> None:
@@ -249,6 +265,30 @@ def test_catalog_table_opens_the_same_edit_dialog(env: Environment) -> None:
     assert 'data-source-dialog-url="/web/sources/4/dialog"' in page
     assert 'name="return_to" value="/web/sources"' in page
     assert 'action="/web/sources/4/delete"' in page
+
+
+def test_detail_review_is_separate_from_the_in_dialog_editor(env: Environment) -> None:
+    source = _source(4, "Канал новостей")
+    template = env.get_template("web/_source_detail_body.html")
+    _assert_review(template.render(**_detail_context(source, dialog_view=False)), 4)
+    for flags in (
+        {"dialog_view": True},
+        {"dialog_view": False, "can_delete": False},
+        {"dialog_view": False, "delete_blocker": "Занят"},
+    ):
+        page = template.render(**_detail_context(source, **flags))
+        assert "data-source-review" not in page and 'name="confirmation"' not in page
+
+
+@pytest.mark.parametrize("wizard", [False, True])
+def test_review_controls_require_permission_and_unblocked_source(env: Environment, wizard: bool) -> None:
+    template = env.get_template("web/_sources_dialog_content.html" if wizard else "web/sources.html")
+    source = _source(4, "Канал новостей")
+    for flags in ({"perms": Perms(False)}, {"delete_blockers": {4: "Занят"}}):
+        page = template.render(**_table_context(sources=[source], platform="vk", **flags))
+        assert "Канал новостей" in page
+        assert 'action="/web/sources/4/delete"' not in page
+        assert "data-source-review" not in page and 'name="confirmation"' not in page
 
 
 def test_wizard_link_opens_the_dialog_in_page() -> None:

@@ -132,7 +132,12 @@ def _receipt(workspace, cursor, job):
         return "awaiting_first_run"
     if job is None or job.run_at != cursor.last_run_at:
         return "receipt_mismatch"
-    expected = next_run_at(DEFAULT_TASKS[cursor.name][0], resolve_tz(workspace), after=cursor.last_run_at)
+    advanced_at = cursor.last_run_at
+    if cursor.last_skip_reason == "empty":
+        if cursor.last_checked_at is None or cursor.last_checked_at <= cursor.last_run_at:
+            return "occurrence_mismatch"
+        advanced_at = cursor.last_checked_at
+    expected = next_run_at(DEFAULT_TASKS[cursor.name][0], resolve_tz(workspace), after=advanced_at)
     if cursor.next_run_at != expected:
         return "occurrence_mismatch"
     return job.status if job.status in ("pending", "running", "done", "failed") else "receipt_mismatch"

@@ -92,12 +92,15 @@ def upgrade():
         ADD COLUMN legacy_receipt boolean NOT NULL DEFAULT false,
         ADD COLUMN legacy_consent_id integer,
         ADD COLUMN last_consent_id integer,
+        ADD COLUMN last_checked_at timestamptz,
+        ADD COLUMN last_skip_reason varchar(32),
         DROP CONSTRAINT maintenance_schedules_pkey""")
     op.execute(f"""ALTER TABLE {s}.maintenance_schedules
         ALTER COLUMN legacy_id DROP NOT NULL, ADD PRIMARY KEY (id),
         ADD CONSTRAINT uq_maintenance_legacy UNIQUE (legacy_id)""")
     op.execute(
         f"""UPDATE {s}.maintenance_schedules m SET legacy_receipt = last_job_id IS NOT NULL,
+        last_checked_at = last_run_at,
         legacy_consent_id = (SELECT p.id FROM {s}.task_billing_payers p WHERE p.tenant_id=m.tenant_id AND p.agent_task_id=m.legacy_id ORDER BY consent_version DESC LIMIT 1)"""
     )
     op.create_index(
@@ -191,4 +194,5 @@ def downgrade():
     op.execute(f"DROP FUNCTION {s}.check_maintenance_consent()")
     op.execute(f"""ALTER TABLE {s}.maintenance_schedules DROP CONSTRAINT maintenance_schedules_pkey,
         DROP CONSTRAINT uq_maintenance_legacy, DROP COLUMN id, DROP COLUMN legacy_receipt,
+        DROP COLUMN last_checked_at, DROP COLUMN last_skip_reason,
         DROP COLUMN legacy_consent_id, DROP COLUMN last_consent_id, ADD PRIMARY KEY (legacy_id)""")

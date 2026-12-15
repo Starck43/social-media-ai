@@ -166,6 +166,8 @@ class MaintenanceSchedule(Base, TenantScopedMixin):
     next_run_at: Mapped[datetime] = Column(DateTime(timezone=True), nullable=False)
     last_run_at: Mapped[datetime | None] = Column(DateTime(timezone=True))
     last_job_id: Mapped[int | None] = Column(Integer)
+    last_checked_at: Mapped[datetime | None] = Column(DateTime(timezone=True))
+    last_skip_reason: Mapped[str | None] = Column(String(32))
 
 
 class MaintenanceConsent(Base):

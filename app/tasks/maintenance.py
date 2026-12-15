@@ -162,6 +162,8 @@ async def _admit(tenant_id, schedule_id, expected, now, zone):
         if not awaiting_first_run(schedule):
             previous = await previous_job(db, schedule)
             if previous is not None and previous.status in ("pending", "running"):
+                schedule.last_checked_at = now
+                schedule.last_skip_reason = "in_flight"
                 return False
             if not settled(previous):
                 raise ValueError("maintenance outcome requires reconciliation")
@@ -169,6 +171,8 @@ async def _admit(tenant_id, schedule_id, expected, now, zone):
         if not await has_due_work(db, kind, tenant_id, now):
             # No admission or receipt. The next poll includes every overdue row,
             # even when its writer committed after this transaction's probe.
+            schedule.last_checked_at = now
+            schedule.last_skip_reason = "empty"
             schedule.next_run_at = next_fire
             return False
         job = await JobManager().enqueue(
@@ -187,6 +191,8 @@ async def _admit(tenant_id, schedule_id, expected, now, zone):
         if schedule.name in MEMORY_NAMES:
             consent = await current_consent(db, schedule) if settings.PERSONAL_BILLING_ENABLED else None
             schedule.last_consent_id = consent.id if consent and not consent.revoked else None
+        schedule.last_checked_at = now
+        schedule.last_skip_reason = None
         schedule.last_run_at = now
         schedule.last_job_id = job.id
         schedule.next_run_at = next_fire

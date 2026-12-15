@@ -57,7 +57,11 @@ async def test_empty_minute_queues(drill, workspace):
                         ).all()
                         assert len(rows) == 3
                         assert all(
-                            r.next_run_at == now + MINUTE and r.last_job_id is None and r.last_run_at is None
+                            r.next_run_at == now + MINUTE
+                            and r.last_job_id is None
+                            and r.last_run_at is None
+                            and r.last_checked_at == now
+                            and r.last_skip_reason == "empty"
                             for r in rows
                         )
                     print(f"idle tenant={index} minute={minute} empty_jobs=0 {admission_ms=:.2f}")
@@ -83,6 +87,15 @@ async def test_late_commit_rechecked_once_and_receipt_preserved(drill, workspace
         async with async_session_maker() as db:
             job = (await db.scalars(select(Job).where(Job.tenant_id == tenant))).one()
             assert job.run_at == NOW + MINUTE and job.job_type == "documents.approvals.expire"
+            cursor = await db.scalar(select(MaintenanceSchedule).where(MaintenanceSchedule.legacy_id == task))
+            assert cursor.last_checked_at == NOW + MINUTE and cursor.last_skip_reason is None
+        assert await tick_maintenance(tenant, NOW + 2 * MINUTE, ZONE) == {"due": 1, "enqueued": 0, "failed": 0}
+        async with async_session_maker() as db:
+            cursor = await db.scalar(select(MaintenanceSchedule).where(MaintenanceSchedule.legacy_id == task))
+            assert (
+                cursor.last_skip_reason == "in_flight"
+                and cursor.last_checked_at == cursor.next_run_at == NOW + 2 * MINUTE
+            )
         receipt = await run_job_now(job.id, allow_retry=False)
         assert receipt["status"] == "done" and receipt["result"] == {"expired": 1}
         assert await tick_maintenance(tenant, NOW + 2 * MINUTE, ZONE) == {"due": 1, "enqueued": 0, "failed": 0}

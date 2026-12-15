@@ -176,26 +176,30 @@ async def _admit(tenant_id, legacy_id, expected, now, zone):
 
 
 def due_schedules(tenant_id, now):
-    # Use the unique tenant/name lookup for valid work and stop at the first
-    # unknown due cursor. Only the bounded union needs priority sorting.
+    # In a valid tenant the unique (tenant_id, name) key bounds the entire
+    # set. Only a full window can hide registered work behind unknown names.
     cursor = MaintenanceSchedule
-    due = select(cursor.legacy_id, cursor.next_run_at).where(
+    due = select(cursor.legacy_id, cursor.next_run_at, cursor.name).where(
         cursor.tenant_id == tenant_id, cursor.enabled.is_(True), cursor.next_run_at <= now
     )
-    registered = cursor.name.in_(sorted(SYSTEM_NAMES))
+    names = sorted(SYSTEM_NAMES)
+    window = (
+        due.order_by(cursor.next_run_at, cursor.legacy_id).limit(literal(len(names) + 1, literal_execute=True)).cte()
+    )
+    overflow = select(1).select_from(window).offset(len(names)).exists()
+    known = select(window).where(window.c.name.in_(names), ~overflow)
     drift = (
-        due.add_columns(literal(1).label("priority"))
-        .where(~registered)
-        .order_by(cursor.next_run_at, cursor.legacy_id)
-        .limit(literal(1, literal_execute=True))
+        select(window)
+        .where(window.c.name.not_in(names))
+        .order_by(window.c.next_run_at, window.c.legacy_id)
+        .limit(1)
         .subquery()
     )
-    # A generic IN plan can still scan every due row for a skewed tenant.
-    # Each equality below has a unique key and runs in the same SQL statement.
-    known = due.add_columns(literal(0).label("priority"))
-    batch = union_all(*(known.where(cursor.name == name) for name in sorted(SYSTEM_NAMES)), select(drift)).subquery()
+    # Point lookups avoid an unbounded generic IN scan on a skewed tenant.
+    fallback = [due.where(overflow, cursor.name == name) for name in names]
+    batch = union_all(known, *fallback, select(drift)).subquery()
     return select(batch.c.legacy_id, batch.c.next_run_at).order_by(
-        batch.c.priority, batch.c.next_run_at, batch.c.legacy_id
+        batch.c.name.in_(names).desc(), batch.c.next_run_at, batch.c.legacy_id
     )
 
 

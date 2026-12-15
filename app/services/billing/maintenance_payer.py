@@ -50,6 +50,8 @@ async def eligible_payer(db, tenant, user):
 
 async def set_maintenance_consent(schedule_id: int, *, revoke: bool = False) -> int:
     """Only the authenticated payer may consent or revoke. Serialize against admission."""
+    from app.tasks.maintenance import check_guards
+
     actor = getattr(get_current_user(), "id", None)
     tenant = current_tenant_id()
     if (
@@ -59,6 +61,7 @@ async def set_maintenance_consent(schedule_id: int, *, revoke: bool = False) -> 
     ):
         raise PermissionError("Explicit workspace, schedule and actor required")
     async with async_session_maker() as db, db.begin():
+        await check_guards(db)
         schedule = await db.scalar(
             select(MaintenanceSchedule)
             .where(

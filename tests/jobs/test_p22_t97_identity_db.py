@@ -207,6 +207,13 @@ async def test_migration_preserves_old_receipt_and_refuses_loss(drill, workspace
                 VALUES (:tenant,:task,'calendar-sync',:digest,true,:now,:now,:job)"""),
                 dict(tenant=tenant, task=task, digest=definition_hash("calendar-sync"), now=NOW, job=job.id),
             )
+            for status, error in (("pending", None), ("running", None), ("failed", "Cancelled by operator")):
+                job.status, job.error = status, error
+                await db.flush()
+                with pytest.raises(RuntimeError, match="drain and reconcile"):
+                    await conn.run_sync(change, migration.upgrade)
+            job.status, job.error = "done", None
+            await db.flush()
             await conn.run_sync(change, migration.upgrade)
             cursor = await db.scalar(select(MaintenanceSchedule).where(MaintenanceSchedule.legacy_id == task))
             assert cursor.legacy_receipt and cursor.next_run_at == NOW

@@ -75,7 +75,7 @@ def awaiting_first_run(cursor):
     return cursor.last_job_id is None and cursor.last_run_at is None
 
 
-async def previous_job(db, cursor, *, full_history=False):
+async def previous_job(db, cursor, *, full_history=False, lock_claim=False):
     """Require one matching admission before advancing or restoring a cursor."""
     if cursor.last_job_id is None or cursor.last_run_at is None:
         return None
@@ -94,6 +94,8 @@ async def previous_job(db, cursor, *, full_history=False):
         )
         .execution_options(populate_existing=True)
     )
+    if lock_claim:
+        query = query.with_for_update(read=True, of=Job)
     if not full_history:
         # The two server defaults share transaction time. Bound each poll by the tenant/time index.
         query = query.where(ActionAuditEvent.occurred_at == Job.created_at)
@@ -254,7 +256,7 @@ async def memory_payer_id(job):
         if not await has_maintenance_schedules(db):
             return None
         await check_guards(db)
-        schedule = (
+        schedules = (
             await db.scalars(
                 select(MaintenanceSchedule)
                 .join(Tenant, Tenant.id == MaintenanceSchedule.tenant_id)
@@ -266,11 +268,16 @@ async def memory_payer_id(job):
                     MaintenanceSchedule.name.in_(MEMORY_NAMES),
                     MaintenanceSchedule.legacy_receipt.is_(False),
                 )
+                .limit(2)
+                .with_for_update(read=True, of=MaintenanceSchedule)
             )
-        ).one_or_none()
-        if schedule is None or schedule.definition_hash != definition_hash(schedule.name):
+        ).all()
+        if len(schedules) != 1:
             return None
-        stored = await previous_job(db, schedule)
+        schedule = schedules[0]
+        if schedule.definition_hash != definition_hash(schedule.name):
+            return None
+        stored = await previous_job(db, schedule, lock_claim=True)
         if (
             stored is None
             or stored.status != "running"

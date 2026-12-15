@@ -78,3 +78,44 @@ def test_editor_preserves_values_and_dialog_boundary(dialog):
     assert ('name="dialog_view" value="1"' in page) is dialog
     assert page.count("ui-button-danger-quiet") == (0 if dialog else 2)
     assert page.count("data-confirm-title") == (0 if dialog else 2)
+
+
+@pytest.mark.parametrize("dialog", [False, True])
+def test_source_values_and_automatic_owner(dialog):
+    from tests.unit_web.test_template_autoescape import Document
+
+    template = "_source_detail_body" if dialog else "source_detail"
+    page = render(template, dialog_view=dialog, source_owner_id=None)
+    form = page.split('<form method="post" action="/web/sources/7"', 1)[1].split("</form>", 1)[0]
+    inputs = [field for field in Document(form).elements("input") if field.get("name")]
+    expected = {
+        "_csrf": "csrf-token",
+        "name": 'Канал "Новости"',
+        "external_id": "ext7",
+        "platform": "vk",
+        "source_type": "user",
+        "mode": "pull",
+        "token_owner": "",
+        "is_active": "on",
+    }
+    if dialog:
+        expected["dialog_view"] = "1"
+    assert len(inputs) == len(expected)
+    assert {field["name"]: field.get("value", "on") for field in inputs} == expected
+    assert all("disabled" not in field for field in inputs)
+    assert "checked" in next(field for field in inputs if field["name"] == "is_active")
+    assert "font-mono" in next(field for field in inputs if field["name"] == "external_id")["class"].split()
+    assert 'data-popover-option="" aria-selected="true"' in form and "Автоматически" in form
+    assert "Без личного токена" in page and "только общий доступ" in form
+    pinned = render(
+        template, dialog_view=dialog, source_owner_id=4, owner_label="Иван (личный токен)", token_owner=NS(id=4)
+    )
+    assert "Иван (личный токен)" in pinned and 'name="token_owner" value="4"' in pinned
+
+
+def test_platform_icon_exposes_one_label_only_when_standalone():
+    icons = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=True).get_template("web/_icons.html").module
+    standalone = icons.brand_icon("vk", "ВКонтакте")
+    assert 'role="img" aria-label="ВКонтакте"' in standalone and "<title>ВКонтакте</title>" in standalone
+    decorative = icons.brand_icon("vk", "ВКонтакте", decorative=True)
+    assert 'aria-hidden="true"' in decorative and "<title>" not in decorative and "aria-label" not in decorative

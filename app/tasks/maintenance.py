@@ -4,7 +4,7 @@ import hashlib
 import json
 import logging
 
-from sqlalchemy import literal, select, text
+from sqlalchemy import literal, select, text, union_all
 
 from app.core.config import settings
 from app.core.database import async_session_maker
@@ -190,8 +190,10 @@ def due_schedules(tenant_id, now):
         .limit(literal(1, literal_execute=True))
         .subquery()
     )
-    known = due.add_columns(literal(0).label("priority")).where(registered)
-    batch = known.union_all(select(drift)).subquery()
+    # A generic IN plan can still scan every due row for a skewed tenant.
+    # Each equality below has a unique key and runs in the same SQL statement.
+    known = due.add_columns(literal(0).label("priority"))
+    batch = union_all(*(known.where(cursor.name == name) for name in sorted(SYSTEM_NAMES)), select(drift)).subquery()
     return select(batch.c.legacy_id, batch.c.next_run_at).order_by(
         batch.c.priority, batch.c.next_run_at, batch.c.legacy_id
     )

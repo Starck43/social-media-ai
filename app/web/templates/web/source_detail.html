@@ -1,4 +1,16 @@
 {% extends "web/base.html" %}
+{% from "web/_icons.html" import icon %}
+
+{% block extra_head %}
+    <link rel="stylesheet" href="{{ static_v('css/source-detail.css') }}">
+{% endblock %}
+
+{% block page_actions %}
+    <a class="ui-button ui-button-quiet" href="/web/sources">{{ icon('arrow-left') }} Источники</a>
+    {% if source and can_update %}
+        <a class="ui-button ui-button-soft" href="#source-settings">{{ icon('sliders') }} Настройки</a>
+    {% endif %}
+{% endblock %}
 
 {% block title %}
     {% if source %}{{ source.name|e }}{% else %}Источник не найден{% endif %} — AI Monitor

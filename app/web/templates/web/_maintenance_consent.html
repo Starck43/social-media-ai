@@ -1,0 +1,25 @@
+<section id="maintenance-payers" class="ui-card ui-group-card" aria-labelledby="maintenance-heading">
+    <div>
+        <h2 id="maintenance-heading" class="ui-group-title">Оплата работы памяти</h2>
+        <p class="ui-muted text-sm">Пространство «{{ tenant.name }}». Выберите, какие автоматические обращения к модели оплачивать из своего аккаунта.</p>
+    </div>
+    {% for item in maintenance_controls %}
+    {% set title = 'Обновление памяти' if item.name == 'hourly-learn' else 'Еженедельный обзор памяти' %}
+    {% set action = 'Отозвать согласие' if item.revoke else 'Разрешить оплату' %}
+    <div class="border-t pt-4">
+        <div class="ui-filter-row">
+            <h3 class="text-sm font-semibold">{{ title }}</h3>
+            <span class="ui-badge {{ 'ui-positive' if item.revoke else 'ui-neutral' }}">{{ 'Вы оплачиваете' if item.revoke else 'Нет согласия' }}</span>
+        </div>
+        <p class="ui-muted text-sm mt-1 mb-3">{{ 'Каждый час, если накопилось достаточно новых сообщений.' if item.name == 'hourly-learn' else 'По понедельникам модель пересматривает сохранённые сведения.' }}</p>
+        <form method="post" action="/web/billing/maintenance/{{ item.id }}/{{ 'revoke' if item.revoke else 'grant' }}"
+              data-confirm-title="{{ action }}?"
+              data-confirm-label="{{ action }}"
+              data-confirm="«{{ title }}» в пространстве «{{ tenant.name }}». {% if item.revoke %}Новые обращения по этому расписанию не будут оплачиваться из вашего аккаунта. Уже начатые запросы и расходы сохранятся.{% else %}Будущие обращения к модели будут оплачиваться из вашего аккаунта. {% if item.limit %}Общий дневной лимит аккаунта — {{ item.limit }} USD.{% else %}Расходы без лимита на день.{% endif %} Согласие действует до отзыва. Сейчас запуск не произойдёт.{% endif %}">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="confirmation" value="{{ item.confirmation }}">
+            <button type="submit" disabled class="ui-button {{ 'ui-button-danger-quiet' if item.revoke else 'ui-button-soft' }}" aria-label="{{ action }} · {{ title }}">{{ action }}</button>
+        </form>
+    </div>
+    {% endfor %}
+</section>

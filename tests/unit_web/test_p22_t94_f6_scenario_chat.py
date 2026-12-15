@@ -1,6 +1,6 @@
 """Exercise the actual scenario cards and shared dock with synthetic data, offline."""
 
-import shutil
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -59,10 +59,11 @@ def test_card_keyboard_handoff_uses_the_shared_dock_without_sending():
     playwright = pytest.importorskip("playwright.sync_api")
     html = render()
     with playwright.sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+        browser = pw.chromium.launch(channel="chromium", executable_path=os.getenv("CHROMIUM_BIN"))
         page = browser.new_page()
         page.set_default_timeout(2000)
-        page.route("**/*", lambda route: route.fulfill(content_type="text/html", body=html))
+        page.route("**/*", lambda route: route.fulfill(content_type="text/html; charset=utf-8", body=html))
+        page.add_init_script(path=APP / "static/js/shell.js")
         page.goto("https://workspace.invalid/web/scenarios")
         requests, errors = [], []
         page.on("request", lambda req: requests.append(req.url))
@@ -78,7 +79,11 @@ def test_card_keyboard_handoff_uses_the_shared_dock_without_sending():
                 for scenario_id, title in ((29, TITLE), (17, "Первый")):
                     button = page.locator(f'[data-scenario-row="sc-{scenario_id}"] [data-ask-agent-trigger]')
                     assert button.inner_text().strip() == "Обсудить в чате"
+                    assert "Private prompt" not in button.evaluate("el => el.outerHTML")
                     assert button.evaluate("el => el.getBoundingClientRect().right <= innerWidth")
+                    assert page.locator(".scenario-row-actions").evaluate_all(
+                        "rows => rows.every(el => el.getBoundingClientRect().right <= innerWidth)"
+                    )
                     button.press("Enter")
                     assert dock.is_visible()
                     assert dock.locator("[data-dock-chip-title]").inner_text() == title
@@ -97,5 +102,8 @@ def test_card_keyboard_handoff_uses_the_shared_dock_without_sending():
                     assert dock.locator("[data-dock-input-id]").input_value() == ""
                     page.keyboard.press("Escape")
                     dock.wait_for(state="hidden")
+                    playwright.expect(button).to_be_focused()
+        page.locator("[data-chat-dock-toggle]").click()
+        assert dock.locator("[data-dock-input-id]").input_value() == ""
         assert not requests and not errors
         browser.close()

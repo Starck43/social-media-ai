@@ -14,6 +14,8 @@
 {% set can_update_btn = can_update if can_update is defined else (perms and perms.can('agentscenario', 'update')) %}
 {% set can_delete_btn = can_delete if can_delete is defined else (perms and perms.can('agentscenario', 'delete')) %}
 {% set can_task_btn = can_create_task if can_create_task is defined else (perms and perms.can('plannertask', 'create')) %}
+{% set can_discuss = user and tenant and request and request.query_params.get('embedded') != '1'
+                     and section != 'chat' and perms and perms.can_open_chat and perms.can('agentscenario', 'view') %}
 {% set group_icons = {'social': 'mentions', 'mail': 'inbox', 'documents': 'document', 'general': 'sparkles'} %}
 
 {% if can_create_btn %}
@@ -136,7 +138,7 @@
                             </div>
                         </div>
 
-                        <div class="scenario-row-actions">
+                        <div class="scenario-row-actions" style="max-width: 100%">
                             {% if s.is_template %}
                                 {% if can_create_btn %}
                                 <a href="/web/scenarios/new?template={{ s.slug }}" class="ui-button ui-button-soft scenario-row-btn">
@@ -151,6 +153,16 @@
                                    data-unified-task-title="Новая задача">
                                     {{ icon('zap') }}<span>Создать задачу</span>
                                 </a>
+                                {% endif %}
+
+                                {% if can_discuss and s.id %}
+                                <button type="button" class="ui-button ui-button-quiet scenario-row-btn"
+                                        data-ask-agent-trigger data-context-type="scenario"
+                                        data-context-id="{{ s.id }}" data-boundary="cloud" data-context-title="{{ s.name | e }}"
+                                        aria-haspopup="dialog" aria-controls="chat-dock-drawer"
+                                        aria-label="Обсудить в чате: {{ s.name | e }}">
+                                    {{ icon('chat') }}<span>Обсудить в чате</span>
+                                </button>
                                 {% endif %}
 
                                 <div class="shell-popover scenario-actions-picker" data-shell-popover>

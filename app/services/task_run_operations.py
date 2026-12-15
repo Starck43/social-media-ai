@@ -486,6 +486,12 @@ async def read_crm(session, context, step, inputs, resources):
     return await read(session, context, step, inputs, resources)
 
 
+async def read_planner_calendar(session, context, step, inputs, resources):
+    from app.services.work_sources.runtime import read_planner_calendar as read
+
+    return await read(session, context, step, inputs, resources)
+
+
 OPERATIONS = MappingProxyType(
     {
         "web.search": web_search,
@@ -503,5 +509,6 @@ OPERATIONS = MappingProxyType(
         "messages.store_groups": store_groups,
         "disk.list_folder": list_disk_folder,
         "crm.read": read_crm,
+        "planner.read_calendar": read_planner_calendar,
     }
 )

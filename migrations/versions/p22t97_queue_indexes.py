@@ -11,7 +11,6 @@ branch_labels = None
 depends_on = None
 
 INDEXES = (
-    ("ix_maintenance_due", "maintenance_schedules", ("tenant_id", "next_run_at", "legacy_id"), "enabled IS TRUE"),
     ("ix_approval_due", "document_approvals", ("tenant_id", "expires_at"), "status = 'pending'"),
     ("ix_outbox_dispatch", "outbox_targets", ("tenant_id", "dispatch_after"), "state = 'approved'"),
     ("ix_outbox_recover", "outbox_targets", ("tenant_id", "claimed_at"), "state = 'claimed'"),

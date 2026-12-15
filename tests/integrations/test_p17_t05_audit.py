@@ -166,7 +166,9 @@ def test_migration_checks_match_live_registry():
     from app.services.audit_codes import audit_check_sql
 
     migration = runpy.run_path("migrations/versions/p17t05_onec_audit_export.py")
-    assert migration["checks"](export=True) == audit_check_sql()
+    latest = runpy.run_path("migrations/versions/p22t97_schedule_identity.py")
+    assert migration["checks"](export=True) == latest["checks"](maintenance=False)
+    assert latest["checks"](maintenance=True) == audit_check_sql()
     assert "onec.audit_export" not in migration["checks"](export=False)["action"]
 
 

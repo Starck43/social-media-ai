@@ -9,6 +9,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass, tenant_scope
+from app.jobs.recovery_policy import outcome_unconfirmed
 from app.models import (
     AgentAction,
     AgentTask,
@@ -139,7 +140,7 @@ def _receipt(workspace, cursor, job):
 
 async def schedule_review(tenant_id):
     """Report only allowlisted defaults. This snapshot cannot authorize a handoff."""
-    from app.tasks.maintenance import SYSTEM_NAMES, check_guards
+    from app.tasks.maintenance import SYSTEM_NAMES, check_guards, definition_hash, previous_job, settled
     from scripts.transfer_system_schedule import _snapshot
 
     if type(tenant_id) is not int or tenant_id <= 0 or is_bypass() or current_tenant_id() != tenant_id:
@@ -160,10 +161,10 @@ async def schedule_review(tenant_id):
                 )
             ).all()
         )
-        cursors = await db.scalars(
-            select(MaintenanceSchedule.legacy_id).where(MaintenanceSchedule.tenant_id == tenant_id)
-        )
-        if set(cursors).difference(tasks.values()):
+        cursors = (
+            await db.scalars(select(MaintenanceSchedule).where(MaintenanceSchedule.tenant_id == tenant_id))
+        ).all()
+        if any(row.name not in SYSTEM_NAMES or tasks.get(row.name) != row.legacy_id for row in cursors):
             raise ValueError("unmatched maintenance cursor")
         schedules = []
         for name, task in tasks.items():
@@ -188,7 +189,37 @@ async def schedule_review(tenant_id):
                     },
                 }
             )
-        return {"tenant_id": tenant_id, "missing": sorted(SYSTEM_NAMES.difference(tasks)), "schedules": schedules}
+        native = {row.name: row for row in cursors if row.legacy_id is None}
+        for name, cursor in sorted(native.items()):
+            job = await previous_job(db, cursor, full_history=True)
+            receipt = _receipt(workspace, cursor, job)
+            state = dict(
+                matches_definition=cursor.definition_hash == definition_hash(name),
+                in_flight=job is not None and job.status in ("pending", "running"),
+                unconfirmed=int(job is not None and outcome_unconfirmed(job.error)),
+                busy=receipt != "awaiting_first_run" and not settled(job),
+                owner="maintenance",
+            )
+            schedules.append(
+                dict(
+                    name=name,
+                    decision=_decision(state),
+                    receipt=receipt,
+                    schedule_id=cursor.id,
+                    legacy_id=None,
+                    owner="maintenance",
+                    enabled=cursor.enabled,
+                    next_run_at=cursor.next_run_at.isoformat(),
+                    in_flight=state["in_flight"],
+                    unconfirmed=state["unconfirmed"],
+                    staged=None,
+                )
+            )
+        return {
+            "tenant_id": tenant_id,
+            "missing": sorted(SYSTEM_NAMES.difference(tasks, native)),
+            "schedules": schedules,
+        }
 
 
 def main():

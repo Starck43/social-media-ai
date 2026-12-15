@@ -19,7 +19,7 @@ NOW = datetime(2026, 12, 15, tzinfo=UTC)
 
 def _baseline(tenant_id):
     # The projection and predicates from tick_maintenance before c970f697.
-    return select(MaintenanceSchedule.legacy_id, MaintenanceSchedule.next_run_at).where(
+    return select(MaintenanceSchedule.id, MaintenanceSchedule.next_run_at).where(
         MaintenanceSchedule.tenant_id == tenant_id,
         MaintenanceSchedule.enabled.is_(True),
         MaintenanceSchedule.next_run_at <= NOW,
@@ -109,7 +109,7 @@ async def test_due_discovery_plans():
         await db.execute(
             text("""
                 INSERT INTO t12_drill.maintenance_schedules
-                    (tenant_id, legacy_id, name, enabled, definition_hash, next_run_at)
+                    (tenant_id, id, name, enabled, definition_hash, next_run_at)
                 SELECT id, row_number() OVER (), name, true, 'fixture',
                        CASE WHEN id = 10001 THEN CAST(:future AS timestamptz) ELSE CAST(:due AS timestamptz) END
                 FROM generate_series(10001, 12048) AS id
@@ -120,7 +120,7 @@ async def test_due_discovery_plans():
         await db.execute(
             text("""
                 INSERT INTO t12_drill.maintenance_schedules
-                    (tenant_id, legacy_id, name, enabled, definition_hash, next_run_at)
+                    (tenant_id, id, name, enabled, definition_hash, next_run_at)
                 SELECT 10003, -id, 'unknown-' || id, true, 'fixture', :due
                 FROM generate_series(1, 4096) AS id
                 """),

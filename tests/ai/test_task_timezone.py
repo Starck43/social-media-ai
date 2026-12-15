@@ -163,11 +163,17 @@ async def test_default_tasks_are_bootstrapped_in_the_workspace_zone(client: Asyn
             rows = await AgentTask.objects.filter(name="planner-events-daily")
             assert not await AgentTask.objects.filter(job_type__in=["collect", "analyze"])
 
-        assert rows, "the default planner event task must exist"
+        assert not rows, "native maintenance must not create an AgentTask"
+        from sqlalchemy import select
+
         expected = next_run_at("0 6 * * *", WORKSPACE_TZ)
-        assert not rows[0].is_active and rows[0].next_run_at is None
         async with async_session_maker() as db:
-            cursor = await db.get(MaintenanceSchedule, rows[0].id)
+            cursor = await db.scalar(
+                select(MaintenanceSchedule).where(
+                    MaintenanceSchedule.tenant_id == tenant_id, MaintenanceSchedule.name == "planner-events-daily"
+                )
+            )
+            assert cursor.legacy_id is None
             assert cursor.tenant_id == tenant_id and cursor.enabled
             assert cursor.next_run_at.strftime("%H:%M") == expected.strftime("%H:%M")
             assert cursor.next_run_at.strftime("%H:%M") != next_run_at("0 6 * * *", "Europe/Moscow").strftime("%H:%M")

@@ -9,12 +9,14 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     String,
     Table,
     Text,
     UniqueConstraint,
+    func,
     text,
 )
 from sqlalchemy.orm import Mapped, relationship
@@ -144,18 +146,43 @@ class AgentTask(Base, TenantScopedMixin, TimestampMixin):
 
 
 class MaintenanceSchedule(Base, TenantScopedMixin):
-    """Private poller state. The original ID correlates the retained alias and audit receipts."""
+    """Independent poller cursor. Only transferred rows carry an inactive legacy alias."""
 
     __tablename__ = "maintenance_schedules"
     __table_args__ = (
-        Index("ix_maintenance_due", "tenant_id", "next_run_at", "legacy_id", postgresql_where=text("enabled IS TRUE")),
+        Index("ix_maintenance_due", "tenant_id", "next_run_at", "id", postgresql_where=text("enabled IS TRUE")),
         UniqueConstraint("tenant_id", "name", name="uq_maintenance_workspace_name"),
+        UniqueConstraint("legacy_id", name="uq_maintenance_legacy"),
         {"schema": settings.DB_SCHEMA},
     )
-    legacy_id: Mapped[int] = Column(Integer, primary_key=True, autoincrement=False)
+    id: Mapped[int] = Column(Integer, Identity(), primary_key=True)
+    legacy_id: Mapped[int | None] = Column(Integer)
+    legacy_receipt: Mapped[bool] = Column(Boolean, nullable=False, server_default="false")
+    legacy_consent_id: Mapped[int | None] = Column(Integer)
+    last_consent_id: Mapped[int | None] = Column(Integer)
     name: Mapped[str] = Column(String(100), nullable=False)
     definition_hash: Mapped[str] = Column(String(64), nullable=False)
     enabled: Mapped[bool] = Column(Boolean, nullable=False)
     next_run_at: Mapped[datetime] = Column(DateTime(timezone=True), nullable=False)
     last_run_at: Mapped[datetime | None] = Column(DateTime(timezone=True))
     last_job_id: Mapped[int | None] = Column(Integer)
+
+
+class MaintenanceConsent(Base):
+    """Append-only self-consent. Preserve its scope after a cursor is retired."""
+
+    __tablename__ = "maintenance_consents"
+    __table_args__ = (
+        Index("ix_maintenance_consent_current", "tenant_id", "schedule_id", "id"),
+        {"schema": settings.DB_SCHEMA},
+    )
+    id: Mapped[int] = Column(Integer, Identity(), primary_key=True)
+    tenant_id: Mapped[int] = Column(
+        Integer, ForeignKey(f"{settings.DB_SCHEMA}.tenants.id", ondelete="RESTRICT"), nullable=False
+    )
+    schedule_id: Mapped[int] = Column(Integer, nullable=False)
+    payer_user_id: Mapped[int] = Column(
+        Integer, ForeignKey(f"{settings.DB_SCHEMA}.users.id", ondelete="RESTRICT"), nullable=False
+    )
+    revoked: Mapped[bool] = Column(Boolean, nullable=False)
+    recorded_at: Mapped[datetime] = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

@@ -14,6 +14,7 @@ from app.models import AgentTask, Job, Tenant
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.managers.job_manager import JobManager
 from app.models.scheduling.agent_task import MaintenanceSchedule
+from app.services.billing.maintenance_payer import MEMORY_NAMES, current_consent, maintenance_owner
 from app.tasks.bootstrap import DEFAULT_TASKS
 from app.tasks.cron import next_run_at
 from app.tasks.maintenance_due import has_due_work
@@ -54,14 +55,19 @@ async def check_guards(db):
         SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
         JOIN pg_namespace n ON n.oid=c.relnamespace
         JOIN pg_proc p ON p.oid=t.tgfoid AND p.pronamespace=n.oid
-        WHERE n.nspname=:schema AND p.proname='fence_maintenance_schedule'
+        WHERE n.nspname=:schema
         AND t.tgenabled IN ('O','A') AND current_setting('session_replication_role')='origin'
-        AND ((t.tgname='maintenance_admission_fence' AND c.relname='jobs')
-          OR (t.tgname='maintenance_legacy_fence' AND c.relname='agent_tasks'))
+        AND (t.tgname,c.relname,p.proname) IN (
+          ('maintenance_admission_fence','jobs','fence_maintenance_schedule'),
+          ('maintenance_legacy_fence','agent_tasks','fence_maintenance_schedule'),
+          ('maintenance_shadow_fence','agent_tasks','block_maintenance_shadow'),
+          ('maintenance_consents_validate','maintenance_consents','check_maintenance_consent'),
+          ('maintenance_consents_immutable','maintenance_consents','reject_maintenance_consents_mutation'),
+          ('maintenance_consents_no_truncate','maintenance_consents','reject_maintenance_consents_mutation'))
     """),
         {"schema": settings.DB_SCHEMA},
     )
-    if guards != 2:
+    if guards != 6:
         raise RuntimeError("maintenance guard missing")
 
 
@@ -84,7 +90,7 @@ async def previous_job(db, cursor, *, full_history=False):
             Job.agent_task_id.is_(None),
             Job.task_run_id.is_(None),
             Job.initiated_by_user_id.is_(None),
-            ActionAuditEvent.action == "scheduling.task_admit",
+            ActionAuditEvent.action.in_(("scheduling.task_admit", "scheduling.maintenance_admit")),
         )
         .execution_options(populate_existing=True)
     )
@@ -95,13 +101,18 @@ async def previous_job(db, cursor, *, full_history=False):
     if len(rows) != 1:
         return None
     job, event = rows[0]
+    if cursor.legacy_receipt:
+        if cursor.legacy_id is None:
+            return None
+        expected = ("scheduling.task_admit", "agent_task", str(cursor.legacy_id))
+    else:
+        expected = ("scheduling.maintenance_admit", "maintenance_schedule", str(cursor.id))
     if (
         job.payload != payload
         or event.occurred_at != job.created_at
         or event.actor_kind != "scheduler"
         or event.actor_id != "scheduler"
-        or event.resource_kind != "agent_task"
-        or event.resource_id != str(cursor.legacy_id)
+        or (event.action, event.resource_kind, event.resource_id) != expected
         or event.outcome != "succeeded"
     ):
         return None
@@ -112,14 +123,14 @@ def settled(job):
     return job is not None and job.status in ("done", "failed") and not outcome_unconfirmed(job.error)
 
 
-async def _admit(tenant_id, legacy_id, expected, now, zone):
+async def _admit(tenant_id, schedule_id, expected, now, zone):
     async with async_session_maker() as db, db.begin():
         await JobManager.lock_source_admission(db, tenant_id)
         schedule = await db.scalar(
             select(MaintenanceSchedule)
             .where(
                 MaintenanceSchedule.tenant_id == tenant_id,
-                MaintenanceSchedule.legacy_id == legacy_id,
+                MaintenanceSchedule.id == schedule_id,
                 MaintenanceSchedule.enabled.is_(True),
                 MaintenanceSchedule.next_run_at == expected,
                 MaintenanceSchedule.next_run_at <= now,
@@ -132,19 +143,20 @@ async def _admit(tenant_id, legacy_id, expected, now, zone):
             raise ValueError("maintenance definition changed")
         cron, kind, payload = DEFAULT_TASKS[schedule.name]
         await check_guards(db)
-        alias = await db.scalar(
-            select(AgentTask.id)
-            .where(
-                AgentTask.tenant_id == tenant_id,
-                AgentTask.id == legacy_id,
-                AgentTask.name == schedule.name,
-                AgentTask.is_active.is_(False),
-                AgentTask.next_run_at.is_(None),
+        if schedule.legacy_id is not None:
+            alias = await db.scalar(
+                select(AgentTask.id)
+                .where(
+                    AgentTask.tenant_id == tenant_id,
+                    AgentTask.id == schedule.legacy_id,
+                    AgentTask.name == schedule.name,
+                    AgentTask.is_active.is_(False),
+                    AgentTask.next_run_at.is_(None),
+                )
+                .with_for_update()
             )
-            .with_for_update()
-        )
-        if alias is None:
-            raise ValueError("maintenance alias changed")
+            if alias is None:
+                raise ValueError("maintenance alias changed")
         if not awaiting_first_run(schedule):
             previous = await previous_job(db, schedule)
             if previous is not None and previous.status in ("pending", "running"):
@@ -164,11 +176,15 @@ async def _admit(tenant_id, legacy_id, expected, now, zone):
             session=db,
             actor_kind="scheduler",
             actor_id="scheduler",
-            action="scheduling.task_admit",
-            resource_kind="agent_task",
-            resource_id=legacy_id,
+            action="scheduling.maintenance_admit",
+            resource_kind="maintenance_schedule",
+            resource_id=schedule.id,
             job_id=job.id,
         )
+        schedule.legacy_receipt = False
+        if schedule.name in MEMORY_NAMES:
+            consent = await current_consent(db, schedule) if settings.PERSONAL_BILLING_ENABLED else None
+            schedule.last_consent_id = consent.id if consent and not consent.revoked else None
         schedule.last_run_at = now
         schedule.last_job_id = job.id
         schedule.next_run_at = next_fire
@@ -180,12 +196,12 @@ def due_schedules(tenant_id, now):
     # drift hide valid schedules. Normally every due name is registered.
     cursor = MaintenanceSchedule
     names = sorted(SYSTEM_NAMES)
-    due = select(cursor.legacy_id, cursor.next_run_at).where(
+    due = select(cursor.id, cursor.next_run_at).where(
         cursor.tenant_id == tenant_id, cursor.enabled.is_(True), cursor.next_run_at <= now
     )
     drift = (
         due.where(cursor.name.not_in(names))
-        .order_by(cursor.next_run_at, cursor.legacy_id)
+        .order_by(cursor.next_run_at, cursor.id)
         .limit(literal(1, literal_execute=True))
         .cte()
     )
@@ -198,9 +214,7 @@ def due_schedules(tenant_id, now):
         select(lookups, literal(0)).where(has_drift),
         select(drift, literal(1)),
     ).subquery()
-    return select(batch.c.legacy_id, batch.c.next_run_at).order_by(
-        batch.c.priority, batch.c.next_run_at, batch.c.legacy_id
-    )
+    return select(batch.c.id, batch.c.next_run_at).order_by(batch.c.priority, batch.c.next_run_at, batch.c.id)
 
 
 async def tick_maintenance(tenant_id, now, zone):
@@ -213,18 +227,18 @@ async def tick_maintenance(tenant_id, now, zone):
             return stats
         due = (await db.execute(due_schedules(tenant_id, now))).all()
     stats["due"] = len(due)
-    for legacy_id, expected in due:
+    for schedule_id, expected in due:
         try:
-            if await _admit(tenant_id, legacy_id, expected, now, zone):
+            if await _admit(tenant_id, schedule_id, expected, now, zone):
                 stats["enqueued"] += 1
         except Exception:
-            logger.exception("maintenance admission failed tenant_id=%s legacy_id=%s", tenant_id, legacy_id)
+            logger.exception("maintenance admission failed tenant_id=%s schedule_id=%s", tenant_id, schedule_id)
             stats["failed"] += 1
     return stats
 
 
-async def memory_schedule_id(job):
-    """Recover the original payer lookup key only for a live scheduler claim."""
+async def memory_payer_id(job):
+    """Resolve the catalog owner only for a live scheduler claim."""
     from app.jobs.claim_outcomes import JobClaim
 
     if (
@@ -239,21 +253,18 @@ async def memory_schedule_id(job):
     async with async_session_maker() as db:
         if not await has_maintenance_schedules(db):
             return None
+        await check_guards(db)
         schedule = (
             await db.scalars(
                 select(MaintenanceSchedule)
-                .join(AgentTask, AgentTask.id == MaintenanceSchedule.legacy_id)
                 .join(Tenant, Tenant.id == MaintenanceSchedule.tenant_id)
                 .where(
                     Tenant.is_active.is_(True),
                     MaintenanceSchedule.tenant_id == job.tenant_id,
                     MaintenanceSchedule.enabled.is_(True),
                     MaintenanceSchedule.last_job_id == job.id,
-                    MaintenanceSchedule.name.in_(("hourly-learn", "weekly-reflect")),
-                    AgentTask.tenant_id == job.tenant_id,
-                    AgentTask.name == MaintenanceSchedule.name,
-                    AgentTask.is_active.is_(False),
-                    AgentTask.next_run_at.is_(None),
+                    MaintenanceSchedule.name.in_(MEMORY_NAMES),
+                    MaintenanceSchedule.legacy_receipt.is_(False),
                 )
             )
         ).one_or_none()
@@ -267,4 +278,4 @@ async def memory_schedule_id(job):
             or stored.payload != job.payload
         ):
             return None
-        return schedule.legacy_id
+        return await maintenance_owner(db, schedule)

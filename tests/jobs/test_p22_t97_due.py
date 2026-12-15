@@ -18,7 +18,7 @@ def test_due_batch_preserves_all_known_names_under_definition_drift():
         def add(key, name, *, tenant=1, enabled=True, offset=0):
             db.execute(
                 table.insert().values(
-                    legacy_id=key,
+                    id=key,
                     name=name,
                     tenant_id=tenant,
                     enabled=enabled,

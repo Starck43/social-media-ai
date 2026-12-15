@@ -43,7 +43,9 @@ async def test_empty_minute_queues(drill, workspace):
                             await db.scalar(
                                 select(ActionAuditEvent.id).where(
                                     ActionAuditEvent.tenant_id == tenant.id,
-                                    ActionAuditEvent.action == "scheduling.task_admit",
+                                    ActionAuditEvent.action.in_(
+                                        ("scheduling.task_admit", "scheduling.maintenance_admit")
+                                    ),
                                 )
                             )
                             is None
@@ -86,7 +88,7 @@ async def test_late_commit_rechecked_once_and_receipt_preserved(drill, workspace
         assert await tick_maintenance(tenant, NOW + 2 * MINUTE, ZONE) == {"due": 1, "enqueued": 0, "failed": 0}
         async with async_session_maker() as db:
             assert (await db.get(DocumentApproval, row.id)).status == "expired"
-            cursor = await db.get(MaintenanceSchedule, task)
+            cursor = await db.scalar(select(MaintenanceSchedule).where(MaintenanceSchedule.legacy_id == task))
             assert (
                 cursor.last_job_id == job.id
                 and cursor.last_run_at == NOW + MINUTE

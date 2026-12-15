@@ -126,6 +126,7 @@ def on_version_apply(
         "0176",
         # Queue indexes do not change model permissions.
         "p22t97_queue_indexes",
+        "p22t97_schedule_identity",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

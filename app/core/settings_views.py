@@ -24,7 +24,6 @@ SENSITIVE_FIELDS = frozenset(
         "VK_CLIENT_ACCESS_KEY",
         "TELEGRAM_BOT_TOKEN",
         "TELEGRAM_API_HASH",
-        "TELEGRAM_SESSION",
         "MAX_BOT_TOKEN",
         "YOOKASSA_SECRET_KEY",
         "GOOGLE_CALENDAR_CLIENT_SECRET",
@@ -75,7 +74,4 @@ class CollectionSettingsView(SettingsView):
 
 class LLMSettingsView(SettingsView):
     LLM_REQUEST_DELAY: int
-    LLM_DEFAULT_TEMPERATURE: float
-    LLM_DEFAULT_MAX_TOKENS: int
-    LLM_DEFAULT_STREAM: bool
     LLM_DEFAULT_TIMEOUT: float

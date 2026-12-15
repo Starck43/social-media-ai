@@ -132,6 +132,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 93. [P22-T93 — Authorized work and calendar sources for task types](../audit/p22/p22-t93.md). **DONE** (2026-12-15, `428231fb`). Depends on T86.
 94. [P22-T94 — Remaining menu journeys: explicit ready and unavailable states](../audit/p22/p22-t94.md). **DONE** (2026-12-15).
     - [P22-T94-F1 — Task navigation and mobile parity](../audit/p22/p22-t94-f1.md). **DONE** (2026-12-15, `7f5895e4`). Pinned Tasks follows canonical list access. Sources placement was superseded by T102.
+    - [P22-T94-F3 — Today first-task prompt from visible canonical tasks](../tasks/p22-t94-f3.md).
     - [P22-T94-F6 — Discuss saved scenarios from their cards](../audit/p22/p22-t94-f6.md). **DONE** (2026-12-15, `72da6839`).
 95. [P22-T95 — Image generation as a typed draft artifact operation](../audit/p22/p22-t95.md). **DONE** (2026-12-15, `28d86eb0`). Depends on T86.
 96. [P22-T96 — Source isolation and independent lifetime](../audit/p22/p22-t96.md). **DONE** (2026-12-16 MSK; Variant A only, effective on verified #669 landing). Accepted C9 rehearsal `241118f4`; archived exact C6/C8/C9 evidence, no private activation or migration integration.
@@ -139,3 +140,5 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 103. [P22-T103 — Source detail overview and shared editor controls](../audit/p22/p22-t103.md). **DONE** (2026-12-15, `99fe33a3`). The page and dialog show collection readiness, access and task links and share the editor controls.
 104. [P22-T104 — Source catalog and detail UI polish, actions menu, dependent settings, and desktop sidebar](../audit/p22/p22-t104.md). **DONE** (2026-12-15, `3be041df`). Catalog filter pills, transparent tables/settings, «Действия» menu, consistent modal open, fail-closed/legacy-safe dependent field validation, inline «Активен» switch, and full-height desktop right sidebar.
 105. [P22-T105 — Operational private VK SEARCH cutover](../tasks/p22-t105.md). Unassigned; separate authorization and T85 operational gates required.
+106. [P22-T106 — VK deployment callback and password defaults](../audit/p22/p22-t106.md). **DONE** (2026-12-16, `07e62acd`). Derive callbacks from the public URL and resolve the documented password minimum per environment.
+107. [P22-T107 — Deployment settings cleanup](../audit/p22/p22-t107.md). **DONE** (2026-12-16, `b0320e05`). Removed nine inactive settings and honored shorter production access token lifetimes.

@@ -27,6 +27,7 @@ def credentials_key(monkeypatch):
 @pytest.fixture
 def no_env_tokens(monkeypatch):
     """Isolate from whatever the developer's .env has configured."""
+    monkeypatch.delenv("TELEGRAM_SESSION", raising=False)
     for attribute in (
         "VK_SERVICE_KEY",
         "VK_APP_ID",
@@ -34,7 +35,6 @@ def no_env_tokens(monkeypatch):
         "TELEGRAM_BOT_TOKEN",
         "TELEGRAM_API_ID",
         "TELEGRAM_API_HASH",
-        "TELEGRAM_SESSION",
         "MAX_BOT_TOKEN",
     ):
         monkeypatch.setattr(settings, attribute, None)

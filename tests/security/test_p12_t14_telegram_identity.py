@@ -18,7 +18,8 @@ from tests.collection.test_source_owner import _deactivate_web_membership, make_
 def deployment_session(monkeypatch):
     monkeypatch.setattr(settings, "TELEGRAM_API_ID", "100")
     monkeypatch.setattr(settings, "TELEGRAM_API_HASH", "FAKE_DEPLOYMENT_HASH")
-    monkeypatch.setattr(settings, "TELEGRAM_SESSION", "FAKE_DEPLOYMENT_SESSION")
+    monkeypatch.setenv("TELEGRAM_SESSION", "FAKE_DEPLOYMENT_SESSION")
+    assert not hasattr(settings, "TELEGRAM_SESSION")
 
 
 def source(workspace, owner=None, params=None):

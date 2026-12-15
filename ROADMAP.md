@@ -42,7 +42,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity — **IN_PROGRESS** · Astra · Dot / command preflight 2026-12-15 23:57 MSK (`Sentinel_8012d9d0aba88191815c5c1bd9a400ac`) · `P0` · `C5`
 - [P22-T101](docs/tasks/p22-t101.md) Remove AgentTask storage and compatibility writers — **TODO** · unassigned · `P0` · `C5`
 - [P22-T105](docs/tasks/p22-t105.md) Operational private VK SEARCH cutover — **TODO** (gate: separate owner authorization; no working DB, activation or real transfer approved) · unassigned · `P0` · `C5`
-- [P22-T106](docs/tasks/p22-t106.md) VK OAuth callback configuration — **IN_PROGRESS** · [Codex](codex://threads/01a27aec-f210-7e63-a9f2-723a48bedc31) · P1
 
 
 ### Priority P1
@@ -56,7 +55,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 - [P2-T09](docs/tasks/p2-t09.md) production billing verification — **TODO** (gate: production activation/cutover; not claimable before it) · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) File workspace: residual slices S1 (lifecycle), S2 (typed actions), and S4 (measurement harness) delivered; remaining scope stays gated (S3 version freshness, P8-T34 byte authority, local-only execution with P18, activation, D21 mutations) — **TODO** (gate: owner activation / reviewed provider capability / consumer contract request; not claimable before it; S1/S2 delivered 2026-11-19, S4 delivered 2026-11-21, increment accepted 2026-11-03 `6433ae6a`/`48caea61`) · unassigned · — · [residual slices](docs/tasks/p12-t12.md#residual-slices-unblock-or-owner-prioritize-first) · [increment audit](docs/audit/p12/p12-t12-increment.md) · `P2` · `C5`
-
+- [P22-T94-F3](docs/tasks/p22-t94-f3.md) Today first-task prompt from visible canonical tasks — **IN_PROGRESS** · Astra · Dot / parallel follow-up (`Sentinel_d3c53121d6588191b581bd4457c45fc4`) · `P2` · `C4`
 
 Registered tooling follow-ups (not phase work; repo-level hygiene):
 
@@ -185,7 +184,7 @@ P12-T12 residual slices, P2-T09 production verification) are not duplicated here
 - **P22-T86**: reconcile the two pre-existing operation-manifest parity failures at the next T07 parity change · [audit](docs/audit/p22/p22-t86.md).
 - **P22-T95**: post-PR-#644 wiring of the image-draft seams into `task_run_worker.py`/`app/agent/toolset/`/`task_results.py`, and live provider activation / real workspace upload / publication approval flows, remain fail-closed until separately authorized · [audit](docs/audit/p22/p22-t95.md).
 
-- **P22-T94**: `P22-T94-F2`–`F5` remain open (persisted Cases comparison and approvals, Today, Analytics and Digests) · [follow-ups](docs/archive/tasks/p22-t94.md#registered-follow-ups) · [F1 accepted](docs/audit/p22/p22-t94-f1.md)
+- **P22-T94**: `P22-T94-F2`, `F4` and `F5` remain open (persisted Cases comparison and approvals, Analytics and Digests) · [follow-ups](docs/archive/tasks/p22-t94.md#registered-follow-ups) · [F1 accepted](docs/audit/p22/p22-t94-f1.md)
 
 - **P22-T82** owner-local billing operator-signal smoke after removal of the Jobs fallback remains unrun; scoped billing tests passed · [audit](docs/audit/p22/p22-t82.md#limitations)
 - **P2-T16** subscription lifecycle not delivered (sandbox checkout, verified

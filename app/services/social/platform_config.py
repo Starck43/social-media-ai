@@ -2,8 +2,7 @@
 
 Provider constants (`api_base_url`, `api_version`, `oauth_base_url`,
 `oauth_token_url`, `auth_type`, `category`, `data_boundary`) live on `Provider`
-in `app.integrations.catalog`. Deployment-owned `redirect_uri` stays in
-`app.core.config.settings.VK_REDIRECT_URI`.
+in `app.integrations.catalog`. Deployment settings supply the VK callback.
 """
 
 from __future__ import annotations
@@ -24,15 +23,22 @@ def platform_key(value: Any) -> str:
 
 
 def _vk_redirect_uri() -> str:
+    from pydantic import ValidationError
+
     try:
         from app.core.config import settings
+    except ValidationError:
+        # Offline catalog readers may have no deployment settings. Never invent a callback.
+        return ""
 
-        uri = getattr(settings, "VK_REDIRECT_URI", None)
-        if isinstance(uri, str) and uri.strip():
-            return uri.strip()
-    except Exception:
-        pass
-    return "http://localhost/api/v1/social/callback"
+    override = settings.VK_REDIRECT_URI.strip()
+    if override:
+        return override
+    base = settings.PUBLIC_BASE_URL.strip()
+    if not base and settings.ENVIRONMENT == "development":
+        base = "http://localhost"
+    # The API mount is fixed in app.main. Both OAuth steps validate the resulting URL.
+    return base.rstrip("/") + "/api/v1/social/callback" if base else ""
 
 
 def catalog_platform_config(kind: Any) -> dict[str, Any]:

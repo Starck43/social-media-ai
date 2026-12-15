@@ -135,3 +135,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
     - [P22-T94-F6 — Discuss saved scenarios from their cards](../audit/p22/p22-t94-f6.md). **DONE** (2026-12-15, `72da6839`).
 95. [P22-T95 — Image generation as a typed draft artifact operation](../audit/p22/p22-t95.md). **DONE** (2026-12-15, `28d86eb0`). Depends on T86.
 102. [P22-T102 — Source catalog, checks and agent entry points](../audit/p22/p22-t102.md). **DONE** (2026-12-15, `01e86bd1`). Sources lives under Agent. Settings owns credentials.
+103. [P22-T103 — Source detail overview and shared editor controls](../audit/p22/p22-t103.md). **DONE** (2026-12-15, `99fe33a3`). The page and dialog show collection readiness, access and task links and share the editor controls.

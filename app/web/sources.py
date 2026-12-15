@@ -85,6 +85,32 @@ def allowed_source_types_for_platform(platform_key: str) -> tuple[str, ...] | No
     return PLATFORM_SOURCE_TYPE_VALUES.get(platform_key)
 
 
+def _validate_platform_compatibility(
+    platform_row,
+    source_type,
+    mode: str,
+    *,
+    check_source_type: bool = True,
+    check_mode: bool = True,
+) -> str | None:
+    """Return a user-facing error if source_type or mode is unsupported on platform_row."""
+    platform_key = getattr(getattr(platform_row, "platform_type", None), "db_value", "") or ""
+    platform_name = getattr(platform_row, "name", None) or platform_key
+
+    if check_source_type and source_type is not None:
+        allowed_types = allowed_source_types_for_platform(platform_key)
+        st_value = getattr(source_type, "db_value", None)
+        if allowed_types is not None and st_value not in allowed_types:
+            type_label = getattr(source_type, "display_name", None) or st_value
+            return f"Тип источника «{type_label}» не поддерживается платформой «{platform_name}»."
+
+    if check_mode and mode:
+        if mode not in allowed_modes_for_platform(platform_key):
+            return f"Режим сбора «{_MODE_LABELS.get(mode, mode)}» недоступен для платформы «{platform_name}»."
+
+    return None
+
+
 def build_source_field_rules(platforms, source_types, modes) -> dict[str, Any]:
     """Build JSON-serializable dependent field rules for the source settings UI."""
     available_types = [st.db_value for st in source_types]
@@ -466,6 +492,7 @@ async def source_add(
     actor_id = getattr(actor, "id", None)
     user_id = actor_id if isinstance(actor_id, int) and actor_id > 0 else None
 
+    mode = (mode or "").strip()
     if mode not in dict(COLLECTION_MODES):
         # Never write an unknown mode: the collector would accept the row and
         # collect nothing with it. Say which value was rejected instead of
@@ -486,6 +513,11 @@ async def source_add(
     st = SourceType.get_by_value(source_type)
     if st is None:
         add_flash(request, "error", f"Тип источника '{source_type}' не найден")
+        return RedirectResponse(back, status_code=302)
+
+    compat_error = _validate_platform_compatibility(platform_row, st, mode)
+    if compat_error:
+        add_flash(request, "error", compat_error)
         return RedirectResponse(back, status_code=302)
 
     from app.core.tenant_context import tenant_scope
@@ -606,32 +638,30 @@ async def source_edit(
         params = dict(source.params or {})
         params = _clean_params(params)
 
-        target_platform_key = getattr(getattr(platform_row, "platform_type", None), "db_value", "")
-        allowed_types = allowed_source_types_for_platform(target_platform_key)
-        if (
-            allowed_types is not None
-            and (platform_row.id != source.platform_id or st != source.source_type)
-            and st.db_value not in allowed_types
-        ):
-            add_flash(
-                request,
-                "error",
-                f"Тип источника «{st.display_name}» не поддерживается платформой «{platform_row.name}».",
-            )
+        mode = (mode or "").strip()
+        if mode and mode not in dict(COLLECTION_MODES):
+            add_flash(request, "error", f"Неизвестный режим сбора: {mode}")
+            return RedirectResponse(back, status_code=302)
+
+        existing_mode = str((source.params or {}).get("mode") or "").strip()
+        effective_mode = mode or existing_mode
+        platform_changed = platform_row.id != source.platform_id
+        source_type_changed = st != source.source_type
+        mode_changed = bool(mode) and mode != existing_mode
+
+        compat_error = _validate_platform_compatibility(
+            platform_row,
+            st,
+            effective_mode,
+            check_source_type=platform_changed or source_type_changed,
+            check_mode=platform_changed or mode_changed,
+        )
+        if compat_error:
+            add_flash(request, "error", compat_error)
             return RedirectResponse(back, status_code=302)
 
         # Mode: optional — keep existing if not posted.
         if mode:
-            if mode not in dict(COLLECTION_MODES):
-                add_flash(request, "error", f"Неизвестный режим сбора: {mode}")
-                return RedirectResponse(back, status_code=302)
-            if mode not in allowed_modes_for_platform(target_platform_key):
-                add_flash(
-                    request,
-                    "error",
-                    f"Режим сбора «{_MODE_LABELS.get(mode, mode)}» недоступен для платформы «{platform_row.name}».",
-                )
-                return RedirectResponse(back, status_code=302)
             params["mode"] = mode
 
         # An empty box means "fall back to the workspace owner", so the key is

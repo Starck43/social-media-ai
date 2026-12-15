@@ -233,6 +233,7 @@
                 const pushModes = new Set(Array.isArray(rules.push_modes) ? rules.push_modes : ['push']);
                 const initialPlatform = form.dataset.initialPlatform || '';
                 const initialSourceType = form.dataset.initialSourceType || '';
+                const initialMode = form.dataset.initialMode || '';
                 const platformField = form.querySelector('[data-source-field="platform"]');
                 const typeField = form.querySelector('[data-source-field="source_type"]');
                 const modeField = form.querySelector('[data-source-field="mode"]');
@@ -246,17 +247,18 @@
                     if (ownerField) ownerField.hidden = isPush;
                     if (ownerHint) ownerHint.hidden = isPush;
                 };
-                const syncAll = () => {
+                const syncAll = (isInitial = false) => {
                     const platformKey = platformInput.value || '';
                     const rule = platformsMap[platformKey] || defaultRule;
-                    const preserveType = platformKey === initialPlatform ? initialSourceType : '';
+                    const preserveType = isInitial && platformKey === initialPlatform ? initialSourceType : '';
+                    const preserveMode = isInitial && platformKey === initialPlatform ? initialMode : '';
                     syncPopoverAllowed(typeField, rule.source_types, preserveType);
-                    syncPopoverAllowed(modeField, rule.modes, '');
+                    syncPopoverAllowed(modeField, rule.modes, preserveMode);
                     syncOwnerVisibility();
                 };
-                platformInput.addEventListener('change', syncAll);
+                platformInput.addEventListener('change', () => syncAll(false));
                 modeInput.addEventListener('change', syncOwnerVisibility);
-                syncAll();
+                syncAll(true);
             });
         };
         initPopovers();

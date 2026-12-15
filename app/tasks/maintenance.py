@@ -169,6 +169,25 @@ async def _admit(tenant_id, legacy_id, expected, now, zone):
     return True
 
 
+def due_schedules(tenant_id, now):
+    # Unique (tenant_id, name) bounds valid work. Leave one slot for reporting
+    # definition drift without letting unknown names starve valid schedules.
+    return (
+        select(MaintenanceSchedule.legacy_id, MaintenanceSchedule.next_run_at)
+        .where(
+            MaintenanceSchedule.tenant_id == tenant_id,
+            MaintenanceSchedule.enabled.is_(True),
+            MaintenanceSchedule.next_run_at <= now,
+        )
+        .order_by(
+            MaintenanceSchedule.name.in_(sorted(SYSTEM_NAMES)).desc(),
+            MaintenanceSchedule.next_run_at,
+            MaintenanceSchedule.legacy_id,
+        )
+        .limit(len(SYSTEM_NAMES) + 1)
+    )
+
+
 async def tick_maintenance(tenant_id, now, zone):
     """Use the existing poller. Pre-migration workspaces have no transferred cursors."""
     if type(tenant_id) is not int or tenant_id <= 0 or is_bypass() or current_tenant_id() != tenant_id:
@@ -177,15 +196,7 @@ async def tick_maintenance(tenant_id, now, zone):
     async with async_session_maker() as db:
         if not await has_maintenance_schedules(db):
             return stats
-        due = (
-            await db.execute(
-                select(MaintenanceSchedule.legacy_id, MaintenanceSchedule.next_run_at).where(
-                    MaintenanceSchedule.tenant_id == tenant_id,
-                    MaintenanceSchedule.enabled.is_(True),
-                    MaintenanceSchedule.next_run_at <= now,
-                )
-            )
-        ).all()
+        due = (await db.execute(due_schedules(tenant_id, now))).all()
     stats["due"] = len(due)
     for legacy_id, expected in due:
         try:

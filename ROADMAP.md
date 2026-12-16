@@ -25,6 +25,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
+- [Q-26](docs/tasks/q-26.md) Social collection scope and setup parity — **IN_PROGRESS** · Codex · `codex resume 01a27fd0-4523-7e21-9707-7323a94da95a` · `P1` · `C4`
+
 
 
 - [P22-T98-F7](docs/tasks/p22-t98-f7.md) Native manual digest delivery and receipt retention after T98 — **TODO** · unassigned · `Sentinel_40cedf5bf6b88191b565a653048d3fbb` · `P1` · `C5`

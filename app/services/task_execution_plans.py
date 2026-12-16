@@ -902,7 +902,7 @@ class ExecutionPlanService:
             raise PermissionError("task_update_denied")
         task_service._editable(task, expected_version)
         plan = parse_execution_plan(raw_json)
-        if require_runnable:
+        if require_runnable or plan.effect_preview is not None:
             from app.services.task_run_worker import validate_runtime_plan
 
             validate_authored_parameters(plan)

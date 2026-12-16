@@ -21,6 +21,7 @@ from app.types import AgentActionType, BotTriggerType
 
 MAX_BINDINGS = 500
 MAX_STEPS = 12
+MAX_EFFECT_PREVIEW_ITEMS = 50
 Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 PositiveID = Annotated[int, Field(gt=0, le=2147483647)]
 Port = Literal["posts", "analysis", "mail", "groups", "messages", "threads", "files", "pages", "work_items"]
@@ -112,6 +113,26 @@ class LegacyEffects(Contract):
     cooldown_seconds: int | None = Field(default=None, ge=0, le=2147483647)
 
 
+class NativeEffectPreview(Contract):
+    """Dry-run configuration for one bounded cached-source keyword preview."""
+
+    keywords: tuple[Annotated[str, Field(min_length=1, max_length=80)], ...] = Field(min_length=1, max_length=8)
+    mode: Literal["any", "all"] = "any"
+    case_sensitive: bool = False
+    rate_limit_per_hour: int | None = Field(default=None, ge=0, le=2147483647)
+    cooldown_seconds: int | None = Field(default=None, ge=0, le=2147483647)
+
+    @model_validator(mode="after")
+    def check_terms(self):
+        terms = self.keywords
+        if any(term != term.strip() or not term.isprintable() for term in terms):
+            raise ValueError("invalid_effect_preview_keywords")
+        normal = terms if self.case_sensitive else tuple(term.lower() for term in terms)
+        if len(set(normal)) != len(terms):
+            raise ValueError("invalid_effect_preview_keywords")
+        return self
+
+
 @dataclass(frozen=True)
 class Operation:
     output: Port | None
@@ -178,6 +199,7 @@ class ExecutionPlan(Contract):
     # reconstruct the exact compatibility projection for a later backfill.
     social_plan: dict[str, JsonValue] | None = None
     legacy_effects: LegacyEffects | None = None
+    effect_preview: NativeEffectPreview | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("version", mode="before")
     @classmethod
@@ -191,6 +213,24 @@ class ExecutionPlan(Contract):
         bindings = {binding.name: binding for binding in self.bindings}
         if len(bindings) != len(self.bindings):
             raise ExecutionPlanError("duplicate_binding")
+        if self.effect_preview is not None:
+            step = self.steps[0]
+            if (
+                not self.dry_run
+                or self.pay_with_own_account
+                or self.trigger.type != "once"
+                or self.social_plan is not None
+                or self.legacy_effects is not None
+                or len(self.steps) != 1
+                or len(bindings) != 1
+                or step.operation != "social.cached"
+                or step.bindings != tuple(bindings)
+                or step.parameters is not None
+                or step.on_failure != "stop"
+                or step.max_items is None
+                or step.max_items > MAX_EFFECT_PREVIEW_ITEMS
+            ):
+                raise ExecutionPlanError("invalid_effect_preview")
         social = parse_task_plan(self.social_plan) if self.social_plan is not None else None
         if social is not None:
             social_bindings = tuple(

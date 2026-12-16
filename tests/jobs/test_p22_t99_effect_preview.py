@@ -85,5 +85,72 @@ def test_ordinary_plan_dump_and_legacy_refusal_unchanged(monkeypatch):
     assert "effect_preview" not in plan.model_dump_json()
     validate_runtime_plan(plan)
     raw["legacy_effects"] = {"action_type": "COMMENT"}
-    with pytest.raises(ExecutionPlanError, match="unsupported_execution_effects"):
-        validate_runtime_plan(parse_execution_plan(json.dumps(raw)))
+    with pytest.raises(ExecutionPlanError, match="invalid_execution_plan"):
+        parse_execution_plan(json.dumps(raw))
+
+
+@pytest.mark.asyncio
+async def test_literal_preview_reports_counts_and_never_reserves_rate_capacity():
+    from app.services.task_run_effect_preview import MAX_EFFECT_PREVIEW_TEXT, preview_keywords, safe_effect_preview
+
+    raw = raw_plan()
+    raw["effect_preview"]["keywords"] = ["РЕМОНТ", ".*"]
+    config = parse_execution_plan(json.dumps(raw)).effect_preview
+    receipt = await preview_keywords(config, ["ремонт .*", "ремонт других изделий", ".*", None])
+    assert receipt == {
+        "scanned": 4,
+        "matched": 1,
+        "rate_limit_per_hour": 2,
+        "cooldown_seconds": 60,
+        "guard_state": "not_reserved",
+    }
+    assert safe_effect_preview({**receipt, "raw_content": "synthetic content"}) == receipt
+    assert safe_effect_preview({**receipt, "matched": 5}) is None
+    assert safe_effect_preview({**receipt, "rate_limit_per_hour": True}) is None
+    assert safe_effect_preview({**receipt, "guard_state": "reserved"}) is None
+
+    with pytest.raises(ValueError, match="invalid_effect_preview"):
+        await preview_keywords(config, ["x" * (MAX_EFFECT_PREVIEW_TEXT + 1)])
+
+
+def test_nested_preview_evidence_stays_out_of_public_receipt_progress_and_bell(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from cryptography.fernet import Fernet
+
+    from app.core.pii import encrypt_pii
+    from app.services.task_run_admission import _permitted_result
+    from app.services.task_run_outcomes import notification_summary, run_outcome
+    from app.web.task_progress import canonical_run_progress
+
+    monkeypatch.setattr(settings, "PII_ENCRYPTION_KEYS", Fernet.generate_key().decode())
+    result = {
+        "coverage": "complete",
+        "steps": {
+            "review": {
+                "status": "previewed",
+                "effect_preview": {
+                    "matched": 7,
+                    "scanned": 31,
+                    "guard_state": "not_reserved",
+                    "source_id": 4163,
+                    "content": "synthetic-only marker",
+                },
+            }
+        },
+    }
+    run = SimpleNamespace(
+        id=9,
+        status="done",
+        result=result,
+        effective_at=datetime.now(timezone.utc),
+        trigger_id=None,
+        admitted_inputs_encrypted=encrypt_pii(json.dumps({"plan": raw_plan()})),
+    )
+    assert _permitted_result(result) == {"coverage": "complete", "steps": {"review": {"status": "previewed"}}}
+    assert canonical_run_progress(run)["phases"][0]["processed"] is None
+    for public in (canonical_run_progress(run), run_outcome(run, own_run=False), notification_summary("Test", run)):
+        exposed = json.dumps(public, default=str)
+        for private in ("effect_preview", "matched", "scanned", "4163", "synthetic-only", "not_reserved"):
+            assert private not in exposed

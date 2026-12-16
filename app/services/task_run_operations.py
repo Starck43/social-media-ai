@@ -38,6 +38,7 @@ class StepOutput:
     links: tuple[dict, ...] = ()
     references: tuple[dict, ...] = ()
     coverage: tuple[dict, ...] = ()
+    effect_preview: dict | None = None
 
 
 _UID = re.compile(rb"\bUID (\d+)\b", re.I)

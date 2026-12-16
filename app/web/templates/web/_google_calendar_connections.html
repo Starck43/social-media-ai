@@ -1,0 +1,48 @@
+<p class="settings-connector-hint mt-3">События выбранного календаря отображаются в планировщике. Запись событий включается только по явному согласию.</p>
+{% include 'web/_calendar_connection_rows.html' %}
+{% if calendar_can_create|default(false) %}
+    {% if google_calendar_oauth_configured|default(false) %}
+    <form method="post"
+          action="/web/settings/calendar-connections/google/start{% if source_connect|default(false) %}?from_sources=1{% endif %}"
+          {% if source_connect|default(false) %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}
+          class="mt-3 space-y-3"
+          autocomplete="off">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <div>
+            <label class="block text-xs font-medium" for="gcal-calendar-id-{{ 'dialog' if source_connect|default(false) else 'settings' }}">ID календаря</label>
+            <input class="ui-control mt-1 w-full"
+                   id="gcal-calendar-id-{{ 'dialog' if source_connect|default(false) else 'settings' }}"
+                   name="calendar_id"
+                   value="primary"
+                   maxlength="500"
+                   required
+                   placeholder="primary">
+            <p class="mt-1 text-xs ui-muted">Оставьте <code>primary</code> для основного календаря Google или укажите ID дополнительного.</p>
+        </div>
+        <fieldset class="space-y-1.5">
+            <legend class="text-xs font-medium">Режим доступа</legend>
+            <label class="flex items-center gap-2 text-xs">
+                <input type="radio" name="access_mode" value="read_only" checked>
+                <span>Только чтение событий (рекомендуется)</span>
+            </label>
+            <label class="flex items-center gap-2 text-xs">
+                <input type="radio" name="access_mode" value="read_write">
+                <span>Чтение и запись событий</span>
+            </label>
+        </fieldset>
+        <label class="flex items-start gap-2 text-xs ui-muted">
+            <input type="checkbox" name="write_consent" value="on" class="mt-0.5">
+            <span>Подтверждаю согласие на изменение событий в выбранном календаре (обязательно для режима «Чтение и запись»).</span>
+        </label>
+        <button class="settings-connector-btn settings-connector-btn--primary">Подключить через Google</button>
+    </form>
+    {% else %}
+    <div class="settings-connector-quickbar settings-connector-quickbar--muted mt-3" role="status">
+        <p class="text-xs ui-muted">Вход через Google Calendar пока не настроен администратором (нужны OAuth-ключи Google и HTTPS-адрес приложения).</p>
+    </div>
+    {% endif %}
+{% else %}
+<div class="settings-connector-quickbar settings-connector-quickbar--muted mt-3" role="status">
+    <p class="text-xs ui-muted">Подключать календари могут участники с правом создания задач планировщика.</p>
+</div>
+{% endif %}

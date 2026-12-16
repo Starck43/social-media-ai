@@ -250,19 +250,46 @@
             {# ── connections ────────────────────────────────────────────────── #}
             {% elif tab == 'connections' %}
                 {% set ws_rows = workspace_connection_rows|default([]) %}
-                {% set ns_ws = namespace(mail_active=0, yandex_active=0, yandex_verified=0, mailru_active=0) %}
+                {% set ns_ws = namespace(
+                    mail_active=0,
+                    yandex_active=0,
+                    yandex_verified=0,
+                    mailru_active=0,
+                    gcal_active=0,
+                    gcal_verified=0,
+                    gcal_reauth=0,
+                    ycal_active=0,
+                    ycal_verified=0,
+                    ycal_reauth=0,
+                    slack_active=0,
+                    slack_verified=0,
+                    slack_reauth=0
+                ) %}
                 {% for ws_row in ws_rows %}
                     {% if ws_row.is_active|default(false) %}
                         {% set ws_pid = ws_row.provider_id|default('') %}
+                        {% set ws_st = ws_row.state|default('') %}
                         {% if ws_pid in ('yandex_mail', 'mailru_mail', 'gmail', 'custom_mail') %}
                             {% set ns_ws.mail_active = ns_ws.mail_active + 1 %}
                         {% elif ws_pid == 'yandex_disk' %}
                             {% set ns_ws.yandex_active = ns_ws.yandex_active + 1 %}
-                            {% if ws_row.state|default('') == 'verified' %}
+                            {% if ws_st == 'verified' %}
                                 {% set ns_ws.yandex_verified = ns_ws.yandex_verified + 1 %}
                             {% endif %}
                         {% elif ws_pid == 'mailru_cloud' %}
                             {% set ns_ws.mailru_active = ns_ws.mailru_active + 1 %}
+                        {% elif ws_pid == 'google_calendar' %}
+                            {% set ns_ws.gcal_active = ns_ws.gcal_active + 1 %}
+                            {% if ws_st == 'verified' %}{% set ns_ws.gcal_verified = ns_ws.gcal_verified + 1 %}{% endif %}
+                            {% if ws_st == 'reauth' %}{% set ns_ws.gcal_reauth = ns_ws.gcal_reauth + 1 %}{% endif %}
+                        {% elif ws_pid == 'yandex_calendar' %}
+                            {% set ns_ws.ycal_active = ns_ws.ycal_active + 1 %}
+                            {% if ws_st == 'verified' %}{% set ns_ws.ycal_verified = ns_ws.ycal_verified + 1 %}{% endif %}
+                            {% if ws_st == 'reauth' %}{% set ns_ws.ycal_reauth = ns_ws.ycal_reauth + 1 %}{% endif %}
+                        {% elif ws_pid == 'slack' %}
+                            {% set ns_ws.slack_active = ns_ws.slack_active + 1 %}
+                            {% if ws_st == 'verified' %}{% set ns_ws.slack_verified = ns_ws.slack_verified + 1 %}{% endif %}
+                            {% if ws_st == 'reauth' %}{% set ns_ws.slack_reauth = ns_ws.slack_reauth + 1 %}{% endif %}
                         {% endif %}
                     {% endif %}
                 {% endfor %}
@@ -274,6 +301,7 @@
                         <button type="button" class="settings-connector-filter" role="tab" aria-selected="true" data-connector-filter="all">Все</button>
                         <button type="button" class="settings-connector-filter" role="tab" aria-selected="false" data-connector-filter="social">Соцсети и чаты</button>
                         <button type="button" class="settings-connector-filter" role="tab" aria-selected="false" data-connector-filter="mail_drive">Почта и диски</button>
+                        <button type="button" class="settings-connector-filter" role="tab" aria-selected="false" data-connector-filter="calendar">Календари</button>
                         <button type="button" class="settings-connector-filter" role="tab" aria-selected="false" data-connector-filter="erp_local">ERP и локальные</button>
                     </div>
                     <label class="settings-connector-search" for="connectors-search">
@@ -289,7 +317,7 @@
                                autocomplete="off">
                     </label>
                 </div>
-                {% set category_map = {'vk': 'social', 'telegram': 'social', 'email': 'mail_drive', 'yandex_mail': 'mail_drive', 'mailru_mail': 'mail_drive', 'yandex_disk': 'mail_drive', 'mailru_cloud': 'mail_drive'} %}
+                {% set category_map = {'vk': 'social', 'telegram': 'social', 'slack': 'social', 'email': 'mail_drive', 'yandex_mail': 'mail_drive', 'mailru_mail': 'mail_drive', 'yandex_disk': 'mail_drive', 'mailru_cloud': 'mail_drive', 'google_calendar': 'calendar', 'yandex_calendar': 'calendar'} %}
                 <div class="settings-connectors-grid mt-5"
                      data-p12-connectors="workspace-connectors">
                     {% for card in connections %}
@@ -301,7 +329,9 @@
                         {% set card_provider = card.provider|default(none) %}
                         {% set mail_active_count = ns_ws.mail_active if card.platform == 'email' else 0 %}
                         {% set disk_active_count = ns_ws.yandex_verified if card.platform == 'yandex_disk' else (ns_ws.mailru_active if card.platform == 'mailru_cloud' else 0) %}
-                        {% set card_is_active = (card_plan_allowed and ((card.platform in ('vk', 'telegram') and card.status is defined and card.status and card.status.state|default('') in ('connected', 'renewable', 'renewal_unverified')) or mail_active_count > 0 or disk_active_count > 0)) %}
+                        {% set cal_verified_count = ns_ws.gcal_verified if card.platform == 'google_calendar' else (ns_ws.ycal_verified if card.platform == 'yandex_calendar' else 0) %}
+                        {% set slack_verified_count = ns_ws.slack_verified if card.platform == 'slack' else 0 %}
+                        {% set card_is_active = (card_plan_allowed and ((card.platform in ('vk', 'telegram') and card.status is defined and card.status and card.status.state|default('') in ('connected', 'renewable', 'renewal_unverified')) or mail_active_count > 0 or disk_active_count > 0 or cal_verified_count > 0 or slack_verified_count > 0)) %}
                         <section class="settings-connector-card ui-card flex flex-col {% if not card_plan_allowed %}settings-connector-card--gated{% elif card_is_active %}settings-connector-card--active{% endif %}"
                                  id="conn-ws-{{ card.platform }}"
                                  data-connector-platform="{{ card.platform }}"
@@ -365,6 +395,36 @@
                                                     <span class="settings-connector-pill settings-connector-pill--idle">Не подключён</span>
                                                 {% else %}
                                                     <span class="settings-connector-pill settings-connector-pill--idle">Скоро</span>
+                                                {% endif %}
+                                            {% elif card.platform == 'google_calendar' %}
+                                                {% if ns_ws.gcal_reauth %}
+                                                    <span class="settings-connector-pill settings-connector-pill--bad">Нужен повторный вход</span>
+                                                {% elif ns_ws.gcal_verified %}
+                                                    <span class="settings-connector-pill settings-connector-pill--ok">Подключено ({{ ns_ws.gcal_verified }})</span>
+                                                {% elif ns_ws.gcal_active %}
+                                                    <span class="settings-connector-pill settings-connector-pill--warn">Ожидает подтверждения</span>
+                                                {% else %}
+                                                    <span class="settings-connector-pill settings-connector-pill--idle">Не подключён</span>
+                                                {% endif %}
+                                            {% elif card.platform == 'yandex_calendar' %}
+                                                {% if ns_ws.ycal_reauth %}
+                                                    <span class="settings-connector-pill settings-connector-pill--bad">Нужен повторный вход</span>
+                                                {% elif ns_ws.ycal_verified %}
+                                                    <span class="settings-connector-pill settings-connector-pill--ok">Подключено ({{ ns_ws.ycal_verified }})</span>
+                                                {% elif ns_ws.ycal_active %}
+                                                    <span class="settings-connector-pill settings-connector-pill--warn">Ожидает подтверждения</span>
+                                                {% else %}
+                                                    <span class="settings-connector-pill settings-connector-pill--idle">Не подключён</span>
+                                                {% endif %}
+                                            {% elif card.platform == 'slack' %}
+                                                {% if ns_ws.slack_reauth %}
+                                                    <span class="settings-connector-pill settings-connector-pill--bad">Нужен повторный вход</span>
+                                                {% elif ns_ws.slack_verified %}
+                                                    <span class="settings-connector-pill settings-connector-pill--ok">Подключено ({{ ns_ws.slack_verified }})</span>
+                                                {% elif ns_ws.slack_active %}
+                                                    <span class="settings-connector-pill settings-connector-pill--warn">Ожидает подтверждения</span>
+                                                {% else %}
+                                                    <span class="settings-connector-pill settings-connector-pill--idle">Не подключён</span>
                                                 {% endif %}
                                             {% elif card.platform == 'onec' %}
                                                 <span class="settings-connector-pill settings-connector-pill--idle">Не подключён</span>
@@ -469,6 +529,12 @@
                                         {% include 'web/_yandex_disk_connections.html' %}
                                     {% elif card.platform == 'mailru_cloud' %}
                                         {% include 'web/_mailru_cloud_connections.html' %}
+                                    {% elif card.platform == 'google_calendar' %}
+                                        {% include 'web/_google_calendar_connections.html' %}
+                                    {% elif card.platform == 'yandex_calendar' %}
+                                        {% include 'web/_yandex_calendar_connections.html' %}
+                                    {% elif card.platform == 'slack' %}
+                                        {% include 'web/_slack_connections.html' %}
                                     {% elif card.platform == 'local_gateway' %}
                                         <div class="settings-connector-quickbar settings-connector-quickbar--muted mt-4" role="status">
                                             <p class="text-xs leading-relaxed ui-muted">

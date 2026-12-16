@@ -35,7 +35,9 @@ from app.services.tenancy import member_roles
 from app.types import ActionType
 
 from ..models import LLMModel
-from .deps import action_tenant_id, add_flash, ensure_csrf, render
+from .deps import action_tenant_id, add_flash, ensure_csrf, perms_can, render
+from .settings_connections import YCAL_DISCOVERY_KEY as _YCAL_DISCOVERY_KEY
+from .settings_connections import store_yandex_calendar_discovery as _store_yandex_calendar_discovery
 
 router = APIRouter(prefix="/settings")
 
@@ -305,7 +307,23 @@ async def settings_page(request: Request):
             )
         except ConnectionDenied:
             workspace_rows, can_configure = [], False
+        from app.web.deps import perms_can as _perms_can
+        from app.web.settings_connections import load_calendar_connections_view as _load_calendar_view
+        from app.web.settings_connections import load_slack_connections_view as _load_slack_view
+        from app.web.settings_connections import read_yandex_calendar_discovery as _read_ycal_discovery
+        from app.web.source_connect import google_calendar_oauth_configured
+
         can_use_yandex_oauth = can_configure and oauth_configured()
+        calendar_can_create = _perms_can(request, "plannertask", "create")
+        calendar_can_update = _perms_can(request, "plannertask", "update")
+        calendar_can_delete = _perms_can(request, "plannertask", "delete")
+        calendar_data = await _load_calendar_view(request, tenant_id, user)
+        slack_rows = await _load_slack_view(tenant_id, user.id, workspace_rows)
+        slack_transport_enabled = (
+            getattr(getattr(request, "app", None), "state", None) is not None
+            and getattr(request.app.state, "task_provider_transport", None) is not None
+        )
+        gcal_oauth_ready = google_calendar_oauth_configured()
         context.update(
             workspace_connection_rows=workspace_rows,
             vk_history_workspace=tenant_id,
@@ -316,6 +334,17 @@ async def settings_page(request: Request):
             workspace_connection_write=can_configure,
             mailru_cloud_email=getattr(user, "email", None) or "",
             yandex_oauth_configured=can_use_yandex_oauth,
+            google_calendar_oauth_configured=gcal_oauth_ready,
+            calendar_can_create=calendar_can_create,
+            calendar_can_update=calendar_can_update,
+            calendar_can_delete=calendar_can_delete,
+            calendar_connections=calendar_data["items"],
+            calendar_selected_connection_id=calendar_data["selected_connection_id"],
+            calendar_choice_required=calendar_data["choice_required"],
+            yandex_calendar_discovery=_read_ycal_discovery(request),
+            slack_connections=slack_rows,
+            slack_transport_enabled=slack_transport_enabled,
+            slack_oauth_configured=False,
             workspace_providers=WORKSPACE_PROVIDERS,
             yandex_browse_csrf=(
                 _yandex_browse_csrf(request)
@@ -406,15 +435,23 @@ async def settings_page(request: Request):
                 from .onec import connection_page
 
                 return await connection_page(request, source_can_write=can_configure)
-            from .source_connect import vk_state, workspace_state
+            from app.web.source_connect import calendar_state, slack_state, vk_state, workspace_state
 
             service_state = "unavailable"
             if card["plan_allowed"]:
-                service_state = (
-                    vk_state(card["status"])
-                    if platform == "vk"
-                    else workspace_state(platform, workspace_rows, can_configure)
-                )
+                if platform == "vk":
+                    service_state = vk_state(card["status"])
+                elif platform in ("google_calendar", "yandex_calendar"):
+                    service_state = calendar_state(
+                        platform,
+                        workspace_rows,
+                        calendar_can_create,
+                        oauth_configured=gcal_oauth_ready,
+                    )
+                elif platform == "slack":
+                    service_state = slack_state(workspace_rows, can_configure, oauth_configured=False)
+                else:
+                    service_state = workspace_state(platform, workspace_rows, can_configure)
             response = render(
                 request,
                 "web/_source_connect_card.html",
@@ -1807,3 +1844,408 @@ async def retention_update(
     await tenants.update_by_id(tenant_id, analysis_retention_days=analysis, raw_retention_days=raw)
     add_flash(request, "success", "Сроки хранения сохранены. Фоновая очистка применит их автоматически.")
     return RedirectResponse("/web/settings?tab=workspace", status_code=303)
+
+
+_GCAL_SETTINGS = f"{BACK}?tab=connections#conn-ws-google_calendar"
+_YCAL_SETTINGS = f"{BACK}?tab=connections#conn-ws-yandex_calendar"
+_SLACK_SETTINGS = f"{BACK}?tab=connections#conn-ws-slack"
+
+
+def _private_redirect(url: str) -> RedirectResponse:
+    return RedirectResponse(
+        url,
+        status_code=303,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+def _calendar_actor_scope(request: Request) -> tuple[int, object] | None:
+    user = getattr(request.state, "web_user", None)
+    tenant_id = getattr(request.state, "tenant_id", None)
+    if (
+        user is None
+        or not getattr(user, "is_active", False)
+        or type(getattr(user, "id", None)) is not int
+        or type(tenant_id) is not int
+        or tenant_id <= 0
+    ):
+        return None
+    return tenant_id, user
+
+
+@router.post("/calendar-connections/google/start")
+async def google_calendar_start(request: Request):
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
+    from app.integrations.oauth.service import OAuthFlowError
+    from app.integrations.oauth.source_return import SOURCES, remember_source_return
+    from app.services.calendar.contracts import CalendarError, GoogleConnect
+    from app.services.calendar.service import calendar_service
+    from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
+
+    from_sources = request.query_params.get("from_sources") == "1"
+    fallback_url = SOURCES + "google_calendar" if from_sources else _GCAL_SETTINGS
+    try:
+        form = await _cloud_form(request, max_fields=8)
+    except ValueError:
+        return HTMLResponse("Некорректная форма", status_code=400)
+    if not ensure_csrf(request, form.get("_csrf", "")):
+        return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
+    scope = _calendar_actor_scope(request)
+    if scope is None or not perms_can(request, "plannertask", "create"):
+        return HTMLResponse("Недостаточно прав", status_code=403)
+    tenant_id, user = scope
+    calendar_id = (form.get("calendar_id") or "primary").strip()
+    access_mode = (form.get("access_mode") or "read_only").strip()
+    if access_mode not in {"read_only", "read_write"}:
+        add_flash(request, "error", "Выберите корректный режим доступа к календарю.")
+        return _private_redirect(fallback_url)
+    read_only = access_mode == "read_only"
+    write_consent = form.get("write_consent") == "on"
+    raw_conn_id = (form.get("connection_id") or "").strip()
+    connection_id = int(raw_conn_id) if raw_conn_id.isdigit() and int(raw_conn_id) > 0 else None
+    try:
+        payload = GoogleConnect(
+            connection_id=connection_id,
+            calendar_id=calendar_id,
+            read_only=read_only,
+            write_consent=write_consent,
+        )
+    except Exception:
+        add_flash(
+            request,
+            "error",
+            "Для режима записи нужно подтвердить согласие и указать корректный ID календаря.",
+        )
+        return _private_redirect(fallback_url)
+    try:
+        set_current_user(user)
+        with tenant_scope(tenant_id):
+            started = await calendar_service.connect_google(payload)
+    except (CalendarError, OAuthFlowError):
+        add_flash(request, "error", "Подключение Google Calendar пока не настроено на этом сервере.")
+        return _private_redirect(fallback_url)
+    except (PlannerConflict, PlannerUnavailable, PermissionError, ValueError):
+        add_flash(request, "error", "Не удалось запустить подключение Google Calendar. Проверьте права и параметры.")
+        return _private_redirect(fallback_url)
+    if from_sources:
+        remember_source_return(request, "google_calendar", started["authorize_url"])
+    return _private_redirect(started["authorize_url"])
+
+
+@router.post("/calendar-connections/yandex/discover")
+async def yandex_calendar_discover(request: Request):
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
+    from app.services.calendar.contracts import CalendarError, YandexDiscovery
+    from app.services.calendar.service import calendar_service
+    from app.services.planner.tasks import PlannerUnavailable
+
+    try:
+        form = await _cloud_form(request, max_fields=8)
+    except ValueError:
+        return HTMLResponse("Некорректная форма", status_code=400)
+    if not ensure_csrf(request, form.get("_csrf", "")):
+        return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
+    scope = _calendar_actor_scope(request)
+    if scope is None or not perms_can(request, "plannertask", "create"):
+        return HTMLResponse("Недостаточно прав", status_code=403)
+    tenant_id, user = scope
+    login = (form.get("login") or "").strip()
+    app_password = form.get("app_password") or ""
+    try:
+        payload = YandexDiscovery(login=login, app_password=app_password)
+    except Exception:
+        add_flash(request, "error", "Укажите логин Яндекса и пароль приложения CalDAV.")
+        return _private_redirect(_YCAL_SETTINGS)
+    try:
+        set_current_user(user)
+        with tenant_scope(tenant_id):
+            found = await calendar_service.discover_yandex(payload)
+    except (CalendarError, PlannerUnavailable, PermissionError, ValueError):
+        add_flash(
+            request,
+            "error",
+            "Не удалось получить список календарей Яндекса. Проверьте логин и пароль приложения CalDAV.",
+        )
+        return _private_redirect(_YCAL_SETTINGS)
+    items = list(found.get("items") or []) if isinstance(found, dict) else []
+    _store_yandex_calendar_discovery(request, login, items)
+    if items:
+        add_flash(
+            request,
+            "success",
+            f"Найдено календарей: {len(items)}. Выберите нужный и введите пароль приложения для подключения.",
+        )
+    else:
+        add_flash(request, "info", "Календари не найдены. Укажите путь календаря вручную или проверьте права.")
+    return _private_redirect(_YCAL_SETTINGS)
+
+
+@router.post("/calendar-connections/yandex/connect")
+async def yandex_calendar_connect(request: Request):
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
+    from app.services.calendar.contracts import CalendarError, YandexConnect
+    from app.services.calendar.service import calendar_service
+    from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
+
+    try:
+        form = await _cloud_form(request, max_fields=8)
+    except ValueError:
+        return HTMLResponse("Некорректная форма", status_code=400)
+    if not ensure_csrf(request, form.get("_csrf", "")):
+        return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
+    scope = _calendar_actor_scope(request)
+    if scope is None or not perms_can(request, "plannertask", "create"):
+        return HTMLResponse("Недостаточно прав", status_code=403)
+    tenant_id, user = scope
+    login = (form.get("login") or "").strip()
+    app_password = form.get("app_password") or ""
+    calendar_id = (form.get("calendar_id") or "").strip()
+    access_mode = (form.get("access_mode") or "read_only").strip()
+    if access_mode not in {"read_only", "read_write"}:
+        add_flash(request, "error", "Выберите корректный режим доступа к календарю.")
+        return _private_redirect(_YCAL_SETTINGS)
+    read_only = access_mode == "read_only"
+    write_consent = form.get("write_consent") == "on"
+    raw_conn_id = (form.get("connection_id") or "").strip()
+    connection_id = int(raw_conn_id) if raw_conn_id.isdigit() and int(raw_conn_id) > 0 else None
+    try:
+        payload = YandexConnect(
+            connection_id=connection_id,
+            login=login,
+            app_password=app_password,
+            calendar_id=calendar_id,
+            read_only=read_only,
+            write_consent=write_consent,
+        )
+    except Exception:
+        add_flash(
+            request,
+            "error",
+            "Проверьте логин, пароль приложения, путь календаря и согласие (если включена запись).",
+        )
+        return _private_redirect(_YCAL_SETTINGS)
+    try:
+        set_current_user(user)
+        with tenant_scope(tenant_id):
+            await calendar_service.connect_yandex(payload)
+    except (CalendarError, PlannerConflict, PlannerUnavailable, PermissionError, ValueError):
+        add_flash(
+            request,
+            "error",
+            "Не удалось подключить Яндекс Календарь. Проверьте логин, пароль приложения и путь календаря.",
+        )
+        return _private_redirect(_YCAL_SETTINGS)
+    session = getattr(request, "session", None)
+    if isinstance(session, dict):
+        session.pop(_YCAL_DISCOVERY_KEY, None)
+    add_flash(request, "success", "Яндекс Календарь подключён.")
+    return _private_redirect(_YCAL_SETTINGS)
+
+
+def _calendar_back_url(provider: str) -> str:
+    return _YCAL_SETTINGS if provider == "yandex_calendar" else _GCAL_SETTINGS
+
+
+@router.post("/calendar-connections/{connection_id}/choose")
+async def calendar_connection_choose(request: Request, connection_id: int):
+    if connection_id <= 0:
+        return HTMLResponse("Некорректный идентификатор", status_code=400)
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
+    from app.services.calendar.contracts import CalendarError
+    from app.services.calendar.service import calendar_service
+    from app.services.planner.tasks import PlannerUnavailable
+
+    try:
+        form = await _cloud_form(request, max_fields=3)
+    except ValueError:
+        return HTMLResponse("Некорректная форма", status_code=400)
+    if not ensure_csrf(request, form.get("_csrf", "")):
+        return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
+    scope = _calendar_actor_scope(request)
+    if scope is None or not perms_can(request, "plannertask", "update"):
+        return HTMLResponse("Недостаточно прав", status_code=403)
+    tenant_id, user = scope
+    back = _calendar_back_url((form.get("provider") or "").strip())
+    try:
+        set_current_user(user)
+        with tenant_scope(tenant_id):
+            await calendar_service.choose(connection_id)
+    except (CalendarError, PlannerUnavailable, PermissionError, ValueError):
+        add_flash(request, "error", "Не удалось выбрать основной календарь.")
+    else:
+        add_flash(request, "success", "Основной календарь обновлён.")
+    return _private_redirect(back)
+
+
+@router.post("/calendar-connections/{connection_id}/sync")
+async def calendar_connection_sync(request: Request, connection_id: int):
+    if connection_id <= 0:
+        return HTMLResponse("Некорректный идентификатор", status_code=400)
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
+    from app.services.calendar.contracts import CalendarError, ReauthRequired
+    from app.services.calendar.service import calendar_service
+    from app.services.planner.tasks import PlannerUnavailable
+
+    try:
+        form = await _cloud_form(request, max_fields=3)
+    except ValueError:
+        return HTMLResponse("Некорректная форма", status_code=400)
+    if not ensure_csrf(request, form.get("_csrf", "")):
+        return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
+    scope = _calendar_actor_scope(request)
+    if scope is None or not perms_can(request, "plannertask", "update"):
+        return HTMLResponse("Недостаточно прав", status_code=403)
+    tenant_id, user = scope
+    back = _calendar_back_url((form.get("provider") or "").strip())
+    try:
+        set_current_user(user)
+        with tenant_scope(tenant_id):
+            await calendar_service.sync(connection_id)
+    except ReauthRequired:
+        add_flash(request, "error", "Требуется повторная авторизация календаря.")
+    except (CalendarError, PlannerUnavailable, PermissionError, ValueError):
+        add_flash(request, "error", "Не удалось синхронизировать календарь. Повторите попытку позже.")
+    else:
+        add_flash(request, "success", "Синхронизация календаря выполнена.")
+    return _private_redirect(back)
+
+
+@router.post("/calendar-connections/{connection_id}/disconnect")
+async def calendar_connection_disconnect(request: Request, connection_id: int):
+    if connection_id <= 0:
+        return HTMLResponse("Некорректный идентификатор", status_code=400)
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
+    from app.services.calendar.contracts import CalendarError
+    from app.services.calendar.service import calendar_service
+    from app.services.planner.tasks import PlannerUnavailable
+
+    try:
+        form = await _cloud_form(request, max_fields=3)
+    except ValueError:
+        return HTMLResponse("Некорректная форма", status_code=400)
+    if not ensure_csrf(request, form.get("_csrf", "")):
+        return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
+    scope = _calendar_actor_scope(request)
+    if scope is None or not perms_can(request, "plannertask", "delete"):
+        return HTMLResponse("Недостаточно прав", status_code=403)
+    tenant_id, user = scope
+    back = _calendar_back_url((form.get("provider") or "").strip())
+    try:
+        set_current_user(user)
+        with tenant_scope(tenant_id):
+            await calendar_service.disconnect(connection_id)
+    except (CalendarError, PlannerUnavailable, PermissionError, ValueError):
+        add_flash(request, "error", "Не удалось отключить календарь.")
+    else:
+        add_flash(request, "success", "Подключение календаря отключено, секреты удалены.")
+    return _private_redirect(back)
+
+
+@router.post("/slack-connections/{connection_id}/channels")
+async def slack_connection_update_channels(request: Request, connection_id: int):
+    if connection_id <= 0:
+        return HTMLResponse("Некорректный идентификатор", status_code=400)
+    import re
+
+    from sqlalchemy import select
+
+    from app.core.database import async_session_maker
+    from app.models import WorkspaceConnection
+
+    try:
+        form = await _cloud_form(request, max_fields=3)
+    except ValueError:
+        return HTMLResponse("Некорректная форма", status_code=400)
+    if not ensure_csrf(request, form.get("_csrf", "")):
+        return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
+    scope = _calendar_actor_scope(request)
+    if scope is None or not _personal_access(request):
+        return HTMLResponse("Недостаточно прав", status_code=403)
+    tenant_id, user = scope
+    raw_channels = (form.get("channels") or "").strip()
+    channel_ids: list[str] = []
+    if raw_channels:
+        for token in re.split(r"[\s,;]+", raw_channels):
+            clean = token.strip().upper()
+            if not clean:
+                continue
+            if not re.fullmatch(r"[CG][A-Z0-9]{2,30}", clean):
+                add_flash(
+                    request,
+                    "error",
+                    "Некорректный ID канала Slack. Используйте идентификаторы вида C01234567 или G01234567.",
+                )
+                return _private_redirect(_SLACK_SETTINGS)
+            if clean not in channel_ids:
+                channel_ids.append(clean)
+        if len(channel_ids) > 50:
+            add_flash(request, "error", "Можно указать не более 50 каналов Slack.")
+            return _private_redirect(_SLACK_SETTINGS)
+    async with async_session_maker() as session, session.begin():
+        row = await session.scalar(
+            select(WorkspaceConnection)
+            .where(
+                WorkspaceConnection.id == connection_id,
+                WorkspaceConnection.tenant_id == tenant_id,
+                WorkspaceConnection.owner_user_id == user.id,
+                WorkspaceConnection.provider_id == "slack",
+                WorkspaceConnection.is_active.is_(True),
+            )
+            .with_for_update()
+        )
+        if row is None:
+            add_flash(request, "error", "Активное подключение Slack не найдено.")
+            return _private_redirect(_SLACK_SETTINGS)
+        cfg = dict(row.config or {})
+        cfg["resources"] = channel_ids
+        row.config = cfg
+    add_flash(request, "success", f"Список разрешённых каналов Slack обновлён ({len(channel_ids)}).")
+    return _private_redirect(_SLACK_SETTINGS)
+
+
+@router.post("/slack-connections/{connection_id}/disconnect")
+async def slack_connection_disconnect(request: Request, connection_id: int):
+    if connection_id <= 0:
+        return HTMLResponse("Некорректный идентификатор", status_code=400)
+    from sqlalchemy import select
+
+    from app.core.database import async_session_maker
+    from app.models import WorkspaceConnection, WorkspaceConnectionSecret
+
+    try:
+        form = await _cloud_form(request, max_fields=2)
+    except ValueError:
+        return HTMLResponse("Некорректная форма", status_code=400)
+    if not ensure_csrf(request, form.get("_csrf", "")):
+        return HTMLResponse("Недостаточно прав или сессия истекла", status_code=403)
+    scope = _calendar_actor_scope(request)
+    if scope is None or not _personal_access(request):
+        return HTMLResponse("Недостаточно прав", status_code=403)
+    tenant_id, user = scope
+    async with async_session_maker() as session, session.begin():
+        row = await session.scalar(
+            select(WorkspaceConnection)
+            .where(
+                WorkspaceConnection.id == connection_id,
+                WorkspaceConnection.tenant_id == tenant_id,
+                WorkspaceConnection.owner_user_id == user.id,
+                WorkspaceConnection.provider_id == "slack",
+            )
+            .with_for_update()
+        )
+        if row is None:
+            add_flash(request, "error", "Подключение Slack не найдено.")
+            return _private_redirect(_SLACK_SETTINGS)
+        row.is_active = False
+        row.state = "disabled"
+        secret = await session.get(WorkspaceConnectionSecret, row.id)
+        if secret is not None:
+            secret.secret_encrypted = ""
+    add_flash(request, "success", "Подключение Slack отключено, секреты удалены.")
+    return _private_redirect(_SLACK_SETTINGS)

@@ -51,8 +51,26 @@ async def oauth_start(request: Request, provider_id: str):
     return RedirectResponse(started["authorize_url"], status_code=302)
 
 
+def _oauth_redirect(target: str, status_code: int = 302) -> RedirectResponse:
+    return RedirectResponse(
+        target,
+        status_code=status_code,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
 @router.get("/{provider_id}/callback")
 async def oauth_callback(request: Request, provider_id: str, state: str = "", code: str = ""):
+    from_sources = False
+    if provider_id == "google_calendar" and state:
+        from app.integrations.oauth.source_return import SOURCES, consume_source_return
+
+        from_sources = consume_source_return(request, "google_calendar", state)
+        target = (
+            SOURCES + "google_calendar" if from_sources else "/web/settings?tab=connections#conn-ws-google_calendar"
+        )
+    else:
+        target = BACK
     try:
         tenant_id, actor_id = _scope(request)
         with tenant_scope(tenant_id):
@@ -71,9 +89,17 @@ async def oauth_callback(request: Request, provider_id: str, state: str = "", co
                 )
     except (OAuthFlowError, CalendarError, PlannerUnavailable, PermissionError, ValueError):
         add_flash(request, "error", "Не удалось подтвердить OAuth-авторизацию провайдера.")
-        return RedirectResponse(BACK, status_code=302)
-    add_flash(request, "success", "Интеграция OAuth успешно подключена.")
-    return RedirectResponse(BACK, status_code=302)
+        return _oauth_redirect(target, status_code=303 if from_sources else 302)
+    add_flash(
+        request,
+        "success",
+        (
+            "Google Calendar успешно подключён."
+            if provider_id == "google_calendar"
+            else "Интеграция OAuth успешно подключена."
+        ),
+    )
+    return _oauth_redirect(target, status_code=303 if from_sources else 302)
 
 
 @router.post("/{provider_id}/{connection_id}/disconnect")

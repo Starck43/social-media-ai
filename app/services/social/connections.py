@@ -120,6 +120,19 @@ CONNECTIONS: tuple[ConnectionSpec, ...] = (
     _provider_spec("onec", "odata_credentials", "manual", "company"),
     _provider_spec("yandex_disk", "oauth_token", "manual", "cloud"),
     _provider_spec("mailru_cloud", "webdav_password", "manual", "cloud"),
+    ConnectionSpec(
+        platform="google_calendar",
+        kind="oauth2",
+        title="Google Calendar",
+        purpose="Синхронизация событий Google Calendar по OAuth 2.0 с выбором календаря и режима доступа",
+        mode="manual",
+        manual_hint="Выберите календарь и режим доступа: только чтение или запись с явным согласием.",
+        category_label="Календарь",
+        auth_protocol="OAuth 2.0",
+        data_boundary="cloud",
+    ),
+    _provider_spec("yandex_calendar", "app_password", "manual", "cloud"),
+    _provider_spec("slack", "oauth2_user", "manual", "cloud"),
     _provider_spec("local_gateway", "mtls_fingerprint", "manual", "local_only"),
 )
 

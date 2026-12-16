@@ -1,0 +1,82 @@
+{% set ycal_disc = yandex_calendar_discovery|default({'login': '', 'items': []}) %}
+{% set ycal_prefix = 'ycal-dialog' if source_connect|default(false) else 'ycal-settings' %}
+<p class="settings-connector-hint mt-3">Подключение через CalDAV (<code>caldav.yandex.ru</code>) по отдельному паролю приложения Яндекса. Пароль шифруется и повторно не показывается.</p>
+{% include 'web/_calendar_connection_rows.html' %}
+{% if calendar_can_create|default(false) %}
+<form method="post"
+      action="/web/settings/calendar-connections/yandex/connect"
+      class="mt-3 space-y-3"
+      autocomplete="off">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <div>
+        <label class="block text-xs font-medium" for="{{ ycal_prefix }}-login">Логин Яндекса</label>
+        <input class="ui-control mt-1 w-full"
+               id="{{ ycal_prefix }}-login"
+               name="login"
+               type="email"
+               maxlength="320"
+               value="{{ ycal_disc.login|default('') }}"
+               placeholder="name@yandex.ru"
+               required>
+    </div>
+    <div>
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <label class="block text-xs font-medium" for="{{ ycal_prefix }}-password">Пароль приложения CalDAV</label>
+            <a href="https://id.yandex.ru/security/app-passwords" target="_blank" rel="noopener noreferrer" class="text-xs text-sky-600 dark:text-sky-400">Создать пароль в Яндекс ID ↗</a>
+        </div>
+        <input class="ui-control mt-1 w-full"
+               id="{{ ycal_prefix }}-password"
+               name="app_password"
+               type="password"
+               autocomplete="new-password"
+               maxlength="2048"
+               required>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+        <button type="submit"
+                formaction="/web/settings/calendar-connections/yandex/discover"
+                formnovalidate
+                class="ui-control settings-connector-btn">Найти календари</button>
+        <span class="text-xs ui-muted">Проверит логин и загрузит список доступных календарей.</span>
+    </div>
+    <div>
+        <label class="block text-xs font-medium" for="{{ ycal_prefix }}-calendar-id">Календарь (путь CalDAV)</label>
+        {% set ycal_items = ycal_disc.get('items', []) if ycal_disc is mapping else [] %}
+        {% if ycal_items %}
+        <select class="ui-control mt-1 w-full" id="{{ ycal_prefix }}-calendar-id" name="calendar_id" required>
+            {% for cal in ycal_items %}
+            <option value="{{ cal.path }}">{{ cal.name }} ({{ cal.path }})</option>
+            {% endfor %}
+        </select>
+        {% else %}
+        <input class="ui-control mt-1 w-full"
+               id="{{ ycal_prefix }}-calendar-id"
+               name="calendar_id"
+               maxlength="500"
+               required
+               placeholder="/calendars/name@yandex.ru/events-default/">
+        <p class="mt-1 text-xs ui-muted">Нажмите «Найти календари» или укажите путь CalDAV вручную.</p>
+        {% endif %}
+    </div>
+    <fieldset class="space-y-1.5">
+        <legend class="text-xs font-medium">Режим доступа</legend>
+        <label class="flex items-center gap-2 text-xs">
+            <input type="radio" name="access_mode" value="read_only" checked>
+            <span>Только чтение событий (рекомендуется)</span>
+        </label>
+        <label class="flex items-center gap-2 text-xs">
+            <input type="radio" name="access_mode" value="read_write">
+            <span>Чтение и запись событий</span>
+        </label>
+    </fieldset>
+    <label class="flex items-start gap-2 text-xs ui-muted">
+        <input type="checkbox" name="write_consent" value="on" class="mt-0.5">
+        <span>Подтверждаю согласие на изменение событий в выбранном календаре (обязательно для режима «Чтение и запись»).</span>
+    </label>
+    <button type="submit" class="settings-connector-btn settings-connector-btn--primary">Подключить Яндекс Календарь</button>
+</form>
+{% else %}
+<div class="settings-connector-quickbar settings-connector-quickbar--muted mt-3" role="status">
+    <p class="text-xs ui-muted">Подключать календари могут участники с правом создания задач планировщика.</p>
+</div>
+{% endif %}

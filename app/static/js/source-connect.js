@@ -117,7 +117,8 @@
             return;
         }
         event.preventDefault();
-        load(form.action, new URLSearchParams(new FormData(form, event.submitter)));
+        const action = event.submitter?.hasAttribute('formaction') ? event.submitter.formAction : form.action;
+        load(action, new URLSearchParams(new FormData(form, event.submitter)));
     });
     // Re-read only after an explicit cloud handoff. Other focus changes must
     // leave the current form (including any unsaved credentials) untouched.

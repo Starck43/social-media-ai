@@ -5,8 +5,10 @@ import json
 import os
 import sys
 from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+from traceback import extract_tb
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -33,6 +35,7 @@ SCHEMA = "t98_protected_drill"
 SECRET = "t98-process-witness-synthetic-v1"
 PREFIX = "T98_PROCESS_WITNESS "
 TIMEOUT = 35
+STDERR_LIMIT = 6144
 RELEASE = b"admit\n"
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -95,6 +98,23 @@ async def _child(kind, tenant, object_id, due):
             _report(kind=kind, enqueued=result["enqueued"])
 
 
+@dataclass
+class Child:
+    process: asyncio.subprocess.Process
+    stderr_tail: bytearray
+    stderr_reader: asyncio.Task
+
+    @property
+    def pid(self):
+        return self.process.pid
+
+
+async def _capture_stderr(stream, tail):
+    while chunk := await stream.read(2048):
+        tail.extend(chunk)
+        del tail[:-STDERR_LIMIT]
+
+
 @asynccontextmanager
 async def _spawn(kind, tenant, object_id, due):
     _private_settings()
@@ -110,7 +130,7 @@ async def _spawn(kind, tenant, object_id, due):
         cwd=ROOT,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
+        stderr=asyncio.subprocess.PIPE,
         env={
             "PATH": os.defpath,
             "PYTHONPATH": str(ROOT),
@@ -124,39 +144,93 @@ async def _spawn(kind, tenant, object_id, due):
             "DIGEST_PROTECTED_HANDOFF_ENABLED": "true",
         },
     )
+    tail = bytearray()
+    reader = asyncio.create_task(_capture_stderr(process.stderr, tail))
     try:
-        yield process
+        yield Child(process, tail, reader)
     finally:
         if process.returncode is None:
             try:
                 process.kill()
             except ProcessLookupError:
                 pass
-        await asyncio.wait_for(process.wait(), timeout=TIMEOUT)
+        try:
+            await asyncio.wait_for(process.wait(), timeout=TIMEOUT)
+        finally:
+            await asyncio.wait_for(reader, timeout=TIMEOUT)
 
 
-async def _receive(process, expected):
-    async def read():
-        while line := await process.stdout.readline():
-            decoded = line.decode(errors="replace")
-            if decoded.startswith(PREFIX):
-                result = json.loads(decoded[len(PREFIX) :])
-                assert result["kind"] == expected and result["pid"] == process.pid
-                return result
-        raise AssertionError(f"Child {process.pid} exited without reporting {expected}")
-
-    return await asyncio.wait_for(read(), timeout=TIMEOUT)
+async def _read_report(child):
+    while line := await child.process.stdout.readline():
+        decoded = line.decode(errors="replace")
+        if decoded.startswith(PREFIX):
+            result = json.loads(decoded[len(PREFIX) :])
+            assert result["pid"] == child.pid
+            return result
+    return None
 
 
-async def _release(processes):
-    for process in processes:
-        process.stdin.write(RELEASE)
-    await asyncio.gather(*(process.stdin.drain() for process in processes))
+async def _completed(child, *, initial=None, report_received=False):
+    """Collect exit, protocol result and bounded stderr even for a failed child."""
+    report = initial
+    error = None
+
+    async def collect():
+        nonlocal report
+        if not report_received:
+            report = await _read_report(child)
+        # Do not retain logs or let trailing stdout fill the child's pipe.
+        while await child.process.stdout.read(4096):
+            pass
+        await child.process.wait()
+        await asyncio.shield(child.stderr_reader)
+
+    try:
+        await asyncio.wait_for(collect(), timeout=TIMEOUT)
+    except (ValueError, AssertionError, KeyError, TypeError, TimeoutError) as exc:
+        error = type(exc).__name__
+    return {
+        "pid": child.pid,
+        "exit": child.process.returncode,
+        "report": report,
+        "harness_error": error,
+        "stderr_tail": child.stderr_tail.decode(errors="replace"),
+    }
 
 
-async def _join(process):
-    await asyncio.wait_for(process.stdout.read(), timeout=TIMEOUT)
-    assert await asyncio.wait_for(process.wait(), timeout=TIMEOUT) == 0
+def _require_reports(outcomes, expected):
+    # Include all contenders, not just whichever pipe failed first.
+    assert all(
+        item["exit"] == 0
+        and item["harness_error"] is None
+        and item["report"] is not None
+        and item["report"].get("kind") == kind
+        for item, kind in zip(outcomes, expected, strict=True)
+    ), outcomes
+    return [item["report"] for item in outcomes]
+
+
+async def _armed(child):
+    report = await asyncio.wait_for(_read_report(child), timeout=TIMEOUT)
+    if report is not None and report["kind"] == "armed":
+        return report
+    # Preserve startup exceptions/exit and stderr as well as post-release failures.
+    result = await _completed(child, initial=report, report_received=True)
+    return _require_reports([result], ["armed"])[0]
+
+
+async def _release(children):
+    for child in children:
+        try:
+            child.process.stdin.write(RELEASE)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+    # An early crash can close a pipe. Still release and collect the other
+    # contenders; a broken pipe does not satisfy that child's result check.
+    outcomes = await asyncio.gather(*(child.process.stdin.drain() for child in children), return_exceptions=True)
+    for outcome in outcomes:
+        if isinstance(outcome, BaseException) and not isinstance(outcome, (BrokenPipeError, ConnectionResetError)):
+            raise outcome
 
 
 async def _digest_jobs(tenant):
@@ -175,20 +249,21 @@ async def test_process_restart_has_one_confirmed_writer_against_a_stale_legacy_p
             old = None
             if instant == first:
                 old = await stack.enter_async_context(_spawn("legacy", protected.tenant, protected.schedule_id, first))
-                assert (await _receive(old, "armed"))["observed"] == first.isoformat()
+                assert (await _armed(old))["observed"] == first.isoformat()
                 await _stage(protected, workspace)
             a = await stack.enter_async_context(_spawn("native", protected.tenant, protected.sid, instant))
             b = await stack.enter_async_context(_spawn("native", protected.tenant, protected.sid, instant))
             for process in (a, b):
-                assert (await _receive(process, "armed"))["observed"] == instant.isoformat()
+                assert (await _armed(process))["observed"] == instant.isoformat()
             participants = (a, b) if old is None else (old, a, b)
             assert len({p.pid for p in participants} | {os.getpid()}) == len(participants) + 1
             await _release(participants)
+            outcomes = await asyncio.gather(*(_completed(child) for child in participants))
+            expected = ["native", "native"] if old is None else ["legacy", "native", "native"]
+            results = _require_reports(outcomes, expected)
             if old is not None:
-                assert (await _receive(old, "legacy"))["enqueued"] == 0
-            results = await asyncio.gather(_receive(a, "native"), _receive(b, "native"))
-            assert sorted(row["enqueued"] for row in results) == [0, 1]
-            await asyncio.gather(*(_join(process) for process in participants))
+                assert results[0]["enqueued"] == 0, outcomes
+            assert sorted(row["enqueued"] for row in results[-2:]) == [0, 1], outcomes
 
         jobs = await _digest_jobs(protected.tenant)
         assert [row[1:] for row in jobs] == (
@@ -197,9 +272,9 @@ async def test_process_restart_has_one_confirmed_writer_against_a_stale_legacy_p
         # Every producer has exited before this worker is started; the next
         # iteration starts all new producers and reopens the persisted cursor.
         async with _spawn("worker", protected.tenant, jobs[-1][0], instant) as worker:
-            outcome = await _receive(worker, "worker")
-            assert (outcome["status"], outcome["deliveries"], outcome["model"]) == ("sent", 1, 0)
-            await _join(worker)
+            outcomes = [await _completed(worker)]
+            outcome = _require_reports(outcomes, ["worker"])[0]
+            assert (outcome["status"], outcome["deliveries"], outcome["model"]) == ("sent", 1, 0), outcomes
 
     history = await _native_history(protected)
     assert [row[0][3] for row in history] == [first, second]
@@ -217,6 +292,14 @@ async def _entry(args):
     try:
         kind, tenant_id, object_id, due = args
         await _child(kind, int(tenant_id), int(object_id), datetime.fromisoformat(due))
+    except Exception as exc:
+        # Keep a structured diagnosis apart from framework logs, and let the
+        # original traceback and nonzero exit reach the parent as well.
+        frame = extract_tb(exc.__traceback__)[-1]
+        _report(
+            kind="error", phase=args[0], exception=type(exc).__name__, at=f"{Path(frame.filename).name}:{frame.lineno}"
+        )
+        raise
     finally:
         await async_engine.dispose()
 

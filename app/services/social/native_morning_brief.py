@@ -228,7 +228,7 @@ async def admit_due(settings_id: int, observed_due: datetime, *, now: datetime) 
             return None
         schedule = _definition(row)
         await _recipient(db, schedule, recipient)
-        selected = await brief_writer.native_admission(db, row)
+        selected = await brief_writer.native_admission(db, row, now=now)
         if selected is None:
             await _require_no_legacy(db, tenant_id, row.user_id)
         if (await delivery_window(db, row.user_id, row.timezone_name, now=now))[0] is not None:

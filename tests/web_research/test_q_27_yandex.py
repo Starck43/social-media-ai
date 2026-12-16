@@ -24,7 +24,9 @@ def payload(xml):
     return json.dumps({"rawData": base64.b64encode(xml.encode()).decode()}).encode()
 
 
-@pytest.mark.parametrize("missing", [dict(enabled=False), dict(tenant_id=0), dict(daily_limit=0), dict(api_key=""),dict(folder_id=" ")])
+@pytest.mark.parametrize(
+    "missing", [dict(enabled=False), dict(tenant_id=0), dict(daily_limit=0), dict(api_key=""), dict(folder_id=" ")]
+)
 def test_requires_all_settings(missing):
     with tenant_scope(9), pytest.raises(WebResearchRefusal):
         service(**missing).task_search_provider()
@@ -34,15 +36,16 @@ def test_workspace_and_malformed_response():
     with tenant_scope(8), pytest.raises(WebResearchRefusal):
         service().task_search_provider()
     with pytest.raises(WebResearchRefusal):
-        parse_results(payload('<!DOCTYPE yandexsearch><yandexsearch><response><results/></response></yandexsearch>'),1)
+        parse_results(payload("<!DOCTYPE yandexsearch><yandexsearch><response><results/></response></yandexsearch>"), 1)
     with pytest.raises(WebResearchRefusal):
-        parse_results(payload('<yandexsearch><response><error code="42"/></response></yandexsearch>'),1)
+        parse_results(payload('<yandexsearch><response><error code="42"/></response></yandexsearch>'), 1)
 
 
 @pytest.mark.asyncio
 async def test_durable_shared_limit_before_transport(monkeypatch):
     instance = service()
     calls = []
+
     async def charge(tid, account, *, cost, budget, require_create):
         if account == "yandex-search-v2":
             assert tid == 9 and cost == 1 and budget.daily_quota == 3
@@ -61,19 +64,21 @@ async def test_durable_shared_limit_before_transport(monkeypatch):
         return httpx.Response(200, stream=httpx.ByteStream(payload(xml)))
 
     client = httpx.AsyncClient
-    monkeypatch.setattr(httpx,"AsyncClient",lambda **kw:client(transport=httpx.MockTransport(send),**kw))
-    monkeypatch.setattr(instance,"_authorize_and_consume_durable",charge)
-    def resolver(host,port):
-        return [(socket.AF_INET,socket.SOCK_STREAM,6,"",("93.184.216.34",port))]
-    data = dict(query="Киров",fetch_top_n=0)
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(send), **kw))
+    monkeypatch.setattr(instance, "_authorize_and_consume_durable", charge)
+
+    def resolver(host, port):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
+    data = dict(query="Киров", fetch_top_n=0)
     with tenant_scope(9):
-        assert instance.task_search_provider()=="yandex_search_api"
+        assert instance.task_search_provider() == "yandex_search_api"
         with pytest.raises(WebResearchRefusal):
-            await instance.research(data,resolver=resolver)
+            await instance.research(data, resolver=resolver)
         assert not calls
-        result = await instance.research(data,require_durable=True,resolver=resolver)
-        assert result.search_hits[0].title=="Город Киров" and not result.is_stub
+        result = await instance.research(data, require_durable=True, resolver=resolver)
+        assert result.search_hits[0].title == "Город Киров" and not result.is_stub
         with pytest.raises(WebResearchRefusal) as exc:
-            await instance.research(data,require_durable=True,resolver=resolver,account_key="another")
-        assert exc.value.code=="budget_exhausted"
-        assert calls==["quota","post"]
+            await instance.research(data, require_durable=True, resolver=resolver, account_key="another")
+        assert exc.value.code == "budget_exhausted"
+        assert calls == ["quota", "post"]

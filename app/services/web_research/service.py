@@ -35,9 +35,8 @@ from app.services.web_research.fetcher import (
     sanitize_and_extract_page,
     validate_public_url,
 )
-from app.services.web_research_bounds import DEFAULT_TIMEOUT_SECONDS
-
 from app.services.web_research.yandex import YandexRunner, YandexSettings
+from app.services.web_research_bounds import DEFAULT_TIMEOUT_SECONDS
 
 YandexSearchRunner = Callable[[str, int], Awaitable[list[dict[str, str]]]]
 
@@ -571,8 +570,11 @@ class WebResearchService:
                 raise WebResearchRefusal("permission_denied")
             # Fixed workspace bucket shared by chat, API and workers. A failed attempt still counts.
             await self._authorize_and_consume_durable(
-                durable_tenant, "yandex-search-v2", cost=1,
-                budget=WebResearchBudget(daily_quota=settings.daily_limit), require_create=False,
+                durable_tenant,
+                "yandex-search-v2",
+                cost=1,
+                budget=WebResearchBudget(daily_quota=settings.daily_limit),
+                require_create=False,
             )
 
         # The runner takes only query + bound. Credentials, provider errors and

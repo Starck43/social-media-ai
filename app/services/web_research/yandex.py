@@ -58,7 +58,10 @@ class YandexRunner:
             "groupSpec": {"groupMode": "GROUP_MODE_FLAT", "groupsOnPage": str(limit), "docsInGroup": "1"},
             "responseFormat": "FORMAT_XML",
         }
-        headers = {"Authorization": "Api-Key " + self.settings.api_key.get_secret_value().strip(), "Accept-Encoding": "identity"}
+        headers = {
+            "Authorization": "Api-Key " + self.settings.api_key.get_secret_value().strip(),
+            "Accept-Encoding": "identity",
+        }
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=8) as client:
             async with client.stream("POST", ENDPOINT, headers=headers, json=payload) as response:
                 if response.status_code == 429:

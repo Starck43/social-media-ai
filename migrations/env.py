@@ -131,6 +131,10 @@ def on_version_apply(
         "0179",
         "0180",
         "0181",
+        # Internal VK mutation fence; no catalog or permission changes.
+        "p22t105_vk_generation",
+        # Non-operational synthetic attempt and receipt tables only.
+        "p22t105_owner_attempt",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

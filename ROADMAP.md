@@ -30,7 +30,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P2
 
-- [P22-T112](docs/tasks/p22-t112.md) Google Calendar, Yandex Calendar, and Slack connections UI/UX in Settings and Sources — **TODO** · unassigned · — · `P2` · `C3`
+- [P22-T112](docs/tasks/p22-t112.md) Google Calendar, Yandex Calendar, and Slack connections UI/UX in Settings and Sources — **IN_PROGRESS** · AI Studio · `feat/p22-t112-calendar-slack-ui` · `P2` · `C3`
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **TODO** · unassigned · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
 

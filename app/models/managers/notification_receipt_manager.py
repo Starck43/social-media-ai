@@ -32,7 +32,6 @@ class NotificationReceiptManager(BaseManager):
 
     def _visible(self, user_id):
         from app.models import Notification, Tenant, TenantUser, User
-        from app.models.notifications.notification import outcome_run_id
 
         now = datetime.now(timezone.utc)
         membership = (
@@ -78,6 +77,7 @@ class NotificationReceiptManager(BaseManager):
         of historical shared flags.
         """
         from app.models import Notification, Tenant, TenantUser, User
+        from app.models.notifications.notification import outcome_run_id
 
         tenant_id = current_tenant_id()
         if type(tenant_id) is not int or tenant_id <= 0:

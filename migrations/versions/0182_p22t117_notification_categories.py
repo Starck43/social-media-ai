@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.config import settings
 
-revision = "p22t117_notification_categories"
+revision = "0182"
 down_revision = "0181"
 branch_labels = None
 depends_on = None

@@ -581,3 +581,193 @@ async def test_two_window_reversal_holds_incomplete_extra_or_revoked_history(
     assert await _state(custody) == state
     assert await _native_history(custody) == history
     assert delivery.send.await_count == delivered
+
+
+async def _manual_stage(custody, workspace):
+    from app.services.digest.manual_subscriptions import admit_manual_due_subscription
+
+    with workspace.scope():
+        await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE)
+        return await admit_manual_due_subscription(custody.sid, expected_due=DUE, now=LATE)
+
+
+async def test_already_due_manual_and_scheduled_tick_share_one_delivery(custody, workspace, delivery):
+    from app.models.notifications.digest_subscription import DigestManualIntent
+    from app.services.digest.manual_subscriptions import admit_manual_due_subscription
+
+    with workspace.scope():
+        await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE)
+        staged = await _state(custody)
+        with pytest.raises(PermissionError, match="exact_due_required"):
+            await admit_manual_due_subscription(custody.sid, expected_due=DUE, now=BEFORE)
+        job_id, repeated = await asyncio.gather(
+            admit_manual_due_subscription(custody.sid, expected_due=DUE, now=LATE),
+            admit_manual_due_subscription(custody.sid, expected_due=DUE, now=LATE),
+        )
+        assert job_id == repeated
+        assert await _state(custody) == staged
+        with pytest.raises(PermissionError, match="requires_review"):
+            await admit_due_subscription(custody.sid, DUE, now=LATE)
+        blocked = await tick_tenant(custody.tenant, now=LATE, tz=ZONE, isolated_digest_subscription_id=custody.sid)
+        assert blocked == {"due": 1, "enqueued": 0, "failed": 1}
+        assert await _state(custody) == staged
+    async with async_session_maker() as db:
+        job = await db.get(Job, job_id)
+        intent = await db.get(DigestManualIntent, job_id)
+        assert job.initiated_by_user_id == intent.actor_id == intent.payer_user_id == workspace.user.id
+        assert job.agent_task_id is None and job.task_run_id is None and job.max_attempts == 1 and job.payload == {}
+        assert intent.due_at == DUE and intent.payer_consent_id > 0 and intent.payer_consent_version == 1
+        assert intent.payer_account_id == custody.account_id and intent.batch_id is None
+
+    result = (await _execute(job_id, clock=LATE))["result"]
+    assert result["status"] == "sent" and await _state(custody) == staged
+    delivery.send.assert_awaited_once()
+    delivery.summary.assert_not_awaited()
+    async with async_session_maker() as db:
+        batch = await db.get(DigestSubscriptionBatch, result["batch_id"])
+        manual_run = await db.get(DigestRun, batch.run_id)
+        checkpoint = manual_run.delivery_state
+        assert (batch.period_start, batch.period_end, batch.analysis_ids) == (
+            DUE.date(),
+            DUE.date(),
+            [custody.analysis_id],
+        )
+        assert manual_run.llm_cost is None and (await db.get(Job, job_id)).llm_cost is None
+
+    with workspace.scope():
+        assert await admit_manual_due_subscription(custody.sid, expected_due=DUE, now=LATE) == job_id
+        tick = await tick_tenant(custody.tenant, now=LATE, tz=ZONE, isolated_digest_subscription_id=custody.sid)
+        assert tick == {"due": 1, "enqueued": 1, "failed": 0}
+        admitted = (await _state(custody))["cursor"]
+        scheduled_id = admitted[-1]
+        assert admitted[1] == NEXT and scheduled_id not in (None, job_id)
+        with pytest.raises(PermissionError, match="exact_due_required"):
+            await admit_manual_due_subscription(custody.sid, expected_due=DUE, now=LATE)
+
+    assert (await _execute(scheduled_id, clock=LATE))["result"] == {"status": "sent", "batch_id": result["batch_id"]}
+    async with async_session_maker() as db:
+        scheduled_job = await db.get(Job, scheduled_id)
+        recurring = await db.get(DigestSubscriptionOccurrence, scheduled_id)
+        manual = await db.get(DigestManualIntent, job_id)
+        run = await db.get(DigestRun, manual_run.id)
+        assert scheduled_job.initiated_by_user_id is None and scheduled_job.agent_task_id is None
+        assert recurring.due_at == manual.due_at == DUE and recurring.batch_id == manual.batch_id == result["batch_id"]
+        assert run.delivery_state == checkpoint
+    delivery.send.assert_awaited_once()
+    delivery.summary.assert_not_awaited()
+    with workspace.scope(), pytest.raises(PermissionError, match="manual_history_requires_review"):
+        await move_digest_custody(custody.sid, expected_due=NEXT, now=LATE, reverse=True)
+
+
+async def test_existing_scheduled_admission_is_not_replaced_by_manual(custody, workspace, delivery):
+    from app.models.notifications.digest_subscription import DigestManualIntent
+    from app.services.digest.manual_subscriptions import admit_manual_due_subscription
+
+    with workspace.scope():
+        await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE)
+        assert (await tick_tenant(custody.tenant, now=LATE, tz=ZONE, isolated_digest_subscription_id=custody.sid))[
+            "enqueued"
+        ] == 1
+        scheduled = (await _state(custody))["cursor"][-1]
+        with pytest.raises(PermissionError, match="exact_due_required"):
+            await admit_manual_due_subscription(custody.sid, expected_due=DUE, now=LATE)
+    assert (await _execute(scheduled, clock=LATE))["result"]["status"] == "sent"
+    async with async_session_maker() as db:
+        assert await db.scalar(select(DigestManualIntent.job_id).filter_by(tenant_id=custody.tenant)) is None
+    delivery.send.assert_awaited_once()
+
+
+@pytest.mark.parametrize("revoked", ["actor", "payer"])
+async def test_queued_due_manual_stops_when_its_actor_or_payer_is_revoked(
+    custody, workspace, delivery, revoked, monkeypatch
+):
+    from app.services.digest import job_delivery
+    from app.services.digest.manual_subscriptions import admit_manual_due_subscription
+
+    job_id = await _manual_stage(custody, workspace)
+    staged = await _state(custody)
+    revoked_at_delivery = []
+    if revoked == "actor":
+        async with async_session_maker() as db, db.begin():
+            (await db.get(User, workspace.user.id)).is_active = False
+    else:
+        publish = job_delivery.publish_checkpoint
+
+        async def revoke_after_reservation(run_id, generation, alive):
+            async with async_session_maker() as db, db.begin():
+                (await db.get(PersonalBillingAccount, custody.account_id)).is_active = False
+            revoked_at_delivery.append(run_id)
+            return await publish(run_id, generation, alive)
+
+        monkeypatch.setattr(job_delivery, "publish_checkpoint", revoke_after_reservation)
+    await _execute(job_id, clock=LATE)
+    assert bool(revoked_at_delivery) is (revoked == "payer")
+    delivery.send.assert_not_awaited()
+    delivery.summary.assert_not_awaited()
+    with workspace.scope():
+        with pytest.raises(PermissionError):
+            await admit_manual_due_subscription(custody.sid, expected_due=DUE, now=LATE)
+        assert (await tick_tenant(custody.tenant, now=LATE, tz=ZONE, isolated_digest_subscription_id=custody.sid))[
+            "enqueued"
+        ] == 0
+    assert await _state(custody) == staged
+    async with async_session_maker() as db:
+        batch = await db.scalar(select(DigestSubscriptionBatch).filter_by(subscription_id=custody.sid))
+        if revoked == "actor":
+            assert batch is None
+        else:
+            assert batch is not None and batch.status != "sent"
+
+
+async def test_unknown_due_manual_is_not_replayed_or_adopted(custody, workspace, delivery):
+    from app.models.notifications.digest_subscription import DigestManualIntent
+    from app.services.digest.manual_subscriptions import admit_manual_due_subscription
+
+    delivery.send.return_value = {"outcome": "uncertain"}
+    job_id = await _manual_stage(custody, workspace)
+    staged = await _state(custody)
+    await _execute(job_id, clock=LATE)
+    with workspace.scope():
+        with pytest.raises(PermissionError):
+            await admit_manual_due_subscription(custody.sid, expected_due=DUE, now=LATE)
+        assert (await tick_tenant(custody.tenant, now=LATE, tz=ZONE, isolated_digest_subscription_id=custody.sid))[
+            "enqueued"
+        ] == 0
+    assert await _state(custody) == staged
+    async with async_session_maker() as db:
+        intent = await db.get(DigestManualIntent, job_id)
+        batch = await db.get(DigestSubscriptionBatch, intent.batch_id)
+        run = await db.get(DigestRun, batch.run_id)
+        assert batch.status == "failed" and run.delivery_state["targets"][0]["parts"][0]["status"] == "uncertain"
+        assert await db.scalar(select(DigestSubscriptionOccurrence.job_id).filter_by(tenant_id=custody.tenant)) is None
+    delivery.send.assert_awaited_once()
+    delivery.summary.assert_not_awaited()
+
+
+async def test_manual_intent_populated_downgrade_refuses_before_ddl(custody, workspace, delivery):
+    from importlib import import_module
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    from app.models.notifications.digest_subscription import DigestManualIntent
+
+    job_id = await _manual_stage(custody, workspace)
+    revision = import_module("migrations.versions.p22t98_manual_digest")
+
+    def refused(connection):
+        with Operations.context(MigrationContext.configure(connection)):
+            with pytest.raises(RuntimeError, match="Manual digest evidence requires separately reviewed retention"):
+                revision.downgrade()
+
+    async with async_session_maker() as db, db.begin():
+        connection = await db.connection()
+        await connection.run_sync(refused)
+        intent = await db.get(DigestManualIntent, job_id)
+        assert (intent.job_id, intent.actor_id, intent.due_at, intent.batch_id) == (
+            job_id,
+            workspace.user.id,
+            DUE,
+            None,
+        )
+    delivery.send.assert_not_awaited()

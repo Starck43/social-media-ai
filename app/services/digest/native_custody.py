@@ -281,6 +281,9 @@ async def move_digest_custody(subscription_id, *, expected_due, now, reverse=Fal
     async with async_session_maker() as db, db.begin():
         await _isolated(db)
         sub, alias, proof, zone, identity, binding = await _guarded_pair(db, tenant_id, subscription_id)
+        from app.services.digest.manual_subscriptions import has_retained_intent
+
+        _require(not await has_retained_intent(db, sub), "digest_custody_manual_history_requires_review")
         DigestOccurrence(sub.period, zone, expected_due)
         await _drained(db, sub)
         # Read one more candidate than the approved bound so extra history

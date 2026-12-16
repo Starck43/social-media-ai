@@ -101,3 +101,41 @@ class DigestSubscriptionOccurrence(Base):
     timezone_name: Mapped[str] = mapped_column(String(100))
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     batch_id: Mapped[int | None]
+
+
+class DigestManualIntent(Base):
+    """Private signed evidence for one explicit disposable subscription delivery."""
+
+    __tablename__ = "digest_manual_intents"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "subscription_id"],
+            [f"{S}.digest_subscriptions.tenant_id", f"{S}.digest_subscriptions.id"],
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("tenant_id", "subscription_id", name="uq_digest_manual_first_slot"),
+        CheckConstraint(
+            "actor_id > 0 AND actor_id = creator_id AND payer_user_id = actor_id "
+            "AND payer_consent_id > 0 AND payer_consent_version > 0 AND payer_account_id > 0",
+            name="ck_digest_manual_authority",
+        ),
+        {"schema": S},
+    )
+    # Correlation survives Job pruning; a numeric ID never authorizes a send.
+    job_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int]
+    subscription_id: Mapped[int]
+    task_id: Mapped[int]
+    creator_id: Mapped[int]
+    schedule_id: Mapped[int]
+    actor_id: Mapped[int]
+    payer_user_id: Mapped[int]
+    payer_consent_id: Mapped[int]
+    payer_consent_version: Mapped[int]
+    payer_account_id: Mapped[int]
+    epoch: Mapped[str] = mapped_column(String(32))
+    period: Mapped[str] = mapped_column(String(10))
+    timezone_name: Mapped[str] = mapped_column(String(100))
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    authorization: Mapped[str] = mapped_column(String(64))
+    batch_id: Mapped[int | None]

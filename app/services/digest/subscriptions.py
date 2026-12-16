@@ -196,13 +196,13 @@ async def _claim(session, *, lock=False):
     from app.services.digest.native_subscriptions import native_job
 
     claim = current_claim()
-    if (
-        claim is None
-        or claim.job_type != JOB_TYPE
-        or claim.tenant_id != _tenant()
-        or (claim.agent_task_id is None and not native_job(claim))
-    ):
+    if claim is None or claim.job_type != JOB_TYPE or claim.tenant_id != _tenant():
         raise PermissionError("subscription_claim_required")
+    if claim.agent_task_id is None and not native_job(claim):
+        from app.services.digest.manual_subscriptions import manual_job
+
+        if not manual_job(claim):
+            raise PermissionError("subscription_claim_required")
     from app.models.managers.job_manager import JobManager
 
     query = select(Job).where(Job.status == "running", *JobManager._claim_predicates(Job, claim))
@@ -223,6 +223,10 @@ def _subscription_query(job):
 
 async def _binding(session, job, *, lock):
     if job.agent_task_id is None:
+        if job.initiated_by_user_id is not None:
+            from app.services.digest import manual_subscriptions
+
+            return await manual_subscriptions.claimed_binding(session, job)
         from app.services.digest.native_subscriptions import claimed_binding
 
         return await claimed_binding(session, job, lock=lock)

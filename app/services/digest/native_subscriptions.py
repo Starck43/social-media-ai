@@ -10,7 +10,7 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models import AgentTask, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job, Tenant
 from app.models.managers.job_manager import JobManager
-from app.models.notifications.digest_subscription import DigestSubscriptionOccurrence
+from app.models.notifications.digest_subscription import DigestManualIntent, DigestSubscriptionOccurrence
 from app.services.digest import subscriptions
 from app.services.digest.checkpoints import load_checkpoint, reconstruct_html_parts
 from app.services.digest.delivery_outcomes import summarize_delivery
@@ -47,7 +47,7 @@ def _admissions(tenant_id):
 def receipt_key(receipt):
     if receipt is None:
         return None
-    return (
+    key = (
         receipt.tenant_id,
         receipt.job_id,
         receipt.subscription_id,
@@ -60,6 +60,9 @@ def receipt_key(receipt):
         receipt.due_at,
         receipt.batch_id,
     )
+    if isinstance(receipt, DigestManualIntent):
+        return (*key, receipt.actor_id, receipt.authorization)
+    return key
 
 
 def _receipt_occurrence(sub, receipt):
@@ -229,7 +232,7 @@ async def _check_predecessor(session, sub):
     await _settled_receipt(session, sub, previous, occurrence)
 
 
-async def _settled_receipt(session, sub, receipt, occurrence):
+async def _settled_receipt(session, sub, receipt, occurrence, *, initiator_id=None):
     """Verify the exact terminal native job and its bound batch."""
     batch = await bound_batch(session, sub, receipt, occurrence)
     job = await session.scalar(
@@ -239,7 +242,7 @@ async def _settled_receipt(session, sub, receipt, occurrence):
             status="done",
             job_type=subscriptions.JOB_TYPE,
             agent_task_id=None,
-            initiated_by_user_id=None,
+            initiated_by_user_id=initiator_id,
             task_run_id=None,
         )
     )
@@ -324,9 +327,18 @@ async def admit_due_subscription(
         if _isolated_tick:
             await _check_tick_custody(session, sub)
         await _authority(session, sub)
+        manual_batch_id = None
+        if settings.DB_SCHEMA == "t12_drill":
+            from app.services.digest import manual_subscriptions
+
+            manual = await manual_subscriptions.intent_for_slot(session, sub)
+            if manual is not None:
+                _require(_isolated_tick, "subscription_occurrence_requires_review")
+                manual_batch_id = await manual_subscriptions.settled_for_tick(session, sub, manual)
         async with subscriptions._principal(session, sub):
             _require(not sub.last_error, "subscription_occurrence_requires_review")
-            await _check_predecessor(session, sub)
+            if manual_batch_id is None:
+                await _check_predecessor(session, sub)
             occurrence = DigestOccurrence(sub.period, sub.native_timezone, sub.native_due_at)
             job = await JobManager().enqueue(subscriptions.JOB_TYPE, session=session, run_at=now)
             session.add(
@@ -341,6 +353,7 @@ async def admit_due_subscription(
                     period=sub.period,
                     timezone_name=sub.native_timezone,
                     due_at=occurrence.due_at,
+                    batch_id=manual_batch_id,
                 )
             )
             sub.native_due_at = occurrence.next_due

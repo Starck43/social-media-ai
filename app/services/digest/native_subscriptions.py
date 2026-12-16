@@ -138,6 +138,12 @@ async def claimed_binding(session, job, *, lock=False):
     receipt = await session.scalar(_admissions(job.tenant_id).filter_by(job_id=job.id))
     if receipt is None:
         return None
+    from app.services.digest import protected_handoff
+
+    protected = await protected_handoff.is_native_job(session, job.tenant_id, job.id)
+    if protected:
+        await protected_handoff.bind_native_worker(session, job.tenant_id, receipt.subscription_id)
+        job = await subscriptions._claim(session, lock=lock, _protected_fenced=True)
     query = (
         _rows(job.tenant_id)
         .where(DigestSubscription.id == receipt.subscription_id)
@@ -206,7 +212,7 @@ async def bound_batch(session, sub, receipt, occurrence):
     return batch
 
 
-async def _check_predecessor(session, sub):
+async def _check_predecessor(session, sub, *, protected_authority=None):
     if sub.native_last_job_id is None:
         existing = await session.scalar(
             select(DigestSubscriptionBatch.id).filter_by(tenant_id=sub.tenant_id, subscription_id=sub.id).limit(1)
@@ -226,7 +232,13 @@ async def _check_predecessor(session, sub):
     previous = await session.scalar(_admissions(sub.tenant_id).filter_by(job_id=sub.native_last_job_id))
     _require(previous is not None)
     occurrence = _occurrence(sub, previous)
-    await _settled_receipt(session, sub, previous, occurrence)
+    batch = await _settled_receipt(session, sub, previous, occurrence)
+    if protected_authority is not None:
+        from app.services.digest import native_custody
+
+        identity, target = protected_authority
+        await native_custody._verify_settled_recipient(session, sub, batch, target)
+        await native_custody._still_visible(session, sub, batch, identity)
 
 
 async def _settled_receipt(session, sub, receipt, occurrence):
@@ -323,30 +335,38 @@ async def admit_due_subscription(
             return None
         if _isolated_tick:
             await _check_tick_custody(session, sub)
+        from app.services.digest import protected_handoff
+
+        _require(not protected_handoff.native_bound(sub))
         await _authority(session, sub)
-        async with subscriptions._principal(session, sub):
-            _require(not sub.last_error, "subscription_occurrence_requires_review")
-            await _check_predecessor(session, sub)
-            occurrence = DigestOccurrence(sub.period, sub.native_timezone, sub.native_due_at)
-            job = await JobManager().enqueue(subscriptions.JOB_TYPE, session=session, run_at=now)
-            session.add(
-                DigestSubscriptionOccurrence(
-                    tenant_id=tenant_id,
-                    job_id=job.id,
-                    subscription_id=sub.id,
-                    task_id=sub.task_id,
-                    creator_id=sub.creator_id,
-                    schedule_id=sub.schedule_id,
-                    epoch=sub.native_epoch,
-                    period=sub.period,
-                    timezone_name=sub.native_timezone,
-                    due_at=occurrence.due_at,
-                )
+        return await _admit_locked(session, sub, now)
+
+
+async def _admit_locked(session, sub, now, *, protected_authority=None):
+    tenant_id = sub.tenant_id
+    async with subscriptions._principal(session, sub):
+        _require(not sub.last_error, "subscription_occurrence_requires_review")
+        await _check_predecessor(session, sub, protected_authority=protected_authority)
+        occurrence = DigestOccurrence(sub.period, sub.native_timezone, sub.native_due_at)
+        job = await JobManager().enqueue(subscriptions.JOB_TYPE, session=session, run_at=now)
+        session.add(
+            DigestSubscriptionOccurrence(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                subscription_id=sub.id,
+                task_id=sub.task_id,
+                creator_id=sub.creator_id,
+                schedule_id=sub.schedule_id,
+                epoch=sub.native_epoch,
+                period=sub.period,
+                timezone_name=sub.native_timezone,
+                due_at=occurrence.due_at,
             )
-            sub.native_due_at = occurrence.next_due
-            sub.native_last_job_id = job.id
-            await session.flush()
-            return job.id
+        )
+        sub.native_due_at = occurrence.next_due
+        sub.native_last_job_id = job.id
+        await session.flush()
+        return job.id
 
 
 async def tick_isolated_subscription(tenant_id: int, subscription_id: int, *, now: datetime) -> dict[str, int]:

@@ -135,6 +135,7 @@ def on_version_apply(
         "0179",
         "0180",
         "0181",
+        "0185",
         # Notification payload compatibility has no access catalog effects.
         "0183",
     }:

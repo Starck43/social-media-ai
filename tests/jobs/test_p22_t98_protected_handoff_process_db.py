@@ -7,6 +7,7 @@ import sys
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from traceback import extract_tb
 from types import SimpleNamespace
@@ -15,13 +16,16 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
 
 from app.channels import registry
 from app.core.config import settings
 from app.core.database import async_engine, async_session_maker
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, DigestSubscription, Job
-from app.services.digest import builder
+from app.models import AgentTask, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job
+from app.models.notifications.digest_subscription import DigestSubscriptionOccurrence
+from app.services.digest import builder, protected_handoff
+from app.services.planner.tasks import PlannerUnavailable
 from app.tasks.runner import tick_tenant
 from tests.jobs.test_p22_t55_digest_subscriptions_db import delivery as delivery
 from tests.jobs.test_p22_t55_digest_subscriptions_db import expire_owned_admission_audit as expire_owned_admission_audit
@@ -58,6 +62,39 @@ def _report(**values):
     print(PREFIX + json.dumps({"pid": os.getpid(), **values}), flush=True)
 
 
+class AdmissionTrace:
+    """Observe only typed exceptions in known runtime frames; never change a lock."""
+
+    def __init__(self):
+        self._prelock = protected_handoff.prelock_owner.__code__
+        self._tick = protected_handoff.tick_subscription.__code__
+        self._workspace_error = None
+        self.workspace_acquired = False
+        self.transient_workspace_busy = False
+        self.hold = None
+        self.sqlstate = None
+
+    def __call__(self, frame, event, arg):
+        code = frame.f_code
+        if code not in (self._prelock, self._tick):
+            return None
+        if code is self._prelock and event == "line" and frame.f_locals.get("workspace") is not None:
+            self.workspace_acquired = True
+        if event == "exception":
+            _, exc, _ = arg
+            if isinstance(exc, DBAPIError) and getattr(exc.orig, "sqlstate", None) == "55P03":
+                # The User lock completed, but the Tenant FOR UPDATE NOWAIT did not.
+                if code is self._prelock and "user" in frame.f_locals and "workspace" not in frame.f_locals:
+                    self._workspace_error = exc
+                elif code is self._tick:
+                    self.transient_workspace_busy = exc is self._workspace_error
+                    self.hold = "workspace_nowait" if self.transient_workspace_busy else "other_nowait"
+                    self.sqlstate = "55P03"
+            elif code is self._tick and isinstance(exc, (PermissionError, PlannerUnavailable)):
+                self.hold = "guard_rejected"
+        return self
+
+
 async def _child(kind, tenant, object_id, due):
     await _check_socket()
     with tenant_scope(tenant):
@@ -83,19 +120,44 @@ async def _child(kind, tenant, object_id, due):
         _report(kind="armed", observed=due.isoformat())
         assert sys.stdin.buffer.readline() == RELEASE
 
-        if kind == "legacy":
-            result = await AgentTask.objects._admit_task_run(
-                object_id,
-                now=due,
-                scheduled=True,
-                expected_next_run_at=due,
-                timezone_name=ZONE,
-                _scheduled_digest=True,
-            )
-            _report(kind=kind, enqueued=int(result is not None and result.get("job") is not None))
-        else:
-            result = await tick_tenant(tenant, now=due, tz=ZONE, protected_digest_subscription_id=object_id)
-            _report(kind=kind, enqueued=result["enqueued"])
+        trace = AdmissionTrace()
+        previous_trace = sys.gettrace()
+        assert previous_trace is None, "isolated child must not stack admission tracers"
+        sys.settrace(trace)
+        try:
+            if kind == "legacy":
+                result = await AgentTask.objects._admit_task_run(
+                    object_id,
+                    now=due,
+                    scheduled=True,
+                    expected_next_run_at=due,
+                    timezone_name=ZONE,
+                    _scheduled_digest=True,
+                )
+                _report(
+                    kind=kind,
+                    enqueued=int(result is not None and result.get("job") is not None),
+                    workspace_acquired=trace.workspace_acquired,
+                )
+            else:
+                flags_match = (
+                    settings.DIGEST_PROTECTED_HANDOFF_ENABLED
+                    and settings.DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED
+                    and settings.PERSONAL_BILLING_ENABLED
+                    and not settings.USER_SERVICE_PLANS_ENABLED
+                )
+                result = await tick_tenant(tenant, now=due, tz=ZONE, protected_digest_subscription_id=object_id)
+                _report(
+                    kind=kind,
+                    due=result["due"],
+                    failed=result["failed"],
+                    enqueued=result["enqueued"],
+                    hold=trace.hold,
+                    sqlstate=trace.sqlstate,
+                    flags_match=flags_match,
+                )
+        finally:
+            sys.settrace(previous_trace)
 
 
 @dataclass
@@ -242,6 +304,45 @@ async def _digest_jobs(tenant):
         return [(row.id, row.agent_task_id, row.status) for row in rows]
 
 
+async def _unconsumed_first_window(case):
+    """Fresh read of exact protected state with no queued or persisted digest effect."""
+    async with async_session_maker() as db:
+        sub = await db.scalar(select(DigestSubscription).filter_by(tenant_id=case.tenant, id=case.sid))
+        alias = await db.scalar(select(AgentTask).filter_by(tenant_id=case.tenant, id=case.schedule_id))
+        assert sub is not None and alias is not None
+        assert sub.is_active and sub.native_due_at == case.due and sub.native_last_job_id is None
+        assert sub.last_sent_at is None and sub.last_analysis_id is None and sub.last_error is None
+        assert sub.native_epoch and sub.protected_handoff["mode"] == "native"
+        assert sub.schedule_id == alias.id and alias.is_active is False and alias.next_run_at is None
+        for query in (
+            select(Job.id).filter_by(tenant_id=case.tenant, job_type="digest.subscription"),
+            select(DigestSubscriptionOccurrence.job_id).filter_by(tenant_id=case.tenant, subscription_id=case.sid),
+            select(DigestSubscriptionBatch.id).filter_by(tenant_id=case.tenant, subscription_id=case.sid),
+            select(DigestRun.id).filter_by(tenant_id=case.tenant),
+        ):
+            assert await db.scalar(query.limit(1)) is None
+        approval = sha256(json.dumps([sub.native_epoch, sub.protected_handoff], sort_keys=True).encode()).digest()
+        return (
+            sub.tenant_id,
+            sub.id,
+            sub.task_id,
+            sub.creator_id,
+            sub.schedule_id,
+            sub.native_due_at,
+            sub.native_timezone,
+            approval,
+        )
+
+
+def _workspace_busy(row):
+    return (
+        row.get("flags_match") is True
+        and (row.get("due"), row.get("failed"), row.get("enqueued")) == (0, 1, 0)
+        and row.get("hold") == "workspace_nowait"
+        and row.get("sqlstate") == "55P03"
+    )
+
+
 async def test_process_restart_has_one_confirmed_writer_against_a_stale_legacy_producer(protected, workspace):
     await _check_socket()
     # The explicit workspace fixture generates this single ephemeral key before
@@ -251,7 +352,11 @@ async def test_process_restart_has_one_confirmed_writer_against_a_stale_legacy_p
     if not fixture_pii_key or "," in fixture_pii_key:
         raise RuntimeError("one synthetic workspace encryption key is required")
     first, second = protected.due, protected.due + timedelta(days=1)
+    first_path = "immediate_winner"
+    legacy_workspace_lock = None
     for instant in (first, second):
+        retry_after_drain = False
+        first_window = None
         async with AsyncExitStack() as stack:
             old = None
             if instant == first:
@@ -260,6 +365,7 @@ async def test_process_restart_has_one_confirmed_writer_against_a_stale_legacy_p
                 )
                 assert (await _armed(old))["observed"] == first.isoformat()
                 await _stage(protected, workspace)
+                first_window = await _unconsumed_first_window(protected)
             a = await stack.enter_async_context(
                 _spawn("native", protected.tenant, protected.sid, instant, fixture_pii_key=fixture_pii_key)
             )
@@ -276,7 +382,33 @@ async def test_process_restart_has_one_confirmed_writer_against_a_stale_legacy_p
             results = _require_reports(outcomes, expected)
             if old is not None:
                 assert results[0]["enqueued"] == 0, outcomes
-            assert sorted(row["enqueued"] for row in results[-2:]) == [0, 1], outcomes
+                legacy_workspace_lock = results[0]["workspace_acquired"]
+            candidates = results[-2:]
+            assert all(row["flags_match"] for row in candidates), outcomes
+            if old is not None and all(_workspace_busy(row) for row in candidates):
+                # Every outcome returned only after the child exited cleanly.
+                retry_after_drain = True
+            else:
+                assert sorted(row["enqueued"] for row in candidates) == [0, 1], outcomes
+
+        if retry_after_drain:
+            first_path = "both_workspace_nowait_then_one_retry"
+            # Distinguish legitimate contention from a dropped occurrence or
+            # changed approval before one fresh, same-slot scheduler attempt.
+            unchanged_window = await _unconsumed_first_window(protected) == first_window
+            assert unchanged_window, "first protected window changed while both contenders held"
+            async with _spawn(
+                "native", protected.tenant, protected.sid, instant, fixture_pii_key=fixture_pii_key
+            ) as retry:
+                assert (await _armed(retry))["observed"] == instant.isoformat()
+                await _release([retry])
+                retried = [await _completed(retry)]
+                winner = _require_reports(retried, ["native"])[0]
+                assert winner["flags_match"] and (winner["due"], winner["failed"], winner["enqueued"]) == (
+                    1,
+                    0,
+                    1,
+                ), retried
 
         jobs = await _digest_jobs(protected.tenant)
         assert [row[1:] for row in jobs] == (
@@ -299,6 +431,7 @@ async def test_process_restart_has_one_confirmed_writer_against_a_stale_legacy_p
         assert sub.native_due_at == second + timedelta(days=1)
         assert sub.native_last_job_id == history[-1][0][0]
         assert alias.is_active is False and alias.next_run_at is None
+    print(f"T98 process witness: {first_path}; stale legacy workspace lock observed={legacy_workspace_lock}")
 
 
 async def _entry(args):

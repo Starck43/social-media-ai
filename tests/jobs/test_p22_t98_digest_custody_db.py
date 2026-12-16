@@ -16,6 +16,7 @@ from app.models.notifications.digest_subscription import DigestSubscriptionOccur
 from app.models.planner import TaskRun
 from app.services.digest.native_custody import move_digest_custody
 from app.services.digest.native_subscriptions import admit_due_subscription
+from app.tasks.runner import tick_tenant
 from scripts.rehearse_task_fence import _check_target
 from tests.jobs.test_p22_t55_digest_subscriptions_db import delivery as delivery
 from tests.jobs.test_p22_t55_digest_subscriptions_db import expire_owned_admission_audit as expire_owned_admission_audit
@@ -268,4 +269,93 @@ async def test_foreign_claim_revoked_payer_and_changed_alias_hold_unchanged(cust
         with pytest.raises(PermissionError, match="payer_denied"):
             await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE, reverse=True)
     assert await _state(custody) == staged
+    delivery.send.assert_not_awaited()
+
+
+async def test_explicit_tenant_tick_delivers_two_only_at_committed_due_instants(
+    custody, workspace, delivery, monkeypatch
+):
+    original = await _state(custody)
+
+    async def tick(clock, subscription_id=custody.sid):
+        return await tick_tenant(custody.tenant, now=clock, tz=ZONE, isolated_digest_subscription_id=subscription_id)
+
+    with workspace.scope():
+        assert await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE) == DUE
+        assert await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE, reverse=True) == DUE
+        assert await _state(custody) == original
+        assert await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE) == DUE
+
+        staged = await _state(custody)
+        assert (await tick_tenant(custody.tenant, now=LATE, tz=ZONE))["enqueued"] == 0
+        assert (await tick(BEFORE))["enqueued"] == 0
+        monkeypatch.setattr(settings, "DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED", False)
+        assert (await tick(LATE))["enqueued"] == 0
+        monkeypatch.setattr(settings, "DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED", True)
+        assert await _state(custody) == staged
+        assert (await tick(LATE, custody.sid + 100000))["enqueued"] == 0
+        with workspace.scope(1):
+            unrelated = await tick_tenant(
+                workspace.tenants[1].id, now=LATE, tz=ZONE, isolated_digest_subscription_id=custody.sid
+            )
+        assert unrelated == {"due": 0, "enqueued": 0, "failed": 0}
+        assert await _state(custody) == staged
+
+        first, competing = await asyncio.gather(tick(LATE), tick(LATE))
+        assert sorted(item["enqueued"] for item in (first, competing)) == [0, 1]
+        after_first = await _state(custody)
+        first_id = after_first["cursor"][-1]
+        assert first_id is not None and after_first["cursor"][1] == NEXT
+        assert (await tick(LATE))["enqueued"] == 0
+        held = await tick(NEXT)
+        assert held == {"due": 1, "enqueued": 0, "failed": 1}
+        assert await _state(custody) == after_first
+
+    delivery.send.assert_not_awaited()
+    result1 = (await _execute(first_id, clock=LATE))["result"]
+    assert result1["status"] == "sent"
+    first_receipt = await _frozen_delivery(custody)
+    assert first_receipt[0][3] == DUE and first_receipt[1][-1] == [custody.analysis_id]
+    delivery.send.assert_awaited_once()
+
+    with workspace.scope():
+        assert await _legacy_tick(custody, NEXT) is None
+        second = await tick(NEXT)
+        assert second == {"due": 1, "enqueued": 1, "failed": 0}
+        after_second = await _state(custody)
+        second_id = after_second["cursor"][-1]
+        next_unconsumed = NEXT + timedelta(days=1)
+        assert second_id not in (None, first_id)
+        assert after_second["alias"] == (False, None) and after_second["cursor"][1] == next_unconsumed
+        assert (await tick(NEXT))["enqueued"] == 0
+
+    result2 = (await _execute(second_id, clock=NEXT))["result"]
+    assert result2["status"] == "sent" and result2["batch_id"] != result1["batch_id"]
+    async with async_session_maker() as db:
+        first_slot = await db.get(DigestSubscriptionOccurrence, first_id)
+        second_slot = await db.get(DigestSubscriptionOccurrence, second_id)
+        first_batch = await db.get(DigestSubscriptionBatch, first_slot.batch_id)
+        first_run = await db.get(DigestRun, first_batch.run_id)
+        second_batch = await db.get(DigestSubscriptionBatch, second_slot.batch_id)
+        assert native_receipt(first_slot) == first_receipt[0]
+        assert first_run.delivery_state == first_receipt[2][-1]
+        assert (second_slot.due_at, second_batch.analysis_ids) == (NEXT, [custody.later_id])
+        assert (await db.get(Job, second_id)).agent_task_id is None
+    assert delivery.send.await_count == 2
+    delivery.summary.assert_not_awaited()
+    with workspace.scope():
+        with pytest.raises(PermissionError, match="missing_native_receipt"):
+            await move_digest_custody(custody.sid, expected_due=next_unconsumed, now=NEXT, reverse=True)
+        assert await _state(custody) == after_second
+
+
+async def test_explicit_tenant_tick_holds_a_staged_cursor_after_payer_revocation(custody, workspace, delivery):
+    with workspace.scope():
+        await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE)
+        before = await _state(custody)
+        async with async_session_maker() as db, db.begin():
+            (await db.get(PersonalBillingAccount, custody.account_id)).is_active = False
+        stats = await tick_tenant(custody.tenant, now=LATE, tz=ZONE, isolated_digest_subscription_id=custody.sid)
+        assert stats == {"due": 1, "enqueued": 0, "failed": 1}
+        assert await _state(custody) == before
     delivery.send.assert_not_awaited()

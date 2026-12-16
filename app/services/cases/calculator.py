@@ -16,7 +16,8 @@ Key invariants:
 
 from __future__ import annotations
 
-from decimal import ROUND_HALF_EVEN, Decimal
+from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+from fractions import Fraction
 from typing import Any
 
 MISSING_PRICE = "MISSING_PRICE"
@@ -137,6 +138,88 @@ def calculate_row_total_rub_no_vat(
     if qty_dec is None or qty_dec <= Decimal("0"):
         raise CalculationInputError("requested_qty must be positive.")
     return quantize_money(unit_dec * qty_dec)
+
+
+PACK_COMPARISON_FORMULA = "cases.whole_pack.v1"
+
+
+def compare_whole_pack_quote(
+    *,
+    requested_units: int,
+    units_per_pack: int,
+    pack_price: Decimal | int | str | None,
+    currency: str,
+    fx_to_rub: Decimal | int | str | None = None,
+    vat_mode: str,
+    vat_rate_percent: Decimal | int | str | None = None,
+) -> dict[str, str | int | None]:
+    """Compare discrete goods without assuming fractional packs are available.
+
+    No inferred FX or VAT; total quoted-basis cost excludes unquoted charges.
+    Each displayed value rounds once from an exact rational amount.
+    """
+    for name, value in (("requested_units", requested_units), ("units_per_pack", units_per_pack)):
+        if type(value) is not int or not 0 < value <= 1_000_000:
+            raise CalculationInputError(f"{name} must be a positive whole quantity.")
+    if currency not in DEFAULT_FX_RATES_TO_RUB:
+        raise CalculationInputError("Unsupported currency code.")
+    if vat_mode not in (VAT_MODE_WITH_VAT, VAT_MODE_WITHOUT_VAT):
+        raise CalculationInputError("Unsupported VAT mode.")
+
+    fx = Decimal("1") if currency == "RUB" and fx_to_rub is None else _bounded_decimal(fx_to_rub, "FX", 1_000_000)
+    if fx <= 0 or (currency == "RUB" and fx != 1):
+        raise CalculationInputError("FX must be positive and equal to 1 for RUB.")
+    if vat_mode == VAT_MODE_WITH_VAT:
+        vat = _bounded_decimal(vat_rate_percent, "VAT", 100)
+    else:
+        if vat_rate_percent is not None:
+            raise CalculationInputError("VAT rate is only accepted for a VAT-inclusive quote.")
+        vat = None
+    price = None if pack_price is None else _bounded_decimal(pack_price, "pack_price", 1_000_000_000_000)
+    packs = (requested_units + units_per_pack - 1) // units_per_pack
+    gross_pack = None if price is None else Fraction(price) * Fraction(fx)
+    amount = None if gross_pack is None else gross_pack * 100 / (100 + Fraction(vat or 0))
+    return {
+        "units_per_pack": units_per_pack,
+        "packs_to_buy": packs,
+        "units_to_buy": packs * units_per_pack,
+        "pack_price": None if price is None else _decimal_text(price),
+        "currency": currency,
+        "fx_to_rub": _decimal_text(fx),
+        "vat_mode": vat_mode,
+        "vat_rate_percent": None if vat is None else _decimal_text(vat),
+        "unit_price_rub_no_vat": None if amount is None else _cent_text(amount / units_per_pack),
+        "normalized_total_rub_no_vat": (
+            None if amount is None else _cent_text(amount * requested_units / units_per_pack)
+        ),
+        "whole_pack_total_rub_no_vat": None if amount is None else _cent_text(amount * packs),
+        "whole_pack_total_rub_quoted_basis": None if gross_pack is None else _cent_text(gross_pack * packs),
+    }
+
+
+def _bounded_decimal(value: Decimal | int | str | None, name: str, max_value: int) -> Decimal:
+    try:
+        if type(value) is bool or (isinstance(value, str) and len(value) > 32):
+            raise CalculationInputError(f"Invalid {name}.")
+        dec = to_exact_decimal(value)
+        if dec is not None and dec.is_finite() and 0 <= dec <= max_value and -8 <= dec.as_tuple().exponent <= 12:
+            return dec
+    except InvalidOperation as exc:
+        raise CalculationInputError(f"Invalid {name}.") from exc
+    raise CalculationInputError(f"Invalid {name}.")
+
+
+def _decimal_text(value: Decimal) -> str:
+    if not value:
+        return "0"
+    fixed = format(value, "f")
+    return fixed.rstrip("0").rstrip(".") if "." in fixed else fixed
+
+
+def _cent_text(amount: Fraction) -> str:
+    # Fraction.__round__ is exact half-even on the integer cent.
+    whole, cents = divmod(round(amount * 100), 100)
+    return f"{whole}.{cents:02d}"
 
 
 def build_comparison_row(

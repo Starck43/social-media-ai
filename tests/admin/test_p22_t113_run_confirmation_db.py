@@ -50,6 +50,7 @@ async def _confirmation(workspace, task_id):
         return Response()
 
     view = WorkTaskOpsAdmin()
+    view._admin_ref = SimpleNamespace(base_url="/admin")
     view.templates = SimpleNamespace(TemplateResponse=capture)
     with workspace.scope():
         await view.run_confirm(Request(dict(scope, method="GET", query_string=urlencode({"pks": task_id}).encode())))

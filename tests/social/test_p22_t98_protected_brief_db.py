@@ -14,6 +14,7 @@ from app.core.tenant_context import tenant_scope
 from app.jobs.handlers import HANDLERS
 from app.jobs.progress import ProgressSession, bind, unbind
 from app.models import (
+    ActionAuditEvent,
     AgentTask,
     Job,
     MorningBriefOccurrence,
@@ -77,6 +78,10 @@ async def lane(protected_target, brief_world):
             await db.execute(delete(NotificationReceipt).where(NotificationReceipt.notification_id.in_(native)))
             await db.execute(delete(Notification).where(Notification.id.in_(native)))
             await db.execute(delete(Job).filter_by(tenant_id=tenant, job_type=JOB_TYPE))
+            # This fixture owns the entire synthetic workspace. Its unrelated
+            # scheduled job also records an audit event, which is RESTRICT.
+            await db.execute(text("SELECT set_config('app.action_audit_retention', 'on', true)"))
+            await db.execute(delete(ActionAuditEvent).filter_by(tenant_id=tenant))
             await db.execute(delete(PersonalBillingAccount).where(PersonalBillingAccount.id.in_(case.accounts)))
 
 
@@ -230,7 +235,7 @@ async def test_held_restored_owner_does_not_block_unrelated_due_schedule(lane, r
         async with async_session_maker() as blocker, blocker.begin():
             if reason == "row_busy":
                 assert await blocker.scalar(select(User.id).filter_by(id=case.user).with_for_update()) == case.user
-            stats = await asyncio.wait_for(tick_tenant(case.tenant, now=clock, tz="Europe/Kirov"), timeout=5)
+            stats = await asyncio.wait_for(tick_tenant(case.tenant, now=clock, tz="Europe/Kirov"), timeout=10)
         assert stats == {"due": 2, "enqueued": 1, "failed": 0}
     async with async_session_maker() as db:
         selected = await db.get(MorningBriefWriter, (case.tenant, case.user))

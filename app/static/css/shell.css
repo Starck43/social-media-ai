@@ -526,17 +526,11 @@ dialog.shell-right-panel {
 	width: min(420px, 100vw);
 }
 
-.shell-notification-dock {
-	position: fixed;
-	right: max(20px, env(safe-area-inset-right));
-	bottom: calc(20px + env(safe-area-inset-bottom));
-	z-index: 35;
-}
+.shell-notification-dock { display: flex; }
 
-/* Keep the agent launcher beside, never underneath, the notification bell. */
 .chat-dock-launcher {
 	position: fixed;
-	right: calc(max(20px, env(safe-area-inset-right)) + 56px);
+	right: max(20px, env(safe-area-inset-right));
 	bottom: calc(20px + env(safe-area-inset-bottom));
 	z-index: 30;
 }
@@ -547,10 +541,7 @@ dialog.shell-right-panel {
 
 .shell-icon-button.shell-bell {
 	position: relative;
-	border-radius: 999px;
-	background: var(--color-surface);
-	border: 1px solid var(--color-border);
-	box-shadow: 0 4px 16px #0002;
+	color: var(--color-text-secondary);
 }
 
 .shell-bell-count {
@@ -740,11 +731,14 @@ body[data-shell-section="chat"] .chat-window {
 	overflow-y: auto;
 }
 
-.shell-attention-preferences {
-	max-height: 40dvh;
-	overflow-y: auto;
-	flex-shrink: 0;
+.shell-attention-item {
+    padding: .85rem .25rem;
+    border-top: 1px solid var(--color-border);
 }
+.ui-notification-panel .ui-pill-btn { min-height: 32px; }
+.ui-notification-panel .ui-notification-list { min-height: 80px; }
+.ui-notification-overlay[open] { margin: 0; width: 100%; height: 100%; max-width: none; max-height: none; }
+.ui-notification-overlay::backdrop { background: transparent; }
 
 /* The same selector component is used in pages and lazy invitation dialogs. */
 .shell-popover[data-popover-select] { min-width: 0; }
@@ -1095,4 +1089,10 @@ dialog.shell-drawer {
 
 .shell-account-entry-text .shell-account-role {
     margin-left: 0;
+}
+
+.ui-notification-panel, .shell-attention-popup {
+    background: var(--color-surface);
+    color: var(--color-text);
+    box-shadow: 0 12px 40px rgb(0 0 0 / .18);
 }

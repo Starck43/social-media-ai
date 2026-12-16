@@ -447,13 +447,39 @@
 const AttentionPreferences = {
     defaults() { return { version: 1, connections: true, tasks: true, popup: false, quiet: false, start: '22:00', end: '08:00' }; },
     key(userId) { return Number.isSafeInteger(userId) && userId > 0 ? 'app:attention:display:v1:user:' + userId : null; },
-    normalize(value) {
-        const defaults = this.defaults();
-        if (!value || value.version !== 1) return defaults;
-        for (const key of ['connections', 'tasks', 'popup', 'quiet']) if (typeof value[key] !== 'boolean') return defaults;
-        for (const key of ['start', 'end']) if (typeof value[key] !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value[key])) return defaults;
-        if (value.quiet && value.start === value.end) return defaults;
-        return Object.fromEntries(Object.keys(defaults).map(key => [key, value[key]]));
+    categories: {
+        results: 'Задачи и результаты', errors: 'Ошибки', connections: 'Подключения',
+        reminders: 'Напоминания', approvals: 'Согласования', digests: 'Дайджесты и сводки',
+        delivery: 'Проблемы доставки', limits: 'Лимиты и тариф'
+    },
+    valid(value) {
+        if (!value || ![1, 2].includes(value.version) || Object.keys(value).length !== 7) return false;
+        if (value.version === 1 && typeof value.connections !== 'boolean') return false;
+        if (value.version === 2) {
+            const modes = value.categories;
+            if (!modes || Object.keys(modes).length !== Object.keys(this.categories).length ||
+                !Object.keys(this.categories).every(key => ['off', 'center', 'popup'].includes(modes[key]))) return false;
+        }
+        for (const key of ['tasks', 'popup', 'quiet']) if (typeof value[key] !== 'boolean') return false;
+        for (const key of ['start', 'end']) if (typeof value[key] !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value[key])) return false;
+        return !value.quiet || value.start !== value.end;
+    },
+    upgrade(value) {
+        if (value.version === 2) return { ...value, categories: { ...value.categories } };
+        const { connections, ...rest } = value;
+        return { ...rest, version: 2, categories: {
+            results: 'center', errors: 'popup', connections: connections ? 'popup' : 'off',
+            reminders: 'popup', approvals: 'popup', digests: 'center',
+            delivery: value.tasks ? 'popup' : 'off', limits: 'popup'
+        } };
+    },
+    category(item) {
+        if (item.kind === 'connection') return 'connections';
+        if (item.kind === 'delivery' || item.kind === 'task') return 'delivery';
+        return Object.hasOwn(this.categories, item.category) ? item.category : 'results';
+    },
+    mode(item, preferences) {
+        return (preferences.categories || this.upgrade(preferences).categories)[this.category(item)];
     },
     readLocal(userId) {
         return this.readStoredLocal(userId) || this.defaults();
@@ -462,15 +488,13 @@ const AttentionPreferences = {
         try {
             const key = this.key(userId), raw = key ? localStorage.getItem(key) : null;
             if (!raw) return null;
-            const value = JSON.parse(raw), normalized = this.normalize(value);
-            return JSON.stringify(normalized) === JSON.stringify(value) ? normalized : null;
+            const value = JSON.parse(raw);
+            return this.valid(value) ? value : null;
         }
         catch (_) { return null; }
     },
     visible(item, preferences) {
-        // Persisted messages cannot be suppressed until mandatory notice kinds have a contract.
-        return item.kind === 'notification' || (item.kind === 'connection' && preferences.connections) ||
-            ((item.kind === 'task' || item.kind === 'delivery') && preferences.tasks);
+        return this.mode(item, preferences) !== 'off';
     },
     quietNow(preferences, now = new Date()) {
         if (!preferences.quiet) return false;
@@ -483,19 +507,30 @@ const AttentionPreferences = {
 function notificationPreferences(userId, csrf) {
     return {
         value: AttentionPreferences.defaults(), serverValue: null, message: '', loading: true, saving: false, requestId: 0,
+        categories: AttentionPreferences.categories, hasLocal: !!AttentionPreferences.readStoredLocal(userId),
         init() {
             this.load();
-            const refresh = () => { if (!document.hidden) this.load(false); };
-            const poll = window.setInterval(refresh, 30000);
-            document.addEventListener('visibilitychange', refresh);
+            const sync = event => {
+                if (event.detail.userId !== userId || this.loading || this.saving ||
+                    JSON.stringify(this.serverValue) !== JSON.stringify(this.value)) return;
+                this.setValue(event.detail.value);
+            };
+            window.addEventListener('app:attention-sync', sync);
             window.addEventListener('pagehide', () => {
-                window.clearInterval(poll);
-                document.removeEventListener('visibilitychange', refresh);
+                window.removeEventListener('app:attention-sync', sync);
                 this.requestId++;
             }, { once: true });
         },
+        setValue(value) {
+            this.value = AttentionPreferences.upgrade(value);
+            this.serverValue = AttentionPreferences.upgrade(value);
+        },
         validValue(value) {
-            return !!AttentionPreferences.key(userId) && JSON.stringify(AttentionPreferences.normalize(value)) === JSON.stringify(value);
+            return !!AttentionPreferences.key(userId) && AttentionPreferences.valid(value);
+        },
+        mode(key) { return this.value.categories?.[key] || 'off'; },
+        toggle(key, popup, checked) {
+            this.value.categories[key] = popup ? (checked ? 'popup' : 'center') : (checked ? 'center' : 'off');
         },
         async post(path, value) {
             const body = { _csrf: csrf };
@@ -523,8 +558,7 @@ function notificationPreferences(userId, csrf) {
                 if (requestId !== this.requestId) return;
                 if (data.user_id !== userId || !this.validValue(data.preferences)) throw new Error('identity');
                 if (!force && this.serverValue !== null && JSON.stringify(this.serverValue) !== JSON.stringify(this.value)) return;
-                this.value = { ...data.preferences };
-                this.serverValue = { ...data.preferences };
+                this.setValue(data.preferences);
                 this.message = '';
                 window.dispatchEvent(new CustomEvent('app:attention-preferences', { detail: { userId, value: this.value } }));
             } catch (_) {
@@ -544,8 +578,7 @@ function notificationPreferences(userId, csrf) {
             try {
                 const value = await this.post('', this.value);
                 if (requestId !== this.requestId) return;
-                this.value = { ...value };
-                this.serverValue = { ...value };
+                this.setValue(value);
                 window.dispatchEvent(new CustomEvent('app:attention-preferences', { detail: { userId, value } }));
                 this.message = 'Настройки сохранены для вашего аккаунта.';
             } catch (_) { if (requestId === this.requestId) this.message = 'Не удалось сохранить настройки.'; }
@@ -558,8 +591,7 @@ function notificationPreferences(userId, csrf) {
             try {
                 const value = await this.post('/reset', null);
                 if (requestId !== this.requestId) return;
-                this.value = { ...value };
-                this.serverValue = { ...value };
+                this.setValue(value);
                 window.dispatchEvent(new CustomEvent('app:attention-preferences', { detail: { userId, value } }));
                 this.message = 'Настройки восстановлены.';
             } catch (_) { if (requestId === this.requestId) this.message = 'Не удалось восстановить настройки.'; }
@@ -569,7 +601,7 @@ function notificationPreferences(userId, csrf) {
             if (this.loading || this.saving) return;
             const local = AttentionPreferences.readStoredLocal(userId);
             if (!local) { this.message = 'В этом браузере нет сохранённых настроек для импорта.'; return; }
-            this.value = local;
+            this.value = AttentionPreferences.upgrade(local);
             await this.save();
         }
     };
@@ -579,20 +611,28 @@ function notificationsBell(csrf, workspaceId, userId) {
     return {
         openModal: false, loading: false, items: [], error: '', pending: false,
         hasMore: false, complete: false, contextChanged: false, generation: 0,
-        preferences: AttentionPreferences.defaults(), preferencesOpen: false, popupVisible: false, popupKeys: new Set(), primed: false,
+        preferences: AttentionPreferences.defaults(), preferencesReady: false,
+        filter: 'all', expanded: new Set(), popupText: '', popupVisible: false, popupKeys: new Set(), primed: false,
         preferenceRequestId: 0,
         init() {
+            document.getElementById('source-connect-dialog')?.addEventListener('close', () => {
+                if (this.openModal) { this.load(); this.$refs.dialog?.focus(); }
+            });
             const preferencesChanged = event => {
-                if (event.type !== 'storage' && event.detail?.userId !== userId) return;
+                if (event.detail?.userId !== userId || !AttentionPreferences.valid(event.detail.value)) return;
                 this.preferenceRequestId++;
-                this.preferences = AttentionPreferences.normalize(event.detail.value);
+                this.preferences = AttentionPreferences.upgrade(event.detail.value);
+                this.preferencesReady = true;
                 this.popupVisible = false;
             };
             window.addEventListener('app:attention-preferences', preferencesChanged);
-            this.load();
-            this.loadPreferences();
-            const poll = window.setInterval(() => { if (!document.hidden) { this.load(); this.loadPreferences(); } }, 30000);
-            const foreground = () => { if (!document.hidden) this.loadPreferences(); };
+            const refresh = async () => {
+                if (!document.hidden) { await this.loadPreferences(); await this.load(); }
+            };
+            if (document.querySelector('[data-notification-editor]')) this.load();
+            else refresh();
+            const poll = window.setInterval(refresh, 30000);
+            const foreground = refresh;
             document.addEventListener('visibilitychange', foreground);
             const changed = () => this.reset('Контекст изменился. Перезагрузите страницу.');
             window.addEventListener('app:context-changed', changed);
@@ -619,12 +659,14 @@ function notificationsBell(csrf, workspaceId, userId) {
                 if (!response.ok || response.redirected) throw new Error('preferences');
                 const data = await response.json();
                 if (requestId !== this.preferenceRequestId || this.contextChanged || data.user_id !== userId) return;
-                if (JSON.stringify(AttentionPreferences.normalize(data.preferences)) !== JSON.stringify(data.preferences)) throw new Error('shape');
+                if (!AttentionPreferences.valid(data.preferences)) throw new Error('shape');
+                this.preferencesReady = true;
+                window.dispatchEvent(new CustomEvent('app:attention-sync', { detail: { userId, value: data.preferences } }));
                 const changed = JSON.stringify(this.preferences) !== JSON.stringify(data.preferences);
                 this.preferences = data.preferences;
                 if (changed) this.popupVisible = false;
             } catch (_) {
-                if (requestId === this.preferenceRequestId) this.popupVisible = false;
+                if (requestId === this.preferenceRequestId) { this.preferencesReady = false; this.popupVisible = false; }
             }
         },
         matches(data) { return data?.context?.workspace_id === workspaceId && data?.context?.user_id === userId; },
@@ -666,19 +708,64 @@ function notificationsBell(csrf, workspaceId, userId) {
             this.items = items.slice(0, 100); this.complete = data.complete;
         },
         visibleItems() { return this.items.filter(item => AttentionPreferences.visible(item, this.preferences)); },
-        filtered() { return !this.preferences.connections || !this.preferences.tasks; },
-        showDock() { return this.visibleItems().length > 0 || this.error || this.openModal; },
-        showPopup() { return this.popupVisible && !this.openModal && !this.error && this.preferences.popup && !AttentionPreferences.quietNow(this.preferences) && this.visibleItems().length > 0; },
+        filtered() { return Object.values(AttentionPreferences.upgrade(this.preferences).categories).includes('off'); },
+        needsAction(n) { return n.kind !== 'notification' || n.severity === 'action_required' ||
+            ['reminders', 'approvals', 'connections', 'errors'].includes(n.category); },
+        categoryLabel(n) { return AttentionPreferences.categories[AttentionPreferences.category(n)]; },
+        timeLabel(n) {
+            const date = new Date(n.created_at);
+            return Number.isNaN(date.getTime()) ? '' :
+                date.toLocaleString('ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
+        },
+        group(n) {
+            return n.group_key && this.needsAction(n) && n.read_id ?
+                JSON.stringify([n.workspace_id, n.group_key, n.title, n.message]) : n.key;
+        },
+        rows() {
+            const groups = new Map(), rows = [];
+            for (const n of this.visibleItems()) {
+                if (this.filter === 'action' && !this.needsAction(n)) continue;
+                if (this.filter === 'unread' && !n.read_id) continue;
+                const group = this.group(n), first = groups.get(group);
+                if (first) {
+                    first.repeats++;
+                    if (!this.expanded.has(group)) continue;
+                }
+                const row = { ...n, group, repeats: 0 };
+                if (!first) groups.set(group, row);
+                rows.push(row);
+            }
+            return rows;
+        },
+        showPopup() { return this.popupVisible && this.preferencesReady && !this.openModal && !this.error &&
+            this.preferences.popup && !AttentionPreferences.quietNow(this.preferences) && this.visibleItems().length > 0; },
         badge() { const count = this.visibleItems().length; return this.error ? (count ? count + ' · ?' : '?') : String(count) + (this.hasMore && !this.filtered() ? '+' : ''); },
         considerPopup() {
-            const keys = this.visibleItems().map(item => item.key);
-            const fresh = keys.some(key => !this.popupKeys.has(key));
-            this.popupVisible = this.primed && this.complete && fresh && this.preferences.popup && !AttentionPreferences.quietNow(this.preferences);
-            this.popupKeys = new Set(keys); this.primed = true;
+            // Do not re-announce an older item that simply moved into the bounded window after a read.
+            const groups = new Set(this.items.map(n => this.group(n)));
+            const fresh = this.visibleItems().filter(n => !this.popupKeys.has(this.group(n)) &&
+                (!n.id || n.id > (this.lastId || 0)) && AttentionPreferences.mode(n, this.preferences) === 'popup');
+            this.lastId = Math.max(this.lastId || 0, ...this.items.map(n => n.id || 0));
+            this.popupVisible = this.primed && this.preferencesReady && this.complete && !this.openModal &&
+                fresh.length > 0 && this.preferences.popup && !AttentionPreferences.quietNow(this.preferences);
+            if (this.popupVisible) {
+                const item = fresh.find(n => this.needsAction(n)) || fresh[0];
+                const labels = { errors: 'Проверьте ошибку выполнения', connections: 'Проверьте доступ к сервису',
+                    delivery: 'Проверьте доставку дайджеста', reminders: 'Наступило время напоминания',
+                    approvals: 'Нужно ваше решение', limits: 'Проверьте лимиты тарифа',
+                    results: 'Есть новый результат', digests: 'Готова новая сводка' };
+                this.popupText = labels[AttentionPreferences.category(item)];
+            }
+            if (this.complete) {
+                this.popupKeys = groups;
+                this.primed = true;
+                for (const group of this.expanded) if (!groups.has(group)) this.expanded.delete(group);
+            }
         },
         open() {
             if (this.openModal) return;
-            this.returnFocus = document.activeElement;
+            this.filter = 'all';
+            this.expanded.clear();
             this.popupVisible = false; this.openModal = true; this.savedOverflow = document.body.style.overflow;
             document.body.style.overflow = 'hidden';
             this.$nextTick(() => { this.$refs.dialog.showModal(); this.$refs.dialog.focus(); });
@@ -689,8 +776,7 @@ function notificationsBell(csrf, workspaceId, userId) {
             this.$refs.dialog?.close(); this.openModal = false;
             document.body.style.overflow = this.savedOverflow || '';
             this.$nextTick(() => {
-                if (this.visibleItems().length || this.error) this.$refs.bell?.focus();
-                else document.getElementById('page-content')?.focus();
+                this.$refs.bell?.focus();
             });
         },
         trapFocus(event) {
@@ -731,20 +817,23 @@ function notificationsBell(csrf, workspaceId, userId) {
             if (this.openModal) this.$nextTick(() => this.$refs.dialog?.focus());
         },
         linkLabel(item) {
-            if (item.kind === 'connection') return 'Открыть мои подключения';
+            if (item.workspace_id !== workspaceId && item.kind === 'notification') return 'Открыть в другом пространстве';
+            if (item.category === 'connections') return 'Проверить доступ';
             if (item.kind === 'delivery') return 'Открыть доставку';
-            return 'Открыть раздел';
+            return 'Открыть';
         },
-        hasUnread() { return this.visibleItems().some(n => n.read_id); },
+        hasUnread() { return this.rows().some(n => n.read_id); },
         async readAll() {
             if (this.pending || this.loading || this.contextChanged || !this.hasUnread()) return;
             const generation = this.generation;
             this.pending = true; this.error = '';
             let read = false;
             try {
+                const body = new URLSearchParams({ _csrf: csrf, workspace_id: String(workspaceId) });
+                for (const n of this.rows()) if (n.read_id) body.append('ids', String(n.read_id));
                 const response = await fetch('/web/notifications/read-all', {
                     method: 'POST', headers: { ...this.headers(), 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: new URLSearchParams({ _csrf: csrf, workspace_id: String(workspaceId) })
+                    body
                 });
                 if (generation !== this.generation) return;
                 if ([401, 403, 409].includes(response.status) || response.redirected) {
@@ -753,7 +842,7 @@ function notificationsBell(csrf, workspaceId, userId) {
                 if (!response.ok) throw new Error('read-all');
                 const data = await response.json();
                 if (generation !== this.generation) return;
-                if (!data || !this.matches(data.context || data)) {
+                if (!data || !this.matches(data) || !Number.isInteger(data.marked)) {
                     this.reset('Не удалось подтвердить доступ к сообщениям. Перезагрузите страницу.'); return;
                 }
                 read = true;

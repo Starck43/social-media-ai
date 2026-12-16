@@ -37,7 +37,7 @@ async function asyncTest(name, fn) { await fn(); checks.push(name); }
         calls.length=0;
         await editor.importLocal();
         assert.equal(calls.length,1);
-        assert.equal(JSON.parse(calls[0].options.body).preferences.connections,false);
+        assert.equal(JSON.parse(calls[0].options.body).preferences.categories.connections,'off');
     });
     await asyncTest('failed save does not claim success', async () => {
         const oldFetch=sandbox.fetch;

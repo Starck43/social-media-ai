@@ -133,8 +133,8 @@ class CanonicalTaskService(PlannerService):
             get_current_user(), "plannertask", action
         )
 
-    async def action_actor(self, session, action):
-        identity = await self._actor(session, action)
+    async def action_actor(self, session, action, *, member_channel=None):
+        identity = await self._actor(session, action, member_channel=member_channel)
         if not self.action_allowed(identity, action):
             raise PermissionError("task_action_denied")
         return identity

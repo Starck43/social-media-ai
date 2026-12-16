@@ -761,3 +761,18 @@ html.dark .settings-connector-plan-gate {
 }
 .account-limits dt { color: var(--color-text-secondary); }
 .account-limits dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+.notification-choices { width: 100%; border-collapse: collapse; }
+.notification-choices :is(th, td) { padding-block: .35rem; border-bottom: 1px solid var(--color-border); }
+.notification-choices th { font-weight: 500; text-align: left; overflow-wrap: anywhere; }
+.notification-choices thead { color: var(--color-text-secondary); font-size: .75rem; }
+.notification-choices :is(th, td):not(:first-child) { width: clamp(4rem, 15%, 8rem); text-align: center; }
+.notification-choices label { min-height: 38px; min-width: 44px; justify-content: center; gap: 0; }
+.notification-choices label:has(input:disabled) { opacity: .45; cursor: default; }
+#account-notifications { scroll-margin-top: 1rem; }
+.notification-choices th[scope="row"] {
+    font: inherit;
+    text-transform: none;
+    letter-spacing: normal;
+    color: var(--color-text);
+}

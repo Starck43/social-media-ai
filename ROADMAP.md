@@ -25,7 +25,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
-- [Q-26](docs/tasks/q-26.md) Social collection scope and setup parity — **READY** · Codex · `codex resume 01a27fd0-4523-7e21-9707-7323a94da95a` · `P1` · `C4`
 
 
 
@@ -63,6 +62,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 [Claim separately](docs/process/COLLABORATION.md#acceptance) before resuming. Remove only when resolved or tracked by an open item.
 
 ### Maintenance and coverage
+
+* [Q-26](docs/audit/q/q-26.md) — Before retiring any stored VK SEARCH anchors after P22-T105, inventory bindings, owner isolation, history and schedules, compare results and prove rollback.
 
 * [P22-T117](docs/audit/p22/p22-t117.md) — Wire quota alerts when a producer is available.
 

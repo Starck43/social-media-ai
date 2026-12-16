@@ -261,8 +261,8 @@
                     ycal_active=0,
                     ycal_verified=0,
                     ycal_reauth=0,
-                    slack_active=0,
-                    slack_verified=0,
+                    slack_connected=0,
+                    slack_saved=0,
                     slack_reauth=0
                 ) %}
                 {% for ws_row in ws_rows %}
@@ -286,13 +286,32 @@
                             {% set ns_ws.ycal_active = ns_ws.ycal_active + 1 %}
                             {% if ws_st == 'verified' %}{% set ns_ws.ycal_verified = ns_ws.ycal_verified + 1 %}{% endif %}
                             {% if ws_st == 'reauth' %}{% set ns_ws.ycal_reauth = ns_ws.ycal_reauth + 1 %}{% endif %}
-                        {% elif ws_pid == 'slack' %}
-                            {% set ns_ws.slack_active = ns_ws.slack_active + 1 %}
-                            {% if ws_st == 'verified' %}{% set ns_ws.slack_verified = ns_ws.slack_verified + 1 %}{% endif %}
-                            {% if ws_st == 'reauth' %}{% set ns_ws.slack_reauth = ns_ws.slack_reauth + 1 %}{% endif %}
                         {% endif %}
                     {% endif %}
                 {% endfor %}
+                {% set slack_view_rows = slack_connections|default([]) %}
+                {% if slack_view_rows %}
+                    {% for sl_row in slack_view_rows %}
+                        {% if sl_row.is_active|default(false) %}
+                            {% set sl_usable = sl_row.usable_state|default('saved') %}
+                            {% if sl_usable == 'reauth' %}
+                                {% set ns_ws.slack_reauth = ns_ws.slack_reauth + 1 %}
+                            {% elif sl_usable == 'connected' %}
+                                {% set ns_ws.slack_connected = ns_ws.slack_connected + 1 %}
+                            {% elif sl_usable == 'saved' %}
+                                {% set ns_ws.slack_saved = ns_ws.slack_saved + 1 %}
+                            {% endif %}
+                        {% endif %}
+                    {% endfor %}
+                {% else %}
+                    {% for ws_row in ws_rows if ws_row.is_active|default(false) and ws_row.provider_id|default('') == 'slack' %}
+                        {% if ws_row.state|default('') == 'reauth' %}
+                            {% set ns_ws.slack_reauth = ns_ws.slack_reauth + 1 %}
+                        {% else %}
+                            {% set ns_ws.slack_saved = ns_ws.slack_saved + 1 %}
+                        {% endif %}
+                    {% endfor %}
+                {% endif %}
                 <div class="settings-connectors-controls mt-5" data-connectors-controls>
                     <div class="settings-connector-filters"
                          id="connectors-filter-tabs"
@@ -330,7 +349,7 @@
                         {% set mail_active_count = ns_ws.mail_active if card.platform == 'email' else 0 %}
                         {% set disk_active_count = ns_ws.yandex_verified if card.platform == 'yandex_disk' else (ns_ws.mailru_active if card.platform == 'mailru_cloud' else 0) %}
                         {% set cal_verified_count = ns_ws.gcal_verified if card.platform == 'google_calendar' else (ns_ws.ycal_verified if card.platform == 'yandex_calendar' else 0) %}
-                        {% set slack_verified_count = ns_ws.slack_verified if card.platform == 'slack' else 0 %}
+                        {% set slack_verified_count = ns_ws.slack_connected if card.platform == 'slack' else 0 %}
                         {% set card_is_active = (card_plan_allowed and ((card.platform in ('vk', 'telegram') and card.status is defined and card.status and card.status.state|default('') in ('connected', 'renewable', 'renewal_unverified')) or mail_active_count > 0 or disk_active_count > 0 or cal_verified_count > 0 or slack_verified_count > 0)) %}
                         <section class="settings-connector-card ui-card flex flex-col {% if not card_plan_allowed %}settings-connector-card--gated{% elif card_is_active %}settings-connector-card--active{% endif %}"
                                  id="conn-ws-{{ card.platform }}"
@@ -419,10 +438,10 @@
                                             {% elif card.platform == 'slack' %}
                                                 {% if ns_ws.slack_reauth %}
                                                     <span class="settings-connector-pill settings-connector-pill--bad">Нужен повторный вход</span>
-                                                {% elif ns_ws.slack_verified %}
-                                                    <span class="settings-connector-pill settings-connector-pill--ok">Подключено ({{ ns_ws.slack_verified }})</span>
-                                                {% elif ns_ws.slack_active %}
-                                                    <span class="settings-connector-pill settings-connector-pill--warn">Ожидает подтверждения</span>
+                                                {% elif ns_ws.slack_connected %}
+                                                    <span class="settings-connector-pill settings-connector-pill--ok">Подключено ({{ ns_ws.slack_connected }})</span>
+                                                {% elif ns_ws.slack_saved %}
+                                                    <span class="settings-connector-pill settings-connector-pill--warn">Авторизация сохранена ({{ ns_ws.slack_saved }})</span>
                                                 {% else %}
                                                     <span class="settings-connector-pill settings-connector-pill--idle">Не подключён</span>
                                                 {% endif %}

@@ -9,6 +9,7 @@ from app.services.social.connector_authorizations import connector_authorization
 from app.services.tenancy.entitlements import decide
 
 from .deps import perms_can
+from .settings_connections import load_slack_connections_view
 
 
 def google_calendar_oauth_configured() -> bool:
@@ -56,13 +57,34 @@ def calendar_state(platform, rows, can_create, *, oauth_configured=True):
     return "add" if can_connect else "unavailable"
 
 
-def slack_state(rows, can_write, *, oauth_configured=False):
-    active = {row["state"] for row in rows if row.get("is_active") and row.get("provider_id") == "slack"}
-    if "reauth" in active:
+def slack_state(rows, can_write, *, transport_enabled=False, oauth_configured=False):
+    """Distinguish usable Slack access (verified + non-expired + transport) from saved authorization."""
+    states = set()
+    for row in rows:
+        if not row.get("is_active"):
+            continue
+        if "provider_id" in row and row.get("provider_id") != "slack":
+            continue
+        usable = row.get("usable_state")
+        if usable in {"connected", "saved", "reauth"}:
+            states.add(
+                "connected"
+                if (usable == "connected" and transport_enabled)
+                else ("saved" if usable == "connected" else usable)
+            )
+        else:
+            raw_state = row.get("state")
+            if raw_state == "reauth":
+                states.add("reauth")
+            elif raw_state == "verified" and transport_enabled:
+                states.add("connected")
+            else:
+                states.add("saved")
+    if "reauth" in states:
         return "renew" if (can_write and oauth_configured) else "unavailable"
-    if active == {"verified"}:
+    if states == {"connected"}:
         return "connected"
-    if active:
+    if states:
         return "saved" if can_write else "unavailable"
     return "add" if (can_write and oauth_configured) else "unavailable"
 
@@ -80,7 +102,8 @@ async def telegram_state(accounts, can_attach, **scope):
 
 async def panel_states(request):
     actor = request.state.web_user.id
-    scope = {"tenant_id": request.state.tenant_id, "actor_id": actor}
+    tenant_id = request.state.tenant_id
+    scope = {"tenant_id": tenant_id, "actor_id": actor}
     states = {"vk": vk_state(await connection_status("vk", actor))}
     try:
         rows, write = await workspace_connections.list_for_actor(**scope)
@@ -92,7 +115,12 @@ async def panel_states(request):
     gcal_ready = google_calendar_oauth_configured()
     states["google_calendar"] = calendar_state("google_calendar", rows, can_calendar, oauth_configured=gcal_ready)
     states["yandex_calendar"] = calendar_state("yandex_calendar", rows, can_calendar)
-    states["slack"] = slack_state(rows, write, oauth_configured=False)
+    slack_transport_enabled = (
+        getattr(getattr(request, "app", None), "state", None) is not None
+        and getattr(request.app.state, "task_provider_transport", None) is not None
+    )
+    slack_rows = await load_slack_connections_view(tenant_id, actor, rows, transport_enabled=slack_transport_enabled)
+    states["slack"] = slack_state(slack_rows, write, transport_enabled=slack_transport_enabled, oauth_configured=False)
     try:
         accounts, attach = await connector_authorizations.list_reusable(**scope)
         states["telegram"] = await telegram_state(accounts, attach, **scope)

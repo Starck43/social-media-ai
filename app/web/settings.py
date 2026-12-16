@@ -36,7 +36,7 @@ from app.types import ActionType
 
 from ..models import LLMModel
 from .deps import action_tenant_id, add_flash, ensure_csrf, perms_can, render
-from .settings_connections import YCAL_DISCOVERY_KEY as _YCAL_DISCOVERY_KEY
+from .settings_connections import clear_yandex_calendar_discovery as _clear_yandex_calendar_discovery
 from .settings_connections import store_yandex_calendar_discovery as _store_yandex_calendar_discovery
 
 router = APIRouter(prefix="/settings")
@@ -318,10 +318,12 @@ async def settings_page(request: Request):
         calendar_can_update = _perms_can(request, "plannertask", "update")
         calendar_can_delete = _perms_can(request, "plannertask", "delete")
         calendar_data = await _load_calendar_view(request, tenant_id, user)
-        slack_rows = await _load_slack_view(tenant_id, user.id, workspace_rows)
         slack_transport_enabled = (
             getattr(getattr(request, "app", None), "state", None) is not None
             and getattr(request.app.state, "task_provider_transport", None) is not None
+        )
+        slack_rows = await _load_slack_view(
+            tenant_id, user.id, workspace_rows, transport_enabled=slack_transport_enabled
         )
         gcal_oauth_ready = google_calendar_oauth_configured()
         context.update(
@@ -341,7 +343,7 @@ async def settings_page(request: Request):
             calendar_connections=calendar_data["items"],
             calendar_selected_connection_id=calendar_data["selected_connection_id"],
             calendar_choice_required=calendar_data["choice_required"],
-            yandex_calendar_discovery=_read_ycal_discovery(request),
+            yandex_calendar_discovery=_read_ycal_discovery(tenant_id, user.id),
             slack_connections=slack_rows,
             slack_transport_enabled=slack_transport_enabled,
             slack_oauth_configured=False,
@@ -449,7 +451,12 @@ async def settings_page(request: Request):
                         oauth_configured=gcal_oauth_ready,
                     )
                 elif platform == "slack":
-                    service_state = slack_state(workspace_rows, can_configure, oauth_configured=False)
+                    service_state = slack_state(
+                        slack_rows,
+                        can_configure,
+                        transport_enabled=slack_transport_enabled,
+                        oauth_configured=False,
+                    )
                 else:
                     service_state = workspace_state(platform, workspace_rows, can_configure)
             response = render(
@@ -1903,7 +1910,12 @@ async def google_calendar_start(request: Request):
     read_only = access_mode == "read_only"
     write_consent = form.get("write_consent") == "on"
     raw_conn_id = (form.get("connection_id") or "").strip()
-    connection_id = int(raw_conn_id) if raw_conn_id.isdigit() and int(raw_conn_id) > 0 else None
+    connection_id = None
+    if raw_conn_id:
+        if not raw_conn_id.isdigit() or int(raw_conn_id) <= 0:
+            add_flash(request, "error", "Некорректный идентификатор подключения календаря.")
+            return _private_redirect(fallback_url)
+        connection_id = int(raw_conn_id)
     try:
         payload = GoogleConnect(
             connection_id=connection_id,
@@ -1925,7 +1937,10 @@ async def google_calendar_start(request: Request):
     except (CalendarError, OAuthFlowError):
         add_flash(request, "error", "Подключение Google Calendar пока не настроено на этом сервере.")
         return _private_redirect(fallback_url)
-    except (PlannerConflict, PlannerUnavailable, PermissionError, ValueError):
+    except PlannerConflict:
+        add_flash(request, "error", "Нельзя сменить календарь при обновлении существующего подключения.")
+        return _private_redirect(fallback_url)
+    except (PlannerUnavailable, PermissionError, ValueError):
         add_flash(request, "error", "Не удалось запустить подключение Google Calendar. Проверьте права и параметры.")
         return _private_redirect(fallback_url)
     if from_sources:
@@ -1969,16 +1984,16 @@ async def yandex_calendar_discover(request: Request):
             "Не удалось получить список календарей Яндекса. Проверьте логин и пароль приложения CalDAV.",
         )
         return _private_redirect(_YCAL_SETTINGS)
-    items = list(found.get("items") or []) if isinstance(found, dict) else []
-    _store_yandex_calendar_discovery(request, login, items)
-    if items:
+    raw_items = list(found.get("items") or []) if isinstance(found, dict) else []
+    mapped = _store_yandex_calendar_discovery(tenant_id, user.id, login, raw_items)
+    if mapped:
         add_flash(
             request,
             "success",
-            f"Найдено календарей: {len(items)}. Выберите нужный и введите пароль приложения для подключения.",
+            f"Найдено календарей: {len(mapped)}. Выберите нужный и введите пароль приложения для подключения.",
         )
     else:
-        add_flash(request, "info", "Календари не найдены. Укажите путь календаря вручную или проверьте права.")
+        add_flash(request, "error", "Доступные календари в аккаунте Яндекса не найдены.")
     return _private_redirect(_YCAL_SETTINGS)
 
 
@@ -2010,7 +2025,12 @@ async def yandex_calendar_connect(request: Request):
     read_only = access_mode == "read_only"
     write_consent = form.get("write_consent") == "on"
     raw_conn_id = (form.get("connection_id") or "").strip()
-    connection_id = int(raw_conn_id) if raw_conn_id.isdigit() and int(raw_conn_id) > 0 else None
+    connection_id = None
+    if raw_conn_id:
+        if not raw_conn_id.isdigit() or int(raw_conn_id) <= 0:
+            add_flash(request, "error", "Некорректный идентификатор подключения календаря.")
+            return _private_redirect(_YCAL_SETTINGS)
+        connection_id = int(raw_conn_id)
     try:
         payload = YandexConnect(
             connection_id=connection_id,
@@ -2031,17 +2051,22 @@ async def yandex_calendar_connect(request: Request):
         set_current_user(user)
         with tenant_scope(tenant_id):
             await calendar_service.connect_yandex(payload)
-    except (CalendarError, PlannerConflict, PlannerUnavailable, PermissionError, ValueError):
+    except PlannerConflict:
+        add_flash(request, "error", "Нельзя сменить календарь при обновлении существующего подключения.")
+        return _private_redirect(_YCAL_SETTINGS)
+    except (CalendarError, PlannerUnavailable, PermissionError, ValueError):
         add_flash(
             request,
             "error",
             "Не удалось подключить Яндекс Календарь. Проверьте логин, пароль приложения и путь календаря.",
         )
         return _private_redirect(_YCAL_SETTINGS)
-    session = getattr(request, "session", None)
-    if isinstance(session, dict):
-        session.pop(_YCAL_DISCOVERY_KEY, None)
-    add_flash(request, "success", "Яндекс Календарь подключён.")
+    _clear_yandex_calendar_discovery(tenant_id, user.id)
+    add_flash(
+        request,
+        "success",
+        "Подключение Яндекс Календаря обновлено." if connection_id is not None else "Яндекс Календарь подключён.",
+    )
     return _private_redirect(_YCAL_SETTINGS)
 
 
@@ -2156,7 +2181,10 @@ async def slack_connection_update_channels(request: Request, connection_id: int)
     from sqlalchemy import select
 
     from app.core.database import async_session_maker
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
     from app.models import WorkspaceConnection
+    from app.models.managers.workspace_connection_manager import ConnectionDenied, _authorize
 
     try:
         form = await _cloud_form(request, max_fields=3)
@@ -2187,24 +2215,30 @@ async def slack_connection_update_channels(request: Request, connection_id: int)
         if len(channel_ids) > 50:
             add_flash(request, "error", "Можно указать не более 50 каналов Slack.")
             return _private_redirect(_SLACK_SETTINGS)
-    async with async_session_maker() as session, session.begin():
-        row = await session.scalar(
-            select(WorkspaceConnection)
-            .where(
-                WorkspaceConnection.id == connection_id,
-                WorkspaceConnection.tenant_id == tenant_id,
-                WorkspaceConnection.owner_user_id == user.id,
-                WorkspaceConnection.provider_id == "slack",
-                WorkspaceConnection.is_active.is_(True),
-            )
-            .with_for_update()
-        )
-        if row is None:
-            add_flash(request, "error", "Активное подключение Slack не найдено.")
-            return _private_redirect(_SLACK_SETTINGS)
-        cfg = dict(row.config or {})
-        cfg["resources"] = channel_ids
-        row.config = cfg
+    set_current_user(user)
+    try:
+        with tenant_scope(tenant_id):
+            async with async_session_maker() as session, session.begin():
+                await _authorize(session, tenant_id, user.id, write=True)
+                row = await session.scalar(
+                    select(WorkspaceConnection)
+                    .where(
+                        WorkspaceConnection.id == connection_id,
+                        WorkspaceConnection.tenant_id == tenant_id,
+                        WorkspaceConnection.owner_user_id == user.id,
+                        WorkspaceConnection.provider_id == "slack",
+                        WorkspaceConnection.is_active.is_(True),
+                    )
+                    .with_for_update()
+                )
+                if row is None:
+                    add_flash(request, "error", "Активное подключение Slack не найдено.")
+                    return _private_redirect(_SLACK_SETTINGS)
+                cfg = dict(row.config or {})
+                cfg["resources"] = channel_ids
+                row.config = cfg
+    except ConnectionDenied:
+        return HTMLResponse("Недостаточно прав", status_code=403)
     add_flash(request, "success", f"Список разрешённых каналов Slack обновлён ({len(channel_ids)}).")
     return _private_redirect(_SLACK_SETTINGS)
 
@@ -2216,7 +2250,10 @@ async def slack_connection_disconnect(request: Request, connection_id: int):
     from sqlalchemy import select
 
     from app.core.database import async_session_maker
+    from app.core.permissions import set_current_user
+    from app.core.tenant_context import tenant_scope
     from app.models import WorkspaceConnection, WorkspaceConnectionSecret
+    from app.models.managers.workspace_connection_manager import ConnectionDenied, _authorize
 
     try:
         form = await _cloud_form(request, max_fields=2)
@@ -2228,24 +2265,30 @@ async def slack_connection_disconnect(request: Request, connection_id: int):
     if scope is None or not _personal_access(request):
         return HTMLResponse("Недостаточно прав", status_code=403)
     tenant_id, user = scope
-    async with async_session_maker() as session, session.begin():
-        row = await session.scalar(
-            select(WorkspaceConnection)
-            .where(
-                WorkspaceConnection.id == connection_id,
-                WorkspaceConnection.tenant_id == tenant_id,
-                WorkspaceConnection.owner_user_id == user.id,
-                WorkspaceConnection.provider_id == "slack",
-            )
-            .with_for_update()
-        )
-        if row is None:
-            add_flash(request, "error", "Подключение Slack не найдено.")
-            return _private_redirect(_SLACK_SETTINGS)
-        row.is_active = False
-        row.state = "disabled"
-        secret = await session.get(WorkspaceConnectionSecret, row.id)
-        if secret is not None:
-            secret.secret_encrypted = ""
+    set_current_user(user)
+    try:
+        with tenant_scope(tenant_id):
+            async with async_session_maker() as session, session.begin():
+                await _authorize(session, tenant_id, user.id, write=True)
+                row = await session.scalar(
+                    select(WorkspaceConnection)
+                    .where(
+                        WorkspaceConnection.id == connection_id,
+                        WorkspaceConnection.tenant_id == tenant_id,
+                        WorkspaceConnection.owner_user_id == user.id,
+                        WorkspaceConnection.provider_id == "slack",
+                    )
+                    .with_for_update()
+                )
+                if row is None:
+                    add_flash(request, "error", "Подключение Slack не найдено.")
+                    return _private_redirect(_SLACK_SETTINGS)
+                row.is_active = False
+                row.state = "disabled"
+                secret = await session.get(WorkspaceConnectionSecret, row.id)
+                if secret is not None:
+                    secret.secret_encrypted = ""
+    except ConnectionDenied:
+        return HTMLResponse("Недостаточно прав", status_code=403)
     add_flash(request, "success", "Подключение Slack отключено, секреты удалены.")
     return _private_redirect(_SLACK_SETTINGS)

@@ -1,4 +1,5 @@
-{% set ycal_disc = yandex_calendar_discovery|default({'login': '', 'items': []}) %}
+{% set ycal_disc = yandex_calendar_discovery|default({}) %}
+{% set ycal_items = ycal_disc.get('items', []) if ycal_disc is mapping else [] %}
 {% set ycal_prefix = 'ycal-dialog' if source_connect|default(false) else 'ycal-settings' %}
 <p class="settings-connector-hint mt-3">Подключение через CalDAV (<code>caldav.yandex.ru</code>) по отдельному паролю приложения Яндекса. Пароль шифруется и повторно не показывается.</p>
 {% include 'web/_calendar_connection_rows.html' %}
@@ -15,7 +16,7 @@
                name="login"
                type="email"
                maxlength="320"
-               value="{{ ycal_disc.login|default('') }}"
+               value="{{ ycal_disc.get('login', '') if ycal_disc is mapping else '' }}"
                placeholder="name@yandex.ru"
                required>
     </div>
@@ -41,11 +42,12 @@
     </div>
     <div>
         <label class="block text-xs font-medium" for="{{ ycal_prefix }}-calendar-id">Календарь (путь CalDAV)</label>
-        {% set ycal_items = ycal_disc.get('items', []) if ycal_disc is mapping else [] %}
         {% if ycal_items %}
         <select class="ui-control mt-1 w-full" id="{{ ycal_prefix }}-calendar-id" name="calendar_id" required>
             {% for cal in ycal_items %}
-            <option value="{{ cal.path }}">{{ cal.name }} ({{ cal.path }})</option>
+            {% set cal_id = cal.get('id', '') if cal is mapping else '' %}
+            {% set cal_label = cal.get('label', '') if cal is mapping else '' %}
+            <option value="{{ cal_id }}">{{ cal_label or cal_id }}{% if cal_label and cal_label != cal_id %} ({{ cal_id }}){% endif %}</option>
             {% endfor %}
         </select>
         {% else %}

@@ -38,8 +38,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **TODO** · unassigned · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
 
-- [Q-19-F1](docs/tasks/q-19-f1.md) Fence desktop release, replay, fetch and index deletion — **READY** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P2` · `C4`
-
 ## Deferred by explicit owner decision
 
 - [P22-T84](docs/tasks/p22-t84.md) Personal VK history after method access and consent — **DEFERRED** · product-owner · `codex resume 01a2707e-70bb-77a2-9f98-ce6147e0bad5` · `P2` · `C3`
@@ -52,7 +50,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P3
 
-- [Q-19](docs/tasks/q-19.md) Resolve six desktop review findings and verify real devices before activation — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P3` · `C4`
+- [Q-19](docs/tasks/q-19.md) Resolve snippet, parser and mount findings and verify real devices before activation — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P3` · `C4`
 - [Q-22](docs/tasks/q-22.md) Native platforms and Windows runtime at project end — **TODO** · owner · [decision](https://github.com/Starck43/social-media-ai/pull/489#issuecomment-6892856024) · `P3` · `C4`
 
 ## Accepted with reservations — tracked caveats

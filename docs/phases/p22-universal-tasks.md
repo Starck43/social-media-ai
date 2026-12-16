@@ -153,3 +153,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 110. [P22-T110 — Source catalog and connections](../audit/p22/p22-t110.md). **DONE** (2026-12-16, `2d6adbc4`). Verified service states, compact access and task counts, contextual editor returns.
 
 111. [P22-T111](../tasks/p22-t111.md) — Restore offline shell and navigation checks after T109.
+112. [P22-T112](../tasks/p22-t112.md) — Google Calendar, Yandex Calendar, and Slack connections UI/UX in Settings and Sources sidebar.

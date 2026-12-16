@@ -210,7 +210,7 @@ async def test_signed_reconnect_callbacks_reload_only_the_authenticated_fragment
             await page.goto(f"{_APP}/web/login?{urlencode({'next': source_path})}")
             await page.locator("#username").fill(actor.username)
             await page.locator("#password").fill("secret-password-1")
-            await page.locator('form[action="/web/login"] button[type="submit"]').click()
+            await page.locator('form[action="/web/login"]').get_by_role("button", name="Войти", exact=True).click()
             await page.wait_for_url(_APP + source_path)
             editor = page.locator("#source-name")
             await editor.fill("Несохранённый синтетический черновик")

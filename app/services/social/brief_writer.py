@@ -160,6 +160,7 @@ async def _pair(db, selected, *, writer):
     _require(_selection_matches(selected, writer, schedule), "brief_writer_scope_held")
     _require(_plain_alias(task), "brief_writer_alias_unproven")
     if is_protected:
+        protected.require(selected.generation == (1 if writer == "native" else 2))
         proof = await protected.authority(db, task, schedule)
         protected.require(protected.valid_definition(task, selected, proof))
         await _require_alias_writer(db, task)

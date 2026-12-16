@@ -80,7 +80,13 @@ def definition(task, selected, proof):
 
 
 def valid_definition(task, selected, proof):
-    return compare_digest(selected.definition_hash, definition(task, selected, proof))
+    value = selected.definition_hash
+    return (
+        bound(value)
+        and len(value) == 64
+        and all(ch in "0123456789abcdef" for ch in value[1:])
+        and compare_digest(value, definition(task, selected, proof))
+    )
 
 
 async def authority(db, task, schedule, *, recipient=None):
@@ -170,7 +176,7 @@ def _check_confirmation(confirmation, stamp):
         data = _signer().loads(confirmation, max_age=MAX_CONFIRM_AGE)
     except BadData:
         raise ProtectedBriefHeld(HOLD) from None
-    require(isinstance(data, str) and compare_digest(data, stamp))
+    require(isinstance(data, str) and data.isascii() and compare_digest(data, stamp))
 
 
 async def _reviewable(db, tenant, user_id, alias_id, expected_due, now):

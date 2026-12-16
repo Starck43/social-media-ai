@@ -183,10 +183,13 @@ async def save_settings(
     actor = get_current_user()
     _require(actor is not None and actor.is_active and actor.id == user_id, "native_brief_recipient_unavailable")
     async with async_session_maker() as db, db.begin():
-        recipient = await _admission_fence(db, tenant_id, user_id)
-        await _recipient(db, schedule, recipient)
+        protected = await brief_writer.protected_for_recipient(db, tenant_id, user_id)
+        recipient = await _admission_fence(db, tenant_id, user_id, protected=protected)
+        await _recipient(db, schedule, recipient, nowait=protected)
         row = await db.scalar(
-            select(MorningBriefSettings).filter_by(tenant_id=tenant_id, user_id=user_id).with_for_update()
+            select(MorningBriefSettings)
+            .filter_by(tenant_id=tenant_id, user_id=user_id)
+            .with_for_update(nowait=protected)
         )
         _require((row.revision if row is not None else 0) == expected_revision, "native_brief_revision_changed")
         await brief_writer.configuration(db, tenant_id, user_id, revoke_native=not enabled, requested=schedule)

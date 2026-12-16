@@ -25,6 +25,10 @@ def test_discriminator_cannot_authorize_the_old_checksum_and_binds_immutable_fie
     assert not protected.bound(brief_writer._hash(alias))
     assert state.definition_hash != brief_writer._hash(alias)
     assert protected.valid_definition(alias, state, proof)
+    good = state.definition_hash
+    state.definition_hash = "p" + "ю" * 63
+    assert not protected.valid_definition(alias, state, proof)
+    state.definition_hash = good
     assert not protected.valid_definition(alias, state, (*proof[:-1], 20))
     state.settings_revision = 2
     assert not protected.valid_definition(alias, state, proof)
@@ -36,7 +40,7 @@ def test_discriminator_cannot_authorize_the_old_checksum_and_binds_immutable_fie
     assert not protected.valid_definition(alias, state, proof)
 
 
-def test_short_lived_confirmation_is_bound_to_scope_and_purpose():
+def test_short_lived_confirmation_is_bound_to_scope_and_purpose(monkeypatch):
     stamp = protected._stamp("review", 11, 49, 77)
     token = protected._signer().dumps(stamp)
     protected._check_confirmation(token, stamp)
@@ -46,6 +50,9 @@ def test_short_lived_confirmation_is_bound_to_scope_and_purpose():
         protected._check_confirmation(token, protected._stamp("enrolled", 11, 49, 77))
     with pytest.raises(protected.ProtectedBriefHeld):
         protected._check_confirmation(token + "x", stamp)
+    monkeypatch.setattr(protected, "MAX_CONFIRM_AGE", -1)
+    with pytest.raises(protected.ProtectedBriefHeld):
+        protected._check_confirmation(token, stamp)
 
 
 async def test_protected_nomination_and_gate_are_off_by_default(monkeypatch):

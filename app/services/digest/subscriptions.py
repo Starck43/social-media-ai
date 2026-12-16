@@ -72,6 +72,9 @@ async def configure(session, task_id, period, *, timezone_name):
         return subscription
     if not _permits(identity, "digestrun", ActionType.CREATE):
         raise PermissionError("digest_create_denied")
+    if subscription is not None and subscription.native_epoch is not None:
+        # Pause remains safe; legacy settings must not rearm a staged alias.
+        raise PermissionError("subscription_native_edit_unavailable")
     if subscription is None:
         schedule = AgentTask(
             tenant_id=identity[0],
@@ -190,8 +193,15 @@ _SUBSCRIPTION_VERSION = literal_column("digest_subscriptions.xmin::text")
 
 
 async def _claim(session, *, lock=False):
+    from app.services.digest.native_subscriptions import native_job
+
     claim = current_claim()
-    if claim is None or claim.job_type != JOB_TYPE or claim.tenant_id != _tenant() or claim.agent_task_id is None:
+    if (
+        claim is None
+        or claim.job_type != JOB_TYPE
+        or claim.tenant_id != _tenant()
+        or (claim.agent_task_id is None and not native_job(claim))
+    ):
         raise PermissionError("subscription_claim_required")
     from app.models.managers.job_manager import JobManager
 
@@ -206,30 +216,47 @@ def _subscription_query(job):
     return select(DigestSubscription).where(
         DigestSubscription.tenant_id == job.tenant_id,
         DigestSubscription.schedule_id == job.agent_task_id,
+        DigestSubscription.native_epoch.is_(None),
         DigestSubscription.is_active.is_(True),
     )
 
 
+async def _binding(session, job, *, lock):
+    if job.agent_task_id is None:
+        from app.services.digest.native_subscriptions import claimed_binding
+
+        return await claimed_binding(session, job, lock=lock)
+    query = _subscription_query(job).add_columns(_SUBSCRIPTION_VERSION)
+    selected = (await session.execute(query.with_for_update() if lock else query)).one_or_none()
+    return (*selected, None, None) if selected is not None else None
+
+
 async def _still_owned(session, binding, *, lock):
     """Check the same running attempt and subscription row before transport or settlement."""
-    claim, subscription_id, version = binding
+    from app.services.digest.native_subscriptions import receipt_key
+
+    claim, subscription_id, version, pinned_receipt = binding
     if current_claim() != claim:
         return None
     try:
         job = await _claim(session, lock=lock)
+        current = await _binding(session, job, lock=lock)
     except PermissionError:
         return None
-    query = _subscription_query(job).where(
-        DigestSubscription.id == subscription_id,
-        _SUBSCRIPTION_VERSION == version,
-    )
-    return await session.scalar(query.with_for_update() if lock else query)
+    if current is None:
+        return None
+    sub, current_version, receipt, _ = current
+    if (sub.id, current_version, receipt_key(receipt)) == (subscription_id, version, pinned_receipt):
+        return sub
+    return None
 
 
 async def handle_subscription(_payload):
-    """Use the claimed schedule identity, never client subscription/job ids."""
+    """Use the claimed legacy schedule or durable native receipt, never payload IDs."""
     from app.services.digest.builder import _summarize, period_bounds
+    from app.services.digest.delivery_outcomes import DeliveryFailure
     from app.services.digest.job_delivery import publish_checkpoint
+    from app.services.digest.native_subscriptions import bound_batch, receipt_key
     from app.services.digest.render import render_digest
     from app.services.digest.snapshot_factory import create_snapshot_in_session
 
@@ -238,38 +265,50 @@ async def handle_subscription(_payload):
     build_content = build_cost = build_window = None
     try:
         async with async_session_maker() as session, session.begin():
-            job = await _claim(session)
-            selected = (
-                await session.execute(_subscription_query(job).add_columns(_SUBSCRIPTION_VERSION).with_for_update())
-            ).one_or_none()
+            # Native reservations bind both rows in one transaction. Legacy
+            # selection preserves the original schedule-lock behavior.
+            job = await _claim(session, lock=current_claim() is not None and current_claim().agent_task_id is None)
+            selected = await _binding(session, job, lock=True)
             if selected is None:
                 raise PermissionError("subscription_unavailable")
-            subscription, version = selected
-            binding = (current_claim(), subscription.id, version)
+            subscription, version, receipt, occurrence = selected
+            binding = (current_claim(), subscription.id, version, receipt_key(receipt))
+            cutoff = occurrence.due_at if occurrence is not None else job.created_at
             async with _principal(session, subscription) as identity:
-                batch = await session.scalar(
-                    select(DigestSubscriptionBatch)
-                    .where(
-                        DigestSubscriptionBatch.tenant_id == job.tenant_id,
-                        DigestSubscriptionBatch.subscription_id == subscription.id,
-                        DigestSubscriptionBatch.status.in_(("pending", "failed")),
-                    )
-                    .order_by(DigestSubscriptionBatch.id)
-                    .limit(1)
-                )
-                rows = await _analyses(session, subscription, identity, job.created_at)
-                if batch is None:
-                    start, end = period_bounds(subscription.period, job.created_at.date())
+                if receipt is None:
                     batch = await session.scalar(
-                        select(DigestSubscriptionBatch).where(
+                        select(DigestSubscriptionBatch)
+                        .where(
                             DigestSubscriptionBatch.tenant_id == job.tenant_id,
                             DigestSubscriptionBatch.subscription_id == subscription.id,
-                            DigestSubscriptionBatch.period_start == start,
-                            DigestSubscriptionBatch.period_end == end,
+                            DigestSubscriptionBatch.status.in_(("pending", "failed")),
                         )
+                        .order_by(DigestSubscriptionBatch.id)
+                        .limit(1)
                     )
-                    if batch is not None:
+                else:
+                    batch = await bound_batch(session, subscription, receipt, occurrence)
+                    if batch is not None and batch.status in {"sent", "skipped"}:
                         return {"status": batch.status, "batch_id": batch.id}
+
+                rows = await _analyses(session, subscription, identity, cutoff)
+                if batch is None:
+                    start, end = (
+                        occurrence.window
+                        if occurrence is not None
+                        else period_bounds(subscription.period, job.created_at.date())
+                    )
+                    if receipt is None:
+                        batch = await session.scalar(
+                            select(DigestSubscriptionBatch).filter_by(
+                                tenant_id=job.tenant_id,
+                                subscription_id=subscription.id,
+                                period_start=start,
+                                period_end=end,
+                            )
+                        )
+                        if batch is not None:
+                            return {"status": batch.status, "batch_id": batch.id}
                     batch = DigestSubscriptionBatch(
                         tenant_id=job.tenant_id,
                         subscription_id=subscription.id,
@@ -280,6 +319,8 @@ async def handle_subscription(_payload):
                     )
                     session.add(batch)
                     await session.flush()
+                    if receipt is not None:
+                        receipt.batch_id = batch.id
                     if not rows:
                         subscription.last_error = None
                         return {"status": "skipped", "batch_id": batch.id}
@@ -293,22 +334,24 @@ async def handle_subscription(_payload):
                         "brief": brief,
                         "coverage_note": "Сохранённые доступные анализы задачи; полнота сбора не гарантируется.",
                     }
-                    # No model failure can suppress the deterministic brief.
-                    from app.core.personal_catalog_context import catalog_execution_scope, without_catalog_access
-                    from app.services.billing.payer import resolve_scheduled_task_payer
+                    summary, info = None, {}
+                    if receipt is None:
+                        # No model failure can suppress the deterministic brief.
+                        from app.core.personal_catalog_context import catalog_execution_scope, without_catalog_access
+                        from app.services.billing.payer import resolve_scheduled_task_payer
 
-                    try:
-                        payer = await resolve_scheduled_task_payer(
-                            task_id=subscription.schedule_id, tenant_id=subscription.tenant_id
-                        )
-                        scope = catalog_execution_scope(payer.user_id)
-                    except Exception:
-                        scope = without_catalog_access()
-                    try:
-                        with scope:
-                            summary, info = await _summarize(data)
-                    except Exception:
-                        summary, info = None, {}
+                        try:
+                            payer = await resolve_scheduled_task_payer(
+                                task_id=subscription.schedule_id, tenant_id=subscription.tenant_id
+                            )
+                            scope = catalog_execution_scope(payer.user_id)
+                        except Exception:
+                            scope = without_catalog_access()
+                        try:
+                            with scope:
+                                summary, info = await _summarize(data)
+                        except Exception:
+                            summary, info = None, {}
                     build_content = render_digest(data, summary)
                     build_cost = info.get("cost")
                     build_window = (start, end)
@@ -324,18 +367,25 @@ async def handle_subscription(_payload):
                 elif not set(batch.analysis_ids).issubset({row.id for row in rows}):
                     raise PermissionError("subscription_analysis_access_changed")
                 batch_id, run_id, generation = batch.id, batch.run_id, batch.generation
+                binding = (current_claim(), subscription.id, version, receipt_key(receipt))
 
         # Snapshot is durable BEFORE transport. Per-part checkpoint commits survive
         # crashes; uncertain sends stop for review rather than replaying HTTP.
         async def alive():
-            async with async_session_maker() as check, check.begin():
-                current = await _still_owned(check, binding, lock=False)
-                if current is None:
-                    raise PermissionError("subscription_unavailable")
-                async with _principal(check, current) as identity:
-                    visible = await _analyses(check, current, identity, job.created_at)
-                    if not set(batch.analysis_ids).issubset({row.id for row in visible}):
-                        raise PermissionError("subscription_analysis_access_changed")
+            try:
+                async with async_session_maker() as check, check.begin():
+                    current = await _still_owned(check, binding, lock=False)
+                    if current is None:
+                        raise PermissionError("subscription_unavailable")
+                    async with _principal(check, current) as identity:
+                        visible = await _analyses(check, current, identity, cutoff)
+                        if not set(batch.analysis_ids).issubset({row.id for row in visible}):
+                            raise PermissionError("subscription_analysis_access_changed")
+            except PermissionError as error:
+                if receipt is not None:
+                    # A provable pre-HTTP refusal is not an uncertain send.
+                    raise DeliveryFailure("subscription_occurrence_access_changed") from error
+                raise
 
         result = await publish_checkpoint(run_id, generation, alive)
         async with async_session_maker() as session, session.begin():
@@ -368,6 +418,10 @@ async def handle_subscription(_payload):
             "digest_create_denied",
             "subscription_unavailable",
             "subscription_claim_lost",
+            "subscription_occurrence_unavailable",
+            "subscription_occurrence_access_changed",
+            "subscription_occurrence_requires_review",
+            "subscription_occurrence_unbound_history",
         }
         reason = str(error) if str(error) in known_errors else "subscription_delivery_unavailable"
         if binding is not None:

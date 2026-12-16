@@ -13,7 +13,16 @@ from app.core.database import async_session_maker
 from app.core.hashing import get_password_hash
 from app.core.tenant_context import tenant_scope
 from app.main import create_application
-from app.models import AgentTask, AIAnalytics, DigestSubscription, DigestSubscriptionBatch, Job, TenantUser, User
+from app.models import (
+    AgentTask,
+    AIAnalytics,
+    DigestSubscription,
+    DigestSubscriptionBatch,
+    Job,
+    Tenant,
+    TenantUser,
+    User,
+)
 from app.models.planner import TaskRun
 from app.services.digest import subscriptions
 from app.services.planner.canonical_tasks import CreateTask, task_service
@@ -185,7 +194,7 @@ async def test_preview_and_send_are_task_scoped_and_queue_is_coalesced(workspace
 
     from app.channels import registry
     from app.jobs.dispatcher import _execute_claimed
-    from app.models import TenantChannel
+    from app.models import DigestRun, TenantChannel
     from app.models.managers.job_manager import JobManager
     from app.services.digest import builder
 
@@ -202,7 +211,7 @@ async def test_preview_and_send_are_task_scoped_and_queue_is_coalesced(workspace
     send = AsyncMock(return_value={"outcome": "sent", "message_id": "p22-t56-synthetic-message"})
     channel = SimpleNamespace(send_part=send)
     monkeypatch.setattr(registry, "get_channel", lambda name: channel if name == "telegram" else None)
-    summarize = AsyncMock(return_value=(None, {"cost": None}))
+    summarize = AsyncMock(return_value=(None, {"cost": 0.0125}))
     monkeypatch.setattr(builder, "_summarize", summarize)
     claimed = await JobManager.claim_job(jobs[0].id)
     assert claimed is not None
@@ -218,6 +227,147 @@ async def test_preview_and_send_are_task_scoped_and_queue_is_coalesced(workspace
         assert other_sub.last_sent_at is None
         batches = list(await session.scalars(select(DigestSubscriptionBatch)))
         assert len(batches) == 1 and batches[0].analysis_ids == [own.analysis_id] and batches[0].status == "sent"
+
+        batch_id, run_id = batches[0].id, batches[0].run_id
+        run = await session.get(DigestRun, run_id)
+        first_result = run.delivery_state
+        assert run.llm_cost == 0.0125 and first_result
+        assert own_sub.native_epoch is None and own_sub.creator_id == workspace.user.id
+        first_job = await session.get(Job, jobs[0].id)
+        first_window_time = first_job.created_at
+
+    # A second manual request after completion uses the same period even across
+    # a wall-clock boundary in the test runner. It must not rebuild or resend.
+    response = await client.post(
+        "/web/digests/send-now", data={"subscription_id": own.sid, "_csrf": await token(client)}
+    )
+    assert response.status_code == 200
+    async with async_session_maker() as session, session.begin():
+        job = await session.scalar(
+            select(Job).filter_by(
+                tenant_id=workspace.tenants[0].id,
+                agent_task_id=own_sub.schedule_id,
+                status="pending",
+            )
+        )
+        assert job is not None and job.initiated_by_user_id == workspace.user.id
+        job.created_at = first_window_time
+        replay_id = job.id
+    claimed = await JobManager.claim_job(replay_id)
+    assert claimed is not None
+    replay = await _execute_claimed(claimed)
+    assert replay["result"] == {"status": "sent", "batch_id": batch_id}
+    send.assert_awaited_once()
+    summarize.assert_awaited_once()
+    async with async_session_maker() as session:
+        run = await session.get(DigestRun, run_id)
+        assert run.llm_cost == 0.0125 and run.delivery_state == first_result
+        assert len(list(await session.scalars(select(DigestRun).filter_by(tenant_id=workspace.tenants[0].id)))) == 1
+    page = BeautifulSoup((await client.get("/web/digests")).text, "html.parser")
+    # The persisted legacy delivery succeeded, but the batch is not historical
+    # actor proof. The new read model must not disclose its outcome or timing.
+    assert "Нет подтверждённых данных" in page.select_one(f"#subscription-{own.sid} [data-digest-outcome]").get_text()
+    assert "Нет подтверждённых данных" in page.select_one(f"#subscription-{other.sid} [data-digest-outcome]").get_text()
+
+
+async def test_native_dormant_subscription_status_does_not_admit_work(workspace, vk_sources, client, monkeypatch):
+    from bs4 import BeautifulSoup
+
+    from app.core.config import settings
+    from app.jobs.dispatcher import _execute_claimed
+    from app.models.managers.job_manager import JobManager
+    from app.services.digest.native_subscriptions import admit_due_subscription
+
+    prepared = await prepare(workspace, vk_sources)
+    due = datetime(2026, 12, 14, 6, tzinfo=timezone.utc)
+    async with async_session_maker() as session, session.begin():
+        sub = await session.get(DigestSubscription, prepared.sid)
+        alias = await session.get(AgentTask, sub.schedule_id)
+        # ORM lookups can autoflush; resolve all fixture rows before writing a cursor.
+        analysis = await session.get(AIAnalytics, prepared.analysis_id)
+        tenant = await session.get(Tenant, sub.tenant_id)
+        zone = "Europe/Kirov"
+        sub.native_epoch, sub.native_due_at, sub.native_timezone = "disposable-read-status", due, zone
+        analysis.created_at = due + timedelta(days=1)
+        tenant.timezone = zone
+        alias.is_active = False
+        alias.next_run_at = None
+    response = await client.get("/web/digests")
+    assert response.status_code == 200
+    card = BeautifulSoup(response.text, "html.parser").select_one(f"#subscription-{prepared.sid}")
+    assert card and "Автоотправка не запущена" in card.get_text()
+    assert "не запланирована" in card.select_one("[data-digest-next]").get_text()
+    assert card.select_one('form[action$="/send-now"] button').has_attr("disabled")
+    async with async_session_maker() as session:
+        sub = await session.get(DigestSubscription, prepared.sid)
+        assert sub.native_last_job_id is None
+        assert not list(await session.scalars(select(Job).filter_by(tenant_id=workspace.tenants[0].id)))
+
+    # Exercise the real native receipt and exact Job proof only after the
+    # read-only GET assertion. The synthetic analysis is after the boundary,
+    # so this is a completed empty occurrence with no model or transport.
+    with monkeypatch.context() as opt_in:
+        opt_in.setattr(settings, "DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED", True)
+        with workspace.scope():
+            job_id = await admit_due_subscription(prepared.sid, due, now=due + timedelta(minutes=3))
+        assert job_id is not None
+        job = await JobManager.claim_job(job_id, now=due + timedelta(minutes=4))
+        assert job is not None
+        executed = await _execute_claimed(job)
+        assert executed["result"]["status"] == "skipped"
+    page = BeautifulSoup((await client.get("/web/digests")).text, "html.parser")
+    assert "Нет новых результатов" in page.select_one(f"#subscription-{prepared.sid} [data-digest-outcome]").get_text()
+
+
+async def test_manual_send_refuses_staged_native_but_keeps_legacy_admission(workspace, vk_sources, client, monkeypatch):
+    from app.core.config import settings
+
+    staged = await prepare(workspace, vk_sources, title="Staged digest")
+    legacy = await prepare(workspace, vk_sources, title="Legacy manual digest")
+    tenant_id = workspace.tenants[0].id
+    due = datetime(2026, 12, 14, 9, tzinfo=timezone.utc)
+    async with async_session_maker() as session, session.begin():
+        native = await session.get(DigestSubscription, staged.sid)
+        alias = await session.get(AgentTask, native.schedule_id)
+        ordinary = await session.get(DigestSubscription, legacy.sid)
+        legacy_alias_id = ordinary.schedule_id
+        native.native_epoch, native.native_due_at, native.native_timezone = "synthetic-manual-refusal", due, "UTC"
+        alias.is_active, alias.next_run_at = False, None
+
+    # Same authenticated, CSRF-protected request regardless of runtime opt-in.
+    for flag in (False, True):
+        monkeypatch.setattr(settings, "DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED", flag)
+        refused = await client.post(
+            "/web/digests/send-now",
+            data={"subscription_id": staged.sid, "_csrf": await token(client)},
+            follow_redirects=False,
+        )
+        assert refused.status_code == 409
+        assert refused.json() == {"detail": "Для этой подписки ручная отправка пока недоступна."}
+    async with async_session_maker() as session:
+        native = await session.get(DigestSubscription, staged.sid)
+        assert (native.native_epoch, native.native_due_at, native.native_last_job_id) == (
+            "synthetic-manual-refusal",
+            due,
+            None,
+        )
+        assert not list(await session.scalars(select(Job).filter_by(tenant_id=tenant_id)))
+
+    for _ in range(2):
+        admitted = await client.post(
+            "/web/digests/send-now",
+            data={"subscription_id": legacy.sid, "_csrf": await token(client)},
+            follow_redirects=False,
+        )
+        assert admitted.status_code == 303 and admitted.headers["location"] == "/digests"
+    async with async_session_maker() as session:
+        jobs = list(await session.scalars(select(Job).filter_by(tenant_id=tenant_id)))
+        assert len(jobs) == 1
+        assert (jobs[0].job_type, jobs[0].agent_task_id, jobs[0].initiated_by_user_id) == (
+            subscriptions.JOB_TYPE,
+            legacy_alias_id,
+            workspace.user.id,
+        )
 
 
 async def test_foreign_workspace_subscription_is_hidden_and_refused(workspace, vk_sources, client):

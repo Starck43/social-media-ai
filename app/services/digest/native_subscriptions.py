@@ -62,9 +62,11 @@ def receipt_key(receipt):
     )
 
 
-def _occurrence(sub, receipt):
+def _receipt_occurrence(sub, receipt):
+    """Validate the durable scope without assuming this is the latest receipt."""
     _require(
         (
+            receipt.tenant_id,
             receipt.subscription_id,
             receipt.epoch,
             receipt.task_id,
@@ -72,9 +74,9 @@ def _occurrence(sub, receipt):
             receipt.schedule_id,
             receipt.period,
             receipt.timezone_name,
-            receipt.job_id,
         )
         == (
+            sub.tenant_id,
             sub.id,
             sub.native_epoch,
             sub.task_id,
@@ -82,11 +84,14 @@ def _occurrence(sub, receipt):
             sub.schedule_id,
             sub.period,
             sub.native_timezone,
-            sub.native_last_job_id,
         )
     )
-    occurrence = DigestOccurrence(receipt.period, receipt.timezone_name, receipt.due_at)
-    _require(occurrence.next_due == sub.native_due_at)
+    return DigestOccurrence(receipt.period, receipt.timezone_name, receipt.due_at)
+
+
+def _occurrence(sub, receipt):
+    occurrence = _receipt_occurrence(sub, receipt)
+    _require(receipt.job_id == sub.native_last_job_id and occurrence.next_due == sub.native_due_at)
     return occurrence
 
 
@@ -221,11 +226,16 @@ async def _check_predecessor(session, sub):
     previous = await session.scalar(_admissions(sub.tenant_id).filter_by(job_id=sub.native_last_job_id))
     _require(previous is not None)
     occurrence = _occurrence(sub, previous)
-    batch = await bound_batch(session, sub, previous, occurrence)
+    await _settled_receipt(session, sub, previous, occurrence)
+
+
+async def _settled_receipt(session, sub, receipt, occurrence):
+    """Verify the exact terminal native job and its bound batch."""
+    batch = await bound_batch(session, sub, receipt, occurrence)
     job = await session.scalar(
         select(Job).filter_by(
             tenant_id=sub.tenant_id,
-            id=previous.job_id,
+            id=receipt.job_id,
             status="done",
             job_type=subscriptions.JOB_TYPE,
             agent_task_id=None,
@@ -243,6 +253,7 @@ async def _check_predecessor(session, sub):
         and job.result.get("status") == batch.status,
         "subscription_occurrence_requires_drain",
     )
+    return batch
 
 
 async def _lock_isolated_tick_actor(session):

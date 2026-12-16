@@ -54,3 +54,47 @@ async def test_default_flag_fences_admission_and_worker_before_sql(monkeypatch):
     now = datetime.now(UTC)
     assert await admit_due(1, now, now=now) is None
     assert await handle_native_brief({"notification_id": 1}) == {"status": "skipped", "reason": "native_brief_disabled"}
+
+
+async def test_legacy_configuration_cannot_bypass_an_unmigrated_ownership_table(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.exc import ProgrammingError
+
+    from app.core import database
+    from app.core.access_catalog import workspace_grants
+    from app.core.permissions import permission_scope
+    from app.core.tenant_context import tenant_scope
+    from app.models import MorningBriefSettings
+    from app.models.managers.job_manager import JobManager
+    from app.services.social.brief_schedule import configure_schedule
+
+    class BeforeMigration:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        async def scalar(self, query):
+            assert query.get_final_froms() == [MorningBriefSettings.__table__]
+            raise ProgrammingError(str(query), {}, RuntimeError("relation missing on prior schema"))
+
+        commit = AsyncMock()
+        rollback = AsyncMock()
+
+    db = BeforeMigration()
+    lock = AsyncMock()
+    monkeypatch.setattr(settings, "NATIVE_MORNING_BRIEF_ENABLED", False)
+    monkeypatch.setattr(JobManager, "lock_source_admission", lock)
+    monkeypatch.setattr(database, "async_session_maker", lambda: db)
+    with (
+        tenant_scope(7),
+        permission_scope(SimpleNamespace(id=11, is_active=True), member_grants=workspace_grants("owner")),
+    ):
+        with pytest.raises(ProgrammingError, match="relation missing on prior schema"):
+            await configure_schedule(7, 11, local_time="09:00", timezone_name="UTC", days=2, channel="inbox")
+    lock.assert_awaited_once_with(db, 7)
+    db.rollback.assert_awaited_once()
+    db.commit.assert_not_awaited()

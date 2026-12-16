@@ -5,10 +5,10 @@ from datetime import date, datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from app.core.config import settings
-from app.core.database import async_session_maker
+from app.core.database import async_engine, async_session_maker
 from app.core.tenant_context import tenant_scope
 from app.jobs.dispatcher import _execute_claimed
 from app.models import (
@@ -82,7 +82,7 @@ async def _slot(job_id):
         return await db.scalar(select(MorningBriefOccurrence).filter_by(job_id=job_id))
 
 
-async def test_two_admissions_delayed_window_and_immutable_inbox_receipt(case):
+async def test_two_admissions_delayed_window_and_immutable_inbox_receipt(case, monkeypatch):
     world, row = case
     tenant, user = row.tenant_id, row.user_id
     with tenant_scope(tenant):
@@ -118,6 +118,7 @@ async def test_two_admissions_delayed_window_and_immutable_inbox_receipt(case):
         assert (await PersonalInbox(world.users[0]).destination(events[0])).startswith("/digests/morning?")
     revoked = await _save(world, revision=1, enabled=False)
     assert revoked.revision == 2 and revoked.next_due_at is None
+    monkeypatch.setattr(settings, "NATIVE_MORNING_BRIEF_ENABLED", False)
     with owner_scope(world):
         assert await delivered_window(tenant, user, notification_id=notification_id) == opened
         with pytest.raises(ValueError, match="native_owner_present"):
@@ -240,3 +241,81 @@ async def test_populated_downgrade_does_not_drop_settings_or_occurrence(case):
         connection = await db.connection()
         await connection.run_sync(refused)
         assert await db.scalar(select(MorningBriefOccurrence.id).filter_by(job_id=job_id)) is not None
+
+
+@pytest.fixture
+def account_lock_trace():
+    locks = []
+    schema = settings.DB_SCHEMA
+
+    def capture(connection, cursor, statement, parameters, context, executemany):
+        sql = " ".join(statement.upper().split())
+        for table in ("users", "tenants"):
+            if f"FROM {schema.upper()}.{table.upper()} " in sql and " FOR " in sql:
+                locks.append((table, parameters[0], sql.split(" FOR ", 1)[1]))
+
+    event.listen(async_engine.sync_engine, "before_cursor_execute", capture)
+    try:
+        yield locks
+    finally:
+        event.remove(async_engine.sync_engine, "before_cursor_execute", capture)
+
+
+@pytest.mark.parametrize("plans,user_index", [(True, 1), (True, 0), (False, 1)])
+async def test_native_paths_use_account_and_workspace_order(
+    personal_world, monkeypatch, account_lock_trace, plans, user_index
+):
+    world = personal_world
+    tenant = world.tenants[0]
+    user_id = world.users[user_index].id
+    payer_id = tenant.plan_holder_user_id
+    monkeypatch.setattr(settings, "USER_SERVICE_PLANS_ENABLED", plans)
+    monkeypatch.setattr(settings, "NATIVE_MORNING_BRIEF_ENABLED", True)
+
+    def assert_order():
+        tenant_lock = ("tenants", tenant.id, "NO KEY UPDATE")
+        if plans:
+            # The repeated holder UPDATE is the original admission check; it
+            # must not acquire the holder for the first time or upgrade SHARE.
+            expected = [
+                ("users", uid, "UPDATE" if uid == payer_id else "SHARE") for uid in sorted({payer_id, user_id})
+            ] + [("users", payer_id, "UPDATE"), tenant_lock]
+        else:
+            expected = [tenant_lock, ("users", user_id, "SHARE")]
+        assert account_lock_trace[: len(expected)] == expected
+        assert len([row for row in account_lock_trace if row[0] == "users"]) == len(
+            [row for row in expected if row[0] == "users"]
+        )
+        account_lock_trace.clear()
+
+    with owner_scope(world, user_index=user_index):
+        row = await save_settings(
+            user_id=user_id,
+            expected_revision=0,
+            enabled=True,
+            inbox_consent=True,
+            local_time="09:00",
+            timezone_name="Europe/Kirov",
+            days=2,
+            now=DUE - timedelta(hours=1),
+        )
+        assert_order()
+        job_id = await admit_due(row.id, DUE, now=LATE)
+        assert_order()
+        dispatched = await _execute(job_id)
+        assert dispatched["result"]["status"] == "queued"
+        assert_order()
+
+
+async def test_stale_expected_holder_refuses_before_any_new_user_lock(personal_world, monkeypatch, account_lock_trace):
+    from app.core.tenant_context import TenantContextError
+
+    tenant = personal_world.tenants[0]
+    wrong_holder = personal_world.users[1].id
+    assert wrong_holder != tenant.plan_holder_user_id
+    monkeypatch.setattr(settings, "USER_SERVICE_PLANS_ENABLED", True)
+    with tenant_scope(tenant.id):
+        async with async_session_maker() as db, db.begin():
+            with pytest.raises(TenantContextError, match="plan holder changed"):
+                await JobManager.lock_source_admission(db, tenant.id, expected_plan_holder_id=wrong_holder)
+    assert account_lock_trace == []

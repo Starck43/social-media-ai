@@ -300,12 +300,16 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         )
 
     @staticmethod
-    async def lock_source_admission(session: "AsyncSession", tenant_id: int) -> None:
+    async def lock_source_admission(
+        session: "AsyncSession", tenant_id: int, *, expected_plan_holder_id: int | None = None
+    ) -> None:
         """Serialize short admission transactions, never handler execution.
 
         NO KEY UPDATE is exclusive against other admission locks but compatible
         with FK key-share locks held by ordinary tenant-owned inserts. Acquire
         it before task/staged-row locks; nested admission reuses the lock.
+        Callers taking several User locks first may pin the holder so mapping
+        drift never introduces a new User lock outside their order.
         """
         from sqlalchemy import select
 
@@ -321,10 +325,19 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
             raise TenantContextError("Source admission requires READ COMMITTED isolation")
         from app.core.config import settings
 
+        holder_query = select(Tenant.plan_holder_user_id).where(Tenant.id == tenant_id)
+        if expected_plan_holder_id is not None and (
+            not settings.USER_SERVICE_PLANS_ENABLED
+            or type(expected_plan_holder_id) is not int
+            or expected_plan_holder_id <= 0
+        ):
+            raise TenantContextError("Source admission plan holder fence unavailable")
         if settings.USER_SERVICE_PLANS_ENABLED:
             from app.models import User
 
-            holder_id = await session.scalar(select(Tenant.plan_holder_user_id).where(Tenant.id == tenant_id))
+            holder_id = await session.scalar(holder_query)
+            if expected_plan_holder_id is not None and holder_id != expected_plan_holder_id:
+                raise TenantContextError("Source admission plan holder changed")
             if (
                 holder_id is None
                 or await session.scalar(select(User.id).where(User.id == holder_id).with_for_update()) is None
@@ -335,6 +348,8 @@ class JobManager(JobLifecycleMixin, BaseManager["Job"]):
         ).scalar_one_or_none()
         if locked is None:
             raise TenantContextError("Source admission workspace is unavailable")
+        if expected_plan_holder_id is not None and await session.scalar(holder_query) != expected_plan_holder_id:
+            raise TenantContextError("Source admission plan holder changed")
 
     @staticmethod
     async def _source_activity_context(session: "AsyncSession", tenant_id: int, task_id: int | None = None):

@@ -145,7 +145,10 @@ class TenantUIMiddleware:
             and path not in PERSONAL_ACCOUNT_PATHS
             and not personal_connector
             and not path.startswith("/notifications")
-            and not (request.method in ("GET", "HEAD") and path in ("/settings", "/settings/", "/web/settings", "/web/settings/"))
+            and not (
+                request.method in ("GET", "HEAD")
+                and path in ("/settings", "/settings/", "/web/settings", "/web/settings/")
+            )
         ):
             await self._redirect(scope, receive, send, "/invite")
             return

@@ -22,7 +22,7 @@ def test_email_required_in_shared_confirmation(width, theme):
             return route.fulfill(path=ROOT / "app" / path[1:])
         if path == "/web/settings/account/delete":
             posts.append(parse_qs(route.request.post_data))
-            return route.fulfill(status=204)
+            return route.fulfill(content_type="text/html", body="<p>Signed out</p>")
         if path == "/web/settings":
             return route.fulfill(content_type="text/html", body=html)
         route.abort()
@@ -50,6 +50,6 @@ def test_email_required_in_shared_confirmation(width, theme):
         expect(accept).to_be_disabled()
         email.fill(ctx["user"].email)
         with page.expect_response("**/account/delete"):
-            accept.click()
+            accept.click(no_wait_after=True)
         assert posts == [{"confirmation": [ctx["user"].email], "_csrf": [ctx["csrf"]]}]
         browser.close()

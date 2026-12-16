@@ -34,7 +34,6 @@ from app.models.tenancy.tenant import Tenant
 from app.services.tenancy import member_roles
 from app.types import ActionType
 
-from ..models import LLMModel
 from .deps import action_tenant_id, add_flash, ensure_csrf, perms_can, render
 from .settings_connections import clear_yandex_calendar_discovery as _clear_yandex_calendar_discovery
 from .settings_connections import store_yandex_calendar_discovery as _store_yandex_calendar_discovery

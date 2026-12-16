@@ -40,7 +40,17 @@ def extracted():
         node.args.defaults = [ast.Constant(None) for _ in node.args.defaults]
         node.args.kw_defaults = [ast.Constant(None) if n is not None else None for n in node.args.kw_defaults]
     ns = {
-        "TABS": ("account", "connections", "sources", "models", "workspace", "team", "agent", "channels"),
+        "TABS": (
+            "account",
+            "notifications",
+            "connections",
+            "sources",
+            "models",
+            "workspace",
+            "team",
+            "agent",
+            "channels",
+        ),
         "MANAGER_TABS": frozenset({"agent", "channels"}),
         "BACK": "/settings",
         "settings": NS(PERSONAL_BILLING_ENABLED=False),
@@ -281,7 +291,7 @@ async def test_manager_workspace_quota_queries_require_resource_view(gateway):
 async def test_stale_or_foreign_workspace_falls_back_to_own_account_without_queries(gateway, options):
     ns, calls = gateway
     response = await ns["settings_page"](request("agent", manage=True, **options))
-    assert response.context["visible_tabs"] == ("account", "models")
+    assert response.context["visible_tabs"] == ("account", "notifications", "models")
     assert not set(response.context["visible_tabs"]) & {"workspace", "team", "agent", "channels", "platforms"}
     assert response.context["settings_manage"] is False
     assert calls == []

@@ -681,7 +681,9 @@
             {% elif tab == 'channels' and settings_manage %}
                 <section class="mt-6 ui-card" aria-label="Чаты для дайджестов">
                     <h3 class="font-semibold">{{ tenant.name }} · Чаты для дайджестов</h3>
+                    {% if channels %}
                     <p class="mt-2 text-sm ui-muted">Включите нужные чаты и сохраните выбор отдельно для каждого. Сообщения увидят все участники чата.</p>
+                    {% endif %}
                     {% for ch in channels %}
                     <article class="settings-channel">
                         <div class="min-w-0">

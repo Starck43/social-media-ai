@@ -1,6 +1,6 @@
 {% from "web/_source_service.html" import indicator %}
-{% macro launchers(items) %}
-    {% for spec in items %}
+<div class="source-services">
+    {% for spec in used_services %}
         <button type="button" class="ui-button ui-button-quiet source-connector"
                 data-dialog-open="source-connect-dialog" data-source-connect="{{ spec.platform }}">
             {% if spec.platform in ('vk', 'telegram', 'slack') %}{{ brand_icon(spec.platform, spec.title, decorative=true) }}
@@ -8,14 +8,9 @@
             <span data-service-title>{{ spec.title }}</span>
             {{ indicator(spec.platform, (connector_states|default({})).get(spec.platform, 'add')) }}
         </button>
-    {% endfor %}
-{% endmacro %}
-<div class="source-services">
-    {% if used_services %}
-        {{ launchers(used_services) }}
     {% else %}
         <p class="text-sm ui-muted">Для включённых источников нет доступных сервисов.</p>
-    {% endif %}
+    {% endfor %}
 </div>
 {% if perms and perms.can('plannertask', 'view') %}
 <section class="source-sandbox" data-source-sandbox>

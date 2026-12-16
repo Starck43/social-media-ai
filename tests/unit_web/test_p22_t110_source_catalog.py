@@ -94,3 +94,17 @@ def test_count_once_across_owned_legacy_and_plan_links():
         assert db.execute(source_usage_statement(7, [11, 12])).all() == [(11, 2)]
         run("INSERT INTO task_triggers VALUES(101,1,7,NULL)")
         assert sorted(db.execute(source_usage_statement(7, [11, 12])).all()) == [(11, 3), (12, 1)]
+
+        from app.models.planner import Task, TaskParticipant
+        from app.services.collection.source_deletion import source_reader_keys
+        from app.web.sources import _visible_source_tasks
+
+        run("CREATE TABLE tasks(id,tenant_id,owner_user_id,assignee_id,visibility,deleted_at)")
+        run(f"CREATE TABLE {TaskParticipant.__tablename__}(task_id,tenant_id,user_id,role)")
+        run("INSERT INTO tasks VALUES(100,7,4,NULL,'private',NULL),(101,7,5,NULL,'private',NULL)")
+        run("INSERT INTO task_bindings VALUES(11,100,2,7),(11,100,3,7)")
+        keys = source_reader_keys(7, [11])
+        assert sorted(db.scalars(keys.select().with_only_columns(keys.c.reader_id))) == [-2, 100, 101]
+        for actor, expected in [(4, [100]), (5, [101]), (6, [])]:
+            visible = _visible_source_tasks(keys, (7, actor, "member")).with_only_columns(Task.id)
+            assert list(db.scalars(visible)) == expected

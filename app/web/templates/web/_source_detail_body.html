@@ -2,6 +2,7 @@
 {% from "web/_icons.html" import icon, brand_icon %}
 {% from "web/_pickers.html" import popover_select %}
 {% set dialog_view = dialog_view | default(false) %}
+{% set canonical_tasks = canonical_tasks | default([]) %}
 {% if not source %}
     <div id="source-detail-body">
         {{ empty_state("В этом пространстве источник недоступен. Проверьте, какое пространство выбрано в меню профиля.", height="h-64") }}
@@ -273,11 +274,11 @@
 
             <section class="source-sidebar-section">
                 <h2>{{ icon('tasks') }} Связанные с источником задачи
-                    {% if can_view_tasks %}<span class="ui-count">{{ schedules|length }}</span>{% endif %}
+                    {% if can_view_tasks %}<span class="ui-count">{{ schedules|length + canonical_tasks|length }}</span>{% endif %}
                 </h2>
                 {% if not can_view_tasks %}
                     <p class="ui-muted">Нет доступа к просмотру задач. Обратитесь к администратору рабочего пространства.</p>
-                {% elif not schedules %}
+                {% elif not schedules and not canonical_tasks %}
                     <p class="ui-muted">Задач, в которых указан этот источник, пока нет.</p>
                 {% else %}
                     <ul class="source-schedules">
@@ -289,6 +290,15 @@
                                 <span>{{ task.name }}</span>{{ icon('arrow-right') }}
                             </a>
                             <p id="source-task-{{ task.id }}" class="source-caption ui-muted">{{ status }} · {{ task.cron_label }} · Следующий запуск {{ task.next_run_label }}</p>
+                        </li>
+                    {% endfor %}
+                    {% for task in canonical_tasks %}
+                        <li>
+                            <a href="{{ task.href }}" data-unified-task-editor data-unified-task-title="{{ task.name }}" aria-describedby="source-task-canonical-{{ task.id }}">
+                                <span class="ui-dot {{ 'ui-positive' if task.effective_active else 'ui-muted' }}" aria-hidden="true"></span>
+                                <span>{{ task.name }}</span>{{ icon('arrow-right') }}
+                            </a>
+                            <p id="source-task-canonical-{{ task.id }}" class="source-caption ui-muted">{{ task.caption }}</p>
                         </li>
                     {% endfor %}
                     </ul>

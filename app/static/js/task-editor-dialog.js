@@ -289,11 +289,12 @@
                 more.hidden = matches <= limit;
             }
             const vk = active.has("vk");
-            const implicit = !selected && !fields.querySelector('[name="usernames"]').value.trim();
+            const implicit = !selected && !fields.querySelector('input[type="hidden"][name="source_ids"]') &&
+                !fields.querySelector('[name="usernames"]').value.trim();
             if (expand) {
                 scope.hidden = !vk || implicit || anchor;
                 expand.disabled = scope.hidden;
-                if (!vk) expand.checked = false;
+                if (!vk || anchor) expand.checked = false;
             }
             const broad = vk && (anchor || implicit || expand?.checked);
             if (city) {
@@ -305,7 +306,7 @@
             let hint = "Фразы отбирают публикации выбранных источников. Без фраз собираются все доступные публикации.";
             if (broad) {
                 hint = "Введите фразы для поиска по доступным публикациям ВКонтакте. Нужен личный доступ VK.";
-                if (selected && !anchor || selected > 1) hint += " В выбранных источниках те же фразы служат фильтром.";
+                if ((selected && !anchor) || selected > 1) hint += " В выбранных источниках те же фразы служат фильтром.";
                 if (kinds.length && kinds.every(el => el.value === "user")) hint += " Поиск профилей ограничен людьми.";
                 if (kinds.length && kinds.every(el => el.value !== "user")) hint += " Поиск профилей ограничен сообществами.";
             }

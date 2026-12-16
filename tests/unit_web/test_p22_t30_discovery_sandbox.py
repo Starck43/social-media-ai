@@ -352,13 +352,14 @@ async def test_sandbox_handoff_populates_canonical_task_new_entry_and_builds_soc
     platforms = re.findall(r'name="platforms" value="([^"]+)" checked', res.text)
     assert platforms == ["vk"]
     assert "дизайн интерьера\nремонт" in res.text
-    assert '<option value="all" selected>' in res.text
+    assert 'data-popover-option="all" aria-selected="true"' in res.text
     assert 'name="city" maxlength="120" value="Киров"' in res.text
     assert 'name="city_id" value="66"' in res.text
     assert 'name="source_ids" value="12" checked' in res.text
     assert re.search(r'<textarea[^>]*name="usernames"[^>]*></textarea>', res.text)
     assert "Новые кандидаты ещё не подключены в «Источники»: 7" in res.text
-    assert 'name="source_types" value="search" checked' in res.text
+    assert re.search(r'name="search_everywhere"[^>]*value="yes"[^>]*checked', res.text)
+    assert 'name="source_types" value="search"' not in res.text
     assert "assist=1" not in res.text
 
     # Verify the form produced for matched source + unmatched person candidate builds a valid plan via social_plan.

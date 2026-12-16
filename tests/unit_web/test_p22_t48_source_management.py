@@ -301,9 +301,11 @@ def test_review_controls_require_permission_and_unblocked_source(env: Environmen
 
 def test_wizard_link_opens_the_dialog_in_page() -> None:
     automation = (TEMPLATES / "web/_task_editor_automation.html").read_text()
+    assert "social.sources(" in automation
+    automation = (TEMPLATES / "web/_social_fields.html").read_text()
     assert "data-sources-dialog-open" in automation
     assert 'data-sources-dialog-url="/web/sources/dialog?platform=' in automation
-    assert "{{ current_platform|urlencode }}" in automation
+    assert "{{ (selected|first|default(''))|urlencode }}" in automation
     assert "Управление источниками" in automation
     link = automation.split("data-sources-dialog-open", 1)[1].split("</button>", 1)[0]
     assert 'target="_blank"' not in link

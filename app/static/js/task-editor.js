@@ -136,6 +136,15 @@
                 }
                 if (ctrl && typeof val === "string" && "value" in ctrl) {
                     ctrl.value = val;
+                    const picker = ctrl.closest?.("[data-popover-select]");
+                    if (picker) {
+                        for (const item of picker.querySelectorAll("[data-popover-option]")) {
+                            const active = item.dataset.popoverOption === val;
+                            item.setAttribute("aria-selected", String(active));
+                            if (active) picker.querySelector("[data-popover-label]").textContent =
+                                item.querySelector("[data-popover-option-label], span").textContent;
+                        }
+                    }
                 }
             }
         }

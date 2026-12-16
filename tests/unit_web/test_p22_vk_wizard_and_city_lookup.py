@@ -374,7 +374,7 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
 
         # Verify social_plan code allows selected sources with empty queries even when city is present
         self.assertIn('if has_vk and queries and (form.get("city", "").strip() or form.get("city_id")):', te_src)
-        self.assertIn("elif has_vk and not queries and (global_search or has_anchor):", te_src)
+        self.assertIn('elif has_vk and not queries and (global_search or has_anchor or form.get("search_everywhere") == "yes"):', te_src)
 
     def test_draft_persistence_and_repeated_source_types_wiring(self):
         drafts_path = ROOT / "app/services/task_editor_drafts.py"
@@ -500,19 +500,6 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('params={"mode": "auto"}', te_src)
         self.assertIn('params={"query": queries[0], "mode": "auto"}', te_src)
 
-    async def test_validate_plan_payer_allows_owner_mode_and_superuser(self):
-        from app.core.config import settings
-        from app.services.task_execution_plans import validate_plan_payer
-
-        plan = SimpleNamespace(steps=[SimpleNamespace(operation="social.analyze")], dry_run=False, pay_with_own_account=True)
-        session = SimpleNamespace(scalar=AsyncMock(return_value=SimpleNamespace(id=7, is_superuser=True)))
-        with patch.object(settings, "PERSONAL_BILLING_ENABLED", False):
-            self.assertEqual(await validate_plan_payer(session, plan, 42), 42)
-        session.scalar.assert_not_awaited()
-        with patch.object(settings, "PERSONAL_BILLING_ENABLED", True):
-            self.assertEqual(await validate_plan_payer(session, plan, 7), 7)
-        session.scalar.assert_awaited_once()
-
     def test_no_payer_checkbox_no_duplicate_modal_title_and_vanilla_schedule_builder(self):
         auto_tpl = (ROOT / "app/web/templates/web/_task_editor_automation.html").read_text(encoding="utf-8")
         qc_tpl = (ROOT / "app/web/templates/web/task_quick_create.html").read_text(encoding="utf-8")
@@ -534,6 +521,20 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("data-sched-day=", sched_tpl)
         self.assertIn("initTaskScheduleBuilders", sched_js)
 
+
+class WizardPayerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_validate_plan_payer_allows_owner_mode_and_superuser(self):
+        from app.core.config import settings
+        from app.services.task_execution_plans import validate_plan_payer
+
+        plan = SimpleNamespace(steps=[SimpleNamespace(operation="social.analyze")], dry_run=False, pay_with_own_account=True)
+        session = SimpleNamespace(scalar=AsyncMock(return_value=SimpleNamespace(id=7, is_superuser=True)))
+        with patch.object(settings, "PERSONAL_BILLING_ENABLED", False):
+            self.assertEqual(await validate_plan_payer(session, plan, 42), 42)
+        session.scalar.assert_not_awaited()
+        with patch.object(settings, "PERSONAL_BILLING_ENABLED", True):
+            self.assertEqual(await validate_plan_payer(session, plan, 7), 7)
+        session.scalar.assert_awaited_once()
 
 if __name__ == "__main__":
     unittest.main()

@@ -72,7 +72,7 @@
 <fieldset class="task-editor-block" data-social-search>
     <legend class="task-editor-legend">Что искать</legend>
     <label class="task-editor-label">Поисковые фразы
-        <textarea class="ui-control task-editor-input" name="queries" rows="2" maxlength="10050" placeholder="Одна фраза на строку">{{ values.get('queries', plan.get('queries', '')) }}</textarea>
+        <textarea class="ui-control task-editor-input" name="queries" id="task-queries" rows="2" maxlength="10050" placeholder="Одна фраза на строку">{{ values.get('queries', plan.get('queries', '')) }}</textarea>
     </label>
     <div class="task-editor-label">Совпадение фраз
         {{ popover_select('queries_match', 'social-match', [('any','Любая из фраз',''), ('all','Все фразы','')], values.get('queries_match', plan.get('queries_match', 'any')), allow_empty=false, label='Совпадение фраз') }}

@@ -50,7 +50,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P3
 
-- [Q-19](docs/tasks/q-19.md) Desktop security review and real-device proof before activation — **TODO** · open · [scaffold](https://github.com/Starck43/social-media-ai/pull/425#issuecomment-6685420638) · `P3` · `C4`
+- [Q-19](docs/tasks/q-19.md) Desktop source review in progress, real-device proof before activation — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P3` · `C4`
 - [Q-22](docs/tasks/q-22.md) Native platforms and Windows runtime at project end — **TODO** · owner · [decision](https://github.com/Starck43/social-media-ai/pull/489#issuecomment-6892856024) · `P3` · `C4`
 
 ## Accepted with reservations — tracked caveats

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.permissions import get_current_user
@@ -77,6 +77,7 @@ class NotificationReceiptManager(BaseManager):
         of historical shared flags.
         """
         from app.models import Notification, Tenant, TenantUser, User
+        from app.models.notifications.notification import outcome_run_id
 
         tenant_id = current_tenant_id()
         if type(tenant_id) is not int or tenant_id <= 0:
@@ -138,6 +139,14 @@ class NotificationReceiptManager(BaseManager):
                 event = await session.scalar(
                     select(Notification).where(Notification.tenant_id == tenant_id, Notification.dedup_key == dedup_key)
                 )
+                # Replaying an outcome published before canonical task attribution
+                # changed must still compare all immutable content and recipients.
+                if (
+                    related_entity_type == "canonical_task"
+                    and event.related_entity_type == "task"
+                    and outcome_run_id(dedup_key) is not None
+                ):
+                    values["related_entity_type"] = "task"
                 if any(
                     getattr(event, key) != values[key]
                     for key in (
@@ -174,6 +183,7 @@ class NotificationReceiptManager(BaseManager):
         limit=100,
         offset=0,
         notification_id=None,
+        notification_ids=None,
         tenant_id=None,
         dedup_key=None,
         related_entity_types=None,
@@ -190,6 +200,8 @@ class NotificationReceiptManager(BaseManager):
             conditions.append(Notification.created_at >= since)
         if notification_id is not None:
             conditions.append(Notification.id == notification_id)
+        if notification_ids is not None:
+            conditions.append(Notification.id.in_(notification_ids))
         if tenant_id is not None:
             conditions.append(Notification.tenant_id == tenant_id)
         if dedup_key is not None:
@@ -206,6 +218,38 @@ class NotificationReceiptManager(BaseManager):
         )
         async with self._get_owned_session() as session:
             return list((await session.execute(statement)).all())
+
+    async def reauth_providers(self, user_id):
+        """Only the latest incident of an active, actor-owned connection can be renewed.
+
+        A later health check can change checked_at without renewing the grant.
+        Include acknowledged incidents in the maximum so old receipts stay superseded.
+        """
+        self._actor(user_id)
+        from app.models import Notification, WorkspaceConnection
+        from app.types import NotificationType
+
+        origin = current_tenant_id()
+        statement = (
+            select(func.max(Notification.id), WorkspaceConnection.provider_id)
+            .select_from(Notification)
+            .join(self.model, self.model.notification_id == Notification.id)
+            .join(WorkspaceConnection, WorkspaceConnection.id == Notification.related_entity_id)
+            .where(
+                self.model.user_id == user_id,
+                Notification.tenant_id == origin,
+                Notification.related_entity_type == "workspace_connection",
+                Notification.notification_type == NotificationType.SOURCE_AUTH_REQUIRED,
+                Notification.dedup_key.startswith("oauth_reauth:", autoescape=True),
+                WorkspaceConnection.tenant_id == origin,
+                WorkspaceConnection.owner_user_id == user_id,
+                WorkspaceConnection.is_active.is_(True),
+                WorkspaceConnection.state == "reauth",
+            )
+            .group_by(WorkspaceConnection.id, WorkspaceConnection.provider_id)
+        )
+        async with self._get_owned_session() as session:
+            return dict((await session.execute(statement)).all())
 
     async def mark_read(self, user_id, notification_ids):
         self._actor(user_id)

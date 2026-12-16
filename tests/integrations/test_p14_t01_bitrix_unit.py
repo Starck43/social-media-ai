@@ -56,6 +56,7 @@ from app.integrations.oauth import (
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.integrations.connection import WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.notifications.notification import Notification
+from tests.shared.oauth_notifications import OAuthNotificationSession
 
 
 class _ScalarResult:
@@ -72,11 +73,13 @@ class _ScalarResult:
         return list(self._rows)
 
 
-class FakeBitrixDBSession:
+class FakeBitrixDBSession(OAuthNotificationSession):
+    result = _ScalarResult
+
     def __init__(self) -> None:
+        super().__init__()
         self.connections: dict[int, WorkspaceConnection] = {}
         self.secrets: dict[int, WorkspaceConnectionSecret] = {}
-        self.notifications: list[Notification] = []
         self._next_id = 1
         self.active_users = {101, 102, 202}
         self.active_tenants = {10, 20}
@@ -114,6 +117,8 @@ class FakeBitrixDBSession:
         return None
 
     async def execute(self, stmt: Any) -> _ScalarResult:
+        if stmt.is_insert:
+            return self.insert_notification(stmt)
         params = stmt.compile().params
         tables = {getattr(f, "name", "") for f in stmt.get_final_froms()}
 
@@ -366,6 +371,7 @@ async def test_oauth_connect_rest_calls_batch_refresh_and_health() -> None:
         reauth_health = await b24.check_health(tenant_id=10, actor_id=101, connection_id=conn_id, session=session)
         assert reauth_health["state"] == "reauth"
         assert reauth_health["check_code"] == "oauth_reauth_required"
+        assert session.receipts == [(session.notifications[0].id, 101)]
 
         # 7. Admin-only webhook fallback: denied for manager (102), allowed for owner (101)
         set_current_user(SimpleNamespace(id=102, is_active=True))

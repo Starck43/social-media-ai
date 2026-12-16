@@ -134,25 +134,12 @@ async def _visible_pins(session, case, boundary: str, scopes: tuple[str, ...], p
     return visible
 
 
-async def _is_latest(session, row: CaseComparisonRevision) -> bool:
-    top = await session.scalar(
-        select(CaseComparisonRevision.id)
-        .where(
-            CaseComparisonRevision.tenant_id == row.tenant_id,
-            CaseComparisonRevision.case_evidence_id == row.case_evidence_id,
-            CaseComparisonRevision.sku == row.sku,
-        )
-        .order_by(CaseComparisonRevision.id.desc())
-        .limit(1)
-    )
-    return top == row.id
-
-
-def _view(row: CaseComparisonRevision, *, is_current: bool) -> dict:
+def _view(row: CaseComparisonRevision, *, evidence_is_current: bool) -> dict:
     return {
         "id": row.id,
         "snapshot_hash": row.snapshot_hash,
-        "is_current": is_current,
+        # This snapshot's visible pins only. No global recency or approval state.
+        "evidence_is_current": evidence_is_current,
         "snapshot": deepcopy(row.snapshot),
     }
 
@@ -228,7 +215,7 @@ async def store_case_comparison(
         )
     )
     if row is not None:
-        return _view(row, is_current=await _is_latest(session, row))
+        return _view(row, evidence_is_current=True)
     row = CaseComparisonRevision(
         tenant_id=case.tenant_id,
         case_evidence_id=case.id,
@@ -239,7 +226,7 @@ async def store_case_comparison(
     )
     session.add(row)
     await session.flush()
-    return _view(row, is_current=True)
+    return _view(row, evidence_is_current=True)
 
 
 async def read_case_comparison(case_id: int, comparison_id: int, *, boundary: str = "cloud", session=None) -> dict:
@@ -269,9 +256,7 @@ async def read_case_comparison(case_id: int, comparison_id: int, *, boundary: st
     visible = await _visible_pins(session, case, boundary, scopes, pins)
     if any(visible[pin][1] != offer["revision_hash"] for pin, offer in zip(pins, offers, strict=True)):
         raise ComparisonUnavailable("case_comparison_unavailable")
-    is_current = (
-        row.snapshot["case_revision_hash"] == case.revision_hash
-        and all(visible[pin][0] == pin[1] for pin in pins)
-        and await _is_latest(session, row)
+    evidence_is_current = row.snapshot["case_revision_hash"] == case.revision_hash and all(
+        visible[pin][0] == pin[1] for pin in pins
     )
-    return _view(row, is_current=is_current)
+    return _view(row, evidence_is_current=evidence_is_current)

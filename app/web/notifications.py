@@ -11,7 +11,7 @@ from app.services.notifications.attention import positive_id
 from app.services.notifications.delivery_signal import navigation_allowed
 from app.services.notifications.inbox import PersonalInbox
 from app.services.notifications.links import valid_intent
-from app.services.notifications.preferences import DEFAULTS as PREFERENCE_DEFAULTS
+from app.services.notifications.preferences import DISPLAY_DEFAULTS as PREFERENCE_DEFAULTS
 from app.services.notifications.preferences import validate as validate_preferences
 
 from .deps import ensure_csrf, render
@@ -79,6 +79,8 @@ async def notification_preferences_save(request: Request):
         )
     try:
         stored = await NotificationPreference.objects.save_for_user(user.id, value)
+    except ValueError:
+        return _unavailable(409)
     except NotificationPreferenceUserInactive:
         return _unavailable(401)
     except Exception:
@@ -130,18 +132,27 @@ async def notification_inbox_page(request: Request, page: int = Query(1, ge=1)):
     user = _active_user(request)
     if user is None:
         return _unavailable(401)
-    entries = await PersonalInbox(user).entries(limit=50, offset=(page - 1) * 50)
-    response = render(request, "web/notification_inbox.html", entries=entries, page=page)
+    entries, has_more = await PersonalInbox(user).history(page)
+    response = render(request, "web/notification_inbox.html", entries=entries, page=page, has_more=has_more)
     response.headers["Cache-Control"] = "no-store"
     return response
 
 
 @router.post("/read-all")
-async def notifications_read_all(request: Request, token: str = Form("", alias="_csrf"), workspace_id: str = Form("")):
+async def notifications_read_all(
+    request: Request,
+    token: str = Form("", alias="_csrf"),
+    workspace_id: str = Form(""),
+    ids: list[int] = Form(..., min_length=1, max_length=100),
+):
     user = _active_user(request)
     if user is None or not ensure_csrf(request, token):
         return _unavailable(403)
-    count = await PersonalInbox(user).read_window()
+    if any(not 0 < item_id <= 2147483647 for item_id in ids):
+        return _unavailable(422)
+    if workspace_id != str(getattr(request.state, "tenant_id", None)):
+        return _unavailable()
+    count = await PersonalInbox(user).read_window(ids)
     return JSONResponse(
         {
             "marked": count,

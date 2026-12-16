@@ -5,13 +5,19 @@ import hashlib
 from dataclasses import replace
 
 import pytest
+from alembic import command
+from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import delete, func, select, update
 
 from app.core.access_catalog import workspace_grants
-from app.core.database import async_session_maker
+from app.core.config import settings
+from app.core.database import async_engine, async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import tenant_scope
-from app.models import DocumentRevision, KnowledgeDocument, KnowledgeSnippet, TenantUser
+from app.models import DocumentRevision, KnowledgeDocument, KnowledgeSnippet, ModelType, Permission, TenantUser
+from app.models.identity.role import role_permission
 from app.models.knowledge.case_comparison import CaseComparisonRevision
 from app.services.cases.comparisons import (
     ComparisonUnavailable,
@@ -102,7 +108,7 @@ async def test_same_quote_retry_and_new_quote_revision_preserve_history(cases_wo
     with tenant_scope(tenant_id), permission_scope(actor, is_owner=True):
         first = await _save(case_id, [offer_a, offer_b])
         retry = await _save(case_id, [offer_b, replace(offer_a, pack_price="7200.00")])
-        assert first == retry and first["is_current"]
+        assert first == retry and first["evidence_is_current"]
         assert first["snapshot"]["terms_source"] == "operator_entered"
         assert first["snapshot"]["offers"][0]["whole_pack_total_rub_quoted_basis"] == "14400.00"
         assert first["snapshot"]["offers"][1]["whole_pack_total_rub_quoted_basis"] == "12000.00"
@@ -121,11 +127,11 @@ async def test_same_quote_retry_and_new_quote_revision_preserve_history(cases_wo
         with pytest.raises(StaleComparisonEvidence):
             await _save(case_id, [offer_a, offer_b])
         stale = await read_case_comparison(case_id, first["id"])
-        assert not stale["is_current"] and stale["snapshot"] == first["snapshot"]
+        assert not stale["evidence_is_current"] and stale["snapshot"] == first["snapshot"]
 
         new_offers = [replace(offer_a, revision_id=updated.current_revision_id, pack_price="6500"), offer_b]
         second = await _save(case_id, new_offers)
-        assert second["is_current"] and second["id"] != first["id"]
+        assert second["evidence_is_current"] and second["id"] != first["id"]
         assert second["snapshot_hash"] != first["snapshot_hash"]
         assert (await read_case_comparison(case_id, first["id"])) == stale
 
@@ -203,3 +209,72 @@ async def test_concurrent_identical_saves_keep_one_revision(cases_world):
             )
         )
         assert count == 1
+
+
+async def test_current_evidence_does_not_reveal_hidden_newer_comparison(cases_world):
+    tenant_id = cases_world.tenants[0].id
+    actor = cases_world.users[0]
+    case_id, offers = await _seed_case(tenant_id)
+    with tenant_scope(tenant_id), permission_scope(actor, is_owner=True):
+        visible = await _save(case_id, offers)
+        before = await read_case_comparison(case_id, visible["id"])
+        hidden = await _save(case_id, [replace(offers[0], pack_price="7300"), offers[1]], boundary="company")
+        assert visible["id"] != hidden["id"]
+        with pytest.raises(ComparisonUnavailable):
+            await read_case_comparison(case_id, hidden["id"])
+        assert (await read_case_comparison(case_id, visible["id"])) == before
+        assert before == await _save(case_id, offers)
+        assert before["evidence_is_current"] is True and "is_current" not in before
+
+
+async def test_f2_migration_preserves_deliberate_unrelated_catalog_gap_in_both_directions():
+    if require_isolated_schema() != "t12_drill":
+        pytest.skip("requires disposable t12_drill for a real reversible migration edge")
+    config = Config("alembic.ini")
+    (edge,) = (
+        script
+        for script in ScriptDirectory.from_config(config).walk_revisions()
+        if script.path.endswith("p22t94f2_case_comparisons.py")
+    )
+    assert isinstance(edge.down_revision, str)
+    control = (
+        select(Permission.id)
+        .join(ModelType, Permission.model_type_id == ModelType.id)
+        .where(ModelType.resource_key == "collection.platform", Permission.action_type == ActionType.VIEW)
+    )
+
+    def cycle(conn):
+        config.attributes["connection"] = conn
+
+        def current():
+            return MigrationContext.configure(
+                conn, opts={"version_table_schema": settings.DB_SCHEMA}
+            ).get_current_revision()
+
+        def remove_control():
+            permission_id = conn.execute(control).scalar_one()
+            conn.execute(delete(role_permission).where(role_permission.c.permission_id == permission_id))
+            conn.execute(delete(Permission).where(Permission.id == permission_id))
+            assert conn.scalar(control) is None
+
+        if current() != edge.revision:
+            pytest.skip("start the disposable migration fixture on the exact F2 edge")
+        remove_control()
+        command.downgrade(config, edge.down_revision)
+        assert current() == edge.down_revision
+        repair_on_downgrade = conn.scalar(control)
+        # Test the upgrade leg from the same deliberate gap even on a red run.
+        if repair_on_downgrade is not None:
+            remove_control()
+        command.upgrade(config, edge.revision)
+        assert current() == edge.revision
+        assert (repair_on_downgrade, conn.scalar(control)) == (None, None)
+
+    async with async_engine.connect() as connection:
+        transaction = await connection.begin()
+        try:
+            original_id = (await connection.execute(control)).scalar_one()
+            await connection.run_sync(cycle)
+        finally:
+            await transaction.rollback()
+        assert await connection.scalar(control) == original_id

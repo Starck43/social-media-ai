@@ -17,6 +17,7 @@ Key invariants:
 from __future__ import annotations
 
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+from fractions import Fraction
 from typing import Any
 
 MISSING_PRICE = "MISSING_PRICE"
@@ -155,7 +156,7 @@ def compare_whole_pack_quote(
     """Compare discrete goods without assuming fractional packs are available.
 
     No inferred FX or VAT; total quoted-basis cost excludes unquoted charges.
-    Normalize once per displayed value rather than multiplying rounded units.
+    Each displayed value rounds once from an exact rational amount.
     """
     for name, value in (("requested_units", requested_units), ("units_per_pack", units_per_pack)):
         if type(value) is not int or not 0 < value <= 1_000_000:
@@ -176,6 +177,8 @@ def compare_whole_pack_quote(
         vat = None
     price = None if pack_price is None else _bounded_decimal(pack_price, "pack_price", 1_000_000_000_000)
     packs = (requested_units + units_per_pack - 1) // units_per_pack
+    gross_pack = None if price is None else Fraction(price) * Fraction(fx)
+    amount = None if gross_pack is None else gross_pack * 100 / (100 + Fraction(vat or 0))
     return {
         "units_per_pack": units_per_pack,
         "packs_to_buy": packs,
@@ -185,18 +188,12 @@ def compare_whole_pack_quote(
         "fx_to_rub": _decimal_text(fx),
         "vat_mode": vat_mode,
         "vat_rate_percent": None if vat is None else _decimal_text(vat),
-        "unit_price_rub_no_vat": (
-            None if price is None else _pack_normalized(price, units_per_pack, currency, fx, vat_mode, vat)
-        ),
+        "unit_price_rub_no_vat": None if amount is None else _cent_text(amount / units_per_pack),
         "normalized_total_rub_no_vat": (
-            None
-            if price is None
-            else _pack_normalized(price * requested_units, units_per_pack, currency, fx, vat_mode, vat)
+            None if amount is None else _cent_text(amount * requested_units / units_per_pack)
         ),
-        "whole_pack_total_rub_no_vat": (
-            None if price is None else _pack_normalized(price * packs, 1, currency, fx, vat_mode, vat)
-        ),
-        "whole_pack_total_rub_quoted_basis": None if price is None else str(quantize_money(price * packs * fx)),
+        "whole_pack_total_rub_no_vat": None if amount is None else _cent_text(amount * packs),
+        "whole_pack_total_rub_quoted_basis": None if gross_pack is None else _cent_text(gross_pack * packs),
     }
 
 
@@ -213,13 +210,16 @@ def _bounded_decimal(value: Decimal | int | str | None, name: str, max_value: in
 
 
 def _decimal_text(value: Decimal) -> str:
-    return "0" if not value else format(value.normalize(), "f")
+    if not value:
+        return "0"
+    fixed = format(value, "f")
+    return fixed.rstrip("0").rstrip(".") if "." in fixed else fixed
 
 
-def _pack_normalized(price: Decimal, units: int, currency: str, fx: Decimal, vat_mode: str, vat: Decimal | None) -> str:
-    return str(
-        normalize_unit_price_to_rub_no_vat(price, currency, vat_mode, vat or Decimal("0"), units, {currency: fx})
-    )
+def _cent_text(amount: Fraction) -> str:
+    # Fraction.__round__ is exact half-even on the integer cent.
+    whole, cents = divmod(round(amount * 100), 100)
+    return f"{whole}.{cents:02d}"
 
 
 def build_comparison_row(

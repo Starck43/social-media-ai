@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from app.core.config import settings
 
 revision = "p22t94f2_case_comparisons"
-down_revision = "0181"
+down_revision = "0182"
 branch_labels = None
 depends_on = None
 TABLE = "case_comparison_revisions"
@@ -36,7 +36,6 @@ def upgrade():
         sa.CheckConstraint("jsonb_typeof(snapshot) = 'object'", name="ck_case_comparison_snapshot_object"),
         schema=schema,
     )
-    op.create_index("ix_case_comparison_latest", TABLE, ["tenant_id", "case_evidence_id", "sku", "id"], schema=schema)
 
 
 def downgrade():

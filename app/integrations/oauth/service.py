@@ -37,7 +37,7 @@ from app.integrations.catalog import CATALOG_VERSION, PROVIDERS, OAuthMethod
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.identity.user import User
 from app.models.integrations.connection import WorkspaceConnection, WorkspaceConnectionSecret
-from app.models.notifications.notification import Notification
+from app.models.notifications.notification_receipt import NotificationReceipt
 from app.models.tenancy.tenant import Tenant
 from app.models.tenancy.tenant_user import TenantUser
 from app.models.tenancy.workspace_role import WorkspaceRole
@@ -168,6 +168,7 @@ async def _authorize_member(session, tenant_id: int, actor_id: int) -> None:
             select(TenantUser).where(
                 TenantUser.tenant_id == tenant_id,
                 TenantUser.user_id == actor_id,
+                TenantUser.channel == "web",
                 TenantUser.is_active.is_(True),
             )
         )
@@ -507,28 +508,31 @@ class WorkspaceOAuthService:
         """Serialize token refresh per connection so concurrent callers perform at most one HTTP call."""
         lock = self._lock_for(connection_id)
         async with lock:
-            if session is None:
-                async with async_session_maker() as owned, owned.begin():
-                    return await self._refresh_locked(
-                        session=owned,
-                        tenant_id=tenant_id,
-                        actor_id=actor_id,
-                        connection_id=connection_id,
-                        method_id=method_id,
-                        token_url_override=token_url_override,
-                        force=force,
-                        now=now or datetime.now(timezone.utc),
-                    )
-            return await self._refresh_locked(
-                session=session,
-                tenant_id=tenant_id,
-                actor_id=actor_id,
-                connection_id=connection_id,
-                method_id=method_id,
-                token_url_override=token_url_override,
-                force=force,
-                now=now or datetime.now(timezone.utc),
-            )
+
+            async def refresh(db):
+                return await self._refresh_locked(
+                    session=db,
+                    tenant_id=tenant_id,
+                    actor_id=actor_id,
+                    connection_id=connection_id,
+                    method_id=method_id,
+                    token_url_override=token_url_override,
+                    force=force,
+                    now=now or datetime.now(timezone.utc),
+                )
+
+            if session is not None:
+                return await refresh(session)
+            async with async_session_maker() as owned:
+                try:
+                    result = await refresh(owned)
+                except OAuthFlowError as exc:
+                    # A revoked grant is a durable outcome, even though the caller cannot proceed.
+                    if exc.code == "oauth_reauth_required":
+                        await owned.commit()
+                    raise
+                await owned.commit()
+                return result
 
     async def _refresh_locked(
         self,
@@ -556,6 +560,8 @@ class WorkspaceOAuthService:
         ).scalar_one_or_none()
         if row is None or not row.is_active:
             raise OAuthFlowError("connection_denied")
+        if row.state == "reauth":
+            raise OAuthFlowError("oauth_reauth_required")
 
         secret_row = await session.get(WorkspaceConnectionSecret, row.id)
         bundle = decode_secret_bundle(secret_row.secret_encrypted if secret_row else "")
@@ -630,17 +636,20 @@ class WorkspaceOAuthService:
         row.checked_at = now
         if secret_row is not None:
             secret_row.secret_encrypted = ""
-        notif = Notification(
-            tenant_id=row.tenant_id,
-            title=f"Требуется повторная авторизация: {row.label}",
-            message="Токен доступа OAuth истёк или был отозван провайдером. Переподключите интеграцию в настройках.",
+        # The refresh holds the connection lock and verified this owner's active
+        # web membership and source.create. A new authorization starts a new incident.
+        provider = PROVIDERS.get(row.provider_id)
+        await NotificationReceipt.objects.publish(
+            session=session,
+            recipient_user_ids=[row.owner_user_id],
+            title=f"Обновите доступ к сервису «{provider.label}»" if provider else "Обновите доступ к подключению",
+            message="Срок действия доступа истёк или он отозван. Переподключите сервис в настройках.",
             notification_type=NotificationType.SOURCE_AUTH_REQUIRED,
             severity="action_required",
             related_entity_type="workspace_connection",
             related_entity_id=row.id,
-            dedup_key=f"oauth_reauth:{row.tenant_id}:{row.id}",
+            dedup_key=f"oauth_reauth:{row.tenant_id}:{row.id}:{now.astimezone(timezone.utc).isoformat()}",
         )
-        session.add(notif)
         await session.flush()
 
     async def disconnect(

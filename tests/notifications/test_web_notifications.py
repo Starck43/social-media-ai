@@ -117,7 +117,9 @@ async def test_notifications_list_and_read_all(client: AsyncClient, logged_in: i
 
     page = await client.get("/")
     csrf = CSRF_RE.search(page.text).group(1)
-    read = await client.post("/notifications/read-all", data={"_csrf": csrf, "workspace_id": str(tenant_id)})
+    form = {"_csrf": csrf, "workspace_id": str(tenant_id)}
+    assert (await client.post("/notifications/read-all", data=form)).status_code == 422
+    read = await client.post("/notifications/read-all", data={**form, "ids": [n1.id, n2.id]})
     assert read.status_code == 200
 
     # Read notifications drop out of the list entirely (no longer resurface).

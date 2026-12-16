@@ -280,7 +280,7 @@ async def _notify_canonical_run(claim: Any) -> None:
         title=title,
         message=message,
         ntype=NotificationType.API_ERROR if tone == "error" else NotificationType.REPORT_READY,
-        entity_type="task",
+        entity_type="canonical_task",
         entity_id=task_id,
         recipient_user_ids=[claim.initiated_by_user_id] if claim.initiated_by_user_id else [],
         severity="action_required" if tone == "error" else ("warning" if tone == "warning" else "info"),

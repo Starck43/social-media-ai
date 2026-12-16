@@ -56,6 +56,7 @@ from app.integrations.oauth import (
 from app.models.audit.action_audit_event import ActionAuditEvent
 from app.models.integrations.connection import WorkspaceConnection, WorkspaceConnectionSecret
 from app.models.notifications.notification import Notification
+from tests.shared.oauth_notifications import OAuthNotificationSession
 
 
 class _ScalarResult:
@@ -65,14 +66,19 @@ class _ScalarResult:
     def scalar_one_or_none(self) -> Any:
         return self._rows[0] if self._rows else None
 
+    def all(self):
+        return self._rows
 
-class FakeOAuthDBSession:
+
+class FakeOAuthDBSession(OAuthNotificationSession):
     """In-memory async session simulating WorkspaceConnection, WorkspaceConnectionSecret, and Notification persistence."""
 
+    result = _ScalarResult
+
     def __init__(self) -> None:
+        super().__init__()
         self.connections: dict[int, WorkspaceConnection] = {}
         self.secrets: dict[int, WorkspaceConnectionSecret] = {}
-        self.notifications: list[Notification] = []
         self._next_conn_id = 1
         self.active_users = {101, 102, 202}
         self.active_tenants = {10, 20}
@@ -109,6 +115,8 @@ class FakeOAuthDBSession:
         return None
 
     async def execute(self, stmt: Any) -> _ScalarResult:
+        if stmt.is_insert:
+            return self.insert_notification(stmt)
         params = stmt.compile().params
         tables = {getattr(f, "name", "") for f in stmt.get_final_froms()}
 
@@ -419,6 +427,7 @@ async def test_concurrent_refresh_performs_single_provider_call_and_revoked_toke
         assert session.secrets[conn_id].secret_encrypted == ""
         assert len(session.notifications) == 1
         assert session.notifications[0].severity == "action_required"
+        assert session.receipts == [(session.notifications[0].id, 101)]
 
         # Re-populate secret and test disconnect -> calls revoke endpoint and clears secret
         session.secrets[conn_id].secret_encrypted = encode_secret_bundle(

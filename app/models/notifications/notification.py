@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import TYPE_CHECKING, ClassVar
 
@@ -15,6 +16,12 @@ from ..base import Base, TenantScopedMixin, TimestampMixin
 
 if TYPE_CHECKING:
     from ..managers.notification_manager import NotificationManager
+
+
+def outcome_run_id(key: str | None) -> int | None:
+    """Resolve the immutable outcome key shared by old and new task receipts."""
+    match = re.fullmatch(r"task-run:([1-9][0-9]{0,9}):outcome", key or "")
+    return int(match[1]) if match and int(match[1]) <= 2_147_483_647 else None
 
 
 @app_label("notifications")

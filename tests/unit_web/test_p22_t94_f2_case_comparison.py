@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import ROUND_UP, Decimal, Inexact, localcontext
 from pathlib import Path
 
 import pytest
@@ -39,6 +39,44 @@ def test_explicit_fx_and_vat_and_no_premature_rounding():
     vat = quote(pack_price="12", currency="EUR", fx_to_rub="100", vat_mode="with_vat", vat_rate_percent="20")
     assert vat["whole_pack_total_rub_no_vat"] == "2000.00"
     assert vat["whole_pack_total_rub_quoted_basis"] == "2400.00"
+
+
+def test_large_totals_are_rounded_from_exact_cents():
+    result = quote(
+        requested_units=999_999,
+        units_per_pack=1,
+        pack_price="999999999999",
+        currency="EUR",
+        fx_to_rub="999999.00499999",
+    )
+    # The exact fractional RUB amount is .01499999, below the .015 midpoint.
+    expected = "999998004999985002004999.01"
+    assert result["whole_pack_total_rub_quoted_basis"] == expected
+    assert result["whole_pack_total_rub_no_vat"] == expected
+    assert result["normalized_total_rub_no_vat"] == expected
+
+
+def test_vat_and_canonical_terms_ignore_decimal_context_and_round_ties_even():
+    with localcontext() as ctx:
+        ctx.prec = 2
+        ctx.rounding = ROUND_UP
+        ctx.traps[Inexact] = True
+        result = quote(
+            requested_units=4,
+            units_per_pack=3,
+            pack_price="12.3450",
+            currency="EUR",
+            fx_to_rub="100.2500",
+            vat_mode="with_vat",
+            vat_rate_percent="20.00",
+        )
+        assert quote(pack_price="0.005", units_per_pack=1)["unit_price_rub_no_vat"] == "0.00"
+        assert quote(pack_price="0.015", units_per_pack=1)["unit_price_rub_no_vat"] == "0.02"
+    assert (result["pack_price"], result["fx_to_rub"], result["vat_rate_percent"]) == ("12.345", "100.25", "20")
+    assert result["unit_price_rub_no_vat"] == "343.77"
+    assert result["normalized_total_rub_no_vat"] == "1375.10"
+    assert result["whole_pack_total_rub_no_vat"] == "2062.64"
+    assert result["whole_pack_total_rub_quoted_basis"] == "2475.17"
 
 
 def test_missing_price_never_becomes_zero():

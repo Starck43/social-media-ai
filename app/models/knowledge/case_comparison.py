@@ -8,7 +8,6 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Identity,
-    Index,
     Integer,
     String,
     UniqueConstraint,
@@ -33,7 +32,6 @@ class CaseComparisonRevision(Base, TenantScopedMixin):
             ondelete="CASCADE",
         ),
         UniqueConstraint("tenant_id", "case_evidence_id", "snapshot_hash", name="uq_case_comparison_snapshot"),
-        Index("ix_case_comparison_latest", "tenant_id", "case_evidence_id", "sku", "id"),
         CheckConstraint("snapshot_hash ~ '^sha256:[0-9a-f]{64}$'", name="ck_case_comparison_hash"),
         CheckConstraint("jsonb_typeof(snapshot) = 'object'", name="ck_case_comparison_snapshot_object"),
     )

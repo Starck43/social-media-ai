@@ -1,8 +1,8 @@
 """Session expiry with real middleware, browser scripts and an isolated VK callback."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread
 from pathlib import Path
+from threading import Thread
 from unittest.mock import AsyncMock
 from urllib.parse import urlsplit
 

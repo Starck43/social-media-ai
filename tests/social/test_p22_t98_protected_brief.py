@@ -62,3 +62,27 @@ async def test_protected_nomination_and_gate_are_off_by_default(monkeypatch):
     assert await protected.tick_settings(11, 49, instant, now=instant) is None
     with pytest.raises(protected.ProtectedBriefHeld):
         protected.enabled()
+
+
+async def test_master_off_does_not_probe_storage_for_an_enable_or_a_non_boolean_stop(monkeypatch):
+    from app.core.permissions import permission_scope
+    from app.core.tenant_context import tenant_scope
+    from app.services.social import native_morning_brief as native
+
+    def no_session():
+        pytest.fail("Only an explicit protected opt-out may reach storage while the master is off")
+
+    monkeypatch.setattr(settings, "NATIVE_MORNING_BRIEF_ENABLED", False)
+    monkeypatch.setattr(native, "async_session_maker", no_session)
+    with tenant_scope(11), permission_scope(SimpleNamespace(id=77, is_active=True)):
+        for enabled, consent in ((True, True), (False, True), (0, False), (False, 0)):
+            with pytest.raises(PermissionError, match="^native_brief_disabled$"):
+                await native.save_settings(
+                    user_id=77,
+                    expected_revision=1,
+                    enabled=enabled,
+                    inbox_consent=consent,
+                    local_time="09:00",
+                    timezone_name="Europe/Kirov",
+                    days=2,
+                )

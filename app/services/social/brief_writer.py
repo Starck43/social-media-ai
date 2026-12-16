@@ -93,11 +93,13 @@ async def get_writer(db, tenant_id, user_id, *, alias_id=None, settings_id=None,
     return matches[0] if matches else None
 
 
-async def protected_for_recipient(db, tenant_id, user_id):
+async def protected_for_recipient(db, tenant_id, user_id, *, active_native_only=False):
     from app.services.social.protected_brief_handoff import bound
 
-    value = await db.scalar(select(MorningBriefWriter.definition_hash).filter_by(tenant_id=tenant_id, user_id=user_id))
-    return bound(value)
+    query = select(MorningBriefWriter.definition_hash).filter_by(tenant_id=tenant_id, user_id=user_id)
+    if active_native_only:
+        query = query.filter_by(writer="native", generation=1)
+    return bound(await db.scalar(query))
 
 
 def _plain_alias(task):

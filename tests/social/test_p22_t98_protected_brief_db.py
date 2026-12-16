@@ -20,6 +20,7 @@ from app.models import (
     AgentTask,
     Job,
     MorningBriefOccurrence,
+    MorningBriefSettings,
     Notification,
     NotificationDelivery,
     NotificationReceipt,
@@ -289,7 +290,7 @@ async def test_real_native_final_handler_holds_after_authority_is_disabled(lane,
         )
 
 
-@pytest.mark.parametrize("control", ["flag_off", "payer_drift"])
+@pytest.mark.parametrize("control", ["flag_off", "payer_drift", "master_off"])
 async def test_owner_can_stop_protected_native_delivery_without_delivery_authority(lane, control, monkeypatch):
     case = lane
     alias, _ = await _alias(case)
@@ -301,6 +302,8 @@ async def test_owner_can_stop_protected_native_delivery_without_delivery_authori
 
     if control == "flag_off":
         monkeypatch.setattr(settings, "BRIEF_PROTECTED_HANDOFF_ENABLED", False)
+    elif control == "master_off":
+        monkeypatch.setattr(settings, "NATIVE_MORNING_BRIEF_ENABLED", False)
     else:
         async with async_session_maker() as db, db.begin():
             account = await db.get(PersonalBillingAccount, case.accounts[0])
@@ -312,7 +315,8 @@ async def test_owner_can_stop_protected_native_delivery_without_delivery_authori
             user_id=case.user, expected_revision=expected_revision, enabled=False, inbox_consent=False, **DEFINITION
         )
 
-    with owner_scope(case.world, user_index=1), pytest.raises(PermissionError, match="recipient_unavailable"):
+    wrong_actor = "native_brief_disabled" if control == "master_off" else "recipient_unavailable"
+    with owner_scope(case.world, user_index=1), pytest.raises(PermissionError, match=wrong_actor):
         await stop()
     with owner_scope(case.world), pytest.raises(PermissionError, match="revision_changed"):
         await stop(expected_revision=0)
@@ -330,6 +334,14 @@ async def test_owner_can_stop_protected_native_delivery_without_delivery_authori
     with owner_scope(case.world):
         row = await stop()
         assert (row.id, row.enabled, row.inbox_consent, row.revision, row.next_due_at) == (sid, False, False, 2, None)
+    if control == "master_off":
+        with owner_scope(case.world), pytest.raises(PermissionError, match="^native_brief_disabled$"):
+            await save_settings(user_id=case.user, expected_revision=2, enabled=True, inbox_consent=True, **DEFINITION)
+        # Even a stop does not open the ordinary settings route once HOLD exists.
+        with owner_scope(case.world), pytest.raises(PermissionError, match="^native_brief_disabled$"):
+            await stop(expected_revision=2)
+        monkeypatch.setattr(settings, "NATIVE_MORNING_BRIEF_ENABLED", True)
+
     monkeypatch.setattr(settings, "BRIEF_PROTECTED_HANDOFF_ENABLED", True)
     monkeypatch.setattr(settings, "USER_SERVICE_PLANS_ENABLED", False)
     if control == "payer_drift":
@@ -363,3 +375,21 @@ async def test_owner_can_stop_protected_native_delivery_without_delivery_authori
             await db.scalar(select(Notification.id).filter_by(tenant_id=case.tenant, related_entity_type=NATIVE_EVENT))
             is None
         )
+
+
+async def test_master_off_does_not_open_ordinary_native_settings(lane, monkeypatch):
+    case = lane
+    with owner_scope(case.world):
+        created = await save_settings(
+            user_id=case.user, expected_revision=0, enabled=True, inbox_consent=True, now=BEFORE, **DEFINITION
+        )
+        monkeypatch.setattr(settings, "NATIVE_MORNING_BRIEF_ENABLED", False)
+        with pytest.raises(PermissionError, match="^native_brief_disabled$"):
+            await save_settings(
+                user_id=case.user, expected_revision=1, enabled=False, inbox_consent=False, **DEFINITION
+            )
+    async with async_session_maker() as db:
+        row = await db.get(MorningBriefSettings, created.id)
+        assert (row.revision, row.enabled, row.inbox_consent, row.next_due_at) == (1, True, True, DUE)
+        assert await db.get(MorningBriefWriter, (case.tenant, case.user)) is None
+        assert await db.scalar(select(Job.id).filter_by(tenant_id=case.tenant)) is None

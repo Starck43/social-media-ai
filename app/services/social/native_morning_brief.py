@@ -226,7 +226,50 @@ async def save_settings(
     now: datetime | None = None,
 ):
     """Only the recipient may opt in or revoke. Saving creates no job or event."""
-    _require(settings.NATIVE_MORNING_BRIEF_ENABLED, "native_brief_disabled")
+
+    def requested_schedule(tenant_id):
+        return configure(
+            tenant_id,
+            user_id,
+            local_time=local_time,
+            timezone_name=timezone_name,
+            days=days,
+            channel="inbox",
+            notify_confirmed=inbox_consent,
+        )
+
+    if not settings.NATIVE_MORNING_BRIEF_ENABLED:
+        # A dark master must not stop the recipient from persisting a denial,
+        # but all requests other than an exact, self-scoped protected stop
+        # still fail before any ordinary settings path or delivery fence.
+        tenant_id = current_tenant_id()
+        actor = get_current_user()
+        _require(
+            enabled is False
+            and inbox_consent is False
+            and type(expected_revision) is int
+            and expected_revision >= 0
+            and type(tenant_id) is int
+            and tenant_id > 0
+            and not is_bypass()
+            and type(user_id) is int
+            and user_id > 0
+            and actor is not None
+            and actor.is_active
+            and actor.id == user_id,
+            "native_brief_disabled",
+        )
+        async with async_session_maker() as db, db.begin():
+            try:
+                protected = await brief_writer.protected_for_recipient(db, tenant_id, user_id, active_native_only=True)
+            except DBAPIError as error:
+                if getattr(error.orig, "sqlstate", None) != "42P01":
+                    raise
+                # An unnumbered schema has no existing protected writer to stop.
+                raise PermissionError("native_brief_disabled") from None
+            _require(protected, "native_brief_disabled")
+            return await _stop_protected_settings(db, requested_schedule(tenant_id), expected_revision)
+
     tenant_id = _tenant()
     _require(
         type(expected_revision) is int
@@ -236,15 +279,7 @@ async def save_settings(
         and enabled == inbox_consent,
         "native_brief_consent_required",
     )
-    schedule = configure(
-        tenant_id,
-        user_id,
-        local_time=local_time,
-        timezone_name=timezone_name,
-        days=days,
-        channel="inbox",
-        notify_confirmed=inbox_consent,
-    )
+    schedule = requested_schedule(tenant_id)
     actor = get_current_user()
     _require(actor is not None and actor.is_active and actor.id == user_id, "native_brief_recipient_unavailable")
     async with async_session_maker() as db, db.begin():

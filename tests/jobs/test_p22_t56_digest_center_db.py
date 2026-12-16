@@ -319,6 +319,57 @@ async def test_native_dormant_subscription_status_does_not_admit_work(workspace,
     assert "Нет новых результатов" in page.select_one(f"#subscription-{prepared.sid} [data-digest-outcome]").get_text()
 
 
+async def test_manual_send_refuses_staged_native_but_keeps_legacy_admission(workspace, vk_sources, client, monkeypatch):
+    from app.core.config import settings
+
+    staged = await prepare(workspace, vk_sources, title="Staged digest")
+    legacy = await prepare(workspace, vk_sources, title="Legacy manual digest")
+    tenant_id = workspace.tenants[0].id
+    due = datetime(2026, 12, 14, 9, tzinfo=timezone.utc)
+    async with async_session_maker() as session, session.begin():
+        native = await session.get(DigestSubscription, staged.sid)
+        alias = await session.get(AgentTask, native.schedule_id)
+        ordinary = await session.get(DigestSubscription, legacy.sid)
+        legacy_alias_id = ordinary.schedule_id
+        native.native_epoch, native.native_due_at, native.native_timezone = "synthetic-manual-refusal", due, "UTC"
+        alias.is_active, alias.next_run_at = False, None
+
+    # Same authenticated, CSRF-protected request regardless of runtime opt-in.
+    for flag in (False, True):
+        monkeypatch.setattr(settings, "DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED", flag)
+        refused = await client.post(
+            "/web/digests/send-now",
+            data={"subscription_id": staged.sid, "_csrf": await token(client)},
+            follow_redirects=False,
+        )
+        assert refused.status_code == 409
+        assert refused.json() == {"detail": "Для этой подписки ручная отправка пока недоступна."}
+    async with async_session_maker() as session:
+        native = await session.get(DigestSubscription, staged.sid)
+        assert (native.native_epoch, native.native_due_at, native.native_last_job_id) == (
+            "synthetic-manual-refusal",
+            due,
+            None,
+        )
+        assert not list(await session.scalars(select(Job).filter_by(tenant_id=tenant_id)))
+
+    for _ in range(2):
+        admitted = await client.post(
+            "/web/digests/send-now",
+            data={"subscription_id": legacy.sid, "_csrf": await token(client)},
+            follow_redirects=False,
+        )
+        assert admitted.status_code == 303 and admitted.headers["location"] == "/digests"
+    async with async_session_maker() as session:
+        jobs = list(await session.scalars(select(Job).filter_by(tenant_id=tenant_id)))
+        assert len(jobs) == 1
+        assert (jobs[0].job_type, jobs[0].agent_task_id, jobs[0].initiated_by_user_id) == (
+            subscriptions.JOB_TYPE,
+            legacy_alias_id,
+            workspace.user.id,
+        )
+
+
 async def test_foreign_workspace_subscription_is_hidden_and_refused(workspace, vk_sources, client):
     prepared = await prepare(workspace, vk_sources)
     csrf = await token(client)

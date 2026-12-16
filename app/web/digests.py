@@ -636,6 +636,9 @@ async def digest_send_now(request: Request):
             raise HTTPException(403, "Subscription principal unavailable") from None
         if not {item.id for item in sender_rows}.issubset({item.id for item in viewer_rows}):
             raise HTTPException(403, "Delivery evidence unavailable")
+        if row.native_epoch is not None:
+            # The locked native cursor cannot use the legacy manual worker.
+            raise HTTPException(409, "Для этой подписки ручная отправка пока недоступна.")
         # Never change the background principal as a side effect of sending.
         # The worker rechecks that principal and all frozen evidence before delivery.
         pending = await session.scalar(

@@ -271,3 +271,31 @@ async def test_missing_enrolled_settings_never_restores_default_writer(pilot, mo
         sid,
         None,
     )
+
+
+async def test_real_native_callback_refuses_after_owner_opt_out_during_claim(pilot):
+    world, tenant, user = pilot
+    with owner_scope(world):
+        await _configure(tenant, user)
+        sid = await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE)
+        job_id = await admit_due(sid, DUE, now=LATE)
+        assert job_id is not None
+        claim = await JobManager.claim_job(job_id, now=LATE)
+        assert claim is not None and claim.agent_task_id is None
+        selected = await _state(tenant, user)
+        assert (selected.claim_job_id, selected.claim_generation, selected.generation) == (job_id, 1, 1)
+
+        await save_settings(
+            user_id=user, expected_revision=1, enabled=False, inbox_consent=False, now=LATE, **DEFINITION
+        )
+        held = await _state(tenant, user)
+        assert (held.writer, held.generation, held.claim_job_id) == ("hold", 2, None)
+        refused = await _execute_claimed(claim)
+        assert refused["result"] == {"status": "skipped", "reason": "native_brief_revision_changed"}
+    async with async_session_maker() as db:
+        slot = await db.scalar(select(MorningBriefOccurrence).filter_by(tenant_id=tenant, job_id=job_id))
+        assert (slot.settings_id, slot.settings_revision, slot.notification_id) == (sid, 1, None)
+        assert (
+            await db.scalar(select(Notification.id).filter_by(tenant_id=tenant, related_entity_type=NATIVE_EVENT))
+            is None
+        )

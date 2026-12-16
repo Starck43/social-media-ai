@@ -1,0 +1,59 @@
+{% set slack_rows = slack_connections|default([]) %}
+{% if not slack_rows %}
+    {% set slack_rows = [] %}
+    {% for row in workspace_connection_rows|default([]) if row.provider_id|default('') == 'slack' %}
+        {% set _ = slack_rows.append({'id': row.id, 'label': row.label|default('Slack'), 'state': row.state|default('unverified'), 'usable_state': 'disabled' if not row.is_active|default(false) else ('reauth' if row.state|default('') == 'reauth' else 'saved'), 'is_active': row.is_active|default(false), 'hostname': '', 'namespace': '', 'scopes': [], 'resources': [], 'expires_at': '', 'token_expired': false, 'transport_enabled': slack_transport_enabled|default(false)}) %}
+    {% endfor %}
+{% endif %}
+<p class="settings-connector-hint mt-3">Используется для привязки выбранных сообщений из каналов Slack к задачам. Приложение работает только на чтение и ничего не отправляет в Slack.</p>
+{% for row in slack_rows %}
+{% set usable = row.usable_state|default('disabled' if not row.is_active|default(false) else ('reauth' if row.state|default('') == 'reauth' else 'saved')) %}
+<article class="settings-connector-subcard mt-3" data-slack-connection="{{ row.id }}" data-slack-usable-state="{{ usable }}">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-xs font-semibold text-slate-900 dark:text-slate-100">{{ row.hostname or row.label }}</h3>
+        {% if row.namespace %}<span class="font-mono text-xs text-slate-600 dark:text-slate-400">{{ row.namespace }}</span>{% endif %}
+    </div>
+    <p class="mt-1.5 text-xs" role="status">
+        {% if usable == 'disabled' %}Отключено{% elif usable == 'connected' %}Доступ активен · каналов: {{ row.resources|default([])|length }}{% elif usable == 'reauth' %}{% if row.token_expired|default(false) %}Срок действия токена истёк — требуется повторная авторизация{% else %}Требуется повторная авторизация{% endif %}{% elif row.state|default('') == 'verified' and not row.transport_enabled|default(false) %}Авторизация сохранена, но транспорт Slack на сервере не активен · каналов: {{ row.resources|default([])|length }}{% else %}Авторизация сохранена · доступ не подтверждён{% endif %}
+    </p>
+    {% if row.scopes|default([]) %}
+    <p class="mt-1 font-mono text-[11px] ui-muted">Права токена: {{ row.scopes|join(', ') }}</p>
+    {% endif %}
+    {% if row.expires_at|default('') %}
+    <p class="mt-0.5 text-[11px] ui-muted">Срок токена: <time datetime="{{ row.expires_at }}">{{ row.expires_at }}</time></p>
+    {% endif %}
+    {% if row.is_active and workspace_connection_write|default(false) %}
+    <details class="settings-connector-drawer settings-connector-drawer--dashed mt-2.5">
+        <summary class="settings-connector-summary">Разрешённые каналы Slack</summary>
+        <form method="post" action="/web/settings/slack-connections/{{ row.id }}/channels" class="mt-2.5 space-y-2.5" autocomplete="off">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <label class="block text-xs font-medium" for="slack-channels-{{ row.id }}">ID каналов (через запятую или пробел)</label>
+            <input class="ui-control w-full font-mono text-xs"
+                   id="slack-channels-{{ row.id }}"
+                   name="channels"
+                   value="{{ row.resources|default([])|join(', ') }}"
+                   placeholder="C01234567, G01234567">
+            <p class="text-xs ui-muted">Поддерживаются только публичные и приватные каналы пространства (<code>C…</code> / <code>G…</code>); личные переписки исключены.</p>
+            <button class="ui-control settings-connector-btn">Сохранить каналы</button>
+        </form>
+    </details>
+    <div class="settings-connector-actions mt-2.5">
+        <form method="post" action="/web/settings/slack-connections/{{ row.id }}/disconnect">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="ui-control settings-connector-btn settings-connector-btn--danger">Отключить</button>
+        </form>
+    </div>
+    {% endif %}
+</article>
+{% endfor %}
+{% if not slack_oauth_configured|default(false) %}
+<div class="settings-connector-quickbar settings-connector-quickbar--muted mt-3" role="status">
+    <p class="text-xs ui-muted">
+        {% if slack_transport_enabled|default(false) %}
+        Транспорт Slack активен, но веб-авторизация OAuth 2.0 (<code>user_scope</code>) пока не включена на сервере — подключение оформляется администратором.
+        {% else %}
+        Подключение нового рабочего пространства Slack через OAuth 2.0 (<code>user_scope</code>) и транспорт Slack пока не настроены на этом сервере.
+        {% endif %}
+    </p>
+</div>
+{% endif %}

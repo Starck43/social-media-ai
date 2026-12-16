@@ -5,8 +5,8 @@
         {% if spec.platform not in ('bitrix24', 'local_gateway') %}
         <button type="button" class="ui-button ui-button-quiet source-connector"
                 data-dialog-open="source-connect-dialog" data-source-connect="{{ spec.platform }}">
-            {% if spec.platform in ('vk', 'telegram') %}{{ brand_icon(spec.platform, spec.title, decorative=true) }}
-            {% else %}{{ icon({'email':'source', 'onec':'database'}.get(spec.platform, 'folder')) }}{% endif %}
+            {% if spec.platform in ('vk', 'telegram', 'slack') %}{{ brand_icon(spec.platform, spec.title, decorative=true) }}
+            {% else %}{{ icon({'email':'source', 'onec':'database', 'google_calendar':'calendar', 'yandex_calendar':'calendar-check'}.get(spec.platform, 'folder')) }}{% endif %}
             <span data-service-title>{{ spec.title }}</span>
             {{ indicator(spec.platform, (connector_states|default({})).get(spec.platform, 'add')) }}
         </button>

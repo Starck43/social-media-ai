@@ -461,6 +461,45 @@ GOOGLE_CALENDAR = Provider(
         )
         for method_id, scope in (("oauth2", "calendar.events"), ("oauth2_readonly", "calendar.events.readonly"))
     ),
+    description="Синхронизация событий Google Calendar по OAuth 2.0 с выбором календаря и режима доступа.",
+    category="Календарь",
+    category_key="calendar",
+    availability="workspace_calendar",
+    capabilities=("calendar.events.read",),
+    setup_hint="Выберите календарь (по умолчанию primary) и режим доступа: только чтение или чтение и запись с явным согласием.",
+    auth_protocol="OAuth 2.0",
+    auth_type="oauth2",
+    api_base_url="https://www.googleapis.com/calendar/v3",
+    data_boundary="cloud",
+    icon_asset="icons/providers/google-calendar.svg",
+)
+
+YANDEX_CALENDAR = Provider(
+    id="yandex_calendar",
+    platform="yandex_calendar",
+    label="Яндекс Календарь",
+    methods=(
+        Method(
+            "app_password",
+            "Пароль приложения CalDAV",
+            (
+                Field("login", "Логин Яндекса", kind="email", example="name@yandex.ru"),
+                Field("app_password", "Пароль приложения", kind="secret"),
+            ),
+        ),
+    ),
+    description="Синхронизация событий Яндекс Календаря по CalDAV с выбором календаря и режима доступа.",
+    category="Календарь",
+    category_key="calendar",
+    availability="workspace_calendar",
+    capabilities=("calendar.events.read",),
+    setup_hint="Создайте пароль приложения в Яндекс ID для раздела «Календари», найдите календари и выберите нужный.",
+    auth_protocol="CalDAV / App Password",
+    auth_type="caldav_app_password",
+    api_base_url="https://caldav.yandex.ru",
+    data_boundary="cloud",
+    icon_asset="icons/providers/yandex-calendar.svg",
+    source_url="https://id.yandex.ru/security/app-passwords",
 )
 
 MAX = Provider(
@@ -499,9 +538,16 @@ SLACK = Provider(
     platform="slack",
     label="Slack",
     methods=(Method("oauth2_user", "OAuth 2.0 (user_scope)", ()),),
+    description="Подключение рабочего пространства Slack для привязки сообщений из выбранных каналов к задачам (без отправки).",
+    category="Рабочий чат",
+    category_key="social",
+    availability="workspace_work",
+    setup_hint="Используется пользовательский OAuth 2.0 только для чтения выбранных каналов; сообщения в Slack не отправляются.",
     api_base_url="https://slack.com/api",
     auth_protocol="OAuth 2.0 (user_scope)",
     auth_type="oauth2_user",
+    data_boundary="cloud",
+    icon_asset="icons/providers/slack.svg",
     capabilities=("slack.message.resolve",),
     source_url="https://docs.slack.dev/reference/methods/conversations.history/",
 )
@@ -512,6 +558,7 @@ PROVIDERS: Mapping[str, Provider] = MappingProxyType(
         p.id: p
         for p in (
             GOOGLE_CALENDAR,
+            YANDEX_CALENDAR,
             JIRA_CLOUD,
             SLACK,
             VK,

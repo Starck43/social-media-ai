@@ -1,0 +1,135 @@
+{% set cal_rows = [] %}
+{% for item in calendar_connections|default([]) %}
+    {% if item.provider|default('') == card.platform %}
+        {% set _ = cal_rows.append(item) %}
+    {% endif %}
+{% endfor %}
+{% if not cal_rows %}
+    {% for row in workspace_connection_rows|default([]) if row.provider_id|default('') == card.platform and row.is_active|default(false) %}
+        {% set _ = cal_rows.append({'id': row.id, 'provider': card.platform, 'state': row.state|default('unverified'), 'calendar_id': row.label|default(card.title), 'read_only': true}) %}
+    {% endfor %}
+{% endif %}
+{% set cal_ctx = 'dialog' if source_connect|default(false) else 'settings' %}
+{% if calendar_choice_required|default(false) and cal_rows %}
+<p class="mt-2 text-xs text-amber-700 dark:text-amber-300" role="status">Выберите основной календарь для отображения событий в планировщике.</p>
+{% endif %}
+{% for row in cal_rows %}
+{% set is_selected = calendar_selected_connection_id is defined and calendar_selected_connection_id == row.id %}
+{% set is_reauth = row.state|default('') == 'reauth' %}
+<article class="settings-connector-subcard mt-3" data-calendar-connection="{{ row.id }}" data-calendar-provider="{{ card.platform }}">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 break-all">{{ row.calendar_id }}</h3>
+        <span class="text-xs text-slate-600 dark:text-slate-400">
+            {{ 'Только чтение' if row.read_only|default(true) else 'Чтение и запись' }}{% if is_selected %} · Основной{% endif %}
+        </span>
+    </div>
+    <p class="mt-1.5 text-xs" role="status">
+        {% if row.state|default('') == 'verified' %}Подключено и проверено{% elif is_reauth %}Требуется повторная авторизация{% else %}Ожидает подтверждения подключения{% endif %}
+    </p>
+    <div class="settings-connector-actions mt-2.5">
+        {% if row.state|default('') == 'verified' and calendar_can_update|default(false) %}
+            {% if not is_selected %}
+            <form method="post" action="/web/settings/calendar-connections/{{ row.id }}/choose">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="provider" value="{{ card.platform }}">
+                <button class="ui-control settings-connector-btn">Сделать основным</button>
+            </form>
+            {% endif %}
+            <form method="post" action="/web/settings/calendar-connections/{{ row.id }}/sync">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="provider" value="{{ card.platform }}">
+                <button class="ui-control settings-connector-btn">Синхронизировать</button>
+            </form>
+        {% endif %}
+        {% if calendar_can_delete|default(false) %}
+        <form method="post" action="/web/settings/calendar-connections/{{ row.id }}/disconnect">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="provider" value="{{ card.platform }}">
+            <button class="ui-control settings-connector-btn settings-connector-btn--danger">Отключить</button>
+        </form>
+        {% endif %}
+    </div>
+    {% if calendar_can_create|default(false) %}
+        {% if card.platform == 'google_calendar' and google_calendar_oauth_configured|default(false) %}
+        <details class="settings-connector-drawer settings-connector-drawer--dashed mt-2.5" data-calendar-renew="{{ row.id }}"{% if is_reauth %} open{% endif %}>
+            <summary class="settings-connector-summary">{{ 'Подключить заново (сохранить выбор)' if is_reauth else 'Обновить доступ Google' }}</summary>
+            <form method="post"
+                  action="/web/settings/calendar-connections/google/start{% if source_connect|default(false) %}?from_sources=1{% endif %}"
+                  {% if source_connect|default(false) %}target="_blank" rel="noopener noreferrer" data-connect-external{% endif %}
+                  class="mt-2.5 space-y-2.5"
+                  autocomplete="off">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="connection_id" value="{{ row.id }}">
+                <input type="hidden" name="calendar_id" value="{{ row.calendar_id }}">
+                <p class="text-xs ui-muted">Календарь: <code class="font-mono break-all">{{ row.calendar_id }}</code> (идентификатор сохраняется при обновлении).</p>
+                <fieldset class="space-y-1">
+                    <legend class="text-xs font-medium">Режим доступа</legend>
+                    <label class="flex items-center gap-2 text-xs">
+                        <input type="radio" name="access_mode" value="read_only"{% if row.read_only|default(true) %} checked{% endif %}>
+                        <span>Только чтение событий</span>
+                    </label>
+                    <label class="flex items-center gap-2 text-xs">
+                        <input type="radio" name="access_mode" value="read_write"{% if not row.read_only|default(true) %} checked{% endif %}>
+                        <span>Чтение и запись событий</span>
+                    </label>
+                </fieldset>
+                <label class="flex items-start gap-2 text-xs ui-muted">
+                    <input type="checkbox" name="write_consent" value="on" class="mt-0.5">
+                    <span>Подтверждаю согласие на изменение событий (обязательно для режима «Чтение и запись»).</span>
+                </label>
+                <button type="submit" class="settings-connector-btn settings-connector-btn--primary">{{ 'Подключить заново через Google' if is_reauth else 'Обновить доступ через Google' }}</button>
+            </form>
+        </details>
+        {% elif card.platform == 'yandex_calendar' %}
+        <details class="settings-connector-drawer settings-connector-drawer--dashed mt-2.5" data-calendar-renew="{{ row.id }}"{% if is_reauth %} open{% endif %}>
+            <summary class="settings-connector-summary">{{ 'Подключить заново (сохранить выбор)' if is_reauth else 'Обновить пароль и доступ CalDAV' }}</summary>
+            <form method="post"
+                  action="/web/settings/calendar-connections/yandex/connect"
+                  class="mt-2.5 space-y-2.5"
+                  autocomplete="off">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="connection_id" value="{{ row.id }}">
+                <input type="hidden" name="calendar_id" value="{{ row.calendar_id }}">
+                <p class="text-xs ui-muted">Календарь: <code class="font-mono break-all">{{ row.calendar_id }}</code> (путь сохраняется при обновлении).</p>
+                <div>
+                    <label class="block text-xs font-medium" for="ycal-renew-login-{{ cal_ctx }}-{{ row.id }}">Логин Яндекса</label>
+                    <input class="ui-control mt-1 w-full"
+                           id="ycal-renew-login-{{ cal_ctx }}-{{ row.id }}"
+                           name="login"
+                           type="email"
+                           maxlength="320"
+                           placeholder="name@yandex.ru"
+                           required>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium" for="ycal-renew-pass-{{ cal_ctx }}-{{ row.id }}">Новый пароль приложения CalDAV</label>
+                    <input class="ui-control mt-1 w-full"
+                           id="ycal-renew-pass-{{ cal_ctx }}-{{ row.id }}"
+                           name="app_password"
+                           type="password"
+                           autocomplete="new-password"
+                           maxlength="2048"
+                           required>
+                </div>
+                <fieldset class="space-y-1">
+                    <legend class="text-xs font-medium">Режим доступа</legend>
+                    <label class="flex items-center gap-2 text-xs">
+                        <input type="radio" name="access_mode" value="read_only"{% if row.read_only|default(true) %} checked{% endif %}>
+                        <span>Только чтение событий</span>
+                    </label>
+                    <label class="flex items-center gap-2 text-xs">
+                        <input type="radio" name="access_mode" value="read_write"{% if not row.read_only|default(true) %} checked{% endif %}>
+                        <span>Чтение и запись событий</span>
+                    </label>
+                </fieldset>
+                <label class="flex items-start gap-2 text-xs ui-muted">
+                    <input type="checkbox" name="write_consent" value="on" class="mt-0.5">
+                    <span>Подтверждаю согласие на изменение событий (обязательно для режима «Чтение и запись»).</span>
+                </label>
+                <button type="submit" class="settings-connector-btn settings-connector-btn--primary">{{ 'Обновить подключение Яндекс Календаря' if is_reauth else 'Сохранить новый пароль CalDAV' }}</button>
+            </form>
+        </details>
+        {% endif %}
+    {% endif %}
+</article>
+{% endfor %}

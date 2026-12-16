@@ -5,8 +5,8 @@ from alembic import op
 
 from app.core.config import settings
 
-revision = "p22t98_brief_settings"
-down_revision = "p22t98_native_digest"
+revision = "0180"
+down_revision = "0179"
 branch_labels = None
 depends_on = None
 

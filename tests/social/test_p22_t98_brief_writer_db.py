@@ -232,15 +232,17 @@ async def test_explicit_revoke_leaves_permanent_hold_not_legacy_fallback(pilot):
             )
     assert (await _state(tenant, user)).writer == "hold"
 
+    from importlib import import_module
+
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
-    from migrations.versions import p22t98_brief_writer
+    migration = import_module("migrations.versions.0181_p22t98_brief_writer")
 
     def refused(connection):
         with Operations.context(MigrationContext.configure(connection)):
             with pytest.raises(RuntimeError, match="separately reviewed retirement"):
-                p22t98_brief_writer.downgrade()
+                migration.downgrade()
 
     async with async_session_maker() as db, db.begin():
         connection = await db.connection()

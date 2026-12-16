@@ -223,10 +223,12 @@ async def test_legacy_owner_blocks_native_settings(personal_world, monkeypatch):
 
 
 async def test_populated_downgrade_does_not_drop_settings_or_occurrence(case):
+    from importlib import import_module
+
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
-    from migrations.versions import p22t98_brief_settings
+    migration = import_module("migrations.versions.0180_p22t98_brief_settings")
 
     _, row = case
     with tenant_scope(row.tenant_id):
@@ -235,7 +237,7 @@ async def test_populated_downgrade_does_not_drop_settings_or_occurrence(case):
     def refused(connection):
         with Operations.context(MigrationContext.configure(connection)):
             with pytest.raises(RuntimeError, match="separately verified reversal"):
-                p22t98_brief_settings.downgrade()
+                migration.downgrade()
 
     async with async_session_maker() as db, db.begin():
         connection = await db.connection()

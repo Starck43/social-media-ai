@@ -254,10 +254,12 @@ async def test_empty_period_is_settled_without_any_digest_run(native, workspace,
 
 
 async def test_populated_native_downgrade_refuses_before_ddl(native, workspace):
+    from importlib import import_module
+
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
-    from migrations.versions import p22t98_native_digest
+    migration = import_module("migrations.versions.0179_p22t98_native_digest")
 
     with tenant_scope(workspace.tenants[0].id):
         job_id = await native_subscriptions.admit_due_subscription(native.sid, DUE, now=LATE)
@@ -265,7 +267,7 @@ async def test_populated_native_downgrade_refuses_before_ddl(native, workspace):
     def refused(connection):
         with Operations.context(MigrationContext.configure(connection)):
             with pytest.raises(RuntimeError, match="Native digest history requires confirmed reversal"):
-                p22t98_native_digest.downgrade()
+                migration.downgrade()
 
     async with async_session_maker() as session, session.begin():
         connection = await session.connection()

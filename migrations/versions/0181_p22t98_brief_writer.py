@@ -5,8 +5,8 @@ from alembic import op
 
 from app.core.config import settings
 
-revision = "p22t98_brief_writer"
-down_revision = "p22t98_brief_settings"
+revision = "0181"
+down_revision = "0180"
 branch_labels = None
 depends_on = None
 

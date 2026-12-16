@@ -19,8 +19,9 @@ from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
 from app.core.database import async_session_maker
-from app.models import UserCredential
+from app.models import TenantUser, UserCredential
 from app.models.identity.vk_finalization_stage import ATTESTOR, DATABASE, FINALIZER, finalized_facts, witnesses
+from app.models.managers.tenant_manager import TenantUserManager
 from app.models.managers.user_credential_manager import user_credentials
 from app.services.social.vk_finalization_stage import FinalizationHeld, stage_fixture_finalization
 from migrations.versions import p22t105_fact_stage as edge
@@ -84,6 +85,8 @@ class Attempt:
     credential: int
     generation: UUID
     replacement: str
+    original: str
+    mode: str
 
     async def observe(self):
         async with async_session_maker() as db:
@@ -95,13 +98,16 @@ class Attempt:
 
 
 @pytest.fixture
-async def attempt(target, workspace):
+async def attempt(target, workspace, request):
+    mode = getattr(request, "param", "active")
+    owner_id = workspace.other_user.id if mode == "revoked" else workspace.user.id
+    witness_minutes = -1 if mode == "expired" else 5
     key = Fernet(Fernet.generate_key())
     old = key.encrypt(b"synthetic old vault material").decode()
     new = key.encrypt(b"synthetic new vault material").decode()
     attempt_id = uuid4()
     credential = await user_credentials.create(
-        user_id=workspace.user.id, platform="vk", kind="user_token", meta={}, secret_encrypted=old
+        user_id=owner_id, platform="vk", kind="user_token", meta={}, secret_encrypted=old
     )
     try:
         async with async_session_maker() as db:
@@ -112,7 +118,7 @@ async def attempt(target, workspace):
                 witnesses.insert().values(
                     attempt_id=attempt_id,
                     tenant_id=workspace.tenants[0].id,
-                    owner_id=workspace.user.id,
+                    owner_id=owner_id,
                     credential_id=credential.id,
                     expected_generation=generation,
                     subject_id=42002,
@@ -121,10 +127,10 @@ async def attempt(target, workspace):
                     policy_revision=uuid4(),
                     effective_scopes=["fixture.scope"],
                     required_scopes=["fixture.scope"],
-                    expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+                    expires_at=datetime.now(timezone.utc) + timedelta(minutes=witness_minutes),
                 )
             )
-        yield Attempt(target, attempt_id, credential.id, generation, new)
+        yield Attempt(target, attempt_id, credential.id, generation, new, old, mode)
     finally:
         # The isolated database owner controls cleanup, not either restricted
         # principal. No credential or fixture record from another test is touched.
@@ -142,6 +148,7 @@ async def test_independent_login_provenance_and_commit(attempt):
     assert (
         generation != attempt.generation and fact.generation == generation and fact.credential_id == attempt.credential
     )
+    assert fact.membership_basis == "point_in_time_only"
     async with async_session_maker() as db:
         attested_by = await db.scalar(select(witnesses.c.attested_by).where(witnesses.c.attempt_id == attempt.id))
         role_names = set(
@@ -221,3 +228,36 @@ async def test_populated_stage_inverse_refuses_without_changing_fact(attempt):
         async with async_session_maker() as db, db.begin():
             await (await db.connection()).run_sync(inverse)
     assert await attempt.observe() == committed
+
+
+@pytest.mark.parametrize("attempt", ["revoked", "expired"], indirect=True)
+async def test_preexisting_revocation_or_expired_evidence_does_not_write(attempt, workspace):
+    if attempt.mode == "revoked":
+        tenant_id = workspace.tenants[0].id
+        async with async_session_maker() as db:
+            membership_id = await db.scalar(
+                select(TenantUser.id).where(
+                    TenantUser.tenant_id == tenant_id,
+                    TenantUser.user_id == workspace.other_user.id,
+                    TenantUser.channel == "web",
+                )
+            )
+        assert membership_id is not None
+        with workspace.scope():
+            assert await TenantUserManager().disable_web_member(tenant_id=tenant_id, membership_id=membership_id)
+        reason = "active originating fixture membership must be observed"
+    else:
+        reason = "stale, expired"
+    async with attempt.target.login(FINALIZER) as db:
+        with pytest.raises(FinalizationHeld, match=reason):
+            await stage_fixture_finalization(db, attempt_id=attempt.id, synthetic_ciphertext=attempt.replacement)
+    assert await attempt.observe() == (attempt.generation, None)
+    async with async_session_maker() as db:
+        assert (
+            await db.scalar(
+                select(_VAULT.c.id).where(
+                    _VAULT.c.id == attempt.credential, _VAULT.c.secret_encrypted == attempt.original
+                )
+            )
+            == attempt.credential
+        )

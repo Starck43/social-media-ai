@@ -136,7 +136,10 @@ async def stage_fixture_finalization(
             raise FinalizationHeld("active fixture owner required")
         member = TenantUser.__table__.c
         tenant = Tenant.__table__.c
-        present = await conn.scalar(
+        # This unlocked membership read is intentionally an observation,
+        # not a membership lock or an attestation of membership at commit.
+        # The generated fact tag preserves this limitation for every insert.
+        membership_observed = await conn.scalar(
             select(tenant.id)
             .join(TenantUser.__table__, member.tenant_id == tenant.id)
             .where(
@@ -148,8 +151,8 @@ async def stage_fixture_finalization(
             )
             .limit(1)
         )
-        if present is None:
-            raise FinalizationHeld("active originating fixture membership required")
+        if membership_observed is None:
+            raise FinalizationHeld("active originating fixture membership must be observed")
         vault = UserCredential.__table__
         c = vault.c
         current = (

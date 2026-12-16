@@ -18,6 +18,8 @@ def test_rehearsal_storage_is_not_registered_in_application_metadata():
     assert set(stage_metadata.tables.values()) == {witnesses, finalized_facts}
     assert finalized_facts.c.attempt_id.primary_key
     assert finalized_facts.c.generation.unique
+    assert finalized_facts.c.membership_basis.computed.persisted
+    assert str(finalized_facts.c.membership_basis.computed.sqltext) == "'point_in_time_only'"
     assert "SESSION_USER" in str(witnesses.c.attested_by.server_default.arg)
     assert "SESSION_USER" in str(finalized_facts.c.finalized_by.server_default.arg)
     assert not any("secret" in c.name or "token" in c.name for table in (witnesses, finalized_facts) for c in table.c)

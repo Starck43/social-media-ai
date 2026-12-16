@@ -37,4 +37,5 @@ finalized_facts = sa.Table(
     sa.Column("generation", sa.Uuid(), nullable=False, unique=True),
     sa.Column("finalized_by", OID(), nullable=False, server_default=sa.text("(SESSION_USER::regrole)::oid")),
     sa.Column("recorded_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.clock_timestamp()),
+    sa.Column("membership_basis", sa.String(24), sa.Computed("'point_in_time_only'", persisted=True), nullable=False),
 )

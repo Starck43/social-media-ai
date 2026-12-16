@@ -639,7 +639,40 @@ END;""",
         "RAISE EXCEPTION 'Granted capability is not supported by the model' USING ERRCODE = '23514'; END IF; "
         "RETURN NEW; END; "
     ),
+    # 0181: durable morning-brief writer selection, including terminal HOLD.
+    "protect_brief_writer_history": """DECLARE
+    expected_generation integer;
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        IF EXISTS (SELECT 1 FROM {s}.tenants WHERE id = OLD.tenant_id) THEN
+            RAISE EXCEPTION 'Brief writer tombstone must remain for its workspace';
+        END IF;
+        RETURN OLD;
+    END IF;
+    expected_generation := OLD.generation;
+    IF NEW.writer IS DISTINCT FROM OLD.writer THEN
+        expected_generation := expected_generation + 1;
+    END IF;
+    IF ROW(NEW.tenant_id, NEW.user_id, NEW.alias_id, NEW.settings_id, NEW.settings_revision,
+           NEW.definition_hash, NEW.original_due_at, NEW.legacy_predecessor_job_id)
+        IS DISTINCT FROM
+       ROW(OLD.tenant_id, OLD.user_id, OLD.alias_id, OLD.settings_id, OLD.settings_revision,
+           OLD.definition_hash, OLD.original_due_at, OLD.legacy_predecessor_job_id)
+       OR NEW.generation <> expected_generation
+       OR (OLD.writer = 'hold' AND NEW.writer <> 'hold') THEN
+        RAISE EXCEPTION 'Brief writer identity or generation changed incorrectly';
+    END IF;
+    RETURN NEW;
+END;""",
+    "protect_brief_writer_history_truncate": """BEGIN
+    RAISE EXCEPTION 'Brief writer custody tombstones must not be truncated';
+END;""",
 }
+
+# Preserve the per-function search_path from migration 0181.
+GUARD_FUNCTION_PG_CATALOG_SEARCH_PATH = frozenset(
+    {"protect_brief_writer_history", "protect_brief_writer_history_truncate"}
+)
 
 # Migration 0128's revocation path is installed only once all private ledger
 # tables exist. The void helper is a dependency of the two trigger functions.
@@ -1121,6 +1154,20 @@ GUARD_TRIGGERS: tuple[GuardTrigger, ...] = (
         events=("INSERT", "UPDATE"),
         required_tables=("llm_catalogs",),
     ),
+    GuardTrigger(
+        table="morning_brief_writers",
+        name="protect_brief_writer_history",
+        function="protect_brief_writer_history",
+        events=("UPDATE", "DELETE"),
+        required_tables=("tenants",),
+    ),
+    GuardTrigger(
+        table="morning_brief_writers",
+        name="protect_brief_writer_history_truncate",
+        function="protect_brief_writer_history_truncate",
+        events=("TRUNCATE",),
+        for_each_row=False,
+    ),
 )
 
 # Names the migrations also drop and recreate (0102 replaces the reservation
@@ -1141,10 +1188,11 @@ def _schema(schema: str) -> str:
 def function_ddl(name: str, schema: str) -> str:
     """``CREATE OR REPLACE FUNCTION`` for one guard, executable in ``schema``."""
     body = GUARD_FUNCTIONS[name].replace("{s}", _schema(schema))
+    search_path = " SET search_path = pg_catalog" if name in GUARD_FUNCTION_PG_CATALOG_SEARCH_PATH else ""
     return (
         f'CREATE OR REPLACE FUNCTION {_schema(schema)}."{name}"('
         f'{GUARD_FUNCTION_ARGUMENTS.get(name, "")}) '
-        f"RETURNS {GUARD_FUNCTION_RETURNS.get(name, 'trigger')} LANGUAGE plpgsql AS $guard$\n{body}\n$guard$"
+        f"RETURNS {GUARD_FUNCTION_RETURNS.get(name, 'trigger')} LANGUAGE plpgsql{search_path} AS $guard$\n{body}\n$guard$"
     )
 
 

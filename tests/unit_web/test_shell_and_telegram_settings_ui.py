@@ -197,11 +197,12 @@ def test_telegram_picker_prepares_only_an_own_choice_and_requires_consent():
                 form = page.locator('form[action$="/bind"]')
                 assert not form.evaluate("el => el.checkValidity()")
                 if count == 2:
-                    assert form.locator("[name=grant_choice]").input_value() == ""
-                    form.locator("[data-popover-trigger]").press("Enter")
-                    form.locator('[data-popover-option="2:12:2"]').press("Enter")
+                    assert not form.evaluate("el => new FormData(el).has('grant_choice')")
+                    assert form.locator("[name=grant_choice]").first.evaluate("el => el.validity.valueMissing")
+                    form.locator("[name=grant_choice]").first.press("Space")
+                    page.keyboard.press("ArrowDown")
                 else:
-                    assert not form.locator("[data-popover-trigger]").count()
+                    assert not form.locator("input[type=radio]").count()
                 form.locator("[name=confirm]").press("Space")
                 data = form.evaluate("el => Object.fromEntries(new FormData(el))")
                 assert data == {

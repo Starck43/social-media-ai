@@ -1,5 +1,5 @@
 {% extends "web/base.html" %}
-{% from "web/_pickers.html" import popover_select %}
+{% from "web/_macros.html" import choice_check %}
 {% block title %}Аккаунт источника Telegram — AI Monitor{% endblock %}
 {% block page_heading %}Аккаунт источника Telegram{% endblock %}
 {% block page_context %}Доступ к истории сообщений{% endblock %}
@@ -28,19 +28,23 @@
         <form class="telegram-account-revoke" method="post" action="/web/settings/telegram-accounts/workspace/sources/{{ picker.source.source_id }}/bind">
             <input type="hidden" name="_csrf" value="{{ source_csrf }}">
             <input type="hidden" name="expected_binding" value="{{ picker.source.binding_token }}">
-            {% set options = namespace(items=[]) %}
-            {% for grant in picker.choices %}
-                {% set value = grant.grant_id ~ ':' ~ grant.authorization_id ~ ':' ~ grant.authorization_revision %}
-                {% set _ = options.items.append((value, 'Telegram ID ' ~ grant.subject_key, '')) %}
-            {% endfor %}
-            {% if options.items|length == 1 %}
+            {% if picker.choices|length == 1 %}
+            {% set grant = picker.choices[0] %}
             <label for="telegram-source-grant">{{ 'Доступный аккаунт' if picker.source.selection_state == 'unselected' else 'Аккаунт для подтверждения' }}</label>
-            <input id="telegram-source-grant" class="telegram-account-select" readonly value="{{ options.items[0][1] }}">
-            <input type="hidden" name="grant_choice" value="{{ options.items[0][0] }}">
+            <input id="telegram-source-grant" class="telegram-account-select" readonly value="Telegram ID {{ grant.subject_key }}">
+            <input type="hidden" name="grant_choice" value="{{ grant.grant_id }}:{{ grant.authorization_id }}:{{ grant.authorization_revision }}">
             {% else %}
-            {{ popover_select('grant_choice', 'telegram-source-grant', options.items, placeholder='Выберите аккаунт', allow_empty=false, label='Личный аккаунт Telegram', searchable=options.items|length > 6) }}
+            <fieldset class="grid gap-2">
+                <legend>Выберите аккаунт для чтения истории</legend>
+                {% for grant in picker.choices %}
+                <label class="telegram-account-confirm">
+                    <input type="radio" name="grant_choice" required value="{{ grant.grant_id }}:{{ grant.authorization_id }}:{{ grant.authorization_revision }}">{{ choice_check() }}
+                    <span>Telegram ID {{ grant.subject_key }}</span>
+                </label>
+                {% endfor %}
+            </fieldset>
             {% endif %}
-            <label class="telegram-account-confirm"><input type="checkbox" name="confirm" value="bind-source" required><span>Разрешаю этому источнику читать историю через выбранный мой аккаунт. Ожидавшие задания нужно создать заново.</span></label>
+            <label class="telegram-account-confirm"><input type="checkbox" name="confirm" value="bind-source" required>{{ choice_check() }}<span>Разрешаю этому источнику читать историю через выбранный мой аккаунт. Ожидавшие задания нужно создать заново.</span></label>
             <button class="telegram-account-allow-button" type="submit">Подтвердить подключение</button>
         </form>
         {% else %}<p>Нет подходящих разрешений. <a class="underline" href="/web/settings/telegram-accounts/workspace">Подключите аккаунт или разрешите доступ в пространстве</a>.</p>{% endif %}
@@ -50,7 +54,7 @@
         <form class="telegram-account-revoke" method="post" action="/web/settings/telegram-accounts/workspace/sources/{{ picker.source.source_id }}/clear">
             <input type="hidden" name="_csrf" value="{{ source_csrf }}">
             <input type="hidden" name="expected_binding" value="{{ picker.source.binding_token }}">
-            <label class="telegram-account-confirm"><input type="checkbox" name="confirm" value="clear-source" required><span>Подтверждаю удаление выбора. Личный сбор без нового выбора недоступен.</span></label>
+            <label class="telegram-account-confirm"><input type="checkbox" name="confirm" value="clear-source" required>{{ choice_check() }}<span>Подтверждаю удаление выбора. Личный сбор без нового выбора недоступен.</span></label>
             <button class="telegram-account-revoke-button" type="submit">Убрать выбор</button>
         </form>
     </section>

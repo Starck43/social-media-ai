@@ -31,7 +31,7 @@ original/source provenance and admitted plan revisions with result references.
 | Correspondence and contacts | Existing inbox, owned connections, IMAP sync, ingestion, identity merge and triage. The contact-messages API already exists; T90 delivers bounded contact pagination and manual task follow-up; coverage remains partial. | [T89](../audit/p22/p22-t89.md) source intake → [T90](../audit/p22/p22-t90.md) unified contact timeline |
 | Documents, files and knowledge | Existing document versions and diff tools, file workspace and knowledge surfaces with distinct byte/permission gates; default-off Files nav suppressed with honest source-type availability. | [T91](../audit/p22/p22-t91.md) accepted inline draft operations; [T92](../audit/p22/p22-t92.md) accepted page/task/API/CLI/agent entry points |
 | Planner, calendar and external work/CRM | Existing planner and provider-specific contracts, not uniform resource selection. Some read paths are fixtures or separately gated. | [T93](../audit/p22/p22-t93.md) accepted typed read resources |
-| Remaining menu and media | Sidebar exposes Today, Analytics, Digests, Scenarios and Cases; route presence does not imply the complete agent journey. The model catalog can describe image-generation capability, not a shipped task action. | [T94](../tasks/p22-t94.md) Cases and route audit; [T95](../tasks/p22-t95.md) image drafts |
+| Remaining menu and media | Sidebar exposes Today, Analytics, Digests, Scenarios and Cases; route presence does not imply the complete agent journey. The model catalog can describe image-generation capability, not a shipped task action. | [T94](../audit/p22/p22-t94.md) Cases and route audit; [T95](../audit/p22/p22-t95.md) image drafts |
 
 ## Disposition of earlier work
 

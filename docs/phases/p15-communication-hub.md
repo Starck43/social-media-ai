@@ -14,8 +14,8 @@ landed IMAP incremental sync, message storage, identity reconciliation and the
 inbox. Existing Telegram/MAX ingestion seams are not proof of authorized history
 coverage. Keep the approved reply/outbox separate from read-only task intake.
 
-Follow [P22-T89](../tasks/p22-t89.md) for missing source intake and
-[P22-T90](../tasks/p22-t90.md) for the combined contact timeline and task context.
+Follow [P22-T89](../audit/p22/p22-t89.md) for missing source intake and
+[P22-T90](../audit/p22/p22-t90.md) for the combined contact timeline and task context.
 Do not start a parallel rebuild of P15-T01–T04; live personal VK remains under
 [P22-T84](../tasks/p22-t84.md).
 

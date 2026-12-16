@@ -12,7 +12,7 @@ Owner estimate (TZ): 4–5 weeks — not a repository commitment.
 - In `dev`: `knowledge_documents` and `document_revisions` with content hash, versions, status and approval invalidation on edit; tenant-isolated evidence and chat handoff (P12-T03, P12-T11, migration 0122); case approvals bound to document hash (P12-T05).
 - The [file-workspace increment](../audit/p12/p12-t12-increment.md) is integrated;
   [P12-T12](../tasks/p12-t12.md) still owns exact-version and activation gates.
-- [P22-T91](../tasks/p22-t91.md) adds only missing built-in draft operations;
+- [P22-T91](../audit/p22/p22-t91.md) adds only missing built-in draft operations;
   [P22-T92](../audit/p22/p22-t92.md) joins permitted inputs to page and task entry
   points. Do not reopen versions, approvals, export or metadata search.
 

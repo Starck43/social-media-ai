@@ -86,7 +86,7 @@ async def _payer(db, sub, user_id):
     return consent.id, consent.consent_version, account.id
 
 
-async def _guarded_pair(db, tenant_id, subscription_id):
+async def _guarded_pair(db, tenant_id, subscription_id, *, restored_successor=False):
     # Keep the canonical User-before-workspace order for the operator.
     identity = await task_service._actor(db, ActionType.UPDATE, member_channel="web")
     await JobManager.lock_source_admission(db, tenant_id)
@@ -105,9 +105,14 @@ async def _guarded_pair(db, tenant_id, subscription_id):
         ),
         "digest_custody_owner_required",
     )
-    sub = await db.scalar(
+    sub_query = (
         select(DigestSubscription).filter_by(tenant_id=tenant_id, id=subscription_id).with_for_update(nowait=True)
     )
+    if restored_successor:
+        # Scope discovery can precede the actor/workspace locks. Re-read the
+        # subscription after claiming it instead of retaining stale ORM state.
+        sub_query = sub_query.execution_options(populate_existing=True)
+    sub = await db.scalar(sub_query)
     _require(
         sub and sub.is_active and sub.creator_id == identity[1] and not sub.last_error,
         "digest_custody_subscription_unavailable",
@@ -125,7 +130,18 @@ async def _guarded_pair(db, tenant_id, subscription_id):
         and workspace
         and workspace.is_active
         and workspace.plan_holder_user_id == identity[1]
-        and (alias.last_run_at, alias.last_status, alias.last_error) == (None, None, None),
+        and (
+            (
+                restored_successor
+                and alias.last_run_at is not None
+                and alias.last_status == "queued"
+                and not alias.last_error
+            )
+            or (
+                not restored_successor
+                and (alias.last_run_at, alias.last_status, alias.last_error) == (None, None, None)
+            )
+        ),
         "digest_custody_alias_mismatch",
     )
     unmapped = await db.scalar(
@@ -348,6 +364,10 @@ async def move_digest_custody(subscription_id, *, expected_due, now, reverse=Fal
                 compare_digest(sub.native_epoch, _epoch(settings.SECRET_KEY, original_due, proof)),
                 "digest_custody_authority_changed",
             )
+            if occurrences:
+                from app.services.digest.restored_subscriptions import marker_at_reversal
+
+                alias.payload = marker_at_reversal(sub, expected_due, zone, occurrences, proof)
             sub.native_epoch = sub.native_due_at = sub.native_timezone = sub.native_last_job_id = None
             alias.is_active, alias.next_run_at = True, expected_due
         return expected_due

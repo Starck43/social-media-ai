@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from sqlalchemy import literal_column, select
 
 from app.core.access_catalog import workspace_grants
+from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.permissions import permission_scope
 from app.core.tenant_context import current_tenant_id, is_bypass
@@ -230,6 +231,12 @@ async def _binding(session, job, *, lock):
         from app.services.digest.native_subscriptions import claimed_binding
 
         return await claimed_binding(session, job, lock=lock)
+    if settings.DB_SCHEMA == "t12_drill":
+        from app.services.digest import restored_subscriptions
+
+        sub = await restored_subscriptions.candidate(session, job)
+        if sub is not None:
+            return await restored_subscriptions.claimed_binding(session, job, sub, lock=lock)
     query = _subscription_query(job).add_columns(_SUBSCRIPTION_VERSION)
     selected = (await session.execute(query.with_for_update() if lock else query)).one_or_none()
     return (*selected, None, None) if selected is not None else None
@@ -243,7 +250,8 @@ async def _still_owned(session, binding, *, lock):
     if current_claim() != claim:
         return None
     try:
-        job = await _claim(session, lock=lock)
+        restored = claim.agent_task_id is not None and pinned_receipt is not None
+        job = await _claim(session, lock=lock and not restored)
         current = await _binding(session, job, lock=lock)
     except PermissionError:
         return None
@@ -426,6 +434,7 @@ async def handle_subscription(_payload):
             "subscription_occurrence_access_changed",
             "subscription_occurrence_requires_review",
             "subscription_occurrence_unbound_history",
+            "digest_restored_occurrence_requires_review",
         }
         reason = str(error) if str(error) in known_errors else "subscription_delivery_unavailable"
         if binding is not None:

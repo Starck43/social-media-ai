@@ -135,6 +135,7 @@ def on_version_apply(
         "0179",
         "0180",
         "0181",
+        "p22t98_protected_digest",
         # Notification payload compatibility has no access catalog effects.
         "0183",
     }:

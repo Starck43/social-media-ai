@@ -50,8 +50,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 
 
-- [P22-T109](docs/tasks/p22-t109.md) Source detail, in-place VK reconnect and compact account menu — **IN_PROGRESS** · Codex / Astra · 01a27dff-8382-7762-a23a-99e095e897af · `P1` · `C4`
-
 ### Priority P2
 
 
@@ -185,6 +183,7 @@ P12-T12 residual slices, P2-T09 production verification) are not duplicated here
 - **P22-T86**: reconcile the two pre-existing operation-manifest parity failures at the next T07 parity change · [audit](docs/audit/p22/p22-t86.md).
 - **P22-T95**: post-PR-#644 wiring of the image-draft seams into `task_run_worker.py`/`app/agent/toolset/`/`task_results.py`, and live provider activation / real workspace upload / publication approval flows, remain fail-closed until separately authorized · [audit](docs/audit/p22/p22-t95.md).
 
+- **P22-T109** · Repair the legacy shell fixture (missing timeline) and stale /app selectors before full CJS replay. Live OAuth and provider usage remain unverified · [audit](docs/audit/p22/p22-t109.md)
 - **P22-T108** · Keep editor choices aligned with legacy write compatibility when adding collectors. Cover the Telegram attempt redirect and framework-injected VK callback in future connector checks. Live provider consent and cloud reads remain outside this UI verification · [audit](docs/audit/p22/p22-t108.md)
 - **P22-T94**: `P22-T94-F2` and `F5` remain open (persisted Cases comparison and approvals, Digests) · [follow-ups](docs/archive/tasks/p22-t94.md#registered-follow-ups) · [F1 accepted](docs/audit/p22/p22-t94-f1.md)
 

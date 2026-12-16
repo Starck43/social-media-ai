@@ -49,6 +49,7 @@ class DigestSubscription(Base, TenantScopedMixin, TimestampMixin):
     native_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     native_timezone: Mapped[str | None] = mapped_column(String(100))
     native_last_job_id: Mapped[int | None]
+    protected_handoff: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
 
 class DigestSubscriptionBatch(Base, TenantScopedMixin, TimestampMixin):

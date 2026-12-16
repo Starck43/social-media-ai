@@ -237,6 +237,8 @@ class Settings(BaseSettings):
     # --- Task runner ---
     # Internal digest claim pilot only. No public producer prepares native rows.
     DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED: bool = False
+    # Internal owner-approved, explicitly nominated digest only.
+    DIGEST_PROTECTED_HANDOFF_ENABLED: bool = False
     # Internal inbox pilot only; no global tick or public configuration.
     NATIVE_MORNING_BRIEF_ENABLED: bool = False
     BRIEF_WRITER_SELECTOR_ENABLED: bool = False

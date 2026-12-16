@@ -1146,6 +1146,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                     row.last_status = "failed"
                     row.last_error = schedule_error
                 else:
+                    brief_writer_lease = None
                     payload = dict(row.payload or {})
                     if extra_payload:
                         persisted_plan = payload.get("task_plan")
@@ -1191,6 +1192,7 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                         )
                         payload = materialize_task_plan_window(payload, now, timezone=effective_timezone)
                     if row.job_type == "social.brief":
+                        from app.services.social import brief_writer
                         from app.services.social.brief_schedule import occurrence_token, schedule_for_task
 
                         schedule = schedule_for_task(row)
@@ -1201,6 +1203,9 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                         payload["scheduled_for"] = occurrence.isoformat()
                         payload["occurrence_token"] = occurrence_token(
                             tenant_id, row.id, row.payload["signed_config"], occurrence
+                        )
+                        brief_writer_lease = await brief_writer.legacy_admission(
+                            session, row, scheduled_for=occurrence, next_due=next_fire, scheduled=scheduled
                         )
                     retry_reset_count = 0
                     if retry_exhausted:
@@ -1472,6 +1477,8 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                         if retry_exhausted:
                             raise _RetryAdmissionBusy(busy.job) from busy
                         return _busy_admission_receipt(row.id, busy.job)
+                    if brief_writer_lease is not None:
+                        brief_writer.record_admission(brief_writer_lease, job, next_fire)
                     if launch_request_key is not None:
                         row.launch_job_id = job.id
                     row.last_status = "queued"

@@ -89,6 +89,7 @@ from .llm import (
 )
 from .notifications import DigestRun, Notification, NotificationDelivery, NotificationPreference, NotificationReceipt
 from .notifications.digest_subscription import DigestSubscription, DigestSubscriptionBatch
+from .notifications.morning_brief import MorningBriefOccurrence, MorningBriefSettings
 from .onec import OneCQueryHistory
 from .planner import (
     LegacyTaskId,
@@ -248,6 +249,8 @@ __all__ = [
     "Notification",
     "NotificationPreference",
     "NotificationReceipt",
+    "MorningBriefOccurrence",
+    "MorningBriefSettings",
     # Raw collected content
     "CollectedItem",
     "CollectionSeen",

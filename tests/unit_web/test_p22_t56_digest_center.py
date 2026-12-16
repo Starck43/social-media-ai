@@ -58,7 +58,8 @@ def subscription():
         "status": "active",
         "schedule": "Каждый вторник в 09:00",
         "next_run": "26.01.2027 09:00",
-        "last_sent": "19.01.2027 09:00",
+        "last_outcome": "sent",
+        "outcome_at": "19.01.2027 09:00",
         "targets": ["Supplier alerts"],
         "can_edit": True,
     }
@@ -70,8 +71,9 @@ def test_subscription_list_links_task_and_displays_schedule_delivery_and_targets
     assert task_link is not None
     assert task_link["href"].rstrip("/").endswith("/108")
     text = page.get_text(" ", strip=True)
-    for value in (subscription["schedule"], subscription["next_run"], subscription["last_sent"], "Supplier alerts"):
+    for value in (subscription["schedule"], subscription["next_run"], subscription["outcome_at"], "Supplier alerts"):
         assert value in text
+    assert "Доставлено" in page.select_one("[data-digest-outcome]").get_text()
 
 
 def test_add_offers_eligible_tasks_and_all_periods(render, subscription):

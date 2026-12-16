@@ -165,7 +165,18 @@ class NotificationReceiptManager(BaseManager):
             return event
 
     async def list_for_user(
-        self, user_id, *, is_read=None, notification_type=None, since=None, limit=100, offset=0, notification_id=None
+        self,
+        user_id,
+        *,
+        is_read=None,
+        notification_type=None,
+        since=None,
+        limit=100,
+        offset=0,
+        notification_id=None,
+        tenant_id=None,
+        dedup_key=None,
+        related_entity_types=None,
     ):
         self._actor(user_id)
         from app.models import Notification
@@ -179,6 +190,12 @@ class NotificationReceiptManager(BaseManager):
             conditions.append(Notification.created_at >= since)
         if notification_id is not None:
             conditions.append(Notification.id == notification_id)
+        if tenant_id is not None:
+            conditions.append(Notification.tenant_id == tenant_id)
+        if dedup_key is not None:
+            conditions.append(Notification.dedup_key == dedup_key)
+        if related_entity_types is not None:
+            conditions.append(Notification.related_entity_type.in_(related_entity_types))
         statement = (
             select(self.model, Notification)
             .join(Notification, Notification.id == self.model.notification_id)

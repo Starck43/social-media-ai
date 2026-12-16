@@ -224,9 +224,10 @@ async def configure_schedule(
 
     from app.core.database import async_session_maker
     from app.core.tenant_context import current_tenant_id
-    from app.models import AgentTask
+    from app.models import AgentTask, MorningBriefSettings
     from app.models.managers.agent_task_manager import AgentTaskManager
     from app.models.managers.job_manager import JobManager
+    from app.services.social import brief_writer
 
     schedule = configure(
         tenant_id,
@@ -248,6 +249,12 @@ async def configure_schedule(
     async with async_session_maker() as session:
         try:
             await JobManager.lock_source_admission(session, tenant_id)
+            native_settings_id = await session.scalar(
+                select(MorningBriefSettings.id).filter_by(tenant_id=tenant_id, user_id=user_id)
+            )
+            await brief_writer.configuration(session, tenant_id, user_id)
+            if native_settings_id is not None:
+                raise ValueError("brief_schedule_native_owner_present")
             named = await session.scalar(
                 select(AgentTask).where(AgentTask.tenant_id == tenant_id, AgentTask.name == task_name).with_for_update()
             )
@@ -543,6 +550,8 @@ async def publish_dispatch(
 
     from app.core.database import async_session_maker
     from app.models import AgentTask, NotificationDelivery, NotificationReceipt
+    from app.models.managers.job_manager import JobManager
+    from app.services.social import brief_writer
     from app.types import NotificationType
 
     prepared = await prepare_dispatch(
@@ -555,6 +564,8 @@ async def publish_dispatch(
     async with async_session_maker() as session:
         # Preview can overlap a schedule edit. Serialize the final check with
         # configuration until the per-recipient window reservation commits.
+        await JobManager.lock_source_admission(session, schedule.tenant_id)
+        selected = await brief_writer.get_writer(session, schedule.tenant_id, schedule.user_id, alias_id=task_id)
         task = await session.scalar(
             select(AgentTask)
             .where(
@@ -567,6 +578,7 @@ async def publish_dispatch(
         )
         if task is None or schedule_for_task(task) != schedule or task.payload["signed_config"] != task_config_token:
             return None
+        await brief_writer.legacy_publication(session, task, schedule, scheduled_for, selected)
         event = await NotificationReceipt.objects.publish(
             session=session,
             recipient_user_ids=[schedule.user_id],

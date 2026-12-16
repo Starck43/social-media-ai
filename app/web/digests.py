@@ -13,14 +13,15 @@ from sqlalchemy import select
 
 from app.core.database import async_session_maker
 from app.core.tenant_context import current_tenant_id, is_bypass
-from app.models import AgentTask, DigestSubscription, DigestSubscriptionBatch, Job, TenantChannel
+from app.models import AgentTask, DigestSubscription, DigestSubscriptionBatch, Job, Tenant, TenantChannel
 from app.models.notifications.digest_run import DigestRun
 from app.models.planner import Task, TaskRun
-from app.services.digest import subscriptions
+from app.services.digest import delivery_status, subscriptions
 from app.services.planner.canonical_tasks import task_service
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_execution_plans import _permits
 from app.services.task_run_results import visible_artifacts
+from app.tasks.cron import resolve_tz
 from app.types import ActionType
 
 from .deps import add_flash, ensure_csrf, guard_web, perms_can, render, request_timezone
@@ -101,7 +102,13 @@ def _brief_fixed_window(start, end, days):
 
 @router.get("/morning")
 async def morning_brief_preview(
-    request: Request, days: int = 1, tz: str | None = None, start: date | None = None, end: date | None = None
+    request: Request,
+    days: int = 1,
+    tz: str | None = None,
+    start: date | None = None,
+    end: date | None = None,
+    brief_token: str | None = None,
+    brief_id: int | None = None,
 ):
     """Actor-scoped deterministic preview; no paid ranking or external send."""
     from fastapi import HTTPException
@@ -114,6 +121,21 @@ async def morning_brief_preview(
     tenant_id = getattr(request.state, "tenant_id", None)
     if actor is None or tenant_id is None:
         raise HTTPException(403, "Workspace and actor required")
+    historical = brief_token is not None or brief_id is not None
+    if historical:
+        from app.services.social.brief_history import delivered_window
+
+        try:
+            window = await delivered_window(tenant_id, actor.id, notification_id=brief_id, token=brief_token)
+        except PermissionError:
+            raise HTTPException(403, "Social brief unavailable") from None
+        # Retain legacy deep-link shape but do not use unsigned overrides.
+        query = request.query_params
+        if any(len(query.getlist(key)) > 1 for key in ("brief_token", "brief_id")) or any(
+            key in query and query.getlist(key) != [value] for key, value in window.query().items()
+        ):
+            raise HTTPException(403, "Social brief unavailable")
+        days, tz, start, end = window.schedule.days, window.schedule.timezone, window.start, window.end
     tz = _brief_timezone(tz)
     fixed_window = _brief_fixed_window(start, end, days)
     key = f"social_triage:{tenant_id}:{actor.id}"
@@ -140,14 +162,30 @@ async def morning_brief_preview(
             error="Социальный источник или сервис сводки временно недоступен. Полнота данных не подтверждена.",
             status_code=503,
         )
-    return render(
+    can_schedule = perms_can(request, "agenttask", "create") and perms_can(request, "agenttask", "update")
+    inbox_delivery = None
+    if not historical and can_schedule:
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from app.services.social.brief_delivery_status import InboxDeliveryStatus, inbox_status
+
+        try:
+            inbox_delivery = await inbox_status(tenant_id, actor.id)
+        except (PermissionError, SQLAlchemyError):
+            inbox_delivery = InboxDeliveryStatus()
+    response = render(
         request,
         "web/social_brief.html",
         section="digests",
         brief=brief,
         days=days,
-        can_schedule=perms_can(request, "agenttask", "create") and perms_can(request, "agenttask", "update"),
+        can_schedule=can_schedule,
+        inbox_delivery=inbox_delivery,
     )
+    if historical:
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 @router.post("/morning/correct")
@@ -343,9 +381,18 @@ async def _center_data(session, identity):
         visible[task.id] = await _visible_analysis_ids(session, task.id, identity)
         if task.id not in subscribed and visible[task.id] and await task_service._can_edit(session, task, identity):
             available.append({"id": task.id, "title": task_service.project(task).title})
+    workspace = await session.get(Tenant, identity[0]) if subscriptions_rows else None
+    timezone_name = resolve_tz(workspace) if workspace is not None and workspace.is_active else None
+    owned_ids = {row.id for row in subscriptions_rows if row.creator_id == identity[1] and row.native_epoch is not None}
+    latest = await delivery_status.latest_batches(session, identity[0], owned_ids)
     for row in subscriptions_rows:
         task = by_task[row.task_id]
-        schedule = schedules.get(row.schedule_id)
+        state, next_run, saved_run = delivery_status.timing(
+            row, schedules.get(row.schedule_id), owner=row.creator_id == identity[1], timezone_name=timezone_name
+        )
+        outcome, outcome_at = delivery_status.outcome(
+            row, latest.get(row.id), visible[row.task_id], viewer_id=identity[1]
+        )
         result.append(
             {
                 "id": row.id,
@@ -353,12 +400,15 @@ async def _center_data(session, identity):
                 "title": task_service.project(task).title,
                 "period": row.period,
                 "active": row.is_active,
-                "status": "paused" if not row.is_active else "error" if row.last_error else "active",
-                "schedule": SCHEDULE_LABELS[row.period],
-                "next_run": schedule.next_run_at if schedule else None,
-                "last_sent": row.last_sent_at,
+                "status": state,
+                "schedule": SCHEDULE_LABELS.get(row.period),
+                "schedule_timezone": timezone_name,
+                "next_run": next_run,
+                "saved_run": saved_run,
+                "last_outcome": outcome,
+                "manual_unavailable": row.native_epoch is not None,
+                "outcome_at": outcome_at,
                 "targets": targets,
-                "error": row.last_error,
                 "can_edit": task_service.action_allowed(identity, ActionType.UPDATE)
                 and await task_service._can_edit(session, task, identity),
             }
@@ -586,6 +636,9 @@ async def digest_send_now(request: Request):
             raise HTTPException(403, "Subscription principal unavailable") from None
         if not {item.id for item in sender_rows}.issubset({item.id for item in viewer_rows}):
             raise HTTPException(403, "Delivery evidence unavailable")
+        if row.native_epoch is not None:
+            # The locked native cursor cannot use the legacy manual worker.
+            raise HTTPException(409, "Для этой подписки ручная отправка пока недоступна.")
         # Never change the background principal as a side effect of sending.
         # The worker rechecks that principal and all frozen evidence before delivery.
         pending = await session.scalar(

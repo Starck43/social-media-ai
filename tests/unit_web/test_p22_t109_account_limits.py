@@ -156,3 +156,64 @@ async def test_plan_uses_viewer_cycle_and_only_details_group_own_requests(monkey
     assert "reservations.cycle_id = 73" in model_sql and "states.actual_tokens IS NOT NULL" in model_sql
     assert "states.status = 'settled'" in model_sql
     assert plan["models"] == [("my-model", "31")]
+
+
+@pytest.mark.parametrize("width,dark", [(1440, False), (390, True)])
+def test_account_summary_and_workspace_switch_in_browser(width, dark):
+    from urllib.parse import parse_qs, urlsplit
+
+    from playwright.sync_api import expect, sync_playwright
+
+    ctx = context("account")
+    ctx.update(
+        account_limits_enabled=True,
+        workspaces=[
+            NS(active=True, tenant=ctx["tenant"], role="viewer"),
+            NS(active=False, tenant=NS(id=99, name="Соседнее пространство"), role="viewer"),
+        ],
+    )
+    html = environment().get_template("web/settings.html").render(**ctx)
+    gets, posts = [], []
+
+    def handle(route):
+        request = route.request
+        path = urlsplit(request.url).path
+        if path == "/web/settings":
+            route.fulfill(content_type="text/html", body=html)
+        elif path.startswith("/static/") and (ROOT / "app" / path[1:]).is_file():
+            route.fulfill(path=ROOT / "app" / path[1:])
+        elif path == "/web/settings/account/limits":
+            gets.append(request.method)
+            route.fulfill(json={"summary": "Pro · Токены за цикл: 42 / 100"})
+        elif path == "/workspaces/select":
+            posts.append((request.method, parse_qs(request.post_data)))
+            route.fulfill(body="ok", content_type="text/html")
+        else:
+            route.abort()
+
+    with sync_playwright() as runtime:
+        browser = runtime.chromium.launch()
+        page = browser.new_page(viewport={"width": width, "height": 850})
+        page.set_default_timeout(5000)
+        page.route("**/*", handle)
+        page.goto("http://fixture.test/web/settings?tab=account")
+        page.evaluate("dark => document.documentElement.classList.toggle('dark',dark)", dark)
+        if width < 768:
+            page.locator(".shell-mobile-toggle").click()
+        assert not gets
+        page.locator(".shell-account-trigger:visible").click()
+        menu = page.locator(".shell-account-panel:visible")
+        expect(menu.locator(".shell-account-tariff")).to_contain_text("42 / 100")
+        assert gets == ["GET"]
+        expect(menu.locator(".shell-workspaces")).not_to_be_visible()
+        toggle = menu.locator(".shell-workspace-switcher > summary")
+        toggle.press("Enter")
+        expect(menu.locator(".shell-workspaces")).to_be_visible()
+        toggle.press("Escape")
+        expect(toggle).to_be_focused()
+        expect(menu.locator(".shell-workspaces")).not_to_be_visible()
+        toggle.click()
+        menu.get_by_role("button", name="Переключиться в пространство «Соседнее пространство»").click()
+        page.wait_for_url("**/workspaces/select")
+        assert posts == [("POST", {"_csrf": ["fixture-csrf"], "tenant_id": ["99"]})]
+        browser.close()

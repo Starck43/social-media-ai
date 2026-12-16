@@ -21,10 +21,15 @@ from sqlalchemy.exc import DBAPIError
 from app.channels import registry
 from app.core.config import settings
 from app.core.database import async_engine, async_session_maker
+from app.core.pii import decrypt_pii
 from app.core.tenant_context import tenant_scope
-from app.models import AgentTask, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job
+from app.integrations.task_resources import ResolutionIssue
+from app.models import AgentTask, AIAnalytics, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job
 from app.models.notifications.digest_subscription import DigestSubscriptionOccurrence
-from app.services.digest import builder, protected_handoff
+from app.models.planner import TaskRun
+from app.services import task_run_results
+from app.services.digest import builder, protected_handoff, subscriptions
+from app.services.execution_plan_contracts import parse_execution_plan
 from app.services.planner.tasks import PlannerUnavailable
 from app.tasks.runner import tick_tenant
 from tests.jobs.test_p22_t55_digest_subscriptions_db import delivery as delivery
@@ -37,6 +42,10 @@ pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
 pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
 SCHEMA = "t98_protected_drill"
 SECRET = "t98-process-witness-synthetic-v1"
+# Exact inert data from the vk_sources fixture; never copy a process's ambient VK settings.
+VK_FIXTURE_KEY = "synthetic-service-key"
+VK_FIXTURE_METHODS = ("wall.get", "groups.getById", "users.get")
+VK_FIXTURE_SCOPES = {method: [] for method in VK_FIXTURE_METHODS}
 PREFIX = "T98_PROCESS_WITNESS "
 TIMEOUT = 35
 STDERR_LIMIT = 6144
@@ -95,16 +104,135 @@ class AdmissionTrace:
         return self
 
 
-async def _child(kind, tenant, object_id, due):
+def _require_synthetic_vk():
+    if (
+        settings.VK_SERVICE_KEY != VK_FIXTURE_KEY
+        or tuple(settings.VK_SERVICE_METHOD_GRANTS or ()) != VK_FIXTURE_METHODS
+        or settings.VK_SERVICE_METHOD_SCOPES != VK_FIXTURE_SCOPES
+        or settings.VK_SERVICE_GRANTED_SCOPES
+    ):
+        raise RuntimeError("expected inert fixture-only VK capability configuration")
+
+
+def _expected_worker_input(evidence):
+    return (
+        evidence["clock_matches"]
+        and evidence["runs"] == evidence["bound_sources"] == evidence["visible_analyses"] == 1
+        and evidence["expected_source"]
+        and evidence["expected_analysis"]
+        and evidence["resolver"] == "resolved"
+    )
+
+
+async def _visible_worker_input(tenant, job_id, due, expected_analysis_id):
+    """Read the real worker eligibility without committing any effect."""
+    evidence = dict(
+        clock_matches=False,
+        runs=0,
+        bound_sources=0,
+        visible_analyses=0,
+        expected_source=False,
+        expected_analysis=False,
+        resolver="not_checked",
+    )
+    async with async_session_maker() as db, db.begin():
+        receipt = await db.scalar(select(DigestSubscriptionOccurrence).filter_by(tenant_id=tenant, job_id=job_id))
+        job = await db.scalar(select(Job).filter_by(tenant_id=tenant, id=job_id))
+        if receipt is None or job is None or receipt.due_at != due or job.run_at != due:
+            return evidence
+        evidence["clock_matches"] = True
+        sub = await db.scalar(select(DigestSubscription).filter_by(tenant_id=tenant, id=receipt.subscription_id))
+        expected = await db.scalar(select(AIAnalytics).filter_by(tenant_id=tenant, id=expected_analysis_id))
+        if sub is None or expected is None:
+            return evidence
+        async with subscriptions._principal(db, sub) as identity:
+            runs = list(
+                await db.scalars(
+                    select(TaskRun)
+                    .where(
+                        TaskRun.tenant_id == tenant,
+                        TaskRun.task_id == sub.task_id,
+                        TaskRun.created_at <= due,
+                        TaskRun.admitted_inputs_encrypted != "",
+                    )
+                    .limit(2)
+                )
+            )
+            evidence["runs"] = len(runs)
+            if len(runs) != 1:
+                return evidence
+            snapshot = json.loads(decrypt_pii(runs[0].admitted_inputs_encrypted))
+            plan = parse_execution_plan(json.dumps(snapshot["plan"]))
+            bindings = [binding for binding in plan.bindings if binding.capability == "vk.posts.read"]
+            evidence["bound_sources"] = len(bindings)
+            if len(bindings) != 1:
+                return evidence
+            binding = bindings[0]
+            selection = binding.selection()
+            evidence["expected_source"] = (
+                binding.resource_id == expected.source_id
+                and selection.vk_access is not None
+                and selection.vk_access.mode == "api"
+            )
+            if not evidence["expected_source"]:
+                return evidence
+            resolved = await task_run_results._resolve(db, identity, binding.capability, selection)
+            evidence["resolver"] = resolved.value if isinstance(resolved, ResolutionIssue) else "resolved"
+            rows = await subscriptions._analyses(db, sub, identity, due)
+            evidence["visible_analyses"] = len(rows)
+            evidence["expected_analysis"] = [row.id for row in rows] == [expected_analysis_id]
+    return evidence
+
+
+async def _committed_worker_batch(tenant, job_id, due, expected_analysis_id):
+    async with async_session_maker() as db:
+        receipt = await db.scalar(
+            select(DigestSubscriptionOccurrence).filter_by(tenant_id=tenant, job_id=job_id, due_at=due)
+        )
+        if receipt is None or receipt.batch_id is None:
+            return {"status": "missing", "analyses": 0, "expected_analysis": False}
+        batch = await db.scalar(
+            select(DigestSubscriptionBatch).filter_by(
+                tenant_id=tenant, subscription_id=receipt.subscription_id, id=receipt.batch_id
+            )
+        )
+        if batch is None:
+            return {"status": "missing", "analyses": 0, "expected_analysis": False}
+        return {
+            "status": batch.status if batch.status in {"sent", "skipped", "failed"} else "unexpected",
+            "analyses": len(batch.analysis_ids),
+            "expected_analysis": batch.analysis_ids == [expected_analysis_id],
+        }
+
+
+async def _child(kind, tenant, object_id, due, *, vk_visibility, expected_analysis_id):
     await _check_socket()
+    if vk_visibility:
+        _require_synthetic_vk()
+    elif settings.VK_SERVICE_KEY:
+        raise RuntimeError("unexpected VK configuration for non-resolving contender")
     with tenant_scope(tenant):
         if kind == "worker":
+            assert vk_visibility and type(expected_analysis_id) is int and expected_analysis_id > 0
+            inputs = await _visible_worker_input(tenant, object_id, due, expected_analysis_id)
+            if not _expected_worker_input(inputs):
+                _report(kind=kind, status="fixture_visibility_mismatch", inputs=inputs, deliveries=0, model=0)
+                return
             send = AsyncMock(return_value={"outcome": "sent", "message_id": f"synthetic-{object_id}"})
             registry.get_channel = lambda channel: SimpleNamespace(send_part=send) if channel == "telegram" else None
             summarize = AsyncMock(return_value=(None, {"cost": None}))
             builder._summarize = summarize
-            result = (await _execute(object_id, clock=due))["result"]
-            _report(kind=kind, status=result["status"], deliveries=send.await_count, model=summarize.await_count)
+            result = (await _execute(object_id, clock=due)).get("result")
+            status = result.get("status") if isinstance(result, dict) else None
+            batch = await _committed_worker_batch(tenant, object_id, due, expected_analysis_id)
+            _report(
+                kind=kind,
+                status=status if status in {"sent", "skipped", "failed"} else "unknown",
+                inputs=inputs,
+                batch=batch,
+                deliveries=send.await_count,
+                model=summarize.await_count,
+            )
             return
 
         assert kind in {"legacy", "native"}
@@ -178,8 +306,17 @@ async def _capture_stderr(stream, tail):
 
 
 @asynccontextmanager
-async def _spawn(kind, tenant, object_id, due, *, fixture_pii_key):
+async def _spawn(kind, tenant, object_id, due, *, fixture_pii_key, vk_visibility=False, expected_analysis_id=None):
     _private_settings()
+    vk_env = {}
+    if vk_visibility:
+        _require_synthetic_vk()
+        vk_env = {
+            "VK_SERVICE_KEY": VK_FIXTURE_KEY,
+            "VK_SERVICE_METHOD_GRANTS": json.dumps(VK_FIXTURE_METHODS),
+            "VK_SERVICE_METHOD_SCOPES": json.dumps(VK_FIXTURE_SCOPES),
+            "VK_SERVICE_GRANTED_SCOPES": "[]",
+        }
     # Do not copy caller credentials or start the full service/worker fleet.
     process = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -189,6 +326,8 @@ async def _spawn(kind, tenant, object_id, due, *, fixture_pii_key):
         str(tenant),
         str(object_id),
         due.isoformat(),
+        "vk-fixture" if vk_visibility else "no-vk",
+        str(expected_analysis_id) if expected_analysis_id is not None else "-",
         cwd=ROOT,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
@@ -205,6 +344,7 @@ async def _spawn(kind, tenant, object_id, due, *, fixture_pii_key):
             "USER_SERVICE_PLANS_ENABLED": "false",
             "DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED": "true",
             "DIGEST_PROTECTED_HANDOFF_ENABLED": "true",
+            **vk_env,
         },
     )
     tail = bytearray()
@@ -345,6 +485,7 @@ def _workspace_busy(row):
 
 async def test_process_restart_has_one_confirmed_writer_against_a_stale_legacy_producer(protected, workspace):
     await _check_socket()
+    _require_synthetic_vk()
     # The explicit workspace fixture generates this single ephemeral key before
     # protected prepares the encrypted task, plan and admitted-input snapshot.
     # Do not load the caller's environment or mint unrelated keys in children.
@@ -366,11 +507,27 @@ async def test_process_restart_has_one_confirmed_writer_against_a_stale_legacy_p
                 assert (await _armed(old))["observed"] == first.isoformat()
                 await _stage(protected, workspace)
                 first_window = await _unconsumed_first_window(protected)
+            # Resolution in ordinary source policy is also needed to recheck
+            # the settled first batch before admitting the second window.
             a = await stack.enter_async_context(
-                _spawn("native", protected.tenant, protected.sid, instant, fixture_pii_key=fixture_pii_key)
+                _spawn(
+                    "native",
+                    protected.tenant,
+                    protected.sid,
+                    instant,
+                    fixture_pii_key=fixture_pii_key,
+                    vk_visibility=instant == second,
+                )
             )
             b = await stack.enter_async_context(
-                _spawn("native", protected.tenant, protected.sid, instant, fixture_pii_key=fixture_pii_key)
+                _spawn(
+                    "native",
+                    protected.tenant,
+                    protected.sid,
+                    instant,
+                    fixture_pii_key=fixture_pii_key,
+                    vk_visibility=instant == second,
+                )
             )
             for process in (a, b):
                 assert (await _armed(process))["observed"] == instant.isoformat()
@@ -416,10 +573,21 @@ async def test_process_restart_has_one_confirmed_writer_against_a_stale_legacy_p
         )
         # Every producer has exited before this worker is started; the next
         # iteration starts all new producers and reopens the persisted cursor.
-        async with _spawn("worker", protected.tenant, jobs[-1][0], instant, fixture_pii_key=fixture_pii_key) as worker:
+        expected_analysis_id = protected.analysis_id if instant == first else protected.later[0]
+        async with _spawn(
+            "worker",
+            protected.tenant,
+            jobs[-1][0],
+            instant,
+            fixture_pii_key=fixture_pii_key,
+            vk_visibility=True,
+            expected_analysis_id=expected_analysis_id,
+        ) as worker:
             outcomes = [await _completed(worker)]
             outcome = _require_reports(outcomes, ["worker"])[0]
+            assert _expected_worker_input(outcome["inputs"]), outcomes
             assert (outcome["status"], outcome["deliveries"], outcome["model"]) == ("sent", 1, 0), outcomes
+            assert outcome["batch"] == {"status": "sent", "analyses": 1, "expected_analysis": True}, outcomes
 
     history = await _native_history(protected)
     assert [row[0][3] for row in history] == [first, second]
@@ -436,8 +604,16 @@ async def test_process_restart_has_one_confirmed_writer_against_a_stale_legacy_p
 
 async def _entry(args):
     try:
-        kind, tenant_id, object_id, due = args
-        await _child(kind, int(tenant_id), int(object_id), datetime.fromisoformat(due))
+        kind, tenant_id, object_id, due, scope, expected = args
+        assert scope in {"vk-fixture", "no-vk"}
+        await _child(
+            kind,
+            int(tenant_id),
+            int(object_id),
+            datetime.fromisoformat(due),
+            vk_visibility=scope == "vk-fixture",
+            expected_analysis_id=None if expected == "-" else int(expected),
+        )
     except Exception as exc:
         # Keep a structured diagnosis apart from framework logs, and let the
         # original traceback and nonzero exit reach the parent as well.

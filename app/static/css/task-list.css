@@ -74,7 +74,7 @@ body[data-shell-section="tasks"] .ui-segment {
 
 .task-hub-query > .task-hub-facets,
 .task-hub-query-row {
-    flex: 1 0 100%;
+    flex: auto;
 }
 
 .task-hub-query-row {
@@ -189,6 +189,22 @@ body[data-shell-section="tasks"] .ui-segment {
     color: var(--ui-accent);
     text-decoration: underline;
     text-underline-offset: .16em;
+}
+
+.task-hub-title-arrow {
+    width: .95rem;
+    height: .95rem;
+    flex-shrink: 0;
+    opacity: .6;
+    color: var(--color-text-secondary);
+    transition: opacity 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+.task-hub-title:hover .task-hub-title-arrow,
+.task-hub-title:focus-visible .task-hub-title-arrow {
+    opacity: 1;
+    color: var(--ui-accent);
+    transform: translate(1px, -1px);
 }
 
 .task-hub-title:hover .task-hub-title-edit-icon,

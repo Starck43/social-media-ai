@@ -51,7 +51,8 @@ def test_return_hint_is_provider_scoped_and_expires(monkeypatch):
 async def test_usage_and_type_choices_are_independent_of_delete_menu(catalog_owner):
     client, source, _ = catalog_owner
     page = await client.get("/web/sources")
-    assert "Без привязки" in page.text
+    assert "Без привязки" not in page.text
+    assert "data-source-usage" not in page.text
     with tenant_scope(source.tenant_id), service_permission_scope("agenttask", "create"):
         task = await AgentTask.objects.create(
             tenant_id=source.tenant_id, name="Linked reader", job_type="collect", cron_expr="0 9 * * *", payload={}
@@ -61,7 +62,7 @@ async def test_usage_and_type_choices_are_independent_of_delete_menu(catalog_own
             await AgentTaskManager().set_sources(task.id, [source.id])
         listing = await client.get("/web/sources")
         row = listing.text.split(f'<a href="/web/sources/{source.id}"', 1)[1].split("</tr>", 1)[0]
-        assert "В задачах" in row.split("data-source-actions-menu")[0]
+        assert 'title="Связанных задач: 1"' in row.split("data-source-actions-menu")[0]
         assert "В задачах" not in row.split("data-source-actions-menu")[1]
         detail = await client.get(f"/web/sources/{source.id}/dialog")
         assert "ID или имя группы" in detail.text and "Что отслеживать" in detail.text

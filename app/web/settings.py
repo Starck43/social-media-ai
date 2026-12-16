@@ -403,10 +403,26 @@ async def settings_page(request: Request):
 
                 return await telegram_login_begin(request)
             if card["plan_allowed"] and platform == "onec":
-                from .onec import page
+                from .onec import connection_page
 
-                return await page(request)
-            response = render(request, "web/_source_connect_card.html", card=card, source_connect=platform, **context)
+                return await connection_page(request, source_can_write=can_configure)
+            from .source_connect import vk_state, workspace_state
+
+            service_state = "unavailable"
+            if card["plan_allowed"]:
+                service_state = (
+                    vk_state(card["status"])
+                    if platform == "vk"
+                    else workspace_state(platform, workspace_rows, can_configure)
+                )
+            response = render(
+                request,
+                "web/_source_connect_card.html",
+                card=card,
+                source_connect=platform,
+                service_state=service_state,
+                **context,
+            )
             response.headers["Cache-Control"] = "no-store"
             return response
         context["connections"] = connection_cards
@@ -1645,7 +1661,7 @@ async def _show_folder_picker(
         pending = get(handle, _yandex_browse_session_id(request, create=False), consume=action != "list")
     except PickerExpired:
         add_flash(request, "error", "Сеанс подключения истёк. Начните подключение заново.")
-        return _yandex_oauth_redirect()
+        return _yandex_oauth_redirect("/web/sources#connect" if from_sources else _YANDEX_SETTINGS)
     mailru = pending.provider == "mailru_cloud"
     destination = _MAILRU_SETTINGS if mailru else _YANDEX_SETTINGS
     if from_sources:

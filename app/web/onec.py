@@ -63,6 +63,10 @@ async def _validated(request, expected):
 
 @router.get("")
 async def page(request: Request):
+    return await connection_page(request, source_can_write=False)
+
+
+async def connection_page(request: Request, *, source_can_write: bool):
     if not _personal_access(request):
         return _private(HTMLResponse("Недостаточно прав", status_code=403))
     try:
@@ -74,8 +78,19 @@ async def page(request: Request):
         can_manage_hosts = True
     except ConnectionDenied:
         hosts, can_manage_hosts = [], False
+    from .source_connect import workspace_state
+
     return _private(
-        render(request, "web/onec.html", section="settings", rows=rows, hosts=hosts, can_manage_hosts=can_manage_hosts)
+        render(
+            request,
+            "web/onec.html",
+            section="settings",
+            rows=rows,
+            hosts=hosts,
+            can_manage_hosts=can_manage_hosts,
+            service_state=workspace_state("onec", rows, source_can_write),
+            source_can_write=source_can_write,
+        )
     )
 
 

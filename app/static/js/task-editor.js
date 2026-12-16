@@ -15,6 +15,8 @@
         const draftStatus = form.closest(".task-editor")?.querySelector("[data-draft-status]");
         const draftBar = form.closest(".task-editor")?.querySelector("[data-draft-bar]");
         const draftEndpoint = form.dataset.draftEndpoint || "";
+        // Explicit source launches must neither restore nor overwrite a separate new-task draft.
+        const sourceLaunch = !form.dataset.taskId && form.querySelector('input[name="source_ids"]:checked');
         const draftStorageKey = `task-wizard-draft:${form.dataset.taskId || "new"}`;
         const WIZARD_STEPS = new Set(["type", "web", "mail", "crm", "work", "platform", "sources", "period", "scenario", "schedule"]);
         const DRAFT_FIELDS = [
@@ -69,6 +71,7 @@
         }
 
         function saveSessionDraft() {
+            if (sourceLaunch) return;
             try {
                 window.sessionStorage.setItem(draftStorageKey, JSON.stringify(serializeWizardDraft()));
             } catch (_) {
@@ -77,6 +80,7 @@
         }
 
         function clearSessionDraft() {
+            if (sourceLaunch) return;
             try {
                 window.sessionStorage.removeItem(draftStorageKey);
             } catch (_) {
@@ -86,7 +90,7 @@
 
         function restoreSessionDraft() {
             // Existing tasks rely on authoritative server-side drafts; sessionStorage only assists /web/tasks/new.
-            if (form.dataset.taskId) return;
+            if (form.dataset.taskId || sourceLaunch) return;
             if (form.dataset.prefilledScenario) {
                 syncCollectionDetailsFromScenario(form.dataset.prefilledScenario);
                 saveSessionDraft();
@@ -243,31 +247,6 @@
             });
         }
 
-        function syncCreatePills() {
-            document.querySelectorAll("[data-create-pill-field]").forEach((picker) => {
-                const name = picker.dataset.createPillField;
-                const selected = value(name);
-                picker.querySelector("[data-create-pill]").value = selected;
-                const option = picker.querySelector(`[data-popover-option="${CSS.escape(selected)}"]`);
-                if (option) picker.querySelector("[data-popover-label]").textContent = option.querySelector("span").textContent;
-                picker.querySelectorAll("[data-popover-option]").forEach((item) => {
-                    item.setAttribute("aria-selected", String(item === option));
-                });
-                Array.from(picker.classList).forEach((cls) => {
-                    if (cls.startsWith(`task-hub-${name}--`)) picker.classList.remove(cls);
-                });
-                picker.classList.add(`task-hub-${name}--${selected}`);
-            });
-        }
-        document.addEventListener("input", (event) => {
-            const name = event.target.dataset?.createPill;
-            if (!name || !field(name)) return;
-            field(name).value = event.target.value;
-            field(name).dispatchEvent(new Event("input", { bubbles: true }));
-        });
-        form.addEventListener("input", syncCreatePills);
-        syncCreatePills();
-
         function updateChoices() {
             const platforms = selectedPlatforms();
             const platformSet = new Set(platforms);
@@ -388,7 +367,15 @@
                 details.push([day, month, year].join(".") + (time.value ? " " + time.value : ""));
             }
             if (assignee?.value) details.push(assignee.selectedOptions[0].label);
-            if (value("task_type") === "social" && selectedPlatforms().length) details.push("Мониторинг соцсетей");
+            const platforms = selectedPlatforms();
+            if (value("task_type") === "social" && platforms.length) {
+                details.push("Мониторинг соцсетей");
+                const selected = sourceChoices.filter((choice) =>
+                    platforms.includes(choice.dataset.sourcePlatform) && choice.querySelector("input")?.checked
+                );
+                const name = selected[0]?.querySelector(".task-editor-source-name")?.textContent.trim();
+                if (name) details.push(selected.length === 1 ? name : `${name} и ещё ${selected.length - 1}`);
+            }
             if (value("task_type") === "web") details.push("Веб-исследование");
             if (value("task_type") === "mail") details.push("Почта и переписка");
             if (value("task_type") === "crm") details.push("Работа с CRM");

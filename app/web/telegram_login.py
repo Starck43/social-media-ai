@@ -29,7 +29,18 @@ def _start_action(key, target, revision):
     return f"start:{key}:{target or ''}:{revision or ''}"
 
 
-def _page(request, *, attempt=None, target=None, revision=None, error=None, status=200, lookup_key=None):
+def _page(
+    request,
+    *,
+    attempt=None,
+    target=None,
+    revision=None,
+    error=None,
+    status=200,
+    lookup_key=None,
+    service_state=None,
+    can_attach=False,
+):
     tokens = {}
     key = str(uuid4())
     if error is None:
@@ -57,6 +68,8 @@ def _page(request, *, attempt=None, target=None, revision=None, error=None, stat
             login_tokens=tokens,
             request_key=key,
             lookup_key=lookup_key,
+            service_state=service_state,
+            can_attach=can_attach,
         )
     )
 
@@ -97,7 +110,13 @@ async def telegram_login_begin(request: Request):
         # Fresh CREATE rights; listing reusable metadata has no provider effect.
         from app.services.social.connector_authorizations import connector_authorizations
 
-        _, can_attach = await connector_authorizations.list_reusable(tenant_id=tenant_id, actor_id=actor_id)
+        accounts, can_attach = await connector_authorizations.list_reusable(tenant_id=tenant_id, actor_id=actor_id)
+        if getattr(request, "headers", {}).get("X-Source-Connect") == "telegram" and accounts:
+            from .source_connect import telegram_state
+
+            state = await telegram_state(accounts, can_attach, tenant_id=tenant_id, actor_id=actor_id)
+            if state == "connected":
+                return _page(request, service_state=state, can_attach=can_attach)
         if not can_attach:
             raise PermissionError
         target = request.query_params.get("authorization_id")
@@ -197,6 +216,12 @@ async def telegram_login_view(request: Request, attempt_id: str):
         ).model_dump(mode="json")
         if result["attempt_id"] != key:
             raise ValueError
+        if (
+            result["state"] == "completed"
+            and not result.get("recovery_authorization_id")
+            and getattr(request, "headers", {}).get("X-Source-Connect") == "telegram"
+        ):
+            return await telegram_login_begin(request)
         return _page(request, attempt=result)
     except (ValueError, PermissionError):
         return _page(request, error="Попытка недоступна в этом пространстве.", status=404)

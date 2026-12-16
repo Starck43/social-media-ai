@@ -20,7 +20,7 @@
 {% endblock %}
 {% block page_actions %}
 {% if perms and perms.can('plannertask', 'create') %}
-<a class="ui-button ui-button-primary" href="/web/tasks/new">Создать задачу</a>
+<a class="ui-button ui-button-primary" href="/web/tasks/new" data-unified-task-editor data-unified-task-title="Новая задача">Создать задачу</a>
 {% endif %}
 <button type="button" class="ui-button ui-button-quiet ui-button-icon sources-panel-toggle" data-sources-panel-toggle
         aria-controls="sources-connect-panel" aria-expanded="true"
@@ -45,19 +45,15 @@
             </form>
             <button type="button" class="ui-button ui-button-soft source-connect-trigger" data-dialog-open="context-panel">{{ icon('settings') }} Подключить сервис</button>
         </div>
-        {% for banner in connection_banners if banner.can_connect %}
-        <p class="text-sm">{{ banner.title }} · {{ banner.label }} ({{ banner.count }})
-            <button type="button" class="ui-button ui-button-soft" data-dialog-open="source-connect-dialog"
-                    data-source-connect="{{ banner.platform }}">Настроить подключение</button>
-        </p>
-        {% endfor %}
         {% if stale_sources and stale_sources.count %}
-        <p class="text-sm ui-muted">{{ stale_sources.count }} из {{ stale_sources.active_total }} обычных активных источников требуют проверки: порог свежести — {{ stale_sources.hours }} ч{% if stale_sources.never %}, из них {{ stale_sources.never }} не проверялись ни разу{% endif %}.</p>
+        <p class="text-sm ui-muted">Ожидают проверки: {{ stale_sources.count }} из {{ stale_sources.active_total }}.
+            {% if stale_sources.never %}Ещё не проверяли: {{ stale_sources.never }}.{% endif %}
+        </p>
         {% endif %}
         {% if sources %}
         <section data-source-section="collection">
             <h2 class="text-sm font-semibold mb-2">Сбор данных</h2>
-            {% set return_to = '/web/sources' %}
+            {% set return_to = '/web/sources' ~ ('?' ~ request.url.query if request is defined and request.url is defined and request.url.query else '') %}
             {% set dialog_mode = false %}
             {% set show_created = false %}
             {% set show_lane = true %}
@@ -87,12 +83,14 @@
         {% if limited|default(false) %}<p class="ui-muted text-sm">Показана только часть доступных ресурсов. Проверьте доступ к сервисам.</p>{% endif %}
         <p hidden data-source-empty>Ничего не найдено. Измените запрос или фильтр.</p>
     </div>
-    <aside id="sources-connect-panel" class="sources-connect-panel" data-sources-connect-panel aria-labelledby="sources-connect-title">
-        <div class="sources-panel-heading">
-            <h2 id="sources-connect-title" class="text-sm font-semibold">{{ panel_title }}</h2>
-        </div>
-        <div class="context-panel-body space-y-3">
-            {% include "web/_sources_connect_panel.html" %}
+    <aside id="sources-connect-panel" class="sources-connect-panel ui-panel-motion" data-sources-connect-panel aria-labelledby="sources-connect-title">
+        <div class="sources-panel-inner">
+            <div class="sources-panel-heading">
+                <h2 id="sources-connect-title" class="text-sm font-semibold">{{ panel_title }}</h2>
+            </div>
+            <div class="context-panel-body space-y-3">
+                {% include "web/_sources_connect_panel.html" %}
+            </div>
         </div>
     </aside>
 </div>

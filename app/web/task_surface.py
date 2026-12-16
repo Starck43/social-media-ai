@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from typing import Literal
+from urllib.parse import urlencode
 from uuid import uuid4
 
 from fastapi import APIRouter, Form, HTTPException, Path, Query, Request
@@ -14,6 +15,8 @@ from app.core.permissions import get_current_user, has_permission
 from app.services.planner.tasks import PlannerConflict, PlannerUnavailable
 from app.types import ActionType
 from app.web.deps import add_flash, ensure_csrf, perms_can, render, request_timezone
+
+from .source_navigation import source_parent
 
 router = APIRouter()
 
@@ -1606,6 +1609,8 @@ async def _render_create(
         ):
             values["mail_connection_ids"] = [str(context["connection_id"])]
     source = next((source for source in options["sources"] if source["id"] == source_id), None)
+    if source_id and not context and not source:
+        raise HTTPException(404, "Task source unavailable")
     if source and not context:
         values.update(
             platform=source["platform"],
@@ -1654,6 +1659,17 @@ async def _render_create(
                     "Укажите название и сохраните или откройте «Мастер настройки»."
                 )
     owner_assignee_id = await hub.workspace_owner_id() if task is None else None
+    params = request.query_params
+    parent = source_parent(params.get("return_to")) if not task and not context else None
+    if source and not context:
+        parent = parent or "/web/sources"
+    query = {}
+    if _is_embedded(request):
+        query["embedded"] = "1"
+    if params.get("from") == "chat":
+        query["from"] = "chat"
+    if parent:
+        query["return_to"] = parent
     return render(
         request,
         "web/task_quick_create.html",
@@ -1667,22 +1683,15 @@ async def _render_create(
         can_assist=await _can_assist(),
         current_actor_id=owner_assignee_id or getattr(get_current_user(), "id", None),
         embedded_editor=request.query_params.get("embedded") == "1",
-        editor_query=(
-            ("?embedded=1&from=chat" if request.query_params.get("embedded") == "1" else "?from=chat")
-            if request.query_params.get("from") == "chat"
-            else ("?embedded=1" if request.query_params.get("embedded") == "1" else "")
-        ),
+        editor_query="?" + urlencode(query) if query else "",
         cancel_href=(
             context["href"]
             if context
-            else (
-                f"/sources/{source_id}"
-                if source
-                else (
-                    f"/scenarios/{scenario_id}"
-                    if scenario_id and values.get("scenario_id") == scenario_id
-                    else "/chat" if request.query_params.get("from") == "chat" else "/tasks"
-                )
+            else parent
+            or (
+                f"/scenarios/{scenario_id}"
+                if scenario_id and values.get("scenario_id") == scenario_id
+                else "/chat" if params.get("from") == "chat" else "/tasks"
             )
         ),
         plan_preview=preview,
@@ -1746,12 +1755,15 @@ async def task_quick_create_post(
         if not await _can_assist():
             raise HTTPException(403, "Agent assistance unavailable")
 
+    parent = source_parent(request.query_params.get("return_to")) if not origin else None
+    embedded = _is_embedded(request, form)
+    close = form.get("close_after_save") == "1" or bool(parent)
     if cancel:
         try:
             context = await quick_origin(origin=origin, origin_id=origin_id, boundary=boundary, thread_id=thread_id)
         except (PermissionError, LookupError, ValueError):
             context = None
-        return RedirectResponse((context or {}).get("href") or "/web/tasks", status_code=303)
+        return RedirectResponse((context or {}).get("href") or parent or "/web/tasks", status_code=303)
     timezone_name = resolve_tz(getattr(request.state, "tenant", None))
     try:
         due_at, due_day = _deadline(due_date, due_time, timezone_name)
@@ -1806,13 +1818,9 @@ async def task_quick_create_post(
                 preview = await prepare_plan(session, task, form, direct_publish=(intent == "publish"))
             if intent == "publish":
                 add_flash(request, "success", "Задача и настройки выполнения сохранены.")
-                return _task_redirect(
-                    task.id,
-                    embedded=_is_embedded(request, form),
-                    saved=True,
-                    close=form.get("close_after_save") == "1",
-                    setup_saved=True,
-                )
+                if parent and not embedded:
+                    return RedirectResponse(parent, status_code=303)
+                return _task_redirect(task.id, embedded=embedded, saved=True, close=close, setup_saved=True)
             return await _render_create(
                 request, None, None, boundary, None, form=form, task=task, preview=preview, step="review", compose=True
             )
@@ -1854,13 +1862,9 @@ async def task_quick_create_post(
             is_fresh_assist=not has_substantive_task_input(form, title=title, description=description),
         )
     add_flash(request, "success", "Задача создана. Запуск не начат.")
-    return _task_redirect(
-        task.id,
-        embedded=_is_embedded(request, form),
-        edit=True,
-        saved=True,
-        close=form.get("close_after_save") == "1",
-    )
+    if parent and not embedded:
+        return RedirectResponse(parent, status_code=303)
+    return _task_redirect(task.id, embedded=embedded, edit=True, saved=True, close=close)
 
 
 def _editor_error_step(error, form) -> str:

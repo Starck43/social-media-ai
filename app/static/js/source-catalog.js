@@ -9,9 +9,27 @@
     const rows = [...catalog.querySelectorAll('[data-source-row]')].map(row => ({
         row, text: row.textContent.toLowerCase(), tags: row.dataset.sourceRow.split(' '),
     }));
-    let filter = 'all';
+    const initial = new URLSearchParams(location.search);
+    let filter = [...filters].find(item => item.dataset.sourceFilter === initial.get('source_filter'))?.dataset.sourceFilter || 'all';
+    search.value = initial.get('source_query') || '';
+    function rememberParent() {
+        const parent = location.pathname + location.search + location.hash;
+        for (const field of catalog.querySelectorAll('input[name="return_to"]')) field.value = parent;
+    }
+    rememberParent();
+    window.addEventListener('hashchange', rememberParent);
+    function rememberFilters() {
+        const url = new URL(location.href);
+        if (filter === 'all') url.searchParams.delete('source_filter');
+        else url.searchParams.set('source_filter', filter);
+        if (search.value) url.searchParams.set('source_query', search.value);
+        else url.searchParams.delete('source_query');
+        history.replaceState(history.state, '', url);
+        rememberParent();
+    }
     function apply() {
         const query = search.value.trim().toLowerCase();
+        for (const item of filters) item.setAttribute('aria-pressed', String(item.dataset.sourceFilter === filter));
         let count = 0;
         for (const {row, text, tags} of rows) {
             row.hidden = !(filter === 'all' || tags.includes(filter)) || !text.includes(query);
@@ -21,17 +39,36 @@
         catalog.querySelector('[data-source-count]').textContent = 'Показано ' + count + ' из ' + rows.length;
         catalog.querySelector('[data-source-empty]').hidden = count > 0 || !rows.length;
     }
-    search.addEventListener('input', apply);
+    search.addEventListener('input', () => { apply(); rememberFilters(); });
     searchForm?.addEventListener('submit', event => {
         event.preventDefault();
         apply();
     });
     for (const button of filters) button.addEventListener('click', () => {
         filter = button.dataset.sourceFilter;
-        for (const item of filters) item.setAttribute('aria-pressed', String(item === button));
+        rememberFilters();
         apply();
     });
     apply();
+
+    document.addEventListener('source:connected', event => {
+        for (const item of rows) {
+            const row = item.row;
+            if (!row.hasAttribute('data-personal-vk') && row.dataset.sourceId !== event.detail.sourceId) continue;
+            const dot = row.querySelector('.source-access-dot');
+            if (!dot) continue;
+            dot.className = 'source-access-dot source-access-dot--ok';
+            dot.title = 'Доступ подтверждён';
+            dot.setAttribute('aria-label', 'Доступ: ' + dot.title);
+            row.querySelector('[data-access-warning]')?.remove();
+            if (!row.hasAttribute('data-source-stale')) {
+                item.tags = item.tags.filter(tag => tag !== 'attention');
+                row.dataset.sourceRow = item.tags.join(' ');
+            }
+            item.text = row.textContent.toLowerCase();
+        }
+        apply();
+    });
 
     catalog.addEventListener('submit', async event => {
         const form = event.target;
@@ -61,7 +98,8 @@
     const layout = document.querySelector('[data-sources-layout]');
     function setConnectPanel(open) {
         if (!panel || !panelToggle || !layout) return;
-        panel.hidden = !open;
+        panel.inert = !open;
+        panel.classList.toggle('ui-panel-away', !open);
         if (open) layout.removeAttribute('data-panel-collapsed');
         else layout.setAttribute('data-panel-collapsed', 'true');
         panelToggle.setAttribute('aria-expanded', String(open));
@@ -69,9 +107,9 @@
         panelToggle.setAttribute('aria-label', label);
         panelToggle.title = label;
     }
-    panelToggle?.addEventListener('click', () => setConnectPanel(Boolean(panel && panel.hidden)));
+    panelToggle?.addEventListener('click', () => setConnectPanel(panelToggle.getAttribute('aria-expanded') !== 'true'));
 
-    const connectTrigger = catalog.querySelector('[data-dialog-open]');
+    const connectTrigger = catalog.querySelector('.source-connect-trigger');
     const openConnect = () => {
         if (connectTrigger && connectTrigger.offsetParent !== null) connectTrigger.click();
         else setConnectPanel(true);
@@ -120,7 +158,7 @@
         const menuItem = event.target.closest('[data-source-actions-menu] [role="menuitem"]');
         if (menuItem && !menuItem.disabled) {
             const picker = menuItem.closest('[data-source-actions-menu]');
-            if (menuItem.matches('[data-source-dialog-url]') || menuItem.closest('[data-source-check]')) {
+            if (menuItem.matches('[data-source-dialog-url], [data-unified-task-editor]') || menuItem.closest('[data-source-check]')) {
                 queueMicrotask(() => closeActionMenu(picker));
             }
         }

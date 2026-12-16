@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import logging
 import posixpath
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
 
@@ -142,6 +142,9 @@ class ConnectionStatus:
     can_connect: bool = True
     # Action is administrative, not a personal reauthorization.
     operator_attention: bool = False
+    # Manual VK keys are stored without a provider exchange.
+    manual_token: bool = False
+    viewer_owned: bool = False
 
     @property
     def tone(self) -> str:
@@ -306,6 +309,7 @@ async def connection_status(platform: str, user_id: Optional[int]) -> Connection
             f"{spec.title}{who} · {_human_expiry(expires_at)}",
             False,
             True,
+            manual_token=platform == "vk" and "refresh_available" not in meta and not account,
         )
 
     # Expired: stored metadata is only an unverified renewal possibility.
@@ -436,7 +440,7 @@ def authorisation_target(platform: str) -> str:
 
 
 async def source_connection_statuses(
-    sources: Iterable[Any], *, owner_overrides: dict[Any, Optional[int]] | None = None
+    sources: Iterable[Any], *, owner_overrides: dict[Any, Optional[int]] | None = None, viewer_id: int | None = None
 ) -> dict[Any, ConnectionStatus]:
     """`{source.id: ConnectionStatus}` for a whole page of sources.
 
@@ -450,7 +454,7 @@ async def source_connection_statuses(
     a workspace full of rows sharing one token into two queries.
 
     Sources that need no personal secret (push) are absent from the mapping, so
-    the template renders them as "—" rather than inventing a status for them.
+    the template can distinguish them from confirmed personal connections.
     """
     from app.services.social.owner import resolve_source_owner
 
@@ -477,7 +481,8 @@ async def source_connection_statuses(
         owner_id = owners[owner_key]
         status_key = (spec.platform, owner_id)
         if status_key not in statuses:
-            statuses[status_key] = await connection_status(spec.platform, owner_id)
+            status = await connection_status(spec.platform, owner_id)
+            statuses[status_key] = replace(status, viewer_owned=True) if viewer_id and owner_id == viewer_id else status
         result[getattr(source, "id", None)] = statuses[status_key]
     return result
 

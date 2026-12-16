@@ -66,6 +66,17 @@ handles any required confirmation. Bind the return to the initiating session and
 state. On return, refresh the connection status from the server. Show success only after
 verification. On cancellation or failure keep the action available with a short explanation.
 
+Use one service launcher per connector on both desktop and mobile. Pair the icon with
+a text alternative. A plus means a new connection, a green check confirms access, and
+a refresh action starts renewal when supported. Distinguish unverified credentials
+from confirmed connections. Use the shared confirmation in `_source_connect_step.html`
+and keep optional account management collapsed. Respect reduced motion.
+
+In Sources, show access beside the name and a count only for linked tasks. Describe
+collection and check recency separately. Keep one search sandbox entry. Identify the
+network inside and offer a selector when multiple providers support search. Nested
+editors retain the parent URL, filters and unsaved inputs.
+
 ## Shared component checklist
 
 Read this section and the relevant control section before implementing any web UI.

@@ -201,6 +201,7 @@ def test_return_preserves_edits_and_requires_authenticated_confirmation(dialog, 
             page.locator('[data-source-filter="attention"]').click()
             page.locator("[data-source-search]").fill("Стена")
             page.locator(".sources-table-name").click()
+        before_login = page.url
         name = page.locator("#source-name")
         name.fill("Черновик")
         for metric in ("waiting", "stopped"):
@@ -222,7 +223,7 @@ def test_return_preserves_edits_and_requires_authenticated_confirmation(dialog, 
             popup.evaluate("location.href = 'https://app.invalid/callback'")
             expect(page.locator("[data-vk-result]")).to_contain_text(text)
             expect(name).to_have_value("Черновик")
-            assert page.url == home
+            assert page.url == before_login
             if dialog:
                 expect(page.locator("#source-detail-dialog")).to_have_attribute("open", "")
                 expect(page.locator("[data-source-search]")).to_have_value("Стена")

@@ -6,9 +6,34 @@
     const progress = dialog.querySelector('[data-connect-progress]');
     const returning = dialog.querySelector('[data-connect-return]');
     const endpoint = '/web/settings?tab=connections';
-    let platform, pending;
+    const services = [...document.querySelectorAll('.source-services [data-source-connect]')];
+    const vkUrl = '/connections/vk/authorize?next=/web/sources%23connect-vk';
+    let platform, pending, restoring = false;
 
-    async function load(url = endpoint, body = null) {
+    function syncIndicator(step) {
+        const icon = step.querySelector('[data-service-indicator]')?.content.firstElementChild;
+        if (!icon) return;
+        for (const button of services) {
+            if (button.dataset.sourceConnect === step.dataset.connectorPlatform) {
+                button.querySelector('.source-service-state')?.replaceWith(icon.cloneNode(true));
+            }
+        }
+    }
+
+    async function authorizeVK() {
+        if (pending) return;
+        const status = document.createElement('p');
+        status.setAttribute('role', 'status');
+        content.replaceChildren(status);
+        returning.hidden = true;
+        progress.hidden = true;
+        content.removeAttribute('aria-busy');
+        const verified = await window.authorizeSourceVK(vkUrl, status, status);
+        if (!status.isConnected || !dialog.open) return;
+        await load(endpoint, null, verified ? 'Вход не подтверждён. Попробуйте ещё раз.' : status.textContent);
+    }
+
+    async function load(url = endpoint, body = null, notice = null) {
         if (pending) return;
         const request = new AbortController();
         pending = request;
@@ -36,6 +61,16 @@
             // or an unrelated redirect must never replace the dialog.
             const step = fragment.body.firstElementChild;
             if (step?.dataset.connectorPlatform !== platform) throw new Error();
+            syncIndicator(step);
+            if (platform === 'vk' && step.dataset.serviceState === 'connected') {
+                document.dispatchEvent(new CustomEvent('source:connected', {detail: {sourceId: null}}));
+            }
+            if (notice && step.dataset.serviceState !== 'connected') {
+                const error = document.createElement('p');
+                error.setAttribute('role', 'alert');
+                error.textContent = notice;
+                step.prepend(error);
+            }
             content.replaceChildren(step);
             content.dispatchEvent(new CustomEvent('shell:popover-mount', {bubbles:true}));
         } catch {
@@ -57,10 +92,11 @@
         pending?.abort();
         pending = null;
         platform = dialog.shellLauncher.dataset.sourceConnect;
-        const service = [...document.querySelectorAll('.source-services [data-source-connect]')]
-            .find(button => button.dataset.sourceConnect === platform);
-        dialog.querySelector('h2').textContent = service?.textContent.trim() || 'Подключение сервиса';
-        load();
+        const service = services.find(button => button.dataset.sourceConnect === platform);
+        dialog.querySelector('h2').textContent = service?.querySelector('[data-service-title]')?.textContent || 'Подключение сервиса';
+        if (!restoring && platform === 'vk' && dialog.shellLauncher.querySelector('[data-service-state="renew"]')) {
+            authorizeVK();
+        } else load();
     });
     dialog.addEventListener('close', () => {
         if (dialog.open) return;
@@ -74,20 +110,41 @@
             returning.hidden = false;
             // Native OAuth and isolated cloud folder pickers run in their own
             // browsing context. Clear the local secret once the browser posts.
-            setTimeout(() => form.reset(), 0);
+            setTimeout(() => {
+                form.reset();
+                if (content.contains(form)) content.replaceChildren();
+            }, 0);
             return;
         }
         event.preventDefault();
         load(form.action, new URLSearchParams(new FormData(form, event.submitter)));
     });
+    // Re-read only after an explicit cloud handoff. Other focus changes must
+    // leave the current form (including any unsaved credentials) untouched.
+    window.addEventListener('focus', () => {
+        if (dialog.open && !returning.hidden && !content.childElementCount) load();
+    });
     dialog.addEventListener('click', event => {
         if (event.target.closest('[data-connect-refresh]')) load();
-        if (event.target.closest('a[data-connect-external]')) returning.hidden = false;
+        if (event.target.closest('[data-vk-connect]')) {
+            event.preventDefault();
+            authorizeVK();
+        }
         const status = event.target.closest('a[href^="/web/settings/telegram-accounts/workspace/login/"]');
         if (status) {
             event.preventDefault();
             load(status.href);
         }
+    });
+    document.addEventListener('source:connected', async event => {
+        if (!event.detail.sourceId) return;
+        try {
+            const response = await fetch(endpoint, {
+                mode: 'same-origin', cache: 'no-store', redirect: 'error', headers: {'X-Source-Connect': 'vk'},
+            });
+            const step = new DOMParser().parseFromString(await response.text(), 'text/html').body.firstElementChild;
+            if (step?.dataset.connectorPlatform === 'vk') syncIndicator(step);
+        } catch { /* The next opening fetches current status again. */ }
     });
     // The callback contains no approval flag. Re-read the authenticated card.
     if (location.hash.startsWith('#connect-')) {
@@ -96,7 +153,9 @@
             const launcher = [...document.querySelectorAll('[data-sources-connect-panel] [data-source-connect]')]
                 .find(button => button.dataset.sourceConnect === target);
             if (!launcher) return;
+            restoring = true;
             launcher.click();
+            restoring = false;
             if (!launcher.getClientRects().length) {
                 dialog.shellLauncher = document.querySelector('.source-connect-trigger');
             }

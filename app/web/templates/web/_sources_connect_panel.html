@@ -1,3 +1,4 @@
+{% from "web/_source_service.html" import indicator %}
 <div class="source-services">
     <p class="text-sm ui-muted">Выберите сервис и подтвердите доступ.</p>
     {% for spec in connectors|default([]) %}
@@ -6,16 +7,17 @@
                 data-dialog-open="source-connect-dialog" data-source-connect="{{ spec.platform }}">
             {% if spec.platform in ('vk', 'telegram') %}{{ brand_icon(spec.platform, spec.title, decorative=true) }}
             {% else %}{{ icon({'email':'source', 'onec':'database'}.get(spec.platform, 'folder')) }}{% endif %}
-            <span>{{ spec.title }}</span>{{ icon('plus') }}
+            <span data-service-title>{{ spec.title }}</span>
+            {{ indicator(spec.platform, (connector_states|default({})).get(spec.platform, 'add')) }}
         </button>
         {% endif %}
     {% endfor %}
 </div>
 {% if perms and perms.can('plannertask', 'view') %}
 <section class="source-sandbox" data-source-sandbox>
-    <h3>Песочница поиска VK</h3>
-    <p class="text-sm ui-muted">Попробуйте разные запросы и оцените результаты до создания задачи.</p>
+    <h3>Песочница поиска</h3>
+    <p class="text-sm ui-muted">Проверьте запрос до создания задачи.</p>
     <a class="ui-button ui-button-soft" href="/web/tasks/discovery/sandbox" data-unified-task-editor
-       data-unified-task-title="Песочница поиска ВКонтакте" data-unified-task-editor-variant="centered">{{ icon('search') }} Открыть песочницу</a>
+       data-unified-task-title="Песочница поиска" data-unified-task-editor-variant="centered">{{ icon('search') }} Открыть песочницу</a>
 </section>
 {% endif %}

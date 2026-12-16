@@ -818,15 +818,15 @@ async def test_sources_page_reports_stale_and_never_checked_sources():
 
         page = await client.get("/sources")
         assert page.status_code == 200
-        assert "2 из 3 обычных активных источников требуют проверки: порог свежести — 24 ч" in page.text
-        assert "из них 1 не проверялись ни разу" in page.text
+        assert "Ожидают проверки: 2 из 3." in page.text
+        assert "Ещё не проверяли: 1." in page.text
         # Per-row state: the stale one and the never-checked one are marked, the
         # fresh one is not.
-        assert "устарел" in page.text
-        assert "не проверялся" in page.text
+        assert "Без проверки более 24 ч" in page.text
+        assert "Проверок ещё не было" in page.text
         assert f'<a href="/web/sources/{fresh.id}"' in page.text
         fresh_row = page.text.split(f'<a href="/web/sources/{fresh.id}"', 1)[1].split("</tr>", 1)[0]
-        assert "устарел" not in fresh_row and "не проверялся" not in fresh_row
+        assert "Без проверки более 24 ч" not in fresh_row and "Проверок ещё не было" not in fresh_row
     finally:
         for source_id in created:
             await _drop_source(source_id)
@@ -847,7 +847,7 @@ async def test_sources_page_hides_the_freshness_banner_when_everything_is_checke
 
         page = await client.get("/sources")
         assert page.status_code == 200
-        assert "не проверялись дольше" not in page.text
+        assert "Ожидают проверки:" not in page.text
     finally:
         if source is not None:
             await _drop_source(source.id)
@@ -871,7 +871,7 @@ async def test_the_freshness_window_comes_from_the_setting(monkeypatch):
         await _checked_at(source, datetime.now(timezone.utc) - timedelta(hours=3))
 
         page = await client.get("/sources")
-        assert "порог свежести — 2 ч" in page.text
+        assert "Без проверки более 2 ч" in page.text
     finally:
         if source is not None:
             await _drop_source(source.id)
@@ -902,8 +902,8 @@ async def test_the_freshness_signal_is_hidden_without_source_view(monkeypatch):
 
         page = await client.get("/sources")
         assert page.status_code == 200
-        assert "не проверялись дольше" not in page.text
-        assert "устарел" not in page.text
+        assert "Ожидают проверки:" not in page.text
+        assert "Без проверки более 24 ч" not in page.text
     finally:
         if source is not None:
             await _drop_source(source.id)

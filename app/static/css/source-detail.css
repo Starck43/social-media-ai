@@ -1,3 +1,8 @@
+body[data-shell-section="sources"] .shell-page-heading {
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--color-border);
+}
+
 /* The same editor can occupy a full page or a narrower wizard dialog. */
 .sources-detail {
     container-type: inline-size;
@@ -125,6 +130,10 @@
     border-top: 1px solid var(--color-border);
 }
 
+.sources-detail .source-stats { box-sizing: border-box; overflow: clip; overflow-clip-margin: 3px; }
+@media (prefers-reduced-motion: no-preference) {
+    .sources-detail .source-metrics .ui-icon { transition: transform 180ms ease; }
+}
 .sources-detail .source-stats h2 { margin: 0; }
 
 .sources-detail .source-metrics {

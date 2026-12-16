@@ -60,29 +60,20 @@
         result.hidden = false;
         result.textContent = 'Подключение VK подтверждено.';
         result.focus({preventScroll: true});
-        const row = document.querySelector(`[data-source-row] [data-source-dialog-url="/web/sources/${id}/dialog"]`);
-        row?.closest('tr')?.querySelector('[data-source-connect="vk"]')
-            ?.replaceWith(updated.querySelector('.source-line > span').cloneNode(true));
+        document.dispatchEvent(new CustomEvent('source:connected', {detail: {sourceId: id}}));
     }
 
-    document.addEventListener('click', async event => {
-        const link = event.target.closest('[data-vk-reconnect]');
-        if (!link) return;
-        event.preventDefault();
-        if (link.getAttribute('aria-disabled') === 'true') return;
-        const block = link.closest('[data-source-connection]');
-        const result = block.querySelector('[data-vk-result]');
-        result.hidden = false;
+    // Shared by a saved source (owner checked by the server) and the viewer's personal panel.
+    window.authorizeSourceVK = async (url, block, result) => {
         const popup = window.open('about:blank', '_blank');
         if (!popup) {
             result.textContent = 'Разрешите всплывающие окна и повторите вход в VK.';
             return;
         }
         popup.opener = null;
-        link.setAttribute('aria-disabled', 'true');
         result.textContent = 'Ожидаем входа в VK в новом окне…';
         try {
-            const response = await fetch(link.href, {...options(), headers: {'X-Source-Reconnect': '1'}});
+            const response = await fetch(url, {...options(), headers: {'X-Source-Reconnect': '1'}});
             const launch = await response.json();
             if (!response.ok || !launch.channel || !launch.authorize_url) {
                 popup.close();
@@ -101,9 +92,25 @@
                 return;
             }
             result.textContent = 'Проверяем подключение VK…';
-            await verify(block);
+            return true;
         } catch {
             popup.close();
+            result.textContent = failed;
+        }
+    };
+
+    document.addEventListener('click', async event => {
+        const link = event.target.closest('[data-vk-reconnect]');
+        if (!link) return;
+        event.preventDefault();
+        if (link.getAttribute('aria-disabled') === 'true') return;
+        const block = link.closest('[data-source-connection]');
+        const result = block.querySelector('[data-vk-result]');
+        result.hidden = false;
+        link.setAttribute('aria-disabled', 'true');
+        try {
+            if (await window.authorizeSourceVK(link.href, block, result)) await verify(block);
+        } catch {
             result.textContent = failed;
         } finally {
             link.removeAttribute('aria-disabled');

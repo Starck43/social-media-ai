@@ -249,8 +249,8 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
             'data-vk-cities-endpoint="/web/tasks/vk-cities"',
             'name="city_id"',
             'name="digest_period"',
-            'social.sources(',
-            'social.period(',
+            "social.sources(",
+            "social.period(",
             "legacy_schedule_block",
         ):
             self.assertIn(required, auto_tpl)
@@ -374,7 +374,10 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
 
         # Verify social_plan code allows selected sources with empty queries even when city is present
         self.assertIn('if has_vk and queries and (form.get("city", "").strip() or form.get("city_id")):', te_src)
-        self.assertIn('elif has_vk and not queries and (global_search or has_anchor or form.get("search_everywhere") == "yes"):', te_src)
+        self.assertIn(
+            'elif has_vk and not queries and (global_search or has_anchor or form.get("search_everywhere") == "yes"):',
+            te_src,
+        )
 
     def test_draft_persistence_and_repeated_source_types_wiring(self):
         drafts_path = ROOT / "app/services/task_editor_drafts.py"
@@ -527,7 +530,9 @@ class WizardPayerTests(unittest.IsolatedAsyncioTestCase):
         from app.core.config import settings
         from app.services.task_execution_plans import validate_plan_payer
 
-        plan = SimpleNamespace(steps=[SimpleNamespace(operation="social.analyze")], dry_run=False, pay_with_own_account=True)
+        plan = SimpleNamespace(
+            steps=[SimpleNamespace(operation="social.analyze")], dry_run=False, pay_with_own_account=True
+        )
         session = SimpleNamespace(scalar=AsyncMock(return_value=SimpleNamespace(id=7, is_superuser=True)))
         with patch.object(settings, "PERSONAL_BILLING_ENABLED", False):
             self.assertEqual(await validate_plan_payer(session, plan, 42), 42)
@@ -535,6 +540,7 @@ class WizardPayerTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(settings, "PERSONAL_BILLING_ENABLED", True):
             self.assertEqual(await validate_plan_payer(session, plan, 7), 7)
         session.scalar.assert_awaited_once()
+
 
 if __name__ == "__main__":
     unittest.main()

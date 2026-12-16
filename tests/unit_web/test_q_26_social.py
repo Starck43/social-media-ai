@@ -65,7 +65,8 @@ def test_picker_submission_in_both_surfaces():
             )
             assert "old-query" not in content and "Глобальный поиск" not in content
             page.set_content(
-                f'<html class="{theme}" data-theme="{theme}"><style>{css}</style><body class="ui-shell"><form {attrs}>{content}</form>{scripts}</body></html>'
+                f'<html class="{theme}" data-theme="{theme}"><style>{css}</style><body class="ui-shell">'
+                f"<form {attrs}>{content}</form>{scripts}</body></html>"
             )
             page.set_default_timeout(2000)
             assert page.locator("[data-source-platform]:visible").count() == 6

@@ -1,0 +1,57 @@
+"""Source-only evidence for the protected Inbox decision format and disabled default."""
+
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from app.core.config import Settings, settings
+from app.services.social import brief_writer
+from app.services.social import protected_brief_handoff as protected
+
+__source_only__ = True
+
+
+def test_discriminator_cannot_authorize_the_old_checksum_and_binds_immutable_fields(monkeypatch):
+    due = datetime(2026, 12, 16, 6, tzinfo=timezone.utc)
+    alias = SimpleNamespace(tenant_id=11, id=49, name="Subject's signed alias", payload={"signed_config": "synthetic"})
+    state = SimpleNamespace(
+        user_id=77, settings_id=2, settings_revision=1, original_due_at=due, legacy_predecessor_job_id=3
+    )
+    proof = (9, "owner", 2, "config", 19)
+    state.definition_hash = protected.definition(alias, state, proof)
+    assert protected.bound(state.definition_hash)
+    assert len(state.definition_hash) == 64
+    assert not protected.bound(brief_writer._hash(alias))
+    assert state.definition_hash != brief_writer._hash(alias)
+    assert protected.valid_definition(alias, state, proof)
+    assert not protected.valid_definition(alias, state, (*proof[:-1], 20))
+    state.settings_revision = 2
+    assert not protected.valid_definition(alias, state, proof)
+    state.settings_revision = 1
+    alias.name = "Different definition"
+    assert not protected.valid_definition(alias, state, proof)
+    alias.name = "Subject's signed alias"
+    monkeypatch.setattr(settings, "SECRET_KEY", "rotated-synthetic-signing-key-123456789")
+    assert not protected.valid_definition(alias, state, proof)
+
+
+def test_short_lived_confirmation_is_bound_to_scope_and_purpose():
+    stamp = protected._stamp("review", 11, 49, 77)
+    token = protected._signer().dumps(stamp)
+    protected._check_confirmation(token, stamp)
+    with pytest.raises(protected.ProtectedBriefHeld):
+        protected._check_confirmation(token, protected._stamp("review", 11, 49, 78))
+    with pytest.raises(protected.ProtectedBriefHeld):
+        protected._check_confirmation(token, protected._stamp("enrolled", 11, 49, 77))
+    with pytest.raises(protected.ProtectedBriefHeld):
+        protected._check_confirmation(token + "x", stamp)
+
+
+async def test_protected_nomination_and_gate_are_off_by_default(monkeypatch):
+    assert Settings.model_fields["BRIEF_PROTECTED_HANDOFF_ENABLED"].default is False
+    monkeypatch.setattr(settings, "BRIEF_PROTECTED_HANDOFF_ENABLED", False)
+    instant = datetime.now(timezone.utc)
+    assert await protected.tick_settings(11, 49, instant, now=instant) is None
+    with pytest.raises(protected.ProtectedBriefHeld):
+        protected.enabled()

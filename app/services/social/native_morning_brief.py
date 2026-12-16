@@ -24,7 +24,7 @@ from app.models import (
     WorkspaceRole,
 )
 from app.models.managers.job_manager import JobManager
-from app.services.social import brief_writer
+from app.services.social import brief_writer, protected_brief_handoff
 from app.services.social.brief_schedule import (
     BRIEF_LINK,
     configure,
@@ -72,13 +72,15 @@ def _definition(row):
     )
 
 
-async def _admission_fence(db, tenant_id, user_id):
+async def _admission_fence(db, tenant_id, user_id, *, protected=False):
     """Take the same lock order as the team/payer writers for the active mode."""
     recipient = select(User).filter_by(id=user_id, is_active=True).execution_options(populate_existing=True)
+    if protected:
+        protected_brief_handoff.enabled()
     if not settings.USER_SERVICE_PLANS_ENABLED:
         # Legacy membership writes intentionally take Tenant before User.
         await JobManager.lock_source_admission(db, tenant_id)
-        return await db.scalar(recipient.with_for_update(read=True))
+        return await db.scalar(recipient.with_for_update(read=True, nowait=protected))
 
     holder_id = await db.scalar(select(Tenant.plan_holder_user_id).where(Tenant.id == tenant_id))
     _require(type(holder_id) is int and holder_id > 0, "native_brief_payer_unavailable")
@@ -94,18 +96,18 @@ async def _admission_fence(db, tenant_id, user_id):
     return locked_recipient
 
 
-async def _recipient(db, schedule, user):
+async def _recipient(db, schedule, user, *, nowait=False):
     tenant = await db.get(Tenant, schedule.tenant_id)
     # Refuse ambiguous web memberships; do not choose a favorable grant.
     member = (
         await db.scalars(
             select(TenantUser)
             .filter_by(tenant_id=schedule.tenant_id, user_id=schedule.user_id, channel="web", is_active=True)
-            .with_for_update(read=True)
+            .with_for_update(read=True, nowait=nowait)
         )
     ).all()
     role = (
-        await db.scalar(select(WorkspaceRole).filter_by(id=member[0].role_id).with_for_update(read=True))
+        await db.scalar(select(WorkspaceRole).filter_by(id=member[0].role_id).with_for_update(read=True, nowait=nowait))
         if len(member) == 1
         else None
     )
@@ -118,8 +120,10 @@ async def _recipient(db, schedule, user):
         and role is not None,
         "native_brief_recipient_unavailable",
     )
-    with permission_scope(user, member_grants=workspace_grants(role.codename)):
+    grants = workspace_grants(role.codename)
+    with permission_scope(user, member_grants=grants):
         require_configuring_actor(schedule)
+    return tenant, member[0], role, grants
 
 
 async def _require_no_legacy(db, tenant_id, user_id, *, inspect_history=False):
@@ -200,7 +204,9 @@ async def save_settings(
         return row
 
 
-async def admit_due(settings_id: int, observed_due: datetime, *, now: datetime) -> int | None:
+async def admit_due(
+    settings_id: int, observed_due: datetime, *, now: datetime, _protected_tick: bool = False
+) -> int | None:
     """Freeze one due slot and one alias-free job in the same workspace transaction."""
     if not settings.NATIVE_MORNING_BRIEF_ENABLED:
         return None
@@ -218,17 +224,21 @@ async def admit_due(settings_id: int, observed_due: datetime, *, now: datetime) 
         )
         if recipient_id is None:
             return None
-        recipient = await _admission_fence(db, tenant_id, recipient_id)
+        protected = await brief_writer.protected_for_recipient(db, tenant_id, recipient_id)
+        # A nomination is required for protected rows; it cannot claim an
+        # unrelated ordinary native schedule, even in the same workspace.
+        protected_brief_handoff.require(protected == _protected_tick)
+        recipient = await _admission_fence(db, tenant_id, recipient_id, protected=protected)
         row = await db.scalar(
             select(MorningBriefSettings)
             .filter_by(tenant_id=tenant_id, id=settings_id, user_id=recipient_id, enabled=True, inbox_consent=True)
-            .with_for_update()
+            .with_for_update(nowait=protected)
         )
         if row is None or row.next_due_at != observed_due or row.next_due_at > now:
             return None
         schedule = _definition(row)
-        await _recipient(db, schedule, recipient)
-        selected = await brief_writer.native_admission(db, row, now=now)
+        await _recipient(db, schedule, recipient, nowait=protected)
+        selected = await brief_writer.native_admission(db, row, now=now, protected_tick=_protected_tick)
         if selected is None:
             await _require_no_legacy(db, tenant_id, row.user_id)
         if (await delivery_window(db, row.user_id, row.timezone_name, now=now))[0] is not None:
@@ -284,18 +294,19 @@ async def handle_native_brief(_payload):
             select(MorningBriefOccurrence.user_id).filter_by(tenant_id=tenant_id, job_id=claim.job_id)
         )
         _require(recipient_id is not None, "native_brief_occurrence_unavailable")
-        recipient = await _admission_fence(db, tenant_id, recipient_id)
+        protected = await brief_writer.protected_for_recipient(db, tenant_id, recipient_id)
+        recipient = await _admission_fence(db, tenant_id, recipient_id, protected=protected)
         job = await db.scalar(
             select(Job)
             .filter_by(status="running", task_run_id=None, initiated_by_user_id=None)
             .where(*JobManager._claim_predicates(Job, claim))
-            .with_for_update()
+            .with_for_update(nowait=protected)
         )
         _require(job is not None, "native_brief_claim_lost")
         slot = await db.scalar(
             select(MorningBriefOccurrence)
             .filter_by(tenant_id=tenant_id, job_id=job.id, user_id=recipient_id)
-            .with_for_update()
+            .with_for_update(nowait=protected)
         )
         _require(slot is not None, "native_brief_occurrence_unavailable")
         row = await db.scalar(
@@ -308,7 +319,7 @@ async def handle_native_brief(_payload):
                 enabled=True,
                 inbox_consent=True,
             )
-            .with_for_update()
+            .with_for_update(nowait=protected)
         )
         if row is None:
             return {"status": "skipped", "reason": "native_brief_revision_changed"}
@@ -319,7 +330,7 @@ async def handle_native_brief(_payload):
             and intent.window[1] == slot.local_date,
             "native_brief_invalid_intent",
         )
-        await _recipient(db, schedule, recipient)
+        await _recipient(db, schedule, recipient, nowait=protected)
         if slot.notification_id is not None:
             return {"status": "skipped", "reason": "native_brief_already_published"}
         _require(row.next_due_at == next_local_due(schedule, slot.due_at), "native_brief_cursor_changed")

@@ -1218,9 +1218,14 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                         payload["occurrence_token"] = occurrence_token(
                             tenant_id, row.id, row.payload["signed_config"], occurrence
                         )
-                        brief_writer_lease = await brief_writer.legacy_admission(
-                            session, row, scheduled_for=occurrence, next_due=next_fire, scheduled=scheduled
-                        )
+                        from app.services.social.protected_brief_handoff import ProtectedBriefHeld
+
+                        try:
+                            brief_writer_lease = await brief_writer.legacy_admission(
+                                session, row, scheduled_for=occurrence, next_due=next_fire, scheduled=scheduled
+                            )
+                        except ProtectedBriefHeld:
+                            return None
                     if restored_digest is not None and payload != row.payload:
                         return None
                     retry_reset_count = 0

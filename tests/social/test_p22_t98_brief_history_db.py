@@ -185,3 +185,57 @@ async def test_historical_link_refuses_missing_or_revoked_evidence(delivered, ch
         with pytest.raises(PermissionError):
             await delivered_window(tenant, user.id, token=_message_token(event))
         assert await PersonalInbox(user).destination(event) is None
+
+
+async def test_saved_inbox_status_is_personal_and_not_external_delivery(delivered):
+    from app.services.social.brief_delivery_status import inbox_status
+
+    world, _, event = delivered
+    tenant, user = world.tenants[0].id, world.users[0].id
+    with owner_scope(world):
+        # The previously committed personal Inbox event is real; external delivery
+        # is still pending, so no external next/success is offered by this reader.
+        status = await inbox_status(tenant, user)
+        assert status.next_at is None and status.last_at == event.created_at
+        task = await configure_schedule(tenant, user, local_time="08:00", timezone_name="UTC", channel="inbox")
+        status = await inbox_status(tenant, user)
+        assert status.state == "active" and status.next_at == task.next_run_at
+        assert status.last_at == event.created_at
+    with owner_scope(world, user_index=1):
+        other = await inbox_status(tenant, world.users[1].id)
+        assert other.next_at is None and other.last_at is None
+        with pytest.raises(PermissionError):
+            await inbox_status(tenant, user)
+    async with async_session_maker() as session:
+        delivery = await session.scalar(select(NotificationDelivery).filter_by(notification_id=event.id))
+        assert delivery.state == "pending"
+        assert not list(await session.scalars(select(Job).filter_by(tenant_id=tenant)))
+
+
+async def test_dormant_native_inbox_due_is_saved_but_not_announced_as_live(brief_world, monkeypatch):
+    from app.services.social.brief_delivery_status import inbox_status
+    from app.services.social.native_morning_brief import save_settings
+
+    world = brief_world
+    tenant, user = world.tenants[0].id, world.users[0].id
+    with owner_scope(world):
+        with monkeypatch.context() as opt_in:
+            opt_in.setattr(settings, "NATIVE_MORNING_BRIEF_ENABLED", True)
+            await save_settings(
+                user_id=user,
+                enabled=True,
+                local_time="09:00",
+                timezone_name="Europe/Kirov",
+                days=1,
+                inbox_consent=True,
+                expected_revision=0,
+                now=datetime(2026, 12, 13, 7, tzinfo=UTC),
+            )
+        status = await inbox_status(tenant, user)
+        assert status.state == "staged" and status.next_at is None and status.last_at is None
+        assert status.saved_at == datetime(2026, 12, 14, 6, tzinfo=UTC)
+    with owner_scope(world, user_index=1):
+        denied = await inbox_status(tenant, world.users[1].id)
+        assert denied.next_at is None and denied.saved_at is None and denied.last_at is None
+    async with async_session_maker() as session:
+        assert not list(await session.scalars(select(Job).filter_by(tenant_id=tenant)))

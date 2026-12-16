@@ -176,6 +176,7 @@ class NotificationReceiptManager(BaseManager):
         notification_id=None,
         tenant_id=None,
         dedup_key=None,
+        related_entity_types=None,
     ):
         self._actor(user_id)
         from app.models import Notification
@@ -193,6 +194,8 @@ class NotificationReceiptManager(BaseManager):
             conditions.append(Notification.tenant_id == tenant_id)
         if dedup_key is not None:
             conditions.append(Notification.dedup_key == dedup_key)
+        if related_entity_types is not None:
+            conditions.append(Notification.related_entity_type.in_(related_entity_types))
         statement = (
             select(self.model, Notification)
             .join(Notification, Notification.id == self.model.notification_id)

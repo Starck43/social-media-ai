@@ -14,13 +14,13 @@
 {% for sub in subscriptions %}
 <article class="ui-card" id="subscription-{{ sub.id }}">
     <h2 class="font-semibold"><a class="underline" href="/web/tasks/{{ sub.task_id }}">{{ sub.title }}</a></h2>
-    <p class="mt-2 text-sm">{% if sub.status == 'paused' %}Выключена{% elif sub.status == 'error' %}Ошибка{% else %}Активна{% endif %} · {{ sub.schedule }} ({{ timezone_name|default('часовой пояс пространства') }})</p>
-    <dl class="mt-2 text-sm space-y-1">
-        <div><dt class="inline">Следующая отправка:</dt> <dd class="inline">{% if sub.next_run %}{{ sub.next_run|human_dt(tz=_tz) }}{% else %}—{% endif %}</dd></div>
-        <div><dt class="inline">Последняя отправка:</dt> <dd class="inline">{% if sub.last_sent %}{{ sub.last_sent|human_dt(tz=_tz) }}{% else %}ещё не было{% endif %}</dd></div>
+    <p class="mt-2 text-sm">{{ {'paused': 'Выключена', 'staged': 'Автоотправка не запущена', 'off': 'Автоотправка выключена', 'active': 'Активна'}.get(sub.status, 'Расписание недоступно') }}{% if sub.status == 'active' and sub.schedule %} · {{ sub.schedule }} ({{ sub.schedule_timezone|default('часовой пояс пространства') }}){% endif %}</p>
+    <dl class="mt-2 text-sm space-y-1" aria-label="Статус доставки">
+        <div><dt class="inline">Следующая отправка:</dt> <dd class="inline" data-digest-next>{% if sub.next_run %}{{ sub.next_run|human_dt(tz=_tz) }}{% elif sub.status != 'unavailable' %}не запланирована{% else %}недоступно{% endif %}</dd></div>
+        {% if sub.saved_run %}<div><dt class="inline">Сохранённый срок, без автоотправки:</dt> <dd class="inline">{{ sub.saved_run|human_dt(tz=_tz) }}</dd></div>{% endif %}
+        <div><dt class="inline">Последний результат:</dt> <dd class="inline" data-digest-outcome>{{ {'sent': 'Доставлено', 'skipped': 'Нет новых результатов', 'verify': 'Требуется проверка доставки'}.get(sub.last_outcome|default(none), 'Нет подтверждённых данных') }}{% if sub.outcome_at %} · {{ sub.outcome_at|human_dt(tz=_tz) }}{% endif %}</dd></div>
         <div><dt class="inline">Каналы:</dt> <dd class="inline">{{ sub.targets|join(', ') or 'Нет активных каналов доставки' }}</dd></div>
     </dl>
-    {% if sub.error %}<p class="mt-2 text-sm text-rose-700 dark:text-rose-400">{{ sub.error }}</p>{% endif %}
     {% if not sub.can_edit %}<p class="mt-2 text-sm ui-muted">Изменение требует права редактирования задачи.</p>{% endif %}
     <div class="mt-3 flex flex-wrap items-end gap-3">
         <form method="post" action="/web/digests/subscriptions/{{ sub.id }}/toggle">
@@ -41,9 +41,10 @@
         <form method="post" action="/web/digests/send-now">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <input type="hidden" name="subscription_id" value="{{ sub.id }}">
-            <button class="ui-control" {% if not sub.can_edit or not can_create or not sub.active %}disabled{% endif %}>Отправить сейчас</button>
+            <button class="ui-control" {% if not sub.can_edit or not can_create or not sub.active or sub.manual_unavailable %}disabled{% endif %}{% if sub.manual_unavailable %} aria-describedby="digest-manual-{{ sub.id }}"{% endif %}>Отправить сейчас</button>
         </form>
     </div>
+    {% if sub.manual_unavailable %}<p class="mt-2 text-xs ui-muted" id="digest-manual-{{ sub.id }}">Для этой подписки ручная отправка пока недоступна.</p>{% endif %}
     <p class="mt-2 text-xs ui-muted">Отправка идёт через очередь. Уже отправленные результаты повторно не отправляются; неподтверждённая доставка требует сверки.</p>
 </article>
 {% else %}<p class="ui-card">Рассылок пока нет. Добавьте рассылку для задачи с результатами.</p>{% endfor %}

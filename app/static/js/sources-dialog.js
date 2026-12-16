@@ -33,27 +33,35 @@
     };
     detailBody.addEventListener('htmx:afterSettle', mountPickers);
 
+    const requests = new WeakMap();
     const load = async (dialog, body, url, label) => {
-        if (body === detailBody && detailTitle) detailTitle.textContent = 'Источник';
-        body.innerHTML = loading('Загрузка…');
-        open(dialog);
+        requests.get(dialog)?.abort();
+        const request = new AbortController();
+        requests.set(dialog, request);
         try {
             const response = await fetch(url, {
-                credentials: 'same-origin',
+                credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', signal: request.signal,
                 headers: { 'X-Sources-Dialog': '1' },
             });
-            if (!response.ok) {
-                body.innerHTML = loading('Не удалось загрузить источники. Обновите страницу.');
-                return;
+            if (response.status === 401 || request.signal.aborted) return;
+            if (!response.ok || response.redirected) throw new Error();
+            const fragment = new DOMParser().parseFromString(await response.text(), 'text/html');
+            if (request.signal.aborted) return;
+            const root = fragment.body.firstElementChild;
+            if (!root?.matches(body === detailBody ? '#source-detail-body' : '.sources-dialog-content')) {
+                throw new Error();
             }
-            body.innerHTML = await response.text();
+            body.replaceChildren(root);
+            open(dialog);
             if (window.htmx && typeof window.htmx.process === 'function') {
                 window.htmx.process(body);
             }
             if (body === detailBody) mountPickers();
             body.querySelector('h2, button, a, input, select, textarea')?.focus({ preventScroll: true });
         } catch (_) {
-            body.innerHTML = loading('Нет связи с сервером. Попробуйте ещё раз.');
+            if (request.signal.aborted) return;
+            body.innerHTML = loading('Не удалось загрузить источники. Обновите страницу.');
+            open(dialog);
         }
         if (label) dialog.setAttribute('aria-label', label);
     };

@@ -33,6 +33,7 @@ from app.types import PlatformRoleType
 from app.utils.token import create_tokens_pair
 
 from .deps import add_flash, ensure_csrf, render, safe_next
+from .nav import NAV_ITEMS, PLANNER_SECTION
 
 router = APIRouter()
 
@@ -69,11 +70,23 @@ def _user_id_of(request: Request) -> int:
 # ---------------------------------------------------------------- login ----
 
 
+def _login_target(raw: str | None) -> str | None:
+    # Return only to known pages, never replay a fragment or a submitted action.
+    if raw:
+        path = raw.removesuffix("/")
+        for item in (*NAV_ITEMS, PLANNER_SECTION):
+            if path in (item.href, item.href.removeprefix("/web")):
+                return item.href if path.startswith("/web/") else path
+        if path in ("/settings", "/web/settings"):
+            return path
+    return safe_next(raw)
+
+
 @router.get("/login")
 async def login_page(request: Request):
     if getattr(request.state, "web_user", None) is not None:
         return RedirectResponse("/", status_code=302)
-    return render(request, "web/login.html", next=safe_next(request.query_params.get("next")))
+    return render(request, "web/login.html", next=_login_target(request.query_params.get("next")))
 
 
 @router.post("/login")
@@ -85,25 +98,35 @@ async def login_submit(
     token: str = Form("", alias="_csrf"),
 ):
     if not ensure_csrf(request, token):
-        return render(request, "web/login.html", status_code=403, error="Сессия истекла, попробуйте ещё раз")
+        return render(
+            request,
+            "web/login.html",
+            next=_login_target(next),
+            status_code=403,
+            error="Сессия истекла, попробуйте ещё раз",
+        )
     # The budget is shared with the console and the API and stored in the
     # database: a new cookie does not hand the visitor another attempt.
     address = client_address(request)
     try:
         await guard_login(username, address)
     except LoginLocked:
-        return render(request, "web/login.html", status_code=400, error="Неверный логин или пароль")
+        return render(
+            request, "web/login.html", next=_login_target(next), status_code=400, error="Неверный логин или пароль"
+        )
     try:
         user = await authenticate(username, password, verify_password)
     except Exception:
         # `authenticate` answers 400 for wrong credentials, inactive users and the
         # same generic message for both; the page only needs one generic message too.
         await record_login_failure(username, address)
-        return render(request, "web/login.html", status_code=400, error="Неверный логин или пароль")
+        return render(
+            request, "web/login.html", next=_login_target(next), status_code=400, error="Неверный логин или пароль"
+        )
     await clear_login_failures(username)
     tokens = create_tokens_pair(subject=str(user.id))
     request.session["token"] = tokens["access_token"]
-    return RedirectResponse(safe_next(next) or "/", status_code=302)
+    return RedirectResponse(_login_target(next) or "/", status_code=302)
 
 
 @router.post("/logout")

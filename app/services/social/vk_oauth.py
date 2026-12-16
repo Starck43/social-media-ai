@@ -49,6 +49,10 @@ from app.services.social.platform_config import load_platform_config, require_co
 logger = logging.getLogger(__name__)
 
 
+class OAuthStateExpired(ValueError):
+    """The single-use sign-in was missing, expired or already consumed."""
+
+
 class OAuthPreflightError(RuntimeError):
     """OAuth configuration was rejected before any provider request."""
 
@@ -234,7 +238,7 @@ async def complete_authorization(code: str, state: str, device_id: Optional[str]
     """
     consumed = await _consume_pending(state)
     if consumed is None:
-        raise ValueError("Invalid, unknown, or expired OAuth state")
+        raise OAuthStateExpired("Invalid, unknown, or expired OAuth state")
     user_id, verifier = consumed
 
     app_id = settings.VK_APP_ID
@@ -256,6 +260,8 @@ async def complete_authorization(code: str, state: str, device_id: Optional[str]
         payload["service_token"] = service_token
 
     data = await _post_form(payload)
+    if not isinstance(data, dict) or not isinstance(data.get("access_token"), str) or not data["access_token"].strip():
+        raise KeyError("access_token")
     meta: dict[str, Any] = {"scope": data.get("scope"), "user_id": data.get("user_id")}
     if device_id:
         meta["device_id"] = device_id

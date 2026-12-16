@@ -20,6 +20,9 @@ from app.models.scheduling.agent_task import agent_task_sources
 from app.services.billing.payer import resolve_scheduled_task_payer
 from app.services.digest import native_subscriptions as native
 from app.services.digest import subscriptions
+from app.services.digest.checkpoint_store import _destination
+from app.services.digest.checkpoints import CheckpointError, load_checkpoint, reconstruct_html_parts
+from app.services.digest.html_parts import SPLITTER_VERSION
 from app.services.digest.subscription_occurrence import DigestOccurrence
 from app.services.planner.canonical_tasks import task_service
 from app.services.task_execution_plans import _permits
@@ -165,7 +168,7 @@ async def _guarded_pair(db, tenant_id, subscription_id):
         target.chat_id,
         *payer,
     )
-    return sub, alias, proof, zone, identity
+    return sub, alias, proof, zone, identity, target
 
 
 async def _drained(db, sub):
@@ -196,6 +199,50 @@ async def _still_visible(db, sub, batch, identity):
     _require(set(batch.analysis_ids).issubset(visible), "digest_custody_source_access_changed")
 
 
+async def _verify_settled_recipient(db, sub, batch, binding):
+    if batch.status == "skipped":
+        _require(
+            batch.analysis_ids == [] and batch.run_id is None and batch.generation is None,
+            "digest_custody_missing_native_receipt",
+        )
+        return
+    _require(batch.status == "sent" and batch.run_id is not None, "digest_custody_missing_native_receipt")
+    run = await db.scalar(
+        select(DigestRun)
+        .filter_by(
+            id=batch.run_id,
+            tenant_id=sub.tenant_id,
+            agent_task_id=None,
+            period=sub.period,
+            period_start=batch.period_start,
+            period_end=batch.period_end,
+            status="sent",
+        )
+        .with_for_update(read=True, nowait=True)
+        .execution_options(populate_existing=True)
+    )
+    _require(run is not None, "digest_custody_missing_native_receipt")
+    try:
+        state = load_checkpoint(
+            run.delivery_state,
+            run_id=batch.run_id,
+            tenant_id=sub.tenant_id,
+            generation=batch.generation,
+            content=run.content,
+            splitter=SPLITTER_VERSION,
+        )
+        reconstruct_html_parts(state, run.content)
+    except CheckpointError:
+        raise PermissionError("digest_custody_missing_native_receipt") from None
+    targets = state["targets"]
+    _require(
+        [(target["binding_id"], target["channel"], target["destination_id"]) for target in targets]
+        == [(binding.id, binding.channel, _destination(binding.chat_id))]
+        and all(part["status"] == "sent" for part in targets[0]["parts"]),
+        "digest_custody_checkpoint_recipient_mismatch",
+    )
+
+
 async def move_digest_custody(subscription_id, *, expected_due, now, reverse=False):
     """Transfer and restore a single isolated claim, preserving existing delivery evidence."""
     tenant_id = subscriptions._tenant()
@@ -203,7 +250,7 @@ async def move_digest_custody(subscription_id, *, expected_due, now, reverse=Fal
     _require(type(reverse) is bool and _utc(expected_due) > _utc(now), "digest_custody_due_not_future")
     async with async_session_maker() as db, db.begin():
         await _isolated(db)
-        sub, alias, proof, zone, identity = await _guarded_pair(db, tenant_id, subscription_id)
+        sub, alias, proof, zone, identity, binding = await _guarded_pair(db, tenant_id, subscription_id)
         DigestOccurrence(sub.period, zone, expected_due)
         await _drained(db, sub)
         batches = list(
@@ -264,6 +311,7 @@ async def move_digest_custody(subscription_id, *, expected_due, now, reverse=Fal
                 # Reuse the current worker's terminal job/period/receipt checks.
                 # Missing, uncertain or failed deliveries never reopen legacy custody.
                 await native._check_predecessor(db, sub)
+                await _verify_settled_recipient(db, sub, batches[0], binding)
                 await _still_visible(db, sub, batches[0], identity)
                 original_due = occurrences[0].due_at
             _require(

@@ -194,6 +194,28 @@ async def test_confirmed_handoff_reverse_retains_receipts_and_delivers_only_next
     assert delivery.send.await_count == 2
 
 
+async def test_skipped_period_reverses_without_any_delivery_target(custody, workspace, delivery):
+    async with async_session_maker() as db, db.begin():
+        (await db.get(TaskRun, custody.run_id)).result = {"artifacts": {"analyze": []}}
+    with workspace.scope():
+        await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE)
+        job_id = await admit_due_subscription(custody.sid, DUE, now=LATE)
+    assert job_id is not None
+    outcome = await _execute(job_id, clock=LATE)
+    assert outcome["result"]["status"] == "skipped"
+    async with async_session_maker() as db:
+        batch = await db.get(DigestSubscriptionBatch, outcome["result"]["batch_id"])
+        assert (batch.tenant_id, batch.subscription_id, batch.status) == (custody.tenant, custody.sid, "skipped")
+        assert (batch.run_id, batch.generation, batch.analysis_ids) == (None, None, [])
+        assert await db.scalar(select(DigestRun.id).filter_by(tenant_id=custody.tenant).limit(1)) is None
+    with workspace.scope():
+        assert await move_digest_custody(custody.sid, expected_due=NEXT, now=LATE, reverse=True) == NEXT
+        assert (await _state(custody))["alias"] == (True, NEXT)
+        assert await _legacy_tick(custody, DUE) is None
+    delivery.send.assert_not_awaited()
+    delivery.summary.assert_not_awaited()
+
+
 async def test_uncertain_part_stays_held_without_redelivery(custody, workspace, delivery):
     delivery.send.return_value = {"outcome": "uncertain"}
     with workspace.scope():

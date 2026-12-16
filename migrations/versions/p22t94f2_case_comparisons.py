@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from app.core.config import settings
 
 revision = "p22t94f2_case_comparisons"
-down_revision = "0182"
+down_revision = "0183"
 branch_labels = None
 depends_on = None
 TABLE = "case_comparison_revisions"

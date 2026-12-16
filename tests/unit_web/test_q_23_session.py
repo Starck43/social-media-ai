@@ -1,5 +1,7 @@
 """Session expiry with real middleware, browser scripts and an isolated VK callback."""
 
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from pathlib import Path
 from unittest.mock import AsyncMock
 from urllib.parse import urlsplit
@@ -53,9 +55,8 @@ async def test_vk_timeout_without_secret(monkeypatch, caplog):
     assert "private-" not in result.body.decode() + caplog.text
 
 
-@pytest.mark.parametrize("width,mode", [(390, "expired"), (1280, "redirect"), (1280, "htmx")])
+@pytest.mark.parametrize("width,mode", [(390, "expired"), (1280, "redirect"), (1280, "htmx"), (390, "frame")])
 def test_login_replaces_page_before_modal(width, mode):
-    home = "https://app.invalid/sources"
     html = """<script src="/web-session.js"></script>
     <dialog id="sources-dialog"><div data-sources-dialog-content></div></dialog>
     <dialog id="source-detail-dialog"><div data-source-detail-content></div></dialog>
@@ -63,27 +64,46 @@ def test_login_replaces_page_before_modal(width, mode):
     <script>HTMLDialogElement.prototype.showModal = () => sessionStorage.opened = 'yes'</script>
     <script src="/sources-dialog.js"></script>"""
 
-    def route(r):
-        path = urlsplit(r.request.url).path
-        if path.endswith(".js"):
-            script = ROOT / "app/static/js" / path[1:]
-            return r.fulfill(content_type="application/javascript", body=script.read_text() if script.exists() else "")
-        if path == "/detail":
-            if mode == "redirect":
-                return r.fulfill(status=302, headers={"Location": "/web/login"})
-            return r.fulfill(status=401, headers={"X-Web-Session": "expired"})
-        return r.fulfill(content_type="text/html", body=html if path == "/sources" else "<form>Login</form>")
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = urlsplit(self.path).path
+            if path == "/detail":
+                self.send_response(302 if mode == "redirect" else 401)
+                if mode == "redirect":
+                    self.send_header("Location", "/web/login")
+                else:
+                    self.send_header("X-Web-Session", "expired")
+                self.end_headers()
+                return
+            self.send_response(200)
+            if path in ("/web-session.js", "/sources-dialog.js"):
+                script = ROOT / "app/static/js" / path[1:]
+                body = script.read_text() if script.exists() else ""
+                self.send_header("Content-Type", "application/javascript")
+            else:
+                body = html if path == "/sources" else '<script src="/web-session.js"></script><form>Login</form>'
+                self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(body.encode())
 
-    with sync_playwright() as runtime:
-        browser = runtime.chromium.launch()
-        page = browser.new_page(viewport={"width": width, "height": 800})
-        page.route("**/*", route)
-        page.goto(home)
-        if mode == "htmx":
-            page.evaluate("""() => document.dispatchEvent(new CustomEvent('htmx:beforeOnLoad', {
-                cancelable:true, detail:{xhr:{status:401,getResponseHeader:()=>'expired'}}}))""")
-        else:
-            page.locator("button").click()
-        page.wait_for_url("https://app.invalid/login?next=%2Fsources", timeout=2500)
-        assert page.evaluate("sessionStorage.opened") is None
-        browser.close()
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, sync_playwright() as runtime:
+        origin = f"http://127.0.0.1:{server.server_port}"
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            browser = runtime.chromium.launch()
+            page = browser.new_page(viewport={"width": width, "height": 800})
+            page.goto(origin + "/sources")
+            if mode == "frame":
+                page.evaluate("""() => document.body.appendChild(document.createElement('iframe')).src='/web/login'""")
+            elif mode == "htmx":
+                page.evaluate("""() => document.dispatchEvent(new CustomEvent('htmx:beforeOnLoad', {
+                    cancelable:true, detail:{xhr:{status:401,getResponseHeader:()=>'expired'}}}))""")
+            else:
+                page.locator("button").click()
+            page.wait_for_url(origin + "/login?next=%2Fsources", timeout=2500)
+            assert page.evaluate("sessionStorage.opened") is None
+            browser.close()
+        finally:
+            server.shutdown()
+            thread.join()

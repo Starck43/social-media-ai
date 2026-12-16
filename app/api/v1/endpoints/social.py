@@ -81,7 +81,8 @@ def _reconnect_return(channel: str, result: str) -> HTMLResponse:
     return HTMLResponse(
         f"""<!doctype html><html lang="ru"><meta charset="utf-8"><title>Вход в VK</title>
         <p>Вернитесь к источнику, чтобы проверить подключение VK. Это окно можно закрыть.</p>
-        <script src="/static/js/source-reconnect.js" data-channel="{channel}" data-result="{result}"></script></html>""",
+        <script src="/static/js/source-reconnect.js" data-channel="{channel}" data-result="{result}"></script>
+        </html>""",
         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
     )
 

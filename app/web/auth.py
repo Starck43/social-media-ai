@@ -18,7 +18,6 @@ from app.core.hashing import verify_password
 from app.models import Role, User
 from app.models.managers.tenant_manager import (
     TenantInviteManager,
-    TenantUserManager,
     tenants,
 )
 from app.services.user.auth import authenticate

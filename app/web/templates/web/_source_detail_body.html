@@ -9,24 +9,8 @@
 {% else %}
 {% set platform_key = source.platform.platform_type.db_value %}
 {% set has_active_schedule = schedules | selectattr('effective_active') | list | length > 0 %}
-{% set fallback_rules = {
-    'default': {
-        'source_types': source_types | map(attribute='db_value') | list,
-        'modes': ['pull', 'user']
-    },
-    'platforms': {
-        'vk': {'source_types': ['user', 'group', 'public', 'page', 'event', 'market', 'album', 'search'], 'modes': ['pull', 'user']},
-        'telegram': {'source_types': ['channel', 'group', 'supergroup', 'chat', 'user', 'bot', 'broadcast'], 'modes': ['pull', 'push', 'user']},
-        'max': {'source_types': ['channel', 'group', 'chat', 'user'], 'modes': ['pull', 'user']},
-        'yandex_disk': {'source_types': ['drive_folder'], 'modes': ['pull', 'user']},
-        'mailru_cloud': {'source_types': ['drive_folder'], 'modes': ['pull', 'user']}
-    },
-    'push_modes': ['push']
-} %}
-{% set active_rules = source_field_rules if source_field_rules is defined and source_field_rules else fallback_rules %}
-{% set current_platform_rules = active_rules.platforms.get(platform_key, active_rules.default) %}
-{% set allowed_types_now = current_platform_rules.source_types %}
-{% set allowed_modes_now = current_platform_rules.modes %}
+{% set active_rules = source_field_rules|default({}) %}
+{% set external_label = active_rules.get('id_labels', {}).get(source.source_type.db_value, 'Внешний ID') %}
 <div id="source-detail-body"
      class="sources-detail{{ ' sources-detail--dialog' if dialog_view else ' sources-detail--page' }}"
      data-source-title="{{ source.name|e }}">
@@ -139,7 +123,7 @@
                             <input id="source-name" name="name" maxlength="100" value="{{ source.name|e }}" class="ui-control">
                         </div>
                         <div>
-                            <label for="source-external-id">Внешний ID</label>
+                            <label for="source-external-id">{{ external_label }}</label>
                             <input id="source-external-id" name="external_id" required maxlength="200" value="{{ source.external_id|e }}" class="ui-control font-mono">
                         </div>
                         <div data-source-field="platform">
@@ -148,9 +132,9 @@
                                               placeholder=source.platform.name, allow_empty=false, label='Платформа', work=true) }}
                         </div>
                         <div data-source-field="source_type">
-                            <label for="source-type-trigger">Тип источника</label>
+                            <label for="source-type-trigger">Что отслеживать</label>
                             {{ popover_select('source_type', 'source-type', options.types, source.source_type.db_value,
-                                              placeholder=source.source_type.display_name, allow_empty=false, label='Тип источника', work=true,
+                                              placeholder=source.source_type.display_name, allow_empty=false, label='Что отслеживать', work=true,
                                               searchable=options.types|length > 8) }}
                         </div>
                         <div data-source-field="mode">
@@ -237,7 +221,7 @@
                     </div>
                     {% if owner_connection %}
                         <div class="source-line">
-                            {{ connection_badge(owner_connection, '/web/settings?tab=connections' if owner_connection.needs_action else '') }}
+                            {{ connection_badge(owner_connection) }}
                             {% if owner_connection.detail and owner_connection.detail|lower not in readiness_hint|default('')|lower %}
                                 <span class="source-caption ui-muted">{{ owner_connection.detail }}</span>
                             {% endif %}

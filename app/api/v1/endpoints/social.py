@@ -71,6 +71,7 @@ async def vk_callback(
     state: str | None = None,
     device_id: str | None = None,
     error: str | None = None,
+    request: Request = None,
 ):
     """Handle the VK ID redirect for the L2 (user) token."""
     if error or not code or not state:
@@ -81,4 +82,11 @@ async def vk_callback(
         return HTMLResponse(_ERROR_HTML.replace("{error}", "Не удалось подтвердить авторизацию."), status_code=400)
     except RuntimeError:
         raise HTTPException(status_code=500, detail="Credential authorization is unavailable") from None
+    if request is not None:
+        from starlette.responses import RedirectResponse
+
+        from app.integrations.oauth.source_return import SOURCES, consume_source_return
+
+        if consume_source_return(request, "vk", state):
+            return RedirectResponse(SOURCES + "vk", status_code=303, headers={"Referrer-Policy": "no-referrer"})
     return HTMLResponse(_SUCCESS_HTML)

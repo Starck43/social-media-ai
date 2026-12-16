@@ -438,7 +438,103 @@ html.dark .source-actions-picker .source-actions-menu :is(a, button).source-acti
     margin: 0.25rem 0.2rem;
 }
 
-.source-actions-blocked {
-    display: block;
-    padding: 0.15rem 0.65rem 0.25rem;
+/* A check result may be long or unbroken. Its contents never size a column. */
+.source-check-result {
+    contain: inline-size;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    line-height: 1.45;
+}
+.source-check-result:empty { display: none; }
+.source-catalog [data-source-usage] { margin-top: .35rem; }
+.source-services { display: grid; gap: .2rem; }
+.source-services p { margin: 0 0 .5rem; }
+.ui-shell button.source-connector {
+    display: flex;
+    justify-content: flex-start;
+    width: 100%;
+    text-align: left;
+    white-space: normal;
+    padding: .65rem;
+    gap: .75rem;
+    border: none;
+}
+.source-services .source-connector svg:first-child {
+    width: 1.4rem;
+    height: 1.4rem;
+    flex: none;
+    color: var(--ui-accent);
+}
+.source-services .source-connector svg:last-child { color: var(--color-text-secondary); width: 1rem; }
+.source-sandbox {
+    margin-top: 1.5rem;
+    padding: 1rem;
+    border-radius: .85rem;
+    background: linear-gradient(125deg, var(--ui-accent-soft), var(--color-surface-secondary));
+}
+.source-sandbox h3 { font-weight: 600; font-size: .9rem; }
+.source-sandbox p { margin: .4rem 0 .8rem; line-height: 1.5; }
+dialog.source-connect-dialog { width: min(34rem, 100vw - 1.5rem); }
+.source-connect-dialog .sources-dialog-body { overflow-wrap: anywhere; font-size: .9rem; }
+.source-connect-dialog [hidden] { display: none !important; }
+.source-connect-dialog [data-connect-content]:focus { outline: none; }
+.source-connect-dialog [data-connector-platform] > * + *,
+.source-connect-dialog details > * + *,
+.source-connect-dialog [data-connect-return] { margin-top: .85rem; }
+.source-connect-dialog form:not(.inline) { display: grid; gap: .55rem; min-width: 0; }
+.source-connect-dialog :is(input:not([type=checkbox]), .ui-control) { min-width: 0; max-width: 100%; }
+.source-connect-dialog .ui-card { padding: .9rem; }
+.source-connect-dialog .settings-mail-provider { padding: .7rem; border: 1px solid var(--color-border); border-radius: .7rem; }
+.source-connect-dialog .settings-provider-icon, .source-connect-dialog .settings-provider-icon img { vertical-align: middle; }
+.source-connect-dialog .settings-provider-icon img { width: 1.4rem; height: 1.4rem; }
+.source-connect-progress {
+    display: grid;
+    justify-items: center;
+    gap: .8rem;
+    color: var(--color-text-secondary);
+    padding: 2rem 0;
+}
+.source-connect-progress > span:first-child {
+    display: flex;
+    align-items: center;
+    color: var(--ui-accent);
+    gap: .5rem;
+}
+.source-connect-progress svg {
+    width: 2.8rem;
+    height: 2.8rem;
+    padding: .65rem;
+    background: var(--ui-accent-soft);
+    border-radius: .9rem;
+}
+.source-connect-progress i {
+    position: relative;
+    width: 4.75rem;
+    height: 2px;
+    background: var(--ui-accent-soft);
+}
+.source-connect-progress i::after {
+    content: "";
+    position: absolute;
+    height: .5rem;
+    width: .5rem;
+    left: 45%;
+    top: calc(50% - .25rem);
+    border-radius: 50%;
+    background: var(--ui-accent);
+    box-shadow: 0 0 .7rem var(--ui-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+    .source-connect-progress i::after { animation: source-link 1.2s ease-in-out infinite; }
+    .source-connect-progress svg { animation: source-pulse 1.2s ease-in-out infinite alternate; }
+    .source-connect-progress svg:last-child { animation-delay: -.6s; }
+}
+@keyframes source-link {
+    from { transform: translateX(-2.2rem); opacity: 0; }
+    25%, 75% { opacity: 1; }
+    to { transform: translateX(2.2rem); opacity: 0; }
+}
+@keyframes source-pulse {
+    from { transform: scale(.94); }
+    to { transform: scale(1.06); }
 }

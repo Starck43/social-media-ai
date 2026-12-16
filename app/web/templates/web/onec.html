@@ -1,22 +1,27 @@
-{% extends "web/base.html" %}
+{% set source_connect = "onec" if request is defined and (request.headers|default({})).get('X-Source-Connect') == 'onec' else '' %}
+{% extends "web/_source_connect_step.html" if source_connect else "web/base.html" %}
 {% block title %}Подключение 1С — AI Monitor{% endblock %}
 {% block page_heading %}Подключение 1С{% endblock %}
 {% block page_context %}Активное пространство{% endblock %}
 {% block content %}
+{% if not source_connect %}
 <a href="/web/settings?tab=connections">← К подключениям</a>
 {% if perms.can('onecdata', 'view') and perms.can('actionauditevent', 'view') %}
 <a href="/web/settings/onec/audit" class="ml-4">Аудит 1С</a>
+{% endif %}
 {% endif %}
 <section class="ui-card mt-4">
   <h2>Хосты пространства</h2>
   <p class="ui-muted">Хост разрешает владелец или администратор пространства. Только публичный HTTPS: локальные и внутренние IP-адреса запрещены. Для приватной сети нужен отдельный локальный коннектор.</p>
   {% if can_manage_hosts %}
+    {% if not source_connect %}
     {% for host in hosts %}
     <form method="post" action="/web/settings/onec/hosts/{{ host.id }}/revoke" class="mt-2">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
       <span>{{ host.host }}</span> <button class="ui-control">Отозвать разрешение</button>
     </form>
     {% endfor %}
+    {% endif %}
     <form method="post" action="/web/settings/onec/hosts" class="mt-3">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
       <label for="onec-host">Домен без схемы и порта</label>
@@ -30,6 +35,7 @@
   {% for row in rows %}
   <article class="mt-3" data-onec-connection="{{ row.id }}">
     <h3>{{ row.label }}</h3><p>{{ row.host }} · {{ row.interface }} · {{ row.state }}{% if row.check_code %} · {{ row.check_code }}{% endif %}</p>
+    {% if not source_connect %}
     {% if row.is_active %}
     <form method="post" action="/web/settings/onec/connections/{{ row.id }}/health" class="inline"><input type="hidden" name="_csrf" value="{{ csrf }}"><button class="ui-control">Проверить доступ</button></form>
     <form method="post" action="/web/settings/onec/connections/{{ row.id }}/disable" class="inline"><input type="hidden" name="_csrf" value="{{ csrf }}"><button class="ui-control">Отключить</button></form>
@@ -46,6 +52,7 @@
         <button class="ui-control">Сохранить учётные данные</button>
       </form>
     </details>
+    {% endif %}
   </article>
   {% else %}<p>Подключения пока не сохранены.</p>{% endfor %}
 </section>
@@ -56,7 +63,13 @@
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <label class="block" for="onec-label">Название</label><input class="ui-control w-full" id="onec-label" name="label" maxlength="100" required>
     <label class="block" for="onec-url">HTTPS-адрес базы или службы</label><input class="ui-control w-full" id="onec-url" type="url" name="base_url" maxlength="2048" required>
+    {% if source_connect %}
+    {% from "web/_pickers.html" import work_picker %}
+    <label for="onec-interface-trigger">Интерфейс</label>
+    {{ work_picker('interface', 'onec-interface', [('odata_standard','Стандартный OData'), ('http_service','HTTP-служба')], 'odata_standard', 'Интерфейс') }}
+    {% else %}
     <label class="block" for="onec-interface">Интерфейс</label><select class="ui-control w-full" id="onec-interface" name="interface"><option value="odata_standard">Стандартный OData</option><option value="http_service">HTTP-служба</option></select>
+    {% endif %}
     <label class="block" for="onec-login">Логин</label><input class="ui-control w-full" id="onec-login" name="login" autocomplete="username" required>
     <label class="block" for="onec-password">Пароль</label><input class="ui-control w-full" id="onec-password" type="password" name="password" autocomplete="new-password" required>
     <button class="ui-control">Сохранить</button>

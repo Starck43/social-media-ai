@@ -58,7 +58,24 @@ COLLECTION_MODES: tuple[tuple[str, str], ...] = (
 # Short names for the badges; `COLLECTION_MODES` carries the long explanation.
 _MODE_LABELS: dict[str, str] = {"pull": "API платформы", "push": "Бот-API", "user": "Личный аккаунт"}
 
-# Platform-specific valid source types and collection modes for the source editor.
+# Existing write compatibility includes stored aliases and legacy platforms.
+# The editor only offers entities with an implemented social collection path.
+_EDITOR_TYPES = {
+    "vk": ("user", "group", "public", "event"),
+    "telegram": ("channel", "group", "supergroup", "user"),
+}
+_EXTERNAL_ID_LABELS = {
+    "user": "ID или имя пользователя",
+    "group": "ID или имя группы",
+    "public": "ID или имя публичной страницы",
+    "event": "ID или имя мероприятия",
+    "channel": "ID или имя канала",
+    "supergroup": "ID или имя супергруппы",
+    "search": "Идентификатор поискового запроса",
+    "drive_folder": "Идентификатор папки",
+}
+
+
 PLATFORM_SOURCE_TYPE_VALUES: dict[str, tuple[str, ...]] = {
     "vk": ("user", "group", "public", "page", "event", "market", "album", "search"),
     "telegram": ("channel", "group", "supergroup", "chat", "user", "bot", "broadcast"),
@@ -121,21 +138,21 @@ def build_source_field_rules(platforms, source_types, modes) -> dict[str, Any]:
         key = getattr(getattr(platform, "platform_type", None), "db_value", None)
         if not key:
             continue
-        allowed_types = allowed_source_types_for_platform(key)
-        filtered_types = [t for t in available_types if t in allowed_types] if allowed_types else list(available_types)
+        filtered_types = [t for t in available_types if t in _EDITOR_TYPES.get(key, ())]
         allowed_modes = allowed_modes_for_platform(key)
         filtered_modes = [m for m in available_modes if m in allowed_modes] or list(default_modes)
         platform_rules[key] = {
-            "source_types": filtered_types or list(available_types),
+            "source_types": filtered_types,
             "modes": filtered_modes,
         }
     return {
         "default": {
-            "source_types": list(available_types),
+            "source_types": [],
             "modes": list(default_modes),
         },
         "platforms": platform_rules,
         "push_modes": ["push"],
+        "id_labels": _EXTERNAL_ID_LABELS,
     }
 
 
@@ -247,7 +264,9 @@ def _connection_banners(sources, statuses: dict) -> list[dict]:
 _PLAN_BLOCKER = "Источник используется в плане задачи. Сначала измените настройки задачи."
 
 
-async def _delete_blockers(sources: list[Any], lane_tasks: dict[int, Any]) -> dict[int, str]:
+async def _delete_blockers(
+    sources: list[Any], lane_tasks: dict[int, Any], *, linked: set[int] | None = None
+) -> dict[int, str]:
     """Why each row's delete control is disabled, keyed by source id.
 
     Active explicit readers block deletion, as does a paused task that would
@@ -271,6 +290,24 @@ async def _delete_blockers(sources: list[Any], lane_tasks: dict[int, Any]) -> di
             dependencies_by_source.update(await AgentTaskManager().delete_blockers_for_sources(ids, tenant_id))
             async with async_session_maker() as session:
                 in_plan.update(await plan_source_counts(session, tenant_id, ids))
+                if linked is not None:
+                    # Explicit links include paused multi-source tasks, which
+                    # do not block deletion. Never return private task metadata.
+                    from sqlalchemy import select
+
+                    from app.models.scheduling.agent_task import AgentTask, agent_task_sources
+
+                    linked.update(
+                        await session.scalars(
+                            select(agent_task_sources.c.source_id)
+                            .join(AgentTask, AgentTask.id == agent_task_sources.c.agent_task_id)
+                            .where(AgentTask.tenant_id == tenant_id, agent_task_sources.c.source_id.in_(ids))
+                            .distinct()
+                        )
+                    )
+    if linked is not None:
+        linked.update(in_plan)
+        linked.update(source.id for source in sources if source.owner_task_id is not None)
 
     blockers: dict[int, str] = {}
     for source in sources:
@@ -389,7 +426,8 @@ async def _sources_overview(
             owners = await AgentTaskManager().filter(id__in=lane_task_ids, tenant_id=request.state.tenant_id)
         lane_tasks = {task.id: task for task in owners}
 
-    delete_blockers = await _delete_blockers(sources, lane_tasks)
+    linked: set[int] = set()
+    delete_blockers = await _delete_blockers(sources, lane_tasks, linked=linked)
     if not perms_can(request, "agenttask", "view"):
         delete_blockers = {
             sid: "Удаление недоступно: источник связан с задачей или изолирован." for sid in delete_blockers
@@ -402,6 +440,7 @@ async def _sources_overview(
         "connection_banners": connection_banners,
         "lane_tasks": lane_tasks,
         "delete_blockers": delete_blockers,
+        "linked_source_ids": linked,
         "stale_sources": stale_sources,
         "is_superuser": is_superuser,
         "tenants": tenants,
@@ -808,6 +847,13 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
         )
         given_up = await CollectedItem.objects.exhausted_count(source.id)
 
+    platforms = [
+        item
+        for item in await _platforms()
+        if item.id == source.platform_id or (item.is_active and item.platform_type.db_value in _EDITOR_TYPES)
+    ]
+    offered = {kind for item in platforms for kind in _EDITOR_TYPES.get(item.platform_type.db_value, ())}
+    source_types = [kind for kind in SourceType if kind.db_value in offered or kind == source.source_type]
     return {
         "source": source,
         "filter_tenant_id": filter_tenant_id,
@@ -837,8 +883,8 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
         "sentiment_label": sentiment_label,
         "cost_usd": float(cost_cents) / 100,
         "last_checked_label": _last_checked_label(source.last_checked),
-        "platforms": (platforms := await _platforms()),
-        "source_types": (source_types := list(SourceType)),
+        "platforms": platforms,
+        "source_types": source_types,
         "source_field_rules": build_source_field_rules(platforms, source_types, COLLECTION_MODES),
         "viewer_id": getattr(getattr(request.state, "web_user", None), "id", None),
     }

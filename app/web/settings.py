@@ -371,6 +371,24 @@ async def settings_page(request: Request):
                     "details": details.get(spec.platform),
                 }
             )
+        # A Sources dialog requests just one card. Keep the same workspace,
+        # plan, credential metadata and CSRF decisions as the full page.
+        platform = getattr(request, "headers", {}).get("X-Source-Connect")
+        if platform:
+            card = next((item for item in connection_cards if item["platform"] == platform), None)
+            if not card:
+                return HTMLResponse("Сервис недоступен", status_code=404)
+            if card["plan_allowed"] and platform == "telegram":
+                from .telegram_login import telegram_login_begin
+
+                return await telegram_login_begin(request)
+            if card["plan_allowed"] and platform == "onec":
+                from .onec import page
+
+                return await page(request)
+            response = render(request, "web/_source_connect_card.html", card=card, source_connect=platform, **context)
+            response.headers["Cache-Control"] = "no-store"
+            return response
         context["connections"] = connection_cards
     elif tab == "channels" and manage:
         from app.models.managers.tenant_manager import TenantChannelManager
@@ -1251,6 +1269,7 @@ def _yandex_oauth_redirect(url: str = _YANDEX_SETTINGS) -> RedirectResponse:
 @router.post("/yandex-connections/oauth/start")
 async def yandex_oauth_start(request: Request):
     from app.admin.csrf import SESSION_ID_KEY
+    from app.integrations.oauth.source_return import SOURCES, remember_source_return
     from app.models.managers.workspace_connection_manager import ConnectionDenied
     from app.services.file_workspace.yandex_oauth import YandexOAuthError, start_yandex_oauth
 
@@ -1275,14 +1294,19 @@ async def yandex_oauth_start(request: Request):
     except YandexOAuthError:
         add_flash(request, "error", "Вход через Яндекс пока не настроен.")
     else:
+        if request.query_params.get("from_sources") == "1":
+            remember_source_return(request, "yandex_disk", url)
         return _yandex_oauth_redirect(url)
-    return _yandex_oauth_redirect()
+    return _yandex_oauth_redirect(
+        SOURCES + "yandex_disk" if request.query_params.get("from_sources") == "1" else _YANDEX_SETTINGS
+    )
 
 
 @router.get("/yandex-connections/oauth/callback")
 async def yandex_oauth_callback(request: Request):
     from app.admin.csrf import SESSION_ID_KEY
     from app.integrations.file_workspace.yandex_disk import MetadataError
+    from app.integrations.oauth.source_return import SOURCES, consume_source_return
     from app.models.managers.workspace_connection_manager import ConnectionDenied
     from app.services.file_workspace.connections import FolderConnectionInputError
     from app.services.file_workspace.folder_picker import PickerExpired
@@ -1301,6 +1325,7 @@ async def yandex_oauth_callback(request: Request):
     ):
         add_flash(request, "error", "Сеанс подключения истёк. Начните подключение заново.")
         return _yandex_oauth_redirect()
+    from_sources = consume_source_return(request, "yandex_disk", states[0])
     try:
         handle = await complete_yandex_oauth(
             tenant_id=request.state.tenant_id,
@@ -1323,8 +1348,8 @@ async def yandex_oauth_callback(request: Request):
     except (MetadataError, FolderConnectionInputError, PickerExpired, RuntimeError):
         add_flash(request, "error", "Не удалось сохранить подключение к Яндекс.Диску. Повторите подключение.")
     else:
-        return await _show_folder_picker(request, handle, "/", 0, "list")
-    return _yandex_oauth_redirect()
+        return await _show_folder_picker(request, handle, "/", 0, "list", from_sources=from_sources)
+    return _yandex_oauth_redirect(SOURCES + "yandex_disk" if from_sources else _YANDEX_SETTINGS)
 
 
 @router.post("/yandex-connections")
@@ -1569,10 +1594,19 @@ async def cloud_folder_pick(request: Request):
         return _private_file_response(HTMLResponse("Некорректная форма", status_code=400))
     if not _personal_access(request) or not _verify_yandex_browse_csrf(request, form["_csrf"]):
         return _private_file_response(HTMLResponse("Недостаточно прав или сессия истекла", status_code=403))
-    return await _show_folder_picker(request, form["handle"], form["folder"], int(offset), form["action"])
+    return await _show_folder_picker(
+        request,
+        form["handle"],
+        form["folder"],
+        int(offset),
+        form["action"],
+        from_sources=request.query_params.get("from_sources") == "1",
+    )
 
 
-async def _show_folder_picker(request: Request, handle: str, folder: str, offset: int, action: str):
+async def _show_folder_picker(
+    request: Request, handle: str, folder: str, offset: int, action: str, *, from_sources: bool = False
+):
     import asyncio
     import json
     from datetime import datetime, timezone
@@ -1594,6 +1628,10 @@ async def _show_folder_picker(request: Request, handle: str, folder: str, offset
         return _yandex_oauth_redirect()
     mailru = pending.provider == "mailru_cloud"
     destination = _MAILRU_SETTINGS if mailru else _YANDEX_SETTINGS
+    if from_sources:
+        from app.integrations.oauth.source_return import SOURCES
+
+        destination = SOURCES + ("mailru_cloud" if mailru else "yandex_disk")
     if action == "cancel":
         return _yandex_oauth_redirect(destination)
     try:
@@ -1662,6 +1700,7 @@ async def _show_folder_picker(request: Request, handle: str, folder: str, offset
         render(
             request,
             "web/cloud_folder_picker.html",
+            from_sources=from_sources,
             csrf=_yandex_browse_csrf(request),
             handle=handle,
             folder=folder,
@@ -1692,14 +1731,15 @@ async def mailru_cloud_start(request: Request):
     binding = _yandex_browse_session_id(request, create=False)
     if not binding or not _personal_access(request) or not _verify_yandex_browse_csrf(request, form["_csrf"]):
         return _private_file_response(HTMLResponse("Недостаточно прав или сессия истекла", status_code=403))
+    from_sources = request.query_params.get("from_sources") == "1"
     try:
         account, password = credentials(form["account"], form["password"])
     except ValueError:
         add_flash(request, "error", "Проверьте адрес и пароль приложения Mail.ru.")
-        return _yandex_oauth_redirect(_MAILRU_SETTINGS)
+        return _yandex_oauth_redirect("/web/sources#connect-mailru_cloud" if from_sources else _MAILRU_SETTINGS)
     expires = datetime.now(timezone.utc) + timedelta(seconds=DEFAULT_STATE_TTL_SECONDS)
     handle = issue(PendingFolder(binding, "mailru_cloud", json.dumps([account, password]), expires))
-    return await _show_folder_picker(request, handle, "/", 0, "list")
+    return await _show_folder_picker(request, handle, "/", 0, "list", from_sources=from_sources)
 
 
 @router.post("/retention")

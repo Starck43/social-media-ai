@@ -1,0 +1,249 @@
+"""Committed native custody and reversal; private PG with fixture transport only."""
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import select
+
+from app.core.config import settings
+from app.core.database import async_session_maker
+from app.jobs.dispatcher import _execute_claimed
+from app.models import AgentTask, AIAnalytics, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job, Tenant
+from app.models.billing.billing import PersonalBillingAccount
+from app.models.managers.job_manager import JobManager
+from app.models.notifications.digest_subscription import DigestSubscriptionOccurrence
+from app.models.planner import TaskRun
+from app.services.digest.native_custody import move_digest_custody
+from app.services.digest.native_subscriptions import admit_due_subscription
+from scripts.rehearse_task_fence import _check_target
+from tests.jobs.test_p22_t55_digest_subscriptions_db import delivery as delivery
+from tests.jobs.test_p22_t55_digest_subscriptions_db import expire_owned_admission_audit as expire_owned_admission_audit
+from tests.jobs.test_p22_t55_digest_subscriptions_db import prepare
+from tests.shared.payer_cleanup import purge_task_payer_consents
+
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+UTC = timezone.utc
+ZONE = "Europe/Kirov"
+DUE = datetime(2026, 12, 14, 6, tzinfo=UTC)
+BEFORE = DUE - timedelta(hours=1)
+LATE = DUE + timedelta(hours=18, minutes=4)
+NEXT = DUE + timedelta(days=1)
+
+
+@pytest.fixture
+async def custody(workspace, vk_sources, delivery, monkeypatch):
+    async with async_session_maker() as db:
+        await _check_target(db)
+    monkeypatch.setattr(settings, "DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED", True)
+    monkeypatch.setattr(settings, "PERSONAL_BILLING_ENABLED", True)
+    monkeypatch.setattr(settings, "USER_SERVICE_PLANS_ENABLED", False)
+    prepared = await prepare(workspace, vk_sources)
+    prepared.tenant = workspace.tenants[0].id
+    async with async_session_maker() as db, db.begin():
+        tenant = await db.get(Tenant, prepared.tenant)
+        alias = await db.get(AgentTask, prepared.schedule_id)
+        run = await db.get(TaskRun, prepared.run_id)
+        early = await db.get(AIAnalytics, prepared.analysis_id)
+        tenant.timezone = ZONE
+        alias.next_run_at = DUE
+        run.created_at = early.created_at = DUE - timedelta(minutes=30)
+        later = AIAnalytics(
+            tenant_id=prepared.tenant,
+            source_id=vk_sources[0],
+            analysis_fingerprint="later-custody-window",
+            created_at=DUE + timedelta(minutes=30),
+            summary_data={"summary": "First unconsumed analysis"},
+        )
+        db.add(later)
+        await db.flush()
+        prepared.later_id = later.id
+        run.result = {
+            "artifacts": {
+                "analyze": [
+                    *run.result["artifacts"]["analyze"],
+                    {"kind": "analysis", "id": later.id, "source_ids": [vk_sources[0]]},
+                ]
+            }
+        }
+    with workspace.scope():
+        account = await PersonalBillingAccount.objects.configure_self("1.00")
+        prepared.account_id = account.id
+        await PersonalBillingAccount.objects.consent_task_payer(prepared.schedule_id)
+    try:
+        yield prepared
+    finally:
+        await purge_task_payer_consents(prepared.tenant)
+        async with async_session_maker() as db, db.begin():
+            await db.delete(await db.get(PersonalBillingAccount, prepared.account_id))
+
+
+async def _state(case):
+    async with async_session_maker() as db:
+        sub = await db.get(DigestSubscription, case.sid)
+        alias = await db.get(AgentTask, case.schedule_id)
+        return {
+            "identity": (sub.id, sub.tenant_id, sub.task_id, sub.schedule_id, sub.creator_id, sub.period),
+            "alias": (alias.is_active, alias.next_run_at),
+            "cursor": (sub.native_epoch, sub.native_due_at, sub.native_timezone, sub.native_last_job_id),
+        }
+
+
+async def _legacy_tick(case, due):
+    return await AgentTask.objects._admit_task_run(
+        task_id=case.schedule_id, now=due, scheduled=True, expected_next_run_at=due, timezone_name=ZONE
+    )
+
+
+async def _execute(job_id, *, clock):
+    job = await JobManager.claim_job(job_id, now=clock)
+    assert job is not None
+    return await _execute_claimed(job)
+
+
+async def _frozen_delivery(case):
+    async with async_session_maker() as db:
+        occurrence = await db.scalar(
+            select(DigestSubscriptionOccurrence).filter_by(tenant_id=case.tenant, subscription_id=case.sid)
+        )
+        assert occurrence is not None
+        batch = await db.get(DigestSubscriptionBatch, occurrence.batch_id)
+        assert batch is not None
+        run = await db.get(DigestRun, batch.run_id)
+        assert run is not None
+        return (
+            native_receipt(occurrence),
+            (batch.id, batch.status, batch.period_start, batch.period_end, batch.generation, batch.analysis_ids),
+            (run.id, run.agent_task_id, run.status, run.period_start, run.period_end, run.delivery_state),
+        )
+
+
+def native_receipt(row):
+    return (row.job_id, row.tenant_id, row.subscription_id, row.due_at, row.epoch, row.batch_id, row.creator_id)
+
+
+async def test_no_run_handoff_reverse_restores_identical_due_and_one_old_writer(custody, workspace, delivery):
+    original = await _state(custody)
+    with workspace.scope():
+        assert await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE) == DUE
+        staged = await _state(custody)
+        assert staged["identity"] == original["identity"]
+        assert staged["alias"] == (False, None) and staged["cursor"][1:] == (DUE, ZONE, None)
+        assert await _legacy_tick(custody, DUE) is None
+        assert await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE, reverse=True) == DUE
+        assert await _state(custody) == original
+        with pytest.raises(PermissionError, match="native_cursor_changed"):
+            await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE, reverse=True)
+        assert await admit_due_subscription(custody.sid, DUE, now=DUE) is None
+        old = await _legacy_tick(custody, DUE)
+        assert old and old["job"].agent_task_id == custody.schedule_id
+        assert await _legacy_tick(custody, DUE) is None
+    delivery.send.assert_not_awaited()
+    delivery.summary.assert_not_awaited()
+
+
+async def test_confirmed_handoff_reverse_retains_receipts_and_delivers_only_next_window(custody, workspace, delivery):
+    original = await _state(custody)
+    with workspace.scope():
+        await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE)
+        first, second, old = await asyncio.gather(
+            admit_due_subscription(custody.sid, DUE, now=LATE),
+            admit_due_subscription(custody.sid, DUE, now=LATE),
+            _legacy_tick(custody, DUE),
+        )
+        assert old is None and (first is None) != (second is None)
+        job_id = first or second
+        staged = await _state(custody)
+        assert staged["cursor"][1:] == (NEXT, ZONE, job_id)
+        with pytest.raises(PermissionError, match="requires_drain"):
+            await move_digest_custody(custody.sid, expected_due=NEXT, now=LATE, reverse=True)
+        assert await _state(custody) == staged
+
+    done = await _execute(job_id, clock=LATE)
+    assert done["result"]["status"] == "sent"
+    receipt = await _frozen_delivery(custody)
+    assert receipt[0][0] == job_id and receipt[0][3] == DUE
+    assert receipt[1][2:4] == (DUE.date(), DUE.date()) and receipt[1][-1] == [custody.analysis_id]
+    assert receipt[2][1] is None
+    delivery.send.assert_awaited_once()
+    delivery.summary.assert_not_awaited()
+
+    with workspace.scope():
+        assert await admit_due_subscription(custody.sid, DUE, now=LATE) is None
+        assert await move_digest_custody(custody.sid, expected_due=NEXT, now=LATE, reverse=True) == NEXT
+        restored = await _state(custody)
+        assert restored["identity"] == original["identity"]
+        assert restored["alias"] == (True, NEXT) and restored["cursor"] == (None, None, None, None)
+        assert await _frozen_delivery(custody) == receipt
+        assert await _legacy_tick(custody, DUE) is None
+        assert await admit_due_subscription(custody.sid, NEXT, now=NEXT) is None
+        successor = await _legacy_tick(custody, NEXT)
+        assert successor and successor["job"].agent_task_id == custody.schedule_id
+    # The old worker intentionally uses its enqueue date; set its recorded
+    # test clock so the fixture drives the actual next legacy period.
+    successor_id = successor["job"].id
+    async with async_session_maker() as db, db.begin():
+        (await db.get(Job, successor_id)).created_at = NEXT
+    second_result = await _execute(successor_id, clock=NEXT)
+    assert second_result["result"]["status"] == "sent"
+    async with async_session_maker() as db:
+        second_batch = await db.get(DigestSubscriptionBatch, second_result["result"]["batch_id"])
+        assert second_batch.analysis_ids == [custody.later_id] and second_batch.period_start == NEXT.date()
+    assert await _frozen_delivery(custody) == receipt
+    assert delivery.send.await_count == 2
+
+
+async def test_uncertain_part_stays_held_without_redelivery(custody, workspace, delivery):
+    delivery.send.return_value = {"outcome": "uncertain"}
+    with workspace.scope():
+        await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE)
+        job_id = await admit_due_subscription(custody.sid, DUE, now=LATE)
+    assert job_id is not None
+    await _execute(job_id, clock=LATE)
+    receipt = await _frozen_delivery(custody)
+    staged = await _state(custody)
+    assert receipt[1][1] == "failed" and receipt[2][-1]["targets"][0]["parts"][0]["status"] == "uncertain"
+    with workspace.scope():
+        with pytest.raises(PermissionError):
+            await move_digest_custody(custody.sid, expected_due=NEXT, now=LATE, reverse=True)
+        assert await _state(custody) == staged
+        assert await _frozen_delivery(custody) == receipt
+        assert await _legacy_tick(custody, NEXT) is None
+    delivery.send.assert_awaited_once()
+    delivery.summary.assert_not_awaited()
+
+
+async def test_foreign_claim_revoked_payer_and_changed_alias_hold_unchanged(custody, workspace, delivery):
+    original = await _state(custody)
+    with workspace.scope(1):
+        with pytest.raises(PermissionError):
+            await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE)
+    with workspace.scope():
+        foreign_work = await JobManager().enqueue("prune")
+        with pytest.raises(PermissionError, match="requires_drain"):
+            await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE)
+    assert await _state(custody) == original
+
+    async with async_session_maker() as db, db.begin():
+        pending = await db.get(Job, foreign_work.id)
+        alias = await db.get(AgentTask, custody.schedule_id)
+        await db.delete(pending)
+        alias.cron_expr = "0 9 * * 1"
+    with workspace.scope():
+        with pytest.raises(PermissionError):
+            await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE)
+    assert await _state(custody) == original
+
+    async with async_session_maker() as db, db.begin():
+        (await db.get(AgentTask, custody.schedule_id)).cron_expr = "0 9 * * *"
+    with workspace.scope():
+        await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE)
+    staged = await _state(custody)
+    async with async_session_maker() as db, db.begin():
+        (await db.get(PersonalBillingAccount, custody.account_id)).is_active = False
+    with workspace.scope():
+        with pytest.raises(PermissionError, match="payer_denied"):
+            await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE, reverse=True)
+    assert await _state(custody) == staged
+    delivery.send.assert_not_awaited()

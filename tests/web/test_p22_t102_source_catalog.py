@@ -133,7 +133,6 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
         if parts.path == "/web/tasks/discovery/sandbox":
             await asyncio.wait_for(sandbox_release.wait(), 5)
         headers = {}
-        response_headers = {}
         if connect_header := route.request.headers.get("x-source-connect"):
             headers["X-Source-Connect"] = connect_header
             await asyncio.wait_for(connect_release.wait(), 5)
@@ -153,8 +152,10 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
                 body += b" " + check_diagnostic.encode()
             if save_mail:
                 mail_redirects.append(response.status_code)
-                if location := response.headers.get("location"):
-                    response_headers["location"] = location
+                # Playwright only routes the first request of a navigation redirect.
+                # Follow the actual authenticated Location in the ASGI transport.
+                response = await client.get(response.headers["location"], headers={"X-Source-Connect": connect_header})
+                body = response.content
         elif route.request.method == "GET":
             response = await client.get(route.request.url, headers=headers)
             body = response.content
@@ -163,7 +164,6 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             return
         await route.fulfill(
             status=response.status_code,
-            headers=response_headers,
             content_type=response.headers.get("content-type", "text/plain"),
             body=body,
         )

@@ -25,6 +25,7 @@ SHELL_USER_ATTRIBUTES = (
     "is_active",
     "is_authenticated",
     "is_platform_admin",
+    "is_superuser",
     "has_admin_access",
 )
 
@@ -50,6 +51,7 @@ def shell_user(**overrides):
         "is_active": True,
         "is_authenticated": True,
         "is_platform_admin": False,
+        "is_superuser": False,
         "has_admin_access": lambda: False,
     }
     values.update(overrides)

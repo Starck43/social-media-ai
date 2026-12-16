@@ -40,20 +40,16 @@ def extracted():
         node.args.defaults = [ast.Constant(None) for _ in node.args.defaults]
         node.args.kw_defaults = [ast.Constant(None) if n is not None else None for n in node.args.kw_defaults]
     ns = {
-        "TABS": (
-            "account",
-            "notifications",
-            "connections",
-            "sources",
-            "models",
-            "workspace",
-            "team",
-            "agent",
-            "channels",
+        "__package__": "app.web",
+        "__name__": "app.web.settings",
+        "TABS": next(
+            ast.literal_eval(n.value)
+            for n in ast.parse(SOURCE.read_text()).body
+            if isinstance(n, ast.AnnAssign) and n.target.id == "TABS"
         ),
-        "MANAGER_TABS": frozenset({"agent", "channels"}),
+        "MANAGER_TABS": frozenset({"channels"}),
         "BACK": "/settings",
-        "settings": NS(PERSONAL_BILLING_ENABLED=False),
+        "settings": NS(PERSONAL_BILLING_ENABLED=False, DATA_RETENTION_MONTHS=6),
         "HTMLResponse": HTMLResponse,
         "RedirectResponse": RedirectResponse,
         "ROLE_LABELS": {"viewer": "Viewer"},
@@ -184,9 +180,9 @@ def gateway(monkeypatch):
         calls.append(("statuses", uid))
         return [NS(platform="vk", state="reauth")]
 
-    async def model_options(*, user_id, tenant_id):
-        calls.append(("models", {"user_id": user_id, "tenant_id": tenant_id}))
-        return []
+    async def personal_models(request):
+        calls.append(("models", request.state.web_user.id))
+        return {}
 
     fake_models = {
         key: NS(objects=Query(key), id="id") for key in ["source", "agenttask", "agentscenario", "models", "users"]
@@ -214,7 +210,7 @@ def gateway(monkeypatch):
             credential_matches_workspace=lambda meta, tenant_id: True,
         ),
         "app.services.ai.llm_client": dict(default_model_sort_key=lambda m: m.name),
-        "app.services.ai.personal_catalog": dict(chat_model_options=model_options),
+        "app.web.settings_llm": dict(settings_llm_context=personal_models),
     }
     for name, values in modules.items():
         module = ModuleType(name)
@@ -230,13 +226,13 @@ def gateway(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tab", ["account", "workspace", "team", "agent", "channels"])
+@pytest.mark.parametrize("tab", ["account", "notifications", "workspace", "team", "agent", "channels"])
 async def test_member_does_not_query_other_people_or_hidden_configuration(gateway, tab):
     ns, calls = gateway
     response = await ns["settings_page"](request(tab))
-    assert calls == []
+    assert calls == ([("models", 101)] if tab == "agent" else [])
     assert response.headers["Cache-Control"] == "no-store"
-    assert response.context["tab"] == ("account" if tab in ("agent", "channels") else tab)
+    assert response.context["tab"] == {"agent": "models", "channels": "account"}.get(tab, tab)
     assert response.context["settings_team_visible"] is False
     assert "maintenance_controls" not in response.context
     if tab == "workspace":
@@ -261,7 +257,8 @@ async def test_personal_connections_always_use_caller_id_metadata_only(gateway, 
     [
         ("account", set()),
         ("team", {"members", "users"}),
-        ("agent", {"models", "channels", "members"}),
+        ("agent", {"models"}),
+        ("notifications", set()),
         ("channels", {"channels"}),
     ],
 )
@@ -269,7 +266,7 @@ async def test_manager_selected_tab_only(gateway, tab, allowed):
     ns, calls = gateway
     response = await ns["settings_page"](request(tab, manage=True))
     assert {c[0] for c in calls} <= allowed
-    assert response.context["tab"] == tab
+    assert response.context["tab"] == ("models" if tab == "agent" else tab)
     if tab == "team":
         assert calls[0] == ("members", 7)
     if tab == "channels":
@@ -294,7 +291,8 @@ async def test_stale_or_foreign_workspace_falls_back_to_own_account_without_quer
     assert response.context["visible_tabs"] == ("account", "notifications", "models")
     assert not set(response.context["visible_tabs"]) & {"workspace", "team", "agent", "channels", "platforms"}
     assert response.context["settings_manage"] is False
-    assert calls == []
+    assert response.context["tab"] == "models"
+    assert calls == [("models", 101)]
 
 
 @pytest.mark.asyncio
@@ -498,7 +496,7 @@ def test_member_templates_have_no_hidden_budget_team_or_agent_fields():
     values.update(tab="team", member_names={999: "Forbidden member"}, memberships=[NS(user_id=999)])
     markup = helpers["environment"]().get_template("web/settings.html").render(**values)
     assert "Forbidden member" not in markup and "<table" not in markup
-    assert 'href="/invite"' in markup
+    assert 'href="/web/invite"' in markup
 
 
 def test_no_workspace_account_menu_keeps_personal_settings_reachable():

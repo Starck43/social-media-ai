@@ -135,6 +135,10 @@
     gap: .65rem .9rem;
 }
 
+.task-editor-fields--creation {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+
 .task-editor-fields > .task-editor-label {
     display: flex;
     flex-direction: column;
@@ -725,11 +729,6 @@ body[data-shell-section="tasks"][data-embedded="1"] .task-editor--detail .task-e
     border-radius: 0;
     background: transparent;
     box-shadow: none;
-}
-
-.task-drawer-top-bar--create {
-    width: min(100%, 54rem);
-    margin: 0 auto .65rem;
 }
 
 .task-drawer-unsaved-prompt {

@@ -114,7 +114,8 @@
         if (!form) return "";
         const entries = [];
         for (const el of Array.from(form.elements)) {
-            if (!el.name || IGNORED_DIRTY_FIELDS.has(el.name) || el.disabled) continue;
+            // A disabled Save button changes available actions, never the user's draft.
+            if (!el.name || IGNORED_DIRTY_FIELDS.has(el.name) || el.disabled || el.type === "submit") continue;
             if (el.type === "checkbox" || el.type === "radio") {
                 if (el.checked) entries.push(`${el.name}=${el.value || "on"}`);
             } else {
@@ -469,7 +470,8 @@
         if (calendarModal && typeof calendarModal.close === "function") {
             calendarModal.close();
         }
-        opener = triggerEl || document.activeElement;
+        opener = triggerEl?.closest("[data-source-actions-menu]")?.querySelector("[data-popover-trigger]")
+            || triggerEl || document.activeElement;
         setReturnManual("");
         if (heading) {
             heading.textContent = titleText || "Управление задачей";
@@ -709,6 +711,15 @@
         }
     });
 
+    const sandbox = document.querySelector("[data-vk-sandbox]");
+    sandbox?.querySelector("[data-sandbox-handoff]")?.addEventListener("submit", (event) => {
+        if (!dialog || !frame || typeof dialog.showModal !== "function") return;
+        event.preventDefault();
+        const url = new URL(event.target.action);
+        url.search = new URLSearchParams(new FormData(event.target));
+        openEditorUrl(url.href, "Новая задача", event.submitter);
+    });
+
     document.addEventListener("task-editor:open", (event) => {
         const detail = event?.detail || {};
         if (detail.href) {
@@ -733,9 +744,13 @@
             }
         }
         dialog.addEventListener("cancel", (event) => {
-            if (!dialog.classList.contains("has-task-instructions")) return;
-            event.preventDefault();
-            frame.contentWindow?.postMessage({ type: "task-editor-hide-instructions" }, window.location.origin);
+            if (dialog.classList.contains("has-task-instructions")) {
+                event.preventDefault();
+                frame.contentWindow?.postMessage({ type: "task-editor-hide-instructions" }, window.location.origin);
+            } else if (iframeDirty && frame.contentWindow) {
+                event.preventDefault();
+                frame.contentWindow.postMessage({ type: "task-editor-show-unsaved" }, window.location.origin);
+            }
         });
 
         if (dialogCloseBtn) {
@@ -768,16 +783,13 @@
             } else if (event.data?.type === "task-editor-saved") {
                 iframeDirty = false;
                 needsParentRefresh = true;
+                if (sandbox) dialog.close();
             } else if (event.data?.type === "task-editor-title" && heading && typeof event.data.title === "string") {
                 heading.textContent = event.data.title;
             } else if (event.data?.type === "task-editor-close") {
-                const refresh = Boolean(event.data.refresh || needsParentRefresh);
+                needsParentRefresh = Boolean(event.data.refresh || needsParentRefresh);
                 iframeDirty = false;
-                needsParentRefresh = false;
                 dialog.close();
-                if (refresh) {
-                    window.location.reload();
-                }
             } else if (event.data?.type === "task-editor-mode") {
                 if (event.data.mode === "agent" && event.data.manualHref) {
                     setReturnManual(event.data.manualHref);
@@ -818,8 +830,15 @@
             frame.removeAttribute("src");
             if (needsParentRefresh) {
                 needsParentRefresh = false;
-                window.location.reload();
-                return;
+                // Never replay a sandbox query or replace the wizard behind a nested source dialog.
+                if (sandbox) {
+                    if (window.self !== window.top) {
+                        window.parent.postMessage({ type: "task-editor-saved" }, window.location.origin);
+                    }
+                } else if (!document.querySelector("#source-detail-dialog[open], #sources-dialog[open]")) {
+                    window.location.reload();
+                    return;
+                }
             }
             opener?.focus();
         });

@@ -1,0 +1,10 @@
+{% from "web/_icons.html" import icon %}
+{% macro indicator(platform, state) -%}
+    {% set action, label = {
+        'connected': ('check', 'Подключено'),
+        'renew': ('refresh', 'Войти в VK заново' if platform == 'vk' else 'Обновить доступ'),
+        'saved': ('clock-check', 'Доступ не подтверждён'),
+        'unavailable': ('alert', 'Подключение недоступно')
+    }.get(state, ('plus', 'Подключить')) %}
+    <span class="source-service-state" data-service-state="{{ state }}" role="img" aria-label="{{ label }}" title="{{ label }}">{{ icon(action) }}</span>
+{%- endmacro %}

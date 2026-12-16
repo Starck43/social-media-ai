@@ -58,10 +58,25 @@
         if (label) dialog.setAttribute('aria-label', label);
     };
 
+    // Filters can change with replaceState long after the catalog was rendered.
+    const preserveCatalog = event => {
+        if (!/^\/(?:web\/)?sources\/?$/.test(location.pathname)) return;
+        const link = event.target.closest('a[data-unified-task-editor], a[data-source-dialog-url]');
+        if (!link || link.origin !== location.origin) return;
+        if (link.pathname !== '/web/tasks/new' && !link.matches('[data-source-dialog-url]')) return;
+        const url = new URL(link.href);
+        url.searchParams.set('return_to', location.pathname + location.search + location.hash);
+        link.href = url.href;
+    };
+    document.addEventListener('click', preserveCatalog, true);
+    document.addEventListener('auxclick', preserveCatalog, true);
+    document.addEventListener('contextmenu', preserveCatalog, true);
+
     document.addEventListener('click', event => {
         const listTrigger = event.target.closest('[data-sources-dialog-open]');
         if (listTrigger) {
             event.preventDefault();
+            listDialog.shellLauncher = listTrigger;
             load(listDialog, listBody, listTrigger.dataset.sourcesDialogUrl, 'Источники');
             return;
         }
@@ -80,6 +95,7 @@
                 if (panel) panel.hidden = true;
                 if (trigger) trigger.setAttribute('aria-expanded', 'false');
             }
+            detailDialog.shellLauncher = menu?.querySelector('[data-popover-trigger]') || detailTrigger;
             load(detailDialog, detailBody, detailTrigger.dataset.sourceDialogUrl, 'Источник');
         }
     });

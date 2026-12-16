@@ -3,12 +3,14 @@
 
 {% block extra_head %}
     <link rel="stylesheet" href="{{ static_v('css/source-detail.css') }}">
+    <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
+    <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
     <script defer src="{{ static_v('js/source-metrics.js') }}"></script>
     <script defer src="{{ static_v('js/source-reconnect.js') }}"></script>
 {% endblock %}
 
 {% block page_actions %}
-    <a class="ui-button ui-button-quiet" href="/web/sources">{{ icon('arrow-left') }} Источники</a>
+    <a class="ui-button ui-button-quiet" href="{{ source_back|default('/web/sources') }}">{{ icon('arrow-left') }} Источники</a>
 {% endblock %}
 
 {% block title %}
@@ -19,4 +21,5 @@
 
 {% block content %}
     {% include "web/_source_detail_body.html" %}
+    {% include "web/_task_editor_dialog.html" %}
 {% endblock %}

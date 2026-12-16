@@ -325,10 +325,10 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             open_width = (await catalog.bounding_box())["width"]
             toggle = page.locator("[data-sources-panel-toggle]")
             await toggle.click()
-            assert await sidebar.is_visible() is False
+            await expect(sidebar).to_be_hidden()
             assert (await catalog.bounding_box())["width"] > open_width
             await toggle.click()
-            assert await sidebar.is_visible() is True
+            await expect(sidebar).to_be_visible()
             search = page.locator("[data-source-search]")
             search_box = await search.bounding_box()
             filter_box = await page.locator('[data-source-filter="all"]').bounding_box()
@@ -343,12 +343,10 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             await search.fill(source.name[:10])
             await page.locator(".source-search-submit").click()
             assert await page.locator("[data-source-row]").first.is_visible()
-            assert await page.evaluate("""() => {
-                    const th = [...document.querySelectorAll('.sources-table th')]
-                        .find(el => el.textContent.trim() === 'Доступ');
-                    const td = document.querySelector('.sources-table tbody tr td:nth-child(4)');
-                    return [getComputedStyle(th).textAlign, getComputedStyle(td).textAlign];
-                }""") == ["center", "center"]
+            await expect(page.get_by_role("columnheader", name="Доступ")).to_have_count(0)
+            await expect(page.locator(".source-name-line .source-access-dot").first).to_be_visible()
+            catalog_url = page.url
+            assert "source_query=" in catalog_url and catalog_url.endswith("#connect")
             await page.set_viewport_size({"width": 390, "height": 844})
             await page.reload()
             await page.locator("#context-panel[open]").wait_for()
@@ -381,7 +379,7 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
                     await page.locator('[data-source-filter="all"]').click()
             row = page.locator('[data-source-row~="collection"]')
             usage = row.locator("[data-source-usage]")
-            await expect(usage).to_be_visible()
+            await expect(usage).to_have_count(0)
             actions = row.locator("[data-source-actions-menu]")
             await expect(actions.locator("[data-source-usage]")).to_have_count(0)
             cells = row.locator("td")

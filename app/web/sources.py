@@ -43,6 +43,7 @@ from .deps import (
     safe_next,
     tenant_filter_context,
 )
+from .source_navigation import source_parent
 
 router = APIRouter(prefix="/sources")
 
@@ -215,57 +216,11 @@ async def _resolve_platform(form_value: str):
     return await Platform.objects.filter(platform_type=pt).first()
 
 
-def _connection_banners(sources, statuses: dict) -> list[dict]:
-    """One entry per platform that blocks personal collection on this page.
-
-    Computed from the sources actually on the page, so it stays silent while
-    nothing needs a personal token and appears only when collection really is
-    blocked — the sources page is where an operator looks when a source is
-    quiet, so this is where a one-click fix belongs. A source may collect with a
-    teammate's token, hence the owner's status rather than the caller's own.
-
-    Every blocked platform gets an entry, not just the first: VK and Telegram
-    break independently, and a banner that named only one of them sent people
-    away to reconnect a platform that was already fine.
-
-    Takes the mapping the list already built, so the badge column and the banner
-    cost one pass of queries between them rather than two.
-    """
-    from app.services.social.connections import CONNECTIONS_BY_PLATFORM
-
-    blocked: dict[str, dict] = {}
-    for source in sources:
-        status = statuses.get(source.id)
-        if status is None or not status.needs_action:
-            continue
-        entry = blocked.setdefault(status.platform, {"status": status, "names": []})
-        entry["names"].append(source.name or str(source.id))
-
-    banners = []
-    for platform, entry in blocked.items():
-        spec = CONNECTIONS_BY_PLATFORM[platform]
-        status = entry["status"]
-        banners.append(
-            {
-                "platform": platform,
-                "title": spec.title,
-                "label": status.label,
-                "detail": status.detail,
-                "count": len(entry["names"]),
-                "names": entry["names"][:3],
-                # Only a platform with an OAuth flow can be fixed by clicking.
-                "can_connect": status.can_connect,
-                "is_oauth": spec.is_oauth,
-            }
-        )
-    return banners
-
-
 _PLAN_BLOCKER = "Источник используется в плане задачи. Сначала измените настройки задачи."
 
 
 async def _delete_blockers(
-    sources: list[Any], lane_tasks: dict[int, Any], *, linked: set[int] | None = None
+    sources: list[Any], lane_tasks: dict[int, Any], *, usage: dict[int, int] | None = None
 ) -> dict[int, str]:
     """Why each row's delete control is disabled, keyed by source id.
 
@@ -290,24 +245,10 @@ async def _delete_blockers(
             dependencies_by_source.update(await AgentTaskManager().delete_blockers_for_sources(ids, tenant_id))
             async with async_session_maker() as session:
                 in_plan.update(await plan_source_counts(session, tenant_id, ids))
-                if linked is not None:
-                    # Explicit links include paused multi-source tasks, which
-                    # do not block deletion. Never return private task metadata.
-                    from sqlalchemy import select
+                if usage is not None:
+                    from app.services.collection.source_deletion import source_usage_statement
 
-                    from app.models.scheduling.agent_task import AgentTask, agent_task_sources
-
-                    linked.update(
-                        await session.scalars(
-                            select(agent_task_sources.c.source_id)
-                            .join(AgentTask, AgentTask.id == agent_task_sources.c.agent_task_id)
-                            .where(AgentTask.tenant_id == tenant_id, agent_task_sources.c.source_id.in_(ids))
-                            .distinct()
-                        )
-                    )
-    if linked is not None:
-        linked.update(in_plan)
-        linked.update(source.id for source in sources if source.owner_task_id is not None)
+                    usage.update((await session.execute(source_usage_statement(tenant_id, ids))).all())
 
     blockers: dict[int, str] = {}
     for source in sources:
@@ -343,15 +284,6 @@ async def _delete_blockers(
     return blockers
 
 
-def _safe_source_return(raw: str | None, default: str) -> str:
-    """Only source/settings pages survive as a post-action return target."""
-    value = (raw or "").strip()
-    prefixes = ("/web/sources", "/web/settings", "/sources", "/settings")
-    if value.startswith(prefixes) and not value.startswith("//"):
-        return value
-    return default
-
-
 def _dialog_delete_target(url: str, source_id: int) -> str:
     """Name the removed row in the refreshed dialog URL.
 
@@ -359,7 +291,7 @@ def _dialog_delete_target(url: str, source_id: int) -> str:
     other signal that its source checkboxes are stale. The marker lets the
     opener drop the row without a full reload.
     """
-    if "/sources/dialog" not in url:
+    if url.partition("?")[0] not in {"/web/sources/dialog", "/sources/dialog"}:
         return url
     separator = "&" if "?" in url else "?"
     return f"{url}{separator}deleted={source_id}"
@@ -399,11 +331,10 @@ async def _sources_overview(
         # alphabetical inside it, instead of a mixed newest-first feed.
         sources = sorted(sources, key=lambda source: ((source.platform.name or "").casefold(), source.name.casefold()))
 
-    # The per-row badge and the banner are per-source (whose token is used), not
-    # per-caller, so both are computed from the rows actually rendered above.
-    # One pass, one set of queries: `_connection_banners` reads the same mapping.
-    source_connections = await source_connection_statuses(sources)
-    connection_banners = _connection_banners(sources, source_connections)
+    # Each dot describes the saved source owner, not necessarily the viewer.
+    source_connections = await source_connection_statuses(
+        sources, viewer_id=getattr(getattr(request.state, "web_user", None), "id", None)
+    )
     # A source with no personal owner collects through the deployment
     # credential only. That is not an error, but it must not read as healthy
     # either: the row says so, so nobody wonders why the view is narrower.
@@ -426,8 +357,11 @@ async def _sources_overview(
             owners = await AgentTaskManager().filter(id__in=lane_task_ids, tenant_id=request.state.tenant_id)
         lane_tasks = {task.id: task for task in owners}
 
-    linked: set[int] = set()
-    delete_blockers = await _delete_blockers(sources, lane_tasks, linked=linked)
+    usage: dict[int, int] = {}
+    can_count = (
+        group_by_platform and perms_can(request, "agenttask", "view") and perms_can(request, "plannertask", "view")
+    )
+    delete_blockers = await _delete_blockers(sources, lane_tasks, usage=usage if can_count else None)
     if not perms_can(request, "agenttask", "view"):
         delete_blockers = {
             sid: "Удаление недоступно: источник связан с задачей или изолирован." for sid in delete_blockers
@@ -437,10 +371,9 @@ async def _sources_overview(
         "sources": sources,
         "source_connections": source_connections,
         "service_only_source_ids": service_only_source_ids,
-        "connection_banners": connection_banners,
         "lane_tasks": lane_tasks,
         "delete_blockers": delete_blockers,
-        "linked_source_ids": linked,
+        "source_task_counts": usage,
         "stale_sources": stale_sources,
         "is_superuser": is_superuser,
         "tenants": tenants,
@@ -452,11 +385,13 @@ async def _sources_overview(
 @router.get("/")
 async def sources_list(request: Request):
     from .source_catalog import directory
+    from .source_connect import panel_states
 
     context = await _sources_overview(request, group_by_platform=True)
     can_select = all(perms_can(request, "plannertask", action) for action in ("view", "update"))
     with without_vk_renewal():
         context.update(await directory(can_select))
+        context["connector_states"] = await panel_states(request)
     return render(request, "web/sources.html", section="sources", **context)
 
 
@@ -621,8 +556,11 @@ async def source_edit(
     token: str = Form("", alias="_csrf"),
     tenant_id: int | None = Form(default=None),
     dialog_view: str = Form(""),
+    return_to: str = Form(""),
 ):
     back = f"/sources/{source_id}/dialog" if dialog_view else f"/sources/{source_id}"
+    if not dialog_view and return_to:
+        back = source_parent(return_to) or back
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
         return RedirectResponse(back, status_code=302)
@@ -906,7 +844,12 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
 async def source_detail(request: Request, source_id: int):
     """Show source settings, source-level statistics, and linked tasks."""
     return render(
-        request, "web/source_detail.html", section="sources", **(await _source_detail_data(request, source_id))
+        request,
+        "web/source_detail.html",
+        section="sources",
+        source_back=source_parent(request.query_params.get("return_to")) or "/web/sources",
+        source_page=source_parent(request.url.path + ("?" + request.url.query if request.url.query else "")),
+        **(await _source_detail_data(request, source_id)),
     )
 
 
@@ -1081,9 +1024,10 @@ async def source_delete_unprocessed(
     source_id: int,
     token: str = Form("", alias="_csrf"),
     tenant_id: int | None = Form(default=None),
+    return_to: str = Form(""),
 ):
     """Remove raw staged content for one source; analytics remain unchanged."""
-    back = f"/sources/{source_id}"
+    back = (return_to and source_parent(return_to)) or f"/sources/{source_id}"
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
         return RedirectResponse(back, status_code=302)
@@ -1173,8 +1117,9 @@ async def source_delete(
     return_to: str = Form(""),
     confirmation: str = Form(""),
 ):
-    list_back = _safe_source_return(return_to, "/sources")
-    detail_back = _safe_source_return(return_to, f"/sources/{source_id}")
+    parent = source_parent(return_to, after_delete=True)
+    list_back = parent or "/sources"
+    detail_back = parent or f"/sources/{source_id}"
     if not ensure_csrf(request, token):
         add_flash(request, "error", "Сессия истекла, попробуйте ещё раз")
         return RedirectResponse(list_back, status_code=302)

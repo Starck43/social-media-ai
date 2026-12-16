@@ -3,9 +3,8 @@
 Three pages moved affordances around, and each move has a failure mode that
 only shows up in the rendered HTML — not in the handler that serves it:
 
-* **sources** — «Режим» left the table for the detail page, «Доступ» gained a
-  centred cell (the `unconfigured` label is a sentence, and left-aligned under a
-  pill it read as leftover text), and the workspace column is «Пространство».
+* **sources** — the personal access indicator belongs beside the source name.
+  Collection state is independent of access. Mode settings live on the detail page.
 * **scenarios** — the status wears the same pill as every other list, and the
   name is the way into the editor.
 * **tasks** — the name is the way into the editor, delete lives inside that
@@ -83,13 +82,8 @@ async def test_the_sources_list_leaves_the_mode_to_the_detail_page() -> None:
 
 
 @pytest.mark.tenancy
-async def test_the_access_column_is_centred_and_still_carries_its_reason() -> None:
-    """A badge plus the sentence under it has to read as one centred block.
-
-    `unconfigured` is the state that motivated this: there is no button to
-    offer, so the cell is the label *and* the explanation. Left-aligned, the
-    explanation trailed off past the pill above it.
-    """
+async def test_source_access_is_labelled_beside_the_name() -> None:
+    """Expose the meaning of the dot to assistive technology and on hover."""
     from tests.collection.test_web_sources import _drop_source, _make_source
 
     source_id = None
@@ -101,14 +95,11 @@ async def test_the_access_column_is_centred_and_still_carries_its_reason() -> No
             page = await client.get("/sources")
             assert page.status_code == 200
 
-            assert '<th class="px-4 py-3 text-center">Доступ</th>' in page.text
-
-            row = next(r for r in _table_rows(page.text) if "access" in r)
-            cell = re.search(r'<td class="px-4 py-3 text-center">(.*?)</td>', row, re.S)
-            assert cell, "the Доступ cell is no longer centred"
-            # Whatever the state is, it is drawn as the shared pill — or as the
-            # "—" that means "this source needs no personal secret at all".
-            assert "rounded-full" in cell.group(1) or "—" in cell.group(1)
+            assert ">Доступ</th>" not in _list_table(page.text)
+            row = next(r for r in _table_rows(page.text) if f'href="/web/sources/{source_id}"' in r)
+            name_cell = row.split("</td>", 1)[0]
+            assert 'class="source-access-dot ' in name_cell
+            assert re.search(r'aria-label="Доступ: ([^"]+)" title="\1"', name_cell)
         finally:
             await _drop_source(source_id)
             await _drop(user, tenant_id)

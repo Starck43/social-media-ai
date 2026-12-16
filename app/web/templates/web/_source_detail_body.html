@@ -45,7 +45,7 @@
                         {{ icon('info') }}
                         <p>{{ readiness_hint }}</p>
                         {% if can_view_tasks and source.is_active and not mode.is_push and not has_active_schedule %}
-                            <a class="ui-button ui-button-quiet" href="/web/tasks">К задачам {{ icon('arrow-right') }}</a>
+                            <a class="ui-button ui-button-quiet" href="/web/tasks"{% if dialog_view %} target="_blank" rel="noopener"{% endif %}>К задачам {{ icon('arrow-right') }}</a>
                         {% endif %}
                     </div>
                 {% endif %}
@@ -54,7 +54,7 @@
                     {% if analytics_count or pending_count or given_up %}
                     <div class="source-metrics">
                         {% set linked = can_view_analytics and analytics_count %}
-                        {% if linked %}<a href="/web/analytics?source_id={{ source.id }}&amp;days=all">{% else %}<div>{% endif %}
+                        {% if linked %}<a href="/web/analytics?source_id={{ source.id }}&amp;days=all"{% if dialog_view %} target="_blank" rel="noopener"{% endif %}>{% else %}<div>{% endif %}
                             <span class="source-value">{{ analytics_count }}{% if linked %} {{ icon('arrow-right') }}{% endif %}</span>
                             <span>Анализы</span>
                         {% if linked %}</a>{% else %}</div>{% endif %}
@@ -128,7 +128,8 @@
                           hx-target="#source-detail-body" hx-select="#source-detail-body" hx-swap="outerHTML"
                           {% endif %}>
                         <input type="hidden" name="_csrf" value="{{ csrf }}">
-                        {% if dialog_view %}<input type="hidden" name="dialog_view" value="1">{% endif %}
+                        {% if dialog_view %}<input type="hidden" name="dialog_view" value="1">
+                        {% elif source_page|default('') %}<input type="hidden" name="return_to" value="{{ source_page }}">{% endif %}
                         {% if is_superuser %}<input type="hidden" name="tenant_id" value="{{ source.tenant_id }}">{% endif %}
                         <div class="source-settings-header">
                             <h2>{{ icon('sliders') }} Настройки источника</h2>
@@ -192,6 +193,7 @@
                               data-confirm="Будут удалены все сырые записи этого источника. Сохранённые анализы и квитанции анализа останутся без изменений."
                               data-confirm-title="Удалить необработанный контент?" data-confirm-label="Удалить контент">
                             <input type="hidden" name="_csrf" value="{{ csrf }}">
+                            {% if source_page|default('') %}<input type="hidden" name="return_to" value="{{ source_page }}">{% endif %}
                             {% if is_superuser %}<input type="hidden" name="tenant_id" value="{{ source.tenant_id }}">{% endif %}
                             <button type="submit" class="ui-button ui-button-danger-quiet">Удалить необработанный контент</button>
                         </form>
@@ -212,6 +214,7 @@
                                   data-confirm-title="Удалить источник?" data-confirm-label="Удалить навсегда">
                                 <input type="hidden" name="confirmation" value="">
                                 <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                {% if source_back|default('') %}<input type="hidden" name="return_to" value="{{ source_back }}">{% endif %}
                                 {% if is_superuser %}<input type="hidden" name="tenant_id" value="{{ source.tenant_id }}">{% endif %}
                                 <button type="submit" class="ui-button ui-button-danger-quiet">Удалить источник</button>
                             </form>
@@ -264,7 +267,7 @@
                     {% endif %}
                 {% endif %}
                 {% if platform_key == 'telegram' %}
-                    <a class="ui-button ui-button-soft" href="/web/settings/telegram-accounts/workspace/sources/{{ source.id }}">Выбрать мой аккаунт Telegram для источника</a>
+                    <a class="ui-button ui-button-soft" href="/web/settings/telegram-accounts/workspace/sources/{{ source.id }}"{% if dialog_view %} target="_blank" rel="noopener"{% endif %}>Выбрать мой аккаунт Telegram для источника</a>
                 {% endif %}
             </section>
 
@@ -281,7 +284,7 @@
                     {% for task in schedules %}
                         <li>
                             {% set status = 'Активна' if task.effective_active else ('Приостановлена' if task.is_active else 'На паузе') %}
-                            <a href="/web/tasks/legacy/agent/{{ task.id }}" aria-describedby="source-task-{{ task.id }}">
+                            <a href="/web/tasks/legacy/agent/{{ task.id }}" data-unified-task-editor data-unified-task-title="{{ task.name }}" aria-describedby="source-task-{{ task.id }}">
                                 <span class="ui-dot {{ 'ui-positive' if task.effective_active else 'ui-muted' }}" aria-hidden="true"></span>
                                 <span>{{ task.name }}</span>{{ icon('arrow-right') }}
                             </a>

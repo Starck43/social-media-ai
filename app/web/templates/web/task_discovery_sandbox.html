@@ -1,9 +1,9 @@
 {% extends "web/base.html" %}
-{% from "web/_icons.html" import icon %}
-{% block title %}Песочница поиска VK — AI Assistant{% endblock %}
-{% block page_heading %}Песочница поиска ВКонтакте{% endblock %}
+{% from "web/_icons.html" import icon, brand_icon %}
+{% block title %}Песочница поиска — AI Assistant{% endblock %}
+{% block page_heading %}Песочница поиска{% endblock %}
 {% block page_actions %}
-<a class="ui-control" href="/web/tasks/new">{{ icon('plus') }}<span>Новая задача</span></a>
+<a class="ui-control" href="/web/tasks/new" data-unified-task-editor>{{ icon('plus') }}<span>Новая задача</span></a>
 {% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
@@ -12,7 +12,8 @@
 
 {% block content %}
 <section class="task-editor task-editor--panel ui-card" aria-label="Песочница поиска ВКонтакте" data-vk-sandbox>
-    <p class="task-editor-meta">Режим проверки: запросы только читают выдачу ВКонтакте и не создают источники, ленты и собранные публикации.</p>
+    <div class="task-editor-meta flex items-center gap-2">Соцсеть {{ brand_icon('vk', 'ВКонтакте', decorative=true) }} <strong>ВКонтакте</strong></div>
+    <p class="task-editor-meta">Поиск не создаёт источники и ленты и не сохраняет публикации.</p>
 
     <form method="get" action="/web/tasks/discovery/sandbox" data-sandbox-form>
         <input type="hidden" name="run" value="1">
@@ -149,6 +150,7 @@
     </section>
     {% endif %}
 </section>
+{% include "web/_task_editor_dialog.html" %}
 <script>
 (() => {
     const cityInput = document.getElementById("sandbox-city");

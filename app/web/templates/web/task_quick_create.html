@@ -44,21 +44,6 @@
 {% set card_return_href = '/web/tasks/' ~ editing_task.id ~ ('?embedded=1&edit=1#task-editor-summary' if embedded_editor else '?edit=1#task-editor-summary') if editing_task else return_href %}
 {% set task_type = values.get('task_type', 'manual') %}
 {% set has_scenario = ((editing_task.get('has_scenario') if editing_task is mapping else (editing_task.has_scenario | default(false))) if editing_task else false) or ((values.get('scenario_id') | default('', true) | string | trim) != '') %}
-{% if not embedded_editor and not editing_task %}
-<div class="task-drawer-top-bar task-drawer-top-bar--create">
-    <div class="task-hub-pills task-editor-tags">
-        {% for field, options, fallback, label in [
-            ('status', [('todo', 'Ожидает'), ('in_progress', 'В работе')], 'todo', 'Статус'),
-            ('priority', [('low', 'Низкий приоритет'), ('medium', 'Обычный приоритет'), ('high', 'Высокий приоритет'), ('critical', 'Критический приоритет')], 'medium', 'Приоритет'),
-            ('visibility', [('private', 'Личная'), ('shared', 'Для команды'), ('workspace', 'Всем в пространстве')], 'private', 'Кому видно')
-        ] %}
-        <div class="task-hub-pill task-hub-{{ field }} task-hub-{{ field }}--{{ values.get(field, fallback) }}" data-create-pill-field="{{ field }}">
-            {{ work_picker('', 'create-' ~ field ~ '-pill', options, values.get(field, fallback), label, input_attrs={'data-create-pill': field}) }}
-        </div>
-        {% endfor %}
-    </div>
-</div>
-{% endif %}
 <section class="task-editor task-editor--panel task-drawer-shell ui-card" aria-label="{{ 'Редактор задачи' if compose_editor else ('Выполнение задачи' if editing_task else 'Новая задача') }}" data-task-create="progressive">
     {% if not embedded_editor and editing_task and not compose_editor and editing_task.title %}
     <div class="task-editor-top-bar">
@@ -85,7 +70,7 @@
         {% if editing_task %}<input type="hidden" name="expected_version" value="{{ editing_task.version }}">{% endif %}
         {% if plan_preview %}<input type="hidden" name="confirmation" value="{{ plan_preview.confirmation }}">{% endif %}
         <input type="hidden" name="embedded" value="{{ '1' if embedded_editor else '' }}" data-embedded-field>
-        <input type="hidden" name="status" value="{{ values.get('status', 'todo') }}">
+        {% if editing_task %}<input type="hidden" name="status" value="{{ values.get('status', 'todo') }}">{% endif %}
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         {% if origin %}<input type="hidden" name="origin" value="{{ origin }}"><input type="hidden" name="origin_id" value="{{ origin_id }}">{% endif %}
         {% if boundary %}<input type="hidden" name="boundary" value="{{ boundary }}">{% endif %}
@@ -126,7 +111,13 @@
                 </label>
             </div>
 
-            <div class="task-editor-fields">
+            <div class="task-editor-fields{% if not editing_task %} task-editor-fields--creation{% endif %}">
+                {% if not editing_task %}
+                <div class="task-editor-label">
+                    <span>Статус</span>
+                    {{ work_picker('status', 'create-status', [('todo', 'Ожидает'), ('in_progress', 'В работе')], values.get('status', 'todo'), 'Статус') }}
+                </div>
+                {% endif %}
                 <div class="task-editor-label">
                     <span>Приоритет</span>
                     {{ work_picker('priority', 'create-priority', [('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')], values.get('priority', 'medium'), 'Приоритет') }}
@@ -255,4 +246,5 @@
     </section>
 </section>
 {% include "web/_sources_dialog.html" %}
+{% include "web/_task_editor_dialog.html" %}
 {% endblock %}

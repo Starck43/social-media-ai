@@ -27,7 +27,7 @@
         {% endif %}
         {% endif %}
     </div>
-    <details class="settings-connector-drawer settings-connector-drawer--dashed mt-2.5">
+    <details class="settings-connector-drawer settings-connector-drawer--dashed mt-2.5"{% if source_connect|default(false) and row.state == "reauth" %} open{% endif %}>
         <summary class="settings-connector-summary">Изменить или восстановить подключение</summary>
         <form method="post" action="/web/settings/workspace-connections" class="mt-3 space-y-3">
             <input type="hidden" name="_csrf" value="{{ csrf }}">

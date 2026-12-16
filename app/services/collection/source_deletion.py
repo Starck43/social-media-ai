@@ -136,6 +136,41 @@ def _plan_dependencies(tenant_id: int, source_ids: list[int]):
     return query.union(owned)
 
 
+def source_usage_statement(tenant_id: int, source_ids: list[int]):
+    """Count direct readers once across plans, legacy task aliases and owned lanes."""
+    from sqlalchemy import and_, union
+
+    from app.models import Source
+    from app.models.planner.legacy import LegacyTaskId
+    from app.models.scheduling.agent_task import AgentTask, agent_task_sources
+    from app.services.planner.legacy_migration import AGENT_NAMESPACE
+
+    links = agent_task_sources.c
+    explicit = select(links.source_id, links.agent_task_id).where(links.source_id.in_(source_ids))
+    owners = select(Source.id, Source.owner_task_id).where(
+        Source.tenant_id == tenant_id, Source.id.in_(source_ids), Source.owner_task_id.is_not(None)
+    )
+    legacy = explicit.union(owners).subquery()
+    # Unmapped positive legacy IDs live in a separate (negative) key space.
+    readers = (
+        select(legacy.c.source_id, func.coalesce(LegacyTaskId.task_id, -legacy.c.agent_task_id))
+        .join(AgentTask, AgentTask.id == legacy.c.agent_task_id)
+        .outerjoin(
+            LegacyTaskId,
+            and_(
+                LegacyTaskId.tenant_id == tenant_id,
+                LegacyTaskId.legacy_namespace == AGENT_NAMESPACE,
+                LegacyTaskId.legacy_id == AgentTask.id,
+                LegacyTaskId.resolution == "mapped",
+            ),
+        )
+        .where(AgentTask.tenant_id == tenant_id)
+    )
+    plans = _plan_dependencies(tenant_id, source_ids).subquery()
+    combined = union(readers, select(plans.c.source_id, plans.c.task_id)).subquery()
+    return select(combined.c.source_id, func.count()).group_by(combined.c.source_id)
+
+
 async def plan_source_counts(session: AsyncSession, tenant_id: int, source_ids: list[int]) -> dict[int, int]:
     readers = _plan_dependencies(tenant_id, source_ids).subquery()
     return dict((await session.execute(select(readers.c.source_id, func.count()).group_by(readers.c.source_id))).all())

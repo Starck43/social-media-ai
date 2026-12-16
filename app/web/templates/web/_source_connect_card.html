@@ -4,13 +4,17 @@
 {% if not card.plan_allowed %}
     <p role="status" data-plan-gated="{{ card.platform }}">{{ card.unavailable_reason }}</p>
 {% elif card.platform == 'vk' %}
+    {% if service_state == 'saved' %}
+    <p role="status">Личный токен сохранён. Доступ к VK ещё не проверен.</p>
+    {% else %}
     {{ connection_badge(card.status) }}
     <p class="settings-connector-hint">{{ card.status.detail if card.status else card.purpose }}</p>
-    {% if card.status and (card.status.can_connect or card.status.state in ('connected', 'renewable', 'renewal_unverified')) %}
-    <a class="ui-button ui-button-soft" data-connect-external target="_blank" rel="noopener noreferrer"
-       href="/connections/vk/authorize?next=/web/sources%23connect-vk">Войти через VK ID ↗</a>
     {% endif %}
-    {% if card.manual_kinds %}
+    {% if card.status and card.status.can_connect %}
+    <a class="ui-button ui-button-soft" data-vk-connect target="_blank" rel="noopener noreferrer"
+       href="/connections/vk/authorize?next=/web/sources%23connect-vk">{{ 'Войти в VK заново' if service_state == 'renew' else 'Войти через VK ID' }} ↗</a>
+    {% endif %}
+    {% if card.manual_kinds and service_state != 'unavailable' %}
     <details class="settings-connector-drawer" {% if not card.status or not card.status.can_connect %}open{% endif %}>
         <summary class="settings-connector-summary">Подключить личным токеном</summary>
         <form method="post" action="/web/settings/credentials" autocomplete="off">

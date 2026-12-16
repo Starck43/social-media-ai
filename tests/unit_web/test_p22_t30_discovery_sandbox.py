@@ -348,7 +348,9 @@ async def test_sandbox_handoff_populates_canonical_task_new_entry_and_builds_soc
     assert res.status_code == 200
     assert 'action="/web/tasks/new"' in res.text
     assert 'name="task_type" value="social" checked' in res.text
-    assert 'name="platform" value="vk" checked' in res.text
+    # The wizard now allows multiple platforms. Only VK is selected for this handoff.
+    platforms = re.findall(r'name="platforms" value="([^"]+)" checked', res.text)
+    assert platforms == ["vk"]
     assert "дизайн интерьера\nремонт" in res.text
     assert '<option value="all" selected>' in res.text
     assert 'name="city" maxlength="120" value="Киров"' in res.text
@@ -365,7 +367,7 @@ async def test_sandbox_handoff_populates_canonical_task_new_entry_and_builds_soc
     produced = FormData(
         [
             ("task_type", "social"),
-            ("platform", "vk"),
+            ("platforms", platforms[0]),
             ("source_ids", "12"),
             ("usernames", ""),
             ("queries", "дизайн интерьера\nремонт"),

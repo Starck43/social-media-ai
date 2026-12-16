@@ -1,0 +1,96 @@
+"""Catalog presentation, URL state and direct readers. Only synthetic records."""
+
+from types import SimpleNamespace as NS
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+from sqlalchemy import create_engine
+
+from tests.unit_web.test_p22_t48_source_management import ROOT, _connection, _source, _table_context
+from tests.unit_web.test_p22_t103_source_detail import render
+
+__source_only__ = True
+
+
+def catalog():
+    return render(
+        "sources",
+        **_table_context(
+            sources=[_source(7, "Стена"), _source(8, "Канал"), _source(9, "Архив", is_active=False)],
+            source_task_counts={7: 2},
+            source_connections={7: _connection()},
+            stale_sources=NS(ids={7, 8}, never_ids={8}, count=2, active_total=2, never=1, hours=24),
+        ),
+    )
+
+
+def test_access_freshness_and_usage_are_distinct():
+    body = catalog()
+    assert ">Доступ</th>" not in body and "Без привязки" not in body
+    assert 'aria-label="Доступ: Нужен вход"' in body
+    assert body.count("data-source-usage") == 1 and 'title="Связанных задач: 2"' in body
+    assert ">Сбор</th>" in body and "Выключен" in body
+    assert "Без проверки более 24 ч" in body and "Проверок ещё не было" in body
+
+
+def test_panel_and_catalog_restore_filter_query_and_hash():
+    def serve(route):
+        path = urlsplit(route.request.url).path
+        if path == "/web/sources":
+            route.fulfill(content_type="text/html", body=html)
+        elif path.startswith("/static/") and (ROOT / "app" / path[1:]).is_file():
+            route.fulfill(path=ROOT / "app" / path[1:])
+        else:
+            route.abort()
+
+    html = catalog()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.set_default_timeout(3500)
+        page.route("**/*", serve)
+        page.goto("https://app.invalid/web/sources?tenant_id=7#connect")
+        panel = page.locator("[data-sources-connect-panel]")
+        toggle = page.locator("[data-sources-panel-toggle]")
+        for motion in ("no-preference", "reduce"):
+            page.emulate_media(reduced_motion=motion)
+            toggle.click()
+            expect(panel).to_be_hidden()
+            assert panel.evaluate("el => el.inert")
+            toggle.click()
+            expect(panel).to_be_visible()
+            assert not panel.evaluate("el => el.inert")
+        page.locator('[data-source-filter="attention"]').click()
+        page.locator("[data-source-search]").fill("Стена")
+        assert "tenant_id=7" in page.url and page.url.endswith("#connect")
+        page.reload()
+        expect(page.locator("[data-source-search]")).to_have_value("Стена")
+        expect(page.locator('[data-source-filter="attention"]')).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("[data-source-row]:visible")).to_have_count(1)
+        browser.close()
+
+
+def test_count_once_across_owned_legacy_and_plan_links():
+    from app.models import Source
+    from app.services.collection.source_deletion import source_usage_statement
+    from app.services.planner.legacy_migration import AGENT_NAMESPACE
+
+    engine = create_engine("sqlite://", execution_options={"schema_translate_map": {Source.__table__.schema: None}})
+    with engine.begin() as db:
+        run = db.exec_driver_sql
+        run("CREATE TABLE sources(id, tenant_id, owner_task_id, owner_card_id)")
+        run("CREATE TABLE agent_task_sources(source_id, agent_task_id)")
+        run("CREATE TABLE agent_tasks(id, tenant_id)")
+        run("CREATE TABLE legacy_task_ids(tenant_id, legacy_namespace, legacy_id, resolution, task_id)")
+        run("CREATE TABLE task_bindings(source_id, task_id, revision, tenant_id)")
+        for name in ("task_triggers", "task_runs", "task_plan_revisions"):
+            run(f"CREATE TABLE {name}(task_id, revision, tenant_id, status)")
+        run("INSERT INTO sources VALUES(11,7,1,100),(12,7,NULL,NULL)")
+        run("INSERT INTO agent_tasks VALUES(1,7),(2,7),(3,8)")
+        run("INSERT INTO agent_task_sources VALUES(11,1),(11,2),(11,3)")
+        run("INSERT INTO legacy_task_ids VALUES(7,?,1,'mapped',100)", (AGENT_NAMESPACE,))
+        run("INSERT INTO task_bindings VALUES(11,100,1,7),(11,101,1,7),(11,102,1,8),(12,101,1,7)")
+        run("INSERT INTO task_plan_revisions VALUES(101,2,7,NULL)")
+        assert db.execute(source_usage_statement(7, [11, 12])).all() == [(11, 2)]
+        run("INSERT INTO task_triggers VALUES(101,1,7,NULL)")
+        assert sorted(db.execute(source_usage_statement(7, [11, 12])).all()) == [(11, 3), (12, 1)]

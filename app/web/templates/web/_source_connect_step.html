@@ -1,6 +1,32 @@
-<section class="settings-page" data-connector-platform="{{ source_connect }}">
-    {% for f in flashes %}
+{% from "web/_icons.html" import icon %}
+{% from "web/_source_service.html" import indicator %}
+{% set connected = service_state|default('') == 'connected' %}
+{% set management = connected and source_connect != 'vk' and (source_connect != 'telegram' or can_attach|default(false)) %}
+<section class="settings-page" data-connector-platform="{{ source_connect }}" data-service-state="{{ service_state|default('', true) }}">
+    {% for f in flashes if not connected or f.kind != 'success' %}
     <p role="status" class="sources-dialog-flash sources-dialog-flash--{{ f.kind }}">{{ f.text }}</p>
     {% endfor %}
-    {% block content %}{% endblock %}
+    {% if connected %}
+    <div class="source-connect-success" role="status">
+        {{ icon('check') }}
+        <strong>Сервис подключён</strong>
+        <p class="ui-muted">{{ {
+            'vk': card.status.detail if source_connect == 'vk' else '',
+            'telegram': 'Аккаунт подключён к этому пространству. Для сбора выберите его в источнике.',
+            'email': 'Вход по IMAP проверен. Отправка писем выключена.',
+            'onec': 'Доступ к 1С проверен.',
+            'yandex_disk': 'При подключении проверен доступ к выбранной папке.',
+            'mailru_cloud': 'При подключении проверен доступ к выбранной папке.'
+        }.get(source_connect, '') }}</p>
+    </div>
+    {% endif %}
+    {% if service_state|default('') %}<template data-service-indicator>{{ indicator(source_connect, service_state) }}</template>{% endif %}
+    {% if management %}
+        <details>
+            <summary class="settings-connector-summary">{{ 'Добавить аккаунт' if source_connect == 'telegram' else 'Управление подключениями' }}</summary>
+    {% endif %}
+    {% if not connected or management %}
+        {% block content %}{% endblock %}
+    {% endif %}
+    {% if management %}</details>{% endif %}
 </section>

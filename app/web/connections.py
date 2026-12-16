@@ -80,6 +80,11 @@ async def connection_authorize(request: Request, platform: str, next: str = ""):
         add_flash(request, "error", "Нет активного workspace — выберите workspace и повторите")
         return RedirectResponse(back, status_code=302)
     source_launch = platform == "vk" and back.startswith(("/web/sources/", "/sources/"))
+    panel_launch = (
+        platform == "vk"
+        and back == "/web/sources#connect-vk"
+        and getattr(request, "headers", {}).get("X-Source-Reconnect") == "1"
+    )
     if source_launch:
         import re
 
@@ -96,7 +101,7 @@ async def connection_authorize(request: Request, platform: str, next: str = ""):
         if required_caps:
             decision = decide(tenant, required_caps)
             if not decision.allowed:
-                if source_launch:
+                if source_launch or panel_launch:
                     return JSONResponse({"error": "plan_denied"}, status_code=403)
                 missing = ", ".join(item["capability"] for item in decision.denials)
                 plan_label = getattr(tenant, "plan", None) or "текущем"
@@ -114,7 +119,7 @@ async def connection_authorize(request: Request, platform: str, next: str = ""):
         try:
             url = await build_authorize_url(tenant_id, user_id=user_id)
         except (PlatformConfigurationError, RuntimeError):
-            if source_launch:
+            if source_launch or panel_launch:
                 return JSONResponse({"error": "vk_unavailable"}, status_code=503)
             # Exception text may contain sensitive values; never echo it to the browser.
             add_flash(
@@ -124,7 +129,7 @@ async def connection_authorize(request: Request, platform: str, next: str = ""):
                 "VK_APP_ID и общей конфигурации платформы.",
             )
             return RedirectResponse(back, status_code=302)
-        if source_launch:
+        if source_launch or panel_launch:
             from app.integrations.oauth.source_return import remember_vk_reconnect
 
             channel = remember_vk_reconnect(request, url)

@@ -235,7 +235,7 @@ dialog[open].sources-dialog {
 
 .source-catalog { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .source-catalog [hidden] { display: none !important; }
-.source-catalog .sources-table { min-width: 48rem; }
+.source-catalog .sources-table { min-width: 40rem; }
 /* Names and IDs may be long. Platform and type labels must wrap at words
    in both views, not shrink to a single character on narrow screens. */
 .sources-table td:nth-child(2),
@@ -297,13 +297,25 @@ dialog[open].sources-dialog {
 .sources-panel-heading { margin-bottom: .75rem; padding-bottom: .5rem; border-bottom: 1px solid var(--color-border); }
 .sources-panel-toggle { display: none; }
 @media (min-width: 768px) {
-    .sources-page-layout { grid-template-columns: minmax(0, 1fr) minmax(15rem, 18rem); gap: 1.25rem; }
-    .sources-page-layout[data-panel-collapsed="true"] { grid-template-columns: minmax(0, 1fr); }
+    .sources-page-layout {
+        --panel-size: clamp(15rem, 23vw, 18rem);
+        grid-template-columns: minmax(0, 1fr) var(--panel-size);
+        gap: 1.25rem;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+        .sources-page-layout { transition: grid-template-columns 200ms ease, column-gap 200ms ease; }
+    }
+    .sources-page-layout[data-panel-collapsed="true"] { grid-template-columns: minmax(0, 1fr) 0rem; column-gap: 0; }
     .sources-connect-panel {
         display: block;
         min-width: 0;
         position: sticky;
         top: 0;
+        overflow: clip;
+    }
+    .sources-panel-inner {
+        box-sizing: border-box;
+        width: var(--panel-size);
         max-height: calc(100dvh - 2rem);
         overflow-y: auto;
         padding: 1rem;
@@ -446,7 +458,33 @@ html.dark .source-actions-picker .source-actions-menu :is(a, button).source-acti
     line-height: 1.45;
 }
 .source-check-result:empty { display: none; }
-.source-catalog [data-source-usage] { margin-top: .35rem; }
+.source-name-line { display: flex; align-items: center; gap: .5rem; }
+.source-name-line .sources-table-name { min-width: 0; overflow-wrap: anywhere; }
+.source-access-dot {
+    flex: 0 0 .5rem;
+    height: .5rem;
+    border-radius: 50%;
+    background: var(--color-text-secondary);
+}
+.source-access-dot--ok { background: var(--color-success); }
+.source-access-dot--warn { background: var(--color-warning); }
+.source-access-dot--bad { background: var(--color-danger, #dc2626); }
+.source-task-count {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    gap: .25rem;
+    padding: .125rem .45rem;
+    border-radius: 999px;
+    background: var(--color-surface-secondary);
+    color: var(--color-text-secondary);
+    font-size: .75rem;
+    font-variant-numeric: tabular-nums;
+}
+.source-task-count .ui-icon { width: .875rem; height: .875rem; }
+.source-catalog .sources-table td:first-child .sources-table-meta { margin-inline-start: 1rem; }
+.source-catalog .sources-check-late { color: var(--color-text-secondary); font-weight: 500; }
+
 .source-services { display: grid; gap: .2rem; }
 .source-services p { margin: 0 0 .5rem; }
 .ui-shell button.source-connector {
@@ -459,13 +497,45 @@ html.dark .source-actions-picker .source-actions-menu :is(a, button).source-acti
     gap: .75rem;
     border: none;
 }
-.source-services .source-connector svg:first-child {
+.source-services .source-connector > svg:first-child {
     width: 1.4rem;
     height: 1.4rem;
     flex: none;
     color: var(--ui-accent);
 }
-.source-services .source-connector svg:last-child { color: var(--color-text-secondary); width: 1rem; }
+.source-service-state {
+    display: inline-flex;
+    margin-left: auto;
+    color: var(--color-text-secondary);
+}
+.source-service-state svg { width: 1.1rem; height: 1.1rem; }
+.source-service-state[data-service-state="connected"] { color: var(--color-success); }
+.source-service-state:is([data-service-state="renew"], [data-service-state="saved"]) { color: var(--color-warning); }
+.source-connect-success {
+    display: grid;
+    justify-items: center;
+    gap: .7rem;
+    padding: 2rem .5rem;
+    text-align: center;
+}
+.source-connect-success strong { font-size: 1.1rem; }
+.source-connect-success svg {
+    width: 3.6rem;
+    height: 3.6rem;
+    padding: .85rem;
+    border-radius: 50%;
+    background: var(--color-success-bg);
+    color: var(--color-success);
+    stroke-width: 2.4;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .source-connect-success svg { animation: source-confirm .38s ease-out; }
+}
+@keyframes source-confirm {
+    from { transform: scale(.65); opacity: 0; }
+    70% { transform: scale(1.1); }
+    to { transform: scale(1); opacity: 1; }
+}
 .source-sandbox {
     margin-top: 1.5rem;
     padding: 1rem;

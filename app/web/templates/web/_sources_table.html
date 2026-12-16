@@ -1,4 +1,4 @@
-{% from "web/_macros.html" import tenant_field, connection_badge %}
+{% from "web/_macros.html" import tenant_field %}
 {% from "web/_icons.html" import icon %}
 {# Shared by the source catalog and the task wizard. #}
 {% set catalog = catalog|default(false) %}
@@ -19,8 +19,7 @@
             <th scope="col">Название</th>
             <th scope="col">Платформа</th>
             <th scope="col">Тип</th>
-            {% if catalog %}<th class="px-4 py-3 text-center">Доступ</th>{% endif %}
-            <th scope="col">Статус</th>
+            <th scope="col">{{ 'Сбор' if catalog else 'Статус' }}</th>
             {% if show_created %}<th scope="col">Создан</th>{% endif %}
             {% if catalog or (perms and perms.can('source', 'delete')) %}<th scope="col"><span{% if not catalog %} class="sr-only"{% endif %}>Действия</span></th>{% endif %}
         </tr>
@@ -30,16 +29,29 @@
         {% set conn = source_connections.get(source.id) %}
         {% set stale = stale_sources and source.id in stale_sources.ids %}
         {% set attention = stale or (conn and conn.needs_action) %}
-        <tr{% if catalog %} data-source-row="collection{{ ' attention' if attention else '' }}{{ ' disabled' if not source.is_active else '' }}"{% endif %}>
+        <tr{% if catalog %} data-source-id="{{ source.id }}"{% if conn and conn.platform == 'vk' and conn.viewer_owned|default(false) %} data-personal-vk{% endif %}{% if stale %} data-source-stale{% endif %} data-source-row="collection{{ ' attention' if attention else '' }}{{ ' disabled' if not source.is_active else '' }}"{% endif %}>
             <td>
                 {% if catalog %}
-                <a href="/web/sources/{{ source.id }}" class="sources-table-name"
-                   data-source-dialog-url="/web/sources/{{ source.id }}/dialog">{{ source.name }}</a>
+                {% set shared = source.id in service_only_source_ids %}
+                {% set access = 'Общий доступ' if shared else 'Личный токен сохранён, доступ не проверен' if conn and conn.manual_token|default(false) else conn.label if conn else 'Личный доступ не требуется' %}
+                {% set tone = 'neutral' if shared or not conn else 'warn' if conn.manual_token|default(false) else conn.tone %}
+                {% set count = (source_task_counts|default({})).get(source.id, 0) %}
+                <div class="source-name-line">
+                    <span class="source-access-dot source-access-dot--{{ tone }}" role="img"
+                          aria-label="Доступ: {{ access }}" title="{{ access }}"></span>
+                    <a href="/web/sources/{{ source.id }}" class="sources-table-name"
+                       data-source-dialog-url="/web/sources/{{ source.id }}/dialog">{{ source.name }}</a>
+                    {% if count %}
+                    <span data-source-usage class="source-task-count" title="Связанных задач: {{ count }}">
+                        {{ icon('tasks') }}<span class="sr-only">В задачах: </span>{{ count }}
+                    </span>
+                    {% endif %}
+                </div>
                 <span class="sources-table-meta">{{ source.external_id }}</span>
-                {% set linked = source.id in linked_source_ids|default([]) %}
-                <span data-source-usage class="ui-badge {{ 'ui-positive' if linked else 'ui-neutral' }}">
-                    {{ 'В задачах' if linked else 'Изолирован' if source.lane_private|default(false) else 'Без привязки' }}
-                </span>
+                {% if shared %}<span class="sources-table-meta">Общий доступ · часть данных может быть недоступна</span>
+                {% elif conn and conn.needs_action %}
+                <span class="sources-table-meta" data-access-warning>{{ conn.label }}{% if not conn.can_connect %} · {{ conn.detail }}{% endif %}</span>
+                {% endif %}
                 <output class="sources-table-meta source-check-result" aria-live="polite"></output>
                 {% else %}
                 <button type="button" class="sources-table-name"
@@ -50,33 +62,30 @@
                 <span class="sources-table-meta">
                     Поиск задачи
                     {% if lane_task and perms and perms.can('agenttask', 'view') %}
-                    <a href="/web/tasks/legacy/agent/{{ lane_task.id }}">«{{ lane_task.name }}»</a>
+                    <a href="/web/tasks/legacy/agent/{{ lane_task.id }}" data-unified-task-editor data-unified-task-title="{{ lane_task.name }}">«{{ lane_task.name }}»</a>
                     {% endif %}
                 </span>
                 {% endif %}
             </td>
             <td>{{ source.platform.name }}</td>
             <td>{{ source.source_type.display_name }}</td>
-            {% if catalog %}
-            <td class="px-4 py-3 text-center">
-                {% if conn and conn.fix_href and conn.can_connect %}
-                <button class="ui-button ui-button-quiet" type="button" data-dialog-open="source-connect-dialog"
-                        data-source-connect="{{ conn.platform }}">{{ connection_badge(conn) }}</button>
-                {% elif conn %}{{ connection_badge(conn) }}{% else %}—{% endif %}
-                {% if conn and conn.needs_action and not conn.can_connect %}<span class="sources-table-meta">{{ conn.detail }}</span>{% endif %}
-                {% if source.id in service_only_source_ids %}<span class="sources-table-meta">сбор через общий доступ — добавьте личный доступ, чтобы видеть больше</span>{% endif %}
-            </td>
-            {% endif %}
             <td>
-                {% if source.is_active %}
-                <span class="sources-status sources-status--active">активен</span>
-                {% else %}
-                <span class="sources-status">неактивен</span>
-                {% endif %}
                 {% if catalog %}
-                {% if stale %}<span class="sources-status sources-status--attention">{{ "не проверялся" if source.id in stale_sources.never_ids else "устарел" }}</span>{% endif %}
-                {% elif conn and conn.needs_action %}
-                <span class="sources-status sources-status--attention" title="{{ conn.detail }}">{{ conn.label }}</span>
+                    <span>{{ 'Включён' if source.is_active else 'Выключен' }}</span>
+                    {% if source.is_active %}
+                        {% if stale and source.id in stale_sources.never_ids %}
+                        <span class="sources-table-meta sources-check-late">Проверок ещё не было</span>
+                        {% elif stale %}
+                        <span class="sources-table-meta sources-check-late">Без проверки более {{ stale_sources.hours }} ч</span>
+                        {% elif source.last_checked|default(none) %}
+                        <span class="sources-table-meta">Проверен {{ source.last_checked|human_dt(tz=_tz) }}</span>
+                        {% endif %}
+                    {% endif %}
+                {% else %}
+                    <span class="sources-status{{ ' sources-status--active' if source.is_active else '' }}">{{ 'активен' if source.is_active else 'неактивен' }}</span>
+                    {% if conn and conn.needs_action %}
+                    <span class="sources-status sources-status--attention" title="{{ conn.detail }}">{{ conn.label }}</span>
+                    {% endif %}
                 {% endif %}
             </td>
             {% if show_created %}
@@ -118,9 +127,10 @@
                         </form>
                         {% if perms.can('plannertask', 'create') and source.id in selectable|default([]) %}
                         <a role="menuitem" class="source-actions-item"
-                           href="/web/tasks/new?source_id={{ source.id }}"
+                           href="/web/tasks/new?source_id={{ source.id }}{% if request is defined and request.url is defined and request.url.query %}&amp;return_to={{ ('/web/sources?' ~ request.url.query)|urlencode }}{% endif %}"
+                           data-unified-task-editor data-unified-task-title="Новая задача"
                            aria-label="Создать задачу для {{ source.name|e }}">
-                            {{ icon('plus') }}<span>В задачу</span>
+                            {{ icon('plus') }}<span>Создать задачу</span>
                         </a>
                         {% endif %}
                         {% endif %}

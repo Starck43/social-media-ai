@@ -37,7 +37,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 - [P22-T94-F2](docs/tasks/p22-t94-f2.md) Persist immutable Cases comparisons across quote revisions — **IN_PROGRESS** · Astra · `Sentinel_fb63af40aae0819186bc4b35d22b6ffc` · `P2` · `C4`
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **TODO** · unassigned · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
-- [Q-19-F2](docs/tasks/q-19-f2.md) Prevent whole-file disclosure in desktop search replies — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P2` · `C3`
+- [Q-19-F2](docs/tasks/q-19-f2.md) Prevent whole-file disclosure in desktop search replies — **READY** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P2` · `C3`
 
 ## Deferred by explicit owner decision
 

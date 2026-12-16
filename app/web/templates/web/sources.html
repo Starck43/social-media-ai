@@ -10,7 +10,10 @@
 <link rel="stylesheet" href="{{ static_v('css/source-detail.css') }}">
 <link rel="stylesheet" href="{{ static_v('css/task-editor.css') }}">
 <script defer src="{{ static_v('js/sources-dialog.js') }}"></script>
+<link rel="stylesheet" href="{{ static_v('css/settings.css') }}">
+<link rel="stylesheet" href="{{ static_v('css/telegram-accounts.css') }}">
 <script defer src="{{ static_v('js/source-catalog.js') }}"></script>
+<script defer src="{{ static_v('js/source-connect.js') }}"></script>
 <script defer src="{{ static_v('js/task-editor-dialog.js') }}"></script>
 {% endblock %}
 {% block page_actions %}
@@ -42,7 +45,8 @@
         </div>
         {% for banner in connection_banners if banner.can_connect %}
         <p class="text-sm">{{ banner.title }} · {{ banner.label }} ({{ banner.count }})
-            <a class="underline" href="/web/settings?tab=connections#conn-ws-{{ banner.platform }}">Настроить подключение</a>
+            <button type="button" class="ui-button ui-button-soft" data-dialog-open="source-connect-dialog"
+                    data-source-connect="{{ banner.platform }}">Настроить подключение</button>
         </p>
         {% endfor %}
         {% if stale_sources and stale_sources.count %}
@@ -65,19 +69,20 @@
         {% if resources|default([]) %}
         <section data-source-section>
             <h2 class="text-sm font-semibold mb-2">Из подключений</h2>
-            <p class="ui-muted text-sm mb-2">Доступны для выбора в задачах. Чтобы изменить доступ, откройте настройки сервиса.</p>
+            <p class="ui-muted text-sm mb-2">Доступны для выбора в задачах. Нажмите на название, чтобы посмотреть подключение.</p>
             <div class="sources-table-wrap">
             {% for resource in resources %}
-                <a class="source-connector" data-source-row="connected" href="/web/settings?tab=connections#conn-ws-{{ resource.platform }}">
+                <button type="button" class="ui-button ui-button-quiet source-connector" data-source-row="connected"
+                        data-dialog-open="source-connect-dialog" data-source-connect="{{ resource.platform }}">
                     {{ icon('folder') }}
                     <span>{{ resource.title }}<small class="sources-table-meta">{{ resource.kind }}{% if resource.path %} · {{ resource.path }}{% endif %}</small></span>
                     {{ icon('arrow-right') }}
-                </a>
+                </button>
             {% endfor %}
             </div>
         </section>
         {% endif %}
-        {% if limited|default(false) %}<p class="ui-muted text-sm">Показана только часть доступных ресурсов. Проверьте подключения в настройках.</p>{% endif %}
+        {% if limited|default(false) %}<p class="ui-muted text-sm">Показана только часть доступных ресурсов. Проверьте доступ к сервисам.</p>{% endif %}
         <p hidden data-source-empty>Ничего не найдено. Измените запрос или фильтр.</p>
     </div>
     <aside id="sources-connect-panel" class="sources-connect-panel" data-sources-connect-panel aria-labelledby="sources-connect-title">
@@ -89,6 +94,23 @@
         </div>
     </aside>
 </div>
+<dialog id="source-connect-dialog" class="shell-dialog sources-dialog source-connect-dialog" aria-labelledby="source-connect-title">
+    <div class="shell-dialog-heading">
+        <h2 id="source-connect-title">Подключить сервис</h2>
+        <button type="button" class="shell-icon-button" data-dialog-close aria-label="Закрыть подключение">{{ icon('close') }}</button>
+    </div>
+    <div class="sources-dialog-body">
+        <div role="status" class="source-connect-progress" data-connect-progress hidden>
+            <span aria-hidden="true">{{ icon('layers') }}<i></i>{{ icon('chain') }}</span>
+            <span data-connect-message></span>
+        </div>
+        <div data-connect-content tabindex="-1"></div>
+        <div data-connect-return hidden>
+            <p class="ui-muted">Завершите подключение в отдельном окне и обновите статус здесь.</p>
+            <button class="ui-button ui-button-soft" type="button" data-connect-refresh>{{ icon('refresh') }} Обновить статус</button>
+        </div>
+    </div>
+</dialog>
 {% include "web/_sources_dialog.html" %}
 {% include "web/_task_editor_dialog.html" %}
 {% endblock %}

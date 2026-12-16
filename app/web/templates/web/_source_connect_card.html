@@ -1,0 +1,35 @@
+{% extends "web/_source_connect_step.html" %}
+{% from "web/_macros.html" import connection_badge %}
+{% block content %}
+{% if not card.plan_allowed %}
+    <p role="status" data-plan-gated="{{ card.platform }}">{{ card.unavailable_reason }}</p>
+{% elif card.platform == 'vk' %}
+    {{ connection_badge(card.status) }}
+    <p class="settings-connector-hint">{{ card.status.detail if card.status else card.purpose }}</p>
+    {% if card.status and (card.status.can_connect or card.status.state in ('connected', 'renewable', 'renewal_unverified')) %}
+    <a class="ui-button ui-button-soft" data-connect-external target="_blank" rel="noopener noreferrer"
+       href="/connections/vk/authorize?next=/web/sources%23connect-vk">Войти через VK ID ↗</a>
+    {% endif %}
+    {% if card.manual_kinds %}
+    <details class="settings-connector-drawer" {% if not card.status or not card.status.can_connect %}open{% endif %}>
+        <summary class="settings-connector-summary">Подключить личным токеном</summary>
+        <form method="post" action="/web/settings/credentials" autocomplete="off">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="kind" value="vk::{{ card.manual_kinds[0][0] }}">
+            <label for="source-vk-token">Личный токен ВКонтакте</label>
+            <input type="password" id="source-vk-token" class="ui-control" name="secret" required autocomplete="new-password">
+            <p class="text-xs ui-muted">Токен хранится зашифрованным. Сохранение заменит предыдущий ключ.</p>
+            <button class="ui-button ui-button-soft">Сохранить ключ</button>
+        </form>
+    </details>
+    {% endif %}
+{% elif card.platform == 'email' %}
+    {% include "web/_mail_connections.html" %}
+{% elif card.platform == 'yandex_disk' %}
+    {% include "web/_yandex_disk_connections.html" %}
+{% elif card.platform == 'mailru_cloud' %}
+    {% include "web/_mailru_cloud_connections.html" %}
+{% else %}
+    <p role="status">{{ card.title }} пока нельзя подключить в браузере.</p>
+{% endif %}
+{% endblock %}

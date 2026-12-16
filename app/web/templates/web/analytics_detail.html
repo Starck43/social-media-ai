@@ -30,6 +30,16 @@
     } | tojson }}</script>
 </div>
 <nav aria-label="Навигация анализа" class="mb-4 flex flex-wrap items-center gap-4 text-sm">
+    {% if handoff_available and user and tenant and perms and perms.can('aianalytics', 'view') and request.query_params.get('embedded') != '1' %}
+    {% if perms.can('plannertask', 'create') %}
+    <a class="ui-button ui-button-soft" href="/web/tasks/new?origin=analytics&amp;origin_id={{ analysis.id }}&amp;boundary=cloud">Создать задачу</a>
+    {% endif %}
+    {% if perms.can_open_chat %}
+    <button type="button" class="ui-button" data-ask-agent-trigger data-context-type="analytics"
+            data-context-id="{{ analysis.id }}" data-context-title="{{ display.display_title | e }}"
+            data-boundary="cloud" aria-haspopup="dialog" aria-controls="chat-dock-drawer">Обсудить в чате</button>
+    {% endif %}
+    {% endif %}
     <a href="{{ back_url }}" class="text-cyan-700 hover:underline dark:text-cyan-400">← {{ back_label }}</a>
     {% if chain_url %}<a href="{{ chain_url }}" class="text-cyan-700 hover:underline dark:text-cyan-400">Цепочка · {{ chain|length }} анализ(ов)</a>{% endif %}
 </nav>

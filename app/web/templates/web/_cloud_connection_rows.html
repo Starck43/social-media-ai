@@ -4,7 +4,7 @@
 <article class="settings-connector-subcard mt-3"{% if yandex %} data-yandex-connection="{{ row.id }}"{% endif %}>
     <h3 class="text-xs font-semibold">{{ row.label }}</h3>
     <p class="mt-1.5 text-xs" role="status">{% if not row.is_active %}Отключено{% elif row.state|default("") == "verified" %}Доступ к папке проверен при подключении{% else %}Сохранено · доступ не проверен{% endif %}</p>
-    {% if row.is_active %}
+    {% if row.is_active and not source_connect|default(false) %}
     <div class="settings-connector-actions mt-2.5">
         <form method="post" action="/web/settings/{{ route }}/{{ row.id }}/browse">
             <input type="hidden" name="_csrf" value="{{ yandex_browse_csrf|default('') }}">

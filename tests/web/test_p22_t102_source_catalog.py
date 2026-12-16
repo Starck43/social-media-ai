@@ -5,7 +5,7 @@ import os
 from urllib.parse import urlsplit
 
 import pytest
-from playwright.async_api import async_playwright
+from playwright.async_api import async_playwright, expect
 
 from app.core.config import settings
 from app.core.permissions import service_permission_scope
@@ -111,6 +111,9 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
     calls = []
     release = asyncio.Event()
     sandbox_release = asyncio.Event()
+    connect_release = asyncio.Event()
+    check_diagnostic = "diagnostic" * 40
+    mail_redirects = []
 
     async def transport(self, method, params, **kwargs):
         calls.append(method)
@@ -118,6 +121,7 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
         return {"response": {"groups": [{"id": 4711}]}}
 
     monkeypatch.setattr(BaseClient, "_make_request", transport)
+    monkeypatch.setattr(settings, "VK_APP_ID", "synthetic-app-id")
 
     # Serve local assets and authenticated requests with no external network.
 
@@ -128,21 +132,40 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             return
         if parts.path == "/web/tasks/discovery/sandbox":
             await asyncio.wait_for(sandbox_release.wait(), 5)
-        if route.request.method == "POST" and parts.path == f"/web/sources/{source.id}/check":
+        headers = {}
+        response_headers = {}
+        if connect_header := route.request.headers.get("x-source-connect"):
+            headers["X-Source-Connect"] = connect_header
+            await asyncio.wait_for(connect_release.wait(), 5)
+        check = parts.path == f"/web/sources/{source.id}/check"
+        save_mail = parts.path == "/web/settings/workspace-connections" and connect_header == "email"
+        if route.request.method == "POST" and (check or save_mail):
+            headers["content-type"] = route.request.headers["content-type"]
             response = await client.post(
                 route.request.url,
                 content=route.request.post_data_buffer,
-                headers={"content-type": route.request.headers["content-type"]},
+                headers=headers,
+                follow_redirects=False,
             )
+            body = response.content
+            if check:
+                # Keep the real message while stressing the row with a long unbroken result.
+                body += b" " + check_diagnostic.encode()
+            if save_mail:
+                mail_redirects.append(response.status_code)
+                if location := response.headers.get("location"):
+                    response_headers["location"] = location
         elif route.request.method == "GET":
-            response = await client.get(route.request.url)
+            response = await client.get(route.request.url, headers=headers)
+            body = response.content
         else:
             await route.abort()
             return
         await route.fulfill(
             status=response.status_code,
+            headers=response_headers,
             content_type=response.headers.get("content-type", "text/plain"),
-            body=response.content,
+            body=body,
         )
 
     async with async_playwright() as pw:
@@ -151,15 +174,94 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             page = await browser.new_page(viewport={"width": 1280, "height": 800})
             page.set_default_timeout(5000)
             await page.route("**/*", serve)
-            await page.goto("http://testserver/web/sources#connect")
+            catalog_url = "http://testserver/web/sources#connect"
+            await page.goto(catalog_url)
             sidebar = page.locator("[data-sources-connect-panel]")
+            dialog = page.locator("#source-connect-dialog")
+            content = page.locator("#source-connect-dialog[open] [data-connect-content]")
+            context = page.locator("#context-panel")
+            context_trigger = page.locator('[data-dialog-open="context-panel"]')
+            vk = content.locator('[data-connector-platform="vk"]')
+
+            async def open_vk(panel, *, check_loading=False):
+                launcher = panel.locator('[data-source-connect="vk"]')
+                await launcher.press("Enter")
+                await expect(dialog.get_by_role("heading", name="ВКонтакте", exact=True)).to_be_visible()
+                if check_loading:
+                    progress = dialog.locator("[data-connect-progress]")
+                    await expect(progress).to_be_visible()
+                    assert await dialog.evaluate("""el => el.getAnimations({subtree: true})
+                        .every(animation => Number(animation.effect.getComputedTiming().duration) <= 50)""")
+                    connect_release.set()
+                    await expect(progress).to_be_hidden()
+                await expect(vk.locator('a[href^="/connections/vk/authorize?"]')).to_be_visible()
+                await expect(vk.locator('form[action="/web/settings/credentials"]')).to_have_count(1)
+                assert await dialog.evaluate("el => el.contains(document.activeElement)")
+                await page.keyboard.press("Tab")
+                assert await dialog.evaluate("el => el.contains(document.activeElement)")
+                await expect(page).to_have_url(catalog_url)
+                await page.keyboard.press("Escape")
+                await expect(dialog).to_be_hidden()
+                await expect(launcher).to_be_focused()
+
             await sidebar.wait_for(state="visible")
-            assert await page.locator("#context-panel").evaluate("el => el.open") is False
+            assert await context.evaluate("el => el.open") is False
             assert await page.locator("[data-chat-handoff]").count() == 0
-            assert await sidebar.locator('a[href$="#conn-ws-vk"]').count() == 1
-            await sidebar.locator('a[href="/web/tasks/discovery/sandbox"]').click()
+            await page.emulate_media(reduced_motion="reduce")
+            await open_vk(sidebar, check_loading=True)
+            await page.emulate_media(reduced_motion="no-preference")
+
+            email_launcher = sidebar.locator('[data-source-connect="email"]')
+            await email_launcher.click()
+            email = content.locator('[data-connector-platform="email"]')
+            await expect(dialog.get_by_role("heading", name="Почта IMAP/SMTP", exact=True)).to_be_visible()
+            mailru = email.locator('[data-provider="mailru_mail"]')
+            await mailru.locator("summary").click()
+            mail_form = mailru.locator('form[action="/web/settings/workspace-connections"]')
+            await expect(mail_form.locator('input[type="password"]')).to_be_visible()
+            await expect(mail_form.locator('input[name="_csrf"]')).not_to_have_value("")
+            await expect(mail_form.locator('input[name="provider_id"]')).to_have_value("mailru_mail")
+            await mail_form.locator('input[name="account_login"]').fill("invalid@example.invalid")
+            await mail_form.locator('input[name="app_password"]').fill("   ")
+            await mail_form.get_by_role("button", name="Сохранить подключение").click()
+            await expect(email.get_by_text("Проверьте поля формы.", exact=False)).to_be_visible()
+            await expect(email.locator("[data-workspace-connection]")).to_have_count(0)
+            assert mail_redirects == [303]
+            await mailru.locator("summary").click()
+            await mail_form.locator('input[name="account_login"]').fill("valid@example.invalid")
+            await mail_form.locator('input[name="app_password"]').fill("synthetic-test-only")
+            await mail_form.get_by_role("button", name="Сохранить подключение").click()
+            await expect(email.locator("[data-workspace-connection]")).to_contain_text("valid@example.invalid")
+            await expect(email.locator(".sources-dialog-flash--success")).to_contain_text("Доступ ещё не проверен")
+            assert mail_redirects == [303, 303]
+            assert "synthetic-test-only" not in await content.inner_html()
+            await expect(page).to_have_url(catalog_url)
+            await page.keyboard.press("Escape")
+            await expect(dialog).to_be_hidden()
+            await expect(email_launcher).to_be_focused()
+
+            service_forms = (
+                ("telegram", "/web/settings/telegram-accounts/workspace/login", "phone"),
+                ("onec", "/web/settings/onec/connect", "base_url"),
+                ("yandex_disk", "/web/settings/yandex-connections", "oauth_token"),
+                ("mailru_cloud", "/web/settings/mailru-cloud-connections/start?from_sources=1", "account"),
+            )
+            for platform, action, field in service_forms:
+                await sidebar.locator(f'[data-source-connect="{platform}"]').click()
+                step = content.locator(f'[data-connector-platform="{platform}"]')
+                form = step.locator(f'form[action="{action}"]')
+                await expect(form.locator(f'input[name="{field}"]')).to_be_visible()
+                await expect(form.locator('input[name="_csrf"]')).not_to_have_value("")
+                await expect(page).to_have_url(catalog_url)
+                await page.keyboard.press("Escape")
+                await expect(dialog).to_be_hidden()
+
+            sandbox = sidebar.locator("[data-source-sandbox]")
+            await expect(sandbox.locator("[data-source-connect]")).to_have_count(0)
+            await sandbox.locator("[data-unified-task-editor]").click()
             sandbox_dialog = page.locator("[data-unified-editor-dialog]")
             await sandbox_dialog.wait_for(state="visible")
+            await expect(dialog).to_be_hidden()
             sandbox_loader = sandbox_dialog.locator("[data-dialog-loader]")
             await sandbox_loader.wait_for(state="visible")
             sandbox_geometry = await sandbox_dialog.evaluate("""el => {
@@ -250,14 +352,20 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
             await page.set_viewport_size({"width": 390, "height": 844})
             await page.reload()
             await page.locator("#context-panel[open]").wait_for()
-            assert await page.locator('#context-panel a[href$="#conn-ws-vk"]').count() == 1
-            await page.keyboard.press("Escape")
             for width, height in ((390, 844), (1440, 900)):
                 await page.set_viewport_size({"width": width, "height": height})
-                for theme in ("light", "dark"):
-                    await page.evaluate(
-                        "theme=>document.documentElement.classList.toggle('dark',theme==='dark')", theme
-                    )
+                for theme, motion in (("light", "no-preference"), ("dark", "reduce")):
+                    await page.emulate_media(reduced_motion=motion)
+                    await page.evaluate("theme => window.AppTheme.setMode(theme)", theme)
+                    if width == 390:
+                        if not await context.is_visible():
+                            await context_trigger.press("Enter")
+                        await open_vk(context)
+                        await page.keyboard.press("Escape")
+                        await expect(context).to_be_hidden()
+                        await expect(context_trigger).to_be_focused()
+                    else:
+                        await open_vk(sidebar)
                     await page.locator("[data-source-search]").fill("no-match-102")
                     assert await page.locator("[data-source-empty]").is_visible()
                     await page.locator("[data-source-search]").fill(source.name[:10])
@@ -271,20 +379,29 @@ async def test_authenticated_catalog_in_chromium(catalog_owner, monkeypatch):
                     await page.locator('[data-source-filter="disabled"]').click()
                     assert await page.locator("[data-source-empty]").is_visible()
                     await page.locator('[data-source-filter="all"]').click()
-            await page.locator("[data-source-actions-menu] [data-popover-trigger]").first.click()
-            button = page.locator("[data-source-check] button")
+            row = page.locator('[data-source-row~="collection"]')
+            usage = row.locator("[data-source-usage]")
+            await expect(usage).to_be_visible()
+            actions = row.locator("[data-source-actions-menu]")
+            await expect(actions.locator("[data-source-usage]")).to_have_count(0)
+            cells = row.locator("td")
+            cell_widths = "cells => cells.map(cell => cell.getBoundingClientRect().width)"
+            widths_before = await cells.evaluate_all(cell_widths)
+            await actions.locator("[data-popover-trigger]").click()
+            button = row.locator("[data-source-check] button")
             await button.click()
             assert await button.is_disabled()
             await button.evaluate("button => button.form.requestSubmit()")
             release.set()
-            await page.locator("output").filter(has_text="Страница найдена").wait_for()
+            output = row.locator("output").filter(has_text="Страница найдена")
+            await expect(output).to_be_visible()
+            await expect(output).to_contain_text(check_diagnostic)
+            assert await cells.evaluate_all(cell_widths) == widths_before
             assert await button.is_enabled()
             assert calls == ["groups.getById"]
             await page.locator("[data-source-dialog-url]").first.click()
             await page.locator("#source-detail-dialog[open] #source-detail-body").wait_for()
             await page.keyboard.press("Escape")
-            await page.locator('[data-sources-connect-panel] a[href$="#conn-ws-vk"]').click()
-            await page.locator('#conn-ws-vk [data-connector-toggle][aria-expanded="true"]').wait_for()
         finally:
             await browser.close()
 

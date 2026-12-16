@@ -353,6 +353,7 @@ def build_context_cards(scoped_context: dict | None) -> list[dict]:
         "communication": scoped_context.get("href") or "/communications",
         "contact": scoped_context.get("href") or f"/contacts/{scoped_context.get('id', ctx_id)}",
         "case": "/cases",
+        "analytics": f"/web/analytics/{ctx_id}",
         "followup": followup_evidence_url(boundary, ctx_id),
         "knowledge": "/knowledge",
         "task": scoped_context.get("href") or agent_task_url(scoped_context.get("id")),

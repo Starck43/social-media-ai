@@ -14,7 +14,10 @@
 {% for sub in subscriptions %}
 <article class="ui-card" id="subscription-{{ sub.id }}">
     <h2 class="font-semibold"><a class="underline" href="/web/tasks/{{ sub.task_id }}">{{ sub.title }}</a></h2>
-    <p class="mt-2 text-sm">{{ {'paused': 'Выключена', 'staged': 'Автоотправка не запущена', 'off': 'Автоотправка выключена', 'active': 'Активна'}.get(sub.status, 'Расписание недоступно') }}{% if sub.status == 'active' and sub.schedule %} · {{ sub.schedule }} ({{ sub.schedule_timezone|default('часовой пояс пространства') }}){% endif %}</p>
+    <p class="mt-2 text-sm">
+        {{ {'paused': 'Выключена', 'staged': 'Автоотправка не запущена', 'off': 'Автоотправка выключена', 'active': 'Активна'}.get(sub.status, 'Расписание недоступно') }}
+        {% if sub.status in ('active', 'paused', 'off') and sub.schedule %} · {% if sub.status != 'active' %}Настроено: {% endif %}{{ sub.schedule }} ({{ sub.schedule_timezone|default('часовой пояс пространства') }}){% endif %}
+    </p>
     <dl class="mt-2 text-sm space-y-1" aria-label="Статус доставки">
         <div><dt class="inline">Следующая отправка:</dt> <dd class="inline" data-digest-next>{% if sub.next_run %}{{ sub.next_run|human_dt(tz=_tz) }}{% elif sub.status != 'unavailable' %}не запланирована{% else %}недоступно{% endif %}</dd></div>
         {% if sub.saved_run %}<div><dt class="inline">Сохранённый срок, без автоотправки:</dt> <dd class="inline">{{ sub.saved_run|human_dt(tz=_tz) }}</dd></div>{% endif %}

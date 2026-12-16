@@ -246,3 +246,23 @@ def test_rendered_status_does_not_promise_live_native_or_external_send():
     assert "автоотправка не запущена" in page.select_one("[data-brief-next]").get_text()
     assert "Во входящих" in page.select_one("[data-brief-outcome]").get_text()
     assert not _render("social_brief", brief=brief).select("[data-brief-outcome]")
+
+
+def test_paused_configured_period_does_not_promise_next_dispatch():
+    row = dict(
+        id=13,
+        task_id=9,
+        title="Paused task",
+        status="paused",
+        active=False,
+        period="month",
+        schedule="1-го числа в 09:00",
+        schedule_timezone="Europe/Kirov",
+        targets=[],
+    )
+    page = _render("digests", subscriptions=[row], can_view=True, can_create=True)
+    card = page.select_one("#subscription-13")
+    assert "Выключена" in card.get_text()
+    assert "Настроено: 1-го числа в 09:00" in card.get_text()
+    assert "не запланирована" == card.select_one("[data-digest-next]").get_text()
+    assert "Нет подтверждённых данных" == card.select_one("[data-digest-outcome]").get_text()

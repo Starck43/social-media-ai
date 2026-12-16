@@ -37,7 +37,7 @@ def test_pinned_request_uses_validated_ip_but_original_http_host_and_tls_name():
     assert request.url.path == "/a"
     assert request.url.query == b"q=1"
     assert request.headers["host"] == "research.example"
-    assert request.extensions["sni_hostname"] == b"research.example"
+    assert request.extensions["sni_hostname"] == "research.example"
 
 
 def test_pinned_request_retains_ipv6_and_effective_https_port():
@@ -95,7 +95,7 @@ async def test_default_http_transport_sends_request_with_tls_validation_enabled(
     assert options["trust_env"] is False
     assert request.url.host == "93.184.216.34"
     assert request.headers["host"] == "research.example"
-    assert request.extensions["sni_hostname"] == b"research.example"
+    assert request.extensions["sni_hostname"] == "research.example"
     assert response.body == b"ok"
 
 

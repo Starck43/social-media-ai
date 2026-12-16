@@ -24,7 +24,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
-- [P22-T118](docs/tasks/p22-t118.md) Notification preference version constraint — **READY** · Codex · `fix/p22-t118-preference-version` · [dialogue](codex://threads/01a27dff-8382-7762-a23a-99e095e897af) · `P1` · `C2`
 - [P22-T98-F7](docs/tasks/p22-t98-f7.md) Native manual digest delivery and receipt retention after T98 — **TODO** · unassigned · `Sentinel_40cedf5bf6b88191b565a653048d3fbb` · `P1` · `C5`
 
 
@@ -60,7 +59,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Maintenance and coverage
 
-* [P22-T117](docs/audit/p22/p22-t117.md) — deployment needs schema 0182 after the public hold. Wire quota alerts when a producer is available.
+* [P22-T117](docs/audit/p22/p22-t117.md) — Wire quota alerts when a producer is available.
 
 * [P22-T109](docs/audit/p22/p22-t109.md) — verify live OAuth and usage only on authorized accounts before rollout.
 * [P22-T86](docs/audit/p22/p22-t86.md) — reconcile two operation manifest failures at next T07 parity change.

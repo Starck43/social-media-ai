@@ -15,6 +15,7 @@ from ..base import Base, TimestampMixin
 class NotificationPreference(Base, TimestampMixin):
     __tablename__ = "notification_preferences"
     __table_args__ = (
+        CheckConstraint("version IN (1, 2)", name="ck_notification_preferences_version"),
         CheckConstraint("\"start\" ~ '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$'", name="ck_notification_preferences_start"),
         CheckConstraint("\"end\" ~ '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$'", name="ck_notification_preferences_end"),
         CheckConstraint('NOT quiet OR "start" <> "end"', name="ck_notification_preferences_quiet_interval"),

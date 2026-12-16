@@ -17,7 +17,7 @@ from app.models.managers.job_manager import JobManager
 from app.models.notifications.morning_brief import MorningBriefWriter
 from app.services.social import brief_writer
 from app.services.social.brief_history import _message_token, delivered_window
-from app.services.social.brief_schedule import configure_schedule
+from app.services.social.brief_schedule import configure_schedule, publish_dispatch, schedule_for_task
 from app.services.social.native_brief_intent import NATIVE_EVENT
 from app.services.social.native_morning_brief import admit_due, save_settings
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
@@ -107,7 +107,12 @@ async def test_contended_native_slot_then_confirmed_reverse_preserves_both_recei
     with owner_scope(world):
         alias = await _configure(tenant, user, BEFORE - timedelta(days=1))
         old = await _legacy_tick(alias.id, prior_due, LATE - timedelta(days=1))
-        old_id = await _execute(old["job"].id, now=LATE - timedelta(days=1))
+        acquired = await JobManager.claim_job(old["job"].id, now=LATE - timedelta(days=1))
+        assert acquired is not None and acquired.agent_task_id == alias.id
+        prior_claim = JobClaim.capture(acquired)
+        original_delivery = await _execute_claimed(acquired)
+        assert original_delivery["result"]["status"] == "queued"
+        old_id = original_delivery["result"]["notification_id"]
         old_history = await _opened(
             tenant, user, old_id, expected_origin=("social_morning_brief", alias.id), due=prior_due
         )
@@ -151,6 +156,29 @@ async def test_contended_native_slot_then_confirmed_reverse_preserves_both_recei
         assert await admit_due(sid, NEXT, now=NEXT) is None
         successor = await _legacy_tick(alias.id, NEXT, NEXT)
         assert successor is not None and successor["job"].agent_task_id == alias.id
+        # A previously acquired old writer reaches the normal final publication
+        # boundary late with its own unchanged original signed window.
+        stale = bind(ProgressSession(prior_claim))
+        try:
+            with pytest.raises(PermissionError, match="stale_generation"):
+                await publish_dispatch(
+                    schedule_for_task(alias),
+                    task_id=alias.id,
+                    task_config_token=alias.payload["signed_config"],
+                    scheduled_for=prior_due,
+                )
+        finally:
+            unbind(stale)
+        async with async_session_maker() as db:
+            events = list(
+                await db.scalars(
+                    select(Notification.id).where(
+                        Notification.tenant_id == tenant,
+                        Notification.related_entity_type.in_(("social_morning_brief", NATIVE_EVENT)),
+                    )
+                )
+            )
+            assert set(events) == {old_id, native_id}
         successor_id = await _execute(successor["job"].id, now=NEXT)
         await _opened(tenant, user, successor_id, expected_origin=("social_morning_brief", alias.id), due=NEXT)
         assert (

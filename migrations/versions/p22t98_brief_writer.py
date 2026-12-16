@@ -49,6 +49,8 @@ def upgrade():
         sa.text(
             f"""
         CREATE FUNCTION {s}.{GUARD}() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+        DECLARE
+          expected_generation integer;
         BEGIN
           IF TG_OP = 'DELETE' THEN
             IF EXISTS (SELECT 1 FROM {s}.tenants WHERE id = OLD.tenant_id) THEN
@@ -56,17 +58,22 @@ def upgrade():
             END IF;
             RETURN OLD;
           END IF;
+          expected_generation := OLD.generation;
+          IF NEW.writer IS DISTINCT FROM OLD.writer THEN
+            expected_generation := expected_generation + 1;
+          END IF;
           IF ROW(NEW.tenant_id, NEW.user_id, NEW.alias_id, NEW.settings_id, NEW.settings_revision,
                  NEW.definition_hash, NEW.original_due_at, NEW.legacy_predecessor_job_id)
               IS DISTINCT FROM
              ROW(OLD.tenant_id, OLD.user_id, OLD.alias_id, OLD.settings_id, OLD.settings_revision,
                  OLD.definition_hash, OLD.original_due_at, OLD.legacy_predecessor_job_id)
-             OR NEW.generation <> OLD.generation + CASE WHEN NEW.writer = OLD.writer THEN 0 ELSE 1 END
+             OR NEW.generation <> expected_generation
              OR (OLD.writer = 'hold' AND NEW.writer <> 'hold') THEN
             RAISE EXCEPTION 'Brief writer identity or generation changed incorrectly';
           END IF;
           RETURN NEW;
-        END $$"""
+        END;
+        $$"""
         )
     )
     op.execute(
@@ -81,7 +88,8 @@ def upgrade():
         CREATE FUNCTION {s}.{GUARD}_truncate() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
         BEGIN
           RAISE EXCEPTION 'Brief writer custody tombstones must not be truncated';
-        END $$"""
+        END;
+        $$"""
         )
     )
     op.execute(

@@ -25,7 +25,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import JSON, Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped
 
 from ...core.config import settings
@@ -42,7 +42,11 @@ class UserCredential(Base, TimestampMixin):
     """A personal platform credential (L2 user token / session) owned by a user."""
 
     __tablename__ = "user_credentials"
+    # DDL-only invalidation marker. Do not select, accept or serialize it as an
+    # ordinary vault field (including admin forms). Never an OAuth attestation.
+    __mapper_args__ = {"exclude_properties": {"vk_search_generation"}}
     __table_args__ = (
+        Column("vk_search_generation", Uuid, nullable=True),
         Index("ix_user_credentials_user_id", "user_id"),
         Index("ix_user_credentials_user_platform", "user_id", "platform"),
         CheckConstraint(

@@ -146,6 +146,7 @@ async def test_open_real_inbox_and_issued_url_after_schedule_edit_and_deletion(d
         ):
             assert (await client.get(link)).status_code == 403
         assert (await client.get("/digests/morning?brief_token=invalid")).status_code == 403
+        assert (await client.get("/digests/morning?brief_id=2147483648")).status_code == 403
 
     async with async_session_maker() as session:
         assert await session.get(AgentTask, task.id) is None

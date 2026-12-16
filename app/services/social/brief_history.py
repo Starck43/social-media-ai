@@ -86,7 +86,7 @@ async def delivered_window(tenant_id, user_id, *, notification_id=None, token=No
     require_actor(tenant_id, user_id)
     if (notification_id is None) == (token is None):
         raise PermissionError("brief_history_unavailable")
-    if notification_id is not None and (type(notification_id) is not int or notification_id <= 0):
+    if notification_id is not None and (type(notification_id) is not int or not 0 < notification_id <= 2_147_483_647):
         raise PermissionError("brief_history_unavailable")
 
     requested = _decode(token, tenant_id=tenant_id, user_id=user_id) if token is not None else None

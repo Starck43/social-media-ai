@@ -158,3 +158,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 113. [P22-T113](../audit/p22/p22-t113.md) — DONE 2026-12-16. Admin confirmation pins the reviewed plan and reuses its run key at `415d667f`, integrated `ab690506`.
 115. [P22-T115](../audit/p22/p22-t115.md) — DONE 2026-12-16. Source sidebar task links and readiness at `24c91a49`, integrated `5e533b02`.
 116. [P22-T116](../audit/p22/p22-t116.md) — DONE 2026-12-16. Chat status and uniform icon actions at `fb5f5150`.
+117. [P22-T117](../audit/p22/p22-t117.md) — DONE 2026-12-16. Personal notifications, category preferences and scoped acknowledgement at `e6c8b6b6`, integrated `fe4c5adb`.

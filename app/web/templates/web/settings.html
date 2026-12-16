@@ -49,6 +49,20 @@
                     <p class="mt-3 text-sm ui-muted">Тема меняется внизу бокового меню. Профиль здесь доступен только для чтения.</p>
                 </section>
                 {% include 'web/_account_tariff.html' %}
+                <section class="mt-6 ui-card" aria-labelledby="account-telegram-auth">
+                    <div class="flex flex-wrap items-start justify-between gap-3">
+                        <div class="min-w-0 flex-1">
+                            <h3 id="account-telegram-auth" class="text-sm font-semibold">Личные авторизации Telegram</h3>
+                            <p class="mt-1 text-sm ui-muted">Управление локальными MTProto-авторизациями вашего аккаунта и их доступом в пространствах.</p>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <a href="/web/settings/telegram-accounts" class="ui-button ui-button-soft">Личные авторизации</a>
+                            {% if tenant is defined and tenant %}
+                            <a href="/web/settings/telegram-accounts/workspace" class="ui-button">Доступ в пространстве</a>
+                            {% endif %}
+                        </div>
+                    </div>
+                </section>
                 {% if maintenance_controls|default(false) %}{% include 'web/_maintenance_consent.html' %}{% endif %}
                 <section class="mt-6 ui-card" aria-labelledby="account-notifications"><h2 id="account-notifications" class="mb-3 text-sm font-semibold">Показ уведомлений</h2>{% include 'web/_notification_preferences.html' %}</section>
             {% elif tab == 'workspace' and not settings_manage %}
@@ -417,8 +431,8 @@
                                     {% elif card.platform == 'telegram' %}
                                         <div class="settings-connector-quickbar mt-4">
                                             <div class="settings-connector-actions">
-                                                <a href="/web/settings/telegram-accounts" class="settings-connector-btn settings-connector-btn--primary">Авторизации и вход</a>
-                                                <a href="/web/settings/telegram-accounts/workspace" class="ui-control settings-connector-btn">Права пространства</a>
+                                                <a href="/web/settings/telegram-accounts" class="settings-connector-btn settings-connector-btn--primary">Личные авторизации</a>
+                                                <a href="/web/settings/telegram-accounts/workspace" class="ui-control settings-connector-btn">Доступ в пространстве</a>
                                             </div>
                                         </div>
                                     {% elif card.is_oauth and card.status and card.status.state in ('missing', 'reauth') and card.status.can_connect %}

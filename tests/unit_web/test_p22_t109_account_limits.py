@@ -34,7 +34,8 @@ def test_menu_keeps_scope_and_actions_while_collapsing_switches(mode, menu_id):
     assert "data-account-summary" in html and "foreign-plan" not in html
     assert ('href="/admin/"' in html) == (mode == "operator")
     assert ("data-invite-open" in html) == (mode == "owner-team")
-    assert 'action="/web/logout"' in html and 'href="/web/settings/telegram-accounts"' in html
+    assert 'action="/web/logout"' in html and "Настройки аккаунта" in html
+    assert 'href="/web/settings/telegram-accounts"' not in html
     switcher = html.split('<details class="shell-workspace-switcher"', 1)[1].split("</details>", 1)[0]
     assert "open" not in switcher.split(">", 1)[0]
     assert 'action="/workspaces/new"' in switcher

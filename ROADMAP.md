@@ -25,7 +25,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
-- [Q-24](docs/tasks/q-24.md) Sources panel for active collection sources — **IN_PROGRESS** · Codex · `codex resume 01a27fd0-4523-7e21-9707-7323a94da95a` · `P1` · `C2`
+- [Q-24](docs/tasks/q-24.md) Sources panel for active collection sources — **READY** · Codex · `codex resume 01a27fd0-4523-7e21-9707-7323a94da95a` · `P1` · `C2`
 
 - [P22-T98-F7](docs/tasks/p22-t98-f7.md) Native manual digest delivery and receipt retention after T98 — **TODO** · unassigned · `Sentinel_40cedf5bf6b88191b565a653048d3fbb` · `P1` · `C5`
 

@@ -608,8 +608,6 @@
                     {% if edit_platforms_raw is string %}{% set edit_platforms = [edit_platforms_raw] %}{% else %}{% set edit_platforms = edit_platforms_raw | list %}{% endif %}
                     {% set edit_source_ids_raw = values.get('source_ids') if 'source_ids' in values else plan_values.get('source_ids', []) %}
                     {% if edit_source_ids_raw is string %}{% set edit_source_ids = [edit_source_ids_raw] %}{% else %}{% set edit_source_ids = edit_source_ids_raw | map('string') | list %}{% endif %}
-                    {% set edit_source_types_raw = values.get('source_types') if 'source_types' in values else plan_values.get('source_types', []) %}
-                    {% if edit_source_types_raw is string %}{% set edit_source_types = [edit_source_types_raw] %}{% else %}{% set edit_source_types = edit_source_types_raw | map('string') | list %}{% endif %}
                     {% set edit_window_raw = values.get('window_type', plan_values.get('window_type', '')) %}
                     {% set edit_window_type = 'fixed' if edit_window_raw == 'fixed' else 'since' %}
                     {% set edit_scenario_id = '' if values.get('scenario_id', plan_values.get('scenario_id', '')) is none else values.get('scenario_id', plan_values.get('scenario_id', ''))|string %}
@@ -619,35 +617,10 @@
                         {% set edit_scenario_ns.options = edit_scenario_ns.options + [(sid|string, sname, edit_scenario_descriptions.get(sid|string, ''))] %}
                     {% endfor %}
                     {% set edit_platforms_catalog = _automation.get('platforms') or {'vk': 'ВКонтакте', 'telegram': 'Telegram', 'max': 'MAX'} %}
-                    {% set edit_source_types_catalog = _automation.get('source_types') or {
-                        'vk': [
-                            {'value': 'user', 'label': 'Пользователь'},
-                            {'value': 'group', 'label': 'Группа'},
-                            {'value': 'public', 'label': 'Публичная страница'},
-                            {'value': 'page', 'label': 'Страница'},
-                            {'value': 'event', 'label': 'Мероприятие'},
-                            {'value': 'search', 'label': 'Глобальный поиск'}
-                        ],
-                        'telegram': [
-                            {'value': 'channel', 'label': 'Канал'},
-                            {'value': 'group', 'label': 'Группа'},
-                            {'value': 'supergroup', 'label': 'Супергруппа'},
-                            {'value': 'chat', 'label': 'Чат'},
-                            {'value': 'user', 'label': 'Пользователь'}
-                        ],
-                        'max': [
-                            {'value': 'channel', 'label': 'Канал'},
-                            {'value': 'group', 'label': 'Группа'},
-                            {'value': 'chat', 'label': 'Чат'},
-                            {'value': 'user', 'label': 'Пользователь'}
-                        ]
-                    } %}
-
+                    {% import "web/_social_fields.html" as social %}
                     <input type="hidden" name="has_inline_plan" value="{{ '0' if plan_values.get('plan_readonly') else '1' }}">
                     <input type="hidden" name="task_type" value="{{ plan_values.get('task_type', 'manual') }}">
                     <input type="hidden" name="pay_with_own_account" value="{{ plan_values.get('pay_with_own_account', '') }}">
-                    <input type="hidden" name="city_id" value="{{ values.get('city_id', plan_values.get('city_id', '')) }}">
-                    <input type="hidden" name="search_everywhere" value="{{ values.get('search_everywhere', plan_values.get('search_everywhere', '')) }}">
 
                     <div class="task-drawer-automation-head">
                         <div class="task-drawer-automation-title">
@@ -716,90 +689,16 @@
                             <p class="task-editor-meta">Подставляется автоматически из выбранного сценария. Если отключено, реакции и комментарии подгрузятся по клику на странице результатов.</p>
                         </fieldset>
 
-                        <fieldset class="task-editor-block">
-                            <legend class="task-editor-legend">Платформы</legend>
-                            <div class="task-editor-type-chips" role="group" aria-label="Платформы">
-                                {% for provider, label in edit_platforms_catalog.items() %}
-                                <label class="task-editor-type-chip">
-                                    <input type="checkbox" name="platforms" value="{{ provider }}" {% if provider in edit_platforms %}checked{% endif %}>{{ choice_check() }}
-                                    <span>{{ label }}</span>
-                                </label>
-                                {% endfor %}
-                            </div>
-                        </fieldset>
-
-                        <fieldset class="task-editor-block">
-                            <legend class="task-editor-legend">Источники</legend>
-                            {% if _automation.get('sources') %}
-                            {% if _automation.get('sources') | length > 6 %}
-                            <input type="search" class="ui-control task-editor-input" data-source-search
-                                   aria-label="Поиск по источникам" placeholder="Название, платформа или тип">
-                            <span class="task-editor-meta" data-source-count aria-live="polite"></span>
-                            {% endif %}
-                            <div class="task-inline-source-list" data-inline-source-list>
-                                {% for src in _automation.get('sources', []) %}
-                                <label class="task-editor-choice task-editor-source-item" data-inline-source-platform="{{ src.platform }}" {% if edit_platforms and src.platform not in edit_platforms %}hidden{% endif %}>
-                                    <input type="checkbox" name="source_ids" value="{{ src.id }}" {% if src.id|string in edit_source_ids %}checked{% endif %} {% if edit_platforms and src.platform not in edit_platforms %}disabled{% endif %}>{{ choice_check() }}
-                                    <span class="task-editor-source-name">{{ src.name }}</span>
-                                    {{ brand_icon(src.platform, edit_platforms_catalog.get(src.platform, src.platform)) }}
-                                    {% if src.get('source_type_label') %}
-                                    <span class="task-editor-source-badge">{{ src.source_type_label }}</span>
-                                    {% endif %}
-                                </label>
-                                {% endfor %}
-                            </div>
-                            {% if _automation.get('sources') | length > 6 %}
-                            <button type="button" class="ui-button ui-button-quiet" data-source-more hidden>Показать ещё</button>
-                            {% endif %}
-                            {% else %}
-                            {% for sid in edit_source_ids %}
-                            <input type="hidden" name="source_ids" value="{{ sid }}">
-                            {% endfor %}
-                            {% endif %}
-                            <label class="task-editor-label">Добавить источники (username / ссылка)
-                                <textarea class="ui-control task-editor-input" name="usernames" rows="1" maxlength="2000"
-                                          placeholder="Например: durov, https://vk.com/club123 или @channel">{{ values.get('usernames', '') }}</textarea>
-                            </label>
-                        </fieldset>
-
-                        <fieldset class="task-editor-block" data-inline-source-types-box>
-                            <legend class="task-editor-legend">Типы источников</legend>
-                            <div class="task-editor-type-chips" role="group" aria-label="Типы источников">
-                                {% for provider, items in edit_source_types_catalog.items() %}
-                                    {% for st in items %}
-                                    <label class="task-editor-type-chip" data-inline-type-platform="{{ provider }}" data-inline-type-value="{{ st.value }}" {% if edit_platforms and provider not in edit_platforms %}hidden{% endif %}>
-                                        <input type="checkbox" name="source_types" value="{{ st.value }}" {% if st.value in edit_source_types %}checked{% endif %} {% if edit_platforms and provider not in edit_platforms %}disabled{% endif %}>{{ choice_check() }}
-                                        <span>{{ st.label }}</span>
-                                    </label>
-                                    {% endfor %}
-                                {% endfor %}
-                            </div>
-                        </fieldset>
-
-                        <label class="task-editor-label">Поисковые фразы
-                            <textarea class="ui-control task-editor-input" name="queries" rows="2" maxlength="10050"
-                                      placeholder="Одна фраза на строку">{{ values.get('queries', plan_values.get('queries', '')) }}</textarea>
+                        {{ social.platforms(edit_platforms_catalog, edit_platforms) }}
+                        {{ social.sources(_automation.get('sources', []), edit_platforms_catalog, edit_platforms, edit_source_ids, values, plan_values) }}
+                        <label class="task-editor-label" data-inline-vk-city>Город поиска (VK)
+                            <input type="hidden" name="city_id" value="{{ values.get('city_id', plan_values.get('city_id', '')) }}">
+                            <input class="ui-control task-editor-input" name="city" maxlength="120"
+                                   value="{{ values.get('city', plan_values.get('city', '')) }}" placeholder="Необязательно">
                         </label>
-                        <div class="task-editor-fields">
-                            <label class="task-editor-label">Совпадение фраз
-                                <select class="ui-control task-editor-input" name="queries_match">
-                                    <option value="any" {% if values.get('queries_match', plan_values.get('queries_match', 'any')) == 'any' %}selected{% endif %}>Любая из фраз</option>
-                                    <option value="all" {% if values.get('queries_match', plan_values.get('queries_match', 'any')) == 'all' %}selected{% endif %}>Все фразы</option>
-                                </select>
-                            </label>
-                            <label class="task-editor-label" data-inline-vk-city {% if 'vk' not in edit_platforms %}hidden{% endif %}>Город поиска (VK)
-                                <input class="ui-control task-editor-input" name="city" maxlength="120"
-                                       value="{{ values.get('city', plan_values.get('city', '')) }}" placeholder="Необязательно" {% if 'vk' not in edit_platforms %}disabled{% endif %}>
-                            </label>
-                        </div>
 
                         <div class="task-editor-fields" data-inline-period-box>
-                            <label class="task-editor-label">Период сбора
-                                <select class="ui-control task-editor-input" name="window_type" data-inline-window-type>
-                                    <option value="since" {% if edit_window_type == 'since' %}selected{% endif %}>Начиная с</option>
-                                    <option value="fixed" {% if edit_window_type == 'fixed' %}selected{% endif %}>Между датами</option>
-                                </select>
-                            </label>
+                            {{ social.period(edit_window_type) }}
                             <label class="task-editor-label" data-inline-window-start>Дата начала
                                 <input class="ui-control task-editor-input" type="date" name="start_date" value="{{ values.get('start_date', plan_values.get('start_date', '')) }}">
                             </label>

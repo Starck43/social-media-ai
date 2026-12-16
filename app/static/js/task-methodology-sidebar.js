@@ -101,43 +101,6 @@
             });
         });
 
-        const search = fields.querySelector("[data-source-search]");
-        if (search) {
-            const rows = [...fields.querySelectorAll("[data-inline-source-platform]")];
-            const more = fields.querySelector("[data-source-more]");
-            const pageSize = 12;
-            let limit = pageSize;
-            function filterSources() {
-                const query = search.value.trim().toLocaleLowerCase();
-                let matches = 0;
-                let selected = 0;
-                for (const row of rows) {
-                    const match = !row.hidden && row.textContent.toLocaleLowerCase().includes(query);
-                    if (match) matches++;
-                    row.classList.toggle("is-filtered", !match || matches > limit);
-                    if (!row.hidden && row.querySelector("input").checked) selected++;
-                }
-                fields.querySelector("[data-source-count]").textContent =
-                    "Показано: " + Math.min(matches, limit) + " из " + matches + " · Выбрано: " + selected;
-                more.hidden = matches <= limit;
-            }
-            more.addEventListener("click", () => {
-                const first = rows.find(row => !row.hidden && row.classList.contains("is-filtered")
-                    && row.textContent.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase()));
-                limit += pageSize;
-                filterSources();
-                first?.querySelector("input").focus();
-            });
-            search.addEventListener("input", () => {
-                limit = pageSize;
-                filterSources();
-            });
-            search.addEventListener("keydown", event => {
-                if (event.key === "Enter") event.preventDefault();
-            });
-            fields.addEventListener("change", filterSources);
-            filterSources();
-        }
     }
 
     // Only the standalone desktop page remembers a docked instruction panel.

@@ -3,17 +3,8 @@
 List + add + edit + delete + a per-source detail page. Sources are
 scoped to the current workspace.
 
-Two `Source.params` keys are part of *collecting*, not cosmetics, so they get
-first-class form fields instead of being invisible defaults:
-
-- `mode` — which layer collects this source (`pull` = the platform API,
-  `push` = Telegram Bot API updates, `user` = the owner's L2 session). It was
-  settable only in the DB, which made "why is nothing collected?" unanswerable
-  from the UI.
-- `token_owner` — the `users.id` whose personal L2 token this source may use.
-  The value is validated against workspace membership here as well as at
-  collection time (`app/services/social/owner.py`), so the UI cannot save a
-  selection that would later be silently ignored.
+The detail view describes saved transport and personal access. A routine edit
+preserves both. Task authorization is evaluated separately for the acting user.
 """
 
 from __future__ import annotations
@@ -168,7 +159,7 @@ def _clean_params(base: dict | None = None) -> dict:
 
 
 async def _workspace_members(tenant_id: int) -> list:
-    """Web members of a workspace — the only valid `token_owner` choices."""
+    """Resolve labels for existing personal connections."""
     from app.models.identity.user import User
     from app.models.managers.tenant_manager import tenant_users
 
@@ -474,7 +465,12 @@ async def source_add(
         add_flash(request, "error", f"Неизвестный режим сбора: {mode}")
         return RedirectResponse(back, status_code=302)
 
-    owner_id, owner_error = _validate_token_owner(token_owner, {u.id for u in await _workspace_members(tenant_id)})
+    if token_owner and token_owner.strip() != str(user_id or ""):
+        add_flash(request, "error", "Можно использовать только своё подключение.")
+        return RedirectResponse(back, status_code=302)
+    owner_id, owner_error = _validate_token_owner(
+        token_owner, {u.id for u in await _workspace_members(tenant_id)} if token_owner else set()
+    )
     if owner_error:
         add_flash(request, "error", owner_error)
         return RedirectResponse(back, status_code=302)
@@ -487,6 +483,10 @@ async def source_add(
     st = SourceType.get_by_value(source_type)
     if st is None:
         add_flash(request, "error", f"Тип источника '{source_type}' не найден")
+        return RedirectResponse(back, status_code=302)
+
+    if st.db_value == "search":
+        add_flash(request, "error", "Настройте поиск по фразам в задаче.")
         return RedirectResponse(back, status_code=302)
 
     compat_error = _validate_platform_compatibility(platform_row, st, mode)
@@ -523,7 +523,7 @@ async def source_add(
         clean_name = name.strip()[:100] or f"{platform}:{external_id}"
 
         params: dict = _clean_params()
-        params["mode"] = mode
+        params["mode"] = "auto" if platform == "vk" and mode == "pull" else mode
         if owner_id is not None:
             params["token_owner"] = owner_id
 
@@ -625,6 +625,17 @@ async def source_edit(
         platform_changed = platform_row.id != source.platform_id
         source_type_changed = st != source.source_type
         mode_changed = bool(mode) and mode != existing_mode
+        if "search" in (st.db_value, source.source_type.db_value) and (
+            platform_changed or source_type_changed or new_external_id != source.external_id
+        ):
+            add_flash(request, "error", "Поисковую запись нельзя преобразовать в обычный источник.")
+            return RedirectResponse(back, status_code=302)
+        if platform_changed and (params.get("token_owner") is not None or existing_mode in ("api", "user")):
+            add_flash(request, "error", "Для другой платформы добавьте отдельный источник с её подключением.")
+            return RedirectResponse(back, status_code=302)
+        if platform_changed and not mode and existing_mode == "auto":
+            effective_mode = "pull"
+            params["mode"] = effective_mode
 
         compat_error = _validate_platform_compatibility(
             platform_row,
@@ -641,19 +652,10 @@ async def source_edit(
         if mode:
             params["mode"] = mode
 
-        # An empty box means "fall back to the workspace owner", so the key is
-        # removed rather than written as None.
-        if token_owner_was_posted:
-            members = await _workspace_members(tenant_id)
-            member_ids = {u.id for u in members}
-            owner_id, owner_error = _validate_token_owner(token_owner, member_ids)
-            if owner_error:
-                add_flash(request, "error", owner_error)
-                return RedirectResponse(back, status_code=302)
-            if owner_id is None:
-                params.pop("token_owner", None)
-            else:
-                params["token_owner"] = owner_id
+        # The source form cannot delegate personal access, even via a crafted POST.
+        if token_owner_was_posted and token_owner.strip() != str(params.get("token_owner") or ""):
+            add_flash(request, "error", "Нельзя менять владельца личного подключения в карточке источника.")
+            return RedirectResponse(back, status_code=302)
 
         try:
             await Source.objects.update_by_id(
@@ -757,8 +759,7 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
 
     if getattr(source.platform.platform_type, "db_value", None) == "telegram" and is_bot_push(source.params):
         mode_key = "push"
-    if mode_key not in dict(COLLECTION_MODES):
-        mode_key = "pull"
+
     recent = [_analysis_row(analysis) for analysis in analytics]
     scores = [row["sentiment"] for row in recent if row["sentiment"] is not None]
     sentiment_label = f"{sum(scores) / len(scores):.2f}" if scores else "—"
@@ -775,11 +776,11 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
     source_owner_id = await resolve_source_owner(source)
     source_owner = member_map.get(source_owner_id) if source_owner_id is not None else None
     if source_owner:
-        owner_label = f"{source_owner.username} (личный токен)"
+        owner_label = source_owner.username
     elif source_owner_id is not None:
         owner_label = f"Сохранённый участник #{source_owner_id}"
     else:
-        owner_label = "Владелец workspace"
+        owner_label = "Не назначено"
     owner_connection = await source_connection_status(source)
 
     with tenant_scope(source.tenant_id):
@@ -813,7 +814,7 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
     return {
         "source": source,
         "filter_tenant_id": filter_tenant_id,
-        "mode": _mode_view(mode_key),
+        "mode": _mode_view(mode_key, source.platform.platform_type.db_value),
         "modes": COLLECTION_MODES,
         "mode_labels": _MODE_LABELS,
         "members": members,
@@ -886,15 +887,17 @@ async def _source_has_running_job(source_id: int) -> dict:
     return await JobManager().source_activity(source_id)
 
 
-def _mode_view(mode_key: str) -> dict:
-    """The mode as the template needs it: a label, an explanation, and the
-    `push` flag — a pushed source has neither a token owner nor a window."""
-    return {
-        "key": mode_key,
-        "label": _MODE_LABELS[mode_key],
-        "hint": dict(COLLECTION_MODES)[mode_key],
-        "is_push": mode_key == "push",
-    }
+def _mode_view(mode_key: str, platform: str = "") -> dict:
+    """Describe saved transport without rewriting legacy aliases on a normal edit."""
+    if platform == "telegram" and mode_key == "push":
+        label, hint = "Через бота", "Бот получает новые сообщения после подключения к чату."
+    elif platform == "vk" and mode_key == "api":
+        label, hint = "Через сервис", "Для источника сохранён доступ через сервис VK."
+    elif mode_key == "user" or platform == "telegram":
+        label, hint = "Личный аккаунт", "Для чтения нужен доступ к источнику через подключённый аккаунт."
+    else:
+        label, hint = "Автоматически", "Способ чтения зависит от платформы, действий задачи и доступных подключений."
+    return {"key": mode_key, "label": label, "hint": hint, "is_push": platform == "telegram" and mode_key == "push"}
 
 
 def _analysis_row(a) -> dict:

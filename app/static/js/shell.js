@@ -267,42 +267,27 @@
                 try { rules = JSON.parse(form.dataset.sourceFieldRules || '{}'); } catch (_) { rules = {}; }
                 const platformsMap = rules.platforms || {};
                 const defaultRule = rules.default || {};
-                const pushModes = new Set(Array.isArray(rules.push_modes) ? rules.push_modes : ['push']);
                 const initialPlatform = form.dataset.initialPlatform || '';
                 const initialSourceType = form.dataset.initialSourceType || '';
-                const initialMode = form.dataset.initialMode || '';
                 const platformField = form.querySelector('[data-source-field="platform"]');
                 const typeField = form.querySelector('[data-source-field="source_type"]');
-                const modeField = form.querySelector('[data-source-field="mode"]');
-                const ownerField = form.querySelector('[data-source-field="token_owner"]');
-                const ownerHint = form.querySelector('[data-source-field="token_owner_hint"]');
                 const platformInput = platformField?.querySelector('[data-popover-value]');
-                const modeInput = modeField?.querySelector('[data-popover-value]');
-                if (!platformInput || !modeInput) return;
+                if (!platformInput) return;
                 const typeInput = typeField?.querySelector('[data-popover-value]');
                 const externalLabel = form.querySelector('label[for="source-external-id"]');
                 const syncIdentifier = () => {
                     if (externalLabel) externalLabel.textContent = rules.id_labels?.[typeInput?.value] || 'Внешний ID';
                 };
-                const syncOwnerVisibility = () => {
-                    const isPush = pushModes.has(modeInput.value || '');
-                    if (ownerField) ownerField.hidden = isPush;
-                    if (ownerHint) ownerHint.hidden = isPush;
-                };
-                const syncAll = (isInitial = false) => {
+                const syncAll = () => {
                     const platformKey = platformInput.value || '';
                     const rule = platformsMap[platformKey] || defaultRule;
                     const preserveType = platformKey === initialPlatform ? initialSourceType : '';
-                    const preserveMode = isInitial && platformKey === initialPlatform ? initialMode : '';
                     syncPopoverAllowed(typeField, rule.source_types, preserveType);
-                    syncPopoverAllowed(modeField, rule.modes, preserveMode);
-                    syncOwnerVisibility();
                     syncIdentifier();
                 };
                 typeInput?.addEventListener('change', syncIdentifier);
-                platformInput.addEventListener('change', () => syncAll(false));
-                modeInput.addEventListener('change', syncOwnerVisibility);
-                syncAll(true);
+                platformInput.addEventListener('change', syncAll);
+                syncAll();
             });
         };
         initPopovers();

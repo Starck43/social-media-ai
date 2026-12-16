@@ -248,17 +248,16 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
             "data-vk-city-lookup",
             'data-vk-cities-endpoint="/web/tasks/vk-cities"',
             'name="city_id"',
-            'id="task-queries"',
-            'name="digest"',
-            'name="source_types"',
-            "task-editor-sources-card",
+            'name="digest_period"',
+            'social.sources(',
+            'social.period(',
             "legacy_schedule_block",
         ):
             self.assertIn(required, auto_tpl)
         self.assertIn("bindVkCityLookup", js)
         self.assertIn("/web/tasks/vk-cities", js)
         # Phrase preview must use the same «Типы источников» scope as the task.
-        self.assertIn('input[name="source_types"]:checked', js)
+        self.assertIn('input[name="source_types"]', js)
         self.assertIn('params.append("source_types", input.value)', js)
         # Missing access is fixed at the point of need, not only in settings.
         self.assertIn("data-vk-connect", auto_tpl)
@@ -266,19 +265,17 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('data.code === "population_auth_required"', js)
         self.assertIn('connect.href = "/connections/vk/authorize"', js)
 
-    def test_no_raw_cron_or_search_everywhere_and_concise_task_schedules(self):
+    def test_no_raw_cron_and_explicit_scope_and_concise_task_schedules(self):
         auto_tpl = (ROOT / "app/web/templates/web/_task_editor_automation.html").read_text(encoding="utf-8")
         card_tpl = (ROOT / "app/web/templates/web/_task_item_card.html").read_text(encoding="utf-8")
         detail_tpl = (ROOT / "app/web/templates/web/task_hub_detail.html").read_text(encoding="utf-8")
         js = (ROOT / "app/static/js/task-editor.js").read_text(encoding="utf-8")
 
-        # 1. No search_everywhere checkbox and no buried <details> on sources step
-        sources_section = auto_tpl.split('data-task-step="sources"', 1)[1].split('data-task-step="period"', 1)[0]
-        self.assertNotIn('name="search_everywhere"', auto_tpl)
-        self.assertNotIn("<details", sources_section)
+        sources_section = (ROOT / "app/web/templates/web/_social_fields.html").read_text()
+        self.assertIn("switch_toggle('search_everywhere'", sources_section)
         self.assertIn('name="source_ids"', sources_section)
         self.assertIn('name="usernames"', sources_section)
-        self.assertIn('name="source_types"', sources_section)
+        self.assertNotIn('type="checkbox" name="source_types"', sources_section)
 
         # 2. No city-without-phrases JS blocker when sources are selected
         self.assertNotIn("Укажите хотя бы одну фразу, чтобы использовать фильтр по городу.", js)
@@ -504,51 +501,17 @@ class CanonicalVKReadAndWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('params={"query": queries[0], "mode": "auto"}', te_src)
 
     async def test_validate_plan_payer_allows_owner_mode_and_superuser(self):
-        plans_path = ROOT / "app/services/task_execution_plans.py"
-        plans_src = plans_path.read_text(encoding="utf-8")
-        tree = ast.parse(plans_src, filename=str(plans_path))
-        fn = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "validate_plan_payer")
+        from app.core.config import settings
+        from app.services.task_execution_plans import validate_plan_payer
 
-        class _Err(Exception):
-            pass
-
-        scope = {
-            "OPERATIONS": {"social.analyze": SimpleNamespace(llm=True), "social.collect": SimpleNamespace(llm=False)},
-            "ExecutionPlanError": _Err,
-            "select": lambda *a, **k: SimpleNamespace(where=lambda *wa, **wk: None),
-        }
-        exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])), str(plans_path), "exec"), scope)
-        validate_plan_payer = scope["validate_plan_payer"]
-
-        plan_llm = SimpleNamespace(
-            steps=[SimpleNamespace(operation="social.analyze")],
-            dry_run=False,
-            pay_with_own_account=True,
-        )
-
-        # 1. Owner mode (PERSONAL_BILLING_ENABLED=False) -> returns principal_id without requiring PersonalBillingAccount
-        fake_mods_owner = {
-            "app.core.config": _mod("app.core.config", settings=SimpleNamespace(PERSONAL_BILLING_ENABLED=False)),
-            "app.models": _mod("app.models", PersonalBillingAccount=object(), User=object()),
-        }
-        with patch.dict(sys.modules, fake_mods_owner):
-            payer = await validate_plan_payer(
-                SimpleNamespace(get=AsyncMock(), scalar=AsyncMock(return_value=None)), plan_llm, 42
-            )
-        self.assertEqual(payer, 42)
-
-        # 2. Superuser with PERSONAL_BILLING_ENABLED=True -> returns principal_id without blocking
-        fake_mods_su = {
-            "app.core.config": _mod("app.core.config", settings=SimpleNamespace(PERSONAL_BILLING_ENABLED=True)),
-            "app.models": _mod("app.models", PersonalBillingAccount=object(), User=object()),
-        }
-        su_session = SimpleNamespace(
-            get=AsyncMock(return_value=SimpleNamespace(id=7, is_superuser=True)),
-            scalar=AsyncMock(return_value=None),
-        )
-        with patch.dict(sys.modules, fake_mods_su):
-            payer_su = await validate_plan_payer(su_session, plan_llm, 7)
-        self.assertEqual(payer_su, 7)
+        plan = SimpleNamespace(steps=[SimpleNamespace(operation="social.analyze")], dry_run=False, pay_with_own_account=True)
+        session = SimpleNamespace(scalar=AsyncMock(return_value=SimpleNamespace(id=7, is_superuser=True)))
+        with patch.object(settings, "PERSONAL_BILLING_ENABLED", False):
+            self.assertEqual(await validate_plan_payer(session, plan, 42), 42)
+        session.scalar.assert_not_awaited()
+        with patch.object(settings, "PERSONAL_BILLING_ENABLED", True):
+            self.assertEqual(await validate_plan_payer(session, plan, 7), 7)
+        session.scalar.assert_awaited_once()
 
     def test_no_payer_checkbox_no_duplicate_modal_title_and_vanilla_schedule_builder(self):
         auto_tpl = (ROOT / "app/web/templates/web/_task_editor_automation.html").read_text(encoding="utf-8")

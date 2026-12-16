@@ -1,0 +1,100 @@
+{% from "web/_macros.html" import choice_check, switch_toggle %}
+{% from "web/_icons.html" import brand_icon, icon %}
+{% from "web/_pickers.html" import popover_select %}
+
+{% macro platforms(catalog, selected) %}
+<fieldset class="task-editor-block">
+    <legend class="task-editor-legend">Платформы</legend>
+    <div class="task-editor-type-chips" role="group" aria-label="Платформы">
+        {% for provider, label in catalog.items() %}
+        <label class="task-editor-type-chip">
+            <input type="checkbox" name="platforms" value="{{ provider }}" {% if provider in selected %}checked{% endif %}>{{ choice_check() }}
+            <span>{{ label }}</span>
+        </label>
+        {% else %}
+        <p role="status">Нет доступных платформ. <a href="/web/settings?tab=connections">Проверить подключения</a></p>
+        {% endfor %}
+    </div>
+</fieldset>
+{% endmacro %}
+
+{% macro sources(items, catalog, selected, ids, values, plan={}, wizard=false) %}
+{% set chosen = ids|map('string')|list %}
+{% set rows = namespace(items=[]) %}
+{% for src in items %}
+    {% if not (src.get('query_anchor') or src.get('source_type') == 'search') or src.id|string in chosen %}
+        {% set rows.items = rows.items + [src] %}
+    {% endif %}
+{% endfor %}
+<fieldset class="task-editor-block" data-sources-fieldset>
+    <legend class="task-editor-legend">Источники</legend>
+    {% if rows.items|length > 6 %}
+    <input type="search" class="ui-control task-editor-input" data-source-search aria-label="Поиск по источникам" placeholder="Название, платформа или тип">
+    <span class="task-editor-meta" data-source-count aria-live="polite"></span>
+    {% endif %}
+    <div class="task-inline-source-list" data-inline-source-list>
+        {% for src in rows.items %}
+        {% set inactive = src.platform not in selected %}
+        {% set anchor = src.get('query_anchor') or src.get('source_type') == 'search' %}
+        <label class="task-editor-choice task-editor-source-item" data-source-platform="{{ src.platform }}" data-query-anchor="{{ 'yes' if anchor else 'no' }}" {% if inactive %}hidden{% endif %}>
+            <input type="checkbox" name="source_ids" value="{{ src.id }}" {% if src.id|string in chosen %}checked{% endif %} {% if inactive %}disabled{% endif %}>{{ choice_check() }}
+            <span class="task-editor-source-name">{{ 'Сохранённый поиск VK' if anchor else src.name }}</span>
+            {{ brand_icon(src.platform, catalog.get(src.platform, src.platform)) }}
+            {% if src.get('source_type_label') and not anchor %}
+            <span class="task-editor-source-badge">{{ src.source_type_label }}</span>
+            {% endif %}
+            {% if wizard and not anchor %}
+            <button type="button" class="task-editor-source-edit" data-source-dialog-url="/web/sources/{{ src.id }}/dialog"
+                    title="Изменить источник" aria-label="Изменить источник {{ src.name|e }}">{{ icon('edit') }}</button>
+            {% endif %}
+        </label>
+        {% endfor %}
+    </div>
+    {% if rows.items|length > 6 %}
+    <button type="button" class="ui-button ui-button-quiet" data-source-more hidden>Показать ещё</button>
+    {% endif %}
+    {% if not items and not wizard %}
+        {% for sid in chosen %}<input type="hidden" name="source_ids" value="{{ sid }}">{% endfor %}
+    {% endif %}
+    <p class="task-editor-meta" data-sources-empty hidden>Нет доступных источников выбранных платформ.</p>
+    <label class="task-editor-label">Имена или ссылки
+        <textarea class="ui-control task-editor-input" name="usernames" rows="1" maxlength="2000" placeholder="Например, vk.com/club123 или @channel">{{ values.get('usernames', '') }}</textarea>
+    </label>
+    {% if wizard %}
+    <button type="button" class="ui-button ui-button-quiet" data-sources-dialog-open
+            data-sources-dialog-url="/web/sources/dialog?platform={{ (selected|first|default(''))|urlencode }}">Управление источниками</button>
+    {% endif %}
+</fieldset>
+
+{% set types = values.getlist('source_types') if values.getlist is defined else values.get('source_types', plan.get('source_types', [])) %}
+{% if types is string %}{% set types = [types] %}{% endif %}
+{% set wide = values.get('search_everywhere', plan.get('search_everywhere')) == 'yes' or 'search' in types %}
+<fieldset class="task-editor-block" data-social-search>
+    <legend class="task-editor-legend">Что искать</legend>
+    <label class="task-editor-label">Поисковые фразы
+        <textarea class="ui-control task-editor-input" name="queries" rows="2" maxlength="10050" placeholder="Одна фраза на строку">{{ values.get('queries', plan.get('queries', '')) }}</textarea>
+    </label>
+    <div class="task-editor-label">Совпадение фраз
+        {{ popover_select('queries_match', 'social-match', [('any','Любая из фраз',''), ('all','Все фразы','')], values.get('queries_match', plan.get('queries_match', 'any')), allow_empty=false, label='Совпадение фраз') }}
+    </div>
+    <p class="task-editor-meta" data-scope-hint aria-live="polite">Фразы отбирают публикации выбранных источников. Без фраз собираются все доступные публикации.</p>
+    {% if 'vk' in catalog %}
+    <div data-vk-expand>
+        {{ switch_toggle('search_everywhere', 'Также искать за пределами выбранных страниц VK', checked=wide, attrs={'value':'yes'}) }}
+    </div>
+    {% if wide %}
+    <div data-saved-kinds>
+        {% for kind in types if kind in ['user', 'group', 'public', 'page', 'event'] %}
+        <input type="hidden" name="source_types" value="{{ kind }}">
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% endif %}
+</fieldset>
+{% endmacro %}
+
+{% macro period(current) %}
+<div class="task-editor-label">Период сбора
+    {{ popover_select('window_type', 'social-period', [('since','Начиная с',''), ('fixed','Между датами','')], current, allow_empty=false, label='Период сбора', input_attrs={'data-inline-window-type':''}) }}
+</div>
+{% endmacro %}

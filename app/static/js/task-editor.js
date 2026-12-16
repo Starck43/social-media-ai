@@ -9,7 +9,7 @@
         const time = field("due_time");
         const assignee = field("assignee_id");
         const sourceChoices = Array.from(form.querySelectorAll("[data-source-platform]"));
-        const sourceTypeChoices = Array.from(form.querySelectorAll("[data-source-type-platform]"));
+
         const stepper = form.querySelector("[data-wizard-stepper]");
         const mainHint = form.querySelector("[data-main-hint]");
         const draftStatus = form.closest(".task-editor")?.querySelector("[data-draft-status]");
@@ -25,7 +25,7 @@
             "web_data_boundary", "web_scenario_id", "web_target_brands", "web_target_competitors", "web_target_hashtags", "web_target_influencer_names", "web_target_keywords_list", "web_target_topic_list", "web_result_hint",
             "work_scope", "work_status", "work_query", "work_max_items",
             "task_type", "platform", "platforms", "source_ids", "source_types", "usernames",
-            "queries", "queries_match", "city", "city_id",
+            "queries", "queries_match", "city", "city_id", "search_everywhere",
             "window_type", "start_date", "end_date",
             "scenario_id", "collection_details_present", "collection_content_types", "collection_engagement_types",
             "schedule_type", "schedule_time", "schedule_cron",
@@ -130,6 +130,10 @@
                     continue;
                 }
                 const ctrl = field(key);
+                if (key === "search_everywhere" && ctrl) {
+                    ctrl.checked = val === "yes";
+                    continue;
+                }
                 if (ctrl && typeof val === "string" && "value" in ctrl) {
                     ctrl.value = val;
                 }
@@ -249,10 +253,7 @@
 
         function updateChoices() {
             const platforms = selectedPlatforms();
-            const platformSet = new Set(platforms);
             const platform = platforms[0] || "";
-            const hasVk = platformSet.has("vk");
-            const hasTgOrMax = platformSet.has("telegram") || platformSet.has("max");
             // The source dialog is filtered by the platform the operator just
             // chose, not by the server-rendered default.
             const sourcesDialog = form.querySelector("[data-sources-dialog-open]");
@@ -261,28 +262,6 @@
                 dialogUrl.searchParams.set("platform", platform);
                 sourcesDialog.dataset.sourcesDialogUrl = dialogUrl.pathname + dialogUrl.search;
             }
-            let visibleSources = 0;
-            for (const choice of sourceChoices) {
-                const input = choice.querySelector("input");
-                choice.hidden = !platformSet.has(choice.dataset.sourcePlatform);
-                input.disabled = choice.hidden;
-                if (!choice.hidden) visibleSources += 1;
-            }
-            let visibleSourceTypes = 0;
-            const seenTypeValues = new Set();
-            for (const typeChoice of sourceTypeChoices) {
-                const input = typeChoice.querySelector("input");
-                const typeVal = typeChoice.dataset.sourceTypeValue || input?.value || "";
-                const allowed = platformSet.has(typeChoice.dataset.sourceTypePlatform) && !seenTypeValues.has(typeVal);
-                if (allowed) seenTypeValues.add(typeVal);
-                typeChoice.hidden = !allowed;
-                if (input) input.disabled = typeChoice.hidden;
-                if (!typeChoice.hidden) visibleSourceTypes += 1;
-            }
-            const sourceTypesBox = form.querySelector("[data-source-types-box]");
-            if (sourceTypesBox) sourceTypesBox.hidden = visibleSourceTypes === 0;
-            const emptySources = form.querySelector("[data-sources-empty]");
-            if (emptySources) emptySources.hidden = visibleSources > 0 || !platforms.length;
             const sourcesHeading = form.querySelector("[data-sources-heading]");
             if (sourcesHeading) {
                 if (platforms.length > 1) {
@@ -297,17 +276,6 @@
                     sourcesHeading.textContent = "Источники и параметры сбора";
                 }
             }
-            const vkQueriesHint = form.querySelector("[data-vk-queries-hint]");
-            if (vkQueriesHint) vkQueriesHint.hidden = !hasVk;
-            const tgQueriesHint = form.querySelector("[data-tg-queries-hint]");
-            if (tgQueriesHint) tgQueriesHint.hidden = !hasTgOrMax;
-            const cityBox = form.querySelector("[data-vk-city-box]");
-            if (cityBox) {
-                cityBox.hidden = !hasVk;
-                cityBox.disabled = !hasVk;
-            }
-            const discovery = form.querySelector("[data-vk-discovery]");
-            if (discovery) discovery.hidden = !hasVk;
             const windowType = value("window_type") || "since";
             const windowFields = form.querySelector("[data-window-fields]");
             if (windowFields) windowFields.hidden = false;
@@ -413,14 +381,6 @@
                 return false;
             }
             if (active === "sources") {
-                const visibleTypeInputs = sourceTypeChoices
-                    .map((choice) => choice.querySelector("input"))
-                    .filter((input) => input && !input.disabled);
-                if (visibleTypeInputs.length && !visibleTypeInputs.some((input) => input.checked)) {
-                    visibleTypeInputs[0].setCustomValidity("Выберите хотя бы один тип источника.");
-                    visibleTypeInputs[0].reportValidity();
-                    return false;
-                }
                 const visibleSourceInputs = sourceChoices
                     .map((choice) => choice.querySelector("input"))
                     .filter((input) => input && !input.disabled);
@@ -428,6 +388,13 @@
                 const hasUsernames = Boolean(value("usernames").trim());
                 const hasQueries = Boolean(value("queries").trim());
                 if (platforms.includes("vk")) {
+                    if (!hasQueries && (form.querySelector('[name="search_everywhere"]:checked:enabled') ||
+                        form.querySelector('[data-query-anchor="yes"] input:checked:enabled'))) {
+                        const phrases = field("queries");
+                        phrases.setCustomValidity("Введите фразу для поиска ВКонтакте.");
+                        phrases.reportValidity();
+                        return false;
+                    }
                     if (!hasSelectedSource && !hasUsernames && !hasQueries) {
                         const anchor = visibleSourceInputs[0] || field("usernames") || field("queries");
                         if (anchor) {
@@ -510,13 +477,6 @@
             const name = event.target.name;
             if (name === "task_type") {
                 for (const choice of sourceChoices) choice.querySelector("input").checked = false;
-            } else if (name === "platforms" || name === "platform") {
-                const allowed = new Set(selectedPlatforms());
-                for (const choice of sourceChoices) {
-                    if (!allowed.has(choice.dataset.sourcePlatform)) {
-                        choice.querySelector("input").checked = false;
-                    }
-                }
             }
             for (const input of form.querySelectorAll('input[name="platforms"], input[name="platform"], input[name="source_ids"], input[name="source_types"], textarea[name="usernames"], textarea[name="queries"], input[name="start_date"], input[name="end_date"]')) {
                 input.setCustomValidity("");
@@ -773,7 +733,7 @@ function bindDiscovery(form) {
         });
         // Preview with the same scope the task will collect: a «Группа»-only task
         // must not show personal VK profiles in the phrase matches.
-        for (const input of form.querySelectorAll('input[name="source_types"]:checked')) {
+        for (const input of form.querySelectorAll('input[name="source_types"]')) {
             if (!input.disabled) params.append("source_types", input.value);
         }
         if (source) params.set("source_id", source.value);

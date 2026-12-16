@@ -33,8 +33,8 @@
                             {{ brand_icon(platform_key, source.platform.name, decorative=true) }}
                         {% endif %}
                         <div>
-                            <div>{{ source.platform.name }} · {{ source.source_type.display_name }}</div>
-                            <div class="ui-muted">Внешний ID <code>{{ source.external_id }}</code></div>
+                            <div>{{ source.platform.name }} · {{ 'Сохранённый поиск' if source.source_type.db_value == 'search' else source.source_type.display_name }}</div>
+                            {% if source.source_type.db_value != 'search' %}<div class="ui-muted">Внешний ID <code>{{ source.external_id }}</code></div>{% endif %}
                         </div>
                     </div>
                     <span class="ui-badge {{ 'ui-positive' if source.is_active else 'ui-muted' }}">
@@ -103,27 +103,17 @@
 
             <section class="source-settings-panel" id="source-settings" tabindex="-1">
                 {% if can_update %}
-                    {% set options = namespace(platforms=[], types=[], modes=[], owners=[]) %}
+                    {% set options = namespace(platforms=[], types=[]) %}
                     {% for platform in platforms %}
                         {% set _ = options.platforms.append((platform.platform_type.db_value, platform.name, '')) %}
                     {% endfor %}
                     {% for kind in source_types %}
                         {% set _ = options.types.append((kind.db_value, kind.display_name, '')) %}
                     {% endfor %}
-                    {% for key, hint in modes %}
-                        {% set _ = options.modes.append((key, mode_labels[key], hint)) %}
-                    {% endfor %}
-                    {% if orphaned_owner_id %}
-                        {% set options.owners = [(orphaned_owner_id, 'Участник #' ~ orphaned_owner_id ~ ' вне списка', '')] %}
-                    {% endif %}
-                    {% for member in members %}
-                        {% set _ = options.owners.append((member.id, member.username, '')) %}
-                    {% endfor %}
                     <form method="post" action="/web/sources/{{ source.id }}" class="source-settings-form"
                           data-source-settings-form
                           data-initial-platform="{{ platform_key }}"
                           data-initial-source-type="{{ source.source_type.db_value }}"
-                          data-initial-mode="{{ mode.key }}"
                           data-source-field-rules='{{ active_rules|tojson }}'
                           {% if dialog_view %}
                           hx-post="/web/sources/{{ source.id }}"
@@ -141,6 +131,9 @@
                             <label for="source-name">Название</label>
                             <input id="source-name" name="name" maxlength="100" value="{{ source.name|e }}" class="ui-control">
                         </div>
+                        {% if source.source_type.db_value == 'search' %}
+                        <p class="source-caption ui-muted">Сохранённый поиск ВКонтакте. Фразы и область поиска настраиваются в задаче.</p>
+                        {% else %}
                         <div>
                             <label for="source-external-id">{{ external_label }}</label>
                             <input id="source-external-id" name="external_id" required maxlength="200" value="{{ source.external_id|e }}" class="ui-control font-mono">
@@ -156,20 +149,10 @@
                                               placeholder=source.source_type.display_name, allow_empty=false, label='Что отслеживать', work=true,
                                               searchable=options.types|length > 8) }}
                         </div>
-                        <div data-source-field="mode">
-                            <label for="source-mode-trigger">Режим сбора</label>
-                            {{ popover_select('mode', 'source-mode', options.modes, mode.key, allow_empty=false, label='Режим сбора', work=true) }}
-                        </div>
-                        <div data-source-field="token_owner"{% if mode.is_push %} hidden{% endif %}>
-                            <label for="source-token-owner-trigger">Владелец личного токена</label>
-                            {{ popover_select('token_owner', 'source-token-owner', options.owners,
-                                              orphaned_owner_id or (token_owner.id if token_owner else ''),
-                                              placeholder='Автоматически', label='Владелец личного токена', work=true, searchable=true) }}
-                            {% if orphaned_owner_id %}
-                                <p class="source-caption">Сохранённый владелец токена отсутствует среди участников. Выберите другого участника или «Автоматически».</p>
-                            {% endif %}
-                        </div>
-                        <p class="source-caption ui-muted" data-source-field="token_owner_hint"{% if mode.is_push %} hidden{% endif %}>При выборе «Автоматически» используется токен участника, добавившего источник. Если он не указан или больше не состоит в пространстве, остаётся только общий доступ.</p>
+                        {% endif %}
+                        {% if orphaned_owner_id %}
+                        <p class="source-caption">Участник, чьё подключение было указано, больше недоступен. Сохранение не изменит привязку.</p>
+                        {% endif %}
                         <div class="source-line source-divider source-settings-actions">
                             <button type="submit" class="ui-button ui-button-primary">{{ icon('check') }} Сохранить настройки</button>
                         </div>
@@ -237,8 +220,8 @@
                 <p class="source-caption ui-muted">{{ mode.hint }}</p>
                 {% if not mode.is_push %}
                     <div class="source-line source-divider">
-                        <span class="ui-muted">Владелец токена</span>
-                        <strong>{{ 'Без личного токена' if source_owner_id is none else owner_label }}</strong>
+                        <span class="ui-muted">Личное подключение</span>
+                        <strong>{{ 'Не назначено' if source_owner_id is none else owner_label }}</strong>
                     </div>
                     {% if owner_connection %}
                         {% set key_owner_id = source_owner_id | default(none) %}

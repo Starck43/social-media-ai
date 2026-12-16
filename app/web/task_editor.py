@@ -33,7 +33,6 @@ VK_SOURCE_TYPES = (
     SourceType.PUBLIC,
     SourceType.PAGE,
     SourceType.EVENT,
-    SourceType.SEARCH,
 )
 TELEGRAM_SOURCE_TYPES = (
     SourceType.CHANNEL,
@@ -78,6 +77,8 @@ def _selected_source_types(form, platforms: str | list[str] | tuple[str, ...] | 
     else:
         platform_list = [str(p or "").strip().lower() for p in platforms if p]
     allowed = {item["value"] for platform in platform_list for item in PLATFORM_SOURCE_TYPES.get(platform, ())}
+    if "vk" in platform_list:
+        allowed.add("search")  # Previously saved wizard drafts only.
     if not allowed:
         return []
     raw = form.getlist("source_types") if hasattr(form, "getlist") else form.get("source_types")
@@ -698,10 +699,12 @@ async def social_plan(session, identity, form, *, global_search=False):
         city = {"name": name, "id": selected}
         # Specifying phrases + a resolved VK city enables city-scoped discovery automatically.
         discover = True
-    elif has_vk and not queries and (global_search or has_anchor):
+    elif has_vk and not queries and (global_search or has_anchor or form.get("search_everywhere") == "yes"):
         # Search-anchor tasks without concrete wall sources still require at least one phrase.
         raise ValueError("discovery_needs_phrases")
     people, communities = _discovery_flags(selected_types)
+    if discover and not any(source["platform"] == "vk" for source in sources):
+        raise ValueError("select_resource")
     if discover and (people or communities):
         # People/community search is personal-token only (users/groups.search);
         # never silently pin the service credential for a discovery task.
@@ -1182,7 +1185,7 @@ def _decode_editor_plan(stored) -> dict:
             decoded_types.append("user")
         if disc_communities:
             decoded_types.extend(["group", "public", "page"])
-        decoded_types.append("search")
+
     window = parameters.get("window", {})
     return {
         "task_type": "social",
@@ -1242,7 +1245,7 @@ async def read_editor_plan(session, task, *, identity=None, detail=False) -> tup
     sources = await _sources(session, identity, source_ids) if source_ids else []
     if {source["id"] for source in sources} != set(source_ids):
         return coarse, []
-    if values.get("task_type") == "social" and sources:
+    if values.get("task_type") == "social" and sources and not values.get("search_everywhere"):
         derived_types = _derive_source_types(
             sources,
             has_discovery=values.get("search_everywhere") == "yes",
@@ -1271,7 +1274,7 @@ async def load_editor_task(task_id, *, session=None):
     values = _decode_editor_plan(stored)
     if values.get("task_type") == "social":
         source_ids = [int(sid) for sid in (values.get("source_ids") or []) if isinstance(sid, int) and sid > 0]
-        if source_ids:
+        if source_ids and not values.get("search_everywhere"):
             sources = await _sources(session, identity, source_ids)
             derived_types = _derive_source_types(
                 sources,

@@ -213,20 +213,9 @@ def test_req1_derive_source_types_and_wizard_reopen_checks_only_user():
             "can_create_scenario": False,
         },
     )
-    vk_types_block = html.split("data-source-types-box", 1)[1].split("</fieldset>", 1)[0]
-    assert 'data-source-type-platform="vk" data-source-type-value="user"' in vk_types_block
-    user_chunk = vk_types_block.split('data-source-type-platform="vk" data-source-type-value="user"', 1)[1].split(
-        "</label>", 1
-    )[0]
-    group_chunk = vk_types_block.split('data-source-type-platform="vk" data-source-type-value="group"', 1)[1].split(
-        "</label>", 1
-    )[0]
-    public_chunk = vk_types_block.split('data-source-type-platform="vk" data-source-type-value="public"', 1)[1].split(
-        "</label>", 1
-    )[0]
-    assert "checked" in user_chunk
-    assert "checked" not in group_chunk
-    assert "checked" not in public_chunk
+    assert 'name="source_ids" value="10" checked' in html
+    assert 'name="source_types"' not in html
+    assert "Пользователь" in html and "Типы источников" not in html
 
 
 @pytest.mark.asyncio
@@ -450,7 +439,7 @@ def test_req2_ui_removes_legacy_periods_and_uses_since_and_fixed():
     assert "По настройкам источников" not in wizard_html
     assert "За последние дни" not in wizard_html
     assert 'value="since"' in wizard_html and "Начиная с" in wizard_html
-    assert 'value="fixed"' in wizard_html and "Между датами" in wizard_html
+    assert 'data-popover-option="fixed"' in wizard_html and "Между датами" in wizard_html
 
 
 # ---------------------------------------------------------------------------
@@ -503,7 +492,7 @@ def test_req3_req4_req5_custom_listbox_collect_only_direct_save_and_full_edit_fo
     assert 'name="platforms" value="max"' in edit_pane
     assert 'name="source_ids" value="10"' in edit_pane
     assert 'name="source_ids" value="20"' in edit_pane
-    assert 'name="source_types" value="user"' in edit_pane
+    assert 'name="source_types"' not in edit_pane
     assert 'name="usernames"' in edit_pane
     assert 'name="window_type"' in edit_pane
     assert "Начиная с" in edit_pane and "Между датами" in edit_pane
@@ -1012,7 +1001,7 @@ const documentMock = {{
 
 const ctx = {{
   document: documentMock,
-  window: {{ location: {{ origin: "http://localhost", search: "" }}, self: null, top: null }},
+  window: {{ addEventListener() {{}}, location: {{ origin: "http://localhost", search: "" }}, self: null, top: null }},
   URL,
   URLSearchParams,
   Set,

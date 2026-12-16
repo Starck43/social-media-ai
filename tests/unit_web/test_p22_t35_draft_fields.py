@@ -15,8 +15,8 @@ def test_numeric_scenario_id_is_the_same_form_value():
 
 
 def test_boolean_and_list_scalars_are_coerced_to_control_values():
-    assert clean_fields({"digest": True}) == {"digest": "yes"}
-    assert clean_fields({"digest": False}) == {"digest": "no"}
+    assert clean_fields({"digest_period": "week"}) == {"digest_period": "week"}
+    assert clean_fields({"search_everywhere": False}) == {"search_everywhere": "no"}
     assert clean_fields({"search_everywhere": True}) == {"search_everywhere": "yes"}
     assert clean_fields({"source_ids": [1, 2]}) == {"source_ids": ["1", "2"]}
 
@@ -26,7 +26,7 @@ def test_cleaned_draft_renders_its_controls_selected():
     from app.web.deps import templates
 
     fields = clean_fields(
-        {"digest": True, "source_types": ["user", "group"], "search_everywhere": True, "scenario_id": 9}
+        {"digest_period": "week", "source_types": ["user", "group"], "search_everywhere": True, "scenario_id": 9}
     )
     html = templates.env.get_template("web/_task_editor_automation.html").render(
         values=fields,
@@ -47,11 +47,11 @@ def test_cleaned_draft_renders_its_controls_selected():
         return_href="/web/tasks/1",
         embedded_editor=False,
     )
-    assert 'name="digest"' in html
-    assert 'value="yes" selected' in html
-    assert 'name="search_everywhere"' not in html
-    assert 'name="source_types" value="user" checked' in html
-    assert 'name="source_types" value="group" checked' in html
+    assert 'name="digest_period"' in html
+    assert 'value="week" selected' in html
+    assert 'name="search_everywhere"' in html
+    assert 'name="source_types" value="user"' in html
+    assert 'name="source_types" value="group"' in html
     assert 'name="scenario_id" value="9"' in html
     assert 'data-popover-option="9" aria-selected="true"' in html
 

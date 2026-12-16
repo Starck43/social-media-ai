@@ -1216,6 +1216,17 @@ def test_rendered_ddl_is_schema_qualified_and_idempotent():
         assert statement.endswith(f'EXECUTE FUNCTION "draft_schema"."{function}"()')
 
 
+def test_0181_brief_writer_guard_functions_pin_pg_catalog_search_path():
+    # Function-body parity alone does not check the migration's function-local setting.
+    statements = GUARDS.ddl("draft_schema")
+    for name in ("protect_brief_writer_history", "protect_brief_writer_history_truncate"):
+        header = (
+            f'CREATE OR REPLACE FUNCTION "draft_schema"."{name}"() '
+            "RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $guard$"
+        )
+        assert any(statement.splitlines()[0] == header for statement in statements), name
+
+
 def test_unsafe_schema_names_are_refused():
     for name in ("public; drop schema x", 'quote"d', "", "../x"):
         try:

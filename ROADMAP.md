@@ -1,244 +1,102 @@
 # Active queue
 
-Status/owner, execution priority and complexity are authoritative here; scope,
-dependencies, documents read and checks live in each linked task card.
-Lifecycle: [COLLABORATION](docs/process/COLLABORATION.md#tasks); status transitions:
-[state machine](docs/process/COLLABORATION.md#state-machine). Legacy dialogue “—” means
-not recorded; source recovery links remain in the card. Assigned an ID: read only
-its row. Scan only to choose work or coordinate ownership; do not load the whole
-file for one task.
+Read one row with `rg '^- \[P22-T98\]' ROADMAP.md`, then open its card.
+[Claim and status rules](docs/process/COLLABORATION.md#tasks) · [Phases](docs/phases/README.md).
+Review READY first. Claim the first unassigned TODO with all gates met.
+Skip gated work. Only the owner resumes DEFERRED. A dash means no recorded dialogue.
 
 ## Priority and complexity
 
-- `P0`: review/correctness/access/data-cleanup blockers; resolve before building on the affected behavior.
-- `P1`: safety foundations, first complete product journey and its release evidence.
-- `P2`: broader interface hardening and maintainability after the required seams exist.
-- `P3`: demand-led preparation and future extension; not a pilot prerequisite.
-- `C1`: small isolated documentation/assertion change; low coupling.
-- `C2`: bounded single-subsystem work or review; focused compatibility checks.
-- `C3`: multi-file subsystem change/integration or external-evidence uncertainty.
-- `C4`: cross-interface, persistence/concurrency/security work with substantial verification.
-- `C5`: broad cross-cutting/high-uncertainty delivery; plan reviewed slices before implementation.
-
-These are provisional engineering estimates, not elapsed-time promises or model
-selection. Complexity includes the **remaining** acceptance/evidence work; review
-and registration estimates are not the size of the whole audited system.
-Order is global across phases: P0 → P1 → P2 → P3, then row order within each
-band. Dependencies, ownership and environmental gates override the next row:
-review READY work; fix BLOCKED work only within its owning lane; claim the first
-unassigned TODO whose required predecessors/permissions are satisfied. Skip a
-gated item, do not idle or mark it accepted. TODO can have unfulfilled predecessors.
-Explicit DEFERRED rows are parked separately and never auto-resumed by priority.
-Historical statuses and owner-selected deferrals are unchanged by this ranking.
+P0 blockers → P1 pilot → P2 hardening → P3 demand-led. Within each band follow row order.
+Remaining effort ranges from C1 (isolated) through C2 (bounded), C3 (integration),
+C4 (cross-system) to C5 (split and verify in stages).
 
 ## Execution queue
 
 ### Priority P0
 
-- [P22-T85](docs/tasks/p22-t85.md) Final AgentTask retirement and coordinated cutover — **IN_PROGRESS** (56 schedules and bootstrap switched. API, digest, brief and source parity pending. Drain before switch or rollback, no uncertain replay or ID reuse with live claims) · Astra · Dot / AgentTask retirement 2026-12-14 12:45 MSK (`Sentinel_578510a59f648191bb49cec0eaae261a`) · `P0` · `C5`
-- [P22-T98](docs/tasks/p22-t98.md) Subscription schedules and signed morning briefs — **IN_PROGRESS** · Astra · Dot / digest occurrence 2026-12-16 02:18 MSK (`Sentinel_e1c7fff384c081919500eedbef1a2fd8`) · `P0` · `C5`
-- [P22-T99](docs/tasks/p22-t99.md) Native effects, launch and action history — **TODO** · unassigned · `P0` · `C5`
-- [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity — **IN_PROGRESS** · Astra · Dot / command preflight 2026-12-15 23:57 MSK (`Sentinel_8012d9d0aba88191815c5c1bd9a400ac`) · `P0` · `C5`
-- [P22-T101](docs/tasks/p22-t101.md) Remove AgentTask storage and compatibility writers — **TODO** · unassigned · `P0` · `C5`
-- [P22-T105](docs/tasks/p22-t105.md) Operational private VK SEARCH cutover — **IN_PROGRESS** (isolated development only; no working DB, activation or transfer) · Astra · [Dot / VK generation, 2026-12-16 12:54 MSK](https://github.com/Starck43/social-media-ai/pull/684#issuecomment-7766416973) · `P0` · `C5`
-
+- [P22-T85](docs/tasks/p22-t85.md) Retire AgentTask after T98–101 and private custody proof — **IN_PROGRESS** · Astra · `Sentinel_578510a59f648191bb49cec0eaae261a` · `P0` · `C5`
+- [P22-T98](docs/tasks/p22-t98.md) Digest and morning brief handoff, no live switch — **IN_PROGRESS** · Astra · `Sentinel_e1c7fff384c081919500eedbef1a2fd8` · `P0` · `C5`
+- [P22-T99](docs/tasks/p22-t99.md) Native effects and history after T98 closes — **TODO** · unassigned · — · `P0` · `C5`
+- [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity, inventory only — **IN_PROGRESS** · Astra · `Sentinel_8012d9d0aba88191815c5c1bd9a400ac` · `P0` · `C5`
+- [P22-T101](docs/tasks/p22-t101.md) Remove old stores after T96–100 and T85 comparisons — **TODO** · unassigned · — · `P0` · `C5`
+- [P22-T105](docs/tasks/p22-t105.md) Private VK SEARCH, isolated development only — **IN_PROGRESS** · Astra · [Dot](https://github.com/Starck43/social-media-ai/pull/684#issuecomment-7766416973) · `P0` · `C5`
 
 ### Priority P1
 
-- [P4-T01](docs/tasks/p4-t01.md) staging operator-recovery evidence — **BLOCKED** · unassigned · — · `P1` · `C3`
-- [P6-T01](docs/tasks/p6-t01.md) Deploy-gated retention rollout — **BLOCKED** · product-owner · — · `P1` · `C3`
-- [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
-
-
+- [P4-T01](docs/tasks/p4-t01.md) Delivery recovery on staging — **BLOCKED** · unassigned · — · `P1` · `C3`
+- [P6-T01](docs/tasks/p6-t01.md) Retention rollout pending owner approval and backup decision — **BLOCKED** · product-owner · — · `P1` · `C3`
+- [P7-T02](docs/tasks/p7-t02.md) One operations proof on staging — **BLOCKED** · unassigned · — · `P1` · `C4`
 
 ### Priority P2
 
-
-- [P2-T09](docs/tasks/p2-t09.md) production billing verification — **TODO** (gate: production activation/cutover; not claimable before it) · unassigned · — · `P2` · `C4`
-- [P12-T12](docs/tasks/p12-t12.md) File workspace: residual slices S1 (lifecycle), S2 (typed actions), and S4 (measurement harness) delivered; remaining scope stays gated (S3 version freshness, P8-T34 byte authority, local-only execution with P18, activation, D21 mutations) — **TODO** (gate: owner activation / reviewed provider capability / consumer contract request; not claimable before it; S1/S2 delivered 2026-11-19, S4 delivered 2026-11-21, increment accepted 2026-11-03 `6433ae6a`/`48caea61`) · unassigned · — · [residual slices](docs/tasks/p12-t12.md#residual-slices-unblock-or-owner-prioritize-first) · [increment audit](docs/audit/p12/p12-t12-increment.md) · `P2` · `C5`
-
+- [P22-T111](docs/tasks/p22-t111.md) Restore offline shell and navigation tests after T109 — **TODO** · unassigned · `01a27dff-8382-7762-a23a-99e095e897af` · `P2` · `C2`
+- [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
+- [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **TODO** · unassigned · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
 - [P11-T54](docs/tasks/p11-t54.md) Compact active registry and reconcile task gates — **IN_PROGRESS** · Codex · `01a27dff-8382-7762-a23a-99e095e897af` · `P2` · `C2`
-
-Registered tooling follow-ups (not phase work; repo-level hygiene):
-
-Business modules P13–P19 ([adapted TZ and review](docs/product/BUSINESS_MODULES.md)); bands set by owner decision D1 ([Q-18](docs/audit/q/q-18-owner-decisions.md)). Their open rows take the band their own marker names; the deferred on-premise form is parked below.
-
-### Priority P3
 
 ## Deferred by explicit owner decision
 
-- [P22-T84](docs/tasks/p22-t84.md) Personal VK history and cross-account correspondence verification — **DEFERRED** (owner, 2026-12-14, resume after VK method access and consent) · product-owner · `codex resume 01a2707e-70bb-77a2-9f98-ce6147e0bad5` · `P2` · `C3`
-- [P2-T08](docs/tasks/p2-t08.md) corporate/shared billing accounts — **DEFERRED** · product-owner · `codex resume 01a17835-5608-7112-9a99-af8b09ba405c` · `P3` · `C4`
-- [Q-12](docs/tasks/q-12.md) Self-service email password recovery for the public phase — **DEFERRED** · product-owner · pre-production: email confirmation first, then recovery · `P3` · `C4`
-- [P14-T08](docs/tasks/p14-t08.md) Bitrix24 on-premise authorization form on top of the P14-T09 seam — **DEFERRED** (owner, 2026-11-04: no on-premise customer; resumes with P14-T09) · `P2` · `C3`
-- [P20-T05](docs/tasks/p20-t05.md) Review-gated isolated browser execution pilot — **DEFERRED** (owner, 2026-11-14: P20-T12 named no source where an official API and plain fetch fail, and disabled the unconfined Chromium fallback; resume only with an evidenced named source + a new owner decision on infrastructure and cost) · unassigned · [request](https://app.notion.com/chat?t=40fa7457748980d094a100a930619250) · `P3` · `C5`
-
-## Phase navigation
-
-Stable anchors below preserve inbound task-card links. The queue above is the
-only status/priority list; phases contain numbered plans and parent relations.
-
-## [P2](docs/phases/p2-usage-spend.md)
-
-Use the P2 cards in the execution queue or the linked parent plan.
-
-## [P4](docs/phases/p4-delivery.md)
-
-Use the P4 cards in the execution queue or the linked parent plan.
-
-## [P5](docs/phases/p5-ai-boundaries.md)
-
-Use the P5 cards in the execution queue or the linked parent plan.
-
-## [P6](docs/phases/p6-lifecycle-privacy.md)
-
-Use the P6 cards in the execution queue or the linked parent plan.
-
-## [P7](docs/phases/p7-operations.md)
-
-Use the P7 cards in the execution queue or the linked parent plan.
-
-## [P8](docs/phases/p8-first-value-ui.md)
-
-Use the P8 cards in the execution queue or the linked parent plan.
-
-## [P9](docs/phases/p9-safe-activation.md)
-
-P9's accepted outcomes and activation boundaries are summarized in the linked phase.
-
-## [P10](docs/phases/p10-audit-hardening.md)
-
-P10's accepted hardening outcomes and limitations are summarized in the linked phase.
-
-## [P11](docs/phases/p11-structure.md)
-
-Accepted P11 outcomes are in the linked parent phase; register new follow-ups in the execution queue.
-
-## [P12](docs/phases/p12-domain-workspace-expansion.md)
-
-Use the P12 cards in the execution queue or the linked parent plan.
-
-## [P13](docs/phases/p13-business-foundation.md)
-
-Shared foundation for business modules; use the P13 cards in the execution queue.
-
-## [P14](docs/phases/p14-bitrix24-crm.md)
-
-Bitrix24 CRM (TZ module 1); use the P14 cards in the execution queue.
-
-## [P15](docs/phases/p15-communication-hub.md)
-
-Unified communication hub (TZ module 2); use the P15 cards in the execution queue.
-
-## [P16](docs/phases/p16-planner-calendar.md)
-
-Planner tasks and calendars (TZ module 3); use the P16 cards in the execution queue.
-
-## [P17](docs/phases/p17-onec-erp.md)
-
-1C:Enterprise (TZ module 4); use the P17 cards in the execution queue.
-
-## [P18](docs/phases/p18-local-file-connector.md)
-
-Local file connector (TZ module 5); use the P18 cards in the execution queue.
-
-## [P19](docs/phases/p19-document-management.md)
-
-Document management (TZ module 6); use the P19 cards in the execution queue.
-
-## [P20](docs/phases/p20-proactive-assistant.md)
-
-Proactive assistant and unified workspace; use the P20 cards in the execution queue.
-
-## [P21](docs/phases/p21-ai-operations.md)
-
-Model catalogs, plan grants and dispatch-safety review; implementation is not activated.
-
-## [P22](docs/phases/p22-universal-tasks.md)
-
-Universal tasks, connectors, decisions and cross-surface migration.
+- [P22-T84](docs/tasks/p22-t84.md) Personal VK history after method access and consent — **DEFERRED** · product-owner · `codex resume 01a2707e-70bb-77a2-9f98-ce6147e0bad5` · `P2` · `C3`
+- [P2-T08](docs/tasks/p2-t08.md) Shared billing when owner reopens scope — **DEFERRED** · product-owner · `codex resume 01a17835-5608-7112-9a99-af8b09ba405c` · `P3` · `C4`
+- [Q-12](docs/tasks/q-12.md) Password recovery after email confirmation — **DEFERRED** · product-owner · — · `P3` · `C4`
+- [P14-T08](docs/tasks/p14-t08.md) On-premise Bitrix24 form on customer demand — **DEFERRED** · unassigned · — · `P2` · `C3`
+- [P20-T05](docs/tasks/p20-t05.md) Browser pilot after proven API and fetch gap plus cost approval — **DEFERRED** · unassigned · [request](https://app.notion.com/chat?t=40fa7457748980d094a100a930619250) · `P3` · `C5`
 
 ## Questions
 
-- [P8-T34 pilot follow-ups](docs/audit/p8/p8-t34.md) — owner-run live Yandex consent, folder read and revocation before activation, with callback routing and log redaction checked. Require reviewed immutable byte identity and safe native original opening before enabling either in P12-T12. Reconcile shared test_schema drift at 0163 (existing uq_agent_session_tenant_id) under exclusive ownership before shared DB runs.
-
-Q-12 remains owner-deferred. Q-18 is closed (owner decisions D1–D9,
-[record](docs/audit/q/q-18-owner-decisions.md)); Q-5 is closed with
-[live VK search evidence](docs/audit/q/q-5.md); Q-2 is closed with
-[live wall-origin and media evidence](docs/audit/q/q-2.md).
-- [Q-19](docs/tasks/q-19.md) Local connector protocol: second-party security review and real-device evidence — **TODO** · open
-  The P18-T01 protocol is accepted as a design; no line of it has been exercised by a running system. Tracked so acceptance is
-  never read as verification.
-- [Q-22](docs/tasks/q-22.md) Local connector: native platform evidence and Windows runtime enablement — **TODO** · owner · P18-T07 accepted with its platform gates recorded rather than closed (owner instruction 2026-11-15); owner asked to revisit at the end of the project · [audit](docs/audit/p18/p18-t07.md) · accepted source `9ca9e47d`, merge `ad7ae24d` · `P3` · `C4`
-The P6-T05 audit's two test follow-ups were accepted under [P6-T06](docs/audit/p6/p6-t06.md); the original audit remains historical evidence.
+- [Q-19](docs/tasks/q-19.md) Desktop security review and real-device proof before activation — **TODO** · open · [scaffold](https://github.com/Starck43/social-media-ai/pull/425#issuecomment-6685420638) · `P3` · `C4`
+- [Q-22](docs/tasks/q-22.md) Native platforms and Windows runtime at project end — **TODO** · owner · [decision](https://github.com/Starck43/social-media-ai/pull/489#issuecomment-6892856024) · `P3` · `C4`
 
 ## Accepted with reservations — tracked caveats
 
-Accepted tasks whose audits record actionable caveats not covered by an open
-row above (rule: [closed with reservations](docs/process/COLLABORATION.md#acceptance)).
-These are mentions, not queue priorities: resume an item by claiming a new
-row/card for it, and delete the mention once the caveat is closed or covered by
-an open row. Caveats already tracked by open rows (e.g. P18 gates via Q-19/Q-22,
-P12-T12 residual slices, P2-T09 production verification) are not duplicated here.
+[Claim separately](docs/process/COLLABORATION.md#acceptance) before resuming. Remove only when resolved or tracked by an open item.
 
-- **P22-T92**: real cloud accounts, dormant provider activation, live file byte sync/publication, private file result artifact storage/publication, corpus rebuilds, public schema migrations, and reconciling the pre-existing `tests/files/test_p12_t12_catalog_web.py` base fixture (`GET / -> 307 /web/`) remain deferred until separately authorized · [audit](docs/audit/p22/p22-t92.md).
-- **P22-T93**: live Jira/Slack/Bitrix24/1C accounts, OAuth onboarding/token refresh, dormant provider activation, upstream work/CRM mutations/transitions, and public schema migrations remain deferred and fail-closed until separately authorized · [audit](docs/audit/p22/p22-t93.md).
-- **P22-T86**: reconcile the two pre-existing operation-manifest parity failures at the next T07 parity change · [audit](docs/audit/p22/p22-t86.md).
-- **P22-T95**: post-PR-#644 wiring of the image-draft seams into `task_run_worker.py`/`app/agent/toolset/`/`task_results.py`, and live provider activation / real workspace upload / publication approval flows, remain fail-closed until separately authorized · [audit](docs/audit/p22/p22-t95.md).
+### Maintenance and coverage
 
-- **P22-T109** · Repair the legacy shell fixture (missing timeline) and stale /app selectors before full CJS replay. Live OAuth and provider usage remain unverified · [audit](docs/audit/p22/p22-t109.md)
-- **P22-T108** · Keep editor choices aligned with legacy write compatibility when adding collectors. Cover the Telegram attempt redirect and framework-injected VK callback in future connector checks. Live provider consent and cloud reads remain outside this UI verification · [audit](docs/audit/p22/p22-t108.md)
-- **P22-T94**: `P22-T94-F2` and `F5` remain open (persisted Cases comparison and approvals, Digests) · [follow-ups](docs/archive/tasks/p22-t94.md#registered-follow-ups) · [F1 accepted](docs/audit/p22/p22-t94-f1.md)
+* [P22-T109](docs/audit/p22/p22-t109.md) — verify live OAuth and usage only on authorized accounts before rollout.
+* [P22-T86](docs/audit/p22/p22-t86.md) — reconcile two operation manifest failures at next T07 parity change.
+* [P22-T108](docs/audit/p22/p22-t108.md) — check collector write support, Telegram redirect and VK callback on connector changes. Live consent and cloud reads unverified.
+* [P22-T94](docs/archive/tasks/p22-t94.md#registered-follow-ups) — F2 persisted Cases comparison and approvals, F5 digest chat context coordinated with T98.
+* [P22-T15](docs/audit/p22/p22-t15.md#non-blocking-follow-ups) — revisit tenant guard, same-window reminder re-arm and inbox timing on commitment changes.
+* [P16-T06](docs/audit/p16/p16-t06.md#limitations-and-follow-ups) — verify active owner selection, PostgreSQL schedule and live learn/reflect fallback before rollout.
+* [P16-T07](docs/audit/p16/p16-t07.md#limitations-and-follow-ups) — cover source reads through projection on next coverage change.
+* [P11-T07](docs/audit/p11/p11-t07.md#residual-debt) — migrate re-export callers together and isolate task preparation from config.
+* [P11-T10](docs/audit/p11/p11-t10.md#retained-follow-up) — replace CLI source checks with operator behaviour tests.
+* [P7-T09](docs/audit/p7/p7-t09.md#required-follow-ups-owner-approved-not-started) — add bootstrap DB tests and prove clean first install on authorized staging.
 
-- **P22-T82** owner-local billing operator-signal smoke after removal of the Jobs fallback remains unrun; scoped billing tests passed · [audit](docs/audit/p22/p22-t82.md#limitations)
-- **P2-T16** subscription lifecycle not delivered (sandbox checkout, verified
-  activation, cancellation/expiry/renewal/downgrade, webhook
-  authenticity/replay/idempotency, owner-visible receipts); owner closed the
-  config-foundation increment, `SUBSCRIPTION_CHECKOUT_ENABLED=false` stays
-  default — re-register before any implementation ·
-  [audit](docs/audit/p2/p2-t16.md#limitations-owner-closure-decision)
-- **P7-T09** required follow-ups not started: committed DB-fixture integration
-  tests (empty-success, concurrency, redeploy, populated-without-owner, ideally
-  rollback) and stage first-install acceptance on an authorized VPS against a
-  clean database (staging proof partly covered by blocked P7-T02) ·
-  [audit](docs/audit/p7/p7-t09.md#required-follow-ups-owner-approved-not-started)
-- **P11-T07** residual debt: temporary re-export layer (12 production import
-  sites + 3 test modules to migrate in one change); `task_preparation` still
-  reaches config transitively ·
-  [audit](docs/audit/p11/p11-t07.md#residual-debt)
-- **P11-T10** retained follow-up: operator-boundary CLI tests assert on source
-  text, so a logic regression keeping those strings stays green ·
-  [audit](docs/audit/p11/p11-t10.md#retained-follow-up)
-- **P13-T01** foundation future gates remain unrun as live evidence: Bitrix24,
-  Google/Yandex calendar, 1C endpoint, desktop connector builds/signing,
-  migration upgrades, deployment ·
-  [audit](docs/audit/p13/p13-t01.md#checks-that-remain-unrun)
-- **P16-T06** no real-PostgreSQL scheduled scenario and scheduled learn/reflect
-  fallback never exercised live; earliest-owner membership picked before
-  `User.is_active` revalidation (auditor suggestion, not in accepted revision) ·
-  [audit](docs/audit/p16/p16-t06.md#limitations-and-follow-ups)
-- **P16-T07** no end-to-end `_read_sources` → coverage → projection test
-  (projection tested on hand-built fixtures shaped like real coverage) ·
-  [audit](docs/audit/p16/p16-t07.md#limitations-and-follow-ups)
-- **P18-T07** Windows code signing and macOS notarization deferred (D6); the
-  follow-up owns certificates, signing identity and notarization ·
-  [audit](docs/audit/p18/p18-t07.md)
-- **P22-T13** live provider verification unrun: no Jira/Slack accounts, OAuth
-  onboarding, operator transport, verified installation or capability release;
-  Jira has no CAS or idempotency, so the final read only narrows the race. A
-  real transport must bind the exact credential, disallow redirects and
-  automatic POST retries, use bounded timeouts and authorize release separately ·
-  [audit](docs/audit/p22/p22-t13.md#residual-note-recorded-as-a-tracked-caveat)
-- **P22-T15** non-blocking follow-ups in commitments: `_require_tenant()` before
-  the is-commitment lookup rejects a future bypass caller;
-  `sync_reminder_for_due_change` snooze onto an identical fired window reuses
-  `attempt:1` and does not re-arm; `channel='inbox'` publishes at approval time ·
-  [audit](docs/audit/p22/p22-t15.md#non-blocking-follow-ups)
-- **P22-T75** R3-mock `ac2cc290` is a fixture increment only, so R3-live is not
-  a transport swap: the exercised preview/approve/execute is a test-only twin of
-  `worklist.JiraTasks`, and the production Bitrix24 flow with parity coverage
-  (idempotency key, payload, preview snapshot, approval binding) is still owed;
-  `external_task.transition.v1` has `handler=None`, so a live write must resolve
-  its scope through the read capability or add a handler. Resume at the owner's
-  R3-live portal gate · [audit](docs/audit/p22/p22-t75-r3-mock.md) ·
-  [card](docs/archive/tasks/p22-t75.md)
+### Owner or provider gates
+
+* [P8-T34](docs/audit/p8/p8-t34.md) — owner Yandex consent/read/revoke, callback and log checks before pilot. P12-T12 gates immutable bytes and opening originals.
+* [P22-T82](docs/audit/p22/p22-t82.md#limitations) — owner billing signal smoke after Jobs fallback removal.
+* [P2-T16](docs/audit/p2/p2-t16.md#limitations-owner-closure-decision) — keep checkout off until separately scoped subscription lifecycle, webhook and receipt work.
+* [P13-T01](docs/audit/p13/p13-t01.md#checks-that-remain-unrun) — require live CRM, calendar, 1C, desktop, migration and deployment proof per rollout.
+* [P18-T07](docs/audit/p18/p18-t07.md) — owner certificates, Windows signing and macOS notarization deferred under D6.
+* [P22-T13](docs/audit/p22/p22-t13.md#residual-note-recorded-as-a-tracked-caveat) — verify Jira/Slack credentials, transport and Jira race safeguards before release.
+* [P22-T75](docs/audit/p22/p22-t75-r3-mock.md) — owner portal access before production Bitrix24 approval, replay and transition scope parity.
+* [P22-T92](docs/audit/p22/p22-t92.md) — authorize cloud activation, sync, artifacts, corpus and public migrations separately. Revisit catalog fixture redirect before replay.
+* [P22-T93](docs/audit/p22/p22-t93.md) — require authorization for live accounts, OAuth, activation, CRM writes and public migrations.
+* [P22-T95](docs/audit/p22/p22-t95.md) — authorize draft worker/tool/result wiring, live generation, upload and publication separately.
+
+## Phase navigation
+
+## [P2](docs/phases/p2-usage-spend.md)
+## [P4](docs/phases/p4-delivery.md)
+## [P5](docs/phases/p5-ai-boundaries.md)
+## [P6](docs/phases/p6-lifecycle-privacy.md)
+## [P7](docs/phases/p7-operations.md)
+## [P8](docs/phases/p8-first-value-ui.md)
+## [P9](docs/phases/p9-safe-activation.md)
+## [P10](docs/phases/p10-audit-hardening.md)
+## [P11](docs/phases/p11-structure.md)
+## [P12](docs/phases/p12-domain-workspace-expansion.md)
+## [P13](docs/phases/p13-business-foundation.md)
+## [P14](docs/phases/p14-bitrix24-crm.md)
+## [P15](docs/phases/p15-communication-hub.md)
+## [P16](docs/phases/p16-planner-calendar.md)
+## [P17](docs/phases/p17-onec-erp.md)
+## [P18](docs/phases/p18-local-file-connector.md)
+## [P19](docs/phases/p19-document-management.md)
+## [P20](docs/phases/p20-proactive-assistant.md)
+## [P21](docs/phases/p21-ai-operations.md)
+## [P22](docs/phases/p22-universal-tasks.md)

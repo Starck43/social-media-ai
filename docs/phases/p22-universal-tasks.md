@@ -138,12 +138,18 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 95. [P22-T95 — Image generation as a typed draft artifact operation](../audit/p22/p22-t95.md). **DONE** (2026-12-15, `28d86eb0`). Depends on T86.
 96. [P22-T96 — Source isolation and independent lifetime](../audit/p22/p22-t96.md). **DONE** (2026-12-16 MSK; Variant A only, effective on verified #669 landing). Accepted C9 rehearsal `241118f4`; archived exact C6/C8/C9 evidence, no private activation or migration integration.
 97. [P22-T97 — Independent maintenance identity and bounded dispatch](../audit/p22/p22-t97.md). **DONE** (2026-12-16 MSK, accepted `cfefb2dc`, merged `b260b945`). Numbered 0177–0178, bounded maintenance checks and claim-bound payer consent; no production rollout.
+98. [P22-T98](../tasks/p22-t98.md) — Subscription schedules and signed morning briefs.
+99. [P22-T99](../tasks/p22-t99.md) — Native effects after T98.
+100. [P22-T100](../tasks/p22-t100.md) — Canonical commands and Web parity.
+101. [P22-T101](../tasks/p22-t101.md) — Remove superseded storage after comparison and cutover.
 102. [P22-T102 — Source catalog, checks and agent entry points](../audit/p22/p22-t102.md). **DONE** (2026-12-15, `01e86bd1`). Sources lives under Agent. Settings owns credentials.
 103. [P22-T103 — Source detail overview and shared editor controls](../audit/p22/p22-t103.md). **DONE** (2026-12-15, `99fe33a3`). The page and dialog show collection readiness, access and task links and share the editor controls.
 104. [P22-T104 — Source catalog and detail UI polish, actions menu, dependent settings, and desktop sidebar](../audit/p22/p22-t104.md). **DONE** (2026-12-15, `3be041df`). Catalog filter pills, transparent tables/settings, «Действия» menu, consistent modal open, fail-closed/legacy-safe dependent field validation, inline «Активен» switch, and full-height desktop right sidebar.
-105. [P22-T105 — Operational private VK SEARCH cutover](../tasks/p22-t105.md). Unassigned; separate authorization and T85 operational gates required.
+105. [P22-T105 — Operational private VK SEARCH cutover](../tasks/p22-t105.md). Isolated development only. Operational transfer requires separate approval and T85 evidence.
 106. [P22-T106 — VK deployment callback and password defaults](../audit/p22/p22-t106.md). **DONE** (2026-12-16, `07e62acd`). Derive callbacks from the public URL and resolve the documented password minimum per environment.
 107. [P22-T107 — Deployment settings cleanup](../audit/p22/p22-t107.md). **DONE** (2026-12-16, `b0320e05`). Removed nine inactive settings and honored shorter production access token lifetimes.
 108. [P22-T108 — In-place source connections and usage](../audit/p22/p22-t108.md). **DONE** (2026-12-16, `b2aa6825`, merge `8bc0be91`). Six service dialogs, separate VK sandbox, task usage badges and bounded diagnostics.
 109. [P22-T109 — Source detail and account menu](../audit/p22/p22-t109.md). **DONE** (2026-12-16, `8295eb78`). Shared source metrics, in-place VK reconnect and compact personal limits.
 110. [P22-T110 — Source catalog and connections](../audit/p22/p22-t110.md). **DONE** (2026-12-16, `2d6adbc4`). Verified service states, compact access and task counts, contextual editor returns.
+
+111. [P22-T111](../tasks/p22-t111.md) — Restore offline shell and navigation checks after T109.

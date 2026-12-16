@@ -21,9 +21,29 @@
         window.addEventListener('storage', event => {
             if (event.key === key) { document.documentElement.dataset.sidebarCollapsed = String(event.newValue === 'true'); sync(); }
         });
+        const loadAccountSummary = async (label) => {
+            if (label.getAttribute('aria-busy') === 'true') return;
+            label.setAttribute('aria-busy', 'true');
+            label.textContent = 'Загрузка лимитов…';
+            try {
+                const response = await fetch('/web/settings/account/limits', { cache: 'no-store', redirect: 'error' });
+                if (!response.ok) throw new Error();
+                const { summary } = await response.json();
+                if (typeof summary !== 'string' || !summary) throw new Error();
+                label.textContent = summary;
+            } catch (_) {
+                label.textContent = 'Личные лимиты недоступны';
+            } finally {
+                label.removeAttribute('aria-busy');
+            }
+        };
         const closePopover = (popover, focus = false) => {
             popover.querySelector('[data-popover-trigger]').setAttribute('aria-expanded', 'false');
             popover.querySelector('.shell-popover-panel').hidden = true;
+            if (popover.classList.contains('shell-account')) {
+                const switcher = popover.querySelector('.shell-workspace-switcher[open]');
+                if (switcher) switcher.open = false;
+            }
             if (focus) popover.querySelector('[data-popover-trigger]').focus();
         };
         const initializedPopovers = new WeakSet();
@@ -61,6 +81,11 @@
                 const panel = popover.querySelector('.shell-popover-panel');
                 if (!panel || !trigger) return;
                 const search = panel.querySelector('[data-picker-filter]');
+                panel.querySelector('.shell-account-tariff')?.addEventListener('click', () => {
+                    // The tariff link can be a same-page fragment inside the mobile drawer.
+                    closePopover(popover);
+                    panel.closest('dialog.shell-drawer[open]')?.close();
+                });
                 if (search) {
                     const options = [...panel.querySelectorAll('[data-popover-option], [data-member-option]')];
                     function filterOptions() {
@@ -98,7 +123,11 @@
                 }
                 let timer, openedByHover = false;
                 const open = (fromHover = false) => {
-                    if (panel.hidden) openedByHover = fromHover;
+                    if (panel.hidden) {
+                        openedByHover = fromHover;
+                        const label = panel.querySelector('[data-account-summary]');
+                        if (label) loadAccountSummary(label);
+                    }
                     clearTimeout(timer);
                     document.querySelectorAll('[data-shell-popover]').forEach(other => { if (other !== popover) closePopover(other); });
                     panel.hidden = false;
@@ -141,8 +170,16 @@
                     }
                 });
                 popover.addEventListener('keydown', event => {
-                    // Options must stay inside this popover; Escape closes it.
-                    if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); event.stopPropagation(); closePopover(popover, true); return; }
+                    if (event.key === 'Escape' && !panel.hidden) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        const switcher = panel.querySelector('.shell-workspace-switcher[open]');
+                        if (switcher) {
+                            switcher.open = false;
+                            switcher.querySelector('summary').focus();
+                        } else closePopover(popover, true);
+                        return;
+                    }
                     if (panel.hidden || !popover.hasAttribute('data-popover-select')) return;
                     if (event.target === trigger || event.target === search) return;
                     moveOptions(event, panel);

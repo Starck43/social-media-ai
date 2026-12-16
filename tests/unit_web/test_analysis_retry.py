@@ -490,7 +490,7 @@ def test_source_detail_shows_entity_settings_stats_and_one_task_cta():
     assert 'name="token_owner"' in html
     assert 'name="is_active"' in html
     assert "Связанные с источником задачи" in html
-    assert 'href="/web/tasks/51"' in html
+    assert 'href="/web/tasks/legacy/agent/51"' in html
     assert "Создать задачу для источника" not in html
     assert "progress" not in html.lower()
     assert "Повторить анализ" not in html

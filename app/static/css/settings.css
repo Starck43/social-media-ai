@@ -747,3 +747,17 @@ html.dark .settings-connector-plan-gate {
 .settings-key-input:focus {
   border-color: var(--ui-accent);
 }
+
+#account-tariff { scroll-margin-top: 1rem; }
+.account-limits > div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: .25rem 1rem;
+    padding-block: .5rem;
+    border-bottom: 1px solid var(--color-border);
+    font-size: .875rem;
+    overflow-wrap: anywhere;
+}
+.account-limits dt { color: var(--color-text-secondary); }
+.account-limits dd { margin: 0; font-variant-numeric: tabular-nums; }

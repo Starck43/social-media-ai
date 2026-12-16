@@ -213,7 +213,8 @@ async def test_detail_page_explains_how_the_source_collects() -> None:
             assert "Настройки источника" in page.text
             assert "Связанные с источником задачи" in page.text
             assert "Создать задачу для источника" not in page.text
-            assert f"source_id={source_id}" not in page.text
+            assert f"/web/tasks/new?source_id={source_id}" not in page.text
+            assert f"/web/analytics?source_id={source_id}&amp;days=all" in page.text
             assert 'id="source-analysis-progress"' not in page.text
             assert "Последние анализы" not in page.text
             assert dict(COLLECTION_MODES)[MODE_USER] in page.text

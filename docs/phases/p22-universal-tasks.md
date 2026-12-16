@@ -145,4 +145,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 106. [P22-T106 — VK deployment callback and password defaults](../audit/p22/p22-t106.md). **DONE** (2026-12-16, `07e62acd`). Derive callbacks from the public URL and resolve the documented password minimum per environment.
 107. [P22-T107 — Deployment settings cleanup](../audit/p22/p22-t107.md). **DONE** (2026-12-16, `b0320e05`). Removed nine inactive settings and honored shorter production access token lifetimes.
 108. [P22-T108 — In-place source connections and usage](../audit/p22/p22-t108.md). **DONE** (2026-12-16, `b2aa6825`, merge `8bc0be91`). Six service dialogs, separate VK sandbox, task usage badges and bounded diagnostics.
-109. [P22-T109 — Source detail and account menu](../tasks/p22-t109.md).
+109. [P22-T109 — Source detail and account menu](../audit/p22/p22-t109.md). **DONE** (2026-12-16, `8295eb78`). Shared source metrics, in-place VK reconnect and compact personal limits.

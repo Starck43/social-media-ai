@@ -1,0 +1,38 @@
+{% set limits = account_limits|default({}) %}
+{% set plan = limits.get('plan') %}
+{% set budget = limits.get('budget') %}
+<section id="account-tariff" class="mt-6 ui-card" aria-labelledby="account-tariff-title">
+    <h3 id="account-tariff-title" class="text-sm font-semibold">Тариф и лимиты{% if plan %} · {{ plan.name }}{% endif %}</h3>
+    {% if plan %}
+    <dl class="account-limits">
+        {% if plan.workspaces is defined %}<div><dt>Своих пространств</dt><dd>{{ plan.workspaces }}</dd></div>{% endif %}
+        {% if plan.limit is defined %}
+        <div><dt>Лимит токенов на {{ plan.days }} дней</dt><dd>{{ plan.limit }}</dd></div>
+        {% if plan.used is defined %}
+        <div><dt>Использовано по тарифу</dt><dd>{{ plan.used }}</dd></div>
+        <div><dt>В резерве</dt><dd>{{ plan.reserved }}</dd></div>
+        <div><dt>Конец периода</dt><dd>{{ plan.until }} UTC</dd></div>
+        {% endif %}
+        {% endif %}
+    </dl>
+    {% if plan.models|default([]) %}
+    <h4 class="mt-4 text-sm font-semibold">Мои запросы за этот период</h4>
+    <p class="mt-1 text-xs ui-muted">Подтверждённый расход токенов по моделям. У всех моделей общий лимит тарифа.</p>
+    <dl class="account-limits">
+        {% for model, count in plan.models %}<div><dt>{{ model }}</dt><dd>{{ count }}</dd></div>{% endfor %}
+    </dl>
+    {% endif %}
+    {% endif %}
+    {% if budget %}
+    <h4 class="mt-4 text-sm font-semibold">Личный бюджет за сегодня · USD, UTC</h4>
+    <dl class="account-limits">
+        <div><dt>Дневной лимит</dt><dd>{{ budget.limit }}</dd></div>
+        <div><dt>Списано</dt><dd>{{ budget.used }}</dd></div>
+        <div><dt>В резерве</dt><dd>{{ budget.reserved }}</dd></div>
+    </dl>
+    {% if not budget.complete %}<p class="mt-2 text-xs ui-muted">Итог пока неполный. Стоимость части запросов ещё не подтверждена.</p>{% endif %}
+    {% endif %}
+    {% if not plan and not budget %}
+    <p class="mt-2 text-sm ui-muted">{{ 'Данные о личных лимитах сейчас недоступны.' if account_limits_enabled|default(false) else 'Личные лимиты не подключены.' }}</p>
+    {% endif %}
+</section>

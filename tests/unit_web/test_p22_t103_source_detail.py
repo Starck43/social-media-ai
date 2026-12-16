@@ -70,8 +70,9 @@ def test_editor_preserves_values_and_dialog_boundary(dialog):
         pending_count=12,
         given_up=3,
     )
-    assert 'class="source-stats" open' in page
-    assert 'class="text-2xl">9</p>' in page and 'class="text-2xl">3' in page
+    assert '<details class="source-stats"' not in page
+    assert 'aria-controls="source-waiting"' in page and 'class="source-value">9 ' in page
+    assert 'aria-controls="source-stopped"' in page and 'class="source-value">3 ' in page
     assert 'name="tenant_id" value="7"' in page and 'name="token_owner" value="4"' in page
     assert page.count("ui-button-primary") == 1
     assert ('hx-target="#source-detail-body"' in page) is dialog
@@ -119,3 +120,35 @@ def test_platform_icon_exposes_one_label_only_when_standalone():
     assert 'role="img" aria-label="ВКонтакте"' in standalone and "<title>ВКонтакте</title>" in standalone
     decorative = icons.brand_icon("vk", "ВКонтакте", decorative=True)
     assert 'aria-hidden="true"' in decorative and "<title>" not in decorative and "aria-label" not in decorative
+
+
+@pytest.mark.parametrize("dialog", [False, True])
+def test_metrics_and_task_links_are_scoped_to_the_source(dialog):
+    template = "_source_detail_body" if dialog else "source_detail"
+    task = NS(
+        id=42,
+        name="Мониторинг",
+        effective_active=False,
+        is_active=True,
+        cron_label="Ежедневно",
+        next_run_label="не запланирован",
+    )
+    page = render(
+        template,
+        dialog_view=dialog,
+        analytics_count=2,
+        recent_count=2,
+        can_view_analytics=True,
+        schedules=[task],
+        sentiment_label="0.50",
+        sentiment_history=[dict(analysis_date="16.12.2026", sentiment=0.5)],
+    )
+    assert 'href="/web/analytics?source_id=7&amp;days=all"' in page
+    assert 'aria-controls="source-sentiment"' in page and "16.12.2026" in page and "+0.50" in page
+    assert 'aria-controls="source-stopped"' not in page and 'aria-controls="source-waiting"' not in page
+    assert "расчётная стоимость" not in page
+    assert 'href="/web/tasks/legacy/agent/42"' in page and "Приостановлена · Ежедневно" in page
+    denied = render(template, dialog_view=dialog, analytics_count=2, can_view_analytics=False)
+    assert "/web/analytics?" not in denied
+    empty = render(template, dialog_view=dialog)
+    assert "Данных пока нет" in empty and 'class="source-metrics"' not in empty

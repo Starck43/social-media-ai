@@ -319,7 +319,7 @@ def test_wizard_page_carries_the_dialog_and_its_script() -> None:
 
 def test_detail_offers_vk_authorization_when_the_key_needs_action(env: Environment) -> None:
     page = env.get_template("web/_source_detail_body.html").render(
-        **_detail_context(_source(5, "Стена"), owner_connection=_connection())
+        **_detail_context(_source(5, "Стена"), source_owner_id=1, owner_connection=_connection())
     )
     assert "Сбор и доступ" in page
     assert 'href="/connections/vk/authorize?next=/web/sources/5"' in page

@@ -27,7 +27,7 @@ from html import escape
 from typing import Any
 
 from fastapi import APIRouter, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from app.core.config import settings
 from app.models.tenancy.tenant import Tenant
@@ -182,6 +182,18 @@ def _visible_tab(request: Request, tenant_id: int | None, visible: tuple[str, ..
     return tab if tab in visible else visible[0]
 
 
+@router.get("/account/limits")
+async def account_limits_summary(request: Request):
+    """The menu requests a scalar summary only when opened."""
+    from .account_limits import account_limits, menu_summary
+
+    headers = {"Cache-Control": "private, no-store"}
+    if not _personal_access(request):
+        return JSONResponse({}, status_code=403, headers=headers)
+    data = await account_limits(request.state.web_user.id, details=False)
+    return JSONResponse({"summary": menu_summary(data)}, headers=headers)
+
+
 @router.get("")
 @router.get("/")
 async def settings_page(request: Request):
@@ -208,6 +220,14 @@ async def settings_page(request: Request):
         "is_superuser": False,
         "settings_scope": "personal" if tab in ("account", "connections", "models") else "workspace",
     }
+
+    if tab == "account" and (
+        settings.PERSONAL_BILLING_ENABLED or getattr(settings, "USER_SERVICE_PLANS_ENABLED", False)
+    ):
+        from .account_limits import account_limits, menu_summary
+
+        limits = await account_limits(user.id, details=True)
+        context.update(account_limits=limits, account_summary=menu_summary(limits))
 
     if tab == "account" and _workspace_access(request, tenant_id) and settings.PERSONAL_BILLING_ENABLED:
         from .billing import maintenance_controls

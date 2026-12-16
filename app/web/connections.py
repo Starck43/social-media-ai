@@ -14,11 +14,11 @@ aliases so bookmarks and the API flow keep working.
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.services.social.connections import CONNECTIONS_BY_PLATFORM
 
-from .deps import add_flash, safe_next
+from .deps import add_flash, perms_can, safe_next
 
 router = APIRouter()
 
@@ -33,6 +33,28 @@ def _return_target(raw: str | None) -> str:
     return safe_next(value) or BACK
 
 
+async def _vk_reconnect_allowed(request: Request, source_id: int) -> bool:
+    """Resolve the saved source and owner, independently of the open editor."""
+    from app.models.collection.source import Source
+    from app.services.social.connections import connection_status, source_connection_spec
+    from app.services.social.owner import resolve_source_owner
+
+    if not perms_can(request, "source", "view"):
+        return False
+    tenant_id = request.state.tenant_id
+    source = await Source.objects.filter(id=source_id, tenant_id=tenant_id).select_related("platform").first()
+    if source is None or source.tenant_id != tenant_id:
+        return False
+    spec = source_connection_spec(source)
+    if not spec or spec.platform != "vk":
+        return False
+    owner_id = await resolve_source_owner(source)
+    if owner_id is None or owner_id != request.state.web_user.id:
+        return False
+    status = await connection_status("vk", owner_id)
+    return status.can_connect and (status.needs_action or status.state == "renewal_unverified")
+
+
 @router.get("/connections/{platform}/authorize")
 async def connection_authorize(request: Request, platform: str, next: str = ""):
     """Send the user to the platform to authorize personal access.
@@ -42,7 +64,7 @@ async def connection_authorize(request: Request, platform: str, next: str = ""):
     "connect" affordance for every platform it knows, and a dead link there is
     exactly the kind of thing that makes a UI feel unfinished.
     """
-    back = _return_target(next)
+    back = _return_target(next) if next else BACK
 
     spec = CONNECTIONS_BY_PLATFORM.get(platform)
     if spec is None:
@@ -57,6 +79,14 @@ async def connection_authorize(request: Request, platform: str, next: str = ""):
     if tenant_id is None or user_id is None:
         add_flash(request, "error", "Нет активного workspace — выберите workspace и повторите")
         return RedirectResponse(back, status_code=302)
+    source_launch = platform == "vk" and back.startswith(("/web/sources/", "/sources/"))
+    if source_launch:
+        import re
+
+        match = re.fullmatch(r"/(?:web/)?sources/([1-9][0-9]{0,17})", back)
+        if not match or not await _vk_reconnect_allowed(request, int(match[1])):
+            return JSONResponse({"error": "source_unavailable"}, status_code=403)
+
     tenant = getattr(request.state, "tenant", None)
     if hasattr(request.state, "tenant") and (tenant is None or hasattr(tenant, "plan")):
         from app.integrations.catalog.task_capabilities import connector_product_capabilities
@@ -66,6 +96,8 @@ async def connection_authorize(request: Request, platform: str, next: str = ""):
         if required_caps:
             decision = decide(tenant, required_caps)
             if not decision.allowed:
+                if source_launch:
+                    return JSONResponse({"error": "plan_denied"}, status_code=403)
                 missing = ", ".join(item["capability"] for item in decision.denials)
                 plan_label = getattr(tenant, "plan", None) or "текущем"
                 add_flash(
@@ -82,6 +114,8 @@ async def connection_authorize(request: Request, platform: str, next: str = ""):
         try:
             url = await build_authorize_url(tenant_id, user_id=user_id)
         except (PlatformConfigurationError, RuntimeError):
+            if source_launch:
+                return JSONResponse({"error": "vk_unavailable"}, status_code=503)
             # Exception text may contain sensitive values; never echo it to the browser.
             add_flash(
                 request,
@@ -90,6 +124,17 @@ async def connection_authorize(request: Request, platform: str, next: str = ""):
                 "VK_APP_ID и общей конфигурации платформы.",
             )
             return RedirectResponse(back, status_code=302)
+        if source_launch:
+            from app.integrations.oauth.source_return import remember_vk_reconnect
+
+            channel = remember_vk_reconnect(request, url)
+            if not channel:
+                return JSONResponse({"error": "vk_unavailable"}, status_code=503)
+            if request.headers.get("X-Source-Reconnect") == "1":
+                return JSONResponse(
+                    {"authorize_url": url, "channel": channel},
+                    headers={"Cache-Control": "no-store", "Vary": "X-Source-Reconnect"},
+                )
         if back == "/web/sources#connect-vk":
             from app.integrations.oauth.source_return import remember_source_return
 

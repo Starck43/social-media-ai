@@ -49,38 +49,54 @@
                         {% endif %}
                     </div>
                 {% endif %}
-                {% set has_metrics = analytics_count or pending_count or given_up %}
-                <details class="source-stats"{% if has_metrics %} open{% endif %}>
-                    <summary>
-                        <h2>{{ icon('chart') }} Статистика источника {{ icon('chevron-down') }}</h2>
-                        {% if not has_metrics %}
-                            <span class="ui-muted">Пока нет сохранённых анализов и записей в очереди.</span>
-                        {% endif %}
-                    </summary>
+                <div class="source-stats">
+                    <h2 class="sr-only">Статистика источника</h2>
+                    {% if analytics_count or pending_count or given_up %}
                     <div class="source-metrics">
-                        <div>
-                            <p class="text-2xl">{{ analytics_count }}</p>
-                            <p class="ui-muted">сохранённых анализов</p>
-                        </div>
-                        <div>
-                            <p class="text-2xl">{{ pending_count - given_up }}</p>
-                            <p class="ui-muted">сырых записей ждут анализа</p>
-                        </div>
-                        <div>
-                            <p class="text-2xl">{{ given_up }}{% if given_up %} {{ icon('alert') }}{% endif %}</p>
-                            <p class="ui-muted">попытки приостановлены</p>
-                        </div>
-                        <div>
-                            <p class="text-2xl">{{ sentiment_label }}</p>
-                            <p class="ui-muted">средняя тональность</p>
-                            {% if recent_count %}<span class="ui-muted">последних анализов · {{ recent_count }}</span>{% endif %}
-                        </div>
-                        <div>
-                            <p class="text-2xl">${{ "%.2f"|format(cost_usd) }}</p>
-                            <p class="ui-muted">расчётная стоимость</p>
-                        </div>
+                        {% set linked = can_view_analytics and analytics_count %}
+                        {% if linked %}<a href="/web/analytics?source_id={{ source.id }}&amp;days=all">{% else %}<div>{% endif %}
+                            <span class="source-value">{{ analytics_count }}{% if linked %} {{ icon('arrow-right') }}{% endif %}</span>
+                            <span>Анализы</span>
+                        {% if linked %}</a>{% else %}</div>{% endif %}
+                        {% for key, value, label in [('waiting', pending_count - given_up, 'В очереди'),
+                                                     ('stopped', given_up, 'Приостановлено'),
+                                                     ('sentiment', sentiment_label, 'Тональность')] %}
+                            {% set expandable = sentiment_history if key == 'sentiment' else value %}
+                            {% if expandable %}
+                            <button type="button" aria-expanded="false" aria-controls="source-{{ key }}">
+                            {% else %}<div>{% endif %}
+                                <span class="source-value">{{ value }}{% if expandable %} {{ icon('chevron-down') }}{% endif %}</span>
+                                <span>{{ label }}</span>
+                            {% if expandable %}</button>{% else %}</div>{% endif %}
+                        {% endfor %}
                     </div>
-                </details>
+                    {% for stopped, key in [(false, 'waiting'), (true, 'stopped')] %}
+                        {% set info = (backlog|default({})).get(stopped) %}
+                        <div class="source-breakdown" id="source-{{ key }}" hidden>
+                            {% if stopped %}
+                                Лимит попыток исчерпан. Автоматические повторы остановлены.
+                            {% else %}
+                                Записи ждут анализа. Обработка зависит от расписания и условий отбора в задаче.
+                            {% endif %}
+                            {% if info %}
+                            <p>Самая ранняя запись · {{ info.oldest }}. Наибольшее число попыток · {{ info.attempts }}</p>
+                            {% endif %}
+                        </div>
+                    {% endfor %}
+                    {% if sentiment_history %}
+                    <div class="source-breakdown" id="source-sentiment" hidden>
+                        <p>Средняя оценка по последним анализам. С оценкой: {{ sentiment_history|length }} из {{ recent_count }}.</p>
+                        <ol>
+                            {% for row in sentiment_history %}
+                            <li>{{ row.analysis_date }} <strong>{{ '%+.2f'|format(row.sentiment) }}</strong></li>
+                            {% endfor %}
+                        </ol>
+                    </div>
+                    {% endif %}
+                    {% else %}
+                    <p class="ui-muted">Данных пока нет<span class="sr-only">. В очереди: 0. Приостановлено: 0.</span></p>
+                    {% endif %}
+                </div>
             </section>
 
             <section class="source-settings-panel" id="source-settings" tabindex="-1">
@@ -220,22 +236,31 @@
                         <strong>{{ 'Без личного токена' if source_owner_id is none else owner_label }}</strong>
                     </div>
                     {% if owner_connection %}
-                        <div class="source-line">
-                            {{ connection_badge(owner_connection) }}
-                            {% if owner_connection.detail and owner_connection.detail|lower not in readiness_hint|default('')|lower %}
-                                <span class="source-caption ui-muted">{{ owner_connection.detail }}</span>
+                        {% set key_owner_id = source_owner_id | default(none) %}
+                        {% set owns_key = key_owner_id is not none and key_owner_id == (viewer_id | default(none)) %}
+                        <div data-source-connection="{{ source.id }}"
+                             data-vk-owner="{{ key_owner_id if owns_key and owner_connection.platform == 'vk' else '' }}"
+                             data-connection-state="{{ owner_connection.state }}">
+                            <div class="source-line">
+                                {{ connection_badge(owner_connection) }}
+                                {% if owner_connection.detail and owner_connection.detail|lower not in readiness_hint|default('')|lower %}
+                                    <span class="source-caption ui-muted">{{ owner_connection.detail }}</span>
+                                {% endif %}
+                            </div>
+                            {% if owner_connection.platform == 'vk' and owner_connection.can_connect and (owner_connection.needs_action or owner_connection.state == 'renewal_unverified') %}
+                                {% if owns_key %}
+                                    <a class="ui-button ui-button-soft sources-connect-vk" data-vk-reconnect
+                                       href="/connections/vk/authorize?next=/web/sources/{{ source.id }}" target="_blank" rel="noopener">
+                                        {% if owner_connection.state in ('reauth', 'renewal_unverified') %}Войти в VK заново{% else %}Подключить VK{% endif %}
+                                    </a>
+                                {% elif key_owner_id is not none %}
+                                    <p class="source-caption">Ключ принадлежит {{ source_owner.username if (source_owner | default(none)) else 'участнику #' ~ key_owner_id }} — попросите владельца войти в VK заново.</p>
+                                {% else %}
+                                    <p class="source-caption">Для личного доступа укажите владельца токена в настройках источника.</p>
+                                {% endif %}
                             {% endif %}
+                            <p class="source-caption" role="status" data-vk-result tabindex="-1" hidden></p>
                         </div>
-                        {% if owner_connection.platform == 'vk' and owner_connection.needs_action and owner_connection.can_connect %}
-                            {% set key_owner_id = source_owner_id | default(none) %}
-                            {% if key_owner_id is not none and key_owner_id != (viewer_id | default(none)) %}
-                                <p class="source-caption">Ключ принадлежит {{ source_owner.username if (source_owner | default(none)) else 'участнику #' ~ key_owner_id }} — попросите владельца войти в VK заново.</p>
-                            {% else %}
-                                <a class="ui-button ui-button-soft sources-connect-vk" href="/connections/vk/authorize?next=/web/sources/{{ source.id }}">
-                                    {% if owner_connection.state == 'reauth' %}Войти в VK заново{% else %}Подключить VK{% endif %}
-                                </a>
-                            {% endif %}
-                        {% endif %}
                     {% endif %}
                 {% endif %}
                 {% if platform_key == 'telegram' %}
@@ -255,13 +280,12 @@
                     <ul class="source-schedules">
                     {% for task in schedules %}
                         <li>
-                            <div class="source-line">
-                                <a href="/web/tasks/legacy/agent/{{ task.id }}">{{ task.name }} {{ icon('arrow-right') }}</a>
-                                <span class="ui-badge {{ 'ui-positive' if task.effective_active else 'ui-neutral' }}">
-                                    {{ 'активна' if task.effective_active else ('приостановлена' if task.is_active else 'на паузе') }}
-                                </span>
-                            </div>
-                            <p class="source-caption ui-muted">{{ task.cron_label }} · Следующий запуск {{ task.next_run_label }}</p>
+                            {% set status = 'Активна' if task.effective_active else ('Приостановлена' if task.is_active else 'На паузе') %}
+                            <a href="/web/tasks/legacy/agent/{{ task.id }}" aria-describedby="source-task-{{ task.id }}">
+                                <span class="ui-dot {{ 'ui-positive' if task.effective_active else 'ui-muted' }}" aria-hidden="true"></span>
+                                <span>{{ task.name }}</span>{{ icon('arrow-right') }}
+                            </a>
+                            <p id="source-task-{{ task.id }}" class="source-caption ui-muted">{{ status }} · {{ task.cron_label }} · Следующий запуск {{ task.next_run_label }}</p>
                         </li>
                     {% endfor %}
                     </ul>

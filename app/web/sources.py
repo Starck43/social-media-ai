@@ -760,11 +760,6 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
         analytics_count = await (
             AIAnalytics.objects.filter(source_id=source.id).values(func.count(AIAnalytics.id)).scalar(0)
         )
-        cost_cents = await (
-            AIAnalytics.objects.filter(source_id=source.id)
-            .values(func.coalesce(func.sum(AIAnalytics.estimated_cost), 0))
-            .scalar(0)
-        )
 
     from app.models.managers.agent_task_manager import AgentTaskManager
 
@@ -842,10 +837,25 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
     owner_connection = await source_connection_status(source)
 
     with tenant_scope(source.tenant_id):
-        pending_count = await (
-            CollectedItem.objects.filter(source_id=source.id).values(func.count(CollectedItem.id)).scalar(0)
+        # Use the per-item attempt ceiling and a single snapshot for both counters.
+        exhausted = CollectedItem.analyze_attempts >= CollectedItem.give_up_after_attempts
+        queue = await (
+            CollectedItem.objects.filter(source_id=source.id)
+            .values(
+                exhausted,
+                func.count(CollectedItem.id),
+                func.min(CollectedItem.created_at),
+                func.max(CollectedItem.analyze_attempts),
+            )
+            .group_by(exhausted)
+            .rows()
         )
-        given_up = await CollectedItem.objects.exhausted_count(source.id)
+        backlog = {
+            stopped: {"count": count, "oldest": human_datetime(oldest), "attempts": attempts}
+            for stopped, count, oldest, attempts in queue
+        }
+        pending_count = sum(item["count"] for item in backlog.values())
+        given_up = backlog.get(True, {}).get("count", 0)
 
     platforms = [
         item
@@ -881,7 +891,9 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
         "analytics_count": analytics_count,
         "recent_count": len(recent),
         "sentiment_label": sentiment_label,
-        "cost_usd": float(cost_cents) / 100,
+        "backlog": backlog,
+        "can_view_analytics": perms_can(request, "aianalytics", "view"),
+        "sentiment_history": [row for row in reversed(recent) if row["sentiment"] is not None],
         "last_checked_label": _last_checked_label(source.last_checked),
         "platforms": platforms,
         "source_types": source_types,

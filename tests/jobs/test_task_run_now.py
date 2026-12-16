@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 
 import pytest
+from bs4 import BeautifulSoup
 from httpx import ASGITransport, AsyncClient
 
 from app.core.database import new_session
@@ -88,53 +89,6 @@ class RunPanelParser(HTMLParser):
             self._status_parts.append(data)
         if self._in_link:
             self._link_parts.append(data)
-
-
-class SourceStatsParser(HTMLParser):
-    """Pair each big statistic value with the semantic label that follows it."""
-
-    def __init__(self):
-        super().__init__()
-        self.in_stats = False
-        self._in_heading = False
-        self._heading_parts: list[str] = []
-        self._in_value = False
-        self._paragraph_class = ""
-        self._paragraph_parts: list[str] = []
-        self.paragraphs: list[tuple[str, str]] = []
-
-    def handle_starttag(self, tag, attrs):
-        attributes = dict(attrs)
-        if tag == "h2":
-            self._in_heading = True
-            self._heading_parts = []
-        elif tag == "p" and self.in_stats:
-            self._in_value = True
-            self._paragraph_class = attributes.get("class", "")
-            self._paragraph_parts = []
-
-    def handle_endtag(self, tag):
-        if tag == "h2" and self._in_heading:
-            self._in_heading = False
-            self.in_stats = "Статистика источника" in " ".join(self._heading_parts)
-        elif tag == "p" and self._in_value:
-            self._in_value = False
-            self.paragraphs.append((self._paragraph_class, " ".join("".join(self._paragraph_parts).split())))
-
-    def handle_data(self, data):
-        if self._in_heading:
-            self._heading_parts.append(data)
-        elif self._in_value:
-            self._paragraph_parts.append(data)
-
-    @property
-    def metrics(self) -> dict[str, str]:
-        values: dict[str, str] = {}
-        for index, (classes, text) in enumerate(self.paragraphs):
-            if "text-2xl" not in classes.split() or index + 1 >= len(self.paragraphs):
-                continue
-            values[self.paragraphs[index + 1][1]] = text
-        return values
 
 
 # Real tenancy, no platform-owner bypass: these tests create a task through the
@@ -543,11 +497,13 @@ async def test_the_source_page_says_how_much_content_the_model_could_not_analyse
 
         page = await client.get(f"/sources/{source.id}")
         assert page.status_code == 200
-        parser = SourceStatsParser()
-        parser.feed(page.text)
-        metrics = parser.metrics
-        assert metrics.get("попытки приостановлены") == "1", "the stopped-attempt count must be visible"
-        assert metrics.get("сырых записей ждут анализа") == "0", "the stopped row is not waiting for analysis"
+        stats = BeautifulSoup(page.text, "html.parser").select_one(".source-metrics")
+        stopped = stats.select_one('[aria-controls="source-stopped"]')
+        assert stopped.select_one(".source-value").get_text(strip=True) == "1"
+        assert "Приостановлено" in stopped.get_text()
+        waiting = next(item for item in stats.find_all(recursive=False) if "В очереди" in item.get_text())
+        assert waiting.select_one(".source-value").get_text(strip=True) == "0"
+        assert "never analysed" not in page.text
     finally:
         with tenant_scope(bypass=True):
             await CollectedItem.objects.delete_by_id(row.id)
@@ -556,23 +512,15 @@ async def test_the_source_page_says_how_much_content_the_model_could_not_analyse
 
 @pytest.mark.asyncio
 async def test_a_healthy_source_shows_no_such_warning(client):
-    """The stopped-attempt figure is a numeric metric, not an optional notice.
-
-    The page always renders `попытки приостановлены` as a number, so a healthy
-    source must show `0` — a missing value would mean the metric itself is
-    broken, and the operator could not tell "nothing gave up" from "not
-    reported here".
-    """
+    """An empty queue has no alert or action and reports explicit zeros to screen readers."""
     user, tenant_id = await _register(client, "healthy")
     source = await _make_source(tenant_id)
     try:
         page = await client.get(f"/sources/{source.id}")
         assert page.status_code == 200
-        parser = SourceStatsParser()
-        parser.feed(page.text)
-        metrics = parser.metrics
-        stopped = metrics.get("попытки приостановлены")
-        assert stopped == "0", f"a healthy source must report a zero stopped-attempt count, got {stopped!r}"
+        stats = BeautifulSoup(page.text, "html.parser").select_one(".source-stats")
+        assert "Данных пока нет" in stats.get_text() and "Приостановлено: 0" in stats.get_text()
+        assert not stats.select_one("button")
     finally:
         await _drop(user, tenant_id)
 

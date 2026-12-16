@@ -35,7 +35,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 - [P22-T114](docs/tasks/p22-t114.md) Optional calendar events for canonical tasks — **IN_PROGRESS** · Codex · `feat/p22-t114-task-calendar` · [dialogue](codex://threads/01a27dff-8382-7762-a23a-99e095e897af) · `P2` · `C4`
 - [P22-T94-F2](docs/tasks/p22-t94-f2.md) Persist immutable Cases comparisons across quote revisions — **IN_PROGRESS** · Astra · `Sentinel_fb63af40aae0819186bc4b35d22b6ffc` · `P2` · `C4`
-- [Q-19-F3](docs/tasks/q-19-f3.md) Isolate document parsers and enforce selected mount boundaries — **READY** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P2` · `C5`
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **TODO** · unassigned · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
 
@@ -51,7 +50,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P3
 
-- [Q-19](docs/tasks/q-19.md) Resolve parser and mount findings and verify real devices before activation — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P3` · `C4`
+- [Q-19](docs/tasks/q-19.md) Verify native mounts, ACLs, packaged parsers and real devices before activation — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P3` · `C4`
 - [Q-22](docs/tasks/q-22.md) Native platforms and Windows runtime at project end — **TODO** · owner · [decision](https://github.com/Starck43/social-media-ai/pull/489#issuecomment-6892856024) · `P3` · `C4`
 
 ## Accepted with reservations — tracked caveats

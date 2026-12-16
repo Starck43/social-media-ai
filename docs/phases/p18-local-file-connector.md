@@ -50,6 +50,8 @@ TZ criteria: install (T07); index selected folders (T03); OCR (T04); full-text s
 
 [Q-19-F2](../audit/q/q-19-f2.md) · 2026-12-16 · `0e1c6659` · Bounded short-file search previews and invalidated pre-policy search replies. Q-19 and Q-22 remain open.
 
+[Q-19-F3](../audit/q/q-19-f3.md) · 2026-12-16 · `834bd34e` · Pinned mount identity and supervised binary document parsers. Native and real-device checks remain under Q-19 and Q-22.
+
 ## Dependencies and gates
 
 [P18-T01](../audit/p18/p18-t01.md) protocol is accepted; an independent security review ([Q-19](../tasks/q-19.md)) remains required before real-user activation. P12-T12's delivered increment is integrated (merge `48caea61`). Platforms: Windows, macOS, Linux.

@@ -38,6 +38,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 __source_only__ = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -1225,6 +1226,31 @@ def test_0181_brief_writer_guard_functions_pin_pg_catalog_search_path():
             "RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $guard$"
         )
         assert any(statement.splitlines()[0] == header for statement in statements), name
+
+
+@pytest.mark.parametrize(
+    ("schema", "expected_schema"),
+    [("t12_drill", "t12_drill"), ("MixedCase", '"MixedCase"'), ("select", '"select"')],
+)
+def test_0181_brief_writer_bootstrap_body_uses_alembic_schema_quoting(schema, expected_schema):
+    # Use the real PostgreSQL preparer; only table introspection and execution are doubles.
+    statements = []
+
+    class Dialect(postgresql.dialect):
+        def get_table_names(self, _conn, schema):
+            return ["tenants", "morning_brief_writers"]
+
+    class Connection:
+        dialect = Dialect()
+
+        def execute(self, statement):
+            statements.append(statement)
+
+    GUARDS.apply_schema_guards(Connection(), schema, lambda statement: statement)
+
+    prefix = f'CREATE OR REPLACE FUNCTION "{schema}"."protect_brief_writer_history"() '
+    writer_guard = next(statement for statement in statements if statement.startswith(prefix))
+    assert f"FROM {expected_schema}.tenants WHERE id = OLD.tenant_id" in writer_guard
 
 
 def test_unsafe_schema_names_are_refused():

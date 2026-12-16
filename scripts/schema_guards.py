@@ -1185,12 +1185,14 @@ def _schema(schema: str) -> str:
     return f'"{schema}"'
 
 
-def function_ddl(name: str, schema: str) -> str:
+def function_ddl(name: str, schema: str, *, quote_body_schema: Callable[[str], str] | None = None) -> str:
     """``CREATE OR REPLACE FUNCTION`` for one guard, executable in ``schema``."""
-    body = GUARD_FUNCTIONS[name].replace("{s}", _schema(schema))
+    qualified = _schema(schema)
+    body_schema = qualified if quote_body_schema is None else quote_body_schema(schema)
+    body = GUARD_FUNCTIONS[name].replace("{s}", body_schema)
     search_path = " SET search_path = pg_catalog" if name in GUARD_FUNCTION_PG_CATALOG_SEARCH_PATH else ""
     return (
-        f'CREATE OR REPLACE FUNCTION {_schema(schema)}."{name}"('
+        f'CREATE OR REPLACE FUNCTION {qualified}."{name}"('
         f'{GUARD_FUNCTION_ARGUMENTS.get(name, "")}) '
         f"RETURNS {GUARD_FUNCTION_RETURNS.get(name, 'trigger')} LANGUAGE plpgsql{search_path} AS $guard$\n{body}\n$guard$"
     )
@@ -1237,8 +1239,15 @@ def apply_schema_guards(conn, schema: str, text: Callable[[str], object]) -> Non
     if functions & {"file_insight_revoke_hook", "file_insight_object_hook"}:
         functions.add("invalidate_file_insights")
     for name in GUARD_FUNCTIONS:
-        if name in functions:
-            conn.execute(text(function_ddl(name, schema)))
+        if name not in functions:
+            continue
+        if name == "protect_brief_writer_history":
+            # 0181 stores the dialect's schema spelling in pg_proc.prosrc.
+            quote_body_schema = conn.dialect.identifier_preparer.quote_schema
+            statement = function_ddl(name, schema, quote_body_schema=quote_body_schema)
+        else:
+            statement = function_ddl(name, schema)
+        conn.execute(text(statement))
     for trigger in applicable:
         if trigger.function not in GUARD_FUNCTIONS:
             raise ValueError(f"Trigger {trigger.name} executes an unknown guard function {trigger.function!r}")

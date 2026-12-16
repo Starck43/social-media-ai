@@ -72,15 +72,25 @@ body[data-shell-section="tasks"] .ui-segment {
     flex-wrap: wrap;
 }
 
+.task-hub-query > .task-hub-facets,
+.task-hub-query-row {
+    flex: 1 0 100%;
+}
+
+.task-hub-query-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .75rem 1.25rem;
+}
+
 .task-hub-query .work-picker {
     min-width: 10rem;
 }
 
 .task-hub-panel {
     padding: 0;
-    border: 1px solid var(--color-border);
-    border-radius: 1rem;
-    background: var(--color-surface);
+    border: 0;
 }
 
 .task-hub-panel > h2 {

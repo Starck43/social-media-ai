@@ -39,17 +39,9 @@
     {% set hub_can_team = page.can_team | default(false) %}
     {% include "web/_task_hub_toolbar.html" %}
 
-    <form class="task-hub-toolbar task-hub-query" method="get" action="/web/tasks" aria-label="Фильтры задач">
+    <form class="task-hub-toolbar task-hub-query" method="get" action="/web/tasks" aria-label="Фильтры задач" onchange="this.form.requestSubmit()">
         <input type="hidden" name="scope" value="{{ _scope }}">
         {% if _filter_commitments %}<input type="hidden" name="boundary" value="{{ _boundary }}">{% endif %}
-        <div class="task-hub-field">
-            <label for="task-hub-status-trigger">{{ icon('filter') }}<span>Статус</span></label>
-            {{ work_picker('status', 'task-hub-status', [('open', 'Текущие'), ('all', 'Все'), ('todo', 'Ожидает'), ('in_progress', 'В работе'), ('done', 'Завершённые'), ('cancelled', 'Отменены')], _status, 'Статус') }}
-        </div>
-        <div class="task-hub-field">
-            <label for="task-hub-priority-trigger">{{ icon('flag') }}<span>Приоритет</span></label>
-            {{ work_picker('priority', 'task-hub-priority', [('', 'Любой'), ('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')], _priority, 'Приоритет', input_attrs={'data-priority-filter': ''}) }}
-        </div>
         <div class="task-hub-field task-hub-facets" role="group" aria-label="Быстрые фильтры">
             <label class="ui-control task-hub-facet" data-task-filter="commitments">
                 <input type="checkbox" name="filter" value="commitments" {% if _filter_commitments %}checked{% endif %}>
@@ -64,7 +56,16 @@
                 <span>Ждут моего решения</span>
             </label>
         </div>
-        <button class="ui-button" type="submit">{{ icon('search') }}<span>Показать</span></button>
+        <div class="task-hub-query-row">
+            <div class="task-hub-field">
+                <label for="task-hub-status-trigger">{{ icon('filter') }}<span>Статус</span></label>
+                {{ work_picker('status', 'task-hub-status', [('open', 'Текущие'), ('all', 'Все'), ('todo', 'Ожидает'), ('in_progress', 'В работе'), ('done', 'Завершённые'), ('cancelled', 'Отменены')], _status, 'Статус') }}
+            </div>
+            <div class="task-hub-field">
+                <label for="task-hub-priority-trigger">{{ icon('flag') }}<span>Приоритет</span></label>
+                {{ work_picker('priority', 'task-hub-priority', [('', 'Любой'), ('critical', 'Критический'), ('high', 'Высокий'), ('medium', 'Обычный'), ('low', 'Низкий')], _priority, 'Приоритет', input_attrs={'data-priority-filter': ''}) }}
+            </div>
+        </div>
     </form>
 
     {% if _filter_commitments %}
@@ -77,7 +78,7 @@
 
     <section class="ui-card task-hub-panel" aria-labelledby="task-list-title">
         <h2 id="task-list-title">{{ icon('tasks') }}<span>{% if _scope == 'team' %}Задачи команды{% else %}Мои задачи{% endif %}</span><span class="ui-count">{{ page['items']|length }}</span></h2>
-        <p class="task-hub-note">Нажмите на заголовок задачи, чтобы открыть выводы и собранные публикации, или на карточку задачи для подробностей.</p>
+        <p class="task-hub-note"></p>
         {% if tracker | default(none) %}{% include "web/_task_tracker.html" %}{% endif %}
         {% if page['items'] %}
         <ul class="task-hub-rows" aria-labelledby="task-list-title">

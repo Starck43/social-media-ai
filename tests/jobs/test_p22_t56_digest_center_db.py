@@ -283,11 +283,13 @@ async def test_native_dormant_subscription_status_does_not_admit_work(workspace,
     async with async_session_maker() as session, session.begin():
         sub = await session.get(DigestSubscription, prepared.sid)
         alias = await session.get(AgentTask, sub.schedule_id)
-        sub.native_epoch = "disposable-read-status"
-        sub.native_due_at = due
-        (await session.get(AIAnalytics, prepared.analysis_id)).created_at = due + timedelta(days=1)
-        sub.native_timezone = "Europe/Kirov"
-        (await session.get(Tenant, sub.tenant_id)).timezone = "Europe/Kirov"
+        # ORM lookups can autoflush; resolve all fixture rows before writing a cursor.
+        analysis = await session.get(AIAnalytics, prepared.analysis_id)
+        tenant = await session.get(Tenant, sub.tenant_id)
+        zone = "Europe/Kirov"
+        sub.native_epoch, sub.native_due_at, sub.native_timezone = "disposable-read-status", due, zone
+        analysis.created_at = due + timedelta(days=1)
+        tenant.timezone = zone
         alias.is_active = False
         alias.next_run_at = None
     response = await client.get("/web/digests")

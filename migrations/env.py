@@ -131,6 +131,7 @@ def on_version_apply(
         "0179",
         "0180",
         "0181",
+        "p22t98_manual_digest",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

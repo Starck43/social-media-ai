@@ -1,0 +1,245 @@
+"""Committed synthetic legacy/native writer transitions on private PostgreSQL."""
+
+import asyncio
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
+
+from app.core.config import settings
+from app.core.database import async_session_maker
+from app.jobs.claim_outcomes import JobClaim
+from app.jobs.dispatcher import _execute_claimed
+from app.jobs.progress import ProgressSession, bind, unbind
+from app.models import AgentTask, Job, MorningBriefOccurrence, MorningBriefSettings, Notification
+from app.models.managers.job_manager import JobManager
+from app.models.notifications.morning_brief import MorningBriefWriter
+from app.services.social import brief_writer
+from app.services.social.brief_history import _message_token, delivered_window
+from app.services.social.brief_schedule import configure_schedule
+from app.services.social.native_brief_intent import NATIVE_EVENT
+from app.services.social.native_morning_brief import admit_due, save_settings
+from tests.shared.fixtures.personal_workspace import personal_world as personal_world
+from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
+from tests.social.test_p20_t02_schedule_db import owner_scope
+from tests.social.test_p22_t98_brief_custody_db import BEFORE, DEFINITION, DUE, LATE, NEXT, _execute, _receipt
+from tests.social.test_p22_t98_brief_custody_db import isolated as isolated
+
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+
+
+@pytest.fixture
+async def pilot(isolated, brief_world, monkeypatch):
+    monkeypatch.setattr(settings, "BRIEF_WRITER_SELECTOR_ENABLED", True)
+    return brief_world, brief_world.tenants[0].id, brief_world.users[0].id
+
+
+async def _state(tenant, user):
+    async with async_session_maker() as db:
+        return await db.get(MorningBriefWriter, (tenant, user))
+
+
+async def _legacy_tick(alias, due, now):
+    return await AgentTask.objects._admit_task_run(alias, now=now, scheduled=True, expected_next_run_at=due)
+
+
+async def _configure(tenant, user, before=BEFORE):
+    return await configure_schedule(tenant, user, **DEFINITION, channel="inbox", notify_confirmed=True, now=before)
+
+
+async def _opened(tenant, user, notification_id, *, expected_origin, due):
+    event = await _receipt(tenant, notification_id, user)
+    token = _message_token(event)
+    opened = await delivered_window(tenant, user, token=token)
+    assert opened.origin == expected_origin
+    assert (opened.start, opened.end) == ((due - timedelta(days=1)).date(), due.date())
+    assert await delivered_window(tenant, user, notification_id=notification_id) == opened
+    return event.message, opened
+
+
+async def test_dormant_non_enrolled_old_path_and_unsupported_plan_guard(pilot, monkeypatch):
+    world, tenant, user = pilot
+    monkeypatch.setattr(settings, "USER_SERVICE_PLANS_ENABLED", True)
+    with owner_scope(world), pytest.raises(PermissionError, match="fixture_disabled"):
+        await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE)
+    assert await _state(tenant, user) is None
+    monkeypatch.setattr(settings, "USER_SERVICE_PLANS_ENABLED", False)
+    monkeypatch.setattr(settings, "BRIEF_WRITER_SELECTOR_ENABLED", False)
+    with owner_scope(world):
+        alias = await _configure(tenant, user)
+        assert alias.next_run_at == DUE
+        admitted = await _legacy_tick(alias.id, DUE, LATE)
+        notification = await _execute(admitted["job"].id, now=LATE)
+        await _opened(tenant, user, notification, expected_origin=("social_morning_brief", alias.id), due=DUE)
+    assert await _state(tenant, user) is None
+
+
+async def test_reverse_unused_restores_identical_due_and_publishes_once_on_old_path(pilot, monkeypatch):
+    world, tenant, user = pilot
+    with owner_scope(world):
+        alias = await _configure(tenant, user)
+        sid = await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE)
+        data = await _state(tenant, user)
+        assert (data.writer, data.generation, data.next_due_at) == ("native", 1, DUE)
+        assert await _legacy_tick(alias.id, DUE, LATE) is None
+        with pytest.raises(PermissionError, match="configuration_held"):
+            await _configure(tenant, user)
+        monkeypatch.setattr(settings, "BRIEF_WRITER_SELECTOR_ENABLED", False)
+        with pytest.raises(PermissionError, match="fixture_disabled"):
+            await admit_due(sid, DUE, now=LATE)
+        assert await _legacy_tick(alias.id, DUE, LATE) is None
+        monkeypatch.setattr(settings, "BRIEF_WRITER_SELECTOR_ENABLED", True)
+        await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE, reverse=True)
+        data = await _state(tenant, user)
+        assert (data.writer, data.generation, data.next_due_at) == ("legacy", 2, DUE)
+        assert await admit_due(sid, DUE, now=LATE) is None
+        admitted = await _legacy_tick(alias.id, DUE, LATE)
+        assert admitted is not None
+        notification = await _execute(admitted["job"].id, now=LATE)
+        await _opened(tenant, user, notification, expected_origin=("social_morning_brief", alias.id), due=DUE)
+        assert await _legacy_tick(alias.id, DUE, LATE) is None
+
+
+async def test_contended_native_slot_then_confirmed_reverse_preserves_both_receipts(pilot):
+    world, tenant, user = pilot
+    prior_due = DUE - timedelta(days=1)
+    with owner_scope(world):
+        alias = await _configure(tenant, user, BEFORE - timedelta(days=1))
+        old = await _legacy_tick(alias.id, prior_due, LATE - timedelta(days=1))
+        old_id = await _execute(old["job"].id, now=LATE - timedelta(days=1))
+        old_history = await _opened(
+            tenant, user, old_id, expected_origin=("social_morning_brief", alias.id), due=prior_due
+        )
+        sid = await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE)
+        one, two, old = await asyncio.gather(
+            admit_due(sid, DUE, now=LATE), admit_due(sid, DUE, now=LATE), _legacy_tick(alias.id, DUE, LATE)
+        )
+        assert old is None and (one is None) != (two is None)
+        job_id = one or two
+        selected = await _state(tenant, user)
+        assert (selected.claim_job_id, selected.claim_generation, selected.next_due_at) == (job_id, 1, NEXT)
+        with pytest.raises(PermissionError, match="receipt_unsettled"):
+            await brief_writer.move_writer(user, expected_due=NEXT, now=LATE, reverse=True)
+        job = await JobManager.claim_job(job_id, now=LATE)
+        assert job is not None and job.agent_task_id is None
+        old_claim = JobClaim.capture(job)
+        outcome = await _execute_claimed(job)
+        assert outcome["result"]["status"] == "queued"
+        native_id = outcome["result"]["notification_id"]
+        async with async_session_maker() as db:
+            slot = await db.scalar(select(MorningBriefOccurrence).filter_by(tenant_id=tenant, job_id=job_id))
+        original_slot = (slot.id, slot.settings_id, slot.intent_token, slot.notification_id)
+        native_history = await _opened(tenant, user, native_id, expected_origin=(NATIVE_EVENT, slot.id), due=DUE)
+
+        await brief_writer.move_writer(user, expected_due=NEXT, now=LATE, reverse=True)
+        restored = await _state(tenant, user)
+        assert (restored.writer, restored.generation, restored.next_due_at, restored.claim_job_id) == (
+            "legacy",
+            2,
+            NEXT,
+            None,
+        )
+        capture = bind(ProgressSession(old_claim))
+        try:
+            with pytest.raises(PermissionError, match="stale_generation"):
+                brief_writer._require_claim(restored, job_id)
+        finally:
+            unbind(capture)
+
+        assert await _legacy_tick(alias.id, DUE, LATE) is None
+        assert await admit_due(sid, NEXT, now=NEXT) is None
+        successor = await _legacy_tick(alias.id, NEXT, NEXT)
+        assert successor is not None and successor["job"].agent_task_id == alias.id
+        successor_id = await _execute(successor["job"].id, now=NEXT)
+        await _opened(tenant, user, successor_id, expected_origin=("social_morning_brief", alias.id), due=NEXT)
+        assert (
+            await _opened(tenant, user, old_id, expected_origin=("social_morning_brief", alias.id), due=prior_due)
+            == old_history
+        )
+        assert (
+            await _opened(tenant, user, native_id, expected_origin=(NATIVE_EVENT, slot.id), due=DUE) == native_history
+        )
+    async with async_session_maker() as db:
+        kept = await db.get(MorningBriefSettings, sid)
+        assert not kept.enabled and kept.revision == slot.settings_revision and kept.next_due_at is None
+        stored = await db.get(MorningBriefOccurrence, slot.id)
+        assert (stored.id, stored.settings_id, stored.intent_token, stored.notification_id) == original_slot
+        events = list(
+            await db.scalars(
+                select(Notification.id).where(
+                    Notification.tenant_id == tenant,
+                    Notification.related_entity_type.in_(("social_morning_brief", NATIVE_EVENT)),
+                )
+            )
+        )
+        assert set(events) == {old_id, native_id, successor_id}
+
+
+async def test_explicit_revoke_leaves_permanent_hold_not_legacy_fallback(pilot):
+    world, tenant, user = pilot
+    with owner_scope(world):
+        alias = await _configure(tenant, user)
+        sid = await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE)
+        await save_settings(
+            user_id=user, expected_revision=1, enabled=False, inbox_consent=False, now=BEFORE, **DEFINITION
+        )
+        held = await _state(tenant, user)
+        assert (held.writer, held.generation, held.next_due_at) == ("hold", 2, None)
+        assert await admit_due(sid, DUE, now=DUE) is None
+        assert await _legacy_tick(alias.id, DUE, DUE) is None
+        with pytest.raises(PermissionError, match="configuration_held"):
+            await save_settings(
+                user_id=user, expected_revision=2, enabled=True, inbox_consent=True, now=BEFORE, **DEFINITION
+            )
+        with pytest.raises(PermissionError):
+            await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE, reverse=True)
+    async with async_session_maker() as db:
+        assert await db.scalar(select(Job.id).filter_by(tenant_id=tenant, job_type="social.brief.native")) is None
+    with pytest.raises(DBAPIError, match="Brief writer tombstone"):
+        async with async_session_maker() as db, db.begin():
+            await db.execute(
+                text("DELETE FROM t12_drill.morning_brief_writers WHERE tenant_id=:tenant AND user_id=:user"),
+                {"tenant": tenant, "user": user},
+            )
+    assert (await _state(tenant, user)).writer == "hold"
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    from migrations.versions import p22t98_brief_writer
+
+    def refused(connection):
+        with Operations.context(MigrationContext.configure(connection)):
+            with pytest.raises(RuntimeError, match="separately reviewed retirement"):
+                p22t98_brief_writer.downgrade()
+
+    async with async_session_maker() as db, db.begin():
+        connection = await db.connection()
+        await connection.run_sync(refused)
+        assert (await db.get(MorningBriefWriter, (tenant, user))).writer == "hold"
+
+
+async def test_missing_enrolled_settings_never_restores_default_writer(pilot, monkeypatch):
+    world, tenant, user = pilot
+    with owner_scope(world):
+        alias = await _configure(tenant, user)
+        sid = await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE)
+    # Synthetic no-receipt loss, not a supported cancellation or restoration.
+    async with async_session_maker() as db, db.begin():
+        await db.delete(await db.get(MorningBriefSettings, sid))
+    with owner_scope(world):
+        with pytest.raises(PermissionError, match="pair_changed"):
+            await brief_writer.move_writer(user, expected_due=DUE, now=BEFORE, reverse=True)
+        monkeypatch.setattr(settings, "BRIEF_WRITER_SELECTOR_ENABLED", False)
+        with pytest.raises(PermissionError, match="configuration_held"):
+            await _configure(tenant, user)
+        assert await _legacy_tick(alias.id, DUE, DUE) is None
+        assert await admit_due(sid, DUE, now=DUE) is None
+    retained = await _state(tenant, user)
+    assert (retained.writer, retained.generation, retained.settings_id, retained.claim_job_id) == (
+        "native",
+        1,
+        sid,
+        None,
+    )

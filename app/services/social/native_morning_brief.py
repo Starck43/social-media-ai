@@ -24,6 +24,7 @@ from app.models import (
     WorkspaceRole,
 )
 from app.models.managers.job_manager import JobManager
+from app.services.social import brief_writer
 from app.services.social.brief_schedule import (
     BRIEF_LINK,
     configure,
@@ -184,6 +185,7 @@ async def save_settings(
             select(MorningBriefSettings).filter_by(tenant_id=tenant_id, user_id=user_id).with_for_update()
         )
         _require((row.revision if row is not None else 0) == expected_revision, "native_brief_revision_changed")
+        await brief_writer.configuration(db, tenant_id, user_id, revoke_native=not enabled, requested=schedule)
         if enabled:
             await _require_no_legacy(db, tenant_id, user_id, inspect_history=True)
         if row is None:
@@ -226,7 +228,9 @@ async def admit_due(settings_id: int, observed_due: datetime, *, now: datetime) 
             return None
         schedule = _definition(row)
         await _recipient(db, schedule, recipient)
-        await _require_no_legacy(db, tenant_id, row.user_id)
+        selected = await brief_writer.native_admission(db, row)
+        if selected is None:
+            await _require_no_legacy(db, tenant_id, row.user_id)
         if (await delivery_window(db, row.user_id, row.timezone_name, now=now))[0] is not None:
             return None
         unsettled = await db.scalar(
@@ -257,6 +261,7 @@ async def admit_due(settings_id: int, observed_due: datetime, *, now: datetime) 
         await db.flush()
         slot.intent_token = sign_intent(NativeIntent(row.id, row.revision, slot.id, schedule, due))
         row.next_due_at = next_local_due(schedule, due)
+        brief_writer.record_admission(selected, job, row.next_due_at)
         return job.id
 
 
@@ -318,7 +323,9 @@ async def handle_native_brief(_payload):
         if slot.notification_id is not None:
             return {"status": "skipped", "reason": "native_brief_already_published"}
         _require(row.next_due_at == next_local_due(schedule, slot.due_at), "native_brief_cursor_changed")
-        await _require_no_legacy(db, tenant_id, row.user_id)
+        selected = await brief_writer.native_publication(db, row, slot, job)
+        if selected is None:
+            await _require_no_legacy(db, tenant_id, row.user_id)
         now = datetime.now(UTC)
         _require(now >= slot.due_at, "native_brief_invalid_due")
         if (await delivery_window(db, row.user_id, row.timezone_name, now=now))[0] is not None:

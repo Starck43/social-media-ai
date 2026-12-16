@@ -62,3 +62,35 @@ class MorningBriefOccurrence(Base):
     # Retain numeric identities through ordinary queue and inbox retention.
     job_id: Mapped[int]
     notification_id: Mapped[int | None]
+
+
+class MorningBriefWriter(Base):
+    """Separate recipient writer ownership; historical rows never cascade into it."""
+
+    __tablename__ = "morning_brief_writers"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "alias_id", name="uq_brief_writer_alias"),
+        UniqueConstraint("tenant_id", "settings_id", name="uq_brief_writer_settings"),
+        CheckConstraint("writer IN ('legacy','native','hold') AND generation > 0", name="ck_brief_writer_owner"),
+        CheckConstraint(
+            "(writer = 'hold' AND next_due_at IS NULL AND claim_job_id IS NULL AND claim_generation IS NULL)"
+            " OR (writer <> 'hold' AND next_due_at IS NOT NULL AND"
+            " ((claim_job_id IS NULL AND claim_generation IS NULL)"
+            " OR (claim_job_id IS NOT NULL AND claim_job_id > 0 AND claim_generation IS NOT NULL AND claim_generation = generation)))",
+            name="ck_brief_writer_cursor",
+        ),
+        {"schema": S},
+    )
+    tenant_id: Mapped[int] = mapped_column(ForeignKey(f"{S}.tenants.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(primary_key=True)
+    alias_id: Mapped[int]
+    settings_id: Mapped[int]
+    settings_revision: Mapped[int]
+    definition_hash: Mapped[str] = mapped_column(String(64))
+    original_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    legacy_predecessor_job_id: Mapped[int | None]
+    writer: Mapped[str] = mapped_column(String(8))
+    generation: Mapped[int]
+    next_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    claim_job_id: Mapped[int | None]
+    claim_generation: Mapped[int | None]

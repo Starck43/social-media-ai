@@ -130,6 +130,7 @@ def on_version_apply(
         # Private digest and brief cursors do not own resource or permission rows.
         "p22t98_native_digest",
         "p22t98_brief_settings",
+        "p22t98_brief_writer",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

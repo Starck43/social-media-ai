@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.permissions import get_current_user
@@ -142,7 +142,7 @@ class NotificationReceiptManager(BaseManager):
                 # Replaying an outcome published before canonical task attribution
                 # changed must still compare all immutable content and recipients.
                 if (
-                    entity_type == "canonical_task"
+                    related_entity_type == "canonical_task"
                     and event.related_entity_type == "task"
                     and outcome_run_id(dedup_key) is not None
                 ):

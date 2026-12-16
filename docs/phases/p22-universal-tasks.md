@@ -152,5 +152,5 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 109. [P22-T109 — Source detail and account menu](../audit/p22/p22-t109.md). **DONE** (2026-12-16, `8295eb78`). Shared source metrics, in-place VK reconnect and compact personal limits.
 110. [P22-T110 — Source catalog and connections](../audit/p22/p22-t110.md). **DONE** (2026-12-16, `2d6adbc4`). Verified service states, compact access and task counts, contextual editor returns.
 
-111. [P22-T111](../tasks/p22-t111.md) — Restore offline shell and navigation checks after T109.
+111. [P22-T111](../audit/p22/p22-t111.md) — DONE 2026-12-16. Offline shell and workspace checks restored at `c0ddef5f`, integrated `c1095fca`.
 112. [P22-T112](../tasks/p22-t112.md) — Google Calendar, Yandex Calendar, and Slack connections UI/UX in Settings and Sources sidebar.

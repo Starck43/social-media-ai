@@ -50,6 +50,8 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 
 
+- [P22-T109](docs/tasks/p22-t109.md) Source detail, in-place VK reconnect and compact account menu — **IN_PROGRESS** · Codex / Astra · 01a27dff-8382-7762-a23a-99e095e897af · `P1` · `C4`
+
 ### Priority P2
 
 

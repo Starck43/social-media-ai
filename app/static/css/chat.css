@@ -183,7 +183,6 @@
 }
 .chat-header-hint { color:var(--color-text-secondary); font-size:.75rem; }
 .chat-header-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.chat-header-button { min-height:36px; padding:6px 14px; border-radius:999px; font-size:.8125rem; font-weight:600; }
 .chat-model-line { color:var(--color-text-secondary); }
 .chat-header-hint { margin:6px 4px 0; }
 /* Open layout: no card background, no frame — messages breathe on the page. */
@@ -439,29 +438,6 @@
     margin-bottom: 12px;
 }
 
-.ui-shell .chat-panel-tab {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 44px;
-    min-height: 44px;
-    padding: 0;
-    border: 1px solid transparent;
-    border-radius: var(--cn-radius-sm);
-    background: transparent;
-    color: var(--color-text-secondary);
-    cursor: pointer;
-    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
-}
-
-.ui-shell .chat-panel-tab:hover {
-    border-color: var(--ui-accent);
-    background: var(--color-surface-secondary);
-    color: var(--color-text-secondary);
-}
-
-.ui-shell .chat-panel-toggle-icon { width: 20px; height: 20px; }
-
 .chat-panel-transition {
     transition: opacity 180ms ease, transform 180ms ease;
     transform-origin: top right;
@@ -531,7 +507,7 @@
     box-shadow: var(--chat-surface-shadow);
 }
 
-.ui-shell .chat-panel-tab {
+.ui-shell .chat-header-actions .ui-button-icon {
     flex: none;
     width: 44px;
     min-height: 44px;

@@ -30,7 +30,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P2
 
-- [P22-T112](docs/tasks/p22-t112.md) Google Calendar, Yandex Calendar, and Slack connections UI/UX in Settings and Sources — **IN_PROGRESS** · AI Studio · `feat/p22-t112-calendar-slack-ui` · `P2` · `C3`
 - [P22-T114](docs/tasks/p22-t114.md) Optional calendar events for canonical tasks — **IN_PROGRESS** · Codex · `feat/p22-t114-task-calendar` · [dialogue](codex://threads/01a27dff-8382-7762-a23a-99e095e897af) · `P2` · `C4`
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **TODO** · unassigned · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
@@ -75,6 +74,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 * [P13-T01](docs/audit/p13/p13-t01.md#checks-that-remain-unrun) — require live CRM, calendar, 1C, desktop, migration and deployment proof per rollout.
 * [P18-T07](docs/audit/p18/p18-t07.md) — owner certificates, Windows signing and macOS notarization deferred under D6.
 * [P22-T13](docs/audit/p22/p22-t13.md#residual-note-recorded-as-a-tracked-caveat) — verify Jira/Slack credentials, transport and Jira race safeguards before release.
+* [P22-T112](docs/audit/p22/p22-t112.md) — verify Yandex discovery continuity before multi-worker deployment. Options expire after 15 minutes and are local to one worker.
 * [P22-T75](docs/audit/p22/p22-t75-r3-mock.md) — owner portal access before production Bitrix24 approval, replay and transition scope parity.
 * [P22-T92](docs/audit/p22/p22-t92.md) — authorize cloud activation, sync, artifacts, corpus and public migrations separately. Revisit catalog fixture redirect before replay.
 * [P22-T93](docs/audit/p22/p22-t93.md) — require authorization for live accounts, OAuth, activation, CRM writes and public migrations.

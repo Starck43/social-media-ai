@@ -153,6 +153,6 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 110. [P22-T110 — Source catalog and connections](../audit/p22/p22-t110.md). **DONE** (2026-12-16, `2d6adbc4`). Verified service states, compact access and task counts, contextual editor returns.
 
 111. [P22-T111](../audit/p22/p22-t111.md) — DONE 2026-12-16. Offline shell and workspace checks restored at `c0ddef5f`, integrated `c1095fca`.
-112. [P22-T112](../tasks/p22-t112.md) — Google Calendar, Yandex Calendar, and Slack connections UI/UX in Settings and Sources sidebar.
+112. [P22-T112](../audit/p22/p22-t112.md) — DONE 2026-12-16. Calendar and Slack connections in Settings and Sources, accepted `349643bd`, merged `d4413081`.
 113. [P22-T113](../audit/p22/p22-t113.md) — DONE 2026-12-16. Admin confirmation pins the reviewed plan and reuses its run key at `415d667f`, integrated `ab690506`.
 115. [P22-T115](../audit/p22/p22-t115.md) — DONE 2026-12-16. Source sidebar task links and readiness at `24c91a49`, integrated `5e533b02`.

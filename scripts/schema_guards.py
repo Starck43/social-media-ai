@@ -36,6 +36,15 @@ from dataclasses import dataclass
 # Every ``{s}`` is the target schema, quoted once at render time. It appears
 # only in table references: NEW/OLD rows and keywords are never qualified.
 GUARD_FUNCTIONS: dict[str, str] = {
+    "fence_vk_search_generation": """BEGIN
+    NEW.vk_search_generation := NULL;
+    IF NEW.platform = 'vk' AND NEW.kind = 'user_token' AND NEW.is_active
+        AND pg_catalog.jsonb_typeof(NEW.meta::jsonb) = 'object'
+        AND NOT pg_catalog.jsonb_exists_any(NEW.meta::jsonb, ARRAY['refresh_attempt', 'refresh_failed_at']) THEN
+        NEW.vk_search_generation := pg_catalog.gen_random_uuid();
+    END IF;
+    RETURN NEW;
+END;""",
     "block_maintenance_shadow": """BEGIN
     PERFORM 1 FROM {s}.tenants WHERE id = NEW.tenant_id FOR KEY SHARE;
     IF EXISTS (SELECT FROM {s}.maintenance_schedules WHERE tenant_id = NEW.tenant_id
@@ -764,6 +773,7 @@ def _immutable_guards() -> list[GuardTrigger]:
 
 
 GUARD_TRIGGERS: tuple[GuardTrigger, ...] = (
+    GuardTrigger("user_credentials", "fence_vk_search_generation", "fence_vk_search_generation", ("INSERT", "UPDATE")),
     GuardTrigger(
         "agent_tasks",
         "maintenance_shadow_fence",
@@ -1191,6 +1201,9 @@ def apply_schema_guards(conn, schema: str, text: Callable[[str], object]) -> Non
     for name in GUARD_FUNCTIONS:
         if name in functions:
             conn.execute(text(function_ddl(name, schema)))
+            if name == "fence_vk_search_generation":
+                function = f"{_schema(schema)}.fence_vk_search_generation()"
+                conn.execute(text(f"REVOKE EXECUTE ON FUNCTION {function} FROM PUBLIC"))
     for trigger in applicable:
         if trigger.function not in GUARD_FUNCTIONS:
             raise ValueError(f"Trigger {trigger.name} executes an unknown guard function {trigger.function!r}")

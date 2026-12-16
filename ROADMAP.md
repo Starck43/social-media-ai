@@ -38,7 +38,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **TODO** · unassigned · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
 
-- [Q-19-F1](docs/tasks/q-19-f1.md) Fence desktop release, replay, fetch and index deletion — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P2` · `C4`
+- [Q-19-F1](docs/tasks/q-19-f1.md) Fence desktop release, replay, fetch and index deletion — **READY** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P2` · `C4`
 
 ## Deferred by explicit owner decision
 

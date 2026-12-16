@@ -154,3 +154,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 
 111. [P22-T111](../audit/p22/p22-t111.md) — DONE 2026-12-16. Offline shell and workspace checks restored at `c0ddef5f`, integrated `c1095fca`.
 112. [P22-T112](../tasks/p22-t112.md) — Google Calendar, Yandex Calendar, and Slack connections UI/UX in Settings and Sources sidebar.
+113. [P22-T113](../audit/p22/p22-t113.md) — DONE 2026-12-16. Admin confirmation pins the reviewed plan and reuses its run key at `415d667f`, integrated `ab690506`.

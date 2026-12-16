@@ -25,7 +25,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
-- [Q-26](docs/tasks/q-26.md) Social collection scope and setup parity — **IN_PROGRESS** · Codex · `codex resume 01a27fd0-4523-7e21-9707-7323a94da95a` · `P1` · `C4`
+- [Q-26](docs/tasks/q-26.md) Social collection scope and setup parity — **READY** · Codex · `codex resume 01a27fd0-4523-7e21-9707-7323a94da95a` · `P1` · `C4`
 
 
 

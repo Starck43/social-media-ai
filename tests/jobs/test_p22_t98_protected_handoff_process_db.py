@@ -116,7 +116,7 @@ async def _capture_stderr(stream, tail):
 
 
 @asynccontextmanager
-async def _spawn(kind, tenant, object_id, due):
+async def _spawn(kind, tenant, object_id, due, *, fixture_pii_key):
     _private_settings()
     # Do not copy caller credentials or start the full service/worker fleet.
     process = await asyncio.create_subprocess_exec(
@@ -138,6 +138,7 @@ async def _spawn(kind, tenant, object_id, due):
             "DB_POOL": "null",
             "POSTGRES_URL": str(settings.POSTGRES_URL),
             "SECRET_KEY": SECRET,
+            "PII_ENCRYPTION_KEYS": fixture_pii_key,
             "PERSONAL_BILLING_ENABLED": "true",
             "USER_SERVICE_PLANS_ENABLED": "false",
             "DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED": "true",
@@ -243,16 +244,28 @@ async def _digest_jobs(tenant):
 
 async def test_process_restart_has_one_confirmed_writer_against_a_stale_legacy_producer(protected, workspace):
     await _check_socket()
+    # The explicit workspace fixture generates this single ephemeral key before
+    # protected prepares the encrypted task, plan and admitted-input snapshot.
+    # Do not load the caller's environment or mint unrelated keys in children.
+    fixture_pii_key = settings.PII_ENCRYPTION_KEYS
+    if not fixture_pii_key or "," in fixture_pii_key:
+        raise RuntimeError("one synthetic workspace encryption key is required")
     first, second = protected.due, protected.due + timedelta(days=1)
     for instant in (first, second):
         async with AsyncExitStack() as stack:
             old = None
             if instant == first:
-                old = await stack.enter_async_context(_spawn("legacy", protected.tenant, protected.schedule_id, first))
+                old = await stack.enter_async_context(
+                    _spawn("legacy", protected.tenant, protected.schedule_id, first, fixture_pii_key=fixture_pii_key)
+                )
                 assert (await _armed(old))["observed"] == first.isoformat()
                 await _stage(protected, workspace)
-            a = await stack.enter_async_context(_spawn("native", protected.tenant, protected.sid, instant))
-            b = await stack.enter_async_context(_spawn("native", protected.tenant, protected.sid, instant))
+            a = await stack.enter_async_context(
+                _spawn("native", protected.tenant, protected.sid, instant, fixture_pii_key=fixture_pii_key)
+            )
+            b = await stack.enter_async_context(
+                _spawn("native", protected.tenant, protected.sid, instant, fixture_pii_key=fixture_pii_key)
+            )
             for process in (a, b):
                 assert (await _armed(process))["observed"] == instant.isoformat()
             participants = (a, b) if old is None else (old, a, b)
@@ -271,7 +284,7 @@ async def test_process_restart_has_one_confirmed_writer_against_a_stale_legacy_p
         )
         # Every producer has exited before this worker is started; the next
         # iteration starts all new producers and reopens the persisted cursor.
-        async with _spawn("worker", protected.tenant, jobs[-1][0], instant) as worker:
+        async with _spawn("worker", protected.tenant, jobs[-1][0], instant, fixture_pii_key=fixture_pii_key) as worker:
             outcomes = [await _completed(worker)]
             outcome = _require_reports(outcomes, ["worker"])[0]
             assert (outcome["status"], outcome["deliveries"], outcome["model"]) == ("sent", 1, 0), outcomes

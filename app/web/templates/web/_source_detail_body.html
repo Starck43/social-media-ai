@@ -14,7 +14,7 @@
 {% set external_label = active_rules.get('id_labels', {}).get(source.source_type.db_value, 'Внешний ID') %}
 <div id="source-detail-body"
      class="sources-detail{{ ' sources-detail--dialog' if dialog_view else ' sources-detail--page' }}"
-     data-catalog-service="{{ owner_connection.platform if source.is_active and owner_connection else '' }}"
+     data-catalog-service="{{ platform_key if source.is_active else '' }}"
      data-source-title="{{ source.name|e }}">
     <div class="source-workspace-grid">
         <div class="source-detail-main">

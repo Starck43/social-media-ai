@@ -54,6 +54,10 @@ NO_WORKSPACE_PATHS = frozenset(
 ACCOUNT_SUMMARY_PATHS = frozenset({"/web/settings/account/limits", "/settings/account/limits"})
 PERSONAL_ACCOUNT_PATHS = frozenset(
     {
+        "/settings/account/password",
+        "/settings/account/delete",
+        "/web/settings/account/password",
+        "/web/settings/account/delete",
         "/settings/models/save",
         "/settings/models/default",
         "/notifications/preferences",
@@ -141,7 +145,7 @@ class TenantUIMiddleware:
             and path not in PERSONAL_ACCOUNT_PATHS
             and not personal_connector
             and not path.startswith("/notifications")
-            and not (request.method in ("GET", "HEAD") and path in ("/settings", "/settings/"))
+            and not (request.method in ("GET", "HEAD") and path in ("/settings", "/settings/", "/web/settings", "/web/settings/"))
         ):
             await self._redirect(scope, receive, send, "/invite")
             return

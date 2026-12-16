@@ -175,7 +175,7 @@ class UserManager(BaseManager):
         codename = getattr(getattr(account, "role", None), "codename", None)
         return codename == PlatformRoleType.SUPERUSER
 
-    async def delete_user(self, user_id: int) -> bool:
+    async def delete_user(self, user_id: int, *, expected_email: str | None = None) -> bool:
         """
         Delete a user by ID.
 
@@ -218,6 +218,18 @@ class UserManager(BaseManager):
                 return False
             if self._is_platform_owner(locked):
                 raise HTTPException(403, "Нельзя удалить аккаунт собственника платформы")
+            if expected_email is not None:
+                from app.models import TenantUser, WorkspaceRole
+
+                if not locked.is_active or not expected_email or expected_email != locked.email:
+                    raise HTTPException(400, "Account confirmation mismatch")
+                # Self-service cannot orphan even an unrelated workspace.
+                memberships = await session.scalars(
+                    select(TenantUser.role_id).where(TenantUser.user_id == user_id).with_for_update()
+                )
+                owner = await session.scalar(select(WorkspaceRole.id).where(WorkspaceRole.codename == "owner"))
+                if owner is None or owner in memberships.all():
+                    raise HTTPException(409, "Transfer workspace ownership before deletion")
             sponsored = await session.scalar(select(Tenant.id).where(Tenant.plan_holder_user_id == user_id).limit(1))
             plan = await session.scalar(select(UserServicePlan.user_id).where(UserServicePlan.user_id == user_id))
             if sponsored is not None or plan is not None:

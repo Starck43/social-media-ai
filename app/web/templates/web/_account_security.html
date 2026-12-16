@@ -1,0 +1,33 @@
+<section class="mt-6 ui-card" aria-labelledby="account-password">
+    <h3 class="font-semibold" id="account-password">Смена пароля</h3>
+    <form class="mt-3 space-y-3" method="post" action="/web/settings/account/password">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <label class="block text-sm">Текущий пароль
+            <input class="ui-control block w-full mt-1" type="password" name="current_password" autocomplete="current-password" required>
+        </label>
+        <label class="block text-sm">Новый пароль
+            <input class="ui-control block w-full mt-1" type="password" name="new_password" autocomplete="new-password" minlength="8" required>
+        </label>
+        <p class="text-xs ui-muted">Минимум 8 символов, включая заглавную и строчную буквы и цифру.</p>
+        <label class="block text-sm">Повторите новый пароль
+            <input class="ui-control block w-full mt-1" type="password" name="repeat_password" autocomplete="new-password" minlength="8" required>
+        </label>
+        <button class="ui-button ui-button-soft">Сменить пароль</button>
+    </form>
+</section>
+<section class="mt-6 ui-card" aria-labelledby="account-delete">
+    <h3 class="font-semibold" id="account-delete">Удаление аккаунта</h3>
+    {% if user.is_superuser|default(false) %}
+        <p class="text-sm ui-muted">Аккаунт владельца платформы удалить нельзя.</p>
+    {% elif user.email|default('') %}
+        <p class="mt-2 text-sm ui-muted">Вы потеряете доступ ко всем пространствам и личным подключениям. Отменить удаление нельзя.</p>
+        <form method="post" class="mt-3" action="/web/settings/account/delete"
+              data-confirm-title="Удалить аккаунт?" data-confirm-label="Удалить навсегда"
+              data-confirm="Вы потеряете доступ ко всем пространствам. Для подтверждения введите адрес {{ user.email }}."
+              data-confirm-email="{{ user.email }}">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="confirmation" value="">
+            <button class="ui-button ui-button-danger-quiet">Удалить аккаунт</button>
+        </form>
+    {% endif %}
+</section>

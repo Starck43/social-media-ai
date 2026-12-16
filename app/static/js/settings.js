@@ -1,5 +1,9 @@
 /* Adapt the settings menu and filter connector cards. */
 (() => {
+  if (location.hash === "#account-notifications" && new URLSearchParams(location.search).get("tab") === "account") {
+    location.replace("?tab=notifications#account-notifications");
+    return;
+  }
   const menu = document.querySelector(".settings-menu");
   if (menu) {
     const desktop = window.matchMedia("(min-width: 1024px)");

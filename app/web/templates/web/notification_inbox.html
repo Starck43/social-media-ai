@@ -2,7 +2,7 @@
 {% block title %}Мои уведомления{% endblock %}
 {% block page_heading %}Мои уведомления{% endblock %}
 {% block content %}
-<p class="mb-4 ui-muted">История личных сообщений из всех доступных пространств, включая скрытые категории. Прочтение видно только вам. <a class="underline" href="/web/settings?tab=account#account-notifications">Настройки уведомлений</a></p>
+<p class="mb-4 ui-muted">История личных сообщений из всех доступных пространств, включая скрытые категории. Прочтение видно только вам. <a class="underline" href="/web/settings?tab=notifications#account-notifications">Настройки уведомлений</a></p>
 {% for entry in entries %}
 <div class="ui-card mb-3">
 <p class="text-sm ui-muted">Пространство #{{ entry.event.tenant_id }} · {{ entry.event.created_at|human_dt }} · {{ {'action_required': 'Требует внимания', 'warning': 'Предупреждение', 'info': 'Событие'}.get(entry.event.severity, 'Событие') }}</p>

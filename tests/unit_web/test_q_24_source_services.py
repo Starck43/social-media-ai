@@ -71,7 +71,7 @@ def detail(source):
 
 
 @pytest.mark.parametrize("width,theme", [(1440, "light"), (390, "dark")])
-def test_active_only_and_explicit_setup(page, width, theme):
+def test_active_only_including_telegram_bot(page, width, theme):
     page.set_viewport_size({"width": width, "height": 850})
     sources = [
         _source(1, "Стена"),
@@ -89,16 +89,12 @@ def test_active_only_and_explicit_setup(page, width, theme):
         page.locator(".source-connect-trigger").press("Enter")
         panel = page.locator("#context-panel")
     visible = panel.locator("[data-source-connect]:visible")
-    expect(visible).to_have_count(1)
-    expect(visible).to_have_attribute("data-source-connect", "vk")
-    expect(visible.locator('[data-service-state="renew"]')).to_be_visible()
+    expect(visible).to_have_count(2)
+    expect(panel.locator('[data-source-connect="vk"] [data-service-state="renew"]')).to_be_visible()
+    expect(panel.locator('[data-source-connect="telegram"] [data-service-state="unavailable"]')).to_be_visible()
     expect(panel.locator("[data-source-sandbox]")).to_be_visible()
-    more = panel.get_by_text("Другие сервисы", exact=True)
-    more.press("Enter")
-    expect(panel.locator('[data-source-connect="email"]')).to_be_visible()
+    expect(panel.locator('[data-source-connect="email"], [data-other-services]')).to_have_count(0)
     expect(panel.locator('[data-source-connect="vk"]')).to_have_count(1)
-    more.press("Space")
-    expect(visible).to_have_count(1)
 
 
 @pytest.mark.parametrize("empty", [True, False])
@@ -107,20 +103,23 @@ def test_empty_or_disabled_never_promotes_unrelated_accounts(page, empty):
     page.goto(HOME)
     panel = page.locator(PANEL)
     expect(panel.locator("[data-source-connect]:visible")).to_have_count(0)
-    expect(panel.get_by_text("Нет включённых источников", exact=False)).to_be_visible()
+    expect(panel.get_by_text("Для включённых источников нет доступных сервисов", exact=False)).to_be_visible()
     expect(panel.locator("[data-source-sandbox]")).to_have_count(0)
-    panel.get_by_text("Подключить сервис", exact=True).press("Enter")
-    expect(panel.locator('[data-source-connect="telegram"] [data-service-state="unavailable"]')).to_be_visible()
+    expect(panel.locator("[data-source-connect], [data-other-services]")).to_have_count(0)
 
 
-def test_setup_and_callback_with_no_active_source(page):
-    requests = serve(page, [])
+def test_setup_and_callback_require_active_source(page):
+    sources = []
+    requests = serve(page, sources)
     page.goto(HOME + "#connect")
-    expect(page.locator(PANEL + ' [data-source-connect="email"]')).to_be_visible()
+    expect(page.locator(PANEL + " [data-source-connect]")).to_have_count(0)
     page.goto(HOME + "?return=1#connect-vk")
+    expect(page.locator("#source-connect-dialog")).to_be_hidden()
+    assert requests == ["catalog", "catalog"]
+    sources.append(_source(7, "Активный"))
+    page.goto(HOME + "?return=2#connect-vk")
     expect(page.locator("#source-connect-dialog .source-connect-success")).to_be_visible()
-    expect(page.locator(PANEL + " [data-other-services]")).to_have_attribute("open", "")
-    assert requests == ["catalog", "catalog", "vk"]
+    assert requests == ["catalog", "catalog", "catalog", "vk"]
 
 
 def test_last_source_switch_uses_saved_state_and_keeps_filters(page):

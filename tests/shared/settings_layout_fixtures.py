@@ -206,9 +206,9 @@ def context(mode):
                 NS(
                     id=12,
                     title="Команда маркетинга",
-                    channel_type="Telegram",
-                    platform="telegram",
-                    channel_id="fixture",
+                    channel="telegram",
+                    kind="group",
+                    chat_id="fixture",
                     is_active=True,
                     is_digest_target=True,
                 )

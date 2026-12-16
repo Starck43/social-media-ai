@@ -2,14 +2,9 @@
 {% from "web/_icons.html" import icon, brand_icon %}
 {% set has_source_launcher = true %}
 {% set panel_title = "Сервисы источников" %}
-{# The authorized status map omits bot-only sources. Keep expired access visible for renewal. #}
-{% set active_services = {} %}
-{% for item in sources|default([]) if item.is_active and item.id in source_connections %}
-    {% set _ = active_services.update({source_connections[item.id].platform: true}) %}
-{% endfor %}
-{% set services = connectors|default([])|rejectattr('platform', 'in', ('bitrix24', 'local_gateway'))|list %}
-{% set used_services = services|selectattr('platform', 'in', active_services)|list %}
-{% set other_services = services|rejectattr('platform', 'in', active_services)|list %}
+{# A Telegram bot source still belongs to Telegram even without a personal credential. #}
+{% set active_services = sources|default([])|selectattr('is_active')|map(attribute='platform.platform_type.db_value')|unique|list %}
+{% set used_services = connectors|default([])|rejectattr('platform', 'in', ('bitrix24', 'local_gateway'))|selectattr('platform', 'in', active_services)|list %}
 {% set hide_context_panel_trigger = true %}
 {% set hide_panel_handoff = true %}
 {% block title %}Источники{% endblock %}

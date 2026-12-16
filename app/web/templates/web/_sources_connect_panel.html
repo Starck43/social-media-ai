@@ -14,13 +14,7 @@
     {% if used_services %}
         {{ launchers(used_services) }}
     {% else %}
-        <p class="text-sm ui-muted">Нет включённых источников, которым нужно подключение.</p>
-    {% endif %}
-    {% if other_services %}
-        <details data-other-services>
-            <summary class="text-sm" tabindex="0">{{ 'Другие сервисы' if used_services else 'Подключить сервис' }}</summary>
-            {{ launchers(other_services) }}
-        </details>
+        <p class="text-sm ui-muted">Для включённых источников нет доступных сервисов.</p>
     {% endif %}
 </div>
 {% if perms and perms.can('plannertask', 'view') %}

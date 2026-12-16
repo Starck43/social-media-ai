@@ -10,11 +10,16 @@ from playwright.sync_api import expect, sync_playwright
 root = Path(sys.argv[1])
 sys.argv = ["tests/shell_page_fixtures.py", "--out", str(root / "pages")]
 fixtures = runpy.run_path(sys.argv[0])
-ctx = dict(fixtures["common"], section="settings", tab="account", visible_tabs=["account", "connections"])
+ctx = dict(
+    fixtures["common"],
+    section="settings",
+    tab="notifications",
+    visible_tabs=["account", "notifications", "connections"],
+)
 html = fixtures["offline"](fixtures["env"].get_template("web/settings.html").render(**ctx))
 (root / "account.html").write_text(html)
 
-base = "http://fixture.test/web/settings?tab=account"
+base = "http://fixture.test/web/settings?tab=notifications"
 defaults = dict(version=1, connections=True, tasks=True, popup=False, quiet=False, start="22:00", end="08:00")
 
 

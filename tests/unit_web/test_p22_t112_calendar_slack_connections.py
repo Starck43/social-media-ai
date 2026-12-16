@@ -633,10 +633,9 @@ def test_sources_sidebar_and_in_place_dialog_cards_render_cleanly(platform):
             },
         ),
     )
-    assert f'data-source-connect="{platform}"' in sources_html
-    assert "Google Календарь" in sources_html
-    assert "Яндекс Календарь" in sources_html
-    assert "Slack" in sources_html
+    # Q-25 excludes even connected services when there are no collection sources.
+    assert f'data-source-connect="{platform}"' not in sources_html
+    assert "Другие сервисы" not in sources_html
 
     # Dialog fragment when connected must follow P22-T110 confirmation contract
     dialog_html = render_source_template(

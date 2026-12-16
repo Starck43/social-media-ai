@@ -120,8 +120,6 @@
 
     const connectTrigger = catalog.querySelector('.source-connect-trigger');
     const openConnect = () => {
-        // An explicit setup link also serves first-time users with no sources.
-        for (const more of document.querySelectorAll('[data-other-services]')) more.open = true;
         if (connectTrigger && connectTrigger.offsetParent !== null) connectTrigger.click();
         else setConnectPanel(true);
     };

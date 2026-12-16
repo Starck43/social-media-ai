@@ -13,7 +13,7 @@ a preference — it follows `docs/platform/TENANCY.md`:
   is a fact a person acts on. Manual key entry survives inside each card as the
   fallback for platforms without an OAuth flow (and for anyone who prefers it).
   A user only ever sees and writes their own secrets, never another member's.
-* **channels** — where digests and the agent are delivered.
+* **channels** — workspace digest destinations.
 * The global platform catalog is managed only in SQLAdmin, not user settings.
 
 Personal providers/models are managed on the models tab. Workspace chat
@@ -45,6 +45,7 @@ BACK = "/settings"
 
 TABS: tuple[str, ...] = (
     "account",
+    "notifications",
     "connections",
     "models",
     "workspace",
@@ -172,7 +173,7 @@ def _visible_tabs(request: Request, tenant_id: int | None) -> tuple[str, ...]:
     workspace_tabs = TABS
     if not _workspace_access(request, tenant_id):
         # Existing personal connection write/OAuth routes still require onboarding.
-        return ("account", "models")
+        return tuple(tab for tab in TABS if tab in ("account", "notifications", "models"))
     perms = getattr(request.state, "web_perms", None)
     if perms is not None and perms.can_manage_workspace(tenant_id):
         return workspace_tabs
@@ -182,6 +183,68 @@ def _visible_tabs(request: Request, tenant_id: int | None) -> tuple[str, ...]:
 def _visible_tab(request: Request, tenant_id: int | None, visible: tuple[str, ...]) -> str:
     tab = _tab_of(request)
     return tab if tab in visible else visible[0]
+
+
+@router.post("/account/password")
+async def account_password(
+    request: Request,
+    current_password: str = Form(""),
+    new_password: str = Form(""),
+    repeat_password: str = Form(""),
+    token: str = Form("", alias="_csrf"),
+):
+    from app.models import User
+    from app.schemas.user import UserPasswordChange
+
+    if not _personal_access(request) or not ensure_csrf(request, token):
+        return HTMLResponse("Сессия истекла. Обновите страницу.", status_code=403)
+    user = request.state.web_user
+    if new_password != repeat_password:
+        add_flash(request, "error", "Новые пароли не совпадают.")
+    elif current_password == new_password:
+        add_flash(request, "error", "Новый пароль должен отличаться от текущего.")
+    elif len(new_password.encode()) > 72:
+        add_flash(request, "error", "Новый пароль слишком длинный. Максимум 72 байта.")
+    else:
+        try:
+            data = UserPasswordChange(current_password=current_password, new_password=new_password)
+        except ValueError:
+            add_flash(request, "error", "Проверьте текущий пароль и требования к новому паролю.")
+        else:
+            try:
+                await User.objects.change_password(user.id, data.current_password, data.new_password, current_user=user)
+            except HTTPException:
+                add_flash(request, "error", "Не удалось сменить пароль. Проверьте текущий пароль.")
+            else:
+                add_flash(request, "success", "Пароль изменён.")
+    return RedirectResponse("/web/settings?tab=account#account-password", status_code=303)
+
+
+@router.post("/account/delete")
+async def account_delete(request: Request, confirmation: str = Form(""), token: str = Form("", alias="_csrf")):
+    from sqlalchemy.exc import IntegrityError
+
+    from app.models import User
+
+    if not _personal_access(request) or not ensure_csrf(request, token):
+        return HTMLResponse("Сессия истекла. Обновите страницу.", status_code=403)
+    user = request.state.web_user
+    if not confirmation or confirmation != user.email:
+        add_flash(request, "error", "Адрес не совпадает с почтой аккаунта.")
+    else:
+        try:
+            deleted = await User.objects.delete_user(user.id, expected_email=confirmation)
+        except (HTTPException, IntegrityError):
+            deleted = False
+        if deleted:
+            request.session.clear()
+            return RedirectResponse("/login", status_code=303)
+        add_flash(
+            request,
+            "error",
+            "Удаление недоступно. Проверьте владение пространствами и тарифные обязательства с администратором.",
+        )
+    return RedirectResponse("/web/settings?tab=account#account-delete", status_code=303)
 
 
 @router.get("/account/limits")
@@ -220,7 +283,7 @@ async def settings_page(request: Request):
         "settings_manage": manage,
         "settings_team_visible": manage,
         "is_superuser": False,
-        "settings_scope": "personal" if tab in ("account", "connections", "models") else "workspace",
+        "settings_scope": "personal" if tab in ("account", "notifications", "connections", "models") else "workspace",
     }
 
     if tab == "account" and (

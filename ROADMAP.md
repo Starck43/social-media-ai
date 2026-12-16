@@ -33,7 +33,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 - [P22-T111](docs/tasks/p22-t111.md) Restore offline shell and navigation tests after T109 — **TODO** · unassigned · `01a27dff-8382-7762-a23a-99e095e897af` · `P2` · `C2`
 - [P2-T09](docs/tasks/p2-t09.md) Verify billing after production activation — **TODO** · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) Files pending activation, provider proof or consumer request — **TODO** · unassigned · [S4](https://github.com/Starck43/social-media-ai/pull/524) · `P2` · `C5`
-- [P11-T54](docs/tasks/p11-t54.md) Compact active registry and reconcile task gates — **IN_PROGRESS** · Codex · `01a27dff-8382-7762-a23a-99e095e897af` · `P2` · `C2`
 
 ## Deferred by explicit owner decision
 

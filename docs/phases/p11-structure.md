@@ -66,4 +66,4 @@ Final accepted source: `ae2c877dd3e467dbaa1cea4b0ecad6d2d7399c01` (commit date
 - [P11-T51](../audit/p11/p11-t51.md) — CLOSED 2026-11-19 without audit (owner decision): the web-suite red inventory was driven to 1269 passed / 0 failed on `c8c547b9` and integrated in merge `cab5516c`; no audit verdict is recorded.
 - [P11-T52](../audit/p11/p11-t52.md) — DONE 2026-11-22: the test-schema bootstrap seeds a migrated schema (bootstrap workspace gets its payer, preflight compares column nullability read-only and records the `0155` exception); accepted `4e992df0`. `--reset` still loses the `0156` capability rows — P11-T53.- [P11-T53](../audit/p11/p11-t53.md) — DONE 2026-11-22: `--reset` restores the capability-only catalogue rows from migration `0156`'s own registry (identities, permissions and the workspace grants re-derived from the catalog); accepted `d49bab02`, follow-up test `9316feae`.
 
-- [P11-T54](../tasks/p11-t54.md) — Compact active registry and reconcile task gates.
+- [P11-T54](../audit/p11/p11-t54.md) — DONE 2026-12-16. Compact queue, current gates, separate evidence and repaired links. Accepted and integrated `fa318fc8`.

@@ -4,8 +4,15 @@ DO $$
 BEGIN
     IF current_database() <> 't105_proof' OR inet_server_addr() IS NOT NULL
         OR current_setting('listen_addresses') <> ''
-        OR NOT EXISTS (SELECT 1 FROM t12_drill.alembic_version
-                       WHERE version_num = 'p22t105_vk_generation')
+        OR (SELECT count(*) <> 1 OR count(*) FILTER (
+                WHERE version_num = 'p22t105_vk_generation') <> 1
+            FROM t12_drill.alembic_version)
+        OR NOT EXISTS (
+            SELECT 1 FROM pg_namespace
+            WHERE nspname = 't12_drill'
+              AND nspowner = (SELECT oid FROM pg_roles WHERE rolname = session_user)
+              AND nspacl IS NOT NULL AND nspacl = acldefault('n', nspowner)
+        )
     THEN RAISE EXCEPTION 'private synthetic T105 PostgreSQL target required';
     END IF;
 END

@@ -25,6 +25,12 @@ _ROLES = tuple(f"t105_proof_{a}" for a in ("keeper", *_ACTORS))
 _INSTALL = Path(__file__).with_name("t105_finalization_fixture") / "contract.sql"
 _ADVANCE = "SELECT t105_proof.advance($1, $2::jsonb, $3, $4)"
 _READ = "SELECT * FROM t105_proof.records WHERE id = $1"
+_OWNER_SCHEMA_ACL = """
+SELECT nspacl::text FROM pg_namespace
+WHERE nspname = 't12_drill'
+  AND nspowner = (SELECT oid FROM pg_roles WHERE rolname = session_user)
+  AND nspacl IS NOT NULL AND nspacl = acldefault('n', nspowner)
+"""
 _FRESH_PROCESS = """
 import asyncio, json, sys
 from uuid import UUID
@@ -97,6 +103,10 @@ async def target():
         assert await db.fetchval("SELECT rolsuper FROM pg_roles WHERE rolname = session_user")
         assert not await db.fetchval("SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = ANY($1::text[]))", _ROLES)
         assert await db.fetchval("SELECT to_regnamespace('t105_proof')") is None
+        # A temporary schema GRANT/REVOKE materializes a NULL ACL. Require an
+        # explicit owner-only fixture baseline before any fixture DDL.
+        original_acl = await db.fetchval(_OWNER_SCHEMA_ACL)
+        assert original_acl is not None, "provision an explicit owner-only t12_drill ACL before the snapshot"
         async with db.transaction():
             await db.execute(_INSTALL.read_text())
     try:
@@ -117,6 +127,7 @@ async def target():
             )
             assert not await db.fetchval("SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = ANY($1::text[]))", _ROLES)
             assert await db.fetchval("SELECT to_regnamespace('t105_proof')") is None
+            assert await db.fetchval(_OWNER_SCHEMA_ACL) == original_acl, "raw t12_drill schema ACL changed"
 
 
 @dataclass(frozen=True, repr=False)

@@ -1120,6 +1120,16 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                         )
                     if not self._task_effectively_active(row, active_source_ids):
                         return None
+                restored_digest = None
+                if settings.DB_SCHEMA == "t12_drill" and row.job_type == "digest.subscription":
+                    from app.services.digest import restored_subscriptions
+
+                    try:
+                        restored_digest = await restored_subscriptions.for_admission(
+                            session, row, scheduled=scheduled, expected_due=expected_next_run_at, now=now
+                        )
+                    except PermissionError:
+                        return None
                 once = row.cron_expr == "@once"
                 schedule_error = None
                 if scheduled and not once:
@@ -1141,6 +1151,10 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                         next_fire = now
                 else:
                     next_fire = None if once else row.next_run_at
+                if restored_digest is not None and (
+                    schedule_error or next_fire != restored_digest[1].occurrence.next_due
+                ):
+                    return None
                 if schedule_error is not None:
                     receipt = {"status": "invalid_schedule", "task_id": row.id}
                     row.last_status = "failed"
@@ -1207,6 +1221,8 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                         brief_writer_lease = await brief_writer.legacy_admission(
                             session, row, scheduled_for=occurrence, next_due=next_fire, scheduled=scheduled
                         )
+                    if restored_digest is not None and payload != row.payload:
+                        return None
                     retry_reset_count = 0
                     if retry_exhausted:
                         if row.job_type != "analyze":
@@ -1479,6 +1495,8 @@ class AgentTaskManager(TaskInputsMixin, BaseManager):
                         return _busy_admission_receipt(row.id, busy.job)
                     if brief_writer_lease is not None:
                         brief_writer.record_admission(brief_writer_lease, job, next_fire)
+                    if restored_digest is not None:
+                        restored_subscriptions.record_admission(session, restored_digest, job)
                     if launch_request_key is not None:
                         row.launch_job_id = job.id
                     row.last_status = "queued"

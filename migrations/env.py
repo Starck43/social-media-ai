@@ -80,8 +80,8 @@ def on_version_apply(
     if step.is_stamp and config.attributes.get("skip_model_type_registration_on_stamp"):
         return
     # Internal comparison storage is not a catalog reconciliation. up_revision_id
-    # identifies this edge in either direction; keep this exact at numbering.
-    if step.is_migration and step.up_revision_id == "p22t94f2_case_comparisons":
+    # identifies the F2 edge in either direction.
+    if step.is_migration and step.up_revision_id == "0184":
         return
     # 0119 owns its catalog rows; the configuration/secret-only revisions
     # below deliberately add no generic resources or secret CRUD grants.

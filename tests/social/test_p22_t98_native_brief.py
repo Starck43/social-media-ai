@@ -2,11 +2,15 @@
 
 from dataclasses import replace
 from datetime import date, datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
 from app.core.config import Settings, settings
+from app.jobs.claim_outcomes import JobClaim
+from app.jobs.progress import ProgressSession, bind, unbind
 from app.services.social.brief_schedule import configure
+from app.services.social.brief_writer import _require_claim
 from app.services.social.native_brief_intent import NativeIntent, next_local_due, sign_intent, verify_intent
 from app.services.social.native_morning_brief import admit_due, handle_native_brief
 
@@ -48,6 +52,20 @@ def test_v2_exact_recipient_revision_and_anchor_after_utc_midnight():
         sign_intent(replace(intent, schedule=replace(schedule, notify_confirmed=False)))
 
 
+def test_a_later_selector_generation_cannot_reuse_a_native_claim():
+    # The bounded pilot has one native tenure, not a second enrollment.
+    claim = JobClaim(7, 1, "social.brief.native", None, 1, datetime.now(UTC))
+    selector = SimpleNamespace(tenant_id=1, claim_job_id=7, generation=1, claim_generation=1)
+    capture = bind(ProgressSession(claim))
+    try:
+        assert _require_claim(selector, 7) == claim
+        selector.generation = selector.claim_generation = 3
+        with pytest.raises(PermissionError, match="brief_writer_stale_generation"):
+            _require_claim(selector, 7)
+    finally:
+        unbind(capture)
+
+
 async def test_default_flag_fences_admission_and_worker_before_sql(monkeypatch):
     assert Settings.model_fields["NATIVE_MORNING_BRIEF_ENABLED"].default is False
     monkeypatch.setattr(settings, "NATIVE_MORNING_BRIEF_ENABLED", False)
@@ -57,7 +75,6 @@ async def test_default_flag_fences_admission_and_worker_before_sql(monkeypatch):
 
 
 async def test_legacy_configuration_cannot_bypass_an_unmigrated_ownership_table(monkeypatch):
-    from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
     from sqlalchemy.exc import ProgrammingError

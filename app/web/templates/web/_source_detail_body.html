@@ -244,15 +244,15 @@
                                 {% elif key_owner_id is not none %}
                                     <p class="source-caption">Ключ принадлежит {{ source_owner.username if (source_owner | default(none)) else 'участнику #' ~ key_owner_id }} — попросите владельца войти в VK заново.</p>
                                 {% else %}
-                                    <p class="source-caption">Для личного доступа укажите владельца токена в настройках источника.</p>
+                                    <p class="source-caption">Для личного доступа проверьте подключение в разделе «Мои подключения».</p>
                                 {% endif %}
                             {% endif %}
                             <p class="source-caption" role="status" data-vk-result tabindex="-1" hidden></p>
                         </div>
                     {% endif %}
                 {% endif %}
-                {% if platform_key == 'telegram' %}
-                    <a class="ui-button ui-button-soft" href="/web/settings/telegram-accounts/workspace/sources/{{ source.id }}"{% if dialog_view %} target="_blank" rel="noopener"{% endif %}>Выбрать мой аккаунт Telegram для источника</a>
+                {% if platform_key == 'telegram' and not mode.is_push %}
+                    <a class="ui-button ui-button-soft" href="/web/settings/telegram-accounts/workspace/sources/{{ source.id }}"{% if dialog_view %} target="_blank" rel="noopener"{% endif %}>Настроить доступ Telegram</a>
                 {% endif %}
             </section>
 

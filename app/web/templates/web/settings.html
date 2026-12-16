@@ -53,20 +53,9 @@
                     </form>
                 </section>
                 {% include 'web/_account_tariff.html' %}
-                <section class="mt-6 ui-card" aria-labelledby="account-telegram-auth">
-                    <div class="flex flex-wrap items-start justify-between gap-3">
-                        <div class="min-w-0 flex-1">
-                            <h3 id="account-telegram-auth" class="text-sm font-semibold">Личные авторизации Telegram</h3>
-                            <p class="mt-1 text-sm ui-muted">Управление локальными MTProto-авторизациями вашего аккаунта и их доступом в пространствах.</p>
-                        </div>
-                        <div class="flex flex-wrap items-center gap-2">
-                            <a href="/web/settings/telegram-accounts" class="ui-button ui-button-soft">Личные авторизации</a>
-                            {% if tenant is defined and tenant %}
-                            <a href="/web/settings/telegram-accounts/workspace" class="ui-button">Доступ в пространстве</a>
-                            {% endif %}
-                        </div>
-                    </div>
-                </section>
+                {% if 'connections' not in visible_tabs|default([]) and not tenant|default(none) %}
+                <a class="ui-button ui-button-quiet" href="/web/settings/telegram-accounts">Управление доступом Telegram</a>
+                {% endif %}
                 {% if maintenance_controls|default(false) %}{% include 'web/_maintenance_consent.html' %}{% endif %}
                 {% include 'web/_account_security.html' %}
             {% elif tab == 'notifications' %}
@@ -458,13 +447,13 @@
                                             {% endif %}
                                         </div>
                                     </div>
-                                    {% if card.details is defined and card.details %}
+                                    {% if card.platform != 'telegram' and card.details is defined and card.details %}
                                         {% set boundary_ru = {'cloud': 'Облако', 'company': 'Контур компании', 'local_only': 'Локально'}.get(card.details.data_boundary|default('cloud'), card.details.data_boundary|default('')) %}
                                         <div class="settings-connector-proto">
                                             {{ card.details.auth_protocol|default('') }}{% if boundary_ru %} · {{ boundary_ru }}{% endif %}
                                         </div>
                                     {% endif %}
-                                    <p class="settings-connector-desc">{{ card.purpose }}</p>
+                                    <p class="settings-connector-desc">{{ 'Чтение истории доступных каналов и групп через ваш аккаунт. Для получения сообщений через бота вход не нужен.' if card.platform == 'telegram' else card.purpose }}</p>
                                 </div>
                                 <span class="settings-connector-chevron" aria-hidden="true"></span>
                             </div>
@@ -497,12 +486,15 @@
                                                 <p class="font-semibold text-rose-800 dark:text-rose-200">Ограничено тарифом пространства</p>
                                                 <p class="mt-1 text-xs leading-relaxed">{{ card.unavailable_reason|default('Недостаточно прав тарифа для подключения этого коннектора.') }}</p>
                                             </div>
+                                            {% if card.platform == 'telegram' %}
+                                            <a href="/web/settings/telegram-accounts" class="settings-connector-btn">Управление доступом Telegram</a>
+                                            {% endif %}
                                             <a href="/web/settings?tab=workspace" class="settings-connector-btn settings-connector-btn--primary shrink-0">Тариф и лимиты</a>
                                         </div>
                                     </div>
                                 {% else %}
                                     {% if card.status is defined and card.status and card.status.detail|default('') and card.platform in ('vk', 'telegram') %}
-                                        <p class="settings-connector-hint mt-3">{{ card.status.detail }}</p>
+                                        <p class="settings-connector-hint mt-3">{% if card.platform == 'telegram' and card.status.state == 'runtime_disabled' %}Можно подготовить подключение. Пока личный сбор выключен, история не загружается.{% elif card.platform == 'telegram' %}Подключите аккаунт, разрешите доступ в пространстве и подтвердите чтение истории для нужного источника.{% else %}{{ card.status.detail }}{% endif %}</p>
                                     {% endif %}
 
                                     {# Quick connect primary actions — clean 1-click surface #}
@@ -516,7 +508,7 @@
                                     {% elif card.platform == 'telegram' %}
                                         <div class="settings-connector-quickbar mt-4">
                                             <div class="settings-connector-actions">
-                                                <a href="/web/settings/telegram-accounts" class="settings-connector-btn settings-connector-btn--primary">Личные авторизации</a>
+                                                <a href="/web/settings/telegram-accounts" class="settings-connector-btn settings-connector-btn--primary">Мои аккаунты Telegram</a>
                                                 <a href="/web/settings/telegram-accounts/workspace" class="ui-control settings-connector-btn">Доступ в пространстве</a>
                                             </div>
                                         </div>

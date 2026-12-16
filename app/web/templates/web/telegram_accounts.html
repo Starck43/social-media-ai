@@ -1,16 +1,16 @@
 {% extends "web/base.html" %}
 {% from "web/_macros.html" import icon %}
-{% block title %}Личные Telegram-авторизации — AI Monitor{% endblock %}
-{% block page_heading %}Личные Telegram-авторизации{% endblock %}
-{% block page_context %}Мой аккаунт · вне пространства{% endblock %}
+{% block title %}Мои аккаунты Telegram — AI Monitor{% endblock %}
+{% block page_heading %}Мои аккаунты Telegram{% endblock %}
+{% block page_context %}Мои подключения · все пространства{% endblock %}
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ static_v('css/telegram-accounts.css') }}">{% endblock %}
 {% block content %}
 <div class="telegram-accounts">
     <div class="tg-topbar">
         <div class="tg-topbar-left">
-            <a class="tg-back-link" href="/web/settings?tab=account">{{ icon('arrow-left') }}<span>Настройки</span></a>
+            <a class="tg-back-link" href="/web/settings?tab={{ 'connections#conn-ws-telegram' if tenant|default(none) else 'account' }}">{{ icon('arrow-left') }}<span>Настройки</span></a>
             <nav class="ui-segments tg-tabs" aria-label="Разделы Telegram">
-                <a class="ui-segment" href="/web/settings/telegram-accounts" aria-current="page">Личные авторизации</a>
+                <a class="ui-segment" href="/web/settings/telegram-accounts" aria-current="page">Мои аккаунты</a>
                 {% if tenant is defined and tenant %}
                 <a class="ui-segment" href="/web/settings/telegram-accounts/workspace">Доступ в пространстве</a>
                 {% endif %}
@@ -25,8 +25,8 @@
         <h2 id="telegram-accounts-scope" class="tg-sr-only">Область действия личных авторизаций</h2>
         <div class="tg-notice-icon" aria-hidden="true">{{ icon('info') }}</div>
         <div class="tg-notice-body">
-            <p>Здесь хранятся только ваши локальные MTProto-записи. Наличие записи не подтверждает, что Telegram принимает сессию.</p>
-            <p class="tg-notice-muted">Локальный отзыв удаляет ключи и отключает разрешения во всех пространствах, но не завершает сессию на стороне Telegram.</p>
+            <p>Здесь показаны ваши подключения Telegram. Доступ для каждого пространства настраивается отдельно. Наличие записи не подтверждает, что Telegram принимает сессию.</p>
+            <p class="tg-notice-muted">Отключение удаляет ключи из приложения и отключает разрешения во всех пространствах, но не завершает сессию на стороне Telegram.</p>
         </div>
     </section>
 
@@ -41,7 +41,7 @@
     {% elif not accounts %}
     <section class="tg-empty" data-telegram-empty>
         <div class="tg-empty-icon" aria-hidden="true">{{ icon('send') }}</div>
-        <h2>Локальных авторизаций пока нет</h2>
+        <h2>Нет подключённых аккаунтов</h2>
         <p>Подключите личный аккаунт Telegram в активном пространстве, чтобы использовать его для сбора данных.</p>
         {% if tenant is defined and tenant %}
         <div class="tg-empty-actions">
@@ -58,21 +58,20 @@
                     <span class="tg-identity-icon" aria-hidden="true">{{ icon('send') }}</span>
                     <div class="tg-identity-text">
                         <h2 id="telegram-account-{{ account.authorization_id }}">Telegram · ID {{ account.subject_key }}</h2>
-                        <p class="tg-meta">Запись #{{ account.authorization_id }} · ревизия {{ account.revision }}</p>
                     </div>
                 </div>
                 <div class="tg-card-header-right">
                     <span class="ui-badge {% if account.state == 'active' %}ui-positive{% elif account.state == 'reauth' %}ui-negative{% else %}tg-badge-muted{% endif %}">
                         <span class="ui-dot" aria-hidden="true"></span>
-                        {{ {'active': 'Сохранена локально', 'reauth': 'Нужен повторный вход', 'revoked': 'Отозвана локально'}[account.state] }}
+                        {{ {'active': 'Вход сохранён', 'reauth': 'Нужен повторный вход', 'revoked': 'Отключён'}[account.state] }}
                     </span>
-                    <a class="tg-btn tg-btn--secondary" href="/web/settings/telegram-accounts/workspace/login?authorization_id={{ account.authorization_id }}&amp;expected_revision={{ account.revision }}">Восстановить вход</a>
+                    {% if tenant|default(none) %}<a class="tg-btn tg-btn--secondary" href="/web/settings/telegram-accounts/workspace/login?authorization_id={{ account.authorization_id }}&amp;expected_revision={{ account.revision }}">Войти заново</a>{% endif %}
                 </div>
             </div>
 
             {% if account.state == 'revoked' %}
             <div class="tg-card-footer tg-card-footer--muted">
-                <p>Авторизация отозвана локально и недоступна для использования в пространствах.</p>
+                <p>Аккаунт отключён во всех пространствах.</p>
             </div>
             {% else %}
             <form method="post" action="/web/settings/telegram-accounts/{{ account.authorization_id }}/revoke" class="telegram-account-revoke tg-action-bar tg-action-bar--danger" aria-label="Локальный отзыв Telegram ID {{ account.subject_key }}">
@@ -80,9 +79,9 @@
                 <input type="hidden" name="expected_revision" value="{{ account.revision }}">
                 <label for="telegram-revoke-{{ account.authorization_id }}" class="telegram-account-confirm">
                     <input id="telegram-revoke-{{ account.authorization_id }}" type="checkbox" name="confirm" value="revoke-local" required>
-                    <span>Подтверждаю отзыв этой авторизации во всех пространствах</span>
+                    <span>Отключить этот аккаунт во всех пространствах</span>
                 </label>
-                <button type="submit" class="telegram-account-revoke-button">Отозвать локально</button>
+                <button type="submit" class="telegram-account-revoke-button">Отключить аккаунт</button>
             </form>
             {% endif %}
         </article>

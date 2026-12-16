@@ -71,3 +71,42 @@ must match after fixture cleanup; report sequence advances independently
 and remove all temporary processes, schemas and data. No historical suite
 reruns, no owner-local ask, no authority for working actions. Separate Sol
 review on exactly this frozen combined tree.
+
+## Numbered code-only landing check
+
+[Draft #704](https://github.com/Starck43/social-media-ai/pull/704) carries
+the exact accepted [combined checkpoint](https://github.com/Starck43/social-media-ai/pull/704#issuecomment-7785465033)
+through the exact accepted [test-only Inbox witness](https://github.com/Starck43/social-media-ai/pull/705#issuecomment-7785645812);
+both are historical runs on the provisional edge. The recorded Git parents
+identify the exact witness and the freshly fetched dev. The numbered renaming
+does not alter application, tests, flags, data, rights, or the migration body.
+
+Use the same private Unix-socket fixture, flags, root conftest and fingerprint
+recipe above, but run real Alembic **0184 → 0185**, never stamp. Verify a single
+head and that the registration callback skips both directions of the 0185 edge.
+Apply 0185 before loading the new ORM code even with every pilot flag OFF.
+Compare a separate compatible empty **0184 → 0185 → 0184 → 0185** cycle.
+On a separate disposable copy containing a real saved synthetic owner
+confirmation, 0185 → 0184 must refuse with
+`Cannot remove a recorded protected digest handoff`; do not clear the
+confirmation to make the downgrade pass. Verify revision, data, ACL, owners,
+catalog and DDL remain unchanged on refusal, and compare same-head suite
+fingerprints; report sequence advances separately. Remove both disposable
+copies and temporary processes after recording exact exits.
+
+Run the seven exact nodes above plus the [Inbox fresh-process witness](p22-t98-protected-inbox-process.md#exact-run-to-add-after-the-combined-checkpoint)
+as **one eight-node invocation**: append
+`tests/social/test_p22_t98_protected_brief_process_db.py::test_inbox_process_contenders_restart_restore_and_payer_revocation`
+to the same command, with the same fixture-only digest environment flags and
+`-rP` so the scheduler branch markers are captured. Record separate outcomes
+for both subprocess witnesses, including no duplicate legacy admission and
+refusal after payer revocation. Do not rerun the older broad suites. Exact
+numbered PostgreSQL and independent Sol verdicts are required before merge;
+these instructions are not a PASS.
+
+Owner approved code-only integration after those checks, not a working
+migration, enabling flags, a deployment, a real sender, or mixed-version
+operation. Manual native delivery and retention remain [T98-F7](../tasks/p22-t98-f7.md);
+the staged-native refusal and ordinary legacy manual behavior are unchanged.
+T98 stays open until separate review and documented closeout; this candidate
+does not start T99.

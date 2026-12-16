@@ -5,7 +5,7 @@ from alembic import op
 
 from app.core.config import settings
 
-revision = "p22t98_protected_digest"
+revision = "0185"
 down_revision = "0184"
 branch_labels = None
 depends_on = None

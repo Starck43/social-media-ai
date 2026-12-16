@@ -31,7 +31,7 @@ from app.services.user.login_protection import (
 from app.types import PlatformRoleType
 from app.utils.token import create_tokens_pair
 
-from .deps import add_flash, ensure_csrf, render, safe_next
+from .deps import add_flash, ensure_csrf, render
 from .nav import NAV_ITEMS, PLANNER_SECTION
 
 router = APIRouter()
@@ -71,14 +71,16 @@ def _user_id_of(request: Request) -> int:
 
 def _login_target(raw: str | None) -> str | None:
     # Return only to known pages, never replay a fragment or a submitted action.
-    if raw:
+    if raw in ("/web/", "/app", "/app/"):
+        return raw
+    if raw and "#" not in raw and "?" not in raw:
         path = raw.removesuffix("/")
         for item in (*NAV_ITEMS, PLANNER_SECTION):
             if path in (item.href, item.href.removeprefix("/web")):
                 return item.href if path.startswith("/web/") else path
         if path in ("/settings", "/web/settings"):
             return path
-    return safe_next(raw)
+    return None
 
 
 @router.get("/login")

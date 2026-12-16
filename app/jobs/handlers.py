@@ -2265,6 +2265,12 @@ async def handle_social_brief(payload: dict[str, Any]) -> dict[str, Any]:
     return await execute(payload, load_task=_load_task)
 
 
+async def handle_native_morning_brief(payload):
+    from app.services.social.native_morning_brief import handle_native_brief
+
+    return await handle_native_brief(payload)
+
+
 async def handle_digest_subscription(payload):
     from app.services.digest.subscriptions import handle_subscription
 
@@ -2282,4 +2288,5 @@ HANDLERS = {
     "comms.email.sync": handle_email_sync,
     "planner.events.daily": handle_planner_events,
     "social.brief": handle_social_brief,
+    "social.brief.native": handle_native_morning_brief,
 }

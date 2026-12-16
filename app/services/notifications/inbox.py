@@ -71,7 +71,7 @@ class PersonalInbox:
                 permission_scope(self.user, member_grants=self._grants[event.tenant_id]),
             ):
                 return await reminder_notifications.commitment_destination(event, self.user.id)
-        if event.related_entity_type == "social_morning_brief":
+        if event.related_entity_type in ("social_morning_brief", "social_morning_brief_v2"):
             from urllib.parse import urlencode
 
             from app.core.permissions import permission_scope

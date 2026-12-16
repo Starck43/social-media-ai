@@ -1,7 +1,10 @@
 """Use real signed Web routes with a synthetic external VK provider only."""
 
+import asyncio
 import os
+import socket
 import stat
+from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,6 +12,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 import pytest
+import uvicorn
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
@@ -27,9 +31,8 @@ from scripts.rehearse_task_fence import _check_target
 from tests.collection.test_web_sources import _drop, _drop_source, _platform_id, _register
 from tests.support.schema_guard import require_isolated_schema
 
-_APP = "https://testserver"
+_FIXTURE_ORIGIN = "https://testserver"
 _CALLBACK_PATH = "/api/v1/social/callback"
-_CALLBACK = _APP + _CALLBACK_PATH
 _AUTHORIZE = "/connections/vk/authorize"
 _SUBJECT = 42021
 
@@ -55,11 +58,11 @@ async def reconnect_source(monkeypatch):
         assert (await db.scalars(text("SELECT version_num FROM t12_drill.alembic_version"))).all() == ["0181"]
 
     monkeypatch.setattr(settings, "VK_APP_ID", "42020")
-    monkeypatch.setattr(settings, "VK_REDIRECT_URI", _CALLBACK)
+    assert settings.ENVIRONMENT == "development", "requires the existing HTTP loopback config"
     # Use the existing synthetic user/source fixtures; Chromium signs in on its
     # own through real Web login below. Do not transfer cookies from this client.
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_application()), base_url=_APP, follow_redirects=True
+        transport=httpx.ASGITransport(app=create_application()), base_url=_FIXTURE_ORIGIN, follow_redirects=True
     ) as client:
         actor, tenant = await _register(client, "VKReconnectFixture")
         source = None
@@ -88,153 +91,235 @@ async def reconnect_source(monkeypatch):
             await _drop(actor, tenant)
 
 
+@asynccontextmanager
+async def _serve_loopback(application, listener):
+    # Use the actual HTTP stack for both login and the popup callback. No
+    # lifespan/startup hooks, proxy trust, external bind or access log.
+    class Server(uvicorn.Server):
+        def capture_signals(self):
+            return nullcontext()
+
+    server = Server(
+        uvicorn.Config(
+            application,
+            host="127.0.0.1",
+            port=0,
+            lifespan="off",
+            proxy_headers=False,
+            ws="none",
+            access_log=False,
+            log_config=None,
+            timeout_graceful_shutdown=2,
+        )
+    )
+    task = asyncio.create_task(server.serve(sockets=[listener]))
+    try:
+        async with asyncio.timeout(5):
+            while not server.started:
+                if task.done():
+                    await task
+                    raise RuntimeError("private loopback server stopped before ready")
+                await asyncio.sleep(0.01)
+        yield
+    finally:
+        server.should_exit = True
+        await asyncio.wait_for(task, timeout=5)
+
+
 @pytest.mark.tenancy
 async def test_signed_reconnect_callbacks_reload_only_the_authenticated_fragment(reconnect_source, monkeypatch):
+    from playwright.async_api import TimeoutError as BrowserTimeout
     from playwright.async_api import async_playwright, expect
 
     actor, source, expired = reconnect_source
     source_path = f"/web/sources/{source.id}"
     fragment = f"{source_path}/dialog"
-    provider = catalog_platform_config("vk")
-    external_authorize = provider["oauth_base_url"] + "/authorize"
-    external_exchange = provider["oauth_token_url"]
-    outcomes = iter(("cancel", "check"))
+    watched_paths = {"/web/login", "/", "/web/", source_path, _AUTHORIZE, _CALLBACK_PATH, fragment}
+    hops = []
+    login_cookies = []
+    signed_reads = []
+    provider_steps = iter(("cancel", "check"))
+    provider_seen = []
     exchanges = []
-    events = []
 
     async def unexpected_provider_call(*args, **kwargs):
         raise AssertionError("Provider API was invoked outside the synthetic OAuth boundary")
 
     monkeypatch.setattr(BaseClient, "_make_request", unexpected_provider_call)
 
-    async def provider_exchange(request):
-        assert request.method == "POST" and str(request.url) == external_exchange
-        exchanges.append(request.method)
-        return httpx.Response(
-            200,
-            json={
-                "access_token": "synthetic-fixture-placeholder",
-                "expires_in": 3600,
-                "scope": "vkid.personal_info",
-                "user_id": _SUBJECT,
-            },
-        )
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        origin = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        callback = origin + _CALLBACK_PATH
+        monkeypatch.setattr(settings, "VK_REDIRECT_URI", callback)
+        provider = catalog_platform_config("vk")
+        external_authorize = provider["oauth_base_url"] + "/authorize"
+        external_exchange = provider["oauth_token_url"]
 
-    def provider_client(**options):
-        return httpx.AsyncClient(transport=httpx.MockTransport(provider_exchange), trust_env=False, **options)
+        async def provider_exchange(request):
+            assert request.method == "POST" and str(request.url) == external_exchange
+            exchanges.append(request.method)
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "synthetic-fixture-placeholder",
+                    "expires_in": 3600,
+                    "scope": "vkid.personal_info",
+                    "user_id": _SUBJECT,
+                },
+            )
 
-    # Keep real config validation, PKCE/state creation, callback and vault manager.
-    # Swap only the VK module's external HTTP factory, not global HTTPX.
-    monkeypatch.setattr(vk_oauth, "httpx", SimpleNamespace(AsyncClient=provider_client, HTTPError=httpx.HTTPError))
+        def provider_client(**options):
+            return httpx.AsyncClient(transport=httpx.MockTransport(provider_exchange), trust_env=False, **options)
 
-    async with httpx.ASGITransport(app=create_application()) as application, async_playwright() as pw:
+        # Only the external HTTP factory is stubbed; retain real app routes,
+        # config validation, PKCE, callback and vault manager.
+        monkeypatch.setattr(vk_oauth, "httpx", SimpleNamespace(AsyncClient=provider_client, HTTPError=httpx.HTTPError))
+        app = create_application()
 
-        async def serve(route):
+        async def observe(scope, receive, send):
+            if scope["type"] != "http" or scope["path"] not in watched_paths:
+                return await app(scope, receive, send)
+            path, method = scope["path"], scope["method"]
+            request_headers = scope.get("headers", ())
+            signed_cookie_sent = any(
+                part.strip().startswith(b"session=")
+                for name, value in request_headers
+                if name == b"cookie"
+                for part in value.split(b";")
+            )
+
+            async def send_observed(message):
+                if message["type"] == "http.response.start":
+                    status = message["status"]
+                    headers = message.get("headers", ())
+                    # Store only known paths, status and booleans, never
+                    # cookie contents, callback queries or provider tokens.
+                    hops.append((method, path, status))
+                    if method == "POST" and path == "/web/login":
+                        login_cookies.append(
+                            (
+                                signed_cookie_sent,
+                                any(key == b"set-cookie" and value.startswith(b"session=") for key, value in headers),
+                                (b"location", b"/") in headers,
+                            )
+                        )
+                    elif path in (source_path, _AUTHORIZE, _CALLBACK_PATH, fragment):
+                        signed_reads.append((path, signed_cookie_sent))
+                    if path in (_AUTHORIZE, _CALLBACK_PATH):
+                        assert (b"cache-control", b"no-store") in headers
+                    if path == _AUTHORIZE:
+                        assert (b"x-source-reconnect", b"1") in request_headers
+                    if path == _CALLBACK_PATH:
+                        assert (b"referrer-policy", b"no-referrer") in headers
+                if message["type"] == "http.response.body" and path == _CALLBACK_PATH:
+                    assert b"synthetic-fixture-placeholder" not in message.get("body", b"")
+                await send(message)
+
+            await app(scope, receive, send_observed)
+
+        async def provider_only(route):
             request = route.request
             parts = urlsplit(request.url)
-            address = f"{parts.scheme}://{parts.netloc}{parts.path}"
-            if address == external_authorize and request.method == "GET" and request.is_navigation_request():
+            request_origin = f"{parts.scheme}://{parts.netloc}"
+            if request_origin == origin:
+                await route.continue_()
+            elif request_origin + parts.path == external_authorize and request.is_navigation_request():
                 flow = parse_qs(parts.query)
-                assert flow.get("redirect_uri") == [_CALLBACK] and flow.get("code_challenge_method") == ["S256"]
-                assert flow.get("client_id") == ["42020"] and len(flow.get("state", ())) == 1
-                outcome = next(outcomes)
-                events.append(("provider", outcome))
+                valid = (
+                    request.method == "GET"
+                    and flow.get("redirect_uri") == [callback]
+                    and flow.get("code_challenge_method") == ["S256"]
+                    and flow.get("client_id") == ["42020"]
+                    and len(flow.get("state", ())) == 1
+                )
+                assert valid, "Unexpected synthetic provider authorize request shape"
+                outcome = next(provider_steps)
+                provider_seen.append(outcome)
                 reply = {"error": "access_denied"} if outcome == "cancel" else {"code": "synthetic-code"}
                 reply["state"] = flow["state"][0]
-                await route.fulfill(status=302, headers={"location": f"{_CALLBACK}?{urlencode(reply)}"})
-                return
-            if f"{parts.scheme}://{parts.netloc}" != _APP:
+                await route.fulfill(status=302, headers={"location": f"{callback}?{urlencode(reply)}"})
+            else:
                 await route.abort()
-                return
-            if request.method != "GET" and (request.method, parts.path) != ("POST", "/web/login"):
-                await route.abort()
-                return
-            incoming = await request.all_headers()
-            headers = {
-                key: incoming[key]
-                for key in (
-                    "accept",
-                    "cookie",
-                    "origin",
-                    "referer",
-                    "content-type",
-                    "sec-fetch-site",
-                    "x-source-reconnect",
-                )
-                if key in incoming
-            }
-            # Pass the browser's headers directly to ASGI; no HTTPX cookie jar.
-            response = await application.handle_async_request(
-                httpx.Request(request.method, request.url, headers=headers, content=request.post_data_buffer)
-            )
-            try:
-                body = await response.aread()
-                if parts.path in (_AUTHORIZE, _CALLBACK_PATH, fragment):
-                    assert "session=" in incoming.get("cookie", "")
-                    assert response.status_code == 200
-                    if parts.path in (_AUTHORIZE, _CALLBACK_PATH):
-                        assert response.headers.get("cache-control") == "no-store"
-                    if parts.path == _AUTHORIZE:
-                        assert incoming.get("x-source-reconnect") == "1"
-                    if parts.path == _CALLBACK_PATH:
-                        assert response.headers.get("referrer-policy") == "no-referrer"
-                        assert b"synthetic-fixture-placeholder" not in body
-                    events.append((parts.path, response.status_code))
-                cookies = response.headers.get_list("set-cookie")
-                assert len(cookies) <= 1, "ASGI bridge requires a single signed browser cookie per response"
-                await route.fulfill(
-                    status=response.status_code,
-                    headers={
-                        key: value
-                        for key, value in response.headers.items()
-                        if key not in ("content-length", "transfer-encoding", "connection")
-                    },
-                    body=body,
-                )
-            finally:
-                await response.aclose()
 
-        browser = await pw.chromium.launch(
-            executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"),
-            args=[
-                "--disable-background-networking",
-                "--disable-component-update",
-                "--host-resolver-rules=MAP * ~NOTFOUND",
-            ],
-        )
-        try:
-            context = await browser.new_context(viewport={"width": 1440, "height": 900}, service_workers="block")
-            await context.route("**/*", serve)
-            page = await context.new_page()
-            page.set_default_timeout(8000)
-            await page.goto(f"{_APP}/web/login?{urlencode({'next': source_path})}")
-            await page.locator("#username").fill(actor.username)
-            await page.locator("#password").fill("secret-password-1")
-            await page.locator('form[action="/web/login"]').get_by_role("button", name="Войти", exact=True).click()
-            await page.wait_for_url(_APP + source_path)
-            editor = page.locator("#source-name")
-            await editor.fill("Несохранённый синтетический черновик")
-            link = page.locator("[data-vk-reconnect]")
-            await expect(link).to_have_text("Войти в VK заново")
-            await link.click()
-            await expect(page.locator("[data-vk-result]")).to_contain_text("Вход отменён")
-            await expect(editor).to_have_value("Несохранённый синтетический черновик")
-            assert page.url == _APP + source_path
-            assert not exchanges
-            assert events == [(_AUTHORIZE, 200), ("provider", "cancel"), (_CALLBACK_PATH, 200)]
-            before = await user_credentials.newest_status_metadata(user_id=actor.id, platform="vk", kind="user_token")
-            assert before.expires_at == expired
-            await expect(link).not_to_have_attribute("aria-disabled", "true")
-            await link.click()
-            await expect(page.locator("[data-vk-result]")).to_contain_text("Подключение VK подтверждено")
-            await expect(page.locator("[data-source-connection]")).to_have_attribute(
-                "data-connection-state", "connected"
+        def diagnostics():
+            return f"HTTP={hops!r}, signed={signed_reads!r}, login={login_cookies!r}, mock={provider_seen!r}, exchanges={len(exchanges)}"
+
+        def oauth_hops():
+            return [hop for hop in hops if hop[1] in (_AUTHORIZE, _CALLBACK_PATH, fragment)]
+
+        async with _serve_loopback(observe, listener), async_playwright() as pw:
+            browser = await pw.chromium.launch(
+                executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"),
+                args=[
+                    "--disable-background-networking",
+                    "--disable-component-update",
+                    "--no-proxy-server",
+                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                ],
             )
-            await expect(editor).to_have_value("Несохранённый синтетический черновик")
-            assert page.url == _APP + source_path
-            assert exchanges == ["POST"]
-            assert events[3:] == [(_AUTHORIZE, 200), ("provider", "check"), (_CALLBACK_PATH, 200), (fragment, 200)]
-            current = await user_credentials.newest_status_metadata(user_id=actor.id, platform="vk", kind="user_token")
-            assert current.meta.get("user_id") == _SUBJECT and current.expires_at > expired
-        finally:
-            await browser.close()
+            phase = "browser context"
+            try:
+                context = await browser.new_context(viewport={"width": 1440, "height": 900}, service_workers="block")
+                await context.route("**/*", provider_only)
+                page = await context.new_page()
+                page.set_default_timeout(8000)
+                phase = "canonical login"
+                await page.goto(origin + "/web/login")
+                await page.locator("#username").fill(actor.username)
+                await page.locator("#password").fill("secret-password-1")
+                async with page.expect_response(
+                    lambda response: response.url == origin + "/web/login" and response.request.method == "POST"
+                ) as posted:
+                    await page.locator('form[action="/web/login"]').get_by_role(
+                        "button", name="Войти", exact=True
+                    ).click()
+                assert (await posted.value).status == 302, diagnostics()
+                # The pre-login CSRF token need not create a session cookie.
+                assert len(login_cookies) == 1 and login_cookies[0][1:] == (True, True), diagnostics()
+
+                phase = "authenticated source navigation"
+                response = await page.goto(origin + source_path)
+                assert response and response.status == 200 and page.url == origin + source_path, diagnostics()
+                assert (source_path, True) in signed_reads, diagnostics()
+
+                phase = "provider cancellation"
+                editor = page.locator("#source-name")
+                await editor.fill("Несохранённый синтетический черновик")
+                link = page.locator("[data-vk-reconnect]")
+                await expect(link).to_have_text("Войти в VK заново")
+                await link.click()
+                await expect(page.locator("[data-vk-result]")).to_contain_text("Вход отменён")
+                await expect(editor).to_have_value("Несохранённый синтетический черновик")
+                assert page.url == origin + source_path
+                assert not exchanges and provider_seen == ["cancel"], diagnostics()
+                assert oauth_hops() == [("GET", _AUTHORIZE, 200), ("GET", _CALLBACK_PATH, 200)], diagnostics()
+                before = await user_credentials.newest_status_metadata(
+                    user_id=actor.id, platform="vk", kind="user_token"
+                )
+                assert before.expires_at == expired
+
+                phase = "provider success and authenticated fragment"
+                await expect(link).not_to_have_attribute("aria-disabled", "true")
+                await link.click()
+                await expect(page.locator("[data-vk-result]")).to_contain_text("Подключение VK подтверждено")
+                await expect(page.locator("[data-source-connection]")).to_have_attribute(
+                    "data-connection-state", "connected"
+                )
+                await expect(editor).to_have_value("Несохранённый синтетический черновик")
+                assert page.url == origin + source_path
+                assert exchanges == ["POST"] and provider_seen == ["cancel", "check"], diagnostics()
+                assert oauth_hops()[2:] == [
+                    ("GET", _AUTHORIZE, 200),
+                    ("GET", _CALLBACK_PATH, 200),
+                    ("GET", fragment, 200),
+                ], diagnostics()
+                assert all(signed for _, signed in signed_reads), diagnostics()
+                current = await user_credentials.newest_status_metadata(
+                    user_id=actor.id, platform="vk", kind="user_token"
+                )
+                assert current.meta.get("user_id") == _SUBJECT and current.expires_at > expired
+            except BrowserTimeout:
+                pytest.fail(f"{phase} timed out; {diagnostics()}", pytrace=False)
+            finally:
+                await browser.close()

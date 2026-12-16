@@ -216,10 +216,10 @@ def _decimal_text(value: Decimal) -> str:
     return "0" if not value else format(value.normalize(), "f")
 
 
-def _pack_normalized(
-    price: Decimal, units: int, currency: str, fx: Decimal, vat_mode: str, vat: Decimal | None
-) -> str:
-    return str(normalize_unit_price_to_rub_no_vat(price, currency, vat_mode, vat or Decimal("0"), units, {currency: fx}))
+def _pack_normalized(price: Decimal, units: int, currency: str, fx: Decimal, vat_mode: str, vat: Decimal | None) -> str:
+    return str(
+        normalize_unit_price_to_rub_no_vat(price, currency, vat_mode, vat or Decimal("0"), units, {currency: fx})
+    )
 
 
 def build_comparison_row(

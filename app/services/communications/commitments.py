@@ -67,7 +67,7 @@ from app.services.communications.triage import (
     materialize_triage_reply_draft,
     sanitize_untrusted_text,
 )
-from app.services.notifications.preferences import DEFAULTS as PREF_DEFAULTS
+from app.services.notifications.preferences import from_row as preference_payload
 from app.services.notifications.preferences import validate as validate_preferences
 from app.services.planner.canonical_tasks import CreateTask, task_service
 from app.services.planner.contracts import TaskReschedule
@@ -381,7 +381,7 @@ async def _user_quiet_policy(session, user_id: int) -> tuple[bool, int, int, int
     row = await session.get(NotificationPreference, user_id)
     if row is None:
         return True, DEFAULT_QUIET_START, 0, DEFAULT_QUIET_END, 0
-    prefs = validate_preferences({key: getattr(row, key) for key in PREF_DEFAULTS})
+    prefs = validate_preferences(preference_payload(row))
     if prefs is None:
         return True, DEFAULT_QUIET_START, 0, DEFAULT_QUIET_END, 0
     if not prefs["quiet"]:

@@ -1,5 +1,6 @@
 {% extends "web/base.html" %}
 {% from "web/_icons.html" import icon, brand_icon %}
+{% set has_source_launcher = true %}
 {% set panel_title = "Подключить сервис" %}
 {% set hide_context_panel_trigger = true %}
 {% set hide_panel_handoff = true %}
@@ -94,23 +95,6 @@
         </div>
     </aside>
 </div>
-<dialog id="source-connect-dialog" class="shell-dialog sources-dialog source-connect-dialog" aria-labelledby="source-connect-title">
-    <div class="shell-dialog-heading">
-        <h2 id="source-connect-title">Подключить сервис</h2>
-        <button type="button" class="shell-icon-button" data-dialog-close aria-label="Закрыть подключение">{{ icon('close') }}</button>
-    </div>
-    <div class="sources-dialog-body">
-        <div role="status" class="source-connect-progress" data-connect-progress hidden>
-            <span aria-hidden="true">{{ icon('layers') }}<i></i>{{ icon('chain') }}</span>
-            <span data-connect-message></span>
-        </div>
-        <div data-connect-content tabindex="-1"></div>
-        <div data-connect-return hidden>
-            <p class="ui-muted">Завершите подключение в отдельном окне и обновите статус здесь.</p>
-            <button class="ui-button ui-button-soft" type="button" data-connect-refresh>{{ icon('refresh') }} Обновить статус</button>
-        </div>
-    </div>
-</dialog>
 {% include "web/_sources_dialog.html" %}
 {% include "web/_task_editor_dialog.html" %}
 {% endblock %}

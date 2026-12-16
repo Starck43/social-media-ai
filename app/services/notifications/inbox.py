@@ -2,17 +2,30 @@
 
 from __future__ import annotations
 
+import re
+from collections import defaultdict
 from dataclasses import dataclass
 
+from app.core.permissions import has_permission, permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import NotificationReceipt
 from app.models.managers.tenant_manager import TenantUserManager
 from app.types import ActionType, NotificationType
 
 from .attention import ENTITY_MODELS as WORKSPACE_ENTITY_MODELS
-from .attention import positive_id, timestamp
+from .attention import positive_id, task_destination, timestamp
 
 ENTITY_MODELS = {**WORKSPACE_ENTITY_MODELS, "action": "botaction", "agentaction": "botaction", "botaction": "botaction"}
+_RUN_KEY = re.compile(r"task-run:([1-9][0-9]{0,9}):outcome")
+_CONNECTIONS = "/web/settings?tab=connections"
+
+
+def _is_run_outcome(event):
+    # Old run outcomes shared "task" with AgentTask. A malformed run key
+    # must never fall through to a legacy lookup on the same numeric ID.
+    return event.related_entity_type == "canonical_task" or (
+        event.related_entity_type == "task" and (event.dedup_key or "").startswith("task-run:")
+    )
 
 
 @dataclass(frozen=True)
@@ -21,36 +34,144 @@ class InboxEntry:
     event: object
     destination: str
 
+    @property
+    def category(self):
+        entity, kind = self.event.related_entity_type, self.event.notification_type
+        if kind == NotificationType.RATE_LIMIT_WARNING:
+            return "limits"
+        if kind in {NotificationType.SOURCE_AUTH_REQUIRED, NotificationType.CONNECTION_ERROR}:
+            return "connections"
+        if entity in {"planner_reminder", "commitment_reminder"}:
+            return "reminders"
+        if entity in {"document_approval", "action", "agentaction", "botaction"}:
+            return "approvals" if self.event.severity == "action_required" else "results"
+        if (
+            kind in {NotificationType.API_ERROR, NotificationType.SOURCE_INACTIVE}
+            or self.event.severity == "action_required"
+        ):
+            return "errors"
+        if entity in {"digest", "digestrun", "social_morning_brief", "social_morning_brief_v2"}:
+            return "digests"
+        return "results"
+
+    @property
+    def group_key(self):
+        event = self.event
+        if not event.related_entity_type or not positive_id(event.related_entity_id):
+            return None
+        entity = "canonical_task" if _is_run_outcome(event) else event.related_entity_type
+        return (
+            f"{event.tenant_id}:{entity}:{event.related_entity_id}:{event.notification_type.db_value}:{event.severity}"
+        )
+
 
 class PersonalInbox:
     def __init__(self, user):
         self.user = user
         self._memberships = None
         self._grants = {}
+        self._connections = {}
 
-    async def destination(self, event):
+    async def _oauth_destination(self, event):
+        if (
+            event.notification_type != NotificationType.SOURCE_AUTH_REQUIRED
+            or not positive_id(event.related_entity_id)
+            or not has_permission(self.user, "source", ActionType.CREATE)
+        ):
+            return None
+        if event.tenant_id not in self._connections:
+            self._connections[event.tenant_id] = await NotificationReceipt.objects.reauth_providers(self.user.id)
+        provider = self._connections[event.tenant_id].get(event.id)
+        if provider is None:
+            return None
+        if provider in {"bitrix24", "google_calendar", "slack"}:
+            return f"{_CONNECTIONS}#conn-ws-{provider}"
+        return _CONNECTIONS
+
+    async def _origin_grants(self, tenant_id):
         manager = TenantUserManager()
         if self._memberships is None:
             self._memberships = await manager.web_memberships(self.user.id)
-        membership = next((m for m in self._memberships if m.tenant_id == event.tenant_id), None)
+        membership = next((m for m in self._memberships if m.tenant_id == tenant_id), None)
         if membership is None or membership.role_id is None:
             return None
-        if event.tenant_id not in self._grants:
-            self._grants[event.tenant_id] = await manager.member_grants(membership)
+        if tenant_id not in self._grants:
+            self._grants[tenant_id] = await manager.member_grants(membership)
+        return self._grants[tenant_id]
+
+    async def _run_destinations(self, events):
+        """One visibility check per origin, including for a mixed page of old and new outcomes."""
+        from sqlalchemy import select
+
+        from app.core.database import async_session_maker
+        from app.models.planner import Task, TaskRun
+        from app.services.planner.canonical_tasks import task_service
+
+        by_origin = defaultdict(dict)
+        for event in events:
+            match = _RUN_KEY.fullmatch(event.dedup_key or "")
+            if match and positive_id(event.related_entity_id) and int(match[1]) <= 2_147_483_647:
+                by_origin[event.tenant_id][int(match[1])] = event
+        destinations = {}
+        for tenant_id, requested in by_origin.items():
+            grants = await self._origin_grants(tenant_id)
+            if grants is None:
+                continue
+            with tenant_scope(tenant_id), permission_scope(self.user, member_grants=grants):
+                async with async_session_maker() as session:
+                    try:
+                        _, actor_id, role = await task_service.action_actor(session, ActionType.VIEW)
+                    except PermissionError:
+                        continue
+                    query = (
+                        select(TaskRun.id, TaskRun.task_id)
+                        .join(Task, Task.id == TaskRun.task_id)
+                        .where(
+                            TaskRun.tenant_id == tenant_id,
+                            TaskRun.id.in_(tuple(requested)),
+                            Task.tenant_id == tenant_id,
+                            task_service.visibility(actor_id, role),
+                        )
+                    )
+                    if not has_permission(self.user, "agenttask", ActionType.VIEW):
+                        query = query.where(Task.recurrence_source.is_distinct_from("legacy_agent"))
+                    for run_id, task_id in await session.execute(query):
+                        event = requested[run_id]
+                        if task_id == event.related_entity_id:
+                            destinations[event.id] = f"/web/tasks/{task_id}"
+        return destinations
+
+    async def destination(self, event):
+        if _is_run_outcome(event):
+            return (await self._run_destinations([event])).get(event.id)
+        grants = await self._origin_grants(event.tenant_id)
+        if grants is None:
+            return None
         if event.related_entity_type is None:
             return "/"
+        if (
+            event.related_entity_type == "platform"
+            and event.related_entity_id is None
+            and event.notification_type == NotificationType.RATE_LIMIT_WARNING
+        ):
+            return _CONNECTIONS
+        if event.related_entity_type == "workspace_connection":
+            with (
+                tenant_scope(event.tenant_id),
+                permission_scope(self.user, member_grants=grants),
+            ):
+                return await self._oauth_destination(event)
         if event.related_entity_type == "document_approval":
             # An inbox receipt alone is not document access: re-check current
             # workspace membership, source rights, ACL and boundary on open.
             if not positive_id(event.related_entity_id):
                 return None
-            from app.core.permissions import permission_scope
             from app.services.knowledge.documents import DocumentUnavailable, document_service
 
             try:
                 with (
                     tenant_scope(event.tenant_id),
-                    permission_scope(self.user, member_grants=self._grants[event.tenant_id]),
+                    permission_scope(self.user, member_grants=grants),
                 ):
                     document = await document_service.get(event.related_entity_id, boundary="local_only")
             except (DocumentUnavailable, PermissionError):
@@ -62,19 +183,16 @@ class PersonalInbox:
             with tenant_scope(event.tenant_id):
                 return await reminder_notifications.destination(event, self.user.id)
         if event.related_entity_type == "commitment_reminder":
-            from app.core.permissions import permission_scope
-
             from .reminders import reminder_notifications
 
             with (
                 tenant_scope(event.tenant_id),
-                permission_scope(self.user, member_grants=self._grants[event.tenant_id]),
+                permission_scope(self.user, member_grants=grants),
             ):
                 return await reminder_notifications.commitment_destination(event, self.user.id)
         if event.related_entity_type in ("social_morning_brief", "social_morning_brief_v2"):
             from urllib.parse import urlencode
 
-            from app.core.permissions import permission_scope
             from app.services.social.brief_history import delivered_window
             from app.services.social.brief_schedule import BRIEF_LINK
             from app.services.social.morning_brief import preview
@@ -82,7 +200,7 @@ class PersonalInbox:
             try:
                 with (
                     tenant_scope(event.tenant_id),
-                    permission_scope(self.user, member_grants=self._grants[event.tenant_id]),
+                    permission_scope(self.user, member_grants=grants),
                 ):
                     window = await delivered_window(event.tenant_id, self.user.id, notification_id=event.id)
                     await preview(
@@ -107,11 +225,7 @@ class PersonalInbox:
         ):
             return "/settings?tab=connections"
         model = ENTITY_MODELS.get(event.related_entity_type)
-        if (
-            not model
-            or not positive_id(event.related_entity_id)
-            or (model, ActionType.VIEW) not in self._grants[event.tenant_id]
-        ):
+        if not model or not positive_id(event.related_entity_id) or (model, ActionType.VIEW) not in grants:
             return None
         from app.models import AgentAction, AgentScenario, AgentTask, AIAnalytics, DigestRun, Platform, Source
 
@@ -130,13 +244,30 @@ class PersonalInbox:
             target = await cls.objects.get(id=event.related_entity_id)
         if target is None or getattr(target, "tenant_id", event.tenant_id) != event.tenant_id:
             return None
+        if model == "agenttask":
+            return task_destination(target.id)
         return root if model == "digestrun" else f"{root}/{target.id}"
+
+    async def history(self, page, size=50):
+        # Page on receipts before checking destinations. A revoked item must not
+        # prevent access to later pages, nor shift the offset of the next page.
+        rows = await NotificationReceipt.objects.list_for_user(self.user.id, limit=size + 1, offset=(page - 1) * size)
+        return await self._project(rows[:size]), len(rows) > size
 
     async def entries(self, **filters):
         rows = await NotificationReceipt.objects.list_for_user(self.user.id, **filters)
+        return await self._project(rows)
+
+    async def _project(self, rows):
+        # Cache only within one read. A subsequent acknowledgement must see revocations.
+        self._memberships = None
+        self._grants.clear()
+        self._connections.clear()
+        run_events = [event for _, event in rows if _is_run_outcome(event)]
+        runs = await self._run_destinations(run_events) if run_events else {}
         entries = []
         for receipt, event in rows:
-            destination = await self.destination(event)
+            destination = runs.get(event.id) if _is_run_outcome(event) else await self.destination(event)
             if destination is not None:
                 entries.append(InboxEntry(receipt, event, destination))
         return entries
@@ -148,8 +279,12 @@ class PersonalInbox:
         await NotificationReceipt.objects.mark_read(self.user.id, [notification_id])
         return True
 
-    async def read_window(self):
-        entries = await self.entries(is_read=False, limit=100)
+    async def read_window(self, ids=None):
+        if ids is not None and (
+            not ids or len(ids) > 100 or any(not positive_id(value) or value > 2_147_483_647 for value in ids)
+        ):
+            return 0
+        entries = await self.entries(is_read=False, limit=100, notification_ids=ids)
         return (
             await NotificationReceipt.objects.mark_read(self.user.id, [e.event.id for e in entries]) if entries else 0
         )
@@ -167,6 +302,8 @@ class PersonalInbox:
                 title=e.event.title,
                 message=e.event.message,
                 severity=e.event.severity,
+                category=e.category,
+                group_key=e.group_key,
                 state="unread",
                 created_at=timestamp(e.event.created_at),
                 destination=f"/notifications/open/{e.event.id}",
@@ -193,6 +330,7 @@ class PersonalInbox:
                     dict(
                         key=f"connection:{workspace_id}:{self.user.id}:{status.platform}:{status.state}",
                         kind="connection",
+                        platform=status.platform,
                         scope="personal",
                         workspace_id=workspace_id,
                         title={"vk": "ВКонтакте", "telegram": "Telegram"}[status.platform]

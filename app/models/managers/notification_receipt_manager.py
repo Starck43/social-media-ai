@@ -174,6 +174,7 @@ class NotificationReceiptManager(BaseManager):
         limit=100,
         offset=0,
         notification_id=None,
+        notification_ids=None,
         tenant_id=None,
         dedup_key=None,
         related_entity_types=None,
@@ -190,6 +191,8 @@ class NotificationReceiptManager(BaseManager):
             conditions.append(Notification.created_at >= since)
         if notification_id is not None:
             conditions.append(Notification.id == notification_id)
+        if notification_ids is not None:
+            conditions.append(Notification.id.in_(notification_ids))
         if tenant_id is not None:
             conditions.append(Notification.tenant_id == tenant_id)
         if dedup_key is not None:
@@ -206,6 +209,38 @@ class NotificationReceiptManager(BaseManager):
         )
         async with self._get_owned_session() as session:
             return list((await session.execute(statement)).all())
+
+    async def reauth_providers(self, user_id):
+        """Only the latest incident of an active, actor-owned connection can be renewed.
+
+        A later health check can change checked_at without renewing the grant.
+        Include acknowledged incidents in the maximum so old receipts stay superseded.
+        """
+        self._actor(user_id)
+        from app.models import Notification, WorkspaceConnection
+        from app.types import NotificationType
+
+        origin = current_tenant_id()
+        statement = (
+            select(func.max(Notification.id), WorkspaceConnection.provider_id)
+            .select_from(Notification)
+            .join(self.model, self.model.notification_id == Notification.id)
+            .join(WorkspaceConnection, WorkspaceConnection.id == Notification.related_entity_id)
+            .where(
+                self.model.user_id == user_id,
+                Notification.tenant_id == origin,
+                Notification.related_entity_type == "workspace_connection",
+                Notification.notification_type == NotificationType.SOURCE_AUTH_REQUIRED,
+                Notification.dedup_key.startswith("oauth_reauth:", autoescape=True),
+                WorkspaceConnection.tenant_id == origin,
+                WorkspaceConnection.owner_user_id == user_id,
+                WorkspaceConnection.is_active.is_(True),
+                WorkspaceConnection.state == "reauth",
+            )
+            .group_by(WorkspaceConnection.id, WorkspaceConnection.provider_id)
+        )
+        async with self._get_owned_session() as session:
+            return dict((await session.execute(statement)).all())
 
     async def mark_read(self, user_id, notification_ids):
         self._actor(user_id)

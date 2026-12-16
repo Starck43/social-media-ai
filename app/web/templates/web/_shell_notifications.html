@@ -1,61 +1,79 @@
 {% from "web/_macros.html" import icon %}
-<div x-data="notificationsBell({{ csrf|tojson|forceescape }}, {{ tenant.id|default(none)|tojson|forceescape }}, {{ user.id|default(none)|tojson|forceescape }})">
-    <div class="shell-notification-dock" x-show="showDock()" x-cloak>
-        <button type="button" @click="open()" x-ref="bell" class="shell-icon-button shell-bell" aria-label="Уведомления" title="Уведомления">
-            {{ icon('bell') }}<span class="shell-bell-count" x-text="badge()"></span>
-        </button>
-    </div>
+<div x-data="notificationsBell({{ csrf|tojson|forceescape }}, {{ tenant.id|default(none)|tojson|forceescape }}, {{ user.id|default(none)|tojson|forceescape }})" class="shell-notification-dock">
+    <button type="button" @click="open()" x-ref="bell" class="shell-icon-button shell-bell" aria-label="Уведомления" title="Уведомления" aria-haspopup="dialog" :aria-expanded="openModal">
+        {{ icon('bell') }}<span x-cloak x-show="error || visibleItems().length" class="shell-bell-count" x-text="badge()"></span>
+    </button>
     <div x-show="showPopup()" x-cloak class="shell-attention-popup ui-card" role="status">
-        <p class="text-sm">Есть новые показываемые уведомления.</p>
-        <button type="button" @click="open()" class="ui-control">Открыть</button>
-        <button type="button" @click="popupVisible = false" class="ui-control" aria-label="Закрыть подсказку">Закрыть</button>
+        <p class="text-sm font-medium" x-text="popupText"></p>
+        <div class="flex gap-2 mt-2">
+            <button type="button" @click="open()" class="ui-button ui-button-soft">Посмотреть</button>
+            <button type="button" @click="popupVisible = false" class="ui-button ui-button-quiet">Закрыть</button>
+        </div>
     </div>
+    {% if not has_source_launcher|default(false) %}
+    <template x-if="items.some(n => n.kind === 'connection')">
+        <div hidden>
+            {% for css in ['sources-dialog', 'settings', 'telegram-accounts'] %}
+            <link rel="stylesheet" href="{{ static_v('css/' ~ css ~ '.css') }}">
+            {% endfor %}
+        </div>
+    </template>
+    {% endif %}
     <template x-teleport="body">
         <dialog x-show="openModal" @click.self="close()" @cancel.prevent.stop="close()" x-cloak
                 @keydown.tab="trapFocus($event)" aria-labelledby="notifications-title" tabindex="-1" x-ref="dialog"
-                class="ui-notification-overlay fixed inset-0 flex items-center justify-center bg-slate-950/60 p-4">
-            <div class="ui-notification-panel w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-6 shadow-2xl">
+                class="ui-notification-overlay fixed inset-0 flex items-center justify-center bg-slate-950/60 p-3">
+            <div class="ui-notification-panel ui-card w-full max-w-lg">
                 <div class="shell-dialog-heading">
-                    <h2 id="notifications-title">Мои уведомления</h2>
-                    <button type="button" @click="close()" class="shell-icon-button" aria-label="Закрыть уведомления">{{ icon('close') }}</button>
+                    <h2 id="notifications-title">Уведомления</h2>
+                    <div class="flex">
+                        <a class="shell-icon-button" href="/web/settings?tab=account#account-notifications" @click="close()" aria-label="Настройки уведомлений" title="Настройки уведомлений">{{ icon('settings') }}</a>
+                        <button type="button" @click="close()" class="shell-icon-button" aria-label="Закрыть уведомления">{{ icon('close') }}</button>
+                    </div>
+                </div>
+                <div class="flex flex-wrap gap-2 mt-2" role="group" aria-label="Фильтр уведомлений">
+                    {% for key, label in [('all','Все'), ('action','Требуют внимания'), ('unread','Непрочитанные')] %}
+                    <button type="button" class="ui-pill-btn" :aria-pressed="filter === '{{ key }}'" @click="filter = '{{ key }}'">{{ label }}</button>
+                    {% endfor %}
                 </div>
                 <p x-show="error" x-text="error" role="alert" class="mt-3 text-sm"></p>
-                <button type="button" x-show="error" @click="load()" :disabled="loading || pending || contextChanged">Повторить</button>
-                <div class="mt-3 flex flex-wrap gap-2"><a href="/web/notifications/inbox" class="ui-control">Все мои уведомления</a>
-                    <button type="button" @click="preferencesOpen = !preferencesOpen" :aria-expanded="preferencesOpen" class="ui-control">Настройки показа</button>
-                    <button type="button" x-show="hasUnread()" @click="readAll()" :disabled="loading || pending || contextChanged" class="ui-control">Прочитать все</button>
-                </div>
-                <div x-show="preferencesOpen" class="mt-3 shell-attention-preferences">{% include 'web/_notification_preferences.html' %}</div>
-                <p x-show="filtered()" class="mt-3 text-xs ui-muted">Список и счётчик учитывают ваши настройки показа. Скрытая проблема не устранена; личные сообщения не скрываются.</p>
-                <div class="ui-notification-list mt-4 space-y-2 overflow-y-auto" :aria-busy="loading || pending">
-                    <p x-show="loading" class="py-6 text-center text-sm">Загрузка…</p>
-                    <p x-show="!loading && !error && visibleItems().length === 0" class="py-6 text-center text-sm">Нет показываемых уведомлений в текущем окне</p>
-                    <template x-for="n in visibleItems()" :key="n.key">
-                        <div class="shell-attention-item rounded-xl border border-slate-200 dark:border-slate-700 p-3" :data-attention-kind="n.kind">
-                            <div class="flex items-start justify-between gap-2">
-                                <div class="min-w-0">
-                                    <p class="text-xs ui-muted" x-text="n.kind === 'notification' ? 'Личное уведомление · пространство #' + n.workspace_id : n.kind === 'delivery' ? 'Сигнал доставки · пространство #' + n.workspace_id : 'Личное подключение'"></p>
-                                    <p class="text-sm font-medium" x-text="n.title"></p>
-                                    <p class="mt-1 text-sm ui-muted" x-text="n.message"></p>
-                                    <p class="mt-1 text-xs ui-muted" x-text="n.created_at"></p>
-                                    <a x-show="n.destination && n.kind === 'connection'" :href="n.destination || null" class="mt-2 inline-flex min-h-[44px] items-center text-sm underline" x-text="linkLabel(n)"></a>
-                                    <form x-show="n.kind === 'notification' && n.destination && n.action !== 'none'" method="post" :action="n.destination">
-                                        <input type="hidden" name="_csrf" value="{{ csrf }}">
-                                        <button type="submit" class="ui-control mt-2">Открыть в нужном пространстве</button>
-                                    </form>
-                                    <form x-show="n.kind === 'delivery' && n.destination && n.action === 'open'" method="post" :action="n.destination">
-                                        <input type="hidden" name="_csrf" value="{{ csrf }}">
-                                        <button type="submit" class="ui-control mt-2" x-text="linkLabel(n)"></button>
-                                    </form>
-                                </div>
-                                <button type="button" x-show="n.read_id" @click="readOne(n)" :disabled="pending || loading || contextChanged" class="shell-icon-button shrink-0 text-slate-400 hover:text-emerald-600 dark:text-slate-500 dark:hover:text-emerald-400"
-                                        title="Отметить прочитанным — только для меня" aria-label="Отметить прочитанным — только для меня">{{ icon('check') }}</button>
+                <button class="ui-button" type="button" x-show="error" @click="load()" :disabled="loading || pending || contextChanged">Повторить</button>
+                <p x-show="filtered()" class="mt-3 text-xs ui-muted">Некоторые категории скрыты в настройках.</p>
+                <div class="ui-notification-list mt-3 overflow-y-auto" :aria-busy="loading || pending">
+                    <p x-show="loading && !items.length" class="py-6 text-center text-sm">Загрузка…</p>
+                    <p x-show="!loading && !error && !rows().length" class="py-6 text-center text-sm" x-text="filter === 'action' ? 'Ничего не требует внимания' : filter === 'unread' ? 'Нет непрочитанных сообщений' : 'Здесь пока нет уведомлений'"></p>
+                    <template x-for="n in rows()" :key="n.key">
+                        <article class="shell-attention-item flex items-start justify-between gap-2" :data-attention-kind="n.kind">
+                            <div class="min-w-0">
+                                <p class="text-xs ui-muted"><span x-text="categoryLabel(n)"></span><span x-show="n.workspace_id !== {{ tenant.id }}" x-text="' · Пространство №' + n.workspace_id"></span> <time :datetime="n.created_at" x-text="timeLabel(n)"></time></p>
+                                <h3 class="text-sm font-semibold mt-1" x-text="n.title"></h3>
+                                <p class="mt-1 text-sm ui-muted" x-text="n.message"></p>
+                                <button type="button" class="ui-button ui-button-quiet" x-show="n.repeats" :aria-expanded="expanded.has(n.group)"
+                                        @click="expanded.has(n.group) ? expanded.delete(n.group) : expanded.add(n.group)"
+                                        x-text="expanded.has(n.group) ? 'Свернуть' : 'Ещё ' + n.repeats"></button>
+                                <button type="button" x-show="n.kind === 'connection' && n.action === 'open'" class="ui-button ui-button-soft mt-1"
+                                    data-dialog-open="source-connect-dialog" :data-source-connect="n.platform">
+                                    <span :data-service-state="n.state === 'reauth' ? 'renew' : 'new'" x-text="n.state === 'reauth' ? 'Обновить доступ' : 'Подключить'"></span>
+                                </button>
+                                <form x-show="n.kind === 'notification' && n.destination && n.action !== 'none'" method="post" :action="n.destination">
+                                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                    <button type="submit" class="ui-button ui-button-quiet mt-1" x-text="linkLabel(n)"></button>
+                                </form>
+                                <form x-show="n.kind === 'delivery' && n.destination && n.action === 'open'" method="post" :action="n.destination">
+                                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                    <button type="submit" class="ui-button ui-button-quiet mt-1" x-text="linkLabel(n)"></button>
+                                </form>
                             </div>
-                        </div>
+                            <button type="button" x-show="n.read_id" @click="readOne(n)" :disabled="pending || loading || contextChanged" class="shell-icon-button shrink-0"
+                                    title="Отметить прочитанным" aria-label="Отметить прочитанным">{{ icon('check') }}</button>
+                        </article>
                     </template>
                 </div>
-                <p x-show="hasMore" class="mt-3 text-xs ui-muted">Есть ещё доступные элементы за пределами показанного списка.</p>
-                <p class="mt-3 text-xs ui-muted">Показано до 30 личных сообщений из всех доступных пространств. Личные подключения видны только вам. Прочтение лично для вас и не устраняет причину события.</p>
+                <p x-show="hasMore" class="mt-2 text-xs ui-muted">Показана только часть событий. Остальные личные сообщения доступны в истории.</p>
+                <div class="mt-2 flex flex-wrap items-center justify-between gap-1">
+                    <a href="/web/notifications/inbox" class="ui-button ui-button-quiet">История</a>
+                    <button type="button" class="ui-button ui-button-soft" x-show="hasUnread()" @click="readAll()" :disabled="loading || pending || contextChanged">Прочитать показанные</button>
+                </div>
             </div>
         </dialog>
     </template>

@@ -1,0 +1,225 @@
+"""Real one-slot contender and restart witness; private PG and fixture transport only."""
+
+import asyncio
+import json
+import os
+import sys
+from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.engine import make_url
+
+from app.channels import registry
+from app.core.config import settings
+from app.core.database import async_engine, async_session_maker
+from app.core.tenant_context import tenant_scope
+from app.models import AgentTask, DigestSubscription, Job
+from app.services.digest import builder
+from app.tasks.runner import tick_tenant
+from tests.jobs.test_p22_t55_digest_subscriptions_db import delivery as delivery
+from tests.jobs.test_p22_t55_digest_subscriptions_db import expire_owned_admission_audit as expire_owned_admission_audit
+from tests.jobs.test_p22_t98_digest_custody_db import ZONE, _execute, _native_history
+from tests.jobs.test_p22_t98_protected_handoff_db import _stage
+from tests.jobs.test_p22_t98_protected_handoff_db import protected as protected
+
+pytest_plugins = ("tests.jobs.test_p22_t03_execution_plan_db",)
+pytestmark = [pytest.mark.tenancy, pytest.mark.asyncio]
+SCHEMA = "t98_protected_drill"
+SECRET = "t98-process-witness-synthetic-v1"
+PREFIX = "T98_PROCESS_WITNESS "
+TIMEOUT = 35
+RELEASE = b"admit\n"
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _private_settings():
+    url = make_url(settings.POSTGRES_URL)
+    socket_dir = url.query.get("host")
+    assert settings.DB_SCHEMA == SCHEMA and settings.SECRET_KEY == SECRET
+    assert url.drivername == "postgresql+asyncpg" and url.host is None and url.port is None
+    assert isinstance(socket_dir, str) and Path(socket_dir).is_absolute()
+
+
+async def _check_socket():
+    _private_settings()
+    async with async_session_maker() as db:
+        assert await db.scalar(text("SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses') = ''"))
+
+
+def _report(**values):
+    print(PREFIX + json.dumps({"pid": os.getpid(), **values}), flush=True)
+
+
+async def _child(kind, tenant, object_id, due):
+    await _check_socket()
+    with tenant_scope(tenant):
+        if kind == "worker":
+            send = AsyncMock(return_value={"outcome": "sent", "message_id": f"synthetic-{object_id}"})
+            registry.get_channel = lambda channel: SimpleNamespace(send_part=send) if channel == "telegram" else None
+            summarize = AsyncMock(return_value=(None, {"cost": None}))
+            builder._summarize = summarize
+            result = (await _execute(object_id, clock=due))["result"]
+            _report(kind=kind, status=result["status"], deliveries=send.await_count, model=summarize.await_count)
+            return
+
+        assert kind in {"legacy", "native"}
+        async with async_session_maker() as db:
+            if kind == "legacy":
+                old = await db.scalar(select(AgentTask).filter_by(tenant_id=tenant, id=object_id, is_active=True))
+                assert old is not None and old.next_run_at == due
+            else:
+                new = await db.scalar(select(DigestSubscription).filter_by(tenant_id=tenant, id=object_id))
+                assert new is not None and new.native_due_at == due and new.protected_handoff["mode"] == "native"
+        # The observation session is already closed. The parent explicitly
+        # releases this independent process; nothing depends on a sleep.
+        _report(kind="armed", observed=due.isoformat())
+        assert sys.stdin.buffer.readline() == RELEASE
+
+        if kind == "legacy":
+            result = await AgentTask.objects._admit_task_run(
+                object_id,
+                now=due,
+                scheduled=True,
+                expected_next_run_at=due,
+                timezone_name=ZONE,
+                _scheduled_digest=True,
+            )
+            _report(kind=kind, enqueued=int(result is not None and result.get("job") is not None))
+        else:
+            result = await tick_tenant(tenant, now=due, tz=ZONE, protected_digest_subscription_id=object_id)
+            _report(kind=kind, enqueued=result["enqueued"])
+
+
+@asynccontextmanager
+async def _spawn(kind, tenant, object_id, due):
+    _private_settings()
+    # Do not copy caller credentials or start the full service/worker fleet.
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-B",
+        str(Path(__file__).resolve()),
+        kind,
+        str(tenant),
+        str(object_id),
+        due.isoformat(),
+        cwd=ROOT,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        env={
+            "PATH": os.defpath,
+            "PYTHONPATH": str(ROOT),
+            "DB_SCHEMA": SCHEMA,
+            "DB_POOL": "null",
+            "POSTGRES_URL": str(settings.POSTGRES_URL),
+            "SECRET_KEY": SECRET,
+            "PERSONAL_BILLING_ENABLED": "true",
+            "USER_SERVICE_PLANS_ENABLED": "false",
+            "DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED": "true",
+            "DIGEST_PROTECTED_HANDOFF_ENABLED": "true",
+        },
+    )
+    try:
+        yield process
+    finally:
+        if process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+        await asyncio.wait_for(process.wait(), timeout=TIMEOUT)
+
+
+async def _receive(process, expected):
+    async def read():
+        while line := await process.stdout.readline():
+            decoded = line.decode(errors="replace")
+            if decoded.startswith(PREFIX):
+                result = json.loads(decoded[len(PREFIX) :])
+                assert result["kind"] == expected and result["pid"] == process.pid
+                return result
+        raise AssertionError(f"Child {process.pid} exited without reporting {expected}")
+
+    return await asyncio.wait_for(read(), timeout=TIMEOUT)
+
+
+async def _release(processes):
+    for process in processes:
+        process.stdin.write(RELEASE)
+    await asyncio.gather(*(process.stdin.drain() for process in processes))
+
+
+async def _join(process):
+    await asyncio.wait_for(process.stdout.read(), timeout=TIMEOUT)
+    assert await asyncio.wait_for(process.wait(), timeout=TIMEOUT) == 0
+
+
+async def _digest_jobs(tenant):
+    async with async_session_maker() as db:
+        rows = await db.scalars(
+            select(Job).filter_by(tenant_id=tenant, job_type="digest.subscription").order_by(Job.id)
+        )
+        return [(row.id, row.agent_task_id, row.status) for row in rows]
+
+
+async def test_process_restart_has_one_confirmed_writer_against_a_stale_legacy_producer(protected, workspace):
+    await _check_socket()
+    first, second = protected.due, protected.due + timedelta(days=1)
+    for instant in (first, second):
+        async with AsyncExitStack() as stack:
+            old = None
+            if instant == first:
+                old = await stack.enter_async_context(_spawn("legacy", protected.tenant, protected.schedule_id, first))
+                assert (await _receive(old, "armed"))["observed"] == first.isoformat()
+                await _stage(protected, workspace)
+            a = await stack.enter_async_context(_spawn("native", protected.tenant, protected.sid, instant))
+            b = await stack.enter_async_context(_spawn("native", protected.tenant, protected.sid, instant))
+            for process in (a, b):
+                assert (await _receive(process, "armed"))["observed"] == instant.isoformat()
+            participants = (a, b) if old is None else (old, a, b)
+            assert len({p.pid for p in participants} | {os.getpid()}) == len(participants) + 1
+            await _release(participants)
+            if old is not None:
+                assert (await _receive(old, "legacy"))["enqueued"] == 0
+            results = await asyncio.gather(_receive(a, "native"), _receive(b, "native"))
+            assert sorted(row["enqueued"] for row in results) == [0, 1]
+            await asyncio.gather(*(_join(process) for process in participants))
+
+        jobs = await _digest_jobs(protected.tenant)
+        assert [row[1:] for row in jobs] == (
+            [(None, "pending")] if instant == first else [(None, "done"), (None, "pending")]
+        )
+        # Every producer has exited before this worker is started; the next
+        # iteration starts all new producers and reopens the persisted cursor.
+        async with _spawn("worker", protected.tenant, jobs[-1][0], instant) as worker:
+            outcome = await _receive(worker, "worker")
+            assert (outcome["status"], outcome["deliveries"], outcome["model"]) == ("sent", 1, 0)
+            await _join(worker)
+
+    history = await _native_history(protected)
+    assert [row[0][3] for row in history] == [first, second]
+    assert [row[1][1:4] for row in history] == [("done", None, None)] * 2
+    assert [row[2][-1] for row in history] == [[protected.analysis_id], [protected.later[0]]]
+    async with async_session_maker() as db:
+        sub = await db.get(DigestSubscription, protected.sid)
+        alias = await db.get(AgentTask, protected.schedule_id)
+        assert sub.native_due_at == second + timedelta(days=1)
+        assert sub.native_last_job_id == history[-1][0][0]
+        assert alias.is_active is False and alias.next_run_at is None
+
+
+async def _entry(args):
+    try:
+        kind, tenant_id, object_id, due = args
+        await _child(kind, int(tenant_id), int(object_id), datetime.fromisoformat(due))
+    finally:
+        await async_engine.dispose()
+
+
+if __name__ == "__main__":
+    asyncio.run(_entry(sys.argv[1:]))

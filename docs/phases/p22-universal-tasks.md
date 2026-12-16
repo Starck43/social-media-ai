@@ -132,6 +132,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 93. [P22-T93 — Authorized work and calendar sources for task types](../audit/p22/p22-t93.md). **DONE** (2026-12-15, `428231fb`). Depends on T86.
 94. [P22-T94 — Remaining menu journeys: explicit ready and unavailable states](../audit/p22/p22-t94.md). **DONE** (2026-12-15).
     - [P22-T94-F1 — Task navigation and mobile parity](../audit/p22/p22-t94-f1.md). **DONE** (2026-12-15, `7f5895e4`). Pinned Tasks follows canonical list access. Sources placement was superseded by T102.
+    - [P22-T94-F2 — Persist immutable Cases comparisons](../tasks/p22-t94-f2.md). Internal calculation and evidence only; approval is a separately gated slice.
     - [P22-T94-F3 — Today first-task prompt from visible canonical tasks](../audit/p22/p22-t94-f3.md). **DONE** (2026-12-16 MSK, `aca9122a`).
     - [P22-T94-F4 — Create tasks and discuss saved analyses](../audit/p22/p22-t94-f4.md). **DONE** (2026-12-16, `f358349a`).
     - [P22-T94-F6 — Discuss saved scenarios from their cards](../audit/p22/p22-t94-f6.md). **DONE** (2026-12-15, `72da6839`).

@@ -391,3 +391,28 @@ def test_wizard_script_retargets_the_source_dialog_on_platform_change() -> None:
     block = js.split("// The source dialog is filtered", 1)[1].split("let visibleSources", 1)[0]
     assert "data-sources-dialog-open" in block
     assert 'searchParams.set("platform", platform)' in block
+
+
+@pytest.mark.parametrize("dialog_view", [False, True])
+def test_source_sidebar_links_canonical_task_once(env: Environment, dialog_view: bool) -> None:
+    task = NS(id=2, name="Сводка", href="/web/tasks/2", effective_active=True, caption="Без расписания")
+    context = _detail_context(_source(2939, "Стена"), canonical_tasks=[task], dialog_view=dialog_view)
+    detail = env.get_template("web/_source_detail_body.html").render(**context)
+    assert detail.count('href="/web/tasks/2"') == 1
+    assert 'href="/web/tasks/legacy/agent/2"' not in detail
+    assert '<span class="ui-count">1</span>' in detail
+
+
+@pytest.mark.asyncio
+async def test_source_readiness_canonical_only(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.web import sources
+
+    monkeypatch.setattr(sources, "source_connection_status", AsyncMock(return_value=None))
+    source = _source(2939, "Стена")
+    task = {"effective_active": True}
+    assert await sources._readiness(source, [], {}, canonical_tasks=[task]) == (True, "")
+    task["effective_active"] = False
+    ready, hint = await sources._readiness(source, [], {}, canonical_tasks=[task])
+    assert not ready and "нет активного расписания" in hint

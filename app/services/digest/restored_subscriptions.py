@@ -5,6 +5,7 @@ from datetime import datetime
 from hmac import compare_digest
 
 from sqlalchemy import literal_column, select
+from sqlalchemy.exc import DBAPIError
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
@@ -133,24 +134,38 @@ def _slot(sub, alias, rows):
     return RestoredSlot(slot, signature, data["authority"])
 
 
-async def for_admission(db, alias, *, scheduled, expected_due, now):
+async def for_admission(db, alias, *, scheduled, expected_due, now, fixture=True, protected_guard=None):
     """After the ordinary admission fence, verify the one marked old-writer window."""
     query = select(DigestSubscription).filter_by(tenant_id=alias.tenant_id, schedule_id=alias.id)
     sub = await db.scalar(query)
     if sub is None:
         _require(not _has_marker(alias.payload))
         return None
-    if not _has_marker(alias.payload) and not await db.scalar(
-        _rows(sub).with_only_columns(DigestSubscriptionOccurrence.job_id).limit(1)
-    ):
+    from app.services.digest import protected_handoff
+
+    protected = protected_handoff.expects_legacy_restore(sub)
+    if not fixture and not protected:
+        _require(not _has_marker(alias.payload))
         return None
-    await custody._isolated(db)
+    if protected:
+        # The scheduler authenticated this exact generation before the workspace
+        # and alias locks; never install an actor from inside this lock order.
+        record, _ = protected_handoff._record(sub, "restored")
+        _require(protected_guard is not None and protected_guard[:2] == (sub.id, record["generation"]))
+    else:
+        if not _has_marker(alias.payload) and not await db.scalar(
+            _rows(sub).with_only_columns(DigestSubscriptionOccurrence.job_id).limit(1)
+        ):
+            return None
+        await custody._isolated(db)
     # The old admission is already holding alias and workspace. Never wait for
     # a subscription row in this order; a settled native worker may own it.
     sub = await db.scalar(query.with_for_update(skip_locked=True).execution_options(populate_existing=True))
     _require(sub is not None and sub.is_active and sub.native_epoch is None and scheduled)
     slot = _slot(sub, alias, await _history(db, sub))
     due = slot.occurrence
+    if protected:
+        _require(protected_guard[2] == due.timezone_name)
     _require(expected_due == alias.next_run_at == due.due_at and due.due_at <= now < due.next_due)
     return (sub, slot)
 
@@ -174,7 +189,7 @@ def record_admission(db, restore, job):
     )
 
 
-async def candidate(db, job):
+async def candidate(db, job, *, fixture=True):
     """Recognize existing enrollment separately from the mutable alias marker."""
     query = subscriptions._subscription_query(job)
     sub = await db.scalar(query)
@@ -183,8 +198,15 @@ async def candidate(db, job):
         _require(not marked_job)
         return None
     payload = await db.scalar(select(AgentTask.payload).filter_by(id=sub.schedule_id, tenant_id=sub.tenant_id))
+    from app.services.digest import protected_handoff
+
+    protected = protected_handoff.expects_legacy_restore(sub)
+    if not fixture and not protected:
+        _require(not marked_job and not _has_marker(payload))
+        return None
     enrolled = (
-        marked_job
+        protected
+        or marked_job
         or _has_marker(payload)
         or await db.scalar(_rows(sub).with_only_columns(DigestSubscriptionOccurrence.job_id).limit(1))
     )
@@ -195,15 +217,30 @@ async def candidate(db, job):
 
 
 async def claimed_binding(db, job, candidate_sub, *, lock):
-    await custody._isolated(db)
+    from app.services.digest import protected_handoff
+
+    protected = protected_handoff.expects_legacy_restore(candidate_sub)
+    if protected:
+        protected_handoff._enabled()
+    else:
+        await custody._isolated(db)
     user = await db.scalar(select(User).filter_by(id=candidate_sub.creator_id, is_active=True))
     _require(user is not None)
     with permission_scope(user):
+        if protected:
+            try:
+                await protected_handoff.prelock_owner(db, candidate_sub.tenant_id)
+            except DBAPIError as error:
+                if not protected_handoff._lock_busy(error):
+                    raise
+                raise PermissionError(HOLD) from None
         member = await task_service._actor(db, ActionType.UPDATE, member_channel="web")
     with permission_scope(user, member_grants=workspace_grants(member[2])):
         sub, alias, proof, zone, _, _ = await custody._guarded_pair(
             db, candidate_sub.tenant_id, candidate_sub.id, restored_successor=True
         )
+        if protected:
+            protected_handoff._check_record(sub, proof, "restored")
         # Recheck the lease after the owner/workspace fence, not before it.
         job = await subscriptions._claim(db, lock=lock)
         _require(sub.native_epoch is None and alias.payload == job.payload and job.agent_task_id == alias.id)

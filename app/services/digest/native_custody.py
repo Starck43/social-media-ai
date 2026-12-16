@@ -86,9 +86,10 @@ async def _payer(db, sub, user_id):
     return consent.id, consent.consent_version, account.id
 
 
-async def _guarded_pair(db, tenant_id, subscription_id):
-    await JobManager.lock_source_admission(db, tenant_id)
+async def _guarded_pair(db, tenant_id, subscription_id, *, restored_successor=False):
+    # Keep the canonical User-before-workspace order for the operator.
     identity = await task_service._actor(db, ActionType.UPDATE, member_channel="web")
+    await JobManager.lock_source_admission(db, tenant_id)
     _require(
         identity[0] == tenant_id
         and identity[2] == "owner"
@@ -104,9 +105,14 @@ async def _guarded_pair(db, tenant_id, subscription_id):
         ),
         "digest_custody_owner_required",
     )
-    sub = await db.scalar(
+    sub_query = (
         select(DigestSubscription).filter_by(tenant_id=tenant_id, id=subscription_id).with_for_update(nowait=True)
     )
+    if restored_successor:
+        # Scope discovery can precede the actor/workspace locks. Re-read the
+        # subscription after claiming it instead of retaining stale ORM state.
+        sub_query = sub_query.execution_options(populate_existing=True)
+    sub = await db.scalar(sub_query)
     _require(
         sub and sub.is_active and sub.creator_id == identity[1] and not sub.last_error,
         "digest_custody_subscription_unavailable",
@@ -124,7 +130,18 @@ async def _guarded_pair(db, tenant_id, subscription_id):
         and workspace
         and workspace.is_active
         and workspace.plan_holder_user_id == identity[1]
-        and (alias.last_run_at, alias.last_status, alias.last_error) == (None, None, None),
+        and (
+            (
+                restored_successor
+                and alias.last_run_at is not None
+                and alias.last_status == "queued"
+                and not alias.last_error
+            )
+            or (
+                not restored_successor
+                and (alias.last_run_at, alias.last_status, alias.last_error) == (None, None, None)
+            )
+        ),
         "digest_custody_alias_mismatch",
     )
     unmapped = await db.scalar(
@@ -243,21 +260,54 @@ async def _verify_settled_recipient(db, sub, batch, binding):
     )
 
 
-async def move_digest_custody(subscription_id, *, expected_due, now, reverse=False):
-    """Transfer and restore a single isolated claim, preserving existing delivery evidence."""
+async def _bounded_reversal_history(db, sub, occurrences, batches, binding, identity, *, expect_two_settled, now):
+    count = 2 if expect_two_settled else 1
+    _require(
+        len(occurrences) == len(batches) == count
+        and {row.batch_id for row in occurrences} == {batch.id for batch in batches}
+        and occurrences[-1].job_id == sub.native_last_job_id,
+        "digest_custody_missing_native_receipt",
+    )
+    try:
+        latest = native._occurrence(sub, occurrences[-1])
+        slots = [latest]
+        if expect_two_settled:
+            first = native._receipt_occurrence(sub, occurrences[0])
+            _require(first.next_due == latest.due_at <= now, "digest_custody_unproven_cadence")
+            slots.insert(0, first)
+    except ValueError:
+        raise PermissionError("digest_custody_unproven_cadence") from None
+
+    for receipt, slot in zip(occurrences, slots, strict=True):
+        batch = await native._settled_receipt(db, sub, receipt, slot)
+        await _verify_settled_recipient(db, sub, batch, binding)
+        await _still_visible(db, sub, batch, identity)
+    return slots[0].due_at
+
+
+async def move_digest_custody(subscription_id, *, expected_due, now, reverse=False, expect_two_settled=False):
+    """Transfer or reverse an explicitly bounded isolated claim, retaining all delivery evidence."""
     tenant_id = subscriptions._tenant()
     _require(type(subscription_id) is int and subscription_id > 0, "digest_custody_subscription_unavailable")
     _require(type(reverse) is bool and _utc(expected_due) > _utc(now), "digest_custody_due_not_future")
+    _require(
+        type(expect_two_settled) is bool and (reverse or not expect_two_settled),
+        "digest_custody_unsupported_expectation",
+    )
     async with async_session_maker() as db, db.begin():
         await _isolated(db)
         sub, alias, proof, zone, identity, binding = await _guarded_pair(db, tenant_id, subscription_id)
         DigestOccurrence(sub.period, zone, expected_due)
         await _drained(db, sub)
+        # Read one more candidate than the approved bound so extra history
+        # produces HOLD rather than being silently truncated.
+        probe_limit = 3 if expect_two_settled else 2
         batches = list(
             await db.scalars(
                 select(DigestSubscriptionBatch)
                 .filter_by(tenant_id=tenant_id, subscription_id=sub.id)
-                .limit(2)
+                .order_by(DigestSubscriptionBatch.period_start, DigestSubscriptionBatch.id)
+                .limit(probe_limit)
                 .with_for_update(nowait=True)
             )
         )
@@ -265,7 +315,8 @@ async def move_digest_custody(subscription_id, *, expected_due, now, reverse=Fal
             await db.scalars(
                 select(DigestSubscriptionOccurrence)
                 .filter_by(tenant_id=tenant_id, subscription_id=sub.id)
-                .limit(2)
+                .order_by(DigestSubscriptionOccurrence.due_at, DigestSubscriptionOccurrence.job_id)
+                .limit(probe_limit)
                 .with_for_update(nowait=True)
             )
         )
@@ -294,7 +345,8 @@ async def move_digest_custody(subscription_id, *, expected_due, now, reverse=Fal
             await native._authority(db, sub)
             if not occurrences:
                 _require(
-                    not batches
+                    not expect_two_settled
+                    and not batches
                     and sub.native_last_job_id is None
                     and sub.last_sent_at is None
                     and sub.last_analysis_id is None,
@@ -302,22 +354,17 @@ async def move_digest_custody(subscription_id, *, expected_due, now, reverse=Fal
                 )
                 original_due = expected_due
             else:
-                _require(
-                    len(occurrences) == len(batches) == 1
-                    and occurrences[0].batch_id == batches[0].id
-                    and occurrences[0].job_id == sub.native_last_job_id,
-                    "digest_custody_missing_native_receipt",
+                original_due = await _bounded_reversal_history(
+                    db, sub, occurrences, batches, binding, identity, expect_two_settled=expect_two_settled, now=now
                 )
-                # Reuse the current worker's terminal job/period/receipt checks.
-                # Missing, uncertain or failed deliveries never reopen legacy custody.
-                await native._check_predecessor(db, sub)
-                await _verify_settled_recipient(db, sub, batches[0], binding)
-                await _still_visible(db, sub, batches[0], identity)
-                original_due = occurrences[0].due_at
             _require(
                 compare_digest(sub.native_epoch, _epoch(settings.SECRET_KEY, original_due, proof)),
                 "digest_custody_authority_changed",
             )
+            if occurrences:
+                from app.services.digest.restored_subscriptions import marker_at_reversal
+
+                alias.payload = marker_at_reversal(sub, expected_due, zone, occurrences, proof)
             sub.native_epoch = sub.native_due_at = sub.native_timezone = sub.native_last_job_id = None
             alias.is_active, alias.next_run_at = True, expected_due
         return expected_due

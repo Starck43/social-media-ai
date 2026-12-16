@@ -1,8 +1,10 @@
-"""Opt-in native application admission; not yet wired into a general tick or editor."""
+"""Opt-in native admission and an explicit, disposable single-subscription tick."""
 
 from datetime import datetime
+from hmac import compare_digest
 
 from sqlalchemy import literal_column, select
+from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
 from app.core.database import async_session_maker
@@ -60,9 +62,11 @@ def receipt_key(receipt):
     )
 
 
-def _occurrence(sub, receipt):
+def _receipt_occurrence(sub, receipt):
+    """Validate the durable scope without assuming this is the latest receipt."""
     _require(
         (
+            receipt.tenant_id,
             receipt.subscription_id,
             receipt.epoch,
             receipt.task_id,
@@ -70,9 +74,9 @@ def _occurrence(sub, receipt):
             receipt.schedule_id,
             receipt.period,
             receipt.timezone_name,
-            receipt.job_id,
         )
         == (
+            sub.tenant_id,
             sub.id,
             sub.native_epoch,
             sub.task_id,
@@ -80,11 +84,14 @@ def _occurrence(sub, receipt):
             sub.schedule_id,
             sub.period,
             sub.native_timezone,
-            sub.native_last_job_id,
         )
     )
-    occurrence = DigestOccurrence(receipt.period, receipt.timezone_name, receipt.due_at)
-    _require(occurrence.next_due == sub.native_due_at)
+    return DigestOccurrence(receipt.period, receipt.timezone_name, receipt.due_at)
+
+
+def _occurrence(sub, receipt):
+    occurrence = _receipt_occurrence(sub, receipt)
+    _require(receipt.job_id == sub.native_last_job_id and occurrence.next_due == sub.native_due_at)
     return occurrence
 
 
@@ -219,11 +226,16 @@ async def _check_predecessor(session, sub):
     previous = await session.scalar(_admissions(sub.tenant_id).filter_by(job_id=sub.native_last_job_id))
     _require(previous is not None)
     occurrence = _occurrence(sub, previous)
-    batch = await bound_batch(session, sub, previous, occurrence)
+    await _settled_receipt(session, sub, previous, occurrence)
+
+
+async def _settled_receipt(session, sub, receipt, occurrence):
+    """Verify the exact terminal native job and its bound batch."""
+    batch = await bound_batch(session, sub, receipt, occurrence)
     job = await session.scalar(
         select(Job).filter_by(
             tenant_id=sub.tenant_id,
-            id=previous.job_id,
+            id=receipt.job_id,
             status="done",
             job_type=subscriptions.JOB_TYPE,
             agent_task_id=None,
@@ -241,9 +253,52 @@ async def _check_predecessor(session, sub):
         and job.result.get("status") == batch.status,
         "subscription_occurrence_requires_drain",
     )
+    return batch
 
 
-async def admit_due_subscription(subscription_id: int, observed_due: datetime, *, now: datetime) -> int | None:
+async def _lock_isolated_tick_actor(session):
+    from app.services.digest import native_custody
+    from app.services.planner.canonical_tasks import task_service
+    from app.types import ActionType
+
+    await native_custody._isolated(session)
+    # Planner locks User before Tenant. Acquire that order before the native
+    # workspace gate so custody can recheck the same actor without inversion.
+    await task_service._actor(session, ActionType.UPDATE, member_channel="web")
+
+
+async def _check_tick_custody(session, sub):
+    # The explicit tick does not confer authority. Recheck the same owner,
+    # payer, recipient, alias and signed epoch as the custody operation under
+    # the workspace and row locks, before creating any admission.
+    from app.services.digest import native_custody
+
+    _, _, proof, _, _, _ = await native_custody._guarded_pair(session, sub.tenant_id, sub.id)
+    receipt = await session.scalar(
+        _admissions(sub.tenant_id)
+        .filter_by(
+            subscription_id=sub.id,
+            epoch=sub.native_epoch,
+            task_id=sub.task_id,
+            creator_id=sub.creator_id,
+            schedule_id=sub.schedule_id,
+            period=sub.period,
+            timezone_name=sub.native_timezone,
+        )
+        .order_by(DigestSubscriptionOccurrence.due_at)
+        .limit(1)
+    )
+    _require((receipt is None) == (sub.native_last_job_id is None), "digest_custody_missing_native_receipt")
+    original_due = sub.native_due_at if receipt is None else receipt.due_at
+    _require(
+        compare_digest(sub.native_epoch, native_custody._epoch(settings.SECRET_KEY, original_due, proof)),
+        "digest_custody_authority_changed",
+    )
+
+
+async def admit_due_subscription(
+    subscription_id: int, observed_due: datetime, *, now: datetime, _isolated_tick: bool = False
+) -> int | None:
     """Application queue producer for a preprepared slot. Never changes a legacy alias."""
     if not settings.DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED:
         return None
@@ -251,10 +306,23 @@ async def admit_due_subscription(subscription_id: int, observed_due: datetime, *
     _require(isinstance(now, datetime) and now.utcoffset() is not None)
     tenant_id = subscriptions._tenant()
     async with async_session_maker() as session, session.begin():
+        if _isolated_tick:
+            await _lock_isolated_tick_actor(session)
         await JobManager.lock_source_admission(session, tenant_id)
-        sub = await session.scalar(_rows(tenant_id).where(DigestSubscription.id == subscription_id).with_for_update())
+        # The native worker may already hold this row while rechecking its
+        # workspace. Never wait for it with the isolated tick's workspace lock.
+        cursor = _rows(tenant_id).where(DigestSubscription.id == subscription_id).with_for_update(nowait=_isolated_tick)
+        try:
+            sub = await session.scalar(cursor)
+        except DBAPIError as exc:
+            if _isolated_tick and getattr(exc.orig, "sqlstate", None) == "55P03":
+                # Let session.begin() roll back before tick_isolated_subscription reports HOLD.
+                raise PermissionError("digest_custody_subscription_busy") from None
+            raise
         if sub is None or sub.native_due_at != observed_due or sub.native_due_at > now:
             return None
+        if _isolated_tick:
+            await _check_tick_custody(session, sub)
         await _authority(session, sub)
         async with subscriptions._principal(session, sub):
             _require(not sub.last_error, "subscription_occurrence_requires_review")
@@ -279,3 +347,36 @@ async def admit_due_subscription(subscription_id: int, observed_due: datetime, *
             sub.native_last_job_id = job.id
             await session.flush()
             return job.id
+
+
+async def tick_isolated_subscription(tenant_id: int, subscription_id: int, *, now: datetime) -> dict[str, int]:
+    """Observe one explicitly nominated cursor; ordinary scheduler ticks do not call this."""
+    stats = {"due": 0, "enqueued": 0, "failed": 0}
+    if not settings.DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED or settings.DB_SCHEMA != "t12_drill":
+        return stats
+    _require(type(subscription_id) is int and subscription_id > 0 and tenant_id == subscriptions._tenant())
+    _require(isinstance(now, datetime) and now.utcoffset() is not None)
+
+    from app.services.digest import native_custody
+    from app.services.planner.tasks import PlannerUnavailable
+
+    async with async_session_maker() as session:
+        try:
+            await native_custody._isolated(session)
+        except PermissionError:
+            return stats
+        observed_due = await session.scalar(
+            _rows(tenant_id)
+            .with_only_columns(DigestSubscription.native_due_at)
+            .where(DigestSubscription.id == subscription_id, DigestSubscription.native_due_at <= now)
+        )
+    if observed_due is None:
+        return stats
+    stats["due"] = 1
+    try:
+        job_id = await admit_due_subscription(subscription_id, observed_due, now=now, _isolated_tick=True)
+    except (PermissionError, PlannerUnavailable):
+        stats["failed"] = 1
+    else:
+        stats["enqueued"] = int(job_id is not None)
+    return stats

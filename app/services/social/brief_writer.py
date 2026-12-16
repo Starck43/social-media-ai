@@ -30,6 +30,7 @@ from app.types import NotificationType
 _LEGACY_JOB = "social.brief"
 _NATIVE_JOB = "social.brief.native"
 _LEGACY_EVENT = "social_morning_brief"
+_NATIVE_WINDOWS = 2
 
 
 def _require(value, code):
@@ -181,13 +182,15 @@ async def legacy_admission(db, task, *, scheduled_for, next_due, scheduled):
     return selected
 
 
-async def native_admission(db, row):
+async def native_admission(db, row, *, now):
     selected = await get_writer(db, row.tenant_id, row.user_id, settings_id=row.id)
     if selected is None:
         return None
     _, _, schedule = await _pair(db, selected, writer="native")
-    _require(selected.claim_job_id is None, "brief_writer_native_claim_held")
-    _next(schedule, row.next_due_at)
+    slots = await _slots(db, row.tenant_id, row.user_id)
+    _require(len(slots) < _NATIVE_WINDOWS, "brief_writer_native_claim_held")
+    _require(_next(schedule, row.next_due_at) == _next(schedule, now), "brief_writer_cadence_disagreement")
+    await _native_history(db, selected, row, schedule, slots)
     return selected
 
 
@@ -204,7 +207,9 @@ def _require_claim(selected, job_id):
         and claim.tenant_id == selected.tenant_id
         and claim.job_id == job_id
         and selected.claim_job_id == job_id
-        and selected.claim_generation == selected.generation,
+        and selected.claim_generation == selected.generation
+        # Only generation one may own native jobs. There is no re-enrollment.
+        and (claim.job_type != _NATIVE_JOB or selected.generation == 1),
         "brief_writer_stale_generation",
     )
     return claim
@@ -255,7 +260,9 @@ async def native_publication(db, row, slot, job):
         return None
     _, _, schedule = await _pair(db, selected, writer="native")
     _require_claim(selected, job.id)
-    _require(_next(schedule, slot.due_at) == selected.next_due_at, "brief_writer_stale_generation")
+    slots = await _slots(db, row.tenant_id, row.user_id)
+    _require(slots and slots[-1].id == slot.id, "brief_writer_stale_generation")
+    await _native_history(db, selected, row, schedule, slots, publishing=job)
     return selected
 
 
@@ -371,14 +378,49 @@ async def _old_receipt(db, task, schedule, job, through):
     return event.id
 
 
-async def _new_receipt(db, selected, row, schedule, slot, job, observed_due):
+async def _slots(db, tenant_id, user_id):
+    return list(
+        await db.scalars(
+            select(MorningBriefOccurrence)
+            .filter_by(tenant_id=tenant_id, user_id=user_id)
+            .order_by(MorningBriefOccurrence.due_at)
+            .limit(_NATIVE_WINDOWS + 1)
+            .with_for_update()
+        )
+    )
+
+
+async def _native_history(db, selected, row, schedule, slots, *, publishing=None):
+    """Prove a contiguous prefix, including every earlier receipt, before replacing the latest claim."""
+    _require(
+        selected.generation == 1
+        and len(slots) <= _NATIVE_WINDOWS
+        and selected.claim_job_id == (slots[-1].job_id if slots else None)
+        and selected.claim_generation == (selected.generation if slots else None),
+        "brief_writer_native_history_unproven",
+    )
+    due = selected.original_due_at
+    events = []
+    for slot in slots:
+        _require(slot.due_at == due, "brief_writer_native_history_unproven")
+        due = _next(schedule, due)
+        if publishing is not None and slot.job_id == publishing.id:
+            # The handler has already locked and verified this signed slot and its running Job.
+            _require(slot.due_at <= publishing.run_at < due, "brief_writer_native_history_unproven")
+            continue
+        job = await db.scalar(select(Job).filter_by(tenant_id=row.tenant_id, id=slot.job_id).with_for_update(read=True))
+        events.append(await _new_receipt(db, row, schedule, slot, job, due))
+    _require(due == selected.next_due_at, "brief_writer_native_history_unproven")
+    await _no_external(db, row.tenant_id, row.user_id, events)
+    return events
+
+
+async def _new_receipt(db, row, schedule, slot, job, observed_due):
     _require(
         job is not None
         and job.job_type == _NATIVE_JOB
         and job.agent_task_id is None
         and (slot.settings_id, slot.settings_revision, slot.job_id) == (row.id, row.revision, job.id)
-        and selected.claim_generation == selected.generation
-        and slot.due_at == selected.original_due_at
         and slot.due_at <= job.run_at < observed_due
         and _next(schedule, slot.due_at) == _next(schedule, job.run_at) == observed_due,
         "brief_writer_native_history_unproven",
@@ -420,6 +462,10 @@ async def _drained(db, tenant_id, user_id, allowed_jobs, allowed_events):
         )
     )
     _require(set(events) == set(allowed_events), "brief_writer_history_unbound")
+    await _no_external(db, tenant_id, user_id, allowed_events)
+
+
+async def _no_external(db, tenant_id, user_id, allowed_events):
     external = await db.scalar(
         select(NotificationDelivery.id)
         .where(
@@ -449,12 +495,8 @@ async def move_writer(user_id, *, expected_due, now, reverse=False):
         await _private(db)
         recipient = await _admission_fence(db, tenant, user_id)
         selected = await get_writer(db, tenant, user_id)
-        slots = list(
-            await db.scalars(
-                select(MorningBriefOccurrence).filter_by(tenant_id=tenant, user_id=user_id).limit(2).with_for_update()
-            )
-        )
-        _require(len(slots) <= 1 and reverse == (selected is not None), "brief_writer_transition_unavailable")
+        slots = await _slots(db, tenant, user_id)
+        _require(reverse == (selected is not None), "brief_writer_transition_unavailable")
         if not reverse:
             aliases = list(
                 await db.scalars(
@@ -524,15 +566,8 @@ async def move_writer(user_id, *, expected_due, now, reverse=False):
             job_ids.append(previous.id)
             event_ids.append(await _old_receipt(db, task, schedule, previous, original_due))
         if reverse:
-            _require(bool(slots) == (selected.claim_job_id is not None), "brief_writer_native_history_unproven")
-            if slots:
-                job = await db.scalar(
-                    select(Job).filter_by(tenant_id=tenant, id=selected.claim_job_id).with_for_update(read=True)
-                )
-                event_ids.append(await _new_receipt(db, selected, row, schedule, slots[0], job, expected_due))
-                job_ids.append(job.id)
-            else:
-                _require(expected_due == original_due, "brief_writer_native_history_unproven")
+            event_ids.extend(await _native_history(db, selected, row, schedule, slots))
+            job_ids.extend(slot.job_id for slot in slots)
         await _drained(db, tenant, user_id, job_ids, event_ids)
         if not reverse:
             row = MorningBriefSettings(

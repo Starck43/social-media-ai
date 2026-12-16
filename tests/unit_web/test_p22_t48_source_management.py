@@ -401,3 +401,18 @@ def test_source_sidebar_links_canonical_task_once(env: Environment, dialog_view:
     assert detail.count('href="/web/tasks/2"') == 1
     assert 'href="/web/tasks/legacy/agent/2"' not in detail
     assert '<span class="ui-count">1</span>' in detail
+
+
+@pytest.mark.asyncio
+async def test_source_readiness_canonical_only(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.web import sources
+
+    monkeypatch.setattr(sources, "source_connection_status", AsyncMock(return_value=None))
+    source = _source(2939, "Стена")
+    task = {"effective_active": True}
+    assert await sources._readiness(source, [], {}, canonical_tasks=[task]) == (True, "")
+    task["effective_active"] = False
+    ready, hint = await sources._readiness(source, [], {}, canonical_tasks=[task])
+    assert not ready and "нет активного расписания" in hint

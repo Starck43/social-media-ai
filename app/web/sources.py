@@ -749,6 +749,7 @@ async def _source_detail_data(request: Request, source_id: int) -> dict[str, Any
         source,
         readiness_tasks if can_view_legacy_tasks else None,
         effective_schedules if can_view_legacy_tasks else None,
+        canonical_tasks=canonical_tasks,
     )
 
     mode_key = (source.params or {}).get("mode", "pull")
@@ -949,7 +950,7 @@ def _canonical_schedule_view(task, trigger) -> dict[str, Any]:
         "id": task.id,
         "name": task_service.project(task).title,
         "href": f"/web/tasks/{task.id}",
-        "effective_active": is_active,
+        "effective_active": bool(is_active and trigger is not None and trigger.enabled),
         "caption": f"{status_label} · {schedule}",
     }
 
@@ -1059,7 +1060,7 @@ async def _stale_sources_summary(request: Request, sources: list) -> dict | None
 # next to each line is the way to read the rest.
 
 
-async def _readiness(source, schedules, effective_schedules=None) -> tuple[bool, str]:
+async def _readiness(source, schedules, effective_schedules=None, *, canonical_tasks=()) -> tuple[bool, str]:
     """Why nothing is coming out of this source — or True when nothing is wrong.
 
     The reasons are ordered as an operator would hit them, so the hint names
@@ -1070,18 +1071,19 @@ async def _readiness(source, schedules, effective_schedules=None) -> tuple[bool,
     """
     if not source.is_active:
         return False, "Источник выключен — сбор по нему не идёт."
-    if schedules is None:
-        pass  # Task visibility is denied; still check the source and its access below.
-    elif not schedules:
-        return False, "Ни одна задача не ссылается на этот источник — сбор не запускается."
-    elif not any(s.is_active for s in schedules):
-        return False, "Все задачи по этому источнику на паузе."
-    if (
-        schedules is not None
-        and effective_schedules is not None
-        and not any(effective_schedules.get(task.id, False) for task in schedules)
-    ):
-        return False, "Задачи не выполняются: проверьте, что назначенный сценарий активен."
+    if not any(task["effective_active"] for task in canonical_tasks):
+        legacy_active = any(
+            task.is_active and (effective_schedules is None or effective_schedules.get(task.id, False))
+            for task in schedules or ()
+        )
+        if canonical_tasks and not legacy_active:
+            return False, "Есть связанные задачи, но нет активного расписания сбора."
+        if schedules is not None and not legacy_active:
+            if not schedules:
+                return False, "Ни одна задача не ссылается на этот источник — сбор не запускается."
+            if not any(task.is_active for task in schedules):
+                return False, "Все задачи по этому источнику на паузе."
+            return False, "Задачи не выполняются: проверьте, что назначенный сценарий активен."
     from app.services.social.connections import _platform_key
     from app.services.social.telegram_modes import is_bot_push
 

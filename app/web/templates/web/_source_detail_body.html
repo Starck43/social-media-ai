@@ -9,7 +9,7 @@
     </div>
 {% else %}
 {% set platform_key = source.platform.platform_type.db_value %}
-{% set has_active_schedule = schedules | selectattr('effective_active') | list | length > 0 %}
+{% set has_active_schedule = (schedules + canonical_tasks) | selectattr('effective_active') | list | length > 0 %}
 {% set active_rules = source_field_rules|default({}) %}
 {% set external_label = active_rules.get('id_labels', {}).get(source.source_type.db_value, 'Внешний ID') %}
 <div id="source-detail-body"

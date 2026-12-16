@@ -24,6 +24,8 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
+- [P22-T117](docs/tasks/p22-t117.md) Personal notification center and priority alerts — **IN_PROGRESS** · Codex · `feat/p22-t117-notifications` · [dialogue](codex://threads/01a27dff-8382-7762-a23a-99e095e897af) · `P1` · `C4`
+
 - [P4-T01](docs/tasks/p4-t01.md) Delivery recovery on staging — **BLOCKED** · unassigned · — · `P1` · `C3`
 - [P6-T01](docs/tasks/p6-t01.md) Retention rollout pending owner approval and backup decision — **BLOCKED** · product-owner · — · `P1` · `C3`
 - [P7-T02](docs/tasks/p7-t02.md) One operations proof on staging — **BLOCKED** · unassigned · — · `P1` · `C4`

@@ -1253,6 +1253,43 @@ def test_0181_brief_writer_bootstrap_body_uses_alembic_schema_quoting(schema, ex
     assert f"FROM {expected_schema}.tenants WHERE id = OLD.tenant_id" in writer_guard
 
 
+@pytest.mark.parametrize(
+    ("schema", "body_schema"),
+    [("t12_drill", "t12_drill"), ("MixedCase", '"MixedCase"'), ("select", '"select"')],
+)
+def test_combined_bootstrap_preserves_0181_spelling_and_vk_execute_revocation(schema, body_schema):
+    statements = []
+
+    class Dialect(postgresql.dialect):
+        def get_table_names(self, _conn, schema):
+            return ["tenants", "morning_brief_writers", "user_credentials"]
+
+    class Connection:
+        dialect = Dialect()
+
+        def execute(self, statement):
+            statements.append(statement)
+
+    GUARDS.apply_schema_guards(Connection(), schema, lambda statement: statement)
+
+    def made_function(name):
+        prefix = f'CREATE OR REPLACE FUNCTION "{schema}"."{name}"() '
+        return next(index for index, statement in enumerate(statements) if statement.startswith(prefix))
+
+    history_function = statements[made_function("protect_brief_writer_history")]
+    truncate_function = statements[made_function("protect_brief_writer_history_truncate")]
+    assert f"FROM {body_schema}.tenants WHERE id = OLD.tenant_id" in history_function
+    assert all("LANGUAGE plpgsql SET search_path = pg_catalog " in sql for sql in (history_function, truncate_function))
+
+    vk_create = made_function("fence_vk_search_generation")
+    revoke = f'REVOKE EXECUTE ON FUNCTION "{schema}".fence_vk_search_generation() FROM PUBLIC'
+    assert [sql for sql in statements if sql.startswith("REVOKE EXECUTE ON FUNCTION ")] == [revoke]
+    vk_trigger = next(
+        index for index, sql in enumerate(statements) if sql.startswith('CREATE TRIGGER "fence_vk_search_generation"')
+    )
+    assert vk_create < statements.index(revoke) < vk_trigger
+
+
 def test_unsafe_schema_names_are_refused():
     for name in ("public; drop schema x", 'quote"d', "", "../x"):
         try:

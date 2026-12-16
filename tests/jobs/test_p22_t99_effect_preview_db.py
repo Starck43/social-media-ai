@@ -128,20 +128,26 @@ async def test_claimed_preview_is_once_scoped_and_never_charged(workspace, vk_so
 
     checked = []
     canonical = task_resources.check_canonical_read_access
+    renew = AsyncMock(side_effect=AssertionError("neither a preview nor a passive read may refresh"))
+    guarded = (True, False)  # ContextVar disables renewal; normal live-metadata checks still apply.
+    passive = (False, True)  # Stored-result readers independently disable renewal with allow_expired.
 
     async def observe(*args, **kwargs):
-        checked.append(vk_connections._read_only.get())
+        checked.append((vk_connections._read_only.get(), kwargs.get("allow_expired", False)))
         return await canonical(*args, **kwargs)
 
     monkeypatch.setattr(task_resources, "check_canonical_read_access", observe)
+    monkeypatch.setattr(vk_connections, "_renew_if_expiring", renew)
     before = await _seed_cache(workspace, vk_sources)
     task, ref, receipt = await _publish(workspace, vk_sources[0])
+    assert checked == [guarded] * 3, ("draft/publish/admit", checked)
 
     contenders = await asyncio.gather(JobManager.claim_job(receipt.job_id), JobManager.claim_job(receipt.job_id))
     jobs = [job for job in contenders if job is not None]
     assert len(jobs) == 1
     outcome = await _execute_claimed(jobs[0])
     assert outcome["status"] == "done"
+    assert checked == [guarded] * 4, ("after claimed worker", checked)
     with workspace.scope():
         visible = await task_run_service.get_receipt(receipt.run_id)
         replay = await task_run_service.admit_manual(task.id, expected_revision=ref.revision, request_key="t99-preview")
@@ -175,8 +181,13 @@ async def test_claimed_preview_is_once_scoped_and_never_charged(workspace, vk_so
         api = await api_tasks.list_runs(task.id, limit=50, before_id=None)
         api_serialized = api_tasks.RunReceiptPage.model_validate(api, from_attributes=True).model_dump(mode="json")
         agent = await work_task_runs(task.id, limit=50, before_id=None)
+        assert checked == [guarded] * 4, ("after get/list/replay receipts and Web progress", checked)
+        # Each passive read authorizes the plan binding and admitted artifact
+        # resource, then the admitted coverage resource, even if both are empty.
         api_results = await api_tasks.run_results(receipt.run_id)
+        assert checked == [guarded] * 4 + [passive] * 3, ("after API results", checked)
         agent_results = await work_task_results(receipt.run_id)
+        assert checked == [guarded] * 4 + [passive] * 6, ("after agent results", checked)
     assert api_serialized["items"][0]["result"] == agent["items"][0]["result"] == public
     assert api_results == agent_results == {"run_id": receipt.run_id, "items": [], "sources": []}
     for surface in (api_serialized, agent, web, api_results, agent_results):
@@ -184,8 +195,9 @@ async def test_claimed_preview_is_once_scoped_and_never_charged(workspace, vk_so
         for private in ("effect_preview", "matched", "scanned", "cooldown_seconds", "source_id", "Synthetic content"):
             assert private not in payload
     assert await _capture_cache([tenant.id for tenant in workspace.tenants]) == before
-    assert len(checked) >= 4 and all(checked)  # draft, publish, admission and claimed worker
     await _assert_no_effects(workspace.tenants[0].id)
+    renew.assert_not_called()
+    print("T99 preview authority trace: guarded=4 api_passive=3 agent_passive=3 refresh=0")
 
 
 async def test_cancelled_claim_never_records_preview(workspace, vk_sources, no_remote):

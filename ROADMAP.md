@@ -40,7 +40,7 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P22-T99](docs/tasks/p22-t99.md) Native effects, launch and action history — **TODO** · unassigned · `P0` · `C5`
 - [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity — **IN_PROGRESS** · Astra · Dot / command preflight 2026-12-15 23:57 MSK (`Sentinel_8012d9d0aba88191815c5c1bd9a400ac`) · `P0` · `C5`
 - [P22-T101](docs/tasks/p22-t101.md) Remove AgentTask storage and compatibility writers — **TODO** · unassigned · `P0` · `C5`
-- [P22-T105](docs/tasks/p22-t105.md) Operational private VK SEARCH cutover — **TODO** (gate: separate owner authorization; no working DB, activation or real transfer approved) · unassigned · `P0` · `C5`
+- [P22-T105](docs/tasks/p22-t105.md) Operational private VK SEARCH cutover — **IN_PROGRESS** (isolated development only; no working DB, activation or transfer) · Astra · [Dot / VK generation, 2026-12-16 12:54 MSK](https://github.com/Starck43/social-media-ai/pull/684#issuecomment-7766416973) · `P0` · `C5`
 
 
 ### Priority P1
@@ -49,6 +49,8 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 - [P6-T01](docs/tasks/p6-t01.md) Deploy-gated retention rollout — **BLOCKED** · product-owner · — · `P1` · `C3`
 - [P7-T02](docs/tasks/p7-t02.md) One staging-backed operations proof — **BLOCKED** · unassigned · — · `P1` · `C4`
 
+
+- [P22-T109](docs/tasks/p22-t109.md) Source detail, in-place VK reconnect and compact account menu — **IN_PROGRESS** · Codex / Astra · 01a27dff-8382-7762-a23a-99e095e897af · `P1` · `C4`
 
 ### Priority P2
 

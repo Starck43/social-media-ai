@@ -39,7 +39,7 @@
     {% set hub_can_team = page.can_team | default(false) %}
     {% include "web/_task_hub_toolbar.html" %}
 
-    <form class="task-hub-toolbar task-hub-query" method="get" action="/web/tasks" aria-label="Фильтры задач" onchange="this.form.requestSubmit()">
+    <form class="task-hub-toolbar task-hub-query" method="get" action="/web/tasks" aria-label="Фильтры задач" onchange="this.requestSubmit()">
         <input type="hidden" name="scope" value="{{ _scope }}">
         {% if _filter_commitments %}<input type="hidden" name="boundary" value="{{ _boundary }}">{% endif %}
         <div class="task-hub-field task-hub-facets" role="group" aria-label="Быстрые фильтры">

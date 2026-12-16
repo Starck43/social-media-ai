@@ -1,8 +1,6 @@
 {% from "web/_source_service.html" import indicator %}
-<div class="source-services">
-    <p class="text-sm ui-muted">Выберите сервис и подтвердите доступ.</p>
-    {% for spec in connectors|default([]) %}
-        {% if spec.platform not in ('bitrix24', 'local_gateway') %}
+{% macro launchers(items) %}
+    {% for spec in items %}
         <button type="button" class="ui-button ui-button-quiet source-connector"
                 data-dialog-open="source-connect-dialog" data-source-connect="{{ spec.platform }}">
             {% if spec.platform in ('vk', 'telegram', 'slack') %}{{ brand_icon(spec.platform, spec.title, decorative=true) }}
@@ -10,8 +8,20 @@
             <span data-service-title>{{ spec.title }}</span>
             {{ indicator(spec.platform, (connector_states|default({})).get(spec.platform, 'add')) }}
         </button>
-        {% endif %}
     {% endfor %}
+{% endmacro %}
+<div class="source-services">
+    {% if used_services %}
+        {{ launchers(used_services) }}
+    {% else %}
+        <p class="text-sm ui-muted">Нет включённых источников, которым нужно подключение.</p>
+    {% endif %}
+    {% if other_services %}
+        <details data-other-services>
+            <summary class="text-sm" tabindex="0">{{ 'Другие сервисы' if used_services else 'Подключить сервис' }}</summary>
+            {{ launchers(other_services) }}
+        </details>
+    {% endif %}
 </div>
 {% if perms and perms.can('plannertask', 'view') %}
 <section class="source-sandbox" data-source-sandbox>

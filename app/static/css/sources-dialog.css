@@ -487,6 +487,11 @@ html.dark .source-actions-picker .source-actions-menu :is(a, button).source-acti
 
 .source-services { display: grid; gap: .2rem; }
 .source-services p { margin: 0 0 .5rem; }
+.source-services summary {
+    padding: .65rem;
+    cursor: pointer;
+    color: var(--ui-accent);
+}
 .ui-shell button.source-connector {
     display: flex;
     justify-content: flex-start;

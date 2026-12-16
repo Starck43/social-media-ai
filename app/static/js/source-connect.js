@@ -154,6 +154,8 @@
             const launcher = [...document.querySelectorAll('[data-sources-connect-panel] [data-source-connect]')]
                 .find(button => button.dataset.sourceConnect === target);
             if (!launcher) return;
+            const more = launcher.closest('[data-other-services]');
+            if (more) more.open = true;
             restoring = true;
             launcher.click();
             restoring = false;

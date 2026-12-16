@@ -93,6 +93,15 @@
             button.disabled = false;
         }
     });
+    // The dialog is replaced by the server on save. Ignore unsaved switch changes.
+    const detail = document.getElementById('source-detail-dialog');
+    const savedService = () => detail.querySelector('[data-catalog-service]')?.dataset.catalogService;
+    let originalService;
+    detail?.addEventListener('app:shell-dialog-open', () => { originalService = savedService(); });
+    detail?.addEventListener('close', () => {
+        if (!detail.open && originalService !== savedService()) location.reload();
+    });
+
     const panel = document.querySelector('[data-sources-connect-panel]');
     const panelToggle = document.querySelector('[data-sources-panel-toggle]');
     const layout = document.querySelector('[data-sources-layout]');
@@ -111,6 +120,8 @@
 
     const connectTrigger = catalog.querySelector('.source-connect-trigger');
     const openConnect = () => {
+        // An explicit setup link also serves first-time users with no sources.
+        for (const more of document.querySelectorAll('[data-other-services]')) more.open = true;
         if (connectTrigger && connectTrigger.offsetParent !== null) connectTrigger.click();
         else setConnectPanel(true);
     };

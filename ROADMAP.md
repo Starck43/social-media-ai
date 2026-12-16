@@ -52,7 +52,6 @@ Historical statuses and owner-selected deferrals are unchanged by this ranking.
 
 ### Priority P2
 
-- [P22-T108](docs/tasks/p22-t108.md) In-place source connections and usage — **READY** · [Astra](codex://threads/01a27aec-f210-7e63-a9f2-723a48bedc31) · `P2` · `C3`
 
 - [P2-T09](docs/tasks/p2-t09.md) production billing verification — **TODO** (gate: production activation/cutover; not claimable before it) · unassigned · — · `P2` · `C4`
 - [P12-T12](docs/tasks/p12-t12.md) File workspace: residual slices S1 (lifecycle), S2 (typed actions), and S4 (measurement harness) delivered; remaining scope stays gated (S3 version freshness, P8-T34 byte authority, local-only execution with P18, activation, D21 mutations) — **TODO** (gate: owner activation / reviewed provider capability / consumer contract request; not claimable before it; S1/S2 delivered 2026-11-19, S4 delivered 2026-11-21, increment accepted 2026-11-03 `6433ae6a`/`48caea61`) · unassigned · — · [residual slices](docs/tasks/p12-t12.md#residual-slices-unblock-or-owner-prioritize-first) · [increment audit](docs/audit/p12/p12-t12-increment.md) · `P2` · `C5`
@@ -184,6 +183,7 @@ P12-T12 residual slices, P2-T09 production verification) are not duplicated here
 - **P22-T86**: reconcile the two pre-existing operation-manifest parity failures at the next T07 parity change · [audit](docs/audit/p22/p22-t86.md).
 - **P22-T95**: post-PR-#644 wiring of the image-draft seams into `task_run_worker.py`/`app/agent/toolset/`/`task_results.py`, and live provider activation / real workspace upload / publication approval flows, remain fail-closed until separately authorized · [audit](docs/audit/p22/p22-t95.md).
 
+- **P22-T108** · Keep editor choices aligned with legacy write compatibility when adding collectors. Cover the Telegram attempt redirect and framework-injected VK callback in future connector checks. Live provider consent and cloud reads remain outside this UI verification · [audit](docs/audit/p22/p22-t108.md)
 - **P22-T94**: `P22-T94-F2` and `F5` remain open (persisted Cases comparison and approvals, Digests) · [follow-ups](docs/archive/tasks/p22-t94.md#registered-follow-ups) · [F1 accepted](docs/audit/p22/p22-t94-f1.md)
 
 - **P22-T82** owner-local billing operator-signal smoke after removal of the Jobs fallback remains unrun; scoped billing tests passed · [audit](docs/audit/p22/p22-t82.md#limitations)

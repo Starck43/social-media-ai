@@ -144,4 +144,4 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 105. [P22-T105 — Operational private VK SEARCH cutover](../tasks/p22-t105.md). Unassigned; separate authorization and T85 operational gates required.
 106. [P22-T106 — VK deployment callback and password defaults](../audit/p22/p22-t106.md). **DONE** (2026-12-16, `07e62acd`). Derive callbacks from the public URL and resolve the documented password minimum per environment.
 107. [P22-T107 — Deployment settings cleanup](../audit/p22/p22-t107.md). **DONE** (2026-12-16, `b0320e05`). Removed nine inactive settings and honored shorter production access token lifetimes.
-108. [P22-T108 — In-place source connections and usage](../tasks/p22-t108.md).
+108. [P22-T108 — In-place source connections and usage](../audit/p22/p22-t108.md). **DONE** (2026-12-16, `b2aa6825`, merge `8bc0be91`). Six service dialogs, separate VK sandbox, task usage badges and bounded diagnostics.

@@ -546,6 +546,9 @@ class SignedCommandReceiver:
         }
         generation = self.search_service.store.generation
         binding = [cmd.tenant_id, cmd.owner_id, generation, roots]
+        if cmd.operation == "search":
+            # Pre-policy replies may contain complete files, even after restart.
+            binding.append("partial-snippets-v1")
         return hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
 
     def _denial(self, cmd: VerifiedCommand, scope: str | None, now: int | None) -> str | None:

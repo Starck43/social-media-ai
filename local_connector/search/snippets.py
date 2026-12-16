@@ -71,8 +71,9 @@ def extract_snippet(
     *,
     max_chars: int = MAX_SNIPPET_CHARS,
     window_chars: int = 240,
+    cloud_egress: bool = True,
 ) -> str | None:
-    """Extract one bounded snippet centered around matches without returning a whole file."""
+    """Return a bounded match preview. Only local callers may show a complete chunk."""
 
     if max_chars <= 0 or not isinstance(text, str) or not text.strip():
         return None
@@ -82,8 +83,23 @@ def extract_snippet(
     normalized = _WHITESPACE.sub(" ", text).strip()
     if not normalized:
         return None
+    if cloud_egress and len(normalized) <= MAX_SNIPPET_CHARS:
+        # A single chunk may be the entire document. Keep a fixed prefix across
+        # queries so moving the match cannot reveal the other half.
+        suffix = "..."
+        available = min(budget, len(normalized) // 2) - len(suffix)
+        if available <= 0:
+            return None
+        end = normalized.rfind(" ", 0, available + 1)
+        if end < 0:
+            return None
+        prefix = normalized[:end]
+        phrases, tokens = extract_search_terms(query)
+        if not _match_spans(prefix, (*phrases, *tokens)):
+            return None
+        return prefix + suffix
     if len(normalized) <= budget:
-        return normalized[:limit]
+        return normalized
 
     phrases, tokens = extract_search_terms(query)
     terms = tuple(dict.fromkeys([*phrases, *tokens]))

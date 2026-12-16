@@ -316,6 +316,7 @@ class LocalSearchService:
                         str(row["text"]),
                         query.query,
                         max_chars=query.max_snippet_chars,
+                        cloud_egress=cloud_egress,
                     )
                     if include_snippet
                     else None

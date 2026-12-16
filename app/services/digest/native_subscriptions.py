@@ -244,13 +244,23 @@ async def _check_predecessor(session, sub):
     )
 
 
+async def _lock_isolated_tick_actor(session):
+    from app.services.digest import native_custody
+    from app.services.planner.canonical_tasks import task_service
+    from app.types import ActionType
+
+    await native_custody._isolated(session)
+    # Planner locks User before Tenant. Acquire that order before the native
+    # workspace gate so custody can recheck the same actor without inversion.
+    await task_service._actor(session, ActionType.UPDATE, member_channel="web")
+
+
 async def _check_tick_custody(session, sub):
     # The explicit tick does not confer authority. Recheck the same owner,
     # payer, recipient, alias and signed epoch as the custody operation under
     # the workspace and row locks, before creating any admission.
     from app.services.digest import native_custody
 
-    await native_custody._isolated(session)
     _, _, proof, _, _, _ = await native_custody._guarded_pair(session, sub.tenant_id, sub.id)
     receipt = await session.scalar(
         _admissions(sub.tenant_id)
@@ -284,6 +294,8 @@ async def admit_due_subscription(
     _require(isinstance(now, datetime) and now.utcoffset() is not None)
     tenant_id = subscriptions._tenant()
     async with async_session_maker() as session, session.begin():
+        if _isolated_tick:
+            await _lock_isolated_tick_actor(session)
         await JobManager.lock_source_admission(session, tenant_id)
         sub = await session.scalar(_rows(tenant_id).where(DigestSubscription.id == subscription_id).with_for_update())
         if sub is None or sub.native_due_at != observed_due or sub.native_due_at > now:
@@ -325,6 +337,7 @@ async def tick_isolated_subscription(tenant_id: int, subscription_id: int, *, no
     _require(isinstance(now, datetime) and now.utcoffset() is not None)
 
     from app.services.digest import native_custody
+    from app.services.planner.tasks import PlannerUnavailable
 
     async with async_session_maker() as session:
         try:
@@ -341,7 +354,7 @@ async def tick_isolated_subscription(tenant_id: int, subscription_id: int, *, no
     stats["due"] = 1
     try:
         job_id = await admit_due_subscription(subscription_id, observed_due, now=now, _isolated_tick=True)
-    except PermissionError:
+    except (PermissionError, PlannerUnavailable):
         stats["failed"] = 1
     else:
         stats["enqueued"] = int(job_id is not None)

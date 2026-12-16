@@ -59,3 +59,47 @@ async def test_ordinary_tenant_tick_keeps_legacy_output_and_never_resolves_nativ
     get_due.assert_awaited_once_with(now)
     legacy.assert_awaited_once_with(2, now=now, scheduled=True, expected_next_run_at=now, timezone_name="UTC")
     digest.assert_not_awaited()
+
+
+async def test_explicit_admission_locks_actor_before_digest_workspace(monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from app.core.tenant_context import tenant_scope
+    from app.services.digest import native_custody
+    from app.services.planner.canonical_tasks import task_service
+
+    order = []
+
+    class Session:
+        @asynccontextmanager
+        async def begin(self):
+            yield
+
+        async def scalar(self, query):
+            order.append("subscription")
+
+    @asynccontextmanager
+    async def session():
+        yield Session()
+
+    async def isolate(_session):
+        order.append("isolated")
+
+    async def actor(_session, _action, *, member_channel):
+        assert member_channel == "web"
+        order.append("actor")
+
+    async def workspace(_session, tenant_id):
+        assert tenant_id == 1
+        order.append("workspace")
+
+    monkeypatch.setattr(settings, "DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED", True)
+    monkeypatch.setattr(native_subscriptions, "async_session_maker", session)
+    monkeypatch.setattr(native_custody, "_isolated", isolate)
+    monkeypatch.setattr(task_service, "_actor", actor)
+    monkeypatch.setattr(native_subscriptions.JobManager, "lock_source_admission", workspace)
+
+    due = datetime(2026, 12, 14, 6, tzinfo=timezone.utc)
+    with tenant_scope(1):
+        assert await admit_due_subscription(1, due, now=due, _isolated_tick=True) is None
+    assert order == ["isolated", "actor", "workspace", "subscription"]

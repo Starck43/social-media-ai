@@ -19,7 +19,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 - [P22-T98](docs/tasks/p22-t98.md) Digest and morning brief handoff, no live switch — **IN_PROGRESS** · Astra · `Sentinel_e1c7fff384c081919500eedbef1a2fd8` · `P0` · `C5`
 - [P22-T99](docs/tasks/p22-t99.md) Native effects and history after T98 closes — **TODO** · unassigned · — · `P0` · `C5`
 - [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity, inventory only — **IN_PROGRESS** · Astra · `Sentinel_8012d9d0aba88191815c5c1bd9a400ac` · `P0` · `C5`
-- [P22-T113](docs/tasks/p22-t113.md) Pin the reviewed admin run revision — **IN_PROGRESS** · Codex · `01a27dff-8382-7762-a23a-99e095e897af` · `P0` · `C3`
+- [P22-T113](docs/tasks/p22-t113.md) Pin the reviewed admin run revision — **READY** · Codex · `01a27dff-8382-7762-a23a-99e095e897af` · `P0` · `C3`
 - [P22-T101](docs/tasks/p22-t101.md) Remove old stores after T96–100 and T85 comparisons — **TODO** · unassigned · — · `P0` · `C5`
 - [P22-T105](docs/tasks/p22-t105.md) Private VK SEARCH, isolated development only — **IN_PROGRESS** · Astra · [Dot](https://github.com/Starck43/social-media-ai/pull/684#issuecomment-7766416973) · `P0` · `C5`
 

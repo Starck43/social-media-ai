@@ -5,9 +5,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from starlette.datastructures import FormData
 from starlette.exceptions import HTTPException
 
 from app.admin import work_task_ops as module
+from app.admin.csrf import CSRFTokenManager, issue_token, rotate_session_id
+from app.core.tenant_context import tenant_scope
 from app.services.planner.tasks import PlannerUnavailable
 from app.services.task_run_admission import TaskRunAdmissionError
 
@@ -16,10 +19,6 @@ class Templates:
     async def TemplateResponse(self, request, template, context):
         self.template, self.context = template, context
         return SimpleNamespace(headers={})
-
-
-class Form(dict):
-    pass
 
 
 def actor(superuser=False):
@@ -108,47 +107,115 @@ async def test_detail_page_renders_pinned_revision(monkeypatch):
     assert page.templates.context["detail"]["web_href"] == "/web/tasks/3"
 
 
-async def _post(monkeypatch, form, admit):
-    async def verified(request):
-        return form
+async def _confirmation(monkeypatch, reference=5):
+    view = module.WorkTaskOpsAdmin()
+    view._admin_ref = SimpleNamespace(base_url="/admin")
+    view.templates = Templates()
+    req = request({"pks": "3"})
+    req.url = SimpleNamespace(path="/admin/work-tasks/run")
+    req.app = SimpleNamespace(state=SimpleNamespace(csrf_manager=CSRFTokenManager("admin-test-only")))
+    lookup = AsyncMock(return_value=SimpleNamespace(revision=reference) if reference else None)
+    monkeypatch.setattr(module.execution_plan_service, "get_reference", lookup)
+    with tenant_scope(4):
+        await view.run_confirm(req)
+    context = view.templates.context
+    fields = {field["name"]: field["value"] for field in context["fields"]}
+    fields.update(pks=context["pks"], csrf_token=issue_token(req))
+    return view, req, fields
 
-    import app.admin.actions as actions
 
-    monkeypatch.setattr(actions, "verified_action_form", verified)
-    monkeypatch.setattr(
-        module.execution_plan_service, "get_reference", AsyncMock(return_value=SimpleNamespace(revision=5))
-    )
+async def _post(monkeypatch, admit):
+    view, req, fields = await _confirmation(monkeypatch)
+    module.execution_plan_service.get_reference.return_value = SimpleNamespace(revision=6)
     monkeypatch.setattr(module.task_run_service, "admit_manual", admit)
-    req = request()
-    response = await module.WorkTaskOpsAdmin.run_submit(make_view(), req)
+    req.form = AsyncMock(return_value=FormData(fields))
+    with tenant_scope(4):
+        response = await view.run_submit(req)
     return response, req
 
 
 @pytest.mark.asyncio
 async def test_run_goes_through_the_admission_command_with_the_pinned_revision(monkeypatch):
     admit = AsyncMock()
-    response, req = await _post(monkeypatch, Form(pks="3", request_key="k1"), admit)
-    admit.assert_awaited_once_with(3, expected_revision=5, request_key="k1")
+    response, req = await _post(monkeypatch, admit)
+    key = admit.await_args.kwargs["request_key"]
+    assert len(key) == 32
+    admit.assert_awaited_once_with(3, expected_revision=5, request_key=key)
     assert response.status_code == 303 and req.session["admin_message"]["type"] == "success"
 
 
 @pytest.mark.asyncio
 async def test_a_refusal_is_reported_as_a_bounded_code(monkeypatch):
     admit = AsyncMock(side_effect=TaskRunAdmissionError("active_run"))
-    _, req = await _post(monkeypatch, Form(pks="3", request_key="k1"), admit)
+    _, req = await _post(monkeypatch, admit)
     assert req.session["admin_message"] == {"type": "error", "message": "Запуск отклонён: active_run"}
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "form", [Form(pks="x", request_key="k"), Form(pks="3", request_key=""), Form(pks="0", request_key="k")]
+    "change",
+    [
+        "x",
+        "0",
+        "4",
+        "empty",
+        "forged",
+        "duplicate",
+        "key",
+        "csrf",
+        "actor",
+        "workspace",
+        "session",
+        "expired",
+        "revoked",
+    ],
 )
-async def test_malformed_run_input_never_reaches_admission(monkeypatch, form):
+async def test_invalid_confirmation_never_reaches_admission(monkeypatch, change):
+    view, req, fields = await _confirmation(monkeypatch)
     admit = AsyncMock()
-    with pytest.raises(HTTPException) as caught:
-        await _post(monkeypatch, form, admit)
-    assert caught.value.status_code == 422
+    monkeypatch.setattr(module.task_run_service, "admit_manual", admit)
+    status = 403
+    if change in {"x", "0", "4"}:
+        fields["pks"] = change
+        if change != "4":
+            status = 422
+    elif change == "empty":
+        fields["receipt"] = ""
+        status = 422
+    elif change == "forged":
+        fields["receipt"] = "invalid"
+    elif change == "duplicate":
+        fields = [*fields.items(), ("receipt", fields["receipt"])]
+        status = 422
+    elif change == "key":
+        fields["request_key"] = "k"
+        status = 422
+    elif change == "csrf":
+        fields["csrf_token"] = "invalid"
+    elif change == "actor":
+        req.state.admin_user.id += 1
+    elif change == "session":
+        rotate_session_id(req)
+        fields["csrf_token"] = issue_token(req)
+    elif change == "expired":
+        import time
+
+        now = time.time()
+        monkeypatch.setattr(time, "time", lambda: now + 301)
+    elif change == "revoked":
+        req.state.admin_user.has_perm_for = lambda model, action: action.db_value == "view"
+    req.form = AsyncMock(return_value=FormData(fields))
+    with tenant_scope(8 if change == "workspace" else 4), pytest.raises(HTTPException) as caught:
+        await view.run_submit(req)
+    assert caught.value.status_code == status
     admit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_unpublished_plan_cannot_be_confirmed(monkeypatch):
+    with pytest.raises(HTTPException) as caught:
+        await _confirmation(monkeypatch, reference=None)
+    assert caught.value.status_code == 409
 
 
 @pytest.mark.parametrize("granted", [set(), {"view"}])
@@ -188,17 +255,12 @@ async def test_detail_page_offers_console_run_and_list_links(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_confirm_page_cancels_back_to_the_task(monkeypatch):
-    from app.admin import actions
-
-    captured = {}
-
-    async def fake_confirm(view, request, **kwargs):
-        captured.update(kwargs)
-        return SimpleNamespace(headers={})
-
-    monkeypatch.setattr(actions, "render_action_confirmation", fake_confirm)
-    await module.WorkTaskOpsAdmin.run_confirm(make_view(), request({"pks": "3"}))
-    assert captured["cancel_url"] == "/admin/work-tasks?task_id=3"
+    view, _, fields = await _confirmation(monkeypatch)
+    context = view.templates.context
+    assert context["cancel_url"] == "/admin/work-tasks?task_id=3"
+    assert "№3" in context["title"] and "версия плана 5" in context["message"]
+    assert set(fields) == {"receipt", "pks", "csrf_token"}
+    assert context["fields"][0]["type"] == "hidden"
 
 
 def test_console_route_names_and_template_links_are_stable():
@@ -322,6 +384,6 @@ async def test_a_stale_plan_revision_is_a_bounded_refusal(monkeypatch):
     from app.services.execution_plan_contracts import ExecutionPlanError
 
     admit = AsyncMock(side_effect=ExecutionPlanError("invalid_plan_revision"))
-    response, req = await _post(monkeypatch, Form(pks="3", request_key="k1"), admit)
+    response, req = await _post(monkeypatch, admit)
     assert response.status_code == 303
     assert req.session["admin_message"] == {"type": "error", "message": "Запуск отклонён: invalid_plan_revision"}

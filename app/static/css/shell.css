@@ -1090,3 +1090,9 @@ dialog.shell-drawer {
 .shell-account-entry-text .shell-account-role {
     margin-left: 0;
 }
+
+.ui-notification-panel, .shell-attention-popup {
+    background: var(--color-surface);
+    color: var(--color-text);
+    box-shadow: 0 12px 40px rgb(0 0 0 / .18);
+}

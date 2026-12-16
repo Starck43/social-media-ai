@@ -638,10 +638,11 @@ class WorkspaceOAuthService:
             secret_row.secret_encrypted = ""
         # The refresh holds the connection lock and verified this owner's active
         # web membership and source.create. A new authorization starts a new incident.
+        provider = PROVIDERS.get(row.provider_id)
         await NotificationReceipt.objects.publish(
             session=session,
             recipient_user_ids=[row.owner_user_id],
-            title="Обновите доступ к подключению",
+            title=f"Обновите доступ к сервису «{provider.label}»" if provider else "Обновите доступ к подключению",
             message="Срок действия доступа истёк или он отозван. Переподключите сервис в настройках.",
             notification_type=NotificationType.SOURCE_AUTH_REQUIRED,
             severity="action_required",

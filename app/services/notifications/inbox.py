@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
 from dataclasses import dataclass
 
@@ -10,13 +9,13 @@ from app.core.permissions import has_permission, permission_scope
 from app.core.tenant_context import tenant_scope
 from app.models import NotificationReceipt
 from app.models.managers.tenant_manager import TenantUserManager
+from app.models.notifications.notification import outcome_run_id
 from app.types import ActionType, NotificationType
 
 from .attention import ENTITY_MODELS as WORKSPACE_ENTITY_MODELS
 from .attention import positive_id, task_destination, timestamp
 
 ENTITY_MODELS = {**WORKSPACE_ENTITY_MODELS, "action": "botaction", "agentaction": "botaction", "botaction": "botaction"}
-_RUN_KEY = re.compile(r"task-run:([1-9][0-9]{0,9}):outcome")
 _CONNECTIONS = "/web/settings?tab=connections"
 
 
@@ -109,9 +108,9 @@ class PersonalInbox:
 
         by_origin = defaultdict(dict)
         for event in events:
-            match = _RUN_KEY.fullmatch(event.dedup_key or "")
-            if match and positive_id(event.related_entity_id) and int(match[1]) <= 2_147_483_647:
-                by_origin[event.tenant_id][int(match[1])] = event
+            run_id = outcome_run_id(event.dedup_key)
+            if run_id and positive_id(event.related_entity_id):
+                by_origin[event.tenant_id][run_id] = event
         destinations = {}
         for tenant_id, requested in by_origin.items():
             grants = await self._origin_grants(tenant_id)
@@ -120,7 +119,9 @@ class PersonalInbox:
             with tenant_scope(tenant_id), permission_scope(self.user, member_grants=grants):
                 async with async_session_maker() as session:
                     try:
-                        _, actor_id, role = await task_service.action_actor(session, ActionType.VIEW)
+                        _, actor_id, role = await task_service.action_actor(
+                            session, ActionType.VIEW, member_channel="web"
+                        )
                     except PermissionError:
                         continue
                     query = (

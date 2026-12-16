@@ -32,6 +32,7 @@ class NotificationReceiptManager(BaseManager):
 
     def _visible(self, user_id):
         from app.models import Notification, Tenant, TenantUser, User
+        from app.models.notifications.notification import outcome_run_id
 
         now = datetime.now(timezone.utc)
         membership = (
@@ -138,6 +139,14 @@ class NotificationReceiptManager(BaseManager):
                 event = await session.scalar(
                     select(Notification).where(Notification.tenant_id == tenant_id, Notification.dedup_key == dedup_key)
                 )
+                # Replaying an outcome published before canonical task attribution
+                # changed must still compare all immutable content and recipients.
+                if (
+                    entity_type == "canonical_task"
+                    and event.related_entity_type == "task"
+                    and outcome_run_id(dedup_key) is not None
+                ):
+                    values["related_entity_type"] = "task"
                 if any(
                     getattr(event, key) != values[key]
                     for key in (

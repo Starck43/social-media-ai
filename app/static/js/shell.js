@@ -756,7 +756,11 @@ function notificationsBell(csrf, workspaceId, userId) {
                     results: 'Есть новый результат', digests: 'Готова новая сводка' };
                 this.popupText = labels[AttentionPreferences.category(item)];
             }
-            if (this.complete) { this.popupKeys = groups; this.primed = true; }
+            if (this.complete) {
+                this.popupKeys = groups;
+                this.primed = true;
+                for (const group of this.expanded) if (!groups.has(group)) this.expanded.delete(group);
+            }
         },
         open() {
             if (this.openModal) return;
@@ -813,9 +817,10 @@ function notificationsBell(csrf, workspaceId, userId) {
             if (this.openModal) this.$nextTick(() => this.$refs.dialog?.focus());
         },
         linkLabel(item) {
+            if (item.workspace_id !== workspaceId && item.kind === 'notification') return 'Открыть в другом пространстве';
             if (item.category === 'connections') return 'Проверить доступ';
             if (item.kind === 'delivery') return 'Открыть доставку';
-            return item.workspace_id === workspaceId ? 'Открыть' : 'Открыть в другом пространстве';
+            return 'Открыть';
         },
         hasUnread() { return this.rows().some(n => n.read_id); },
         async readAll() {
@@ -837,7 +842,7 @@ function notificationsBell(csrf, workspaceId, userId) {
                 if (!response.ok) throw new Error('read-all');
                 const data = await response.json();
                 if (generation !== this.generation) return;
-                if (!data || !this.matches(data.context || data)) {
+                if (!data || !this.matches(data) || !Number.isInteger(data.marked)) {
                     this.reset('Не удалось подтвердить доступ к сообщениям. Перезагрузите страницу.'); return;
                 }
                 read = true;

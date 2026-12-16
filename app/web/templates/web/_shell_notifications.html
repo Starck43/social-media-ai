@@ -1,7 +1,7 @@
 {% from "web/_macros.html" import icon %}
 <div x-data="notificationsBell({{ csrf|tojson|forceescape }}, {{ tenant.id|default(none)|tojson|forceescape }}, {{ user.id|default(none)|tojson|forceescape }})" class="shell-notification-dock">
-    <button type="button" @click="open()" x-ref="bell" class="shell-icon-button shell-bell" aria-label="Уведомления" title="Уведомления" aria-haspopup="dialog" :aria-expanded="openModal">
-        {{ icon('bell') }}<span x-cloak x-show="error || visibleItems().length" class="shell-bell-count" x-text="badge()"></span>
+    <button type="button" @click="open()" x-ref="bell" aria-describedby="bell-count" class="shell-icon-button shell-bell" aria-label="Уведомления" title="Уведомления" aria-haspopup="dialog" :aria-expanded="openModal">
+        {{ icon('bell') }}<span x-cloak x-show="error || visibleItems().length" id="bell-count" class="shell-bell-count" x-text="badge()"></span>
     </button>
     <div x-show="showPopup()" x-cloak class="shell-attention-popup ui-card" role="status">
         <p class="text-sm font-medium" x-text="popupText"></p>
@@ -45,7 +45,7 @@
                     <template x-for="n in rows()" :key="n.key">
                         <article class="shell-attention-item flex items-start justify-between gap-2" :data-attention-kind="n.kind">
                             <div class="min-w-0">
-                                <p class="text-xs ui-muted"><span x-text="categoryLabel(n)"></span><span x-show="n.workspace_id !== {{ tenant.id }}" x-text="' · Пространство №' + n.workspace_id"></span> <time :datetime="n.created_at" x-text="timeLabel(n)"></time></p>
+                                <p class="text-xs ui-muted"><span x-text="categoryLabel(n)"></span><span x-show="n.workspace_id !== {{ tenant.id }}" x-text="' · Пространство №' + n.workspace_id"></span> <time x-show="timeLabel(n)" :datetime="n.created_at" x-text="' · ' + timeLabel(n)"></time></p>
                                 <h3 class="text-sm font-semibold mt-1" x-text="n.title"></h3>
                                 <p class="mt-1 text-sm ui-muted" x-text="n.message"></p>
                                 <button type="button" class="ui-button ui-button-quiet" x-show="n.repeats" :aria-expanded="expanded.has(n.group)"

@@ -84,6 +84,9 @@ async def test_run_origin_actor_visibility_and_collision_with_legacy_task(person
     # Historical run key and a stale receipt held by another workspace owner.
     async with async_session_maker() as session, session.begin():
         (await session.get(Notification, entry.event.id)).related_entity_type = "task"
+    with tenant_scope(tenant), permission_scope(owner):
+        await _notify_canonical_run(claim)
+    async with async_session_maker() as session, session.begin():
         session.add(NotificationReceipt(user_id=other.id, notification_id=entry.event.id))
     with tenant_scope(tenant), permission_scope(owner):
         (historic,) = await PersonalInbox(owner).entries()

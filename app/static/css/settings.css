@@ -770,3 +770,9 @@ html.dark .settings-connector-plan-gate {
 .notification-choices label { min-height: 38px; min-width: 44px; justify-content: center; gap: 0; }
 .notification-choices label:has(input:disabled) { opacity: .45; cursor: default; }
 #account-notifications { scroll-margin-top: 1rem; }
+.notification-choices th[scope="row"] {
+    font: inherit;
+    text-transform: none;
+    letter-spacing: normal;
+    color: var(--color-text);
+}

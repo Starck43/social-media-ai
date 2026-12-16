@@ -33,10 +33,11 @@ bell.$refs = {}; bell.$nextTick = fn => fn();
 let submitted;
 sandbox.fetch = async (url, options) => {
     if (options.method === 'POST') submitted = options.body.getAll('ids');
-    return {ok:true, json:async()=>({context:{workspace_id:7,user_id:101}, notifications:[], count:0, has_more:false, complete:true, task_events_authorized:false})};
+    return {ok:true, json:async()=>({context:{workspace_id:7,user_id:101}, marked:2, notifications:[], count:0, has_more:false, complete:true, task_events_authorized:false})};
 };
 bell.readAll().then(() => {
     assert.deepEqual(submitted,['4','1']);
+    assert.equal(bell.contextChanged,false);
     assert.equal(refresh(old),false);
     assert.equal(refresh(item(5,'reminders')),true);
     bell.preferences.popup=false;

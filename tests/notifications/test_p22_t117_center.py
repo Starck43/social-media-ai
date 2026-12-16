@@ -53,6 +53,13 @@ async def test_center_saves_choices_and_reads_only_submitted_receipts(personal_w
         async with async_session_maker() as session:
             _, reason = await ReminderNotifications().allowed_at(session, user.id, "UTC", datetime.now(timezone.utc))
             assert reason == "tasks_disabled"
+        enabled = {**prefs, "tasks": True}
+        assert (await client.post(prefs_url, json={**body, "preferences": enabled})).json()["preferences"] == enabled
+        async with async_session_maker() as session:
+            assert await ReminderNotifications().allowed_at(session, user.id, "UTC", datetime.now(timezone.utc)) == (
+                None,
+                None,
+            )
         assert (await client.post(prefs_url + "/reset", json={"_csrf": token})).json()["preferences"] == default
         shown = (await client.get("/notifications")).json()["notifications"]
         assert {n["id"] for n in shown if n["kind"] == "notification"} == {first.id, second.id}

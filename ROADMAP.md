@@ -15,7 +15,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P0
 
-- [Q-23](docs/tasks/q-23.md) VK reconnect and expired Web sessions — **IN_PROGRESS** · Codex · `codex resume 01a27fd0-4523-7e21-9707-7323a94da95a` · `P0` · `C3`
+- [Q-23](docs/tasks/q-23.md) VK reconnect and expired Web sessions — **READY** · Codex · `codex resume 01a27fd0-4523-7e21-9707-7323a94da95a` · `P0` · `C3`
 
 - [P22-T85](docs/tasks/p22-t85.md) Retire AgentTask after T98–101 and private custody proof — **IN_PROGRESS** · Astra · `Sentinel_578510a59f648191bb49cec0eaae261a` · `P0` · `C5`
 - [P22-T98](docs/tasks/p22-t98.md) Digest and morning brief handoff, no live switch — **IN_PROGRESS** · Astra · `Sentinel_e1c7fff384c081919500eedbef1a2fd8` · `P0` · `C5`

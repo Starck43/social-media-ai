@@ -175,8 +175,8 @@ def test_req1_derive_source_types_and_wizard_reopen_checks_only_user():
     sources = [
         {"id": 10, "name": "Анна Стрижова", "platform": "vk", "source_type": "user"},
     ]
-    assert task_editor._derive_source_types(sources, has_discovery=False) == ["user"]
-    assert task_editor._derive_source_types(sources, has_discovery=True) == ["user", "search"]
+    assert task_editor._derive_source_types(sources) == ["user"]
+    assert task_editor._derive_source_types([*sources, {"source_type": "search"}]) == ["user"]
 
     env = _templates()
     html = env.get_template("web/_task_editor_automation.html").render(

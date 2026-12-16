@@ -94,15 +94,13 @@ def _selected_source_types(form, platforms: str | list[str] | tuple[str, ...] | 
     return seen
 
 
-def _derive_source_types(sources: list[dict], *, has_discovery: bool = False) -> list[str]:
-    """Derive exact source_types checkboxes from bound source records instead of defaulting all types."""
+def _derive_source_types(sources: list[dict]) -> list[str]:
+    """Keep concrete binding metadata separate from the saved VK discovery scope."""
     derived: list[str] = []
     for source in sources:
         st = str(source.get("source_type") or "").strip().lower()
-        if st and st not in derived:
+        if st and st != SourceType.SEARCH.db_value and st not in derived:
             derived.append(st)
-    if has_discovery and SourceType.SEARCH.db_value not in derived:
-        derived.append(SourceType.SEARCH.db_value)
     return derived
 
 
@@ -1246,10 +1244,7 @@ async def read_editor_plan(session, task, *, identity=None, detail=False) -> tup
     if {source["id"] for source in sources} != set(source_ids):
         return coarse, []
     if values.get("task_type") == "social" and sources and not values.get("search_everywhere"):
-        derived_types = _derive_source_types(
-            sources,
-            has_discovery=values.get("search_everywhere") == "yes",
-        )
+        derived_types = _derive_source_types(sources)
         if derived_types:
             values = {**values, "source_types": derived_types}
     return values, [source["name"] for source in sources]
@@ -1276,10 +1271,7 @@ async def load_editor_task(task_id, *, session=None):
         source_ids = [int(sid) for sid in (values.get("source_ids") or []) if isinstance(sid, int) and sid > 0]
         if source_ids and not values.get("search_everywhere"):
             sources = await _sources(session, identity, source_ids)
-            derived_types = _derive_source_types(
-                sources,
-                has_discovery=values.get("search_everywhere") == "yes",
-            )
+            derived_types = _derive_source_types(sources)
             if derived_types:
                 values = {**values, "source_types": derived_types}
     from app.services.digest.subscriptions import for_task

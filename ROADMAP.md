@@ -17,7 +17,6 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 
 - [P22-T85](docs/tasks/p22-t85.md) Retire AgentTask after T98–101 and private custody proof — **IN_PROGRESS** · Astra · `Sentinel_578510a59f648191bb49cec0eaae261a` · `P0` · `C5`
-- [P22-T98](docs/tasks/p22-t98.md) Digest and morning brief handoff, no live switch — **IN_PROGRESS** · Astra · `Sentinel_e1c7fff384c081919500eedbef1a2fd8` · `P0` · `C5`
 - [P22-T99](docs/tasks/p22-t99.md) Native effects and history after T98 closes — **TODO** · unassigned · — · `P0` · `C5`
 - [P22-T100](docs/tasks/p22-t100.md) Canonical commands and Web parity, inventory only — **IN_PROGRESS** · Astra · `Sentinel_8012d9d0aba88191815c5c1bd9a400ac` · `P0` · `C5`
 - [P22-T101](docs/tasks/p22-t101.md) Remove old stores after T96–100 and T85 comparisons — **TODO** · unassigned · — · `P0` · `C5`
@@ -80,6 +79,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Owner or provider gates
 
+* [P22-T98](docs/audit/p22/p22-t98.md#working-rollout-still-gated) — separate owner approval before a real schedule switch; verify 0185 before startup, one eligible schedule and coordinated drain. Keep flags OFF until approved.
 * [P8-T34](docs/audit/p8/p8-t34.md) — owner Yandex consent/read/revoke, callback and log checks before pilot. P12-T12 gates immutable bytes and opening originals.
 * [P22-T82](docs/audit/p22/p22-t82.md#limitations) — owner billing signal smoke after Jobs fallback removal.
 * [P2-T16](docs/audit/p2/p2-t16.md#limitations-owner-closure-decision) — keep checkout off until separately scoped subscription lifecycle, webhook and receipt work.

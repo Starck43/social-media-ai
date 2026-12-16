@@ -13,7 +13,7 @@ Owner decision of 2026-12-14 supersedes the earlier freeze-only endpoint. Retire
 | Execution | task_runs, jobs | Runs own user history. Jobs are bounded work items. Preserve active claims, replay keys, unsettled outcomes and latest required receipts across pruning. |
 | Sources | sources, task_bindings | [T96 synthetic evidence](../audit/p22/p22-t96.md) separates use, private ownership and credential consent. Deleting a card preserves shared sources and deactivates orphan private lanes without publishing them. |
 | Operations | maintenance_schedules | [T97](../audit/p22/p22-t97.md) replaces schedule aliases with scoped IDs and verified payer authority. Bound idle work and expose last check and next due in admin. |
-| Delivery | digest_subscriptions, digest_subscription_batches, morning_brief_settings | [T98](../tasks/p22-t98.md) owns next due and delivery evidence separately from task execution. Enforce one batch per period and one signed brief per recipient and occurrence. |
+| Delivery | digest_subscriptions, digest_subscription_batches, morning_brief_settings | [T98](../audit/p22/p22-t98.md) owns next due and delivery evidence separately from task execution. Enforce one batch per period and one signed brief per recipient and occurrence. |
 | Effects and costs | action, delivery, audit and billing ledgers | [T99](../tasks/p22-t99.md) preserves principal, explicit consent, stable guard keys and immutable receipts across retries. |
 | Entry points | canonical commands and read models | [T100](../tasks/p22-t100.md) requires equivalent permissions, stale-write refusal, explicit confirmation and provider-aware recovery. [T101](../tasks/p22-t101.md) removes obsolete writers and storage after verified migration. |
 

@@ -15,7 +15,7 @@
 {% block content %}
 <div class="settings-page">
     {% set section_labels = {'account': 'Мой аккаунт', 'connections': 'Мои подключения', 'workspace': 'Пространство', 'team': 'Команда', 'channels': 'Каналы доставки', 'models': 'Модели'} %}
-    {% set section_hints = {'account': 'Профиль и показ уведомлений.', 'connections': 'Ваши аккаунты и ключи для сбора данных. Они не принадлежат команде.', 'workspace': 'Название, часовой пояс расписаний и лимиты команды.', 'team': 'Роли участников действуют только в этом пространстве и не меняют роль аккаунта.', 'channels': 'Куда отправлять дайджесты пространства.'} %}
+    {% set section_hints = {'account': 'Профиль, личные лимиты и уведомления.', 'connections': 'Ваши аккаунты и ключи для сбора данных. Они не принадлежат команде.', 'workspace': 'Название, часовой пояс расписаний и лимиты команды.', 'team': 'Роли участников действуют только в этом пространстве и не меняют роль аккаунта.', 'channels': 'Куда отправлять дайджесты пространства.'} %}
     <div class="settings-layout">
         <aside class="settings-sidebar">
             <details class="settings-menu" open>
@@ -48,7 +48,8 @@
                     <dl class="mt-3 space-y-2 break-words"><div><dt class="text-xs ui-muted">Имя</dt><dd>{{ user.username }}</dd></div><div><dt class="text-xs ui-muted">Email</dt><dd>{{ user.email|default('—') }}</dd></div></dl>
                     <p class="mt-3 text-sm ui-muted">Тема меняется внизу бокового меню. Профиль здесь доступен только для чтения.</p>
                 </section>
-                {% if maintenance_controls %}{% include 'web/_maintenance_consent.html' %}{% endif %}
+                {% include 'web/_account_tariff.html' %}
+                {% if maintenance_controls|default(false) %}{% include 'web/_maintenance_consent.html' %}{% endif %}
                 <section class="mt-6 ui-card" aria-labelledby="account-notifications"><h2 id="account-notifications" class="mb-3 text-sm font-semibold">Показ уведомлений</h2>{% include 'web/_notification_preferences.html' %}</section>
             {% elif tab == 'workspace' and not settings_manage %}
                 <section class="mt-6 ui-card" data-workspace-readonly>

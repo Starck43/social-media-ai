@@ -6,6 +6,7 @@ comes from the signed `state` (workspace + PKCE verifier), verified inside
 `app.services.social.vk_oauth` before any token is exchanged.
 """
 
+import httpx
 from fastapi import APIRouter, HTTPException, Request
 from starlette.responses import HTMLResponse, JSONResponse
 
@@ -65,6 +66,17 @@ async def vk_oauth_start(request: Request):
     return JSONResponse({"authorize_url": url, "tenant_id": tenant_id})
 
 
+def _reconnect_return(channel: str, result: str) -> HTMLResponse:
+    # Only a server-generated channel and a fixed outcome cross this boundary.
+    # The original page checks the authenticated source before displaying success.
+    return HTMLResponse(
+        f"""<!doctype html><html lang="ru"><meta charset="utf-8"><title>Вход в VK</title>
+        <p>Вернитесь к источнику, чтобы проверить подключение VK. Это окно можно закрыть.</p>
+        <script src="/static/js/source-reconnect.js" data-channel="{channel}" data-result="{result}"></script></html>""",
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
 @router.get("/callback", response_class=HTMLResponse)
 async def vk_callback(
     code: str | None = None,
@@ -74,14 +86,27 @@ async def vk_callback(
     request: Request = None,
 ):
     """Handle the VK ID redirect for the L2 (user) token."""
+    channel = None
+    if request is not None and state:
+        from app.integrations.oauth.source_return import consume_vk_reconnect
+
+        channel = consume_vk_reconnect(request, state)
     if error or not code or not state:
+        if channel:
+            return _reconnect_return(channel, "cancel" if error == "access_denied" else "error")
         return HTMLResponse(_ERROR_HTML.replace("{error}", "Авторизация отклонена или ответ неполон."), status_code=400)
     try:
         await complete_authorization(code, state, device_id=device_id)
-    except ValueError:
+    except (ValueError, RuntimeError, httpx.HTTPError, KeyError, TypeError) as exc:
+        if channel:
+            return _reconnect_return(channel, "error")
+        if isinstance(exc, RuntimeError):
+            raise HTTPException(status_code=500, detail="Credential authorization is unavailable") from None
+        if not isinstance(exc, ValueError):
+            raise
         return HTMLResponse(_ERROR_HTML.replace("{error}", "Не удалось подтвердить авторизацию."), status_code=400)
-    except RuntimeError:
-        raise HTTPException(status_code=500, detail="Credential authorization is unavailable") from None
+    if channel:
+        return _reconnect_return(channel, "check")
     if request is not None:
         from starlette.responses import RedirectResponse
 

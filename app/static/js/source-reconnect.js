@@ -1,0 +1,112 @@
+(() => {
+    'use strict';
+    const callback = document.currentScript?.dataset;
+    if (callback?.channel) {
+        // Same-origin wake-up only. VK never gets a reference to the editor.
+        const channel = new BroadcastChannel(callback.channel);
+        channel.postMessage(callback.result);
+        channel.close();
+        window.close();
+        return;
+    }
+
+    const options = () => ({
+        credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error',
+        signal: AbortSignal.timeout(20000),
+    });
+    const cancelled = 'Вход отменён. Можно попробовать ещё раз.';
+    const failed = 'Не удалось подтвердить подключение VK. Попробуйте ещё раз.';
+
+    function waitForReturn(popup, name, block, url) {
+        const channel = new BroadcastChannel(name);
+        return new Promise(resolve => {
+            const finish = outcome => {
+                clearInterval(timer);
+                channel.close();
+                resolve(outcome);
+            };
+            channel.onmessage = event => finish(event.data);
+            const deadline = Date.now() + 600000;
+            let closedSince;
+            const timer = setInterval(() => {
+                if (!block.isConnected || Date.now() >= deadline) return finish('error');
+                // Allow the queued callback message to arrive after window.close().
+                if (popup.closed && document.hasFocus()) {
+                    closedSince ??= Date.now();
+                    if (Date.now() - closedSince > 800) finish('cancel');
+                }
+            }, 300);
+            popup.location.replace(url);
+        });
+    }
+
+    async function verify(block) {
+        const id = block.dataset.sourceConnection;
+        const response = await fetch('/web/sources/' + id + '/dialog', options());
+        if (!response.ok) throw new Error();
+        const fragment = new DOMParser().parseFromString(await response.text(), 'text/html');
+        const updated = fragment.querySelector('[data-source-connection]');
+        if (!block.isConnected || updated?.dataset.sourceConnection !== id ||
+            !updated.dataset.vkOwner || updated.dataset.vkOwner !== block.dataset.vkOwner ||
+            updated.dataset.connectionState !== 'connected') throw new Error();
+
+        // Leave the mounted form, dirty snapshot, wizard and catalog filters untouched.
+        const note = block.closest('#source-detail-body').querySelector('.source-note');
+        const newNote = fragment.querySelector('.source-note');
+        if (newNote) note?.replaceWith(newNote);
+        else note?.remove();
+        block.replaceWith(updated);
+        const result = updated.querySelector('[data-vk-result]');
+        result.hidden = false;
+        result.textContent = 'Подключение VK подтверждено.';
+        result.focus({preventScroll: true});
+        const row = document.querySelector(`[data-source-row] [data-source-dialog-url="/web/sources/${id}/dialog"]`);
+        row?.closest('tr')?.querySelector('[data-source-connect="vk"]')
+            ?.replaceWith(updated.querySelector('.source-line > span').cloneNode(true));
+    }
+
+    document.addEventListener('click', async event => {
+        const link = event.target.closest('[data-vk-reconnect]');
+        if (!link) return;
+        event.preventDefault();
+        if (link.getAttribute('aria-disabled') === 'true') return;
+        const block = link.closest('[data-source-connection]');
+        const result = block.querySelector('[data-vk-result]');
+        result.hidden = false;
+        const popup = window.open('about:blank', '_blank');
+        if (!popup) {
+            result.textContent = 'Разрешите всплывающие окна и повторите вход в VK.';
+            return;
+        }
+        popup.opener = null;
+        link.setAttribute('aria-disabled', 'true');
+        result.textContent = 'Ожидаем входа в VK в новом окне…';
+        try {
+            const response = await fetch(link.href, {...options(), headers: {'X-Source-Reconnect': '1'}});
+            const launch = await response.json();
+            if (!response.ok || !launch.channel || !launch.authorize_url) {
+                popup.close();
+                result.textContent = launch.error === 'plan_denied' ? 'Подключение VK недоступно на вашем тарифе.'
+                    : launch.error === 'source_unavailable' ? 'Проверьте владельца токена и доступ к источнику.'
+                    : 'Не удалось начать вход в VK. Повторите позже.';
+                return;
+            }
+            if (popup.closed) {
+                result.textContent = cancelled;
+                return;
+            }
+            const outcome = await waitForReturn(popup, launch.channel, block, launch.authorize_url);
+            if (outcome !== 'check') {
+                result.textContent = outcome === 'cancel' ? cancelled : failed;
+                return;
+            }
+            result.textContent = 'Проверяем подключение VK…';
+            await verify(block);
+        } catch {
+            popup.close();
+            result.textContent = failed;
+        } finally {
+            link.removeAttribute('aria-disabled');
+        }
+    });
+})();

@@ -231,6 +231,8 @@ const report = { cases: [], interactions: [], failures: [] };
             assert.equal(await settings.count(), 1);
             assert.equal(await invite.count(), manager ? 1 : 0);
             const row = await actions.boundingBox();
+            assert.equal(await scope.locator(".shell-workspaces").isVisible(), false);
+            await scope.locator(".shell-workspace-switcher > summary").click();
             const switcher = await scope.locator(".shell-workspaces").boundingBox();
             assert.ok(row.y + row.height <= switcher.y, "utilities precede workspace switcher");
             for (const button of await actions.locator("a,button").all()) {
@@ -295,6 +297,7 @@ const report = { cases: [], interactions: [], failures: [] };
         await f.page.screenshot({
           path: path.join(fixtures, `workspace-menu-${width}.png`),
         });
+        await scope.locator(".shell-workspace-switcher > summary").click();
         await scope
           .getByRole("button", {
             name: "Переключиться в пространство «Команда аналитики»",

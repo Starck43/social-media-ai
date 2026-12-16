@@ -51,6 +51,7 @@ PUBLIC_PATHS = frozenset({"/login", "/register", "/web/login", "/web/register"})
 NO_WORKSPACE_PATHS = frozenset(
     {"/invite", "/workspaces/new", "/logout", "/web/invite", "/web/workspaces/new", "/web/logout"}
 )
+ACCOUNT_SUMMARY_PATHS = frozenset({"/web/settings/account/limits", "/settings/account/limits"})
 PERSONAL_ACCOUNT_PATHS = frozenset(
     {
         "/settings/models/save",
@@ -58,6 +59,7 @@ PERSONAL_ACCOUNT_PATHS = frozenset(
         "/notifications/preferences",
         "/notifications/preferences/reset",
         "/billing/account",
+        *ACCOUNT_SUMMARY_PATHS,
         "/billing/account/daily-limit",
     }
 )
@@ -89,7 +91,12 @@ class TenantUIMiddleware:
         request = Request(scope)
         user = await self._resolve_user(request)
         personal_connector = _is_personal_connector_path(path, request.method)
-        memberships = await TenantUserManager().web_memberships(user.id) if user and not personal_connector else []
+        personal_summary = request.method == "GET" and path in ACCOUNT_SUMMARY_PATHS
+        memberships = (
+            await TenantUserManager().web_memberships(user.id)
+            if user and not (personal_connector or personal_summary)
+            else []
+        )
 
         request.state.web_user = user
         request.state.memberships = memberships

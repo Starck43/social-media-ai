@@ -8,21 +8,38 @@
         <button type="button" class="shell-account-trigger" data-popover-trigger aria-expanded="false" aria-controls="account-{{ menu_id }}" aria-label="Меню пользователя: {{ user.username }}">
             <span class="shell-avatar" aria-hidden="true">{{ (user.username or '?')[:2]|upper }}</span>
             <span class="shell-nav-label">{{ user.username }}</span>
+            {{ icon('chevron-down', 'shell-account-arrow') }}
         </button>
         <div id="account-{{ menu_id }}" class="shell-popover-panel shell-account-panel" hidden>
+            {% set account_url = '/web/settings?tab=account' if tenant else '/settings?tab=account' %}
+            <section class="shell-menu-group" aria-label="Аккаунт">
+                <a href="{{ account_url }}">{{ icon('user') }}<span>Мой аккаунт</span>
+                    {% if user.role is defined and user.role %}<span class="shell-menu-hint shell-account-role" title="Роль аккаунта">{{ user.role.label }}</span>{% endif %}
+                </a>
+                <a href="{{ account_url }}#account-tariff" class="shell-account-tariff">
+                    {{ icon('chart') }}
+                    <span>Тариф и лимиты
+                        {% set enabled = account_limits_enabled|default(false) %}
+                        <span class="shell-menu-hint" {% if enabled and not account_summary|default('') %}data-account-summary{% endif %} aria-live="polite">
+                            {{ account_summary|default('Личные лимиты' if enabled else 'Личные лимиты не подключены') }}
+                        </span>
+                    </span>
+                    {{ icon('arrow-right') }}
+                </a>
+                <a href="/web/settings/telegram-accounts">{{ icon('send') }}<span>Telegram-авторизации</span></a>
+            </section>
             {% if tenant %}
             <section class="shell-menu-group" aria-labelledby="workspace-tools-{{ menu_id }}">
-                <h2 id="workspace-tools-{{ menu_id }}" class="shell-menu-heading">В текущем пространстве</h2>
+                <h2 id="workspace-tools-{{ menu_id }}" class="shell-menu-heading">{{ tenant.name }}</h2>
                 <div class="shell-workspace-actions">
                     <a href="/web/settings">{{ icon('settings') }}<span>Настройки</span></a>
-                    <a href="/web/settings/telegram-accounts/workspace">{{ icon('settings') }}<span>Telegram в пространстве</span></a>
-                    {% if perms and perms.can_manage_workspace(tenant.id) %}<button type="button" data-invite-open aria-haspopup="dialog" aria-controls="invite-dialog">{{ icon('mentions') }}<span>Пригласить участника</span></button>{% endif %}
+                    {% if perms and perms.can_manage_workspace(tenant.id) %}<button type="button" data-invite-open aria-haspopup="dialog" aria-controls="invite-dialog" aria-label="Пригласить участника">{{ icon('mentions') }}<span>Пригласить</span></button>{% endif %}
                 </div>
+                <a href="/web/settings/telegram-accounts/workspace">{{ icon('users') }}<span>Telegram в пространстве</span></a>
             </section>
             {% endif %}
-            <section class="shell-menu-group" aria-labelledby="workspaces-{{ menu_id }}">
-                <h2 id="workspaces-{{ menu_id }}" class="shell-menu-heading">Пространства</h2>
-                <p class="shell-menu-hint">Свои пространства и пространства других владельцев. Данные и права меняются при переключении.</p>
+            <details class="shell-workspace-switcher" aria-labelledby="workspaces-{{ menu_id }}">
+                <summary id="workspaces-{{ menu_id }}">{{ icon('layers') }}<span>Пространства</span>{{ icon('chevron-down') }}</summary>
                 <ul class="shell-workspaces">
                     {% for w in workspaces %}
                     <li>
@@ -42,17 +59,13 @@
                     <li class="shell-workspace-current"><span class="shell-menu-label">{{ tenant.name if tenant else 'Нет пространства' }}</span>{% if tenant and perms %}<span class="shell-menu-hint">Активное · {{ 'Своё пространство' if perms and perms.is_owner else 'Доступ предоставлен' }} · {{ 'Владелец' if perms.is_owner else (member_level.label if member_level else (perms.workspace_role or 'Роль не назначена')) }}</span>{% endif %}</li>
                     {% endfor %}
                 </ul>
-                <form method="post" action="/workspaces/new"><input type="hidden" name="_csrf" value="{{ csrf }}"><button>{{ icon('layers') }} Создать пространство</button></form>
-                {% if not tenant %}<a href="/web/invite">Присоединиться по коду</a>{% endif %}
-            </section>
-            <section class="shell-menu-group" aria-labelledby="account-tools-{{ menu_id }}">
-                <h2 id="account-tools-{{ menu_id }}" class="shell-menu-heading">Аккаунт</h2>
-                <p class="shell-menu-hint">Платформенная роль: {{ user.role.label if (user.role is defined and user.role) else 'Роль не назначена' }}. Права в пространстве указаны отдельно.</p>
-                <a href="/web/settings?tab=account">{{ icon('settings') }}<span>Мой аккаунт</span></a>
-                <a href="/web/settings/telegram-accounts">{{ icon('settings') }}<span>Telegram-авторизации</span></a>
-                {% if user and user.has_admin_access() %}<a href="/admin/" target="_blank" rel="noopener">{{ icon('monitor') }}<span><span class="shell-menu-label">Администрирование ↗</span><span class="shell-menu-hint">Модели и действия — по правам аккаунта</span></span></a>{% endif %}
-                <form method="post" action="/web/logout"><input type="hidden" name="_csrf" value="{{ csrf }}"><button>Выйти из аккаунта</button></form>
-            </section>
+                <form method="post" action="/workspaces/new"><input type="hidden" name="_csrf" value="{{ csrf }}"><button>{{ icon('plus') }} Создать пространство</button></form>
+                {% if not tenant %}<a href="/web/invite">{{ icon('chain') }}Присоединиться по коду</a>{% endif %}
+            </details>
+            <div class="shell-menu-group">
+                {% if user and user.has_admin_access() %}<a href="/admin/" target="_blank" rel="noopener">{{ icon('monitor') }}<span>Администрирование ↗</span></a>{% endif %}
+                <form method="post" action="/web/logout"><input type="hidden" name="_csrf" value="{{ csrf }}"><button>{{ icon('arrow-left') }}Выйти из аккаунта</button></form>
+            </div>
         </div>
     </div>
     {% if menu_id == 'desktop' %}<button type="button" class="shell-icon-button shell-collapse" data-sidebar-collapse aria-label="Свернуть навигацию" aria-expanded="true" aria-controls="nav-desktop" title="Свернуть / развернуть навигацию">{{ icon('panel-left') }}</button>{% endif %}

@@ -140,6 +140,7 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 96. [P22-T96 — Source isolation and independent lifetime](../audit/p22/p22-t96.md). **DONE** (2026-12-16 MSK; Variant A only, effective on verified #669 landing). Accepted C9 rehearsal `241118f4`; archived exact C6/C8/C9 evidence, no private activation or migration integration.
 97. [P22-T97 — Independent maintenance identity and bounded dispatch](../audit/p22/p22-t97.md). **DONE** (2026-12-16 MSK, accepted `cfefb2dc`, merged `b260b945`). Numbered 0177–0178, bounded maintenance checks and claim-bound payer consent; no production rollout.
 98. [P22-T98](../tasks/p22-t98.md) — Subscription schedules and signed morning briefs.
+    - [P22-T98-F7](../tasks/p22-t98-f7.md) — Native manual digest delivery and retained receipt boundaries after T98.
 99. [P22-T99](../tasks/p22-t99.md) — Native effects after T98.
 100. [P22-T100](../tasks/p22-t100.md) — Canonical commands and Web parity.
 101. [P22-T101](../tasks/p22-t101.md) — Remove superseded storage after comparison and cutover.
@@ -159,4 +160,3 @@ Open cards describe the remaining implementation and checks. Accepted entries li
 115. [P22-T115](../audit/p22/p22-t115.md) — DONE 2026-12-16. Source sidebar task links and readiness at `24c91a49`, integrated `5e533b02`.
 116. [P22-T116](../audit/p22/p22-t116.md) — DONE 2026-12-16. Chat status and uniform icon actions at `fb5f5150`.
 117. [P22-T117](../audit/p22/p22-t117.md) — DONE 2026-12-16. Personal notifications, category preferences and scoped acknowledgement at `e6c8b6b6`, integrated `fe4c5adb`.
-118. [P22-T118](../tasks/p22-t118.md) — Native manual digest delivery and retained receipt boundaries after T98.

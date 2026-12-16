@@ -224,7 +224,7 @@ async def configure_schedule(
 
     from app.core.database import async_session_maker
     from app.core.tenant_context import current_tenant_id
-    from app.models import AgentTask
+    from app.models import AgentTask, MorningBriefSettings
     from app.models.managers.agent_task_manager import AgentTaskManager
     from app.models.managers.job_manager import JobManager
 
@@ -248,6 +248,11 @@ async def configure_schedule(
     async with async_session_maker() as session:
         try:
             await JobManager.lock_source_admission(session, tenant_id)
+            if (
+                await session.scalar(select(MorningBriefSettings.id).filter_by(tenant_id=tenant_id, user_id=user_id))
+                is not None
+            ):
+                raise ValueError("brief_schedule_native_owner_present")
             named = await session.scalar(
                 select(AgentTask).where(AgentTask.tenant_id == tenant_id, AgentTask.name == task_name).with_for_update()
             )

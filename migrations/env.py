@@ -127,6 +127,9 @@ def on_version_apply(
         # Queue indexes do not change model permissions.
         "0177",
         "0178",
+        # Private digest and brief cursors do not own resource or permission rows.
+        "p22t98_native_digest",
+        "p22t98_brief_settings",
     }:
         return
     from scripts.migrations.register_model_types import register_model_types

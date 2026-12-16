@@ -11,6 +11,7 @@ from sqlalchemy import delete, select, text
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.core.tenant_context import tenant_scope
+from app.jobs.claim_outcomes import JobClaim
 from app.jobs.handlers import HANDLERS
 from app.jobs.progress import ProgressSession, bind, unbind
 from app.models import (
@@ -251,12 +252,12 @@ async def test_real_native_final_handler_holds_after_authority_is_disabled(lane,
     sid = await _enroll(case, alias)
     with tenant_scope(case.tenant):
         job_id = await protected.tick_settings(case.tenant, sid, DUE, now=LATE)
-        claim = await JobManager.claim_job(job_id, now=LATE)
-        assert claim is not None
-        cookie = bind(ProgressSession(claim))
+        acquired = await JobManager.claim_job(job_id, now=LATE)
+        assert acquired is not None
+        cookie = bind(ProgressSession(JobClaim.capture(acquired)))
         try:
             monkeypatch.setattr(settings, "BRIEF_PROTECTED_HANDOFF_ENABLED", False)
-            with pytest.raises(protected.ProtectedBriefHeld):
+            with pytest.raises(protected.ProtectedBriefHeld, match=protected.HOLD):
                 await HANDLERS[JOB_TYPE]({})
         finally:
             unbind(cookie)

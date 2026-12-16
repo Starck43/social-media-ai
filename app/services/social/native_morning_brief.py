@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 
 from app.core.access_catalog import workspace_grants
 from app.core.config import settings
@@ -149,6 +150,70 @@ async def _require_no_legacy(db, tenant_id, user_id, *, inspect_history=False):
         _require(old is None, "native_brief_legacy_history_unresolved")
 
 
+async def _stop_protected_settings(db, schedule, expected_revision):
+    """Revoke an existing native writer without needing authority to deliver."""
+    tenant_id = _tenant()
+    actor = get_current_user()
+    _require(
+        schedule.tenant_id == tenant_id
+        and schedule.channel == "inbox"
+        and schedule.notify_confirmed is False
+        and actor is not None
+        and actor.is_active
+        and actor.id == schedule.user_id,
+        "native_brief_recipient_unavailable",
+    )
+    require = protected_brief_handoff.require
+    try:
+        connection = await db.connection()
+        require(await connection.get_isolation_level() == "READ COMMITTED")
+        # Same workspace row lock as admissions; no plan/payer prerequisite
+        # for this negative-only action. All later account locks are NOWAIT
+        # so an account-plan writer holding User before Tenant can finish.
+        locked = await db.scalar(
+            select(Tenant.id).filter_by(id=tenant_id, is_active=True).with_for_update(key_share=True, nowait=True)
+        )
+        require(locked == tenant_id)
+        recipient = await db.scalar(
+            select(User).filter_by(id=schedule.user_id, is_active=True).with_for_update(read=True, nowait=True)
+        )
+        _, _, role, _ = await _recipient(db, schedule, recipient, nowait=True)
+        require(str(role.codename) == "owner")
+        selected = await brief_writer.get_writer(db, tenant_id, schedule.user_id, nowait=True)
+        require(
+            selected is not None
+            and protected_brief_handoff.bound(selected.definition_hash)
+            and selected.writer == "native"
+            and selected.generation == 1
+        )
+        row = await db.scalar(
+            select(MorningBriefSettings)
+            .filter_by(id=selected.settings_id, tenant_id=tenant_id, user_id=schedule.user_id)
+            .with_for_update(nowait=True)
+        )
+        _require(
+            row is not None and row.revision == selected.settings_revision == expected_revision,
+            "native_brief_revision_changed",
+        )
+        _require(
+            row.enabled
+            and row.inbox_consent
+            and (row.local_time, row.timezone_name, row.days)
+            == (schedule.local_time, schedule.timezone, schedule.days),
+            "brief_writer_configuration_held",
+        )
+        brief_writer._hold_native(selected)
+        row.enabled = row.inbox_consent = False
+        row.next_due_at = None
+        row.revision += 1
+        await db.flush()
+        return row
+    except DBAPIError as error:
+        if not protected_brief_handoff.busy(error):
+            raise
+        raise protected_brief_handoff.ProtectedBriefHeld(protected_brief_handoff.HOLD) from None
+
+
 async def save_settings(
     *,
     user_id: int,
@@ -184,6 +249,8 @@ async def save_settings(
     _require(actor is not None and actor.is_active and actor.id == user_id, "native_brief_recipient_unavailable")
     async with async_session_maker() as db, db.begin():
         protected = await brief_writer.protected_for_recipient(db, tenant_id, user_id)
+        if protected and not enabled:
+            return await _stop_protected_settings(db, schedule, expected_revision)
         recipient = await _admission_fence(db, tenant_id, user_id, protected=protected)
         await _recipient(db, schedule, recipient, nowait=protected)
         row = await db.scalar(

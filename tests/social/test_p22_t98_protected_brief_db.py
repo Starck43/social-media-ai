@@ -1,6 +1,7 @@
 """Protected Inbox custody on a disposable normal-shaped schema, not t12_drill."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -22,6 +23,7 @@ from app.models import (
     Notification,
     NotificationDelivery,
     NotificationReceipt,
+    TenantUser,
     User,
 )
 from app.models.billing.billing import PersonalBillingAccount
@@ -30,13 +32,13 @@ from app.models.notifications.morning_brief import MorningBriefWriter
 from app.services.notifications.messenger import messenger_service
 from app.services.social import protected_brief_handoff as protected
 from app.services.social.native_brief_intent import NATIVE_EVENT
-from app.services.social.native_morning_brief import JOB_TYPE, admit_due
+from app.services.social.native_morning_brief import JOB_TYPE, admit_due, save_settings
 from app.tasks.runner import tick_tenant
 from tests.shared.fixtures.personal_workspace import personal_world as personal_world
 from tests.shared.payer_cleanup import purge_task_payer_consents
 from tests.social.test_p20_t02_schedule_db import brief_world as brief_world
 from tests.social.test_p20_t02_schedule_db import owner_scope
-from tests.social.test_p22_t98_brief_custody_db import BEFORE, DUE, LATE, NEXT, _execute
+from tests.social.test_p22_t98_brief_custody_db import BEFORE, DEFINITION, DUE, LATE, NEXT, _execute
 from tests.social.test_p22_t98_brief_writer_db import _configure, _legacy_tick, _opened
 from tests.support.schema_guard import require_isolated_schema
 
@@ -177,6 +179,12 @@ async def test_exact_two_v2_receipts_and_first_restored_v1_preserve_original_ali
             (restored, ("social_morning_brief", alias.id), THIRD),
         ):
             await _opened(case.tenant, case.user, eid, expected_origin=origin, due=due)
+        # The canonical legacy pause still works after restoration. It
+        # does not use native settings revocation or remove the tombstone.
+        paused = await AgentTask.objects.update_by_id(alias.id, is_active=False)
+        assert paused is not None and not paused.is_active
+    with tenant_scope(case.tenant):
+        assert (await tick_tenant(case.tenant, now=LATE + 4 * DAY, tz="Europe/Kirov"))["enqueued"] == 0
 
 
 async def test_other_owner_scope_cannot_confirm_and_a_review_is_one_use(lane):
@@ -209,13 +217,13 @@ async def test_confirmation_rejects_exact_payer_settings_drift_before_transfer(l
         assert (await db.get(AgentTask, alias.id)).next_run_at == DUE
 
 
-@pytest.mark.parametrize("reason", ["revoked", "row_busy"])
-async def test_held_restored_owner_does_not_block_unrelated_due_schedule(lane, reason):
+@pytest.mark.parametrize("reason", ["revoked", "row_busy", "receipt_busy"])
+async def test_held_restored_owner_does_not_block_unrelated_due_schedule(lane, reason, monkeypatch):
     case = lane
     alias, _ = await _alias(case)
     sid = await _enroll(case, alias)
     await _native(case, sid, 0)
-    await _native(case, sid, 1)
+    _, receipt_id = await _native(case, sid, 1)
     await _reverse(case)
     clock = LATE + 2 * DAY
     async with async_session_maker() as db, db.begin():
@@ -236,6 +244,17 @@ async def test_held_restored_owner_does_not_block_unrelated_due_schedule(lane, r
         async with async_session_maker() as blocker, blocker.begin():
             if reason == "row_busy":
                 assert await blocker.scalar(select(User.id).filter_by(id=case.user).with_for_update()) == case.user
+            if reason == "receipt_busy":
+
+                @asynccontextmanager
+                async def keep_receipt_update_open():
+                    yield blocker
+
+                # Keep the actual recipient's authorized mark-read UPDATE
+                # open while a separate scheduler transaction hits the row.
+                with monkeypatch.context() as scoped, owner_scope(case.world):
+                    scoped.setattr(NotificationReceipt.objects, "_get_owned_session", keep_receipt_update_open)
+                    assert await NotificationReceipt.objects.mark_read(case.user, [receipt_id]) == 1
             stats = await asyncio.wait_for(tick_tenant(case.tenant, now=clock, tz="Europe/Kirov"), timeout=10)
         assert stats == {"due": 2, "enqueued": 1, "failed": 0}
     async with async_session_maker() as db:
@@ -264,6 +283,82 @@ async def test_real_native_final_handler_holds_after_authority_is_disabled(lane,
     async with async_session_maker() as db:
         slot = await db.scalar(select(MorningBriefOccurrence).filter_by(tenant_id=case.tenant, job_id=job_id))
         assert slot.notification_id is None
+        assert (
+            await db.scalar(select(Notification.id).filter_by(tenant_id=case.tenant, related_entity_type=NATIVE_EVENT))
+            is None
+        )
+
+
+@pytest.mark.parametrize("control", ["flag_off", "payer_drift"])
+async def test_owner_can_stop_protected_native_delivery_without_delivery_authority(lane, control, monkeypatch):
+    case = lane
+    alias, _ = await _alias(case)
+    sid = await _enroll(case, alias)
+    with tenant_scope(case.tenant):
+        job_id = await protected.tick_settings(case.tenant, sid, DUE, now=LATE)
+        acquired = await JobManager.claim_job(job_id, now=LATE)
+        assert acquired is not None
+
+    if control == "flag_off":
+        monkeypatch.setattr(settings, "BRIEF_PROTECTED_HANDOFF_ENABLED", False)
+    else:
+        async with async_session_maker() as db, db.begin():
+            account = await db.get(PersonalBillingAccount, case.accounts[0])
+            account.is_active = False
+        monkeypatch.setattr(settings, "USER_SERVICE_PLANS_ENABLED", True)
+
+    async def stop(*, expected_revision=1):
+        return await save_settings(
+            user_id=case.user, expected_revision=expected_revision, enabled=False, inbox_consent=False, **DEFINITION
+        )
+
+    with owner_scope(case.world, user_index=1), pytest.raises(PermissionError, match="recipient_unavailable"):
+        await stop()
+    with owner_scope(case.world), pytest.raises(PermissionError, match="revision_changed"):
+        await stop(expected_revision=0)
+
+    # The supplied actor scope does not replace current web grants.
+    async with async_session_maker() as db, db.begin():
+        membership = await db.get(TenantUser, case.world.memberships[0].id)
+        membership.role_id = case.world.roles["viewer"].id
+    with owner_scope(case.world), pytest.raises(PermissionError):
+        await stop()
+    async with async_session_maker() as db, db.begin():
+        membership = await db.get(TenantUser, case.world.memberships[0].id)
+        membership.role_id = case.world.roles["owner"].id
+
+    with owner_scope(case.world):
+        row = await stop()
+        assert (row.id, row.enabled, row.inbox_consent, row.revision, row.next_due_at) == (sid, False, False, 2, None)
+    monkeypatch.setattr(settings, "BRIEF_PROTECTED_HANDOFF_ENABLED", True)
+    monkeypatch.setattr(settings, "USER_SERVICE_PLANS_ENABLED", False)
+    if control == "payer_drift":
+        async with async_session_maker() as db, db.begin():
+            (await db.get(PersonalBillingAccount, case.accounts[0])).is_active = True
+
+    with owner_scope(case.world), pytest.raises(PermissionError, match="brief_writer_configuration_held"):
+        await save_settings(
+            user_id=case.user, expected_revision=2, enabled=True, inbox_consent=True, now=NEXT, **DEFINITION
+        )
+    with tenant_scope(case.tenant):
+        assert await protected.tick_settings(case.tenant, sid, NEXT, now=LATE + DAY) is None
+        cookie = bind(ProgressSession(JobClaim.capture(acquired)))
+        try:
+            assert await HANDLERS[JOB_TYPE]({}) == {"status": "skipped", "reason": "native_brief_revision_changed"}
+        finally:
+            unbind(cookie)
+    async with async_session_maker() as db:
+        selected = await db.get(MorningBriefWriter, (case.tenant, case.user))
+        slot = await db.scalar(select(MorningBriefOccurrence).filter_by(tenant_id=case.tenant, job_id=job_id))
+        assert (selected.writer, selected.generation, selected.claim_job_id, selected.claim_generation) == (
+            "hold",
+            2,
+            None,
+            None,
+        )
+        assert selected.next_due_at is None and slot.notification_id is None
+        assert not (await db.get(AgentTask, alias.id)).is_active
+        assert list(await db.scalars(select(Job.id).filter_by(tenant_id=case.tenant))) == [job_id]
         assert (
             await db.scalar(select(Notification.id).filter_by(tenant_id=case.tenant, related_entity_type=NATIVE_EVENT))
             is None

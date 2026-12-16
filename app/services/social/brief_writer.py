@@ -73,7 +73,7 @@ def _signed(task):
         raise PermissionError("brief_writer_alias_unproven") from None
 
 
-async def get_writer(db, tenant_id, user_id, *, alias_id=None, settings_id=None):
+async def get_writer(db, tenant_id, user_id, *, alias_id=None, settings_id=None, nowait=False):
     """Call only with the established workspace admission lock held."""
     keys = [MorningBriefWriter.user_id == user_id]
     if alias_id is not None:
@@ -82,7 +82,11 @@ async def get_writer(db, tenant_id, user_id, *, alias_id=None, settings_id=None)
         keys.append(MorningBriefWriter.settings_id == settings_id)
     matches = list(
         await db.scalars(
-            select(MorningBriefWriter).filter_by(tenant_id=tenant_id).where(or_(*keys)).limit(2).with_for_update()
+            select(MorningBriefWriter)
+            .filter_by(tenant_id=tenant_id)
+            .where(or_(*keys))
+            .limit(2)
+            .with_for_update(nowait=nowait)
         )
     )
     _require(len(matches) <= 1 and (not matches or matches[0].user_id == user_id), "brief_writer_identity_changed")
@@ -211,7 +215,7 @@ async def legacy_admission(db, task, *, scheduled_for, next_due, scheduled):
                     await _restored_boundary(db, task, row, schedule, selected)
                 else:
                     previous = await _job(db, selected.tenant_id, selected.claim_job_id, nowait=True)
-                    event_id = await _old_receipt(db, task, schedule, previous, scheduled_for)
+                    event_id = await _old_receipt(db, task, schedule, previous, scheduled_for, nowait=True)
                     await _no_external(db, selected.tenant_id, selected.user_id, [event_id], protected=True)
         except PermissionError:
             raise protected.ProtectedBriefHeld(protected.HOLD) from None
@@ -342,12 +346,16 @@ async def configuration(db, tenant_id, user_id, *, revoke_native=False, requeste
         == (signed.local_time, signed.timezone, signed.days),
         "brief_writer_configuration_held",
     )
+    _hold_native(selected)
+
+
+def _hold_native(selected):
     selected.writer = "hold"
     selected.generation += 1
     selected.next_due_at = selected.claim_job_id = selected.claim_generation = None
 
 
-async def _receipt(db, schedule, job, origin, due):
+async def _receipt(db, schedule, job, origin, due, *, nowait=False):
     _require(
         job is not None
         and job.status == "done"
@@ -369,11 +377,14 @@ async def _receipt(db, schedule, job, origin, due):
             related_entity_id=origin[1],
             notification_type=NotificationType.SYSTEM_UPDATE,
         )
-        .with_for_update(read=True)
+        .with_for_update(read=True, nowait=nowait)
     )
     rows = list(
         await db.scalars(
-            select(NotificationReceipt).filter_by(notification_id=notification_id).limit(2).with_for_update(read=True)
+            select(NotificationReceipt)
+            .filter_by(notification_id=notification_id)
+            .limit(2)
+            .with_for_update(read=True, nowait=nowait)
         )
     )
     start, end = local_window(due, schedule.timezone, schedule.days)
@@ -392,7 +403,7 @@ async def _receipt(db, schedule, job, origin, due):
     return event
 
 
-async def _old_receipt(db, task, schedule, job, through):
+async def _old_receipt(db, task, schedule, job, through, *, nowait=False):
     signed_config = task.payload["signed_config"]
     _require(isinstance(job.payload, dict), "brief_writer_old_authority_unproven")
     try:
@@ -431,7 +442,7 @@ async def _old_receipt(db, task, schedule, job, through):
             .limit(2)
         )
     )
-    event = await _receipt(db, schedule, job, (_LEGACY_EVENT, task.id), due)
+    event = await _receipt(db, schedule, job, (_LEGACY_EVENT, task.id), due, nowait=nowait)
     _require(
         len(audits) == 1
         and legacy.report_window_from_message(event, task=task, user_id=schedule.user_id)
@@ -487,7 +498,7 @@ async def _native_history(db, selected, row, schedule, slots, *, publishing=None
             _require(slot.due_at <= publishing.run_at < due, "brief_writer_native_history_unproven")
             continue
         job = await _job(db, row.tenant_id, slot.job_id, nowait=is_protected)
-        events.append(await _new_receipt(db, row, schedule, slot, job, due))
+        events.append(await _new_receipt(db, row, schedule, slot, job, due, nowait=is_protected))
     if not restored:
         _require(due == selected.next_due_at, "brief_writer_native_history_unproven")
     await _no_external(db, row.tenant_id, row.user_id, events, protected=is_protected)
@@ -504,11 +515,11 @@ async def _verify_native_history(db, task, selected, row, schedule, slots, *, pu
     if selected.legacy_predecessor_job_id is not None:
         previous = await _job(db, selected.tenant_id, selected.legacy_predecessor_job_id, nowait=True)
         legacy_ids.append(previous.id)
-        events.append(await _old_receipt(db, task, schedule, previous, selected.original_due_at))
+        events.append(await _old_receipt(db, task, schedule, previous, selected.original_due_at, nowait=True))
     await _protected_history(db, task, schedule, legacy_ids, events)
 
 
-async def _new_receipt(db, row, schedule, slot, job, observed_due):
+async def _new_receipt(db, row, schedule, slot, job, observed_due, *, nowait=False):
     _require(
         job is not None
         and job.job_type == _NATIVE_JOB
@@ -518,7 +529,7 @@ async def _new_receipt(db, row, schedule, slot, job, observed_due):
         and _next(schedule, slot.due_at) == _next(schedule, job.run_at) == observed_due,
         "brief_writer_native_history_unproven",
     )
-    event = await _receipt(db, schedule, job, (NATIVE_EVENT, slot.id), slot.due_at)
+    event = await _receipt(db, schedule, job, (NATIVE_EVENT, slot.id), slot.due_at, nowait=nowait)
     signed = verify_intent(slot.intent_token, tenant_id=row.tenant_id, user_id=row.user_id)
     _require(
         event.id == slot.notification_id
@@ -604,7 +615,10 @@ async def _enrollment_alias(db, tenant, user_id, expected_due, *, protected=Fals
     )
     predecessors = list(
         await db.scalars(
-            select(Job).filter_by(tenant_id=tenant, agent_task_id=task.id).limit(2).with_for_update(read=True)
+            select(Job)
+            .filter_by(tenant_id=tenant, agent_task_id=task.id)
+            .limit(2)
+            .with_for_update(read=True, nowait=protected)
         )
     )
     _require(len(predecessors) <= 1, "brief_writer_old_authority_unproven")
@@ -706,7 +720,7 @@ async def _switch_history(
     )
     events = list(native_events)
     if previous is not None:
-        events.append(await _old_receipt(db, task, schedule, previous, original_due))
+        events.append(await _old_receipt(db, task, schedule, previous, original_due, nowait=protected))
     legacy_jobs = [previous.id] if previous is not None else []
     if protected:
         await _protected_history(db, task, schedule, legacy_jobs, events)
@@ -729,7 +743,7 @@ async def _restored_boundary(db, task, row, schedule, selected, *, publishing=No
     if selected.legacy_predecessor_job_id is not None:
         previous = await _job(db, selected.tenant_id, selected.legacy_predecessor_job_id, nowait=True)
         jobs.append(previous.id)
-        events.append(await _old_receipt(db, task, schedule, previous, selected.original_due_at))
+        events.append(await _old_receipt(db, task, schedule, previous, selected.original_due_at, nowait=True))
     await _protected_history(db, task, schedule, jobs, events)
 
 

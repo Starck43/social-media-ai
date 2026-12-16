@@ -264,19 +264,28 @@ async def test_preview_and_send_are_task_scoped_and_queue_is_coalesced(workspace
         assert run.llm_cost == 0.0125 and run.delivery_state == first_result
         assert len(list(await session.scalars(select(DigestRun).filter_by(tenant_id=workspace.tenants[0].id)))) == 1
     page = BeautifulSoup((await client.get("/web/digests")).text, "html.parser")
-    assert "Доставлено" in page.select_one(f"#subscription-{own.sid} [data-digest-outcome]").get_text()
+    # The persisted legacy delivery succeeded, but the batch is not historical
+    # actor proof. The new read model must not disclose its outcome or timing.
+    assert "Нет подтверждённых данных" in page.select_one(f"#subscription-{own.sid} [data-digest-outcome]").get_text()
     assert "Нет подтверждённых данных" in page.select_one(f"#subscription-{other.sid} [data-digest-outcome]").get_text()
 
 
-async def test_native_dormant_subscription_status_does_not_admit_work(workspace, vk_sources, client):
+async def test_native_dormant_subscription_status_does_not_admit_work(workspace, vk_sources, client, monkeypatch):
     from bs4 import BeautifulSoup
 
+    from app.core.config import settings
+    from app.jobs.dispatcher import _execute_claimed
+    from app.models.managers.job_manager import JobManager
+    from app.services.digest.native_subscriptions import admit_due_subscription
+
     prepared = await prepare(workspace, vk_sources)
+    due = datetime(2026, 12, 14, 6, tzinfo=timezone.utc)
     async with async_session_maker() as session, session.begin():
         sub = await session.get(DigestSubscription, prepared.sid)
         alias = await session.get(AgentTask, sub.schedule_id)
         sub.native_epoch = "disposable-read-status"
-        sub.native_due_at = datetime(2026, 12, 14, 6, tzinfo=timezone.utc)
+        sub.native_due_at = due
+        (await session.get(AIAnalytics, prepared.analysis_id)).created_at = due + timedelta(days=1)
         sub.native_timezone = "Europe/Kirov"
         (await session.get(Tenant, sub.tenant_id)).timezone = "Europe/Kirov"
         alias.is_active = False
@@ -291,6 +300,21 @@ async def test_native_dormant_subscription_status_does_not_admit_work(workspace,
         sub = await session.get(DigestSubscription, prepared.sid)
         assert sub.native_last_job_id is None
         assert not list(await session.scalars(select(Job).filter_by(tenant_id=workspace.tenants[0].id)))
+
+    # Exercise the real native receipt and exact Job proof only after the
+    # read-only GET assertion. The synthetic analysis is after the boundary,
+    # so this is a completed empty occurrence with no model or transport.
+    with monkeypatch.context() as opt_in:
+        opt_in.setattr(settings, "DIGEST_NATIVE_SUBSCRIPTIONS_ENABLED", True)
+        with workspace.scope():
+            job_id = await admit_due_subscription(prepared.sid, due, now=due + timedelta(minutes=3))
+        assert job_id is not None
+        job = await JobManager.claim_job(job_id, now=due + timedelta(minutes=4))
+        assert job is not None
+        executed = await _execute_claimed(job)
+        assert executed["result"]["status"] == "skipped"
+    page = BeautifulSoup((await client.get("/web/digests")).text, "html.parser")
+    assert "Нет новых результатов" in page.select_one(f"#subscription-{prepared.sid} [data-digest-outcome]").get_text()
 
 
 async def test_foreign_workspace_subscription_is_hidden_and_refused(workspace, vk_sources, client):

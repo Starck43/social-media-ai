@@ -3,9 +3,11 @@
 from datetime import datetime
 
 from sqlalchemy import and_, func, select
+from sqlalchemy.orm import load_only
 
 from app.core.config import settings
-from app.models import DigestRun, DigestSubscriptionBatch
+from app.models import DigestRun, DigestSubscriptionBatch, Job
+from app.models.notifications.digest_subscription import DigestSubscriptionOccurrence
 from app.services.digest.subscription_occurrence import DigestOccurrence
 from app.services.digest.subscriptions import JOB_TYPE, PRESETS
 
@@ -61,30 +63,115 @@ async def latest_batches(session, tenant_id, owned_subscription_ids):
         .where(batch.tenant_id == tenant_id, batch.subscription_id.in_(owned_subscription_ids))
         .subquery()
     )
+    occurrence = DigestSubscriptionOccurrence
     rows = await session.execute(
-        select(batch, DigestRun.status)
+        select(batch, occurrence, Job, DigestRun)
+        .options(
+            load_only(
+                Job.id,
+                Job.tenant_id,
+                Job.job_type,
+                Job.agent_task_id,
+                Job.initiated_by_user_id,
+                Job.task_run_id,
+                Job.status,
+                Job.finished_at,
+                Job.result,
+            ),
+            load_only(
+                DigestRun.id,
+                DigestRun.tenant_id,
+                DigestRun.agent_task_id,
+                DigestRun.period,
+                DigestRun.period_start,
+                DigestRun.period_end,
+                DigestRun.status,
+            ),
+        )
         .join(candidates, candidates.c.batch_id == batch.id)
+        .outerjoin(
+            occurrence,
+            and_(
+                occurrence.tenant_id == tenant_id,
+                occurrence.subscription_id == batch.subscription_id,
+                occurrence.batch_id == batch.id,
+            ),
+        )
+        .outerjoin(Job, and_(Job.id == occurrence.job_id, Job.tenant_id == tenant_id))
         .outerjoin(DigestRun, and_(DigestRun.id == batch.run_id, DigestRun.tenant_id == tenant_id))
         .where(batch.tenant_id == tenant_id, candidates.c.ordinal == 1)
     )
-    return {item.subscription_id: (item, run_status) for item, run_status in rows}
+    found = {}
+    for item, admission, job, run in rows:
+        key = item.subscription_id
+        found[key] = None if key in found else (item, admission, job, run)
+    return found
 
 
-def outcome(subscription, latest, visible_ids):
-    if latest is None:
+def outcome(subscription, latest, visible_ids, *, viewer_id):
+    if latest is None or subscription.native_epoch is None or subscription.creator_id != viewer_id:
         return None, None
-    batch, run_status = latest
+    batch, admission, job, run = latest
     if (
-        (batch.tenant_id, batch.subscription_id) != (subscription.tenant_id, subscription.id)
+        admission is None
+        or job is None
+        or (batch.tenant_id, batch.subscription_id) != (subscription.tenant_id, subscription.id)
+        or (
+            admission.tenant_id,
+            admission.subscription_id,
+            admission.batch_id,
+            admission.task_id,
+            admission.creator_id,
+            admission.schedule_id,
+            admission.epoch,
+            admission.period,
+            admission.timezone_name,
+        )
+        != (
+            subscription.tenant_id,
+            subscription.id,
+            batch.id,
+            subscription.task_id,
+            viewer_id,
+            subscription.schedule_id,
+            subscription.native_epoch,
+            subscription.period,
+            subscription.native_timezone,
+        )
+        or (job.id, job.tenant_id, job.job_type) != (admission.job_id, subscription.tenant_id, JOB_TYPE)
+        or job.agent_task_id is not None
+        or job.initiated_by_user_id is not None
+        or job.task_run_id is not None
         or not isinstance(batch.analysis_ids, list)
         or any(type(item) is not int for item in batch.analysis_ids)
         or not set(batch.analysis_ids).issubset(visible_ids)
     ):
         return None, None
-    if batch.status == "sent" and batch.analysis_ids and run_status == "sent" and subscription.last_sent_at:
-        return "sent", subscription.last_sent_at
-    if batch.status == "skipped" and not batch.analysis_ids and batch.run_id is None:
-        return "skipped", batch.created_at
+    try:
+        slot = DigestOccurrence(admission.period, admission.timezone_name, admission.due_at)
+    except ValueError:
+        return None, None
+    if slot.window != (batch.period_start, batch.period_end):
+        return None, None
     if batch.status in {"failed", "pending"}:
         return "verify", batch.created_at
+    if (
+        job.status != "done"
+        or not isinstance(job.result, dict)
+        or (job.result.get("status"), job.result.get("batch_id")) != (batch.status, batch.id)
+        or not isinstance(job.finished_at, datetime)
+        or job.finished_at.utcoffset() is None
+    ):
+        return None, None
+    if batch.status == "skipped" and not batch.analysis_ids and batch.run_id is None:
+        return "skipped", job.finished_at
+    if (
+        batch.status == "sent"
+        and batch.analysis_ids
+        and run is not None
+        and run.agent_task_id is None
+        and (run.id, run.tenant_id, run.period, run.period_start, run.period_end, run.status)
+        == (batch.run_id, subscription.tenant_id, admission.period, *slot.window, "sent")
+    ):
+        return "sent", job.finished_at
     return None, None

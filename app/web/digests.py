@@ -383,14 +383,16 @@ async def _center_data(session, identity):
             available.append({"id": task.id, "title": task_service.project(task).title})
     workspace = await session.get(Tenant, identity[0]) if subscriptions_rows else None
     timezone_name = resolve_tz(workspace) if workspace is not None and workspace.is_active else None
-    owned_ids = {row.id for row in subscriptions_rows if row.creator_id == identity[1]}
+    owned_ids = {row.id for row in subscriptions_rows if row.creator_id == identity[1] and row.native_epoch is not None}
     latest = await delivery_status.latest_batches(session, identity[0], owned_ids)
     for row in subscriptions_rows:
         task = by_task[row.task_id]
         state, next_run, saved_run = delivery_status.timing(
             row, schedules.get(row.schedule_id), owner=row.creator_id == identity[1], timezone_name=timezone_name
         )
-        outcome, outcome_at = delivery_status.outcome(row, latest.get(row.id), visible[row.task_id])
+        outcome, outcome_at = delivery_status.outcome(
+            row, latest.get(row.id), visible[row.task_id], viewer_id=identity[1]
+        )
         result.append(
             {
                 "id": row.id,

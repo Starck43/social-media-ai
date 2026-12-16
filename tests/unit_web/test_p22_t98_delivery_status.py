@@ -2,7 +2,7 @@
 
 __source_only__ = True
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,6 +24,7 @@ def _subscription(**overrides):
         **(
             dict(
                 id=11,
+                creator_id=7,
                 tenant_id=1,
                 task_id=9,
                 schedule_id=90,
@@ -73,25 +74,119 @@ def test_digest_legacy_current_and_dormant_cursor_differ():
     assert timing(row, alias, owner=True, timezone_name="UTC") == ("unavailable", None, None)
 
 
+def _proof(*, batch=None, admission=None, job=None, run=None):
+    period = DUE.date()
+    return (
+        SimpleNamespace(
+            **(
+                dict(
+                    id=17,
+                    tenant_id=1,
+                    subscription_id=11,
+                    analysis_ids=[7],
+                    status="sent",
+                    run_id=3,
+                    created_at=DUE,
+                    period_start=period,
+                    period_end=period,
+                )
+                | (batch or {})
+            )
+        ),
+        SimpleNamespace(
+            **(
+                dict(
+                    tenant_id=1,
+                    subscription_id=11,
+                    batch_id=17,
+                    task_id=9,
+                    creator_id=7,
+                    schedule_id=90,
+                    job_id=23,
+                    epoch="owned-generation",
+                    period="day",
+                    timezone_name="Europe/Kirov",
+                    due_at=DUE,
+                )
+                | (admission or {})
+            )
+        ),
+        SimpleNamespace(
+            **(
+                dict(
+                    id=23,
+                    tenant_id=1,
+                    job_type="digest.subscription",
+                    agent_task_id=None,
+                    initiated_by_user_id=None,
+                    task_run_id=None,
+                    status="done",
+                    result={"status": "sent", "batch_id": 17},
+                    finished_at=DUE + timedelta(minutes=3),
+                )
+                | (job or {})
+            )
+        ),
+        SimpleNamespace(
+            **(
+                dict(
+                    id=3,
+                    tenant_id=1,
+                    agent_task_id=None,
+                    period="day",
+                    period_start=period,
+                    period_end=period,
+                    status="sent",
+                )
+                | (run or {})
+            )
+        ),
+    )
+
+
+def _prepared(**kwargs):
+    return _subscription(**(dict(native_epoch="owned-generation", native_timezone="Europe/Kirov") | kwargs))
+
+
 @pytest.mark.parametrize(
-    ("batch_overrides", "run_status", "visible", "expected"),
+    ("changes", "visible", "expected"),
     [
-        ({}, "sent", {7}, ("sent", DUE)),
-        ({}, None, {7}, (None, None)),
-        ({}, "sent", {8}, (None, None)),
-        ({"tenant_id": 2}, "sent", {7}, (None, None)),
-        ({"status": "failed"}, "failed", {7}, ("verify", DUE)),
-        ({"status": "skipped", "analysis_ids": [], "run_id": None}, None, set(), ("skipped", DUE)),
+        ({}, {7}, ("sent", DUE + timedelta(minutes=3))),
+        ({}, {8}, (None, None)),
+        ({"run": {"status": "failed"}}, {7}, (None, None)),
+        ({"batch": {"tenant_id": 2}}, {7}, (None, None)),
+        ({"admission": {"job_id": 24}}, {7}, (None, None)),
+        ({"admission": {"batch_id": 18}}, {7}, (None, None)),
+        ({"job": {"result": {"status": "sent", "batch_id": 18}}}, {7}, (None, None)),
+        ({"batch": {"status": "failed"}}, {7}, ("verify", DUE)),
     ],
 )
-def test_digest_latest_outcome_respects_analysis_and_receipt_scope(batch_overrides, run_status, visible, expected):
-    batch = SimpleNamespace(
-        **(
-            dict(tenant_id=1, subscription_id=11, analysis_ids=[7], status="sent", run_id=3, created_at=DUE)
-            | batch_overrides
-        )
+def test_digest_latest_outcome_respects_analysis_and_exact_receipt_scope(changes, visible, expected):
+    assert outcome(_prepared(), _proof(**changes), visible, viewer_id=7) == expected
+
+
+def test_reassigned_current_creator_cannot_inherit_previous_actor_outcome():
+    assert outcome(_prepared(creator_id=8), _proof(), {7}, viewer_id=8) == (None, None)
+    assert outcome(_prepared(creator_id=8), _proof(), {7}, viewer_id=7) == (None, None)
+    assert outcome(_prepared(), _proof(admission={"creator_id": 8}), {7}, viewer_id=7) == (None, None)
+
+
+def test_legacy_delivery_and_pruned_native_job_are_unproven():
+    batch, occurrence, job, run = _proof()
+    assert outcome(_subscription(), (batch, None, job, run), {7}, viewer_id=7) == (None, None)
+    assert outcome(_prepared(), (batch, occurrence, None, run), {7}, viewer_id=7) == (None, None)
+    assert outcome(_prepared(), (batch, None, job, run), {7}, viewer_id=7) == (None, None)
+
+
+def test_confirmed_empty_native_occurrence_uses_exact_job_completion():
+    proof = _proof(
+        batch={"status": "skipped", "analysis_ids": [], "run_id": None},
+        job={"result": {"status": "skipped", "batch_id": 17}},
     )
-    assert outcome(_subscription(), (batch, run_status), visible) == expected
+    assert outcome(_prepared(), (*proof[:3], None), set(), viewer_id=7) == (
+        "skipped",
+        DUE + timedelta(minutes=3),
+    )
 
 
 def test_brief_status_uses_current_recipient_and_does_not_invent_schedule(monkeypatch):

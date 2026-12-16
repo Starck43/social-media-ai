@@ -24,7 +24,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
-- [Q-27](docs/tasks/q-27.md) Bounded Yandex Search API for tasks and chat — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P1` · `C3`
+- [Q-27](docs/tasks/q-27.md) Bounded Yandex Search API for tasks and chat — **READY** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P1` · `C3`
 
 
 

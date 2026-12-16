@@ -64,7 +64,7 @@
                     </div>
                 </section>
                 {% if maintenance_controls|default(false) %}{% include 'web/_maintenance_consent.html' %}{% endif %}
-                <section class="mt-6 ui-card" aria-labelledby="account-notifications"><h2 id="account-notifications" class="mb-3 text-sm font-semibold">Показ уведомлений</h2>{% include 'web/_notification_preferences.html' %}</section>
+                <section class="mt-6 ui-card" aria-labelledby="account-notifications"><h2 id="account-notifications" class="mb-3 text-sm font-semibold">Уведомления</h2>{% include 'web/_notification_preferences.html' %}</section>
             {% elif tab == 'workspace' and not settings_manage %}
                 <section class="mt-6 ui-card" data-workspace-readonly>
                     <h2 class="text-sm font-semibold">Текущее пространство</h2>

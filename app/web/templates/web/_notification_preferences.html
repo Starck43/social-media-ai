@@ -1,18 +1,37 @@
-<section x-data="notificationPreferences({{ user.id|default(none)|tojson|forceescape }}, {{ csrf|tojson|forceescape }})" class="space-y-3" aria-label="Личные настройки показа уведомлений">
-    <p class="text-sm ui-muted">Личные настройки синхронизируются между устройствами. Они не меняют права, сообщения и уведомления других участников.</p>
-    <fieldset class="space-y-3" :disabled="loading || saving">
-        <legend class="text-sm font-semibold">Показ в колокольчике</legend>
-        <label class="flex min-h-[44px] items-center gap-2"><input type="checkbox" x-model="value.connections"> Мои подключения</label>
-        <label class="flex min-h-[44px] items-center gap-2"><input type="checkbox" x-model="value.tasks"> Сигналы о незавершённой доставке</label>
-        <p class="text-xs ui-muted">Личные уведомления всегда доступны. Скрыть проблему ≠ устранить её. Прочтение отмечает только ваше уведомление. Сигнал доставки видят владелец и администратор пространства, а остальные — только по своим запускам; его нельзя отметить прочитанным, он исчезает после исправления или через 7 дней.</p>
-        <label class="flex min-h-[44px] items-center gap-2"><input type="checkbox" x-model="value.popup"> Подсказка о новых уведомлениях без открытия диалога</label>
-        <label class="flex min-h-[44px] items-center gap-2"><input type="checkbox" x-model="value.quiet"> Тихие часы для подсказки</label>
-        <div x-show="value.quiet" class="flex flex-wrap gap-3">
-            <label class="text-sm">Начало <input type="time" x-model="value.start" class="ui-control" required></label>
-            <label class="text-sm">Конец <input type="time" x-model="value.end" class="ui-control" required></label>
+{% from 'web/_macros.html' import switch_toggle %}
+<section data-notification-editor x-data="notificationPreferences({{ user.id|default(none)|tojson|forceescape }}, {{ csrf|tojson|forceescape }})"
+         class="space-y-4 text-sm" aria-label="Личные настройки показа уведомлений">
+    <p class="ui-muted">Выберите, что показывать в колокольчике и о чём сообщать сразу. Скрытые личные сообщения остаются в <a class="underline" href="/web/notifications/inbox">истории</a>.</p>
+    <fieldset class="space-y-3" :disabled="loading || saving || !value.categories">
+        <legend class="sr-only">Категории уведомлений</legend>
+        {{ switch_toggle('', 'Всплывающие уведомления', attrs={'x-model': 'value.popup'}) }}
+        <table class="notification-choices">
+            <thead><tr><th scope="col">События</th><th scope="col">В центре</th><th scope="col">Сразу</th></tr></thead>
+            <tbody>
+                <template x-for="(label, key) in categories" :key="key">
+                    <tr>
+                        <th scope="row" x-text="label"></th>
+                        <td>{{ switch_toggle('', '', attrs={':aria-label': "label + ' в центре'", ':checked': "mode(key) !== 'off'", '@change': 'toggle(key, false, $event.target.checked)'}) }}</td>
+                        <td>{{ switch_toggle('', '', attrs={':aria-label': "label + ' сразу'", ':checked': "mode(key) === 'popup'", ':disabled': "!value.popup || mode(key) === 'off'", '@change': 'toggle(key, true, $event.target.checked)'}) }}</td>
+                    </tr>
+                </template>
+            </tbody>
+        </table>
+        <p class="text-xs ui-muted">Всплывающие уведомления появляются только на открытой странице. Прочтение не устраняет проблему с доставкой или подключением.</p>
+        <div>{{ switch_toggle('', 'Доставлять запланированные напоминания', attrs={'x-model': 'value.tasks'}) }}</div>
+        <p class="text-xs ui-muted">Если выключить, отправка напоминаний о задачах будет отложена.</p>
+        <div>{{ switch_toggle('', 'Тихие часы', attrs={'x-model': 'value.quiet'}) }}</div>
+        <div x-show="value.quiet" x-cloak class="flex flex-wrap gap-3">
+            <label>С <input type="time" x-model="value.start" class="ui-control" required></label>
+            <label>До <input type="time" x-model="value.end" class="ui-control" required></label>
+            <p class="text-xs ui-muted">Всплывающие уведомления учитывают время устройства, напоминания — часовой пояс задачи. Колокольчик остаётся доступен.</p>
         </div>
-        <p class="text-xs ui-muted">Часы по местному времени устройства. Подсказка выключена по умолчанию; тихие часы не скрывают колокольчик и не отмечают сообщения прочитанными.</p>
     </fieldset>
-    <div class="flex flex-wrap gap-2"><button type="button" @click="save()" :disabled="loading || saving" class="ui-control">Сохранить показ</button><button type="button" @click="restore()" :disabled="loading || saving" class="ui-control">Восстановить показ</button><button type="button" @click="importLocal()" :disabled="loading || saving" class="ui-control">Импортировать настройки из этого браузера</button><button type="button" @click="load()" x-show="message.includes('Не удалось загрузить')" :disabled="loading || saving" class="ui-control">Повторить загрузку</button></div>
-    <p x-text="message" role="status" class="text-sm"></p>
+    <div class="flex flex-wrap gap-2">
+        <button type="button" @click="save()" :disabled="loading || saving || !value.categories" class="ui-button ui-button-soft">Сохранить</button>
+        <button type="button" @click="restore()" :disabled="loading || saving" class="ui-button ui-button-quiet">По умолчанию</button>
+        <button type="button" @click="importLocal()" x-show="hasLocal" x-cloak :disabled="loading || saving" class="ui-button">Импортировать из браузера</button>
+        <button type="button" @click="load()" x-show="message.includes('Не удалось загрузить')" x-cloak :disabled="loading || saving" class="ui-button">Повторить загрузку</button>
+    </div>
+    <p x-text="message" role="status"></p>
 </section>

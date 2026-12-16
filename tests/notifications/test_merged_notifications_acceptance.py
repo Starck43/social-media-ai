@@ -210,7 +210,7 @@ async def test_read_actions_share_visibility_and_do_not_resolve_failed_task(atte
         for _ in range(2):
             response = await client.post(f"/notifications/read/{own.id}", data=form)
             assert response.status_code == 200 and response.json()["ok"] is True
-        response = await client.post("/notifications/read-all", data=form)
+        response = await client.post("/notifications/read-all", data={**form, "ids": [failure.id, wrong.id]})
         # `attention` stays in one workspace, so read-all marks this caller's
         # remaining unread receipts and leaves the foreign rows alone (`own` was
         # already read by the idempotent POSTs above).
@@ -319,6 +319,7 @@ async def test_role_and_membership_revocation_are_checked_on_each_request(attent
         form = {"_csrf": token, "workspace_id": str(workspaces[0])}
         response = await client.post(f"/notifications/read/{own.id}", data=form)
         assert response.status_code == 200 and response.json()["ok"] is False
+        form["ids"] = [own.id]
         # read-all closes the caller's own unread window, so it needs no workspace
         # role: without one the receipt is out of reach and nothing is marked.
         response = await client.post("/notifications/read-all", data=form)
@@ -326,6 +327,7 @@ async def test_role_and_membership_revocation_are_checked_on_each_request(attent
         await TenantUserManager().update_by_id(membership.id, is_active=False)
         # The bell is exempt from the no-workspace redirect, so a revoked
         # membership leaves an empty personal window instead of an invite page.
+        form["workspace_id"] = str((await snapshot(client))["context"]["workspace_id"])
         for method, path in (
             ("GET", "/notifications"),
             ("POST", f"/notifications/read/{own.id}"),

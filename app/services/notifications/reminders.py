@@ -30,7 +30,7 @@ from app.services.communications.followups import (
     adjust_for_quiet_hours,
 )
 from app.services.notifications.messenger import messenger_service
-from app.services.notifications.preferences import DEFAULTS, validate
+from app.services.notifications.preferences import DEFAULTS, from_row, validate
 from app.types import ActionType, NotificationType
 
 UTC = timezone.utc
@@ -94,7 +94,7 @@ class ReminderNotifications:
                 "end": f"{DEFAULT_QUIET_END:02d}:00",
             }
         else:
-            prefs = DEFAULTS if row is None else validate({key: getattr(row, key) for key in DEFAULTS})
+            prefs = DEFAULTS if row is None else validate(from_row(row))
         if prefs is None:
             return now + timedelta(hours=1), "invalid_preferences"
         if not prefs["tasks"]:

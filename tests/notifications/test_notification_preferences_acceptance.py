@@ -68,10 +68,19 @@ async def test_personal_preferences_work_without_workspace_and_persist(app_clien
     assert get.headers["cache-control"] == "no-store"
     assert get.json()["user_id"] == user.id
     assert get.json()["preferences"] == {
-        "version": 1,
-        "connections": True,
+        "version": 2,
+        "categories": {
+            "results": "center",
+            "errors": "popup",
+            "connections": "popup",
+            "reminders": "popup",
+            "approvals": "popup",
+            "digests": "center",
+            "delivery": "popup",
+            "limits": "popup",
+        },
         "tasks": True,
-        "popup": False,
+        "popup": True,
         "quiet": False,
         "start": "22:00",
         "end": "08:00",

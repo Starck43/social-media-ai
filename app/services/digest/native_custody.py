@@ -297,9 +297,12 @@ async def move_digest_custody(subscription_id, *, expected_due, now, reverse=Fal
     async with async_session_maker() as db, db.begin():
         await _isolated(db)
         sub, alias, proof, zone, identity, binding = await _guarded_pair(db, tenant_id, subscription_id)
-        from app.services.digest.manual_subscriptions import has_retained_intent
+        from app.services.digest import manual_subscriptions
 
-        _require(not await has_retained_intent(db, sub), "digest_custody_manual_history_requires_review")
+        manual = await manual_subscriptions.retained_intent(db, sub, lock=True)
+        _require(
+            manual is None or (reverse and not expect_two_settled), "digest_custody_manual_history_requires_review"
+        )
         DigestOccurrence(sub.period, zone, expected_due)
         await _drained(db, sub)
         # Read one more candidate than the approved bound so extra history
@@ -346,7 +349,18 @@ async def move_digest_custody(subscription_id, *, expected_due, now, reverse=Fal
                 "digest_custody_native_cursor_changed",
             )
             await native._authority(db, sub)
-            if not occurrences:
+            if manual is not None:
+                _require(
+                    len(occurrences) == len(batches) == 1 and occurrences[0].batch_id == batches[0].id,
+                    "digest_custody_manual_history_requires_review",
+                )
+                try:
+                    original_due = await manual_subscriptions.verify_adopted_for_reversal(
+                        db, sub, manual, occurrences[0], proof, identity, binding
+                    )
+                except PermissionError:
+                    raise PermissionError("digest_custody_manual_history_requires_review") from None
+            elif not occurrences:
                 _require(
                     not expect_two_settled
                     and not batches
@@ -367,7 +381,7 @@ async def move_digest_custody(subscription_id, *, expected_due, now, reverse=Fal
             if occurrences:
                 from app.services.digest.restored_subscriptions import marker_at_reversal
 
-                alias.payload = marker_at_reversal(sub, expected_due, zone, occurrences, proof)
+                alias.payload = marker_at_reversal(sub, expected_due, zone, occurrences, proof, manual=manual)
             sub.native_epoch = sub.native_due_at = sub.native_timezone = sub.native_last_job_id = None
             alias.is_active, alias.next_run_at = True, expected_due
         return expected_due

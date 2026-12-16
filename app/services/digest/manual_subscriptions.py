@@ -84,8 +84,7 @@ def _first_due(sub, proof, due):
     )
 
 
-def _verified(sub, intent, proof, identity):
-    _first_due(sub, proof, intent.due_at)
+def _verify_authority(sub, intent, proof, identity):
     _require(
         intent.actor_id == intent.payer_user_id == identity[1]
         and (intent.payer_consent_id, intent.payer_consent_version, intent.payer_account_id) == proof[-3:]
@@ -93,6 +92,11 @@ def _verified(sub, intent, proof, identity):
         "digest_manual_authority_changed",
     )
     return native._receipt_occurrence(sub, intent)
+
+
+def _verified(sub, intent, proof, identity):
+    _first_due(sub, proof, intent.due_at)
+    return _verify_authority(sub, intent, proof, identity)
 
 
 async def _only_bound_history(db, sub, batch_id):
@@ -220,7 +224,67 @@ async def settled_for_tick(db, sub, intent):
     return batch.id
 
 
-async def has_retained_intent(db, sub):
-    return (
-        await db.scalar(_scoped_intents(sub.tenant_id, sub.id).with_only_columns(DigestManualIntent.job_id)) is not None
+async def retained_intent(db, sub, *, lock=False):
+    query = _scoped_intents(sub.tenant_id, sub.id)
+    return await db.scalar(query.with_for_update(nowait=True) if lock else query)
+
+
+async def settled_adoption(db, sub, manual, scheduled, occurrence):
+    """The authenticated staged tick links an existing manual batch at admission.
+
+    Ordinary native admission cannot adopt an existing unbound period. Require
+    the retained, distinct native and manual Jobs and their exact outcomes.
+    """
+    _require(
+        manual.job_id != scheduled.job_id
+        and manual.batch_id is not None
+        and manual.batch_id == scheduled.batch_id
+        and (
+            manual.tenant_id,
+            manual.subscription_id,
+            manual.task_id,
+            manual.schedule_id,
+            manual.creator_id,
+            manual.epoch,
+            manual.period,
+            manual.timezone_name,
+            manual.due_at,
+        )
+        == (
+            scheduled.tenant_id,
+            scheduled.subscription_id,
+            scheduled.task_id,
+            scheduled.schedule_id,
+            scheduled.creator_id,
+            scheduled.epoch,
+            scheduled.period,
+            scheduled.timezone_name,
+            occurrence.due_at,
+        )
+        and scheduled.due_at == occurrence.due_at
     )
+    # In custody the queue fence has already drained competitors. When this is
+    # rechecked on the first old writer, avoid waiting for a busy parent batch.
+    exact_batch = await db.scalar(
+        select(DigestSubscriptionBatch.id)
+        .filter_by(
+            id=manual.batch_id,
+            tenant_id=sub.tenant_id,
+            subscription_id=sub.id,
+        )
+        .with_for_update(skip_locked=True)
+    )
+    _require(exact_batch == manual.batch_id)
+    manual_batch = await native._settled_receipt(db, sub, manual, occurrence, initiator_id=manual.actor_id)
+    scheduled_batch = await native._settled_receipt(db, sub, scheduled, occurrence)
+    _require(manual_batch.id == scheduled_batch.id == exact_batch and manual_batch.status == "sent")
+    return manual_batch
+
+
+async def verify_adopted_for_reversal(db, sub, manual, scheduled, proof, identity, binding):
+    occurrence = _verify_authority(sub, manual, proof, identity)
+    _require(occurrence == native._occurrence(sub, scheduled))
+    batch = await settled_adoption(db, sub, manual, scheduled, occurrence)
+    await custody._verify_settled_recipient(db, sub, batch, binding)
+    await custody._still_visible(db, sub, batch, identity)
+    return occurrence.due_at

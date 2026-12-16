@@ -668,6 +668,9 @@ async def test_already_due_manual_and_scheduled_tick_share_one_delivery(custody,
         assert admitted[1] == NEXT and scheduled_id not in (None, job_id)
         with pytest.raises(PermissionError, match="exact_due_required"):
             await admit_manual_due_subscription(custody.sid, expected_due=DUE, now=LATE)
+        with pytest.raises(PermissionError, match="requires_drain"):
+            await move_digest_custody(custody.sid, expected_due=NEXT, now=LATE, reverse=True)
+        assert (await _state(custody))["cursor"] == admitted
 
     assert (await _execute(scheduled_id, clock=LATE))["result"] == {"status": "sent", "batch_id": result["batch_id"]}
     async with async_session_maker() as db:
@@ -680,8 +683,39 @@ async def test_already_due_manual_and_scheduled_tick_share_one_delivery(custody,
         assert run.delivery_state == checkpoint
     delivery.send.assert_awaited_once()
     delivery.summary.assert_not_awaited()
-    with workspace.scope(), pytest.raises(PermissionError, match="manual_history_requires_review"):
+    async with async_session_maker() as db, db.begin():
+        (await db.get(PersonalBillingAccount, custody.account_id)).is_active = False
+    with workspace.scope(), pytest.raises(PermissionError, match="payer_denied"):
         await move_digest_custody(custody.sid, expected_due=NEXT, now=LATE, reverse=True)
+    assert (await _state(custody))["cursor"] == admitted
+    async with async_session_maker() as db, db.begin():
+        (await db.get(PersonalBillingAccount, custody.account_id)).is_active = True
+
+    with workspace.scope():
+        assert await move_digest_custody(custody.sid, expected_due=NEXT, now=LATE, reverse=True) == NEXT
+        restored = await _state(custody)
+        assert restored["alias"] == (True, NEXT) and restored["cursor"] == (None, None, None, None)
+        assert await _legacy_tick(custody, DUE) is None
+        legacy = await _legacy_tick(custody, NEXT)
+        assert legacy and legacy["job"].agent_task_id == custody.schedule_id
+        assert await _legacy_tick(custody, NEXT) is None
+
+    next_result = (await _execute(legacy["job"].id, clock=NEXT))["result"]
+    assert next_result["status"] == "sent" and next_result["batch_id"] != result["batch_id"]
+    async with async_session_maker() as db:
+        next_batch = await db.get(DigestSubscriptionBatch, next_result["batch_id"])
+        assert (next_batch.period_start, next_batch.period_end, next_batch.analysis_ids) == (
+            NEXT.date(),
+            NEXT.date(),
+            [custody.later_id],
+        )
+        manual = await db.get(DigestManualIntent, job_id)
+        assert manual.batch_id == result["batch_id"] and manual.due_at == DUE
+        recurring = await db.get(DigestSubscriptionOccurrence, scheduled_id)
+        assert recurring.batch_id == manual.batch_id and recurring.due_at == manual.due_at
+        assert (await db.get(DigestRun, manual_run.id)).delivery_state == checkpoint
+    assert delivery.send.await_count == 2
+    delivery.summary.assert_not_awaited()
 
 
 async def test_existing_scheduled_admission_is_not_replaced_by_manual(custody, workspace, delivery):
@@ -865,5 +899,61 @@ async def test_restored_dispatch_does_not_fall_back_after_marker_is_lost(custody
             )
         )
         assert [batch.period_start for batch in batches] == [DUE.date()]
+    delivery.send.assert_awaited_once()
+    delivery.summary.assert_not_awaited()
+
+
+async def test_settled_manual_reversal_holds_after_terminal_job_history_pruning(custody, workspace, delivery):
+    from app.jobs.lifecycle import cleanup_terminal_job_history, retention_cutoff
+    from app.models.notifications.digest_subscription import DigestManualIntent
+    from app.services.digest.manual_subscriptions import admit_manual_due_subscription
+
+    manual_job_id = await _manual_stage(custody, workspace)
+    result = (await _execute(manual_job_id, clock=LATE))["result"]
+    assert result["status"] == "sent"
+    with workspace.scope():
+        tick = await tick_tenant(custody.tenant, now=LATE, tz=ZONE, isolated_digest_subscription_id=custody.sid)
+        assert tick == {"due": 1, "enqueued": 1, "failed": 0}
+    original = await _state(custody)
+    scheduled_job_id = original["cursor"][-1]
+    assert original["cursor"][1] == NEXT and scheduled_job_id not in (None, manual_job_id)
+    assert (await _execute(scheduled_job_id, clock=LATE))["result"] == {
+        "status": "sent",
+        "batch_id": result["batch_id"],
+    }
+    original_history = await _frozen_delivery(custody)
+    cutoff_clock = datetime.now(UTC)
+    done_cutoff = retention_cutoff(cutoff_clock, "done", None)
+    async with async_session_maker() as db, db.begin():
+        job = await db.get(Job, manual_job_id)
+        adoption = await db.get(Job, scheduled_job_id)
+        intent = await db.get(DigestManualIntent, manual_job_id)
+        assert job.status == adoption.status == "done"
+        assert job.initiated_by_user_id == intent.actor_id == workspace.user.id
+        assert adoption.initiated_by_user_id is None and adoption.finished_at >= done_cutoff
+        assert intent.batch_id == result["batch_id"]
+        # Set only the synthetic manual Job's age across the actual lifecycle
+        # cutoff; the normal scoped retention implementation does the pruning.
+        job.finished_at = done_cutoff - timedelta(seconds=1)
+
+    with workspace.scope():
+        assert await cleanup_terminal_job_history(tenant_id=custody.tenant, now=cutoff_clock) >= 1
+        with pytest.raises(PermissionError, match="manual_history_requires_review"):
+            await move_digest_custody(custody.sid, expected_due=NEXT, now=LATE, reverse=True)
+        with pytest.raises(PermissionError, match="exact_due_required"):
+            await admit_manual_due_subscription(custody.sid, expected_due=DUE, now=LATE)
+        assert await _legacy_tick(custody, NEXT) is None
+    assert await _state(custody) == original
+    assert await _frozen_delivery(custody) == original_history
+    async with async_session_maker() as db:
+        assert await db.get(Job, manual_job_id) is None
+        assert (await db.get(Job, scheduled_job_id)).status == "done"
+        intent = await db.get(DigestManualIntent, manual_job_id)
+        assert (intent.tenant_id, intent.subscription_id, intent.due_at, intent.batch_id) == (
+            custody.tenant,
+            custody.sid,
+            DUE,
+            result["batch_id"],
+        )
     delivery.send.assert_awaited_once()
     delivery.summary.assert_not_awaited()

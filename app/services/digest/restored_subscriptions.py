@@ -42,22 +42,43 @@ def _scope(sub, zone):
     return (sub.tenant_id, sub.id, sub.task_id, sub.schedule_id, sub.creator_id, sub.period, zone)
 
 
-def _signature(sub, due, zone, rows, authority):
-    return custody._epoch(
-        settings.SECRET_KEY, due, ("restored-legacy-digest-v1", *_scope(sub, zone), _fingerprint(rows), authority)
-    )
+def _signature(sub, due, zone, rows, authority, manual):
+    message = ("restored-legacy-digest-v1", *_scope(sub, zone), _fingerprint(rows), authority)
+    if manual is not None:
+        message += (
+            "retained-manual-v1",
+            manual.job_id,
+            manual.batch_id,
+            manual.authorization,
+            manual.tenant_id,
+            manual.subscription_id,
+            manual.task_id,
+            manual.schedule_id,
+            manual.creator_id,
+            manual.actor_id,
+            manual.payer_user_id,
+            manual.payer_consent_id,
+            manual.payer_consent_version,
+            manual.payer_account_id,
+            manual.epoch,
+            manual.period,
+            manual.timezone_name,
+            custody._utc(manual.due_at).isoformat(),
+        )
+    return custody._epoch(settings.SECRET_KEY, due, message)
 
 
-def marker_at_reversal(sub, due, zone, rows, proof):
+def marker_at_reversal(sub, due, zone, rows, proof, *, manual=None):
     authority = custody._epoch(settings.SECRET_KEY, due, ("restored-legacy-authority-v1", *proof))
-    return {
-        MARKER: {
-            "due": custody._utc(due).isoformat(),
-            "zone": zone,
-            "authority": authority,
-            "signature": _signature(sub, due, zone, rows, authority),
-        },
+    marker = {
+        "due": custody._utc(due).isoformat(),
+        "zone": zone,
+        "authority": authority,
+        "signature": _signature(sub, due, zone, rows, authority, manual),
     }
+    if manual is not None:
+        marker["manual"] = str(manual.job_id)
+    return {MARKER: marker}
 
 
 def _rows(sub):
@@ -79,7 +100,7 @@ def _has_marker(payload):
     return isinstance(payload, dict) and MARKER in payload
 
 
-def _slot(sub, alias, rows):
+async def _slot(db, sub, alias, rows):
     _require(
         alias.is_active
         and alias.job_type == subscriptions.JOB_TYPE
@@ -102,7 +123,8 @@ def _slot(sub, alias, rows):
     data = alias.payload[MARKER]
     _require(
         isinstance(data, dict)
-        and set(data) == {"due", "zone", "authority", "signature"}
+        and set(data)
+        in ({"due", "zone", "authority", "signature"}, {"due", "zone", "authority", "signature", "manual"})
         and all(isinstance(value, str) and value.isascii() for value in data.values())
     )
     try:
@@ -128,8 +150,21 @@ def _slot(sub, alias, rows):
         _require(DigestOccurrence(sub.period, slot.timezone_name, rows[-1].due_at).next_due == slot.due_at)
     except ValueError:
         raise PermissionError(HOLD) from None
-    signature = _signature(sub, slot.due_at, slot.timezone_name, rows, data["authority"])
+    manual = None
+    if "manual" in data:
+        from app.services.digest import manual_subscriptions
+
+        manual = await manual_subscriptions.retained_intent(db, sub)
+        _require(manual is not None and str(manual.job_id) == data["manual"] and len(rows) == 1)
+    signature = _signature(sub, slot.due_at, slot.timezone_name, rows, data["authority"], manual)
     _require(compare_digest(signature, data["signature"]))
+    if manual is not None:
+        try:
+            await manual_subscriptions.settled_adoption(
+                db, sub, manual, rows[0], DigestOccurrence(sub.period, slot.timezone_name, rows[0].due_at)
+            )
+        except PermissionError:
+            raise PermissionError(HOLD) from None
     return RestoredSlot(slot, signature, data["authority"])
 
 
@@ -149,7 +184,7 @@ async def for_admission(db, alias, *, scheduled, expected_due, now):
     # a subscription row in this order; a settled native worker may own it.
     sub = await db.scalar(query.with_for_update(skip_locked=True).execution_options(populate_existing=True))
     _require(sub is not None and sub.is_active and sub.native_epoch is None and scheduled)
-    slot = _slot(sub, alias, await _history(db, sub))
+    slot = await _slot(db, sub, alias, await _history(db, sub))
     due = slot.occurrence
     _require(expected_due == alias.next_run_at == due.due_at and due.due_at <= now < due.next_due)
     return (sub, slot)
@@ -207,7 +242,7 @@ async def claimed_binding(db, job, candidate_sub, *, lock):
         # Recheck the lease after the owner/workspace fence, not before it.
         job = await subscriptions._claim(db, lock=lock)
         _require(sub.native_epoch is None and alias.payload == job.payload and job.agent_task_id == alias.id)
-        restored = _slot(sub, alias, await _history(db, sub, restored_job_id=job.id))
+        restored = await _slot(db, sub, alias, await _history(db, sub, restored_job_id=job.id))
         slot = restored.occurrence
         _require(
             alias.next_run_at == slot.next_due

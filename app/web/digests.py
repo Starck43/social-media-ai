@@ -101,7 +101,13 @@ def _brief_fixed_window(start, end, days):
 
 @router.get("/morning")
 async def morning_brief_preview(
-    request: Request, days: int = 1, tz: str | None = None, start: date | None = None, end: date | None = None
+    request: Request,
+    days: int = 1,
+    tz: str | None = None,
+    start: date | None = None,
+    end: date | None = None,
+    brief_token: str | None = None,
+    brief_id: int | None = None,
 ):
     """Actor-scoped deterministic preview; no paid ranking or external send."""
     from fastapi import HTTPException
@@ -114,6 +120,21 @@ async def morning_brief_preview(
     tenant_id = getattr(request.state, "tenant_id", None)
     if actor is None or tenant_id is None:
         raise HTTPException(403, "Workspace and actor required")
+    historical = brief_token is not None or brief_id is not None
+    if historical:
+        from app.services.social.brief_history import delivered_window
+
+        try:
+            window = await delivered_window(tenant_id, actor.id, notification_id=brief_id, token=brief_token)
+        except PermissionError:
+            raise HTTPException(403, "Social brief unavailable") from None
+        # Retain legacy deep-link shape but do not use unsigned overrides.
+        query = request.query_params
+        if any(len(query.getlist(key)) > 1 for key in ("brief_token", "brief_id")) or any(
+            key in query and query.getlist(key) != [value] for key, value in window.query().items()
+        ):
+            raise HTTPException(403, "Social brief unavailable")
+        days, tz, start, end = window.schedule.days, window.schedule.timezone, window.start, window.end
     tz = _brief_timezone(tz)
     fixed_window = _brief_fixed_window(start, end, days)
     key = f"social_triage:{tenant_id}:{actor.id}"
@@ -140,7 +161,7 @@ async def morning_brief_preview(
             error="Социальный источник или сервис сводки временно недоступен. Полнота данных не подтверждена.",
             status_code=503,
         )
-    return render(
+    response = render(
         request,
         "web/social_brief.html",
         section="digests",
@@ -148,6 +169,10 @@ async def morning_brief_preview(
         days=days,
         can_schedule=perms_can(request, "agenttask", "create") and perms_can(request, "agenttask", "update"),
     )
+    if historical:
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 @router.post("/morning/correct")

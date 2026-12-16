@@ -75,44 +75,29 @@ class PersonalInbox:
             from urllib.parse import urlencode
 
             from app.core.permissions import permission_scope
-            from app.models import AgentTask
-            from app.services.social.brief_schedule import report_window_from_message, schedule_for_task
+            from app.services.social.brief_history import delivered_window
+            from app.services.social.brief_schedule import BRIEF_LINK
             from app.services.social.morning_brief import preview
 
-            if not positive_id(event.related_entity_id):
+            try:
+                with (
+                    tenant_scope(event.tenant_id),
+                    permission_scope(self.user, member_grants=self._grants[event.tenant_id]),
+                ):
+                    window = await delivered_window(event.tenant_id, self.user.id, notification_id=event.id)
+                    await preview(
+                        event.tenant_id,
+                        self.user.id,
+                        days=window.schedule.days,
+                        timezone_name=window.schedule.timezone,
+                        report_start=window.start,
+                        report_end=window.end,
+                    )
+            except Exception:
                 return None
-            with tenant_scope(event.tenant_id):
-                task = await AgentTask.objects.get(id=event.related_entity_id)
-                if task is None:
-                    return None
-                try:
-                    schedule = schedule_for_task(task)
-                except ValueError:
-                    return None
-                window = report_window_from_message(event, task=task, user_id=self.user.id)
-                if window is None or schedule.user_id != self.user.id:
-                    return None
-                try:
-                    with permission_scope(self.user, member_grants=self._grants[event.tenant_id]):
-                        await preview(
-                            event.tenant_id,
-                            self.user.id,
-                            days=schedule.days,
-                            timezone_name=schedule.timezone,
-                            report_start=window[0],
-                            report_end=window[1],
-                        )
-                except Exception:
-                    return None
-                query = urlencode(
-                    {
-                        "tz": schedule.timezone,
-                        "days": schedule.days,
-                        "start": window[0].isoformat(),
-                        "end": window[1].isoformat(),
-                    }
-                )
-                return f"/digests/morning?{query}"
+            # Recheck the personal receipt on GET; do not put the signing token
+            # from storage into an inbox-generated URL.
+            return f"{BRIEF_LINK}?{urlencode({**window.query(), 'brief_id': event.id})}"
         # A receipt is personal and workspace membership was freshly checked.
         # Only this exact event kind gets a fixed, server-owned settings route.
         if (

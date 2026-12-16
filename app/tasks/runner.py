@@ -15,12 +15,21 @@ logger = logging.getLogger(__name__)
 tasks = AgentTaskManager()
 
 
-async def tick_tenant(tenant_id: int, now: datetime | None = None, tz: str | None = None) -> dict:
+async def tick_tenant(
+    tenant_id: int,
+    now: datetime | None = None,
+    tz: str | None = None,
+    *,
+    isolated_digest_subscription_id: int | None = None,
+) -> dict:
     """One pass for a single workspace. Must be called inside its tenant scope.
 
     `tz` is the workspace's cron timezone; it must be the same one the task was
     scheduled with at creation, or the schedule shifts by the offset between the
     two zones on the first fire. Omit it only where no tenant row is at hand.
+
+    The explicit digest ID is only for a separately prepared disposable
+    custody rehearsal. Normal scheduler callers never discover or pass an ID.
     """
     now = now or datetime.now(timezone.utc)
     stats = {"due": 0, "enqueued": 0, "failed": 0}
@@ -44,6 +53,13 @@ async def tick_tenant(tenant_id: int, now: datetime | None = None, tz: str | Non
             continue
         stats["enqueued"] += 1
         logger.info("scheduled_task_enqueued task_id=%s job_id=%s", task.id, receipt["job"].id)
+
+    if isolated_digest_subscription_id is not None:
+        from app.services.digest.native_subscriptions import tick_isolated_subscription
+
+        digest = await tick_isolated_subscription(tenant_id, isolated_digest_subscription_id, now=now)
+        for key in stats:
+            stats[key] += digest[key]
 
     return stats
 

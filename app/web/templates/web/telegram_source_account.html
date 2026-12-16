@@ -1,7 +1,8 @@
 {% extends "web/base.html" %}
+{% from "web/_pickers.html" import popover_select %}
 {% block title %}Аккаунт источника Telegram — AI Monitor{% endblock %}
 {% block page_heading %}Аккаунт источника Telegram{% endblock %}
-{% block page_context %}Явный выбор в текущем пространстве{% endblock %}
+{% block page_context %}Доступ к истории сообщений{% endblock %}
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ static_v('css/telegram-accounts.css') }}">{% endblock %}
 {% block content %}
 <div class="telegram-accounts">
@@ -11,31 +12,38 @@
     {% elif picker %}
     <section class="ui-card telegram-accounts-intro">
         <h2>{{ picker.source.name }}</h2><p>Источник № {{ picker.source.source_id }} · {{ picker.source.external_id }}</p>
-        <p>Можно выбрать только вашу авторизацию с действующим разрешением в этом пространстве. Выбор включает личное чтение истории; это не проверка сессии Telegram и не вход в аккаунт.</p>
-        {% if not runtime_enabled %}<p><strong>Личный сбор пока выключен.</strong> Выбор можно подготовить, но включение требует итоговых проверок и отдельного разрешения.</p>{% endif %}
+        <p>Для чтения истории можно использовать только свой аккаунт, которому вы разрешили доступ в этом пространстве.</p>
+        {% if not runtime_enabled %}<p><strong>Личный сбор пока выключен.</strong> Можно подготовить подключение. История пока не загружается.</p>{% endif %}
         {% if picker.source.selection_state == 'selected' %}
-        <p>Текущий выбор: разрешение № {{ picker.source.grant_id }} · ревизия {{ picker.source.authorization_revision }}. Доступность при выполнении проверяется заново.</p>
+        <p>Аккаунт выбран{% for grant in picker.choices if grant.grant_id == picker.source.grant_id and grant.authorization_revision == picker.source.authorization_revision %} · Telegram ID {{ grant.subject_key }}{% endfor %}. При запуске задачи доступ проверяется заново.</p>
         {% elif picker.source.selection_state == 'other_owner' %}
         <p>Сейчас выбран аккаунт другого участника. Его данные не показаны. Замена возможна только на ваше явное разрешение.</p>
         {% elif picker.source.selection_state == 'invalid' %}
-        <p>Сохранённый выбор устарел или некорректен. Подтвердите новый выбор; автоматической замены нет.</p>
+        <p>Сохранённый выбор устарел или некорректен. Подтвердите новый выбор. Автоматической замены нет.</p>
         {% else %}<p>Личный аккаунт не выбран. Старая сессия и аккаунт владельца пространства не подставляются.</p>{% endif %}
     </section>
     {% if picker.can_edit %}
-    <section class="ui-card"><h2>Выбрать моё разрешение</h2>
+    <section class="ui-card"><h2>Личный аккаунт Telegram</h2>
         {% if picker.choices %}
         <form class="telegram-account-revoke" method="post" action="/web/settings/telegram-accounts/workspace/sources/{{ picker.source.source_id }}/bind">
             <input type="hidden" name="_csrf" value="{{ source_csrf }}">
             <input type="hidden" name="expected_binding" value="{{ picker.source.binding_token }}">
-            <label for="telegram-source-grant">Личный аккаунт Telegram</label>
-            <select id="telegram-source-grant" class="telegram-account-select" name="grant_choice" required>
-                <option value="">Выберите аккаунт явно</option>
-                {% for grant in picker.choices %}<option value="{{ grant.grant_id }}:{{ grant.authorization_id }}:{{ grant.authorization_revision }}">ID {{ grant.subject_key }} · запись {{ grant.authorization_id }} · разрешение {{ grant.grant_id }} · ревизия {{ grant.authorization_revision }}</option>{% endfor %}
-            </select>
+            {% set options = namespace(items=[]) %}
+            {% for grant in picker.choices %}
+                {% set value = grant.grant_id ~ ':' ~ grant.authorization_id ~ ':' ~ grant.authorization_revision %}
+                {% set _ = options.items.append((value, 'Telegram ID ' ~ grant.subject_key, '')) %}
+            {% endfor %}
+            {% if options.items|length == 1 %}
+            <label for="telegram-source-grant">{{ 'Доступный аккаунт' if picker.source.selection_state == 'unselected' else 'Аккаунт для подтверждения' }}</label>
+            <input id="telegram-source-grant" class="telegram-account-select" readonly value="{{ options.items[0][1] }}">
+            <input type="hidden" name="grant_choice" value="{{ options.items[0][0] }}">
+            {% else %}
+            {{ popover_select('grant_choice', 'telegram-source-grant', options.items, placeholder='Выберите аккаунт', allow_empty=false, label='Личный аккаунт Telegram', searchable=options.items|length > 6) }}
+            {% endif %}
             <label class="telegram-account-confirm"><input type="checkbox" name="confirm" value="bind-source" required><span>Разрешаю этому источнику читать историю через выбранный мой аккаунт. Ожидавшие задания нужно создать заново.</span></label>
-            <button class="telegram-account-allow-button" type="submit">Сохранить явный выбор</button>
+            <button class="telegram-account-allow-button" type="submit">Подтвердить подключение</button>
         </form>
-        {% else %}<p>Нет подходящих разрешений. Сначала разрешите использовать вашу авторизацию в этом пространстве.</p>{% endif %}
+        {% else %}<p>Нет подходящих разрешений. <a class="underline" href="/web/settings/telegram-accounts/workspace">Подключите аккаунт или разрешите доступ в пространстве</a>.</p>{% endif %}
     </section>
     {% if picker.source.selection_state != 'unselected' %}
     <section class="ui-card"><h2>Убрать выбор источника</h2><p>Личная авторизация и разрешения других источников не удаляются. Другой аккаунт не выбирается.</p>

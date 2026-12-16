@@ -8,9 +8,9 @@
 <div class="telegram-accounts">
     <div class="tg-topbar">
         <div class="tg-topbar-left">
-            <a class="tg-back-link" href="/web/settings?tab=connections">{{ icon('arrow-left') }}<span>Настройки</span></a>
+            <a class="tg-back-link" href="/web/settings?tab=connections#conn-ws-telegram">{{ icon('arrow-left') }}<span>Настройки</span></a>
             <nav class="ui-segments tg-tabs" aria-label="Разделы Telegram">
-                <a class="ui-segment" href="/web/settings/telegram-accounts">Личные авторизации</a>
+                <a class="ui-segment" href="/web/settings/telegram-accounts">Мои аккаунты</a>
                 <a class="ui-segment" href="/web/settings/telegram-accounts/workspace" aria-current="page">Доступ в пространстве</a>
             </nav>
         </div>
@@ -22,7 +22,7 @@
         <div class="tg-notice-icon" aria-hidden="true">{{ icon('info') }}</div>
         <div class="tg-notice-body">
             <p>Пространство: <strong>{{ tenant.name if tenant else 'недоступно' }}</strong>. Разрешение действует только здесь и не проверяет доступность сессии Telegram.</p>
-            <p class="tg-notice-muted">Выбор аккаунта для источника задаётся отдельно; отключение здесь не удаляет личную авторизацию.</p>
+            <p class="tg-notice-muted">Выбор аккаунта для источника задаётся отдельно. Отключение здесь не удаляет аккаунт из приложения.</p>
         </div>
     </section>
 
@@ -54,11 +54,10 @@
                     <div class="tg-identity">
                         <span class="tg-identity-icon tg-identity-icon--active" aria-hidden="true">{{ icon('send') }}</span>
                         <div class="tg-identity-text">
-                            <h3>{% if ns.subject %}Telegram · ID {{ ns.subject }}{% else %}Авторизация #{{ grant.authorization_id }}{% endif %}</h3>
-                            <p class="tg-meta">Авторизация #{{ grant.authorization_id }} · разрешение #{{ grant.grant_id }} · ревизия {{ grant.authorization_revision }}</p>
+                            <h3>{% if ns.subject %}Telegram · ID {{ ns.subject }}{% else %}Аккаунт #{{ grant.authorization_id }}{% endif %}</h3>
                         </div>
                     </div>
-                    <span class="ui-badge ui-positive"><span class="ui-dot" aria-hidden="true"></span>Разрешена здесь</span>
+                    <span class="ui-badge ui-positive"><span class="ui-dot" aria-hidden="true"></span>Доступ разрешён</span>
                 </div>
                 <form class="telegram-account-revoke tg-action-bar tg-action-bar--danger" method="post" action="/web/settings/telegram-accounts/workspace/grants/{{ grant.grant_id }}/detach">
                     <input type="hidden" name="_csrf" value="{{ grant_csrf }}">
@@ -81,8 +80,8 @@
     <section class="tg-section" aria-labelledby="tg-saved-accounts-heading">
         <div class="tg-section-header">
             <div>
-                <h2 id="tg-saved-accounts-heading">Мои сохранённые авторизации</h2>
-                <p class="tg-section-hint">{% if can_attach %}Разрешите нужную авторизацию, чтобы привязывать её к источникам этого пространства.{% else %}Для подключения к пространству нужно право создания источников.{% endif %}</p>
+                <h2 id="tg-saved-accounts-heading">Мои аккаунты Telegram</h2>
+                <p class="tg-section-hint">{% if can_attach %}Выберите аккаунт, которым хотите пользоваться в этом пространстве.{% else %}Для подключения к пространству нужно право создания источников.{% endif %}</p>
             </div>
             <span class="ui-count">{{ accounts | length }}</span>
         </div>
@@ -95,7 +94,6 @@
                         <span class="tg-identity-icon" aria-hidden="true">{{ icon('send') }}</span>
                         <div class="tg-identity-text">
                             <h3>Telegram · ID {{ account.subject_key }}</h3>
-                            <p class="tg-meta">Запись #{{ account.authorization_id }} · ревизия {{ account.revision }}</p>
                         </div>
                     </div>
                 </div>
@@ -105,7 +103,7 @@
                     <input type="hidden" name="expected_revision" value="{{ account.revision }}">
                     <label for="telegram-attach-{{ account.authorization_id }}" class="telegram-account-confirm">
                         <input id="telegram-attach-{{ account.authorization_id }}" type="checkbox" name="confirm" value="attach-workspace" required>
-                        <span>Разрешить использовать эту авторизацию в текущем пространстве</span>
+                        <span>Разрешить использовать этот аккаунт в текущем пространстве</span>
                     </label>
                     <button type="submit" class="telegram-account-allow-button">Разрешить здесь</button>
                 </form>
@@ -115,7 +113,7 @@
         </div>
         {% else %}
         <div class="tg-empty tg-empty--compact">
-            <p>Нет сохранённых личных авторизаций. Подключите новый аккаунт Telegram, чтобы выдать разрешение.</p>
+            <p>Нет подключённых аккаунтов. Подключите новый аккаунт Telegram, чтобы выдать разрешение.</p>
         </div>
         {% endif %}
     </section>

@@ -73,8 +73,17 @@ def test_settings_account_and_connections_expose_telegram_links():
     env = environment()
 
     account_html = env.get_template("web/settings.html").render(**context("account"))
-    assert 'href="/web/settings/telegram-accounts"' in account_html
-    assert 'href="/web/settings/telegram-accounts/workspace"' in account_html
+    assert "/web/settings/telegram-accounts" not in account_html
+    assert "MTProto" not in account_html
+    ctx = context("connections")
+    card = ctx["connections"][0]
+    card.update(platform="telegram", title="Telegram", is_oauth=False)
+    card["status"].state = "runtime_disabled"
+    html = env.get_template("web/settings.html").render(**ctx)
+    assert 'href="/web/settings/telegram-accounts"' in html
+    assert 'href="/web/settings/telegram-accounts/workspace"' in html
+    assert "история не загружается" in html
+    assert "Личные авторизации" not in html
 
     no_ws_ctx = context("no-workspace")
     no_ws_html = env.get_template("web/settings.html").render(**no_ws_ctx)
@@ -151,3 +160,56 @@ def test_shell_css_pins_collapse_to_right_border_and_clears_content():
     assert "left: 100%;" in css
     assert "padding-left: 48px;" in css
     assert "@keyframes shell-drawer-in" in css
+
+
+def test_telegram_picker_prepares_only_an_own_choice_and_requires_consent():
+    from playwright.sync_api import sync_playwright
+
+    env = environment()
+    tpl = env.get_template("web/telegram_source_account.html")
+    ctx = context("account")
+    source = NS(source_id=7, name="Новости", external_id="@news", selection_state="unselected", binding_token="token")
+    choices = [NS(grant_id=i, authorization_id=i + 10, authorization_revision=2, subject_key=90000 + i) for i in (1, 2)]
+    picker = NS(source=source, choices=[], can_edit=True)
+    ctx.update(picker=picker, source_error=None, source_csrf="csrf", runtime_enabled=False)
+    assert "/7/bind" not in tpl.render(**ctx)
+    picker.choices = choices
+    picker.can_edit = False
+    assert "/7/bind" not in tpl.render(**ctx)
+    picker.can_edit = True
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        for width, theme in [(390, "dark"), (1440, "light")]:
+            page = browser.new_page(viewport={"width": width, "height": 900})
+            page.set_default_timeout(2500)
+            for count in (1, 2):
+                picker.choices = choices[:count]
+                html = tpl.render(**ctx).split('<div class="telegram-accounts">', 1)[1].split("</main>", 1)[0]
+                css = "".join(
+                    (ROOT / f"app/static/css/{name}.css").read_text()
+                    for name in ("theme", "ui", "shell", "telegram-accounts")
+                )
+                js = (ROOT / "app/static/js/shell.js").read_text()
+                page.set_content(
+                    f'<html class="{theme}"><style>{css}</style><body class="ui-shell">'
+                    f'<div class="telegram-accounts">{html}<script>{js}</script></body></html>'
+                )
+                form = page.locator('form[action$="/bind"]')
+                assert not form.evaluate("el => el.checkValidity()")
+                if count == 2:
+                    assert form.locator("[name=grant_choice]").input_value() == ""
+                    form.locator("[data-popover-trigger]").press("Enter")
+                    form.locator('[data-popover-option="2:12:2"]').press("Enter")
+                else:
+                    assert not form.locator("[data-popover-trigger]").count()
+                form.locator("[name=confirm]").press("Space")
+                data = form.evaluate("el => Object.fromEntries(new FormData(el))")
+                assert data == {
+                    "_csrf": "csrf",
+                    "expected_binding": "token",
+                    "confirm": "bind-source",
+                    "grant_choice": f"{count}:{count+10}:2",
+                }
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.close()
+        browser.close()

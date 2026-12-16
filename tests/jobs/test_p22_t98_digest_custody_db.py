@@ -9,11 +9,12 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.jobs.dispatcher import _execute_claimed
-from app.models import AgentTask, AIAnalytics, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job, Tenant
+from app.models import AgentTask, AIAnalytics, DigestRun, DigestSubscription, DigestSubscriptionBatch, Job, Tenant, User
 from app.models.billing.billing import PersonalBillingAccount
 from app.models.managers.job_manager import JobManager
 from app.models.notifications.digest_subscription import DigestSubscriptionOccurrence
 from app.models.planner import TaskRun
+from app.services.digest import subscriptions
 from app.services.digest.native_custody import move_digest_custody
 from app.services.digest.native_subscriptions import admit_due_subscription
 from app.tasks.runner import tick_tenant
@@ -358,4 +359,55 @@ async def test_explicit_tenant_tick_holds_a_staged_cursor_after_payer_revocation
         stats = await tick_tenant(custody.tenant, now=LATE, tz=ZONE, isolated_digest_subscription_id=custody.sid)
         assert stats == {"due": 1, "enqueued": 0, "failed": 1}
         assert await _state(custody) == before
+    delivery.send.assert_not_awaited()
+
+
+async def test_explicit_tenant_tick_holds_busy_cursor_and_releases_outer_locks(custody, workspace, delivery):
+    with workspace.scope():
+        await move_digest_custody(custody.sid, expected_due=DUE, now=BEFORE)
+        before = await _state(custody)
+        async with async_session_maker() as locker, locker.begin():
+            # An ordinary independent row holder, not a worker or lock cycle.
+            claim = select(DigestSubscription.id).where(
+                DigestSubscription.tenant_id == custody.tenant, DigestSubscription.id == custody.sid
+            )
+            assert await locker.scalar(claim.with_for_update()) == custody.sid
+            result = await asyncio.wait_for(
+                tick_tenant(custody.tenant, now=LATE, tz=ZONE, isolated_digest_subscription_id=custody.sid),
+                timeout=5,
+            )
+            assert result == {"due": 1, "enqueued": 0, "failed": 1}
+            assert await _state(custody) == before
+            async with async_session_maker() as observer, observer.begin():
+                # The isolated tick released its actor and workspace locks
+                # before reporting HOLD, even while the cursor is still busy.
+                assert (
+                    await observer.scalar(
+                        select(User.id).where(User.id == workspace.user.id).with_for_update(nowait=True)
+                    )
+                    == workspace.user.id
+                )
+                assert (
+                    await observer.scalar(
+                        select(Tenant.id).where(Tenant.id == custody.tenant).with_for_update(nowait=True)
+                    )
+                    == custody.tenant
+                )
+                assert (
+                    await observer.scalar(
+                        select(Job.id).where(Job.tenant_id == custody.tenant, Job.job_type == subscriptions.JOB_TYPE)
+                    )
+                    is None
+                )
+                assert (
+                    await observer.scalar(
+                        select(DigestSubscriptionOccurrence.job_id).filter_by(
+                            tenant_id=custody.tenant, subscription_id=custody.sid
+                        )
+                    )
+                    is None
+                )
+        retries = await tick_tenant(custody.tenant, now=LATE, tz=ZONE, isolated_digest_subscription_id=custody.sid)
+        assert retries == {"due": 1, "enqueued": 1, "failed": 0}
+        assert (await _state(custody))["cursor"][1] == NEXT
     delivery.send.assert_not_awaited()

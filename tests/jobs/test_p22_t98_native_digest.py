@@ -61,8 +61,11 @@ async def test_ordinary_tenant_tick_keeps_legacy_output_and_never_resolves_nativ
     digest.assert_not_awaited()
 
 
-async def test_explicit_admission_locks_actor_before_digest_workspace(monkeypatch):
+@pytest.mark.parametrize("isolated_tick", [False, True])
+async def test_digest_admission_scopes_actor_order_and_nowait_to_the_explicit_path(monkeypatch, isolated_tick):
     from contextlib import asynccontextmanager
+
+    from sqlalchemy.dialects import postgresql
 
     from app.core.tenant_context import tenant_scope
     from app.services.digest import native_custody
@@ -77,6 +80,8 @@ async def test_explicit_admission_locks_actor_before_digest_workspace(monkeypatc
 
         async def scalar(self, query):
             order.append("subscription")
+            clause = str(query.compile(dialect=postgresql.dialect()))
+            assert "FOR UPDATE" in clause and ("NOWAIT" in clause) is isolated_tick
 
     @asynccontextmanager
     async def session():
@@ -101,5 +106,6 @@ async def test_explicit_admission_locks_actor_before_digest_workspace(monkeypatc
 
     due = datetime(2026, 12, 14, 6, tzinfo=timezone.utc)
     with tenant_scope(1):
-        assert await admit_due_subscription(1, due, now=due, _isolated_tick=True) is None
-    assert order == ["isolated", "actor", "workspace", "subscription"]
+        assert await admit_due_subscription(1, due, now=due, _isolated_tick=isolated_tick) is None
+    expected = ["isolated", "actor"] if isolated_tick else []
+    assert order == [*expected, "workspace", "subscription"]

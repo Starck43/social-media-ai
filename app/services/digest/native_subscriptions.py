@@ -4,6 +4,7 @@ from datetime import datetime
 from hmac import compare_digest
 
 from sqlalchemy import literal_column, select
+from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
 from app.core.database import async_session_maker
@@ -297,7 +298,16 @@ async def admit_due_subscription(
         if _isolated_tick:
             await _lock_isolated_tick_actor(session)
         await JobManager.lock_source_admission(session, tenant_id)
-        sub = await session.scalar(_rows(tenant_id).where(DigestSubscription.id == subscription_id).with_for_update())
+        # The native worker may already hold this row while rechecking its
+        # workspace. Never wait for it with the isolated tick's workspace lock.
+        cursor = _rows(tenant_id).where(DigestSubscription.id == subscription_id).with_for_update(nowait=_isolated_tick)
+        try:
+            sub = await session.scalar(cursor)
+        except DBAPIError as exc:
+            if _isolated_tick and getattr(exc.orig, "sqlstate", None) == "55P03":
+                # Let session.begin() roll back before tick_isolated_subscription reports HOLD.
+                raise PermissionError("digest_custody_subscription_busy") from None
+            raise
         if sub is None or sub.native_due_at != observed_due or sub.native_due_at > now:
             return None
         if _isolated_tick:

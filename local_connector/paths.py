@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
@@ -96,6 +97,23 @@ def _open_directory(path: Path) -> int:
         raise PathSafetyError("selected root changed or cannot be opened safely") from exc
 
 
+def _mount_id(fd: int) -> str:
+    """Read the opened handle's filesystem identity, including Linux bind mounts."""
+    try:
+        fsid = os.fstatvfs(fd).f_fsid
+        if sys.platform == "darwin":
+            return f"darwin:{fsid}"
+        if sys.platform == "linux":
+            with open(f"/proc/self/fdinfo/{fd}", encoding="ascii") as info:
+                for line in info:
+                    key, _, value = line.partition(":")
+                    if key == "mnt_id" and value.strip().isdigit():
+                        return f"linux:{fsid}:{value.strip()}"
+    except (OSError, AttributeError, UnicodeError) as exc:
+        raise PathSafetyError("selected root mount identity unavailable") from exc
+    raise PathSafetyError("selected root mount identity unavailable")
+
+
 @dataclass(frozen=True)
 class SelectedRoot:
     """A canonical directory and the filesystem identity approved by selection."""
@@ -104,6 +122,7 @@ class SelectedRoot:
     selection_path: str = field(init=False)
     device: int = field(init=False)
     inode: int = field(init=False)
+    mount_id: str = field(init=False)
 
     def __post_init__(self) -> None:
         lexical = Path(os.path.abspath(Path(self.path).expanduser()))
@@ -111,6 +130,7 @@ class SelectedRoot:
         fd = _open_directory(path)
         try:
             info = os.fstat(fd)
+            object.__setattr__(self, "mount_id", _mount_id(fd))
         finally:
             os.close(fd)
         object.__setattr__(self, "path", path)
@@ -118,13 +138,21 @@ class SelectedRoot:
         object.__setattr__(self, "device", info.st_dev)
         object.__setattr__(self, "inode", info.st_ino)
 
+    def check_mount(self, fd: int) -> os.stat_result:
+        info = os.fstat(fd)
+        if info.st_dev != self.device or _mount_id(fd) != self.mount_id:
+            raise PathSafetyError("selected root mount boundary changed")
+        return info
+
     def open(self) -> int:
         fd = _open_directory(self.path)
-        info = os.fstat(fd)
-        if (info.st_dev, info.st_ino) != (self.device, self.inode):
+        try:
+            if self.check_mount(fd).st_ino != self.inode:
+                raise PathSafetyError("selected root changed; select the folder again")
+            return fd
+        except BaseException:
             os.close(fd)
-            raise PathSafetyError("selected root changed; select the folder again")
-        return fd
+            raise
 
     def verify(self) -> None:
         """Fail if the selected root path no longer reaches the approved directory."""
@@ -155,20 +183,30 @@ def _open_relative(root: SelectedRoot, relative: str | os.PathLike[str]) -> int:
     directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
     file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
     try:
+        if os.geteuid() == 0 and not os.fstat(current).st_mode & 0o111:
+            raise PathSafetyError("selected root is not traversable")
         for part in parts[:-1]:
             child = os.open(part, directory_flags, dir_fd=current)
             os.close(current)
             current = child
+            info = root.check_mount(current)
+            if os.geteuid() == 0 and not info.st_mode & 0o111:
+                raise PathSafetyError("directory is not traversable")
         result = os.open(parts[-1], file_flags, dir_fd=current)
     except OSError as exc:
         raise PathSafetyError("links, special files, or unavailable paths are not accepted") from exc
     finally:
         os.close(current)
-    info = os.fstat(result)
-    if not stat.S_ISREG(info.st_mode):
+    try:
+        info = root.check_mount(result)
+        if os.geteuid() == 0 and not info.st_mode & 0o444:
+            raise PathSafetyError("file is not readable")
+        if not stat.S_ISREG(info.st_mode):
+            raise PathSafetyError("only regular files may be indexed")
+        return result
+    except BaseException:
         os.close(result)
-        raise PathSafetyError("only regular files may be indexed")
-    return result
+        raise
 
 
 @contextmanager
@@ -180,7 +218,7 @@ def open_selected_file(root: SelectedRoot, relative: str | os.PathLike[str]) -> 
     stream = os.fdopen(fd, "rb")
     try:
         yield stream
-        after = os.fstat(stream.fileno())
+        after = root.check_mount(stream.fileno())
         signature_before = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
         signature_after = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
         if signature_before != signature_after:
@@ -251,16 +289,29 @@ def iter_files(
                     child_fd = os.open(name, directory_flags, dir_fd=directory_fd)
                 except OSError as exc:
                     raise PathSafetyError("selected root directory changed during traversal") from exc
-                actual = os.fstat(child_fd)
-                if (actual.st_dev, actual.st_ino) != (entry_info.st_dev, entry_info.st_ino):
-                    os.close(child_fd)
-                    raise PathSafetyError("selected root directory changed during traversal")
                 try:
+                    actual = selected.check_mount(child_fd)
+                    if actual.st_ino != entry_info.st_ino or actual.st_dev != entry_info.st_dev:
+                        raise PathSafetyError("selected root directory changed during traversal")
                     yield from walk(child_fd, child_parts)
                 finally:
                     os.close(child_fd)
+                # Reopen the entry in its parent after traversal, including empty directories.
+                check_fd = os.open(name, directory_flags, dir_fd=directory_fd)
+                try:
+                    if selected.check_mount(check_fd).st_ino != actual.st_ino:
+                        raise PathSafetyError("selected root directory changed during traversal")
+                finally:
+                    os.close(check_fd)
             elif stat.S_ISREG(entry_info.st_mode):
                 relative_path = Path(*child_parts).as_posix()
+                fd = _open_relative(selected, relative_path)
+                try:
+                    actual = os.fstat(fd)
+                    if (actual.st_dev, actual.st_ino) != (entry_info.st_dev, entry_info.st_ino):
+                        raise PathSafetyError("selected root file changed during traversal")
+                finally:
+                    os.close(fd)
                 yield selected.path / Path(*child_parts), relative_path
             else:
                 raise PathSafetyError("special files are not accepted")

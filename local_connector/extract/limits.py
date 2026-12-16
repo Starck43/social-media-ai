@@ -8,7 +8,8 @@ budgets, not approved production budgets.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import math
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
@@ -41,8 +42,11 @@ class DocumentLimits:
     ocr_memory_bytes: int = 2 * 1024 * 1024 * 1024
     # Optional pinned binary; None means resolve `tesseract` from PATH.
     ocr_binary: str | None = None
+    max_document_memory_bytes: int = 1024 * 1024 * 1024
 
     def __post_init__(self) -> None:
+        if type(self.max_document_memory_bytes) is not int or self.max_document_memory_bytes <= 0:
+            raise ValueError("max_document_memory_bytes must be a positive integer")
         for name in (
             "max_document_bytes",
             "max_document_characters",
@@ -61,7 +65,7 @@ class DocumentLimits:
             "ocr_memory_bytes",
         ):
             value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0 or not math.isfinite(value):
                 raise ValueError(f"{name} must be positive")
         if not self.ocr_languages or any(not lang or len(lang) > 32 for lang in self.ocr_languages):
             raise ValueError("ocr_languages names are bounded")

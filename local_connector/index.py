@@ -18,8 +18,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
 
-from .extract import DocumentLimits, OcrRunner, extract_file
+from .extract import DocumentLimits
 from .extract.models import decode_notes, encode_notes
+from .extract.worker import extract_file
 from .paths import DEFAULT_EXCLUDED_NAMES, PathSafetyError, SelectedRoot, iter_files, open_selected_file
 
 
@@ -58,9 +59,9 @@ class ScanReport:
 
 
 def root_hash(root: SelectedRoot) -> str:
-    """Stable identity of a selected root: canonical path plus approved device/inode."""
+    """Stable identity of a selected root: canonical path plus approved device/inode and mount."""
 
-    identity = f"{root.path}\x00{root.device}\x00{root.inode}"
+    identity = f"{root.path}\x00{root.device}\x00{root.inode}\x00{root.mount_id}"
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
 
@@ -215,6 +216,9 @@ class IndexStore:
             );
             """)
         self._upgrade_file_columns()
+        # Existing approvals lack a mount identity. Require explicit reselection.
+        if "mount_id" not in {row[1] for row in self.connection.execute("PRAGMA table_info(approved_roots)")}:
+            self.connection.execute("ALTER TABLE approved_roots ADD COLUMN mount_id TEXT")
         self.connection.commit()
 
     def _upgrade_file_columns(self) -> None:
@@ -290,13 +294,14 @@ class IndexStore:
         root.verify()
         with self.lock, self.connection:
             self.connection.execute(
-                """INSERT INTO approved_roots(selection_path, canonical_path, device, inode)
-                   VALUES (?, ?, ?, ?)
+                """INSERT INTO approved_roots(selection_path, canonical_path, device, inode, mount_id)
+                   VALUES (?, ?, ?, ?, ?)
                    ON CONFLICT(selection_path) DO UPDATE SET
                        canonical_path=excluded.canonical_path,
                        device=excluded.device,
-                       inode=excluded.inode""",
-                (root.selection_path, str(root.path), root.device, root.inode),
+                       inode=excluded.inode,
+                       mount_id=excluded.mount_id""",
+                (root.selection_path, str(root.path), root.device, root.inode, root.mount_id),
             )
 
     def set_approved_roots(self, roots: Iterable[SelectedRoot]) -> None:
@@ -306,24 +311,31 @@ class IndexStore:
         with self.lock, self.connection:
             self.connection.execute("DELETE FROM approved_roots")
             self.connection.executemany(
-                "INSERT INTO approved_roots(selection_path, canonical_path, device, inode) VALUES (?, ?, ?, ?)",
-                [(root.selection_path, str(root.path), root.device, root.inode) for root in selected],
+                "INSERT INTO approved_roots(selection_path, canonical_path, device, inode, mount_id) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [(root.selection_path, str(root.path), root.device, root.inode, root.mount_id) for root in selected],
             )
 
     def restore_root(self, path: Path | str) -> SelectedRoot:
         key = self._selection_key(path)
         with self.lock:
             row = self.connection.execute(
-                "SELECT canonical_path, device, inode FROM approved_roots WHERE selection_path = ?", (key,)
+                "SELECT canonical_path, device, inode, mount_id FROM approved_roots WHERE selection_path = ?", (key,)
             ).fetchone()
             if row is None:
                 row = self.connection.execute(
-                    "SELECT canonical_path, device, inode FROM approved_roots WHERE canonical_path = ?", (key,)
+                    "SELECT canonical_path, device, inode, mount_id FROM approved_roots WHERE canonical_path = ?",
+                    (key,),
                 ).fetchone()
         if row is None:
             raise PathSafetyError("folder must be selected again")
         selected = SelectedRoot(Path(path))
-        if str(selected.path) != str(row[0]) or selected.device != int(row[1]) or selected.inode != int(row[2]):
+        if (
+            str(selected.path) != str(row[0])
+            or selected.device != int(row[1])
+            or selected.inode != int(row[2])
+            or selected.mount_id != row[3]
+        ):
             raise PathSafetyError("selected folder changed; select it again")
         return selected
 
@@ -590,7 +602,6 @@ class IndexEngine:
         self.max_text_bytes = max_text_bytes
         self.chunk_size = chunk_size
         self.limits = limits if limits is not None else DocumentLimits()
-        self._ocr_runner: OcrRunner | None = None
         self._roots: dict[str, SelectedRoot] = {}
 
     def _pin_root(self, root: SelectedRoot | Path | str) -> SelectedRoot:
@@ -618,22 +629,6 @@ class IndexEngine:
             return True
         return any(parts[: len(excluded)] == excluded for excluded in excluded_paths)
 
-    def _ocr(self) -> OcrRunner | None:
-        """Lazy bounded OCR runner with private scratch outside selected roots."""
-
-        if self._ocr_runner is None:
-            try:
-                workdir = self.store.database_path.parent / "ocr-tmp"
-                IndexStore._prepare_private_parent(workdir)
-                self._ocr_runner = OcrRunner(
-                    self.limits.with_ocr_budget(),
-                    workdir=workdir,
-                    max_image_bytes=self.limits.max_document_bytes,
-                )
-            except (PathSafetyError, OSError, ValueError):
-                return None
-        return self._ocr_runner
-
     def _safe_extract(
         self, data: bytes, relative_path: str, file_started: float, *, with_ocr: bool
     ) -> tuple[list[Chunk], tuple[str, ...], str | None, int | None, int | None]:
@@ -642,8 +637,14 @@ class IndexEngine:
         if time.monotonic() - file_started > self.limits.max_document_seconds:
             return [], ("limit.time",), None, None, None
         try:
-            runner = self._ocr() if with_ocr else None
-            result = extract_file(data, relative_path, self.limits, runner, chunk_size=self.chunk_size)
+            result = extract_file(
+                data,
+                relative_path,
+                self.limits,
+                chunk_size=self.chunk_size,
+                cache=self.store.database_path.parent,
+                deadline=file_started + self.limits.max_document_seconds,
+            )
         except Exception as exc:
             return [], ("extraction." + type(exc).__name__.lower(),), None, None, None
         if with_ocr:
@@ -687,32 +688,32 @@ class IndexEngine:
             if eligible and remaining < 1:
                 raise PathSafetyError("file grew beyond its indexing limit")
             info = os.fstat(stream.fileno())
-        chunks: list[Chunk] = []
-        author: str | None = None
-        document_created: int | None = None
-        document_modified: int | None = None
-        if is_plain and eligible:
-            raw = b"".join(content)
-            if content_type in (".txt", ".md", ".markdown"):
-                chunks, plain_notes, _, _, _ = self._safe_extract(raw, relative_path, file_started, with_ocr=False)
-                notes.extend(plain_notes)
-            else:
-                text = raw.decode("utf-8", errors="replace")
-                chunks = [
-                    Chunk(text=text[offset : offset + self.chunk_size])
-                    for offset in range(0, len(text), self.chunk_size)
-                ]
-        elif is_document:
-            if eligible and content:
-                chunks, doc_notes, author, document_created, document_modified = self._safe_extract(
-                    b"".join(content), relative_path, file_started, with_ocr=True
-                )
-                notes.extend(doc_notes)
-                chunks = self._bound_document_chunks(chunks, notes)
-            elif eligible:
-                notes.append("document.empty")
-            else:
-                notes.append("limit.size")
+            chunks: list[Chunk] = []
+            author: str | None = None
+            document_created: int | None = None
+            document_modified: int | None = None
+            if is_plain and eligible:
+                raw = b"".join(content)
+                if content_type in (".txt", ".md", ".markdown"):
+                    chunks, plain_notes, _, _, _ = self._safe_extract(raw, relative_path, file_started, with_ocr=False)
+                    notes.extend(plain_notes)
+                else:
+                    text = raw.decode("utf-8", errors="replace")
+                    chunks = [
+                        Chunk(text=text[offset : offset + self.chunk_size])
+                        for offset in range(0, len(text), self.chunk_size)
+                    ]
+            elif is_document:
+                if eligible and content:
+                    chunks, doc_notes, author, document_created, document_modified = self._safe_extract(
+                        b"".join(content), relative_path, file_started, with_ocr=True
+                    )
+                    notes.extend(doc_notes)
+                    chunks = self._bound_document_chunks(chunks, notes)
+                elif eligible:
+                    notes.append("document.empty")
+                else:
+                    notes.append("limit.size")
         root_hash = self._root_hash(root)
         path_hash = self.store.path_hash(f"{root_hash}\x00{relative_path}")
         record = FileRecord(
@@ -782,7 +783,7 @@ class IndexEngine:
             record, chunks = self._read_selected(selected, relative_path)
             existing = self.store.get_by_hash(record.path_hash)
             if existing and existing.size == record.size and existing.mtime_ns == record.mtime_ns:
-                if existing.content_hash == record.content_hash:
+                if existing.content_hash == record.content_hash and existing.notes == record.notes:
                     return False
             self.store.replace_file(record, chunks)
             return True

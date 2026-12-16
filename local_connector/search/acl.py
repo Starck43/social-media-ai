@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import os
-import stat
 from pathlib import Path
 from typing import Callable, Iterable, Protocol, runtime_checkable
 
-from ..paths import DEFAULT_EXCLUDED_NAMES, PathSafetyError, SelectedRoot, _relative_parts
+from ..paths import DEFAULT_EXCLUDED_NAMES, PathSafetyError, _relative_parts, open_selected_file
 from .models import RootRegistration, SearchError
 
 
@@ -118,18 +117,6 @@ def policy_allows(folder_policy: object | None, root_id: str, relative_path: str
     return False
 
 
-def _root_euid_allows_dir_traverse(info: os.stat_result) -> bool:
-    if os.geteuid() != 0:
-        return True
-    return bool(info.st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH))
-
-
-def _root_euid_allows_file_read(info: os.stat_result) -> bool:
-    if os.geteuid() != 0:
-        return True
-    return bool(info.st_mode & (stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH))
-
-
 def verify_root_and_file_access(
     registration: RootRegistration,
     relative_path: str,
@@ -148,55 +135,16 @@ def verify_root_and_file_access(
         return None
     if not policy_allows(folder_policy, registration.root_id, relative_path):
         return None
+    selected = registration.selected
     try:
-        parts = _relative_parts(relative_path)
-    except PathSafetyError:
-        return None
-
-    selected: SelectedRoot = registration.selected
-    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
-    file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
-
-    try:
-        current = selected.open()
+        with open_selected_file(selected, relative_path) as stream:
+            info = os.fstat(stream.fileno())
+            if os_access_check is not None:
+                try:
+                    if os_access_check(selected.path.joinpath(*_relative_parts(relative_path)), info) is not True:
+                        return None
+                except Exception:
+                    return None
+            return info
     except (OSError, PathSafetyError):
         return None
-
-    file_fd: int | None = None
-    try:
-        root_info = os.fstat(current)
-        if not _root_euid_allows_dir_traverse(root_info):
-            return None
-        for part in parts[:-1]:
-            child = os.open(part, dir_flags, dir_fd=current)
-            os.close(current)
-            current = child
-            dir_info = os.fstat(current)
-            if not _root_euid_allows_dir_traverse(dir_info):
-                return None
-        file_fd = os.open(parts[-1], file_flags, dir_fd=current)
-        info = os.fstat(file_fd)
-    except OSError:
-        return None
-    finally:
-        os.close(current)
-        if file_fd is not None:
-            os.close(file_fd)
-
-    if not stat.S_ISREG(info.st_mode):
-        return None
-    if not _root_euid_allows_file_read(info):
-        return None
-    if os_access_check is not None:
-        try:
-            if os_access_check(selected.path.joinpath(*parts), info) is not True:
-                return None
-        except Exception:
-            return None
-
-    # Re-verify root identity after handle walk to close root-swap TOCTOU window.
-    try:
-        selected.verify()
-    except (OSError, PathSafetyError):
-        return None
-    return info

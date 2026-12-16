@@ -15,7 +15,14 @@ __source_only__ = True
 def raw_plan():
     return {
         "dry_run": True,
-        "bindings": [{"name": "cached", "capability": "vk.posts.read", "resource_id": 13}],
+        "bindings": [
+            {
+                "name": "cached",
+                "capability": "vk.posts.read",
+                "resource_id": 13,
+                "vk_access": {"mode": "api"},
+            }
+        ],
         "steps": [{"name": "review", "operation": "social.cached", "bindings": ["cached"], "max_items": 5}],
         "effect_preview": {
             "keywords": ["ремонт", "проект"],
@@ -90,13 +97,15 @@ def test_ordinary_plan_dump_and_legacy_refusal_unchanged(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_literal_preview_reports_counts_and_never_reserves_rate_capacity():
+async def test_literal_preview_reports_counts_and_never_reserves_rate_capacity(caplog):
     from app.services.task_run_effect_preview import MAX_EFFECT_PREVIEW_TEXT, preview_keywords, safe_effect_preview
 
     raw = raw_plan()
     raw["effect_preview"]["keywords"] = ["РЕМОНТ", ".*"]
     config = parse_execution_plan(json.dumps(raw)).effect_preview
+    caplog.set_level("INFO", logger="app.services.ai.trigger_evaluator")
     receipt = await preview_keywords(config, ["ремонт .*", "ремонт других изделий", ".*", None])
+    assert not [entry for entry in caplog.records if entry.name == "app.services.ai.trigger_evaluator"]
     assert receipt == {
         "scanned": 4,
         "matched": 1,
@@ -154,3 +163,52 @@ def test_nested_preview_evidence_stays_out_of_public_receipt_progress_and_bell(m
         exposed = json.dumps(public, default=str)
         for private in ("effect_preview", "matched", "scanned", "4163", "synthetic-only", "not_reserved"):
             assert private not in exposed
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        {"vk_access": {"mode": "user", "credential_id": 73}},
+        {"vk_access": None},
+        {"capability": "telegram.posts.read", "vk_access": None},
+    ],
+)
+def test_preview_requires_explicit_vk_service_pin_only(selection):
+    raw = raw_plan()
+    raw["bindings"][0].update(selection)
+    with pytest.raises(ExecutionPlanError, match="invalid_execution_plan"):
+        parse_execution_plan(json.dumps(raw))
+
+
+@pytest.mark.asyncio
+async def test_preview_resource_guard_never_renews_and_resets_without_affecting_ordinary_plans(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.services.social import vk_connections
+    from app.services.social.vk_access import VKSelection
+    from app.services.task_run_effect_preview import effect_preview_resources
+
+    refresh = AsyncMock(side_effect=AssertionError("preview no-renew scope must not invoke OAuth"))
+    monkeypatch.setattr(vk_connections, "_renew_if_expiring", refresh)
+    raw = raw_plan()
+    preview = parse_execution_plan(json.dumps(raw))
+    raw.pop("effect_preview")
+    ordinary = parse_execution_plan(json.dumps(raw))
+
+    monkeypatch.setattr(settings, "NATIVE_EFFECT_PREVIEW_ENABLED", False)
+    with pytest.raises(ExecutionPlanError, match="unsupported_execution_effects"), effect_preview_resources(preview):
+        pytest.fail("disabled preview must not enter resource resolution")
+    with effect_preview_resources(ordinary):
+        assert not vk_connections._read_only.get()
+
+    monkeypatch.setattr(settings, "NATIVE_EFFECT_PREVIEW_ENABLED", True)
+    with effect_preview_resources(preview):
+        assert vk_connections._read_only.get()
+        assert (
+            await vk_connections._renew_expired_selection(
+                VKSelection("user", 73), tenant_id=1, actor_id=2, include_credential=False, canonical_read=True
+            )
+            is None
+        )
+    refresh.assert_not_called()
+    assert not vk_connections._read_only.get()

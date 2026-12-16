@@ -1,14 +1,55 @@
 """Read-only cached keyword evaluation; never reserve or release an effect."""
 
 from collections.abc import Iterable
-from types import SimpleNamespace
+from contextlib import contextmanager
 
+from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
+
+from app.core.config import settings
+from app.models import Platform, Source
 from app.services.ai.trigger_evaluator import TriggerEvaluator
-from app.services.execution_plan_contracts import MAX_EFFECT_PREVIEW_ITEMS, NativeEffectPreview
-from app.types import BotTriggerType
+from app.services.execution_plan_contracts import MAX_EFFECT_PREVIEW_ITEMS, ExecutionPlanError, NativeEffectPreview
+from app.services.social.vk_connections import without_vk_renewal
+from app.types import PlatformType
 
 MAX_GUARD_VALUE = 2147483647
 MAX_EFFECT_PREVIEW_TEXT = 16384
+
+
+@contextmanager
+def effect_preview_resources(plan):
+    """Fence all resource resolution for preview; ordinary plans are untouched."""
+    if plan.effect_preview is None:
+        yield
+        return
+    if not settings.NATIVE_EFFECT_PREVIEW_ENABLED:
+        raise ExecutionPlanError("unsupported_execution_effects")
+    with without_vk_renewal():
+        yield
+
+
+async def lock_effect_preview_source(session, tenant_id: int, source_id: int) -> None:
+    """Pin lifecycle rows before canonical resource checks; never wait on a source writer."""
+    query = (
+        select(Source.id)
+        .join(Platform)
+        .where(
+            Source.id == source_id,
+            Source.available_for_task_binding(tenant_id),
+            Platform.platform_type == PlatformType.VK,
+            Platform.is_active.is_(True),
+        )
+        .with_for_update(read=True, of=(Source, Platform), nowait=True)
+    )
+    try:
+        selected = await session.scalar(query)
+    except DBAPIError as error:
+        if getattr(error.orig, "sqlstate", None) == "55P03":
+            raise ExecutionPlanError("resource_unavailable") from None
+        raise
+    if selected is None:
+        raise ExecutionPlanError("resource_unavailable")
 
 
 async def preview_keywords(config: NativeEffectPreview, texts: Iterable[str | None]) -> dict:
@@ -16,15 +57,11 @@ async def preview_keywords(config: NativeEffectPreview, texts: Iterable[str | No
     items = [{"text": value or ""} for value in texts]
     if len(items) > MAX_EFFECT_PREVIEW_ITEMS or any(len(item["text"]) > MAX_EFFECT_PREVIEW_TEXT for item in items):
         raise ValueError("invalid_effect_preview")
-    trigger = SimpleNamespace(
-        trigger_type=BotTriggerType.KEYWORD_MATCH,
-        trigger_config={
-            "keywords": config.keywords,
-            "mode": config.mode,
-            "case_sensitive": config.case_sensitive,
-        },
+    # Use the exact legacy literal matcher without the dispatcher for trigger
+    # kinds (which logs counts). Private preview counts stay in the receipt only.
+    matching = await TriggerEvaluator()._filter_by_keywords(
+        items, {"keywords": config.keywords, "mode": config.mode, "case_sensitive": config.case_sensitive}
     )
-    matching = await TriggerEvaluator().should_analyze(items, trigger)
     return {
         "scanned": len(items),
         "matched": len(matching),

@@ -257,7 +257,15 @@ async def _authorize_step(session, run, plan, step, outputs):
         payer = await validate_plan_payer(session, plan, run.principal_id)
         if payer != run.payer_user_id:
             raise TaskRunStopped("payer_unavailable")
-        resources = await _resolve_bindings(session, run, plan, step, outputs)
+        from app.services.task_run_effect_preview import effect_preview_resources, lock_effect_preview_source
+
+        with effect_preview_resources(plan):
+            if plan.effect_preview is not None:
+                # Existing actor/workspace/membership share locks precede the
+                # lifecycle lock. This dry-run uses the same transaction through
+                # authorization, the local cache read and claimed checkpoint.
+                await lock_effect_preview_source(session, run.tenant_id, plan.bindings[0].resource_id)
+            resources = await _resolve_bindings(session, run, plan, step, outputs)
         required = None
         if step.operation.startswith("social.") and not plan.dry_run:
             from sqlalchemy.orm import selectinload

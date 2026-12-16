@@ -706,6 +706,14 @@ def _binding_vk_required_methods(plan) -> dict[str, frozenset[str]]:
 
 
 async def _validate_resources(session, identity, plan):
+    from app.services.task_run_effect_preview import effect_preview_resources
+
+    # Shared by draft preview, publication, admission and revision restore.
+    with effect_preview_resources(plan):
+        return await _validate_plan_resources(session, identity, plan)
+
+
+async def _validate_plan_resources(session, identity, plan):
     if any(step.operation == "messages.store_groups" for step in plan.steps) and not _permits(
         identity, "unifiedmessage", ActionType.CREATE
     ):

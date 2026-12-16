@@ -224,6 +224,9 @@ class ExecutionPlan(Contract):
                 or len(self.steps) != 1
                 or len(bindings) != 1
                 or step.operation != "social.cached"
+                or self.bindings[0].capability != "vk.posts.read"
+                or (pin := self.bindings[0].selection().vk_access) is None
+                or pin.mode != "api"
                 or step.bindings != tuple(bindings)
                 or step.parameters is not None
                 or step.on_failure != "stop"

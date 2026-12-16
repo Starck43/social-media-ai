@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from unittest.mock import AsyncMock
 
@@ -14,7 +15,8 @@ from app.core.config import settings
 from app.core.database import async_session_maker
 from app.jobs.claim_outcomes import JobClaimLostError
 from app.jobs.dispatcher import _execute_claimed
-from app.models import BotAction, CollectedItem, Job, LLMAttempt, LLMOutcomeEvent, TenantUser
+from app.models import BotAction, CollectedItem, Job, LLMAttempt, LLMOutcomeEvent, Source, TenantUser
+from app.models.identity.user_credential import UserCredential
 from app.models.llm.llm_dispatch_receipt import LLMDispatchReceipt
 from app.models.managers.job_manager import JobManager
 from app.models.planner import TaskRun
@@ -100,6 +102,9 @@ async def _publish(workspace, source_id, *, preview=True):
     require_isolated_schema()
     with workspace.scope():
         task = await task_service.create(CreateTask(title="Synthetic T99 effect preview"))
+        if preview:
+            draft = await execution_plan_service.preview(task.id, _raw(source_id))
+            assert draft["runnable"] is True
         ref = await execution_plan_service.publish(
             task.id, task.version, _raw(source_id, preview=preview), require_runnable=True
         )
@@ -117,7 +122,18 @@ async def _assert_no_effects(tenant_id):
             )
 
 
-async def test_claimed_preview_is_once_scoped_and_never_charged(workspace, vk_sources, no_remote):
+async def test_claimed_preview_is_once_scoped_and_never_charged(workspace, vk_sources, no_remote, monkeypatch):
+    from app.integrations import task_resources
+    from app.services.social import vk_connections
+
+    checked = []
+    canonical = task_resources.check_canonical_read_access
+
+    async def observe(*args, **kwargs):
+        checked.append(vk_connections._read_only.get())
+        return await canonical(*args, **kwargs)
+
+    monkeypatch.setattr(task_resources, "check_canonical_read_access", observe)
     before = await _seed_cache(workspace, vk_sources)
     task, ref, receipt = await _publish(workspace, vk_sources[0])
 
@@ -168,6 +184,7 @@ async def test_claimed_preview_is_once_scoped_and_never_charged(workspace, vk_so
         for private in ("effect_preview", "matched", "scanned", "cooldown_seconds", "source_id", "Synthetic content"):
             assert private not in payload
     assert await _capture_cache([tenant.id for tenant in workspace.tenants]) == before
+    assert len(checked) >= 4 and all(checked)  # draft, publish, admission and claimed worker
     await _assert_no_effects(workspace.tenants[0].id)
 
 
@@ -209,8 +226,16 @@ async def test_master_off_refuses_new_preview_and_keeps_ordinary_dry_run(workspa
     require_isolated_schema()
     with workspace.scope():
         task = await task_service.create(CreateTask(title="Synthetic OFF preview"))
-        with pytest.raises(ExecutionPlanError, match="unsupported_execution_effects"):
-            await execution_plan_service.publish(task.id, task.version, _raw(vk_sources[0]))
+        from app.integrations import task_resources
+
+        forbidden = AsyncMock(side_effect=AssertionError("OFF must stop before credential resolution"))
+        with monkeypatch.context() as observed:
+            observed.setattr(task_resources, "check_canonical_read_access", forbidden)
+            with pytest.raises(ExecutionPlanError, match="unsupported_execution_effects"):
+                await execution_plan_service.preview(task.id, _raw(vk_sources[0]))
+            with pytest.raises(ExecutionPlanError, match="unsupported_execution_effects"):
+                await execution_plan_service.publish(task.id, task.version, _raw(vk_sources[0]))
+        forbidden.assert_not_called()
         assert await execution_plan_service.get_reference(task.id) is None
     _, _, ordinary = await _publish(workspace, vk_sources[0], preview=False)
     job = await JobManager.claim_job(ordinary.job_id)
@@ -241,3 +266,79 @@ async def test_oversize_cache_refuses_preview_without_reporting_match(workspace,
         assert run.result["code"] == "task_step_unavailable" and not run.result.get("steps")
         assert run.checkpoint_encrypted is None
     await _assert_no_effects(tenant_id)
+
+
+async def test_preview_rejects_expired_personal_pin_without_resolution_or_vault_change(
+    workspace, vk_sources, no_remote, monkeypatch
+):
+    from app.integrations import task_resources
+    from app.services.social import vk_connections
+
+    require_isolated_schema()
+    expiry = datetime.now(timezone.utc) - timedelta(hours=2)
+    meta = {"refresh_available": True, "scope": "wall"}
+    async with async_session_maker() as session, session.begin():
+        credential = UserCredential(
+            user_id=workspace.user.id,
+            platform="vk",
+            kind="user_token",
+            secret_encrypted="inert-synthetic-sealed",
+            refresh_secret_encrypted="inert-synthetic-refresh-sealed",
+            expires_at=expiry,
+            meta=meta,
+        )
+        session.add(credential)
+        await session.flush()
+        credential_id = credential.id
+
+    inspect = AsyncMock(side_effect=AssertionError("unsupported personal preview must not resolve credentials"))
+    renew = AsyncMock(side_effect=AssertionError("unsupported personal preview must not refresh"))
+    monkeypatch.setattr(task_resources, "check_canonical_read_access", inspect)
+    monkeypatch.setattr(vk_connections, "_renew_if_expiring", renew)
+    raw = json.loads(_raw(vk_sources[0]))
+    raw["bindings"][0]["vk_access"] = {"mode": "user", "credential_id": credential_id}
+    with workspace.scope():
+        task = await task_service.create(CreateTask(title="Unsupported personal preview"))
+        for command in (
+            lambda: execution_plan_service.preview(task.id, json.dumps(raw)),
+            lambda: execution_plan_service.publish(task.id, task.version, json.dumps(raw)),
+        ):
+            with pytest.raises(ExecutionPlanError, match="invalid_execution_plan"):
+                await command()
+        assert await execution_plan_service.get_reference(task.id) is None
+
+    inspect.assert_not_called()
+    renew.assert_not_called()
+    async with async_session_maker() as session:
+        row = await session.get(UserCredential, credential_id)
+        assert row.is_active and row.expires_at == expiry and row.meta == meta
+        assert row.secret_encrypted == "inert-synthetic-sealed"
+        assert row.refresh_secret_encrypted == "inert-synthetic-refresh-sealed"
+
+
+@pytest.mark.parametrize("during_writer", [False, True], ids=["disabled", "busy"])
+async def test_preview_refuses_a_disabled_or_contended_source(workspace, vk_sources, no_remote, during_writer):
+    _, _, receipt = await _publish(workspace, vk_sources[0])
+    if during_writer:
+        async with async_session_maker() as session, session.begin():
+            with workspace.scope():
+                disabled = await Source.objects.update_by_id(vk_sources[0], is_active=False, session=session)
+                assert not disabled.is_active
+            job = await JobManager.claim_job(receipt.job_id)
+            assert job is not None
+            # Use the ordinary lifecycle transaction, not a manufactured old
+            # lock cycle. The source proof must stop instead of waiting.
+            outcome = await asyncio.wait_for(_execute_claimed(job), timeout=15)
+    else:
+        with workspace.scope():
+            disabled = await Source.objects.update_by_id(vk_sources[0], is_active=False)
+            assert not disabled.is_active
+        job = await JobManager.claim_job(receipt.job_id)
+        assert job is not None
+        outcome = await _execute_claimed(job)
+    assert outcome["status"] == "failed"
+    async with async_session_maker() as session:
+        run = await session.get(TaskRun, receipt.run_id)
+        assert run.result["code"] == "resource_unavailable" and not run.result.get("steps")
+        assert run.checkpoint_encrypted is None
+    await _assert_no_effects(workspace.tenants[0].id)

@@ -59,7 +59,9 @@ class DeviceCommandSession:
         self.enabled = enabled
         self._closed = False
 
-    def handle_frame(self, payload: bytes, *, now: int | None = None) -> bytes:
+    def handle_frame(
+        self, payload: bytes, *, now: int | None = None, send: Callable[[bytes], object] | None = None
+    ) -> bytes:
         """Process one incoming control frame and return canonical response bytes."""
 
         if not self.enabled:
@@ -67,7 +69,7 @@ class DeviceCommandSession:
         if self._closed or self.receiver.revoked:
             raise ProtocolError("device command session is closed or revoked", code="denied")
         try:
-            return self.receiver.handle_payload(payload, now=now)
+            return self.receiver.handle_payload(payload, now=now, send=send)
         except SearchProtocolError as exc:
             raise ProtocolError(exc.code, code=exc.code) from exc
 
@@ -80,13 +82,18 @@ class DeviceCommandSession:
     ) -> bytes:
         """Verify, execute and send one canonical response frame over an active transport."""
 
-        response = self.handle_frame(payload, now=now)
-        send(response)
-        return response
+        def deliver(response: bytes) -> None:
+            if self._closed or self.receiver.revoked or not self.enabled:
+                raise ProtocolError("device command session is closed or revoked", code="denied")
+            send(response)
+
+        return self.handle_frame(payload, now=now, send=deliver)
 
     def revoke_and_close(self, *, device_epoch: int | None = None) -> None:
-        self._closed = True
-        self.receiver.revoke(device_epoch=device_epoch)
+        with self.receiver.release_lock:
+            self._closed = True
+            self.receiver.revoke(device_epoch=device_epoch)
 
     def close(self) -> None:
-        self._closed = True
+        with self.receiver.release_lock:
+            self._closed = True

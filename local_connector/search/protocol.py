@@ -14,14 +14,17 @@ import hashlib
 import json
 import logging
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..index import root_hash
+from ..paths import PathSafetyError
 from .engine import LocalSearchService
 from .models import (
     DEFAULT_ENABLED_OPERATIONS,
     HEX32_PATTERN,
+    HEX64_PATTERN,
     MAX_CONTROL_BYTES,
     MAX_FETCH_BYTES,
     MAX_HITS,
@@ -374,6 +377,7 @@ class SignedCommandReceiver:
         clock_skew_seconds: int = 0,
         fetcher: object | None = None,
         fetch_confirmation: object | None = None,
+        delete_confirmation: Callable[[VerifiedCommand], tuple[int, str] | None] | None = None,
         fetch_sink: object | None = None,
         version_issuer: object | None = None,
     ) -> None:
@@ -401,17 +405,20 @@ class SignedCommandReceiver:
         self.clock_skew_seconds = clock_skew_seconds
         self.fetcher = fetcher
         self.fetch_confirmation = fetch_confirmation
+        self.delete_confirmation = delete_confirmation
+        self.release_lock = search_service.store.release_lock
         self.fetch_sink = fetch_sink
         self.version_issuer = version_issuer
         self.revoked = False
 
     def revoke(self, *, device_epoch: int | None = None) -> None:
-        self.revoked = True
-        if device_epoch is not None and device_epoch > self.device_epoch:
-            self.device_epoch = device_epoch
-        else:
-            self.device_epoch += 1
-        self.replay_ledger.invalidate_device(self.device_id)
+        with self.release_lock:
+            self.revoked = True
+            if device_epoch is not None and device_epoch > self.device_epoch:
+                self.device_epoch = device_epoch
+            else:
+                self.device_epoch += 1
+            self.replay_ledger.invalidate_device(self.device_id)
 
     def update_epochs(
         self,
@@ -420,24 +427,25 @@ class SignedCommandReceiver:
         consent_epoch: int | None = None,
         policy_epoch: int | None = None,
     ) -> None:
-        changed = False
-        if device_epoch is not None and device_epoch != self.device_epoch:
-            if device_epoch < self.device_epoch:
-                raise SearchProtocolError("stale")
-            self.device_epoch = device_epoch
-            changed = True
-        if consent_epoch is not None and consent_epoch != self.consent_epoch:
-            if consent_epoch < self.consent_epoch:
-                raise SearchProtocolError("stale")
-            self.consent_epoch = consent_epoch
-            changed = True
-        if policy_epoch is not None and policy_epoch != self.policy_epoch:
-            if policy_epoch < self.policy_epoch:
-                raise SearchProtocolError("stale")
-            self.policy_epoch = policy_epoch
-            changed = True
-        if changed:
-            self.replay_ledger.invalidate_device(self.device_id)
+        with self.release_lock:
+            changed = False
+            if device_epoch is not None and device_epoch != self.device_epoch:
+                if device_epoch < self.device_epoch:
+                    raise SearchProtocolError("stale")
+                self.device_epoch = device_epoch
+                changed = True
+            if consent_epoch is not None and consent_epoch != self.consent_epoch:
+                if consent_epoch < self.consent_epoch:
+                    raise SearchProtocolError("stale")
+                self.consent_epoch = consent_epoch
+                changed = True
+            if policy_epoch is not None and policy_epoch != self.policy_epoch:
+                if policy_epoch < self.policy_epoch:
+                    raise SearchProtocolError("stale")
+                self.policy_epoch = policy_epoch
+                changed = True
+            if changed:
+                self.replay_ledger.invalidate_device(self.device_id)
 
     def _base_response(self, cmd: VerifiedCommand, *, outcome: str) -> dict[str, Any]:
         return {
@@ -529,47 +537,64 @@ class SignedCommandReceiver:
             self.policy_epoch,
         )
 
-    def _reauthorize_cached_reply(self, cmd: VerifiedCommand, cached_json: str | None) -> bytes:
-        if self.revoked or not self._epochs_match(cmd) or cached_json is None:
-            outcome = "denied" if self.revoked else ("stale" if not self._epochs_match(cmd) else "unknown")
-            return self._error_response(cmd, outcome=outcome)
-
-        try:
-            payload = decode_control_payload(cached_json.encode("utf-8"))
-        except SearchProtocolError:
-            return self._error_response(cmd, outcome="unknown")
-
-        if cmd.operation != "search":
-            if payload.get("outcome") != "succeeded":
-                return canonical_json(payload)
-            consented_roots = {
-                reg.root_id
-                for reg in self.search_service.root_registrations()
-                if reg.boundary == "company" and reg.cloud_consented
-            }
-            if cmd.operation == "file.fetch":
-                if self.search_service.store.pause_reason == "deleted":
-                    return self._fetch_response(cmd, outcome="stale")
-                if cmd.args.get("root_id") not in consented_roots:
-                    return self._fetch_response(cmd, outcome="denied")
-            elif cmd.operation == "index.delete":
-                if any(root_id not in consented_roots for root_id in cmd.args.get("root_ids", [])):
-                    return self._delete_response(cmd, outcome="denied")
-            return canonical_json(payload)
-
-        if payload.get("outcome") != "succeeded":
-            return self._search_response(cmd, outcome=str(payload.get("outcome", "unknown")))
-
-        if self.search_service.store.pause_reason == "deleted":
-            return self._search_response(cmd, outcome="stale")
-
-        consented_roots = {
-            reg.root_id
+    def _scope(self, cmd: VerifiedCommand) -> str:
+        """Bind persisted results to the approved directories and deletion fence."""
+        roots = {
+            reg.root_id: root_hash(reg.selected)
             for reg in self.search_service.root_registrations()
             if reg.boundary == "company" and reg.cloud_consented
         }
-        if any(root_id not in consented_roots for root_id in cmd.args.get("roots", [])):
-            return self._search_response(cmd, outcome="denied")
+        generation = self.search_service.store.generation
+        binding = [cmd.tenant_id, cmd.owner_id, generation, roots]
+        return hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
+
+    def _denial(self, cmd: VerifiedCommand, scope: str | None, now: int | None) -> str | None:
+        if self.revoked or cmd.operation not in self.enabled_operations:
+            return "denied"
+        if not self._epochs_match(cmd):
+            return "stale"
+        if (int(time.time()) if now is None else now) >= cmd.expires_at:
+            return "expired"
+        if cmd.operation == "health":
+            return None
+        current = {
+            reg.root_id: reg.selected
+            for reg in self.search_service.root_registrations()
+            if reg.boundary == "company" and reg.cloud_consented
+        }
+        requested = cmd.args.get("roots", cmd.args.get("root_ids", ()))
+        if cmd.operation == "index.status" and "roots" not in cmd.args:
+            requested = tuple(current)
+        if cmd.operation == "file.fetch":
+            requested = [cmd.args["root_id"]]
+        try:
+            for name in requested:
+                current[name].verify()
+        except (KeyError, OSError, PathSafetyError):
+            return "denied"
+        if scope != self._scope(cmd):
+            return "stale"
+        if cmd.operation == "file.fetch":
+            root_id = cmd.args["root_id"]
+            path = cmd.args["relative_path"]
+            record = self.search_service.store.get_by_hash(cmd.args["object_id"])
+            if record is None or record.root_hash != root_hash(current[root_id]) or record.relative_path != path:
+                return "denied"
+            if not self.search_service.verify_reference_access(root_id, path, cloud_egress=True):
+                return "denied"
+        return None
+
+    def _release(self, cmd: VerifiedCommand, response: bytes, scope: str | None, now: int | None) -> bytes:
+        payload = decode_control_payload(response)
+        if payload.get("outcome") != "succeeded":
+            return response
+        denial = self._denial(cmd, scope, now)
+        if denial:
+            return self._error_response(cmd, outcome=denial)
+        if cmd.operation != "search":
+            return response
+        if self.search_service.store.pause_reason == "deleted":
+            return self._search_response(cmd, outcome="stale")
 
         filtered_hits: list[dict[str, Any]] = []
         partial = bool(payload.get("partial", False))
@@ -629,35 +654,34 @@ class SignedCommandReceiver:
         resp["roots"] = [{"indexed_files": counts.get(root_id, 0), "root_id": root_id} for root_id in sorted(requested)]
         return canonical_json(resp)
 
-    def _execute_index_delete(self, cmd: VerifiedCommand) -> tuple[bytes, bool]:
-        from ..index import IndexStore, root_hash
-
-        scope = str(cmd.args.get("scope", "index"))
-        requested = _validate_root_list(cmd.args["root_ids"])
-        consented = {
-            reg.root_id: reg
-            for reg in self.search_service.root_registrations()
-            if reg.boundary == "company" and reg.cloud_consented
-        }
-        if any(root_id not in consented for root_id in requested):
+    def _execute_index_delete(self, cmd: VerifiedCommand, scope: str, now: int | None) -> tuple[bytes, bool]:
+        if not callable(self.delete_confirmation):
             return self._delete_response(cmd, outcome="denied"), False
-        if scope == "all":
-            root_hashes: list[str] | None = None
-        else:
-            root_hashes = [root_hash(consented[root_id].selected) for root_id in requested]
-        store: IndexStore = self.search_service.store
-        report = store.delete_scope(
-            request_id=cmd.request_id,
-            request_digest=cmd.digest,
-            root_hashes=root_hashes,
-            pause=True,
-        )
+        requested = _validate_root_list(cmd.args["root_ids"])
+        with self.release_lock:
+            denial = self._denial(cmd, scope, now)
+            if denial:
+                return self._delete_response(cmd, outcome=denial), False
+        approval = self.delete_confirmation(cmd)
+        if approval != (cmd.owner_id, cmd.digest) or type(approval[0]) is not int:
+            return self._delete_response(cmd, outcome="denied"), False
+        with self.release_lock:
+            denial = self._denial(cmd, scope, now)
+            if denial:
+                return self._delete_response(cmd, outcome=denial), False
+            # Even "all" on the wire is limited to the explicitly confirmed roots.
+            hashes = [
+                root_hash(reg.selected) for reg in self.search_service.root_registrations() if reg.root_id in requested
+            ]
+            report = self.search_service.store.delete_scope(
+                request_id=cmd.request_id, request_digest=cmd.digest, root_hashes=hashes, pause=True
+            )
         return (
             self._delete_response(cmd, outcome="succeeded", generation=report.generation, removed=report.removed),
             bool(report.removed),
         )
 
-    def _execute_file_fetch(self, cmd: VerifiedCommand) -> tuple[bytes, bool]:
+    def _execute_file_fetch(self, cmd: VerifiedCommand, scope: str, now: int | None) -> tuple[bytes, bool]:
         from ..transfer import FetchConsent
 
         if self.fetcher is None or not callable(self.fetch_confirmation):
@@ -671,7 +695,11 @@ class SignedCommandReceiver:
         if root_id not in consented:
             return self._fetch_response(cmd, outcome="denied"), False
         consent = self.fetch_confirmation(cmd)
-        if not isinstance(consent, FetchConsent) or consent.request_id != cmd.request_id:
+        if (
+            not isinstance(consent, FetchConsent)
+            or consent.request_id != cmd.request_id
+            or consent.confirmed_by_user_id != cmd.owner_id
+        ):
             # A valid signed command is still not authority: a human confirmation must
             # already exist locally for exactly this object, root and path.
             return self._fetch_response(cmd, outcome="denied"), False
@@ -685,13 +713,26 @@ class SignedCommandReceiver:
         if consent.expected_content_hash is not None and expected_hash is not None:
             if consent.expected_content_hash != expected_hash:
                 return self._fetch_response(cmd, outcome="stale"), False
+        with self.release_lock:
+            denial = self._denial(cmd, scope, now)
+            if denial:
+                return self._fetch_response(cmd, outcome=denial), False
+        pending: list[bytes] = []
         result = self.fetcher.fetch(
             consent,
             issuer=self.version_issuer,
-            sink=self.fetch_sink,
+            sink=pending.append,
             max_bytes=cmd.args.get("max_bytes"),
             expected_content_hash=expected_hash,
         )
+        if result.complete:
+            with self.release_lock:
+                for block in pending:
+                    denial = self._denial(cmd, scope, now)
+                    if denial:
+                        return self._fetch_response(cmd, outcome=denial), False
+                    if self.fetch_sink is not None:
+                        self.fetch_sink(block)
         outcome = (
             result.state
             if result.state in {"denied", "stale", "limit_exceeded", "unavailable", "unknown"}
@@ -708,7 +749,9 @@ class SignedCommandReceiver:
             result.complete,
         )
 
-    def handle_payload(self, payload: bytes, *, now: int | None = None) -> bytes:
+    def handle_payload(
+        self, payload: bytes, *, now: int | None = None, send: Callable[[bytes], object] | None = None
+    ) -> bytes:
         """Verify and execute one signed command payload, recording durable replay state."""
 
         cmd = verify_command_envelope(
@@ -731,10 +774,16 @@ class SignedCommandReceiver:
             policy_epoch=cmd.policy_epoch,
             now=now,
         )
-        if decision.status == "duplicate":
-            if decision.state != "completed":
-                return self._error_response(cmd, outcome="unknown")
-            return self._reauthorize_cached_reply(cmd, decision.response_json)
+        with self.release_lock:
+            if decision.status == "duplicate":
+                if decision.state != "completed" or decision.response_json is None:
+                    reply = self._error_response(cmd, outcome="unknown")
+                else:
+                    reply = self._release(cmd, decision.response_json.encode(), decision.release_scope, now)
+                if send is not None:
+                    send(reply)
+                return reply
+            scope = self._scope(cmd)
 
         try:
             if self.revoked:
@@ -753,18 +802,23 @@ class SignedCommandReceiver:
             elif cmd.operation == "index.status":
                 response_bytes = self._execute_index_status(cmd)
             elif cmd.operation == "index.delete":
-                response_bytes, _executed = self._execute_index_delete(cmd)
+                response_bytes, _executed = self._execute_index_delete(cmd, scope, now)
             elif cmd.operation == "file.fetch":
-                response_bytes, _executed = self._execute_file_fetch(cmd)
+                response_bytes, _executed = self._execute_file_fetch(cmd, scope, now)
             else:
                 response_bytes = canonical_json(self._base_response(cmd, outcome="unavailable"))
 
-            self.replay_ledger.complete(
-                device_id=self.device_id,
-                request_id=cmd.request_id,
-                digest=cmd.digest,
-                response_json=response_bytes.decode("utf-8"),
-            )
+            with self.release_lock:
+                if cmd.operation == "index.delete":
+                    scope = self._scope(cmd)
+                response_bytes = self._release(cmd, response_bytes, scope, now)
+                self.replay_ledger.complete(
+                    device_id=self.device_id,
+                    request_id=cmd.request_id,
+                    digest=cmd.digest,
+                    response_json=response_bytes.decode("utf-8"),
+                    release_scope=scope,
+                )
             logger.info(
                 "local_connector_command operation=%s request_id=%s device_id=%s outcome=%s",
                 cmd.operation,
@@ -772,7 +826,6 @@ class SignedCommandReceiver:
                 cmd.device_id,
                 decode_control_payload(response_bytes).get("outcome", "unknown"),
             )
-            return response_bytes
         except Exception:
             self.replay_ledger.mark_unknown(
                 device_id=self.device_id,
@@ -780,3 +833,9 @@ class SignedCommandReceiver:
                 digest=cmd.digest,
             )
             raise
+
+        with self.release_lock:
+            response_bytes = self._release(cmd, response_bytes, scope, now)
+            if send is not None:
+                send(response_bytes)
+            return response_bytes

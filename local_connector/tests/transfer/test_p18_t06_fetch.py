@@ -261,3 +261,16 @@ def test_version_evidence_detects_mtime_change() -> None:
     indexed = FileVersion("0" * 64, 10, 1)
     touched = FileVersion("0" * 64, 10, 2)
     assert compare_versions(indexed, touched).state == "changed"
+
+
+def test_q19_deadline_discards_provisional_bytes(tmp_path: Path) -> None:
+    store, selected, record = _indexed(tmp_path)
+    try:
+        ticks = iter([0.0, 0.0, 99.0])
+        fetcher = LocalFetcher(store, {"work": selected}, clock=lambda: next(ticks, 99.0))
+        staged = []
+        result = fetcher.fetch(_consent(record), issuer=_Issuer(), sink=staged.append)
+        assert result.state == "limit_exceeded"
+        assert staged == []
+    finally:
+        store.close()

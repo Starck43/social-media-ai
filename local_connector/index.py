@@ -108,6 +108,8 @@ class IndexStore:
                 info = sidecar.stat()
                 if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
                     raise PermissionError("existing connector database sidecar is not owner-private")
+        # Serialize final device release with deletion without holding SQLite locks across sends.
+        self.release_lock = threading.RLock()
         self.lock = threading.RLock()
         lock_path = Path(f"{self.database_path}.lock")
         if lock_path.is_symlink():
@@ -161,8 +163,7 @@ class IndexStore:
             raise PermissionError("connector cache directory must not contain a symbolic link")
 
     def _create_schema(self) -> None:
-        self.connection.executescript(
-            """
+        self.connection.executescript("""
             CREATE TABLE IF NOT EXISTS files (
                 path_hash TEXT PRIMARY KEY,
                 root_hash TEXT NOT NULL,
@@ -212,8 +213,7 @@ class IndexStore:
                 device INTEGER NOT NULL,
                 inode INTEGER NOT NULL
             );
-            """
-        )
+            """)
         self._upgrade_file_columns()
         self.connection.commit()
 
@@ -374,8 +374,8 @@ class IndexStore:
             self.connection.execute("DELETE FROM chunks WHERE path_hash = ?", (record.path_hash,))
             self.connection.execute(
                 """
-                INSERT INTO files(path_hash, root_hash, relative_path, size, mtime_ns, content_hash, file_type, indexed_at,
-                                  author, document_created, document_modified, notes)
+                INSERT INTO files(path_hash, root_hash, relative_path, size, mtime_ns, content_hash, file_type,
+                                  indexed_at, author, document_created, document_modified, notes)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(path_hash) DO UPDATE SET
                     relative_path=excluded.relative_path, size=excluded.size,
@@ -426,7 +426,7 @@ class IndexStore:
         return len(removed)
 
     def delete_all(self, *, pause: bool = True) -> None:
-        with self.lock:
+        with self.release_lock, self.lock:
             with self.connection:
                 reason = "deleted" if pause else None
                 self.connection.execute(
@@ -464,7 +464,7 @@ class IndexStore:
         if roots is not None and any(type(item) is not str or not item for item in roots):
             raise ValueError("invalid delete scope")
         scope = "all" if roots is None else ",".join(sorted(roots))
-        with self.lock:
+        with self.release_lock, self.lock:
             with self.connection:
                 row = self.connection.execute(
                     "SELECT request_digest, scope, generation, removed FROM delete_fences WHERE request_id = ?",

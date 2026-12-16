@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from local_connector.search import (
     SignedCommandReceiver,
     sign_control_payload,
 )
+from local_connector.session import DeviceCommandSession, ProtocolError
 from local_connector.transfer import FetchConsent, LocalFetcher
 
 NOW = 1_700_000_000
@@ -85,7 +87,9 @@ def _receiver(service, ledger, key, **overrides) -> SignedCommandReceiver:
         "enabled_operations": ALL_OPS,
     }
     payload.update(overrides)
-    return SignedCommandReceiver(**payload)
+    receiver = SignedCommandReceiver(**payload)
+    receiver.delete_confirmation = lambda cmd: (cmd.owner_id, cmd.digest)
+    return receiver
 
 
 def _send(receiver, key, *, operation, args, request_id=None) -> dict:
@@ -389,6 +393,129 @@ def test_file_fetch_denies_unconsented_root_and_emits_schema_complete_error_repl
         assert revoked_del["outcome"] == "denied"
         assert revoked_del["scope"] == "index"
         assert revoked_del["removed"] == 0
+    finally:
+        ledger.close()
+        store.close()
+
+
+@pytest.mark.parametrize("approval", [None, (12, "wrong")])
+def test_q19_delete_requires_local_approval(tmp_path, approval):
+    store, service, ledger, key, _ = _world(tmp_path)
+    try:
+        receiver = _receiver(service, ledger, key)
+        receiver.delete_confirmation = None if approval is None else lambda cmd: approval
+        reply = _send(receiver, key, operation="index.delete", args={"root_ids": ["corp"]})
+        assert reply["outcome"] == "denied"
+        assert len(store.list_files()) == 1
+    finally:
+        ledger.close()
+        store.close()
+
+
+def test_q19_delete_all_preserves_other_roots(tmp_path):
+    store, service, ledger, key, selected = _world(tmp_path)
+    try:
+        private = tmp_path / "private"
+        private.mkdir()
+        (private / "personal.txt").write_text("personal")
+        other = SelectedRoot(private)
+        IndexEngine(store).scan([selected, other])
+        service.register_root(RootRegistration(root_id="private", selected=other, boundary="local_only"))
+        receiver = _receiver(service, ledger, key)
+        reply = _send(receiver, key, operation="index.delete", args={"scope": "all", "root_ids": ["corp"]})
+        assert reply["removed"] == 1
+        assert [row.root_hash for row in store.list_files()] == [root_hash(other)]
+        assert (selected.path / "report.txt").exists()
+    finally:
+        ledger.close()
+        store.close()
+
+
+@pytest.mark.parametrize("withdraw", [True, False])
+def test_q19_status_replay_after_consent_or_generation_change(tmp_path, withdraw):
+    store, service, ledger, key, _ = _world(tmp_path)
+    try:
+        receiver = _receiver(service, ledger, key)
+        request = dict(operation="index.status", args={}, request_id=uuid.uuid4().hex)
+        assert _send(receiver, key, **request)["roots"]
+        if withdraw:
+            service.set_roots([])
+        else:
+            store.delete_all()
+            store.resume_indexing()
+        reply = _send(receiver, key, **request)
+        assert reply["outcome"] in {"denied", "stale"}
+        assert not reply.get("roots")
+    finally:
+        ledger.close()
+        store.close()
+
+
+@pytest.mark.parametrize("wrong_owner", [True, False])
+def test_q19_fetch_requires_current_owner_until_release(tmp_path, wrong_owner):
+    store, service, ledger, key, selected = _world(tmp_path)
+    try:
+        record = store.list_files()[0]
+        sent = []
+        args = dict(object_id=record.path_hash, root_id="corp", relative_path=record.relative_path)
+
+        def confirm(cmd):
+            if not wrong_owner:
+                receiver.revoke()
+            return FetchConsent(
+                request_id=cmd.request_id, confirmed_by_user_id=12 if wrong_owner else 11, confirmed_at=NOW, **args
+            )
+
+        receiver = _receiver(
+            service,
+            ledger,
+            key,
+            fetcher=LocalFetcher(store, {"corp": selected}),
+            fetch_confirmation=confirm,
+            fetch_sink=sent.append,
+            version_issuer=Issuer(),
+        )
+        reply = _send(receiver, key, operation="file.fetch", args=args)
+        assert not sent
+        assert reply["outcome"] == "denied"
+    finally:
+        ledger.close()
+        store.close()
+
+
+def test_q19_session_revocation_before_send(tmp_path, caplog):
+    store, service, ledger, key, _ = _world(tmp_path)
+    receiver = _receiver(service, ledger, key)
+    session = DeviceCommandSession(receiver, enabled=True)
+    sent = []
+
+    class CloseAfterExecution(logging.Handler):
+        def emit(self, record):
+            session.revoke_and_close()
+
+    logger = logging.getLogger("local_connector.search.protocol")
+    handler = CloseAfterExecution()
+    logger.addHandler(handler)
+    try:
+        payload, _ = sign_control_payload(envelope(operation="index.status", args={}), key)
+        with caplog.at_level(logging.INFO, logger=logger.name), pytest.raises(ProtocolError):
+            session.receive_and_reply(payload, now=NOW, send=sent.append)
+        assert sent == []
+        assert receiver.revoked
+    finally:
+        logger.removeHandler(handler)
+        ledger.close()
+        store.close()
+
+
+def test_q19_fetch_hash_validation(tmp_path):
+    store, service, ledger, key, _ = _world(tmp_path)
+    try:
+        record = store.list_files()[0]
+        args = dict(object_id=record.path_hash, root_id="corp", relative_path=record.relative_path)
+        receiver = _receiver(service, ledger, key)
+        with pytest.raises(SearchProtocolError, match="denied"):
+            _send(receiver, key, operation="file.fetch", args={**args, "expected_content_hash": "invalid"})
     finally:
         ledger.close()
         store.close()

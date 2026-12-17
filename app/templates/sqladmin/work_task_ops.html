@@ -2,8 +2,8 @@
 
 {% block content %}
 <div class="col-12">
-    <form method="get" class="mb-3 d-flex gap-2">
-        <input class="form-control w-auto" type="number" min="1" name="task_id" value="{{ task_id }}" placeholder="ID задачи">
+    <form method="get" class="mb-3 d-flex flex-wrap gap-2">
+        <input class="form-control w-auto" type="number" min="1" name="task_id" value="{{ task_id }}" aria-label="ID задачи" placeholder="ID задачи">
         <button class="btn btn-primary" type="submit">Показать</button>
     </form>
     {% if detail %}
@@ -12,7 +12,8 @@
         <div class="card-body">
             <p>Статус: {{ detail.status }} · версия {{ detail.version }} ·
                 закреплённая версия плана: {{ detail.pinned_revision if detail.pinned_revision else 'нет опубликованного плана' }}</p>
-            <a class="btn" href="{{ detail.web_href }}">Открыть в приложении (правка, решения, удаление с подтверждением)</a>
+            <a class="btn text-wrap" href="{{ detail.web_href }}">Открыть в приложении</a>
+            <p class="text-secondary mt-2">Правка, принятие решений и удаление с подтверждением доступны в приложении.</p>
             {% if detail.pinned_revision %}
             <a class="btn btn-primary" href="{{ run_url }}?pks={{ detail.id }}">Запустить</a>
             {% endif %}

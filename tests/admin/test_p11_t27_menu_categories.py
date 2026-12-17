@@ -54,7 +54,7 @@ def _build_console():
 
 def test_all_console_views_are_grouped_into_domain_categories():
     admin = _build_console()
-    assert len(admin._views) == 24
+    assert len(admin._views) == sum(map(len, EXPECTED_CATEGORIES.values()))
     for view in admin._views:
         assert getattr(view, "category", None), f"{type(view).__name__} is missing category"
         assert getattr(view, "category_icon", None), f"{type(view).__name__} is missing category_icon"

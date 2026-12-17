@@ -1,0 +1,28 @@
+{% extends "sqladmin/layout.html" %}
+{% block content %}
+<div class="col-12 col-lg-8">
+  <form method="get" class="card mb-3"><div class="card-body">
+    <label for="space" class="form-label">Рабочее пространство</label>
+    <div class="d-flex gap-2"><select class="form-select" name="tenant_id" id="space">
+    {% for tenant in tenants %}<option value="{{ tenant.id }}" {% if tenant.id == selected %}selected{% endif %}>{{ tenant.name }}</option>{% endfor %}
+    </select><button class="btn btn-outline-primary">Открыть</button></div>
+  </div></form>
+  <form method="post" class="card">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="tenant_id" value="{{ selected }}">
+    <div class="card-header"><h2 class="card-title">Yandex Search API · {% for tenant in tenants if tenant.id == selected %}{{ tenant.name }}{% endfor %}</h2></div>
+    <div class="card-body">
+      <p>{{ 'Ключ и каталог заданы.' if installed else 'Укажите ключ и каталог на сервере.' }} Запросы платные. Лимит общий для чата и задач, обновляется в 00:00 UTC.</p>
+      <label class="form-label" for="access">Кто может пользоваться Яндексом</label>
+      <select class="form-select mb-3" id="access" name="access">
+        {% for key,label in [('disabled','Выключен'),('superuser','Только суперпользователь'),('workspace','Все с правом поиска')] %}
+        <option value="{{ key }}" {% if policy.access == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <label class="form-label" for="limit">Запросов в сутки</label>
+      <input class="form-control mb-3" type="number" min="0" max="100000" required id="limit" name="daily_limit" value="{{ policy.daily_limit }}">
+      <p class="text-secondary">Если доступ открыт, Яндекс по умолчанию получает новые запросы. Остальным доступен бесплатный Exa с ограничениями частоты. Сохранённые задачи сохраняют свой сервис.</p>
+      <button class="btn btn-primary" type="submit">Сохранить</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

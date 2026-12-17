@@ -335,7 +335,7 @@ class WebSearchParameters(ParameterBlock):
     """
 
     # Absent on previously approved, test-only discovery revisions.
-    source: Literal["global_web"] | None = None
+    source: Literal["global_web", "exa"] | None = None
     query: str = Field(min_length=1, max_length=MAX_WEB_QUERY)
     max_results: Annotated[int, Field(ge=1, le=MAX_WEB_RESULTS)] = 3
     fetch_top_n: Annotated[int, Field(ge=0, le=MAX_WEB_RESULTS)] = 2

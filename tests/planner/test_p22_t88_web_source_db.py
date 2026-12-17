@@ -79,7 +79,7 @@ async def test_public_research_same_run_and_scoped_evidence(
         task_id = int(href.rsplit("/", 1)[1])
         reopened = await web_editor_client.get(f"{href}/automation")
         assert reopened.status_code == 200 and 'name="web_mode" value="global"' in reopened.text
-        assert "Global Web Search" in reopened.text and 'value="public evidence"' in reopened.text
+        assert "Яндекс" in reopened.text and 'value="public evidence"' in reopened.text
         selected = await tool.work_task_sources("web")
         assert not selected["sources"] and selected["public_search"]["available"]
         stored = await tool.work_task_plan_get(task_id)

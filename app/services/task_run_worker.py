@@ -101,7 +101,8 @@ def validate_runtime_plan(plan: ExecutionPlan, *, check_discovery: bool = True) 
             from app.services.web_research import WebResearchRefusal, web_research_service
 
             try:
-                web_research_service.task_search_provider()
+                if web_research_service.deployment is None:
+                    web_research_service.task_search_provider()
             except WebResearchRefusal as error:
                 raise ExecutionPlanError(error.code) from None
         if (

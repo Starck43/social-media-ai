@@ -313,7 +313,7 @@ class ExecutionPlan(Contract):
                     for fetch_name in step.inputs["pages"]:
                         fetch = producer_steps[fetch_name]
                         if fetch.operation != "web.fetch" or any(
-                            (producer_steps[name].parameters or {}).get("source") != "global_web"
+                            (producer_steps[name].parameters or {}).get("source") not in {"global_web", "exa"}
                             for name in fetch.inputs.get("pages", ())
                         ):
                             raise ExecutionPlanError("invalid_step_ports")

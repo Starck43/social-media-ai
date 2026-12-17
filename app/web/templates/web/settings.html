@@ -351,7 +351,7 @@
                         {% set slack_verified_count = ns_ws.slack_connected if card.platform == 'slack' else 0 %}
                         {% set card_is_active = (card_plan_allowed and ((card.platform in ('vk', 'telegram') and card.status is defined and card.status and card.status.state|default('') in ('connected', 'renewable', 'renewal_unverified')) or (mail_active_count and ns_ws.mail_verified == mail_active_count) or (disk_active_count and (card.platform != 'mailru_cloud' or ns_ws.mailru_verified == disk_active_count)) or cal_verified_count > 0 or slack_verified_count > 0)) %}
                         {% set saved = card_is_active or mail_active_count or disk_active_count or (card.platform == 'yandex_disk' and ns_ws.yandex_active) or (card.platform == 'google_calendar' and ns_ws.gcal_active) or (card.platform == 'yandex_calendar' and ns_ws.ycal_active) or (card.platform == 'slack' and (ns_ws.slack_saved or ns_ws.slack_reauth)) or (card.platform in ('telegram', 'vk') and card.status is defined and card.status and card.status.state == 'reauth') %}
-                        {% set can_add = (card.platform == 'vk' and card.status is defined and card.status and card.status.can_connect|default(false)) or (card.platform == 'telegram' and (not perms or perms.can('source', 'view'))) or (workspace_connection_write|default(false) and card.platform in ('email', 'yandex_disk', 'mailru_cloud', 'onec')) or (calendar_can_create|default(false) and (card.platform == 'yandex_calendar' or (card.platform == 'google_calendar' and google_calendar_oauth_configured|default(false)))) %}
+                        {% set can_add = (card.platform == 'vk' and card.status is defined and card.status and card.status.can_connect|default(false)) or (card.platform == 'telegram' and perms and perms.can('source', 'view')) or (workspace_connection_write|default(false) and card.platform in ('email', 'yandex_disk', 'mailru_cloud', 'onec')) or (calendar_can_create|default(false) and (card.platform == 'yandex_calendar' or (card.platform == 'google_calendar' and google_calendar_oauth_configured|default(false)))) %}
                         <section class="settings-connector-card ui-card flex flex-col {% if not card_plan_allowed %}settings-connector-card--gated{% elif card_is_active %}settings-connector-card--active{% endif %}"
                                  id="conn-ws-{{ card.platform }}"
                                  data-connector-platform="{{ card.platform }}"
@@ -518,9 +518,11 @@
                                             <span class="text-xs ui-muted">OData и разрешённые хосты</span>
                                         </div>
                                     {% elif card.platform == 'telegram' %}
+                                        {% if can_add %}
                                         <div class="settings-connector-actions mt-3">
                                             <button type="button" class="ui-button ui-button-soft" data-dialog-open="source-connect-dialog" data-source-connect="telegram">Войти или выбрать аккаунт</button>
                                         </div>
+                                        {% endif %}
                                         <details class="settings-connector-drawer mt-3">
                                             <summary class="settings-connector-summary">Управление доступом</summary>
                                             <div class="settings-connector-actions">

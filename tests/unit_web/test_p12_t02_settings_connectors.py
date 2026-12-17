@@ -386,7 +386,7 @@ async def test_settings_page_connections_tab_populates_workspace_connectors(monk
             tenant=NS(id=7, is_active=True, name="WS", timezone="UTC"),
             web_user=NS(id=101, username="sergey", is_active=True),
             memberships=[NS(tenant_id=7, user_id=101, channel="web", is_active=True)],
-            web_perms=NS(can_manage_workspace=lambda tid: tid == 7),
+            web_perms=NS(can_manage_workspace=lambda tid: tid == 7, can=lambda model, action: False),
         ),
     )
     resp = await ns["settings_page"](req)

@@ -42,7 +42,7 @@ SERVICE_LABELS = {
 
 ACTIVATION = {
     "vk": "Задайте VK_APP_ID и VK_SERVICE_KEY в .env, перезапустите сервис, затем включите платформу VK.",
-    "telegram": "Задайте TELEGRAM_BOT_TOKEN в .env и перезапустите сервис; личный вход выполняется в подключениях.",
+    "telegram": "Для бота задайте TELEGRAM_BOT_TOKEN. Для личного входа зарегистрируйте приложение на my.telegram.org/apps и задайте TELEGRAM_API_ID и TELEGRAM_API_HASH в .env. Перезапустите сервис.",
 }
 ACTIVATION_DEFAULT = "Подключение создаётся в рабочем пространстве оператором с правом на источники."
 

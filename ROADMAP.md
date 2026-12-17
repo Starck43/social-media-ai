@@ -24,7 +24,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
-- [Q-30](docs/tasks/q-30.md) Admin search forms and registry search alignment — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P1` · `C2`
+- [Q-30](docs/tasks/q-30.md) Admin search forms and registry search alignment — **READY** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P1` · `C2`
 
 
 

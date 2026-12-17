@@ -855,12 +855,23 @@ ul#model_type li label {
 [data-table-registry-detail] .card-footer .pagination > li {
     margin-bottom: 0.25rem;
 }
-[data-table-registry] form[role=search] {
-    flex-wrap: wrap;
-    gap: 0.5rem;
+/* SQLAdmin places sibling cards in a horizontal deck by default. */
+.admin-console [data-search-policy] {
+    max-width: 48rem;
+    overflow-wrap: anywhere;
 }
-[data-table-registry] form[role=search] .btn {
-    width: auto;
+[data-search-policy] .form-select {
+    background-image: var(--tblr-form-select-bg-img) !important;
+    text-overflow: ellipsis;
+}
+[data-search-policy] .card-footer > span:first-child {
+    flex: 1 1 9rem;
+    color: var(--tblr-body-color) !important;
+}
+[data-search-policy] #space,
+[data-table-registry] [data-table-registry-search] {
+    min-width: 0;
+    flex: 1 1 0;
 }
 @media (max-width: 575.98px) {
     [data-table-registry] .card-body,
@@ -870,12 +881,6 @@ ul#model_type li label {
     [data-table-registry] .card-footer,
     [data-table-registry-detail] .card-footer {
         justify-content: center;
-    }
-    [data-table-registry] form[role=search] {
-        flex-direction: column;
-    }
-    [data-table-registry] form[role=search] .btn {
-        width: 100%;
     }
 }
 

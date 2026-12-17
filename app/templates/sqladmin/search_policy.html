@@ -1,28 +1,62 @@
 {% extends "sqladmin/layout.html" %}
+
 {% block content %}
-<div class="col-12 col-lg-8">
-  <form method="get" class="card mb-3"><div class="card-body">
-    <label for="space" class="form-label">Рабочее пространство</label>
-    <div class="d-flex gap-2"><select class="form-select" name="tenant_id" id="space">
-    {% for tenant in tenants %}<option value="{{ tenant.id }}" {% if tenant.id == selected %}selected{% endif %}>{{ tenant.name }}</option>{% endfor %}
-    </select><button class="btn btn-outline-primary">Открыть</button></div>
-  </div></form>
-  <form method="post" class="card">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="tenant_id" value="{{ selected }}">
-    <div class="card-header"><h2 class="card-title">Yandex Search API · {% for tenant in tenants if tenant.id == selected %}{{ tenant.name }}{% endfor %}</h2></div>
-    <div class="card-body">
-      <p>{{ 'Ключ и каталог заданы.' if installed else 'Укажите ключ и каталог на сервере.' }} Запросы платные. Лимит общий для чата и задач, обновляется в 00:00 UTC.</p>
-      <label class="form-label" for="access">Кто может пользоваться Яндексом</label>
-      <select class="form-select mb-3" id="access" name="access">
-        {% for key,label in [('disabled','Выключен'),('superuser','Только суперпользователь'),('workspace','Все с правом поиска')] %}
-        <option value="{{ key }}" {% if policy.access == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
-      </select>
-      <label class="form-label" for="limit">Запросов в сутки</label>
-      <input class="form-control mb-3" type="number" min="0" max="100000" required id="limit" name="daily_limit" value="{{ policy.daily_limit }}">
-      <p class="text-secondary">Если доступ открыт, Яндекс по умолчанию получает новые запросы. Остальным доступен бесплатный Exa с ограничениями частоты. Сохранённые задачи сохраняют свой сервис.</p>
-      <button class="btn btn-primary" type="submit">Сохранить</button>
-    </div>
-  </form>
+<div class="col-12 flex-column gap-3" data-search-policy>
+    <form method="get" class="card">
+        <div class="card-body">
+            <label for="space" class="form-label">Рабочее пространство</label>
+            <div class="d-flex gap-2">
+                <select class="form-select" name="tenant_id" id="space">
+                    {% for tenant in tenants %}
+                    <option value="{{ tenant.id }}"{% if tenant.id == selected %} selected{% endif %}>{{ tenant.name }}</option>
+                    {% endfor %}
+                </select>
+                <button class="btn btn-outline-primary flex-shrink-0" type="submit">Открыть</button>
+            </div>
+        </div>
+    </form>
+
+    <form method="post" class="card">
+        <div class="card-header flex-wrap gap-2">
+            <h3 class="card-title">Yandex Search API</h3>
+            {% if installed %}
+            <span class="text-success small ms-sm-auto"><i class="fa fa-check" aria-hidden="true"></i> Ключ и каталог заданы</span>
+            {% else %}
+            <span class="text-warning small ms-sm-auto">Укажите ключ и каталог на сервере</span>
+            {% endif %}
+        </div>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="tenant_id" value="{{ selected }}">
+        <div class="card-body">
+            <div class="row g-3">
+                <div class="col-12 col-lg-8">
+                    <label class="form-label" for="access">Кто может пользоваться Яндексом</label>
+                    <select class="form-select" id="access" name="access" aria-describedby="access-note">
+                        {% for key, label in [('disabled', 'Выключен'), ('superuser', 'Суперпользователь'), ('workspace', 'Все с правом поиска')] %}
+                        <option value="{{ key }}"{% if policy.access == key %} selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-12 col-lg-4">
+                    <label class="form-label" for="limit">Запросов в сутки</label>
+                    <input class="form-control" type="number" min="0" max="100000" required id="limit"
+                           name="daily_limit" value="{{ policy.daily_limit }}" aria-describedby="limit-note">
+                </div>
+            </div>
+            <p class="mt-3 mb-0" id="limit-note">
+                <strong>Запросы платные.</strong> Лимит общий для чата и задач в этом пространстве.
+                Он обновляется в 00:00 UTC.
+            </p>
+            <p class="text-secondary mt-2 mb-0" id="access-note">
+                При наличии доступа новые запросы по умолчанию идут в Яндекс.
+                Без доступа используется бесплатный Exa с ограничением частоты запросов.
+                В сохранённых задачах сервис не изменится.
+            </p>
+        </div>
+        <div class="card-footer d-flex align-items-center flex-wrap gap-2">
+            <span class="small"><span class="text-secondary">Рабочее пространство</span><br>{% for tenant in tenants if tenant.id == selected %}{{ tenant.name }}{% endfor %}</span>
+            <button class="btn btn-primary ms-auto" type="submit">Сохранить</button>
+        </div>
+    </form>
 </div>
 {% endblock %}

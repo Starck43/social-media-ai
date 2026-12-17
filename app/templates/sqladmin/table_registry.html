@@ -4,21 +4,18 @@
 <div class="col-12" data-table-registry>
     <div class="card">
         <div class="card-body">
-            <div class="row g-2 align-items-end">
-                <div class="col">
-                    <form method="get" action="{{ registry_url }}" role="search" class="d-flex gap-2">
-                        <input type="search" name="q" value="{{ query }}" class="form-control"
-                               placeholder="Таблица, модель или ключ ресурса" aria-label="Поиск по таблицам"
-                               data-table-registry-search>
-                        <button type="submit" class="btn btn-primary">Найти</button>
-                    </form>
-                </div>
+            <form method="get" action="{{ registry_url }}" role="search" class="d-flex gap-2">
+                <input type="search" name="q" value="{{ query }}" class="form-control"
+                       placeholder="Таблица, модель или ключ ресурса" aria-label="Поиск по таблицам"
+                       data-table-registry-search>
+                <button type="submit" class="btn btn-primary flex-shrink-0">Найти</button>
                 {% if query %}
-                <div class="col-auto">
-                    <a class="btn btn-link" href="{{ registry_url }}" data-table-registry-reset>Сбросить</a>
-                </div>
+                <a class="btn flex-shrink-0" href="{{ registry_url }}" data-table-registry-reset aria-label="Сбросить поиск">
+                    <i class="fa-solid fa-times d-sm-none" aria-hidden="true"></i>
+                    <span class="d-none d-sm-inline">Сбросить</span>
+                </a>
                 {% endif %}
-            </div>
+            </form>
             <p class="text-secondary mt-3 mb-0" data-table-registry-note>
                 Только чтение: структура таблиц и имена столбцов. Запросов, выгрузок и изменения данных здесь нет.
             </p>

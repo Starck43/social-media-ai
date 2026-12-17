@@ -28,6 +28,7 @@ DEPLOYMENT_KEYS: dict[str, tuple[str, ...]] = {
 }
 
 SERVICE_LABELS = {
+    "bitrix24": "Битрикс24",
     "vk": "ВКонтакте",
     "telegram": "Телеграм",
     "yandex_mail": "Яндекс Почта",

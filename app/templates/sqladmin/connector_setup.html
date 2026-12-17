@@ -3,7 +3,7 @@
 {% macro connector(service) %}
 <details class="connector-row">
     <summary>
-        <strong>{{ 'Битрикс24' if service.provider == 'bitrix24' else service.label }}</strong>
+        <strong>{{ service.label }}</strong>
         {% if service.deployment or service.platform %}
         {% set missing_keys = service.deployment | selectattr('status', 'equalto', 'missing') | list %}
         <span class="small {{ 'text-danger' if service.missing else 'text-success' }}">
@@ -99,13 +99,15 @@
         <details class="connector-row">
             <summary>
                 <strong>{{ row.label }}</strong>
-                <span class="small {{ 'text-success' if row.layer == 'ok' else 'text-danger' }}">{{ row.layer_label }}</span>
+                <span class="small{% if row.layer != 'ok' %} text-danger{% endif %}">
+                    {{ 'Нет замечаний' if row.layer == 'ok' else row.layer_label }}
+                </span>
                 <span class="text-secondary small">{{ 'Личный' if row.kind == 'personal' else 'Пространство' }} · #{{ row.id }}</span>
                 <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
             </summary>
             <div class="connector-body">
                 {% if row.layer == 'ok' %}
-                Для проверенных параметров действий не требуется.
+                По сохранённым данным проблем не обнаружено. Подключение к сервису не проверялось.
                 {% else %}
                 <p class="mb-1"><strong>Что делать</strong> · {{ row.remedy }}</p>
                 <p class="mb-0"><strong>Кто меняет</strong> · {{ row.mutable_by }}</p>

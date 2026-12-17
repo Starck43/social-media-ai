@@ -24,7 +24,7 @@ C4 (cross-system) to C5 (split and verify in stages).
 
 ### Priority P1
 
-- [Q-31](docs/tasks/q-31.md) Compact connector setup and diagnostics — **READY** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P1` · `C2`
+- [Q-31](docs/tasks/q-31.md) Compact connector setup and diagnostics — **IN_PROGRESS** · Codex · [dialogue](codex://threads/01a27fd0-4523-7e21-9707-7323a94da95a) · `P1` · `C2`
 
 
 
